@@ -4,14 +4,18 @@
 
 """The steps of publish.yml that need more than a line of shell; each exits 1 when it refuses.
 
-  release.py check --version V [--dry-run]   is HEAD a release candidate for V? Writes tag, prerelease
+  release.py check --version V [--dry-run] [--waive-runs]
+                                             is HEAD a release candidate for V? Writes tag, prerelease
                                              and previous to $GITHUB_OUTPUT when it is set
-  release.py token                           refuses a token that is not limited to publishing
-  release.py publish --version V             publishes lithia-macro, then lithia-core, skipping either on crates.io
-  release.py revoke                          revokes the token in use, so it cannot publish again
+  release.py token                           refuses crates that share a token, or a token not limited
+                                             to publishing
+  release.py publish --version V             publishes lithia-macro, then lithia-core, each with its own
+                                             token, skipping either on crates.io
+  release.py revoke                          revokes the crates' tokens, so they cannot publish again
   release.py notes --version V               prints V's section of CHANGELOG.md
 
-A dry run turns the checks a finished release needs, but a trial does not, into warnings.
+A dry run turns the checks a finished release needs, but a trial does not, into warnings. Waiving the
+runs lets a commit through before its nightly and extended runs have passed, not after one failed.
 """
 
 from __future__ import annotations
@@ -30,6 +34,8 @@ from pathlib import Path
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 CRATES: list[str] = ["lithia-macro", "lithia-core"]  # in the order they are published; `lithia-core` is the library `lithia`
+# The secret, passed on under its own name, that holds each crate's stored token.
+TOKENS: dict[str, str] = {"lithia-macro": "CRATES_IO_LITHIA_MACRO", "lithia-core": "CRATES_IO_LITHIA_CORE"}
 API: str = "https://crates.io/api/v1"
 AGENT: str = "lithia-release (https://github.com/lilybw/lithia)"
 VERSION: re.Pattern[str] = re.compile(r"(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?")
@@ -160,7 +166,7 @@ def changelog_section(base: str) -> tuple[str, str]:
     return found.group(0), rest[: following.start() if following else len(rest)].strip()
 
 
-def check(version: str, dry_run: bool) -> int:
+def check(version: str, dry_run: bool, waive_runs: bool) -> int:
     findings: Findings = Findings()
     parsed: re.Match[str] | None = VERSION.fullmatch(version)
     if parsed is None:
@@ -215,14 +221,24 @@ def check(version: str, dry_run: bool) -> int:
     runs: list[dict[str, object]] = runs_on(sha)
     nightly_ok: bool = any(r.get("name") == "nightly" and r.get("event") == "push" and r.get("conclusion") == "success"
                            for r in runs)
-    findings.hard(nightly_ok, f"no passing `nightly` run on {sha[:12]}: it is not a release candidate")
     extended: list[dict[str, object]] = [
         r for r in runs if r.get("name") == "extended" and r.get("event") in ("workflow_dispatch", "schedule")
         and r.get("conclusion") == "success"
     ]
-    findings.strict(any(full_extended(r) for r in extended),
-                    f"no full `extended` run, cargo-mutants included, passed on {sha[:12]}: "
-                    "`gh workflow run extended.yml --ref nightly`, then run this again", dry_run)
+    extended_ok: bool = any(full_extended(r) for r in extended)
+    if waive_runs:
+        failed: list[str] = sorted({str(r.get("name")) for r in runs
+                                    if r.get("name") in ("nightly", "extended") and r.get("conclusion") == "failure"})
+        findings.hard(not failed, f"`{'` and `'.join(failed)}` failed on {sha[:12]}: waiving the runs covers "
+                      "runs not yet passed, not a failure")
+        if not nightly_ok:
+            findings.warnings.append(f"waived: no passing `nightly` run on {sha[:12]} yet")
+        if not extended_ok:
+            findings.warnings.append(f"waived: no full `extended` run passed on {sha[:12]} yet")
+    else:
+        findings.hard(nightly_ok, f"no passing `nightly` run on {sha[:12]}: it is not a release candidate")
+        findings.strict(extended_ok, f"no full `extended` run, cargo-mutants included, passed on {sha[:12]}: "
+                        "`gh workflow run extended.yml --ref nightly`, then run this again", dry_run)
 
     for warning in findings.warnings:
         print(f"::warning::{warning}")
@@ -240,22 +256,27 @@ def check(version: str, dry_run: bool) -> int:
 
 
 def token() -> int:
-    secret: str = os.environ.get("CARGO_REGISTRY_TOKEN", "")
-    if not secret:
-        print("refused: no CRATES_IO_PUBLISH secret, in the repository or the `crates-io` environment")
+    secrets: dict[str, str] = {crate: os.environ.get(name, "") for crate, name in TOKENS.items()}
+    missing: list[str] = [TOKENS[crate] for crate, secret in secrets.items() if not secret]
+    if missing:
+        print(f"refused: no {' or '.join(missing)} secret, in the repository or the `crates-io` environment")
         return 1
-    # A token limited to publishing is refused by endpoints outside its scopes; a legacy token is not.
-    # Its expiry stays unchecked: a scoped token cannot read its own metadata (RFC 2947).
+    if len(set(secrets.values())) < len(secrets):
+        print("refused: the crates share a token; give each its own, limited to that crate")
+        return 1
     status: int
-    status, _ = request("GET", f"{API}/me", secret)
-    if status == 200:
-        print("refused: the token can read /api/v1/me, so it is not limited to publishing; "
-              "make one with only the publish-new and publish-update scopes, for lithia-core and lithia-macro")
-        return 1
-    if status not in (401, 403):
-        print(f"refused: crates.io did not say whether the token's scopes are limited ({status})")
-        return 1
-    print("the token is limited to the endpoints it was made for")
+    for crate, secret in secrets.items():
+        # A token limited to publishing is refused by endpoints outside its scopes; a legacy token is not.
+        # Its expiry stays unchecked: a scoped token cannot read its own metadata (RFC 2947).
+        status, _ = request("GET", f"{API}/me", secret)
+        if status == 200:
+            print(f"refused: {TOKENS[crate]} can read /api/v1/me, so it is not limited to publishing; "
+                  f"make one with only the publish-new and publish-update scopes, for {crate} alone")
+            return 1
+        if status not in (401, 403):
+            print(f"refused: crates.io did not say whether {TOKENS[crate]}'s scopes are limited ({status})")
+            return 1
+    print("each crate has its own token, limited to the endpoints it was made for")
     return 0
 
 
@@ -264,9 +285,16 @@ def publish(version: str) -> int:
         if published(crate, version):
             print(f"{crate} {version} is on crates.io already; skipped")
             continue
+        # A stored token is the crate's own; trusted publishing gives the job one token for both.
+        secret: str = os.environ.get(TOKENS[crate]) or os.environ.get("CARGO_REGISTRY_TOKEN", "")
+        if not secret:
+            print(f"refused: no token for {crate}")
+            return 1
+        env: dict[str, str] = {k: v for k, v in os.environ.items() if k not in TOKENS.values()}
+        env["CARGO_REGISTRY_TOKEN"] = secret
         print(f"publishing {crate} {version}", flush=True)
         done: subprocess.CompletedProcess[str] = subprocess.run(
-            ["cargo", "publish", "-p", crate, "--locked"], cwd=ROOT, encoding="utf-8",
+            ["cargo", "publish", "-p", crate, "--locked"], cwd=ROOT, encoding="utf-8", env=env,
         )
         if done.returncode != 0:
             return 1
@@ -274,14 +302,15 @@ def publish(version: str) -> int:
 
 
 def revoke() -> int:
-    secret: str = os.environ.get("CARGO_REGISTRY_TOKEN", "")
     status: int
     body: str
-    status, body = request("DELETE", f"{API}/tokens/current", secret) if secret else (0, "no token")
-    if status in (200, 204):
-        print("the token is revoked: store a new one for the next release")
-        return 0
-    print(f"::warning::the token could not be revoked ({status}: {body[:200]}); revoke it on crates.io")
+    for crate, name in TOKENS.items():
+        secret: str = os.environ.get(name, "")
+        status, body = request("DELETE", f"{API}/tokens/current", secret) if secret else (0, "no token")
+        if status in (200, 204):
+            print(f"{name} is revoked: store a new one for {crate}'s next release")
+        else:
+            print(f"::warning::{name} could not be revoked ({status}: {body[:200]}); revoke it on crates.io")
     return 0
 
 
@@ -304,7 +333,7 @@ def main(argv: list[str]) -> int:
     command: str = argv[0] if argv else ""
     version: str = argv[argv.index("--version") + 1] if "--version" in argv[:-1] else ""
     if command == "check" and version:
-        return check(version, "--dry-run" in argv)
+        return check(version, "--dry-run" in argv, "--waive-runs" in argv)
     if command == "token":
         return token()
     if command == "publish" and version:

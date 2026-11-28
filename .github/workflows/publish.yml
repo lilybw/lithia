@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       auth:
-        description: "trusted: crates.io trusted publishing; token: the CRATES_IO_PUBLISH secret, which must be limited to publishing"
+        description: "trusted: crates.io trusted publishing; token: the CRATES_IO_LITHIA_MACRO and CRATES_IO_LITHIA_CORE secrets, one per crate, each limited to publishing"
         required: true
         type: choice
         options: [trusted, token]
@@ -26,6 +26,11 @@ on:
         required: true
         type: boolean
         default: true
+      waive-runs:
+        description: "Go ahead before this commit's nightly and extended runs have passed; a failed run still stops it"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,7 +68,7 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/release.py check --version "$VERSION" ${{ inputs.dry-run && '--dry-run' || '' }}
+        run: python3 .github/scripts/release.py check --version "$VERSION" ${{ inputs.dry-run && '--dry-run' || '' }} ${{ inputs.waive-runs && '--waive-runs' || '' }}
 
   package:
     name: packages, docs and semver
@@ -138,22 +143,26 @@ jobs:
         id: trusted
         uses: rust-lang/crates-io-auth-action@v1
 
-      - name: The environment's token, refused unless it only publishes
+      - name: The environment's tokens, one per crate, refused unless each only publishes
         if: inputs.auth == 'token'
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_PUBLISH }}
+          CRATES_IO_LITHIA_MACRO: ${{ secrets.CRATES_IO_LITHIA_MACRO }}
+          CRATES_IO_LITHIA_CORE: ${{ secrets.CRATES_IO_LITHIA_CORE }}
         run: python3 .github/scripts/release.py token
 
       - name: lithia-macro, then lithia-core, skipping either crates.io has
         env:
-          CARGO_REGISTRY_TOKEN: ${{ inputs.auth == 'trusted' && steps.trusted.outputs.token || secrets.CRATES_IO_PUBLISH }}
+          CARGO_REGISTRY_TOKEN: ${{ inputs.auth == 'trusted' && steps.trusted.outputs.token || '' }}
+          CRATES_IO_LITHIA_MACRO: ${{ inputs.auth == 'token' && secrets.CRATES_IO_LITHIA_MACRO || '' }}
+          CRATES_IO_LITHIA_CORE: ${{ inputs.auth == 'token' && secrets.CRATES_IO_LITHIA_CORE || '' }}
         run: python3 .github/scripts/release.py publish --version "$VERSION"
 
-      # Whatever happened, a stored token has been in a job; it publishes nothing more.
-      - name: Revoke the environment's token
+      # Whatever happened, the stored tokens have been in a job; they publish nothing more.
+      - name: Revoke the environment's tokens
         if: always() && inputs.auth == 'token'
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_PUBLISH }}
+          CRATES_IO_LITHIA_MACRO: ${{ secrets.CRATES_IO_LITHIA_MACRO }}
+          CRATES_IO_LITHIA_CORE: ${{ secrets.CRATES_IO_LITHIA_CORE }}
         run: python3 .github/scripts/release.py revoke
 
       - uses: actions/download-artifact@v4
