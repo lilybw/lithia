@@ -32,11 +32,15 @@ publishes a release candidate, which Cargo picks only when asked for it.
 - **Credentials.** The publish job runs in the `crates-io` environment, which must require the
   maintainer's approval. With `auth: trusted`, crates.io's trusted publishing gives the job a token
   that lives for the job only; set it up on crates.io for `publish.yml` and the `crates-io`
-  environment once both crates exist. The first release needs `auth: token`: a token with only the
-  `publish-new` and `publish-update` scopes for the two crates, stored as the `CRATES_IO_PUBLISH`
-  secret (of the repository, or of the environment, which keeps it from other jobs); give it a short
-  expiry, which the job cannot read. The job refuses a token that can read `/api/v1/me`, which only a
-  token not limited by scopes can; afterwards it revokes the token, so each token publishes once.
+  environment once both crates exist. The first release needs `auth: token`: one token per crate,
+  each with only the `publish-new` and `publish-update` scopes for that crate, stored as the
+  `CRATES_IO_LITHIA_MACRO` and `CRATES_IO_LITHIA_CORE` secrets (of the repository, or of the
+  environment, which keeps them from other jobs); give them a short expiry, which the job cannot read.
+  Each crate is published with its own token. The job refuses crates that share a token, or a token
+  that can read `/api/v1/me`, which only a token not limited by scopes can; afterwards it revokes both,
+  so each token publishes once.
+- **Waiving the runs.** `waive-runs` lets the maintainer publish a commit before its `nightly` and
+  full `extended` runs have passed; a run that already failed still stops it.
 - **Afterwards.** The job tags `v<version>` and makes a GitHub release with both packages, the docs and
   the spec PDF, then rebuilds the docs site (not for a pre-release). A run that failed between the two
   crates can be run again: a crate crates.io has is skipped.
