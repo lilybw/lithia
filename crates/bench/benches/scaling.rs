@@ -85,6 +85,11 @@ const BENCHES: &[Scaling] = &[
         measure: counter,
     },
     Scaling {
+        name: "runtime",
+        reads: "No lithia: each thread takes and drops the current runtime's handle, as every creation and free does: per pair",
+        measure: runtime_handle,
+    },
+    Scaling {
         name: "clock",
         reads: "Writes to a node of each thread's own, all at once (the version clock): per write; flat is no contention",
         measure: clock,
@@ -470,6 +475,24 @@ fn counter(threads: usize) -> String {
         }
     });
     spread(each, ADDS)
+}
+
+/// No lithia: each task clones the current runtime's handle and drops it, in a loop.
+fn runtime_handle(threads: usize) -> String {
+    const PAIRS: u64 = 20_000;
+    let barrier: Arc<tokio::sync::Barrier> = Arc::new(tokio::sync::Barrier::new(threads));
+    let each: Vec<Duration> = on_tasks(threads, move |_: usize| {
+        let barrier: Arc<tokio::sync::Barrier> = barrier.clone();
+        async move {
+            barrier.wait().await;
+            let start: Instant = Instant::now();
+            for _ in 0..PAIRS {
+                drop(std::hint::black_box(tokio::runtime::Handle::current()));
+            }
+            start.elapsed()
+        }
+    });
+    spread(each, PAIRS)
 }
 
 /// Each of `threads` writers writes a node of its own, all starting together.

@@ -94,6 +94,39 @@ about ±5%.
 
 ## History
 
+### Marks on the 7950X3D, and what creation shares (2026-11-28)
+
+`lock_bench.py --stats` on 7113ec8 against the run before it on 3574d3b, system allocator; ranges over
+the five locks:
+
+| Row | 1 thread: before → marks | 32 threads: before → marks |
+| --- | ---: | ---: |
+| `sweeps`, lock held per drop | 0.68–0.72 → 0.29–0.40 ms | 1.8–2.8 → 1.3–2.0 ms |
+| `sweeps`, waited per drop | 0 | 26–40 → 18–27 ms |
+| `sweep-kept`, per drop | 0.94–1.45 → 0.35–0.42 ms | 27–37 → 15–20 ms |
+| `sweep-turns`, lock held | 0.68–0.77 → 0.27–0.35 ms | 1.5 → 0.85–0.93 ms |
+| `churn`, lock held per cycle | 3.0–4.0 → 1.8–2.1 µs | 9.7–15 → 5.5–9.0 µs |
+
+The hold halves on one thread, as here, but at 32 threads it is still four times the one-thread hold.
+A sweep changed two counts every thread shares for each node it let go of, under the lock: `LET_GO`,
+which every free and rise reads or changes too, and its site's count of held nodes, which every
+creation at that site raises. Now `LET_GO` changes once per sweep, and the site counts after the
+lock.
+
+What a creation shares, `--rows alloc,counter,create-source` with each allocator (median thread):
+
+| Row | 1 thread | 32 threads, system | 32 threads, mimalloc |
+| --- | ---: | ---: | ---: |
+| `alloc`, a node-sized box: allocate / free | 273 / 77 ns (mimalloc 97 / 6) | 1.68 µs / 324 ns | 357 / 13 ns |
+| `counter`, one shared `fetch_add` | 1 ns | 386 ns | 405 ns |
+| `create-source`: create / free | 418 / 268 ns (mimalloc 273 / 135) | 3.74 / 4.71 µs | 2.44 / 1.85 µs |
+
+- With mimalloc, a plain source node still costs 9 times as much to create, and 14 times to free, at
+  32 threads as on one, with no lithia lock. `NodeId`'s counter alone accounts for 0.4 µs of the
+  creation; the rest is other lines every thread writes. One of them is the runtime's handle: every
+  creation clones it, an increment of one shared count, and every free drops it. The `runtime` row
+  measures that alone.
+
 ### Sweeps with marks instead of maps (2026-11-28)
 
 The sweep lock's mean hold per acquisition, `lock_bench.py --stats --locks parking_lot` on 2 cores,

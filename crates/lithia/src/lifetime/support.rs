@@ -328,7 +328,9 @@ pub(crate) fn sweep(starts: Vec<NodeRef>) -> Vec<NodeRef> {
         order.push(node);
     }
     let walked: usize = order.len();
-    let mut released: usize = 0;
+    // Counts every thread shares are changed once per sweep, or after the lock, never per node under it.
+    let mut let_go: usize = 0;
+    let mut sites: Vec<&'static crate::Site> = Vec::new();
     for node in &order {
         let header: &Header = node.header();
         if is_held(header)
@@ -336,19 +338,26 @@ pub(crate) fn sweep(starts: Vec<NodeRef>) -> Vec<NodeRef> {
             && let Some(me) = header.lifetime.support.lock().take()
         {
             if !header.lifetime.let_go.swap(true, Ordering::SeqCst) {
-                LET_GO.fetch_add(1, Ordering::SeqCst);
+                let_go += 1;
             }
-            crate::diag::support_released(header.site);
+            sites.push(header.site);
             keep.push(me);
-            released += 1;
         }
     }
+    // Before the lock goes, so no node let go of here is freed before it counts.
+    if let_go > 0 {
+        LET_GO.fetch_add(let_go, Ordering::SeqCst);
+    }
+    let released: usize = sites.len();
     let unread: Vec<&'static crate::Site> =
         still.iter().chain(&order).filter_map(|node: &NodeRef| unread(node.header())).collect();
     keep.extend(still);
     keep.extend(order);
     SWEEPING.fetch_sub(1, Ordering::SeqCst);
     drop(lock);
+    for site in sites {
+        crate::diag::support_released(site);
+    }
     for site in unread {
         crate::diag::unread_memo(site);
     }
