@@ -47,7 +47,7 @@ scope's live count.
   every ready run a task of its own.
 - Bound: 3 in `ci.yml`, a minute or two on two threads, and 4 in `extended.yml`.
   `LOOM_MAX_PREEMPTIONS` sets it.
-- Determinism: sweeps keep their maps ordered by `NodeId`, the support hints (`SWEEPING`, `LET_GO`,
+- Determinism: sweeps walk in an order the graph fixes and keep their answers in marks on the nodes, the support hints (`SWEEPING`, `LET_GO`,
   `ANY_SCOPED`) are loom statics that each execution starts fresh, and tokens that close together close
   in epoch order. Models running side by side in one process therefore explore the same interleavings.
 - Fences: loom treats `SeqCst` accesses as `AcqRel` but checks `SeqCst` fences, so the store-then-load
@@ -154,9 +154,9 @@ These make nothing fail, and are harmless:
 
 `.github/scripts/mutations.py` keeps each mutation as code, applies it to a copy of the workspace and
 runs the test named for it, which must fail; `--list` names them. W1–W8 cover the protocol, F1–F5 the
-fast path, S1–S3 support's walks, R1–R4 rises and falls without the sweep lock, K1–K3 the wakes that
-end a stopped, retired or freed run, Q1–Q3 the comparator a node takes by default, and D1 the drop
-threads. Two survive, both equivalent to the original: W3 releases a write to a child linked after
+fast path, S1–S3 support's walks, M1 a sweep's marks, R1–R4 rises and falls without the sweep lock,
+K1–K3 the wakes that end a stopped, retired or freed run, Q1–Q3 the comparator a node takes by
+default, and D1 the drop threads. Two survive, both equivalent to the original: W3 releases a write to a child linked after
 the write's framing, which waits on the written node only through an entry, run or handover of that
 node that releases it as well, so the child reads the same value whichever release comes first; F5
 runs the kept share once either way.

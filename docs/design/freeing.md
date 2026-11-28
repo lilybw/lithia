@@ -42,10 +42,11 @@ Still unmeasured on many cores: the allocator (`alloc` row, `--features mimalloc
    handles and plain values runs no user code when dropped either; dropping it in place, outside the
    protocol's locks, would spare the deferred drop for most effects. The rule that drops never run
    inside the protocol (spec §10.3) stays: only the place changes.
-2. **Sweep with marks, not maps.** A sweep keeps its region, its answers and its search in ordered maps
-   and vectors, which allocate per node. A sweep number stamped in each node's header, as a tracing
-   collector's mark bits are, needs no allocation, and a region that is a tree needs no search at all:
-   every node in it lost its only supporter. Bacon and Rajan cut the roots their cycle collector
+2. **Sweep with marks, not maps.** Done, which halves the sweep lock's hold (`BENCHMARKS.md`). A sweep
+   kept its region, its answers and its search in ordered maps and vectors, which allocate per node. A
+   search's number stamped in each node's header, as a tracing collector's mark bits are, needs no
+   allocation. Not done yet: a region that is a tree needs no search at all, since every node in it lost
+   its only supporter. Bacon and Rajan cut the roots their cycle collector
    considers by an order of magnitude by skipping objects that cannot be part of a cycle [1].
 3. **Fewer allocations per node.** A node is several allocations (its record, its subscriber map, its
    parent list, its body). Each one is a trip to the allocator on creation and another on freeing.
@@ -114,7 +115,7 @@ Still unmeasured on many cores: the allocator (`alloc` row, `--features mimalloc
 | Approach | Helps | Risk | Changes behaviour |
 | --- | --- | --- | --- |
 | 1. In-place drops | freeing | low | no |
-| 2. Marks, not maps | sweeps | low | no |
+| 2. Marks, not maps (done) | sweeps | low | no |
 | 3. Fewer allocations | creation, freeing | low | no |
 | 4. Drop threads (done) | freeing | low | no |
 | 5. Allocator, node pool | creation, freeing | low (pool: medium) | no |
@@ -131,8 +132,8 @@ Still unmeasured on many cores: the allocator (`alloc` row, `--features mimalloc
 1. Done: the lock's figures, approach 4, and mimalloc against Windows' heap, which was most of what
    creation lost on many threads (6.6 µs at 32 threads, 2.6 µs with mimalloc, against 0.55 µs on one).
    Still to run there: the `alloc`, `counter` and `create-source` rows, which split the rest.
-2. The sweep lock's hold, now the larger cost on many threads: 2 (marks), then 1 (in-place body drops),
-   11 (sharded site counts), 3, each with the benchmark before and after.
+2. The sweep lock's hold, now the larger cost on many threads: 2 (marks, done), then 1 (in-place body
+   drops), 11 (sharded site counts), 3, each with the benchmark before and after.
 3. For sweeps on many threads, freeing or not: 7, modelled in `Lifetimes.tla` first; 8 only if 7 does
    not fit.
 4. For creation on a shared hub: 12.

@@ -114,6 +114,8 @@ pub(crate) struct Lifetime {
     pub(crate) writers: Mutex<Vec<WeakNodeRef>>,
     /// The lease of an async source block's `move` captures, ended once the block stops for good.
     pub(crate) lease: Mutex<Option<SharedLease>>,
+    /// What the last search under the sweep lock found of the node, and which search it was.
+    pub(crate) mark: crate::lifetime::support::Mark,
 }
 
 /// A keyed node's identity beyond its shape, and the state its creator decides it by.

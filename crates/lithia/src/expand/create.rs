@@ -255,6 +255,7 @@ fn new_node<K: NodeValue>(
                 held_by: Mutex::new(None),
                 writers: Mutex::new(Vec::new()),
                 lease: Mutex::new(if kind == Kind::AsyncSource { captured.2.clone() } else { None }),
+                mark: crate::lifetime::support::Mark::default(),
             },
             keyed: KeyedState { key, inputs: Mutex::new(inputs), undecided: AtomicBool::new(false) },
             diag: DiagState::new(warn_first_run),

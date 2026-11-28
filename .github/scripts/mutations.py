@@ -111,9 +111,15 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "S3", "A rise from zero never walking", "crates/lithia/src/lifetime/support.rs",
-        "    cfg!(lithia_loom) || LET_GO.load(Ordering::SeqCst) != 0\n",
-        "    cfg!(lithia_loom)\n",
+        "    LET_GO.load(Ordering::SeqCst) != 0\n",
+        "    false\n",
         "edge", "an_anchor_that_returns_holds_again_what_support_let_go_of",
+    ),
+    Mutation(
+        "M1", "A search reading the marks another search left", "crates/lithia/src/lifetime/support.rs",
+        "        if word >> 8 == search { (word & 0xff) as u8 } else { 0 }\n",
+        "        if true { (word & 0xff) as u8 } else { 0 }\n",
+        "edge", "a_scoped_node_that_is_an_anchor_again_holds_what_depends_on_it",
     ),
     Mutation(
         "K1", "A write stopping a block without waking it", "crates/lithia/src/protocol/lifecycle.rs",

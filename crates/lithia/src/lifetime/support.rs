@@ -3,14 +3,13 @@
 
 //! Support: what keeps top-level nodes alive without a handle, and the sweeps that let go of them.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
 use crate::graph::ids::NodeId;
-use crate::graph::node::{ChangeSender, Header, NodeRef, Parents, WeakNodeRef};
+use crate::graph::node::{ChangeSender, Header, NodeRef, Parents, SchedGuard, WeakNodeRef};
 use crate::lifetime::op::Operation;
 use crate::lifetime::sweep_lock::Held;
-use crate::sync::MutexGuard;
 
 #[cfg(not(lithia_loom))]
 static SWEEP: crate::sync::Padded<crate::lifetime::sweep_lock::SweepLock> =
@@ -36,6 +35,52 @@ loom::lazy_static! {
 
 /// Nodes an exact check of a starting point visits before it leaves the question to the walk.
 const START_BUDGET: usize = 64;
+
+// Ids of searches and walk steps, which a node's `Mark` names. They are unique and order nothing,
+// and marks are read and written only under the sweep lock, which loom sees.
+#[allow(clippy::disallowed_types)]
+static MARKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A new search or walk step's id.
+fn next_mark() -> u64 {
+    MARKS.fetch_add(1, Ordering::Relaxed)
+}
+
+/// What one search under the sweep lock found of a node, in place of a map from ids (spec §10.1).
+#[derive(Default)]
+#[allow(clippy::disallowed_types)] // read and written only under the sweep lock
+pub(crate) struct Mark {
+    /// The search's id above eight bits of what it found.
+    found: std::sync::atomic::AtomicU64,
+    /// The last walk step that reached the node.
+    visit: std::sync::atomic::AtomicU64,
+}
+
+/// In the region a sweep walked.
+const REGION: u8 = 1;
+const SUPPORTED: u8 = 2;
+const UNSUPPORTED: u8 = 4;
+const BLOCKED: u8 = 8;
+const UNBLOCKED: u8 = 16;
+
+impl Mark {
+    /// What `search` found, or nothing if another search marked the node last.
+    fn get(&self, search: u64) -> u8 {
+        let word: u64 = self.found.load(Ordering::Relaxed);
+        if word >> 8 == search { (word & 0xff) as u8 } else { 0 }
+    }
+
+    /// Adds `flags` to what `search` found.
+    fn set(&self, search: u64, flags: u8) {
+        let flags: u8 = self.get(search) | flags;
+        self.found.store(search << 8 | u64::from(flags), Ordering::Relaxed);
+    }
+
+    /// Records that walk step `visit` reached the node; false if it had already.
+    fn visit(&self, visit: u64) -> bool {
+        self.visit.swap(visit, Ordering::Relaxed) != visit
+    }
+}
 
 /// Set in an anchor count while the rise from zero that set it is not done (spec §10.1).
 pub(crate) const RISING: usize = 1 << (usize::BITS - 1);
@@ -127,7 +172,7 @@ pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
         for target in targets {
             target.header().lifetime.writers.lock().push(std::sync::Arc::downgrade(node));
         }
-        if any_let_go() && !node.header().is_ghost() && Search::default().supported(node, &mut keep) {
+        if any_let_go() && !node.header().is_ghost() && Search::new(false, None).supported(node, &mut keep) {
             rehold(node.clone(), &mut keep, &mut held);
         }
     }
@@ -137,13 +182,14 @@ pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
 /// Under the sweep lock, holds again `from` and what support let go of downstream of it, stopping
 /// at nodes support holds; a scoped node or one a scoped node blocks is not held.
 fn rehold(from: NodeRef, keep: &mut Vec<NodeRef>, held: &mut Vec<&'static crate::Site>) {
-    let mut search: Search = Search::default();
-    let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+    let mut search: Search = Search::new(false, None);
+    let visit: u64 = next_mark();
     let start: NodeId = from.header().id;
     let mut stack: Vec<NodeRef> = vec![from];
+    let mut next: Vec<NodeRef> = Vec::new();
     while let Some(current) = stack.pop() {
         let header: &Header = current.header();
-        if !seen.insert(header.id) || header.is_ghost() {
+        if !header.lifetime.mark.visit(visit) || header.is_ghost() {
             keep.push(current);
             continue;
         }
@@ -159,7 +205,8 @@ fn rehold(from: NodeRef, keep: &mut Vec<NodeRef>, held: &mut Vec<&'static crate:
             held.push(header.site);
         }
         if !stop || header.id == start {
-            stack.extend(successors(&current, keep));
+            successors(&current, &mut next);
+            stack.append(&mut next);
         }
         keep.push(current);
     }
@@ -248,8 +295,9 @@ pub(crate) fn sweep(starts: Vec<NodeRef>) -> Vec<NodeRef> {
     // only forward. The check trusts nothing and gives up after a few nodes.
     let mut lost: Vec<NodeRef> = Vec::new();
     let mut still: Vec<NodeRef> = Vec::new();
+    let mut exact: Search = Search::new(false, Some(START_BUDGET));
     for node in starts {
-        let mut exact: Search = Search { budget: Some(START_BUDGET), ..Search::default() };
+        exact.restart(Some(START_BUDGET));
         if exact.supported(&node, &mut keep) {
             still.push(node);
         } else {
@@ -259,25 +307,27 @@ pub(crate) fn sweep(starts: Vec<NodeRef>) -> Vec<NodeRef> {
     // The region: everything downstream of the starting points that lost support, up to
     // anchors. Outside it, a node support holds still counts as supported, since only nodes
     // downstream of a starting point can have lost support.
-    let mut region: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
+    let mut search: Search = Search::new(true, None);
     let mut order: Vec<NodeRef> = Vec::new();
     let mut stack: Vec<NodeRef> = lost;
+    let mut next: Vec<NodeRef> = Vec::new();
     while let Some(node) = stack.pop() {
-        let id: NodeId = node.header().id;
-        if region.contains_key(&id) {
+        if search.in_region(node.header()) {
             keep.push(node);
             continue;
         }
-        for next in successors(&node, &mut keep) {
-            if !is_anchor(next.header()) && !region.contains_key(&next.header().id) {
-                stack.push(next);
+        search.mark(node.header(), REGION);
+        successors(&node, &mut next);
+        for after in next.drain(..) {
+            if is_anchor(after.header()) || search.in_region(after.header()) {
+                keep.push(after);
+            } else {
+                stack.push(after);
             }
         }
-        region.insert(id, node.clone());
         order.push(node);
     }
     let walked: usize = order.len();
-    let mut search: Search = Search { region, trust: true, ..Search::default() };
     let mut released: usize = 0;
     for node in &order {
         let header: &Header = node.header();
@@ -297,7 +347,6 @@ pub(crate) fn sweep(starts: Vec<NodeRef>) -> Vec<NodeRef> {
         still.iter().chain(&order).filter_map(|node: &NodeRef| unread(node.header())).collect();
     keep.extend(still);
     keep.extend(order);
-    keep.extend(search.region.into_values());
     SWEEPING.fetch_sub(1, Ordering::SeqCst);
     drop(lock);
     for site in unread {
@@ -328,100 +377,145 @@ fn unread(header: &Header) -> Option<&'static crate::Site> {
     (!readers && !header.lock_sched().has_subscribers()).then_some(header.site)
 }
 
-/// Nodes support flows to from `node`: children, its generation, and the nodes it may write.
-fn successors(node: &NodeRef, keep: &mut Vec<NodeRef>) -> Vec<NodeRef> {
+/// Appends the nodes support flows to from `node`: children, its generation, and the nodes it may write.
+fn successors(node: &NodeRef, out: &mut Vec<NodeRef>) {
     let header: &Header = node.header();
-    let mut out: Vec<NodeRef> = header.subscribers().into_vec();
-    out.extend(header.lock_sched().creations().cloned());
+    {
+        let mut sched: SchedGuard<'_> = header.lock_sched();
+        out.extend(sched.children());
+        out.extend(sched.creations().cloned());
+    }
     out.extend(header.targets.iter().filter_map(|weak: &WeakNodeRef| weak.upgrade()));
-    keep.extend(out.iter().cloned());
-    out
 }
 
-/// Nodes support flows from into `node`: parents, writers, and the run that holds it.
-fn predecessors(node: &NodeRef, keep: &mut Vec<NodeRef>) -> Vec<NodeRef> {
+/// Appends the nodes support flows from into `node`: parents, writers, and the run that holds it.
+fn predecessors(node: &NodeRef, out: &mut Vec<NodeRef>) {
     let header: &Header = node.header();
-    let mut out: Vec<NodeRef> = parents(node);
-    {
-        let mut writers: MutexGuard<'_, Vec<WeakNodeRef>> = header.lifetime.writers.lock();
-        writers.retain(|weak: &WeakNodeRef| match weak.upgrade() {
-            Some(writer) => {
-                out.push(writer);
-                true
-            }
-            None => false,
-        });
+    // Under the parent list's own lock, never beside a scheduling lock.
+    if let Some(parents) = header.parents.lock().as_ref() {
+        out.extend(parents.iter().cloned());
     }
+    header.lifetime.writers.lock().retain(|weak: &WeakNodeRef| match weak.upgrade() {
+        Some(writer) => {
+            out.push(writer);
+            true
+        }
+        None => false,
+    });
     if let Some(creator) = header.lifetime.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade) {
         out.push(creator);
     }
-    keep.extend(out.iter().cloned());
-    out
 }
 
-/// A copy of the parent list, taken under its own lock and never beside a scheduling lock.
-fn parents(node: &NodeRef) -> Parents {
-    node.header().parents.lock().clone().unwrap_or_default()
-}
-
-/// Backward reachability from anchors, remembered for the rest of one sweep. Ordered maps keep
-/// the order of drops, and so loom models, deterministic.
-#[derive(Default)]
+/// Backward reachability from anchors for one search under the sweep lock, remembered in the
+/// nodes' marks; its work lists outlive each question, so a search allocates once.
 struct Search {
-    supported: BTreeMap<NodeId, bool>,
-    blocked: BTreeMap<NodeId, bool>,
-    /// The walked region; with `trust`, any node support holds outside it counts as supported.
-    region: BTreeMap<NodeId, NodeRef>,
+    /// The id its marks carry.
+    id: u64,
+    /// Whether any node support holds outside the marked region counts as supported.
     trust: bool,
     /// Nodes left to visit; once spent, every answer is "unsupported".
     budget: Option<usize>,
+    queue: VecDeque<NodeRef>,
+    visited: Vec<usize>,
+    before: Vec<NodeRef>,
+    stack: Vec<NodeRef>,
+    parents: Vec<NodeRef>,
 }
 
 impl Search {
+    fn new(trust: bool, budget: Option<usize>) -> Search {
+        Search {
+            id: next_mark(),
+            trust,
+            budget,
+            queue: VecDeque::new(),
+            visited: Vec::new(),
+            before: Vec::new(),
+            stack: Vec::new(),
+            parents: Vec::new(),
+        }
+    }
+
+    /// Starts a new search with the same work lists, forgetting every answer.
+    fn restart(&mut self, budget: Option<usize>) {
+        self.id = next_mark();
+        self.budget = budget;
+    }
+
+    fn flags(&self, header: &Header) -> u8 {
+        header.lifetime.mark.get(self.id)
+    }
+
+    fn mark(&self, header: &Header, flags: u8) {
+        header.lifetime.mark.set(self.id, flags);
+    }
+
+    fn in_region(&self, header: &Header) -> bool {
+        self.flags(header) & REGION != 0
+    }
+
+    /// A node support holds outside the region, which this search may count as supported.
+    fn trusted(&self, header: &Header) -> bool {
+        self.trust && !self.in_region(header) && is_held(header)
+    }
+
     /// Whether an anchor reaches `node` (the least fixpoint of support).
     fn supported(&mut self, node: &NodeRef, keep: &mut Vec<NodeRef>) -> bool {
-        let id: NodeId = node.header().id;
-        if let Some(known) = self.supported.get(&id) {
-            return *known;
+        let start: &Header = node.header();
+        let known: u8 = self.flags(start);
+        if known & (SUPPORTED | UNSUPPORTED) != 0 {
+            return known & SUPPORTED != 0;
         }
-        let mut visited: Vec<NodeId> = Vec::new();
-        let mut seen: BTreeSet<NodeId> = BTreeSet::new();
-        let mut queue: VecDeque<NodeRef> = VecDeque::from([node.clone()]);
+        let visit: u64 = next_mark();
+        let mut queue: VecDeque<NodeRef> = std::mem::take(&mut self.queue);
+        let mut visited: Vec<usize> = std::mem::take(&mut self.visited);
+        let mut before: Vec<NodeRef> = std::mem::take(&mut self.before);
+        queue.push_back(node.clone());
         let mut found: bool = false;
         while let Some(current) = queue.pop_front() {
             let header: &Header = current.header();
-            if !seen.insert(header.id) {
+            if !header.lifetime.mark.visit(visit) {
+                keep.push(current);
                 continue;
             }
-            visited.push(header.id);
-            if !self.spend() {
-                found = false;
-                break;
-            }
-            let trusted: bool = self.trust && !self.region.contains_key(&header.id) && is_held(header);
-            if is_anchor(header) || (trusted && current.header().id != id) {
-                found = true;
-            } else if !header.lifetime.scoped.load(Ordering::SeqCst) && !self.blocked(&current, keep) {
-                for before in predecessors(&current, keep) {
-                    match self.supported.get(&before.header().id) {
-                        Some(true) => found = true,
-                        Some(false) => {}
-                        None => queue.push_back(before),
+            let spent: bool = !self.spend();
+            if !spent {
+                if is_anchor(header) || (self.trusted(header) && header.id != start.id) {
+                    found = true;
+                } else if !header.lifetime.scoped.load(Ordering::SeqCst) && !self.blocked(&current, keep) {
+                    predecessors(&current, &mut before);
+                    for prior in before.drain(..) {
+                        let flags: u8 = self.flags(prior.header());
+                        if flags & SUPPORTED != 0 {
+                            found = true;
+                        }
+                        if flags & (SUPPORTED | UNSUPPORTED) != 0 {
+                            keep.push(prior);
+                        } else {
+                            queue.push_back(prior);
+                        }
                     }
                 }
             }
+            visited.push(keep.len());
             keep.push(current);
-            if found {
+            if spent || found {
                 break;
             }
         }
+        keep.extend(queue.drain(..));
         if found {
-            self.supported.insert(id, true);
+            self.mark(start, SUPPORTED);
         } else {
-            for visited in visited {
-                self.supported.insert(visited, false);
+            for &index in &visited {
+                self.mark(keep[index].header(), UNSUPPORTED);
             }
         }
+        visited.clear();
+        self.queue = queue;
+        self.visited = visited;
+        self.before = before;
         found
     }
 
@@ -442,48 +536,59 @@ impl Search {
         if !ANY_SCOPED.load(Ordering::SeqCst) {
             return false;
         }
-        let mut stack: Vec<NodeRef> = vec![node.clone()];
-        while let Some(top) = stack.last().cloned() {
+        let mut stack: Vec<NodeRef> = std::mem::take(&mut self.stack);
+        let mut parents: Vec<NodeRef> = std::mem::take(&mut self.parents);
+        stack.push(node.clone());
+        let mut spent: bool = false;
+        while let Some(top) = stack.pop() {
             if !self.spend() {
                 // Spent: counting the node as blocked keeps the answer "unsupported".
-                return true;
+                keep.push(top);
+                spent = true;
+                break;
             }
             let header: &Header = top.header();
-            if self.blocked.contains_key(&header.id) {
-                stack.pop();
+            if self.flags(header) & (BLOCKED | UNBLOCKED) != 0 {
+                keep.push(top);
                 continue;
             }
             // A node support holds outside the region was decided unblocked, and only nodes
             // downstream of a starting point can have become blocked since, as with `supported`.
-            let trusted: bool = self.trust && !self.region.contains_key(&header.id) && is_held(header);
-            if is_anchor(header) || trusted {
-                self.blocked.insert(header.id, false);
-                stack.pop();
+            if is_anchor(header) || self.trusted(header) {
+                self.mark(header, UNBLOCKED);
+                keep.push(top);
                 continue;
             }
-            let list: Parents = parents(&top);
-            let direct: bool = list.iter().any(|parent: &NodeRef| {
-                let parent: &Header = parent.header();
-                (parent.lifetime.scoped.load(Ordering::SeqCst) && !is_anchor(parent))
-                    || self.blocked.get(&parent.id).copied().unwrap_or(false)
-            });
-            let unresolved: Vec<NodeRef> = list
-                .iter()
-                .filter(|parent: &&NodeRef| !self.blocked.contains_key(&parent.header().id))
-                .cloned()
-                .collect();
-            keep.extend(list);
+            let mut direct: bool = false;
+            if let Some(list) = header.parents.lock().as_ref() {
+                for parent in list {
+                    let above: &Header = parent.header();
+                    let flags: u8 = self.flags(above);
+                    if (above.lifetime.scoped.load(Ordering::SeqCst) && !is_anchor(above)) || flags & BLOCKED != 0 {
+                        direct = true;
+                        break;
+                    }
+                    if flags & UNBLOCKED == 0 {
+                        parents.push(parent.clone());
+                    }
+                }
+            }
             if direct {
-                self.blocked.insert(header.id, true);
-                stack.pop();
-            } else if unresolved.is_empty() {
-                self.blocked.insert(header.id, false);
-                stack.pop();
+                self.mark(header, BLOCKED);
+                keep.append(&mut parents);
+                keep.push(top);
+            } else if parents.is_empty() {
+                self.mark(header, UNBLOCKED);
+                keep.push(top);
             } else {
-                stack.extend(unresolved);
+                stack.push(top);
+                stack.append(&mut parents);
             }
         }
-        self.blocked.get(&node.header().id).copied().unwrap_or(false)
+        keep.append(&mut stack);
+        self.stack = stack;
+        self.parents = parents;
+        spent || self.flags(node.header()) & BLOCKED != 0
     }
 }
 

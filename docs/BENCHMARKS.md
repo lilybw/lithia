@@ -94,6 +94,24 @@ about ±5%.
 
 ## History
 
+### Sweeps with marks instead of maps (2026-11-28)
+
+The sweep lock's mean hold per acquisition, `lock_bench.py --stats --locks parking_lot` on 2 cores,
+two runs each, one thread and two:
+
+| Row | Maps | Marks |
+| --- | ---: | ---: |
+| `sweeps` (2 000 effects freed) | 0.80–1.01 ms | 0.48–0.51 ms |
+| `sweep-kept` (2 000 effects kept) | 0.90–0.95 ms | 0.50–0.54 ms |
+| `sweep-turns` | 0.70–0.84 ms | 0.40–0.44 ms |
+| `sweep-100` | 40–67 µs | 20–34 µs |
+| `rebuild` | 17–25 µs | 8–21 µs |
+
+A `sweep-kept` drop, which is all lock, takes 0.61–0.68 ms instead of 1.11–1.22 ms. A sweep used to
+allocate a map entry, three collections per backward search and copies of child and parent lists for
+every node it met; it now marks the nodes and reuses its lists. A drop that frees on 2 cores does not
+move, since freeing outside the lock is most of it there.
+
 ### mimalloc against the system allocator (2026-11-28)
 
 The same 7950X3D and build, `lock_bench.py` without `--stats`, once with the system allocator and once
