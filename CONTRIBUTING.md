@@ -34,10 +34,9 @@ publishes a release candidate, which Cargo picks only when asked for it.
   that lives for the job only; set it up on crates.io for `publish.yml` and the `crates-io`
   environment once both crates exist. The first release needs `auth: token`: a token with only the
   `publish-new` and `publish-update` scopes for the two crates, stored as the `CRATES_IO_PUBLISH`
-  secret (of the repository, or of the environment, which keeps it from other jobs), with its expiry
-  date as the `CRATES_IO_TOKEN_EXPIRES` variable. The job refuses a token that expires more than seven
-  days ahead, or that can read `/api/v1/me`, which only a token not limited by scopes can; afterwards it
-  revokes the token, so each token publishes once.
+  secret (of the repository, or of the environment, which keeps it from other jobs); give it a short
+  expiry, which the job cannot read. The job refuses a token that can read `/api/v1/me`, which only a
+  token not limited by scopes can; afterwards it revokes the token, so each token publishes once.
 - **Afterwards.** The job tags `v<version>` and makes a GitHub release with both packages, the docs and
   the spec PDF, then rebuilds the docs site (not for a pre-release). A run that failed between the two
   crates can be run again: a crate crates.io has is skipped.
