@@ -131,10 +131,15 @@ def parse(text: str) -> list[Section]:
     heading: str | None = None
     counts: list[int] = []
     kind: str = ""
+    measured: str = ""
     for line in text.splitlines():
+        if line.startswith("Commit: "):
+            measured = line[len("Commit: "):].strip()
+            continue
         host: re.Match[str] | None = HOST.match(line.strip())
         if host:
-            sections.append(Section(host[1]))
+            sections.append(Section(host[1] + (f", commit {measured}" if measured else "")))
+            measured = ""
             continue
         if line.startswith("### "):
             heading = line[4:].strip()

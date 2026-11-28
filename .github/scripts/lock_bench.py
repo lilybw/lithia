@@ -11,9 +11,9 @@
 Each lock is a build with `--cfg lithia_sweep_lock="NAME"` in its own target directory under
 target/locks, so switching between them rebuilds nothing twice. `--stats` adds `--cfg lithia_lock_stats`,
 which follows each cell with the lock's acquisitions, mean and longest hold and mean wait; `--features`
-passes the benchmark crate's features to Cargo, such as `mimalloc`. The rows are
-those the sweep lock takes part in, unless `--rows` names others; `LITHIA_BENCH_PIN` passes through.
-The tables also go to target/locks/results.md. The locks (crates/lithia/src/lifetime/sweep_lock.rs):
+passes the benchmark crate's features to Cargo, such as `mimalloc`. The rows are those the sweep lock
+takes part in, unless `--rows` names others; `LITHIA_BENCH_PIN` passes through. The report names the
+commit measured and also goes to target/locks/results.md. The locks (crates/lithia/src/lifetime/sweep_lock.rs):
 
   parking_lot  parking_lot's mutex, unfair unlocks (the default build)
   fair         parking_lot's mutex, every unlock handed to the next waiter
@@ -81,6 +81,14 @@ def run(
     return host, counts, cells
 
 
+def commit() -> str:
+    """The commit measured, marked when the work tree differs from it."""
+    head: subprocess.CompletedProcess[str] = subprocess.run(
+        ["git", "describe", "--always", "--dirty"], cwd=ROOT, capture_output=True, encoding="utf-8", errors="replace"
+    )
+    return head.stdout.strip() or "unknown"
+
+
 def check() -> int:
     """Lints lithia built with each lock other than the default, so none falls behind the code."""
     failed: list[str] = []
@@ -127,7 +135,7 @@ def main(argv: list[str]) -> int:
     counts: list[str] = []
     for lock in locks:
         host, counts, results[lock] = run(lock, rows, threads, "--stats" in argv, features)
-    report: list[str] = [host, ""]
+    report: list[str] = [f"Commit: {commit()}", host, ""]
     for row in rows:
         report += [f"### {row}", "", f"| Lock | {' | '.join(counts)} |", f"|---|{'---|' * len(counts)}"]
         report += [f"| {lock} | {' | '.join(results[lock].get(row, ['?'] * len(counts)))} |" for lock in locks]
