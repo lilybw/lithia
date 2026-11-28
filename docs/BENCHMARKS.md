@@ -144,7 +144,8 @@ What a creation shares, `--rows alloc,counter,create-source` with each allocator
   32 threads as on one, with no lithia lock. `NodeId`'s counter alone accounts for 0.4 µs of the
   creation; the rest is other lines every thread writes. One of them is the runtime's handle: every
   creation clones it, an increment of one shared count, and every free drops it. The `runtime` row
-  measures that alone.
+  measures that alone: with mimalloc, a clone and drop takes 3 ns on one thread and 915 ns on each of
+  32, against 385 ns for the counter.
 
 ### Sweeps with marks instead of maps (2026-11-28)
 
