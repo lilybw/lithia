@@ -1075,6 +1075,8 @@ An async body cannot hold a non-`Send` value, such as a std `MutexGuard`, across
 
 Spawning every run costs more than running a body like `a + b`: about 4 µs against about 1 ns for the body inline (15). The fast path (11.4, step 4) therefore runs ready synchronous runs back to back in the task of the run that readied them, on the same runtime, and packs a wide step's ready runs into a few runner tasks instead of one task each. It changes no API and no result, only which task polls a body; a run on it costs about 1.2 µs (15).
 
+lithia allocates for every node it creates and frees, so the program's allocator shows on many cores. Windows' default heap scales poorly: on a 16-core desktop, creating a node on each of 32 threads at once took 6.6 µs with it and 2.6 µs with mimalloc as the program's global allocator, against 0.55 µs on one thread, and a sweep that frees nothing ran a quarter faster (15). lithia leaves that choice to the program, which makes it with one declaration: `#[global_allocator] static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;`.
+
 ### 11.3 Scopes
 
 - There is no graph object and no central scheduler: nodes link to each other directly, so nodes created anywhere can depend on each other without any declaration.
