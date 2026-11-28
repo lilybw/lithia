@@ -156,10 +156,10 @@ These make nothing fail, and are harmless:
 runs the test named for it, which must fail; `--list` names them. W1–W8 cover the protocol, F1–F5 the
 fast path, S1–S3 support's walks, M1 a sweep's marks, R1–R4 rises and falls without the sweep lock,
 K1–K3 the wakes that end a stopped, retired or freed run, Q1–Q3 the comparator a node takes by
-default, and D1 the drop threads. Two survive, both equivalent to the original: W3 releases a write to a child linked after
-the write's framing, which waits on the written node only through an entry, run or handover of that
-node that releases it as well, so the child reads the same value whichever release comes first; F5
-runs the kept share once either way.
+default, and D1–D2 the drop threads and the runtime drops run in. Two survive, both equivalent to
+the original: W3 releases a write to a child linked after the write's framing, which waits on the
+written node only through an entry, run or handover of that node that releases it as well, so the
+child reads the same value whichever release comes first; F5 runs the kept share once either way.
 
 ### cargo-mutants
 

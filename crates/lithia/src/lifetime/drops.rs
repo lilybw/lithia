@@ -46,7 +46,7 @@ pub(crate) fn drop_owned<K: Send + 'static>(value: K, runtime: Option<&Handle>) 
 }
 
 /// Whether dropping a `K` can run no user code: no drop glue, or a string or byte buffer.
-fn drops_inline<K: 'static>() -> bool {
+pub(crate) fn drops_inline<K: 'static>() -> bool {
     if !std::mem::needs_drop::<K>() {
         return true;
     }
@@ -74,23 +74,21 @@ pub(crate) fn drop_later<T: Send + 'static>(payload: T, runtime: Option<&Handle>
     drop_on_pool(payload, runtime);
 }
 
-/// A payload and the runtime of the node it came from, if any.
-#[cfg(not(lithia_loom))]
-type Pending = (Option<Handle>, Payload);
-
 /// A value or body on its way to be dropped, type-erased.
 type Payload = Box<dyn Any + Send>;
 
-/// Deferred drops gathered on this thread while a gather is open.
+/// Deferred drops gathered on this thread while a gather is open, as one parcel per runtime, so a
+/// runtime's handle is cloned once per parcel rather than once per payload.
 #[cfg(not(lithia_loom))]
 struct Bag {
     depth: u32,
-    pending: Vec<Pending>,
+    parcels: Vec<Parcel>,
+    held: usize,
 }
 
 #[cfg(not(lithia_loom))]
 std::thread_local! {
-    static BAG: RefCell<Bag> = const { RefCell::new(Bag { depth: 0, pending: Vec::new() }) };
+    static BAG: RefCell<Bag> = const { RefCell::new(Bag { depth: 0, parcels: Vec::new(), held: 0 }) };
 }
 
 /// Most payloads a gather holds before handing them on, so a long step keeps its garbage bounded.
@@ -120,14 +118,18 @@ impl Drop for DropBatch {
     fn drop(&mut self) {
         #[cfg(not(lithia_loom))]
         if self.counted {
-            let pending: Vec<Pending> = BAG
+            let parcels: Vec<Parcel> = BAG
                 .try_with(|bag: &RefCell<Bag>| {
                     let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
                     bag.depth -= 1;
-                    if bag.depth == 0 { std::mem::take(&mut bag.pending) } else { Vec::new() }
+                    if bag.depth > 0 {
+                        return Vec::new();
+                    }
+                    bag.held = 0;
+                    std::mem::take(&mut bag.parcels)
                 })
                 .unwrap_or_default();
-            send(pending);
+            parcels.into_iter().for_each(pool::post);
         }
     }
 }
@@ -136,48 +138,30 @@ impl Drop for DropBatch {
 fn drop_on_pool<T: Send + 'static>(payload: T, runtime: Option<&Handle>) {
     QUEUED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let mut loose: Option<Payload> = Some(Box::new(payload));
-    let full: Option<Vec<Pending>> = BAG
+    let full: Option<Vec<Parcel>> = BAG
         .try_with(|bag: &RefCell<Bag>| {
             let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
             if bag.depth == 0 {
                 return None;
             }
             let payload: Payload = loose.take()?;
-            bag.pending.push((runtime.cloned(), payload));
-            (bag.pending.len() >= BAG_LIMIT).then(|| std::mem::take(&mut bag.pending))
+            let id: Option<tokio::runtime::Id> = runtime.map(Handle::id);
+            match bag.parcels.iter_mut().find(|parcel: &&mut Parcel| parcel.runtime.as_ref().map(Handle::id) == id) {
+                Some(parcel) => parcel.payloads.push(payload),
+                None => bag.parcels.push(Parcel { runtime: runtime.cloned(), payloads: vec![payload] }),
+            }
+            bag.held += 1;
+            (bag.held >= BAG_LIMIT).then(|| {
+                bag.held = 0;
+                std::mem::take(&mut bag.parcels)
+            })
         })
         .ok()
         .flatten();
     if let Some(payload) = loose {
         pool::post(Parcel { runtime: runtime.cloned(), payloads: vec![payload] });
     }
-    if let Some(full) = full {
-        send(full);
-    }
-}
-
-/// Parcels being gathered, one per runtime.
-#[cfg(not(lithia_loom))]
-type Parcels = Vec<(Option<Handle>, Parcel)>;
-
-/// Queues gathered payloads as one parcel per runtime.
-#[cfg(not(lithia_loom))]
-fn send(pending: Vec<Pending>) {
-    if pending.is_empty() {
-        return;
-    }
-    let mut parcels: Parcels = Vec::new();
-    for (runtime, payload) in pending {
-        let id: Option<tokio::runtime::Id> = runtime.as_ref().map(Handle::id);
-        match parcels.iter_mut().find(|(known, _): &&mut (Option<Handle>, Parcel)| known.as_ref().map(Handle::id) == id)
-        {
-            Some((_, parcel)) => parcel.payloads.push(payload),
-            None => parcels.push((runtime.clone(), Parcel { runtime, payloads: vec![payload] })),
-        }
-    }
-    for (_, parcel) in parcels {
-        pool::post(parcel);
-    }
+    full.into_iter().flatten().for_each(pool::post);
 }
 
 /// Payloads of one runtime on their way to be dropped, each under its own `catch_unwind`.

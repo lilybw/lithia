@@ -197,6 +197,12 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_drop_that_blocks_holds_up_no_later_drop",
     ),
     Mutation(
+        "D2", "A plain source whose values have drop glue taking no runtime", "crates/lithia/src/expand/create.rs",
+        "        || !crate::lifetime::drops::drops_inline::<K>()\n",
+        "",
+        "edge", "plain_sources_drop_their_values_on_their_own_runtime",
+    ),
+    Mutation(
         "Q1", "No comparator by default for a value type with `PartialEq`", "crates/lithia/src/options.rs",
         "        Some(Equals::plain(|old: &K, new: &K| -> bool { old == new }))\n",
         "        None\n",
