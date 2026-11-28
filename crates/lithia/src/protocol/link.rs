@@ -57,7 +57,7 @@ pub(super) enum Standing {
 }
 
 /// How `node` stands with `creator`; a wait is registered when gated. Locks the creator inside the
-/// node's lock: creators are older, as parents are in `link`. A release landing afterwards resumes it.
+/// node's lock: creators have smaller ids, as parents do in `link`. A release landing afterwards resumes it.
 pub(super) fn standing(node: &NodeRef, creator: Option<&NodeRef>) -> Standing {
     let Some(creator) = creator else {
         return Standing::Free;

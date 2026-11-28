@@ -343,3 +343,31 @@ fn values_drop_on_their_own_nodes_runtime() {
         "{seen:?}"
     );
 }
+
+#[test]
+fn plain_sources_drop_their_values_on_their_own_runtime() {
+    type Seen = std::sync::Arc<std::sync::Mutex<Vec<Option<tokio::runtime::Id>>>>;
+    /// Notes, when dropped, which runtime it dropped on.
+    struct DropsOn(Seen);
+    impl Drop for DropsOn {
+        fn drop(&mut self) {
+            let on: Option<tokio::runtime::Id> =
+                tokio::runtime::Handle::try_current().ok().map(|h: tokio::runtime::Handle| h.id());
+            self.0.lock().unwrap().push(on);
+        }
+    }
+    let rt_a: tokio::runtime::Runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt_b: tokio::runtime::Runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let b_id: tokio::runtime::Id = rt_b.handle().id();
+    let seen: Seen = Default::default();
+    let source: SourceNode<DropsOn> = rt_b.block_on(async { node!(DropsOn(seen.clone()), no_equals) });
+    rt_a.block_on(async {
+        source.set(DropsOn(seen.clone())); // the first value drops on the source's runtime, B
+        drop(source); // and so does the second
+        let _ = lithia::test::live_nodes().await;
+    });
+    let seen: Vec<Option<tokio::runtime::Id>> = seen.lock().unwrap().clone();
+    assert_eq!(seen, vec![Some(b_id), Some(b_id)]);
+}

@@ -10,12 +10,26 @@ magnitude and relative costs: measure on your own machine before relying on them
 The spec rows run on one to four threads. `cargo bench -p lithia-bench --bench scaling` runs only when
 asked for, and measures lithia's shared state as threads are added: one column per thread count, the
 powers of two up to the machine's hardware threads and that count itself, or the counts in
-`LITHIA_BENCH_THREADS=1,8,64`. `LITHIA_BENCH` picks rows, as for the spec rows.
+`LITHIA_BENCH_THREADS=1,8,64`. `LITHIA_BENCH` picks rows, as for the spec rows. `LITHIA_BENCH_PIN=dense`
+pins worker `i` to logical CPU `i`, and `spread` to every other logical CPU first, which on most machines
+is one per physical core first; a build with `RUSTFLAGS="--cfg lithia_lock_stats"` follows each cell with
+what the sweep lock went through: acquisitions, mean and longest hold, mean wait; and `--features mimalloc`
+runs it on mimalloc instead of the system allocator, which tells the allocator's share of a cost. Rows that time one
+operation per thread give its median and, in brackets, the fastest and slowest thread: a wide range is
+threads waiting for each other.
 
 | Row | Shared state | A cell is | Reads well when |
 | --- | --- | --- | --- |
 | `last-handle` | the sweep lock | per last-handle drop, one dropping body per thread | flat: no contention |
-| `sweeps` | the sweep lock | per creation / per sweep, each thread creating 2 000 effects support holds, then all dropping their hubs at once | flat |
+| `sweeps` | the sweep lock, freeing | per creation / per hub drop (sweep and freeing), each thread creating 2 000 effects support holds, then all dropping their hubs at once | flat |
+| `sweep-10`, `sweep-100` | the sweep lock, freeing | per hub drop, with 10 or 100 effects per hub | flat |
+| `sweep-kept` | the sweep lock | per hub drop whose 2 000 effects also read an anchored source: the sweep walks them and lets go of none, so nothing is freed | flat |
+| `sweep-turns` | freeing, the allocator | per hub drop of 2 000 effects, the hubs dropped one at a time, so sweeps never overlap | flat: one sweep alone |
+| `churn` | all of them | per cycle of a hub and 10 effects created, flushed and dropped, 200 per thread | flat |
+| `create-source` | ids, the allocator | per creation / per free of plain source nodes, which link to nothing | flat |
+| `create-shared` | a hub's subscriber list | per effect created on one hub every thread shares | rising: one hub is one lock |
+| `alloc` | the allocator, no lithia | per allocation / per free of a node-sized box | flat |
+| `counter` | one atomic, no lithia | per addition to one shared counter, as each creation adds to `NodeId`'s | rising: it is one cache line |
 | `clock` | the version clock | per write, each thread writing a node of its own | flat |
 | `readers` | value cells | per write rerunning a 10-node chain on 2 workers, while that many threads read it | flat |
 | `fan-out` | runner tasks | per write to 1 000 children, on that many workers | falling: workers help |
@@ -23,7 +37,23 @@ powers of two up to the machine's hardware threads and that count itself, or the
 | `rebuild` | generations, drops | per rerun rebuilding 100 children, on that many workers | flat |
 
 A sweep-lock row that rises with threads while `clock` stays flat points at the sweep lock rather than at
-the machine. Record a run here with the machine's model and core count, as in the history below.
+the machine; with the lock's figures, a hold that stays flat while the wait grows is the lock's queue, a
+hold that grows is work under it, and a cell that grows while both stay small is elsewhere: `alloc` and
+`counter` show what the allocator and one shared counter cost alone. Record a run here with the machine's model and core count, as in the history below.
+
+### Comparing sweep locks
+
+`python3 .github/scripts/lock_bench.py` runs the rows the sweep lock takes part in (or those after
+`--rows`) once per lock, with the lock's figures under `--stats`, each built with `--cfg
+lithia_sweep_lock="NAME"` in its own directory under `target/locks`, and prints a table per row with a
+lock on each line; `--locks` and `--threads` narrow it. The locks: `parking_lot`'s mutex as it is (the
+default), the same handing every unlock to the next waiter (`fair`), the standard library's (`std`),
+`parking_lot`'s tried for about ten microseconds before parking (`spin`), and a ticket lock that spins,
+then yields, and never parks (`ticket`). `check.py full` lints lithia built with each.
+
+`python3 .github/scripts/bench_plot.py RESULTS.txt --out plot.html` charts the output of either, saved
+to a file: a chart per row and measure against the thread count, the median thread as a line and the
+fastest to the slowest as a band, and the lock's hold and wait under `--stats`.
 
 ## Current figures
 
@@ -63,6 +93,204 @@ about ±5%.
 - Mesh run counts vary with scheduling and stay far below n².
 
 ## History
+
+### Fewer changes to the runtime handle's count, on the 7950X3D (2026-11-28)
+
+`create-source` with mimalloc, `parking_lot`, on fdd1460 against 11491b9 (median thread, create / free):
+
+| Threads | 11491b9 | fdd1460 |
+| ---: | ---: | ---: |
+| 1 | 324 / 142 ns | 267 / 144 ns |
+| 8 | 910 / 825 ns | 594 / 246 ns |
+| 16 | 1.73 / 1.39 µs | 1.66 / 0.33 µs |
+| 32 | 2.79 / 1.94 µs | 2.64 / 0.63 µs |
+
+A free on many threads is three to four times as fast: a plain source of numbers no longer holds the
+runtime's handle, and no freed node copies it. Creation at 32 threads hardly moves. What it still
+shares is `NodeId`'s counter, 388 ns at 32 threads, and the allocator, about 360 ns per allocation.
+
+### Shared counts out of the sweep's loop, on the 7950X3D (2026-11-28)
+
+`lock_bench.py --stats` on 11491b9 against 7113ec8, system allocator; ranges over the five locks:
+
+| Row | 7113ec8 | 11491b9 |
+| --- | ---: | ---: |
+| `sweeps`, lock held per drop, 1 thread | 0.29–0.40 ms | 0.27–0.32 ms |
+| `sweeps`, lock held per drop, 32 threads | 1.3–2.0 ms | 1.4–2.0 ms |
+| `sweeps`, waited per drop, 32 threads | 18–27 ms | 17–27 ms |
+| `sweep-kept`, per drop, 32 threads | 15–20 ms | 15–19 ms |
+| `sweep-turns`, lock held, 1 and 32 threads | 0.27–0.35, 0.85–0.93 ms | 0.27–0.31, 0.89–0.91 ms |
+
+- Within noise: the shared counts were not what lengthens a hold on many threads.
+- `sweep-turns` shows what does. Its sweeps never overlap (they wait 20–50 ns), yet a hold is three
+  times as long with 32 graphs alive as with one: the same 2 000 nodes, read from memory instead of
+  cache. Overlapping sweeps (`sweeps`) add about half again.
+- What remains at 32 threads is the lock's serial work: 32 holds of about 1.5 ms each, which the
+  median drop waits half of.
+
+### Marks on the 7950X3D, and what creation shares (2026-11-28)
+
+`lock_bench.py --stats` on 7113ec8 against the run before it on 3574d3b, system allocator; ranges over
+the five locks:
+
+| Row | 1 thread: before → marks | 32 threads: before → marks |
+| --- | ---: | ---: |
+| `sweeps`, lock held per drop | 0.68–0.72 → 0.29–0.40 ms | 1.8–2.8 → 1.3–2.0 ms |
+| `sweeps`, waited per drop | 0 | 26–40 → 18–27 ms |
+| `sweep-kept`, per drop | 0.94–1.45 → 0.35–0.42 ms | 27–37 → 15–20 ms |
+| `sweep-turns`, lock held | 0.68–0.77 → 0.27–0.35 ms | 1.5 → 0.85–0.93 ms |
+| `churn`, lock held per cycle | 3.0–4.0 → 1.8–2.1 µs | 9.7–15 → 5.5–9.0 µs |
+
+The hold halves on one thread, as here, but at 32 threads it is still four times the one-thread hold.
+A sweep changed two counts every thread shares for each node it let go of, under the lock: `LET_GO`,
+which every free and rise reads or changes too, and its site's count of held nodes, which every
+creation at that site raises. Now `LET_GO` changes once per sweep, and the site counts after the
+lock.
+
+What a creation shares, `--rows alloc,counter,create-source` with each allocator (median thread):
+
+| Row | 1 thread | 32 threads, system | 32 threads, mimalloc |
+| --- | ---: | ---: | ---: |
+| `alloc`, a node-sized box: allocate / free | 273 / 77 ns (mimalloc 97 / 6) | 1.68 µs / 324 ns | 357 / 13 ns |
+| `counter`, one shared `fetch_add` | 1 ns | 386 ns | 405 ns |
+| `create-source`: create / free | 418 / 268 ns (mimalloc 273 / 135) | 3.74 / 4.71 µs | 2.44 / 1.85 µs |
+
+- With mimalloc, a plain source node still costs 9 times as much to create, and 14 times to free, at
+  32 threads as on one, with no lithia lock. `NodeId`'s counter alone accounts for 0.4 µs of the
+  creation; the rest is other lines every thread writes. One of them is the runtime's handle: every
+  creation clones it, an increment of one shared count, and every free drops it. The `runtime` row
+  measures that alone: with mimalloc, a clone and drop takes 3 ns on one thread and 915 ns on each of
+  32, against 385 ns for the counter.
+
+### Sweeps with marks instead of maps (2026-11-28)
+
+The sweep lock's mean hold per acquisition, `lock_bench.py --stats --locks parking_lot` on 2 cores,
+two runs each, one thread and two:
+
+| Row | Maps | Marks |
+| --- | ---: | ---: |
+| `sweeps` (2 000 effects freed) | 0.80–1.01 ms | 0.48–0.51 ms |
+| `sweep-kept` (2 000 effects kept) | 0.90–0.95 ms | 0.50–0.54 ms |
+| `sweep-turns` | 0.70–0.84 ms | 0.40–0.44 ms |
+| `sweep-100` | 40–67 µs | 20–34 µs |
+| `rebuild` | 17–25 µs | 8–21 µs |
+
+A `sweep-kept` drop, which is all lock, takes 0.61–0.68 ms instead of 1.11–1.22 ms. A sweep used to
+allocate a map entry, three collections per backward search and copies of child and parent lists for
+every node it met; it now marks the nodes and reuses its lists. A drop that frees on 2 cores does not
+move, since freeing outside the lock is most of it there.
+
+### mimalloc against the system allocator (2026-11-28)
+
+The same 7950X3D and build, `lock_bench.py` without `--stats`, once with the system allocator and once
+with `--features mimalloc`. Each cell is the range over the five locks; `ticket`'s outliers aside.
+
+| Row | 1 thread: system → mimalloc | 32 threads: system → mimalloc |
+| --- | ---: | ---: |
+| `sweeps`, per creation | 654–717 → 537–572 ns | 6.4–6.8 → 2.3–2.9 µs |
+| `sweeps`, per drop | 2.2–2.4 → 1.4–1.5 ms | 31–32 → 18–40 ms |
+| `sweep-kept`, per drop | 0.90–1.00 → 0.61–0.79 ms | 26–28 → 17–22 ms |
+| `churn`, per cycle | 26–36 → 25–33 µs | 0.32–0.49 → 0.22–0.55 ms |
+| `create-shared`, per creation | 518–612 → 332–509 ns | 25–26 → 20–22 µs |
+| `rebuild`, per rerun | 141–148 → 113–119 µs | 139–162 → 108–126 µs |
+
+- Most of what creation lost on many threads was Windows' heap: at 32 threads a creation costs 2.6 µs
+  with mimalloc instead of 6.6. Against 0.55 µs on one thread, the rest is lithia's own shared state.
+- A sweep that keeps everything is a quarter faster: it allocates its maps under the sweep lock.
+- Drops at 32 threads and creation on a shared hub hardly move: they wait for a lock.
+
+### Drop threads on the 7950X3D (2026-11-28)
+
+`lock_bench.py --stats` on 753a3f3, system allocator. Each after is the range over the five locks, with
+`ticket` in brackets where it is slower than all of them; the lock's figures are `parking_lot`'s.
+Before is `parking_lot` in the entry below.
+
+| Row | 1 thread, before → after | 32 threads, before → after | Lock at 32: held, waited |
+| --- | ---: | ---: | ---: |
+| `sweeps`, per drop | 13.6 → 2.1–2.5 ms | 235 → 31–42 ms (ticket 69) | 2.0 ms, 26 ms |
+| `sweep-100`, per drop | 2.22 ms → 99–137 µs (381) | 17.7 → 1.3–2.9 ms (4.3) | 0.11 ms, 1.5 ms |
+| `sweep-10`, per drop | 245 → 17–73 µs | 2.36 → 0.15–0.29 ms (0.43) | 13 µs, 175 µs |
+| `sweep-turns`, per drop | 17.3 → 2.1–3.9 ms (4.6) | 40 → 3.7–5.9 ms | 1.5 ms, 0 |
+| `churn`, per cycle | 59 → 22–33 µs (50) | 1.17 → 0.30–0.48 ms (0.54) | 10 µs, 337 µs |
+| `sweep-kept`, per drop | 0.93 ms, unchanged | 27.5 ms, unchanged | 2.0 ms, 26 ms |
+| `create-shared`, per creation | 590 ns, unchanged | 25 µs, unchanged | |
+
+- Sweeps that free are 3 to 20 times as fast on one thread, and 6 to 15 times at 32.
+- Now the sweep lock is most of what remains on many threads: at 32, a 2 000-effect drop waits 26 of its
+  31–42 ms for it, a churn cycle 337 of 483 µs. A hold of the same work grows from 0.7 ms on one
+  thread to 2 ms at 32.
+- Creation is unchanged, 640 ns on one thread and 6.9 µs at 32, and so is creation on a shared hub.
+- The second run's `--features mimalloc` was ignored: `lock_bench.py` did not pass it on, and now
+  refuses arguments it does not know.
+
+### The sweep lock's own figures, and drop threads (2026-11-28)
+
+The same 7950X3D, system allocator, `lock_bench.py --stats`; `parking_lot` shown, the other four within
+the run-to-run spread of it, as before. Each cell is the median thread's time, then the lock's mean hold
+and mean wait per acquisition:
+
+| Row | 1 | 8 | 32 |
+| --- | ---: | ---: | ---: |
+| `sweeps`, per drop | 13.6 ms; 0.77 ms, 0 | 70.1 ms; 1.35 ms, 3.5 ms | 235 ms; 1.74 ms, 22.6 ms |
+| `sweep-kept`, per drop | 0.95 ms; 0.76 ms, 0 | 4.7 ms; 1.12 ms, 3.0 ms | 28.7 ms; 1.61 ms, 23.6 ms |
+| `sweep-100`, per drop | 2.22 ms; 40 µs, 0 | 7.1 ms; 43 µs, 118 µs | 17.7 ms; 68 µs, 0.99 ms |
+| `sweep-10`, per drop | 245 µs; 10 µs, 0 | 781 µs; 9 µs, 33 µs | 2.36 ms; 11 µs, 164 µs |
+| `churn`, per cycle | 59 µs; 4.5 µs, 0 | 393 µs; 8.5 µs, 3.0 µs | 1.17 ms; 12.2 µs, 52 µs |
+| `create-shared`, per creation | 654 ns | 3.6 µs | 25.5 µs |
+
+With mimalloc, `last-handle` stays at 21–26 ns and `clock` rises from 306 ns to 834 ns per write.
+
+- Where a sweep frees, the lock is a tenth of a drop's time at 32 threads and a twentieth on one: a
+  hub of 10 effects took 245 µs to drop while holding the lock for 10 µs. The rest was tokio's blocking
+  pool, whose threads woke and contended for each parcel of 64 bodies a sweep handed on: one 2 000-effect
+  drop made 45 000 futex calls on this container. Deferred drops now go to lithia's own drop threads
+  (spec §10.3). On 2 cores, medians of three alternated runs, one thread and two:
+
+  | Row | Blocking pool | Drop threads |
+  | --- | ---: | ---: |
+  | `sweeps`, per drop | 22.4 ms; 21.7 ms | 5.4 ms; 5.5 ms |
+  | `sweep-100`, per drop | 1.59 ms; 1.49 ms | 106 µs; 88 µs |
+  | `sweep-10`, per drop | 123 µs; 207 µs | 36 µs; 14 µs |
+  | `sweep-turns`, per drop | 22.0 ms; 22.3 ms | 5.6 ms; 5.7 ms |
+  | `churn`, per cycle | 104 µs; 213 µs | 37 µs; 44 µs |
+
+  `sweep-kept`, `create-source` and `rebuild` free nothing through the pool and do not move.
+- Where a sweep keeps everything, the lock is the time: at 32 threads 24 of 29 ms are spent waiting,
+  and the hold itself doubles, the same work done with 31 other sweeps in flight.
+- Creation on one shared hub grows 40 times by 32 threads, without the sweep lock: each new child
+  takes the hub's scheduling lock to subscribe.
+
+### Sweep lock taken only where something changes, and five locks compared (2026-11-28)
+
+The same 7950X3D, at f91a039 on `optimizations/locking`: rises from zero and falls on a supported node
+take no lock (spec §10.1). `python3 .github/scripts/lock_bench.py`, one run per lock:
+
+| Row | Lock | 1 | 2 | 4 | 8 | 16 | 32 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `last-handle`, per drop | `parking_lot` | 20 ns | 21 ns | 21 ns | 21 ns | 22 ns | 26 ns |
+| | `fair` | 20 ns | 21 ns | 20 ns | 21 ns | 23 ns | 26 ns |
+| | `std` | 20 ns | 20 ns | 20 ns | 21 ns | 24 ns | 24 ns |
+| | `spin` | 22 ns | 20 ns | 20 ns | 21 ns | 22 ns | 26 ns |
+| | `ticket` | 20 ns | 21 ns | 20 ns | 20 ns | 24 ns | 24 ns |
+| `sweeps`, per creation / per sweep | `parking_lot` | 645 ns / 14.53 ms | 626 ns / 6.17 ms | 725 ns / 35.08 ms | 897 ns / 67.73 ms | 3.11 µs / 151.96 ms | 6.58 µs / 293.81 ms |
+| | `fair` | 646 ns / 20.63 ms | 665 ns / 4.45 ms | 721 ns / 22.97 ms | 1.45 µs / 148.78 ms | 2.78 µs / 138.57 ms | 6.84 µs / 242.84 ms |
+| | `std` | 678 ns / 10.22 ms | 618 ns / 14.49 ms | 750 ns / 44.88 ms | 1.03 µs / 79.74 ms | 3.01 µs / 222.91 ms | 6.54 µs / 383.80 ms |
+| | `spin` | 684 ns / 14.62 ms | 610 ns / 16.09 ms | 771 ns / 37.30 ms | 977 ns / 129.50 ms | 2.89 µs / 173.00 ms | 6.45 µs / 583.35 ms |
+| | `ticket` | 702 ns / 16.28 ms | 652 ns / 17.07 ms | 786 ns / 49.25 ms | 1.04 µs / 74.83 ms | 2.90 µs / 134.01 ms | 6.38 µs / 362.01 ms |
+| `rebuild`, per rerun | `parking_lot` | 151.49 µs | 141.63 µs | 129.49 µs | 151.28 µs | 146.14 µs | 145.21 µs |
+| | `fair` | 154.99 µs | 145.50 µs | 130.57 µs | 145.39 µs | 146.94 µs | 137.16 µs |
+| | `std` | 149.75 µs | 138.83 µs | 146.58 µs | 139.30 µs | 141.15 µs | 145.05 µs |
+| | `spin` | 151.14 µs | 138.69 µs | 134.92 µs | 153.63 µs | 139.28 µs | 137.49 µs |
+| | `ticket` | 151.06 µs | 144.53 µs | 136.30 µs | 139.16 µs | 139.30 µs | 148.29 µs |
+
+- A last-handle drop on a supported node no longer takes the lock: 20 ns on one thread instead of 311 ns,
+  and 26 ns on each of 32 instead of 91 µs.
+- The lock makes no difference beyond run-to-run noise in any row, so `parking_lot` stays.
+- What still grows is real work. 32 sweeps of 2 000 nodes each wait about half of 32 sweeps' work in
+  turn, as one lock predicts, whichever lock it is. A creation costs ten times as much at 32 threads,
+  though it takes the sweep lock nowhere: the allocator (Windows' heap) and the shared counters a
+  creation touches (the `NodeId` counter, a per-site count) are the suspects, for a profile to confirm.
+  A sweep's figure is the whole `drop(hub)`: the sweep and freeing the 2 000 effects.
 
 ### Thread scaling on a 16-core desktop (2026-11-28)
 

@@ -30,7 +30,7 @@ EXTENDS Naturals, Sequences, FiniteSets, TLC
 
 CONSTANTS
     N,          \* nodes are 1..N, numbered in NodeId (topological) order
-    Parents,    \* [1..N -> SUBSET 1..N]: every parent is older than its child
+    Parents,    \* [1..N -> SUBSET 1..N]: every parent has a smaller id than its child
     Sources,    \* nodes without a body, written from outside or by bodies
     Async,      \* derived nodes whose runs may suspend and poll again
     Generators, \* async nodes whose bodies yield items: a yield publishes and keeps the run's tokens

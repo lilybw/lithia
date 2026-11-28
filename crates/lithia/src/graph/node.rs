@@ -255,7 +255,8 @@ impl<K: NodeValue> Drop for Node<K> {
         sched.trace.clear();
         let generation: Vec<NodeRef> = sched.release_all();
         tokens.close();
-        let runtime: Option<Handle> = header.runtime.clone();
+        // Taken, not cloned: its count is one every thread on the runtime changes.
+        let runtime: Option<Handle> = header.runtime.take();
         if let Some(value) = self.value.swap(None) {
             crate::lifetime::drops::drop_value(value, runtime.as_ref());
         }

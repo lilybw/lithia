@@ -91,15 +91,15 @@ fn refresh<K: NodeValue>(
 ) {
     let header: &Header = &node.header;
     crate::lifetime::support::add_anchors(header, 1, || node.clone());
-    let runtime: Option<Handle> = header.runtime.clone();
+    let runtime: Option<&Handle> = header.runtime.as_ref();
     if let Some(old) = node.adopt_equals(equals) {
-        old.release(runtime.as_ref());
+        old.release(runtime);
     }
     match header.kind {
         Kind::Source => {
             // A write the node's `equals` may still find equal; a ghost is left alone.
             let _ = node.write(false, move |_: &K| value);
-            inputs.release(runtime.as_ref());
+            inputs.release(runtime);
             return;
         }
         Kind::Derived => {}
@@ -126,13 +126,13 @@ fn refresh<K: NodeValue>(
         context::record_refresh(&erased);
     }
     if let Some(old) = old {
-        crate::lifetime::drops::drop_later(old, runtime.as_ref());
+        crate::lifetime::drops::drop_later(old, runtime);
     }
     if let Some(old) = old_inputs {
-        old.release(runtime.as_ref());
+        old.release(runtime);
     }
     // The unused initial value; only one whose drop can run user code leaves this thread.
-    crate::lifetime::drops::drop_owned(value, runtime.as_ref());
+    crate::lifetime::drops::drop_owned(value, runtime);
 }
 
 /// A reclaimed node keeps its lineage, which the creator's next run then finds too.
@@ -174,7 +174,13 @@ fn new_node<K: NodeValue>(
             (Some(key), Some(inputs))
         }
     };
-    let runtime: Option<Handle> = runtime_for(kind, site);
+    // A plain source whose values, comparator and key never drop off the protocol never uses its
+    // runtime, so it takes no share of the handle's count, which every thread on the runtime changes.
+    let needs_runtime: bool = kind != Kind::Source
+        || key.is_some()
+        || !crate::lifetime::drops::drops_inline::<K>()
+        || options.equals.as_ref().is_some_and(Equals::owns_data);
+    let runtime: Option<Handle> = if needs_runtime { runtime_for(kind, site) } else { None };
     let sync_body: bool = matches!(body, Some(Body::Sync(_)));
     let mut parents: Parents = Vec::with_capacity(deps.len());
     for dep in deps {
@@ -255,6 +261,7 @@ fn new_node<K: NodeValue>(
                 held_by: Mutex::new(None),
                 writers: Mutex::new(Vec::new()),
                 lease: Mutex::new(if kind == Kind::AsyncSource { captured.2.clone() } else { None }),
+                mark: crate::lifetime::support::Mark::default(),
             },
             keyed: KeyedState { key, inputs: Mutex::new(inputs), undecided: AtomicBool::new(false) },
             diag: DiagState::new(warn_first_run),

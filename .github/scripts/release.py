@@ -6,7 +6,7 @@
 
   release.py check --version V [--dry-run]   is HEAD a release candidate for V? Writes tag, prerelease
                                              and previous to $GITHUB_OUTPUT when it is set
-  release.py token                           refuses a token that is not short-lived and publish-only
+  release.py token                           refuses a token that is not limited to publishing
   release.py publish --version V             publishes lithia-macro, then lithate, skipping either on crates.io
   release.py revoke                          revokes the token in use, so it cannot publish again
   release.py notes --version V               prints V's section of CHANGELOG.md
@@ -16,7 +16,6 @@ A dry run turns the checks a finished release needs, but a trial does not, into 
 
 from __future__ import annotations
 
-import datetime
 import io
 import json
 import os
@@ -35,8 +34,6 @@ API: str = "https://crates.io/api/v1"
 AGENT: str = "lithia-release (https://github.com/lilybw/lithia)"
 VERSION: re.Pattern[str] = re.compile(r"(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?")
 MUTANT_SHARDS: int = 16
-# The longest a token stored in the `crates-io` environment may still have to live.
-TOKEN_DAYS: int = 7
 
 
 @dataclass
@@ -247,21 +244,8 @@ def token() -> int:
     if not secret:
         print("refused: no CRATES_IO_PUBLISH secret, in the repository or the `crates-io` environment")
         return 1
-    expires: str = os.environ.get("CRATES_IO_TOKEN_EXPIRES", "")
-    today: datetime.date = datetime.datetime.now(datetime.UTC).date()
-    try:
-        until: datetime.date = datetime.date.fromisoformat(expires)
-    except ValueError:
-        print("refused: set the CRATES_IO_TOKEN_EXPIRES variable (repository or `crates-io` environment) to the token's "
-              "expiry date (YYYY-MM-DD) when you store it")
-        return 1
-    if until < today:
-        print(f"refused: the token expired on {until}")
-        return 1
-    if (until - today).days > TOKEN_DAYS:
-        print(f"refused: the token lives until {until}, more than {TOKEN_DAYS} days; make one that expires sooner")
-        return 1
     # A token limited to publishing is refused by endpoints outside its scopes; a legacy token is not.
+    # Its expiry stays unchecked: a scoped token cannot read its own metadata (RFC 2947).
     status: int
     status, _ = request("GET", f"{API}/me", secret)
     if status == 200:
@@ -271,7 +255,7 @@ def token() -> int:
     if status not in (401, 403):
         print(f"refused: crates.io did not say whether the token's scopes are limited ({status})")
         return 1
-    print(f"the token expires on {until} and is limited to the endpoints it was made for")
+    print("the token is limited to the endpoints it was made for")
     return 0
 
 

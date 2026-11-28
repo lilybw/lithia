@@ -19,9 +19,14 @@ None.
 
 ## Performance
 
-- One process-wide lock serialises sweeps, rises of anchor counts from zero and writer registration,
-  and it contends: on a 16-core Ryzen 9 7950X3D, a last-handle drop takes 311 ns on one thread and
-  91 µs on each of 32 at once (`docs/BENCHMARKS.md`). The version clock, by contrast, scales.
+- One process-wide lock serialises sweeps that may let go of nodes: on a 16-core Ryzen 9 7950X3D, 32
+  threads each sweeping 2 000 effects that stay alive spend 24 of 29 ms waiting for each other
+  (`docs/BENCHMARKS.md`). Where a sweep frees, most of its time was tokio's blocking pool, which deferred
+  drops no longer use. Rises and falls that change nothing take no lock.
+- Creating children on one hub that many threads share grows 40 times by 32 threads: each takes the
+  hub's scheduling lock to subscribe.
+- A creation costs ten times as much on each of 32 threads as on one, though it takes no lithia lock;
+  not profiled yet.
 
 ## Gaps in verification
 

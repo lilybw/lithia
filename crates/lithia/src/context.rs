@@ -82,8 +82,11 @@ impl Frame {
 
 /// A plain tokio task and the scope its writes go to.
 type TaskScope = (tokio::task::Id, Weak<Scope>);
-/// The scope of each plain task that wrote, by task.
-type TaskScopes = BTreeMap<tokio::task::Id, Weak<Scope>>;
+/// The scope of each plain task that wrote, by task id, and the size at which gone ones are pruned next.
+struct TaskScopes {
+    map: BTreeMap<tokio::task::Id, Weak<Scope>>,
+    prune_at: usize,
+}
 /// The scope this thread's writes go to outside any task.
 type ThreadScope = Option<Arc<Scope>>;
 
@@ -156,7 +159,8 @@ pub(crate) fn detached_scope() -> Arc<Scope> {
 
 /// Scopes of tasks lithia did not start, by task id.
 #[allow(clippy::disallowed_types)] // loom models run no tokio tasks
-static TASK_SCOPES: parking_lot::Mutex<TaskScopes> = parking_lot::Mutex::new(BTreeMap::new());
+static TASK_SCOPES: parking_lot::Mutex<TaskScopes> =
+    parking_lot::Mutex::new(TaskScopes { map: BTreeMap::new(), prune_at: 64 });
 
 fn task_scope(id: tokio::task::Id) -> Arc<Scope> {
     // A live cached scope is the one the map holds: an entry is replaced only once its scope is gone.
@@ -173,17 +177,19 @@ fn task_scope(id: tokio::task::Id) -> Arc<Scope> {
         return scope;
     }
     let scope: Arc<Scope> = {
-        let mut map: parking_lot::MutexGuard<'_, TaskScopes> = TASK_SCOPES.lock();
-        match map.get(&id).and_then(Weak::upgrade) {
+        let mut scopes: parking_lot::MutexGuard<'_, TaskScopes> = TASK_SCOPES.lock();
+        match scopes.map.get(&id).and_then(Weak::upgrade) {
             Some(scope) => scope,
             None => {
-                if map.len() >= 64 {
-                    map.retain(|_, weak: &mut Weak<Scope>| weak.strong_count() > 0);
+                // Pruned when the map has doubled since, so many live tasks prune in amortized O(1).
+                if scopes.map.len() >= scopes.prune_at {
+                    scopes.map.retain(|_, weak: &mut Weak<Scope>| weak.strong_count() > 0);
+                    scopes.prune_at = (scopes.map.len() * 2).max(64);
                 }
                 // Open epochs hold their scope, so a flush finds it while work remains; once the
                 // scope is gone there is nothing left to wait for, and a fresh one is equivalent.
                 let scope: Arc<Scope> = Scope::new();
-                map.insert(id, Arc::downgrade(&scope));
+                scopes.map.insert(id, Arc::downgrade(&scope));
                 scope
             }
         }

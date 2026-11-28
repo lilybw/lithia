@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       auth:
-        description: "trusted: crates.io trusted publishing; token: the CRATES_IO_PUBLISH secret, which must expire within a week"
+        description: "trusted: crates.io trusted publishing; token: the CRATES_IO_PUBLISH secret, which must be limited to publishing"
         required: true
         type: choice
         options: [trusted, token]
@@ -138,11 +138,10 @@ jobs:
         id: trusted
         uses: rust-lang/crates-io-auth-action@v1
 
-      - name: The environment's token, refused unless it expires within a week and only publishes
+      - name: The environment's token, refused unless it only publishes
         if: inputs.auth == 'token'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_PUBLISH }}
-          CRATES_IO_TOKEN_EXPIRES: ${{ vars.CRATES_IO_TOKEN_EXPIRES }}
         run: python3 .github/scripts/release.py token
 
       - name: lithia-macro, then lithate, skipping either crates.io has

@@ -113,7 +113,7 @@ impl Open {
             ran += 1;
             // Boxed only when it does not finish in this poll.
             if let Some(task) = node.clone().run_here(cx) {
-                spawn_task(node.header().runtime.clone(), task);
+                spawn_task(node.header().runtime.as_ref(), task);
             }
             drop(node);
         }
@@ -339,8 +339,8 @@ impl Drop for Runner {
     }
 }
 
-fn spawn_task(runtime: Option<tokio::runtime::Handle>, task: RunTask) {
-    crate::exec::spawn::spawn(runtime.as_ref(), task, crate::exec::spawn::Orphan::Drop);
+fn spawn_task(runtime: Option<&tokio::runtime::Handle>, task: RunTask) {
+    crate::exec::spawn::spawn(runtime, task, crate::exec::spawn::Orphan::Drop);
 }
 
 /// Spawns a runner as it is, so the runtime boxes it once.

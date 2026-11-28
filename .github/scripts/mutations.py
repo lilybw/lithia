@@ -111,9 +111,15 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "S3", "A rise from zero never walking", "crates/lithia/src/lifetime/support.rs",
-        "    cfg!(lithia_loom) || LET_GO.load(Ordering::SeqCst) != 0\n",
-        "    cfg!(lithia_loom)\n",
+        "    LET_GO.load(Ordering::SeqCst) != 0\n",
+        "    false\n",
         "edge", "an_anchor_that_returns_holds_again_what_support_let_go_of",
+    ),
+    Mutation(
+        "M1", "A search reading the marks another search left", "crates/lithia/src/lifetime/support.rs",
+        "        if word >> 8 == search { (word & 0xff) as u8 } else { 0 }\n",
+        "        if true { (word & 0xff) as u8 } else { 0 }\n",
+        "edge", "a_scoped_node_that_is_an_anchor_again_holds_what_depends_on_it",
     ),
     Mutation(
         "K1", "A write stopping a block without waking it", "crates/lithia/src/protocol/lifecycle.rs",
@@ -156,6 +162,45 @@ MUTATIONS: list[Mutation] = [
         "    if !ghost && !served.is_empty() {\n",
         "    if false && !served.is_empty() {\n",
         "edge", "a_runtime_shutting_down_fails_the_strict_children_of_its_runs",
+    ),
+    Mutation(
+        "R1", "A rise from zero without the lock that ignores a sweep under way", "crates/lithia/src/lifetime/support.rs",
+        "        if SWEEPING.load(Ordering::SeqCst) == 0 && !any_let_go() {\n",
+        "        if !any_let_go() {\n",
+        "loom", "a_rise_without_the_lock_races_a_sweep",
+    ),
+    Mutation(
+        "R2", "No fence between a count's fall and the read of its parents' counts", "crates/lithia/src/lifetime/support.rs",
+        "    // Pairs with the sweep's fence: a parent's sweep reads this node's fall, or this reads the parent's.\n"
+        "    crate::sync::fence(Ordering::SeqCst);\n",
+        "",
+        "loom", "a_parent_s_fall_races_a_child_s_skipped_sweep",
+    ),
+    Mutation(
+        "R3", "A fall skipping its sweep for a parent support holds, not only one that anchors",
+        "crates/lithia/src/lifetime/support.rs",
+        "parents.iter().any(|parent: &NodeRef| is_anchor(parent.header())))",
+        "parents.iter().any(|parent: &NodeRef| is_anchor(parent.header()) || is_held(parent.header())))",
+        "loom", "a_parent_s_fall_races_a_child_s_skipped_sweep",
+    ),
+    Mutation(
+        "R4", "A fall skipping its sweep once a node has been scoped", "crates/lithia/src/lifetime/support.rs",
+        "    if !ANY_SCOPED.load(Ordering::SeqCst) && has_anchored_parent(&node) {\n",
+        "    if has_anchored_parent(&node) {\n",
+        "edge", "a_scoped_node_that_is_an_anchor_again_holds_what_depends_on_it",
+    ),
+    Mutation(
+        "D1", "The drop threads' watcher never adds a thread, so a blocked drop holds up those behind it",
+        "crates/lithia/src/lifetime/drops.rs",
+        "            if (stuck || behind) && state.threads < MOST {\n",
+        "            if false && (stuck || behind) && state.threads < MOST {\n",
+        "edge", "a_drop_that_blocks_holds_up_no_later_drop",
+    ),
+    Mutation(
+        "D2", "A plain source whose values have drop glue taking no runtime", "crates/lithia/src/expand/create.rs",
+        "        || !crate::lifetime::drops::drops_inline::<K>()\n",
+        "",
+        "edge", "plain_sources_drop_their_values_on_their_own_runtime",
     ),
     Mutation(
         "Q1", "No comparator by default for a value type with `PartialEq`", "crates/lithia/src/options.rs",
