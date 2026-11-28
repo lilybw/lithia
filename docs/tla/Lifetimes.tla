@@ -22,7 +22,7 @@
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
-    N,          \* nodes are 1..N, numbered in NodeId order: parents are older than their children
+    N,          \* nodes are 1..N, numbered in NodeId order: parents have smaller ids than their children
     T,          \* threads are 1..T
     Parents,    \* [1..N -> SUBSET 1..N]
     Targets,    \* [1..N -> SUBSET 1..N]: what a node's body may write

@@ -16,7 +16,7 @@ pub(crate) trait Bits: Copy {
     fn from_bits(bits: u64) -> Self;
 }
 
-/// Process-unique node identity in creation order; creation order is topological.
+/// Process-unique node identity, larger than the ids of the node's parents and creator.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(NonZeroU64);

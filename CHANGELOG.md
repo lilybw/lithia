@@ -73,6 +73,7 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 | 9.2 | A run that fails after it released its epochs, in a later poll of an async body or after a generator's item, tells its children through child epochs, as an item that changed nothing would: a child under `resilience = NONE` or `PARTIAL` fails with it. It stayed `Ready` until the next change reached it. | TLA+; edge tests |
 | 10.4 | A node disposed of while it is still being created, as a child of a node being disposed, is never held by support: creation stores support's reference under the lock teardown takes it with, and only for a node that is not a ghost. Support held such a ghost until its last handle dropped. | TLA+ |
 | 11.4 | The TLA+ models cover what they left out: `Scheduling.tla` adds generators, panics and resilience, `batches = WHOLE`, creator order, outside and body reflows, and disposal; `Lifetimes.tla` adds keyed nodes, holdovers and ghosts. Nine new properties and ten new models; undoing each new rule fails a model. They found the four faults above. | review; TLA+ |
+| 5.1 | A `NodeId` is only promised to be larger than its parents' and its creator's, not to follow creation order, which leaves room to hand ids out in per-thread blocks. | benchmarks |
 | all | About 24 000 words instead of 41 000: the validation cases live in `crates/validation`, the verification details in `docs/VERIFICATION.md`, the benchmark history in `docs/BENCHMARKS.md` and the changes in this file. | review |
 
 ## 0.4.0
