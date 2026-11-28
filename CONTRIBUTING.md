@@ -17,7 +17,7 @@ Changes reach `nightly` through pull requests; the maintainer may also push dire
 
 ## Publishing to crates.io
 
-[`publish.yml`](.github/workflows/publish.yml) publishes `lithia-macro`, then `lithate`, from a release
+[`publish.yml`](.github/workflows/publish.yml) publishes `lithia-macro`, then `lithia-core`, from a release
 candidate: a `nightly` commit whose `nightly` run passed, and whose full `extended` run, cargo-mutants
 included, passed too (`gh workflow run extended.yml --ref nightly` starts one). The maintainer runs it
 by hand from `nightly` with the version already committed there. A version such as `1.0.0-rc.1`
@@ -45,7 +45,7 @@ publishes a release candidate, which Cargo picks only when asked for it.
 
 | Directory | Package | Holds |
 |---|---|---|
-| `crates/lithia` | `lithate` | The engine and its public API, as the library `lithia` |
+| `crates/lithia` | `lithia-core` | The engine and its public API, as the library `lithia` |
 | `crates/macro` | `lithia-macro` | `node!`, `#[lithia::main]`, `#[lithia::test]` |
 | `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, and the compile-fail cases |
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |

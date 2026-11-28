@@ -227,7 +227,7 @@ SUITES: dict[str, list[str]] = {
     "edge": ["-p", "lithia-test", "--test", "edge"],
     "deep_chain": ["-p", "lithia-test", "--test", "deep_chain"],
     "loom": ["-p", "lithia-test", "--test", "loom", "--release"],
-    "lib": ["-p", "lithate", "--lib"],
+    "lib": ["-p", "lithia-core", "--lib"],
 }
 
 

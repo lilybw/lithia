@@ -1,6 +1,6 @@
 [package]
-# Published as `lithate`, since `lithia` on crates.io is another project; code still names it `lithia`.
-name = "lithate"
+# Published as `lithia-core`, since `lithia` on crates.io is another project; code still names it `lithia`.
+name = "lithia-core"
 description = "Thread-safe, fine-grained reactive engine for Rust on tokio, roughly after Solid 2.0's signal model."
 version.workspace = true
 edition.workspace = true

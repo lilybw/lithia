@@ -144,8 +144,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "lithate"
-version = "0.5.0"
+name = "lithia-bench"
+version = "1.0.0-rc.1"
+dependencies = [
+ "core_affinity",
+ "lithia-core",
+ "mimalloc",
+ "tokio",
+]
+
+[[package]]
+name = "lithia-core"
+version = "1.0.0-rc.1"
 dependencies = [
  "bitflags",
  "futures-core",
@@ -160,18 +170,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "lithia-bench"
-version = "0.5.0"
-dependencies = [
- "core_affinity",
- "lithate",
- "mimalloc",
- "tokio",
-]
-
-[[package]]
 name = "lithia-macro"
-version = "0.5.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -180,9 +180,9 @@ dependencies = [
 
 [[package]]
 name = "lithia-test"
-version = "0.5.0"
+version = "1.0.0-rc.1"
 dependencies = [
- "lithate",
+ "lithia-core",
  "loom",
  "tokio",
  "tracing",
@@ -192,9 +192,9 @@ dependencies = [
 
 [[package]]
 name = "lithia-validation"
-version = "0.5.0"
+version = "1.0.0-rc.1"
 dependencies = [
- "lithate",
+ "lithia-core",
  "lithia-test",
  "tokio",
  "tracing",
