@@ -132,8 +132,11 @@ Still unmeasured on many cores: the allocator (`alloc` row, `--features mimalloc
 1. Done: the lock's figures, approach 4, and mimalloc against Windows' heap, which was most of what
    creation lost on many threads (6.6 µs at 32 threads, 2.6 µs with mimalloc, against 0.55 µs on one).
    Still to run there: the `alloc`, `counter` and `create-source` rows, which split the rest.
-2. The sweep lock's hold, now the larger cost on many threads: 2 (marks, done), then 1 (in-place body
-   drops), 11 (sharded site counts), 3, each with the benchmark before and after.
+2. The sweep lock's hold, now the larger cost on many threads: 2 (marks, done) halved it. On many
+   threads a hold is longer mostly because the nodes come from memory, not cache (`sweep-turns`), so
+   what is left of it is the cache lines a sweep reads per node: the fields it reads are spread over
+   the header, and putting them on one or two lines is 3's work. Then 1 (in-place body drops) and 11
+   (sharded site counts), each with the benchmark before and after.
 3. For sweeps on many threads, freeing or not: 7, modelled in `Lifetimes.tla` first; 8 only if 7 does
    not fit.
 4. For creation on a shared hub: 12.

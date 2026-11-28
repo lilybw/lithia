@@ -94,6 +94,25 @@ about ±5%.
 
 ## History
 
+### Shared counts out of the sweep's loop, on the 7950X3D (2026-11-28)
+
+`lock_bench.py --stats` on 11491b9 against 7113ec8, system allocator; ranges over the five locks:
+
+| Row | 7113ec8 | 11491b9 |
+| --- | ---: | ---: |
+| `sweeps`, lock held per drop, 1 thread | 0.29–0.40 ms | 0.27–0.32 ms |
+| `sweeps`, lock held per drop, 32 threads | 1.3–2.0 ms | 1.4–2.0 ms |
+| `sweeps`, waited per drop, 32 threads | 18–27 ms | 17–27 ms |
+| `sweep-kept`, per drop, 32 threads | 15–20 ms | 15–19 ms |
+| `sweep-turns`, lock held, 1 and 32 threads | 0.27–0.35, 0.85–0.93 ms | 0.27–0.31, 0.89–0.91 ms |
+
+- Within noise: the shared counts were not what lengthens a hold on many threads.
+- `sweep-turns` shows what does. Its sweeps never overlap (they wait 20–50 ns), yet a hold is three
+  times as long with 32 graphs alive as with one: the same 2 000 nodes, read from memory instead of
+  cache. Overlapping sweeps (`sweeps`) add about half again.
+- What remains at 32 threads is the lock's serial work: 32 holds of about 1.5 ms each, which the
+  median drop waits half of.
+
 ### Marks on the 7950X3D, and what creation shares (2026-11-28)
 
 `lock_bench.py --stats` on 7113ec8 against the run before it on 3574d3b, system allocator; ranges over
