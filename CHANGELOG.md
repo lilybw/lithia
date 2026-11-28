@@ -4,15 +4,17 @@
 # Changelog
 
 Every version's changes, newest first. Section numbers refer to that version's design spec in
-[`docs/spec`](docs/spec); "Found by" names what found the need for a change. Nightly releases
-(`v<version>.<n>`) carry the changes of their version as they land.
+[`docs/spec`](docs/spec); "Found by" names what found the need for a change. Until 1.0, nightly
+releases (`v<version>.<n>`) carried the changes of their version as they landed; the `v0.5.0.<n>`
+releases carry part of 1.0.0's.
 
-## 0.5.0 (unreleased)
+## 1.0.0 (unreleased)
 
-v0.5.0 hardens lithia towards v1.0: a TLA+ model of node lifetimes found five faults, all fixed; the
-open questions of v0.4.0 are decided; and the spec is trimmed to what a reader of the design needs,
-with the validation cases, verification details, benchmark history and this changelog kept beside it.
-On crates.io the crate is `lithate`, as `lithia` is taken there; code still names it `lithia`. Versions
+v1.0.0 is the first release on crates.io, as `lithia-core`, since `lithia` is taken there; code names it
+`lithia`. From here lithia follows semantic versioning (README). Since v0.4.0, a TLA+ model of node
+lifetimes found five faults, all fixed; the open questions of v0.4.0 are decided; freeing and the sweep
+lock scale to many threads; and the spec is trimmed to what a reader of the design needs, with the
+validation cases, verification details, benchmark history and this changelog kept beside it. Versions
 are published from `nightly` by `publish.yml`, and pushes to `nightly` are no longer released.
 
 | Section | Change | Found by |

@@ -1,4 +1,4 @@
-# LITHIA design spec v0.5.0
+# LITHIA design spec v1.0.0
 
 2026-11-28 · Lily
 
@@ -1262,7 +1262,7 @@ Two changes would alter stated behaviour, so they come as options or in a major 
 
 ## 17. Open questions
 
-None is left to settle before 1.0. These are additive, so they can wait for a minor release:
+These are additive, so each can come in a minor release:
 
 - Write cycles in rounds, as an option a node opts into, so that run counts are fixed? Run counts in an eight-way binding mesh vary with scheduling, from 15 to 58 (7.4, 15).
 - Keep the token stream in release builds, or only behind a diagnostics feature?
