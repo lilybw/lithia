@@ -94,6 +94,21 @@ about ±5%.
 
 ## History
 
+### Fewer changes to the runtime handle's count, on the 7950X3D (2026-11-28)
+
+`create-source` with mimalloc, `parking_lot`, on fdd1460 against 11491b9 (median thread, create / free):
+
+| Threads | 11491b9 | fdd1460 |
+| ---: | ---: | ---: |
+| 1 | 324 / 142 ns | 267 / 144 ns |
+| 8 | 910 / 825 ns | 594 / 246 ns |
+| 16 | 1.73 / 1.39 µs | 1.66 / 0.33 µs |
+| 32 | 2.79 / 1.94 µs | 2.64 / 0.63 µs |
+
+A free on many threads is three to four times as fast: a plain source of numbers no longer holds the
+runtime's handle, and no freed node copies it. Creation at 32 threads hardly moves. What it still
+shares is `NodeId`'s counter, 388 ns at 32 threads, and the allocator, about 360 ns per allocation.
+
 ### Shared counts out of the sweep's loop, on the 7950X3D (2026-11-28)
 
 `lock_bench.py --stats` on 11491b9 against 7113ec8, system allocator; ranges over the five locks:
