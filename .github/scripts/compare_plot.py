@@ -96,7 +96,7 @@ def duration(ns: float) -> str:
 
 
 def tick(value: float, top: float) -> str:
-    """An axis label in the unit of the axis's top, without trailing zeros."""
+    """An axis label in the unit of `top`, the axis's top or, on a log axis, the value; no trailing zeros."""
     if value == 0:
         return "0"
     unit: str
@@ -388,7 +388,7 @@ def line_chart(system: str, documents: dict[str, Result], chart: str, mode: str)
     def label(value: float) -> str:
         if metric == "rate":
             return rate(value)
-        return duration(value) if log_y else tick(value, axis[-1])
+        return tick(value, value) if log_y else tick(value, axis[-1])
 
     for value in axis:
         gy: float = py(value)
