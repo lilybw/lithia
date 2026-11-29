@@ -7,8 +7,8 @@
   compare_plot.py [--data DIR]
 
 Reads DIR/<library>/<os>.json (default docs/comparative) and writes, under DIR/charts, for each OS:
-<os>-cases-<mode>.svg, a panel per case; <os>-width-<mode>.svg and <os>-work-<mode>.svg, a line per
-library as the parallel work grows. DIR/README.md lists every number and the environment behind it.
+<os>-cases-<mode>.svg, a panel per case; <os>-width-<mode>.svg, <os>-throughput-<mode>.svg and
+<os>-work-<mode>.svg, a line per library as the parallel work grows. DIR/README.md lists every number and the environment behind it.
 Time axes are linear from zero; medians are drawn, with the fastest and slowest sample around them.
 """
 
@@ -34,7 +34,12 @@ THEMES: dict[str, dict[str, str]] = {
     "dark": {"bg": "#0d1117", "fg": "#e6edf3", "muted": "#8b949e", "grid": "#30363d", "whisker": "#e6edf3"},
 }
 FONT: str = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+# Each line chart: the series it draws and what it plots of it, time per write or nodes per second.
+CHARTS: dict[str, tuple[str, str]] = {"width": ("width", "time"), "throughput": ("width", "rate"), "work": ("work", "time")}
 TITLES: dict[str, tuple[str, str]] = {
+    "throughput": ("Nodes computed per second as more nodes do work",
+                   "The width runs again, as throughput: nodes divided by the time from the write until every node "
+                   "is read, each node doing 20 000 xorshift rounds."),
     "width": ("Time per write as more nodes do work",
               "From 10 to 10 000 nodes, each doing 20 000 xorshift rounds after the write; lithia runs them on its "
               "worker threads, the others on the reading thread."),
@@ -302,26 +307,58 @@ def cases_chart(system: str, documents: dict[str, Result], mode: str) -> str:
                f"{SYSTEMS.get(system, system)}", theme)
 
 
-def line_chart(system: str, documents: dict[str, Result], series: str, mode: str) -> str:
+def rate(per_second: float) -> str:
+    """Nodes per second, as `2.1 M/s`."""
+    if per_second <= 0:
+        return "0"
+    for limit, suffix in ((1e9, "G"), (1e6, "M"), (1e3, "k")):
+        if per_second >= limit:
+            return f"{per_second / limit:.3g} {suffix}/s"
+    return f"{per_second:.3g} /s"
+
+
+def line_chart(system: str, documents: dict[str, Result], chart: str, mode: str) -> str:
+    """A line per library over a series: time per write, or for `throughput`, nodes computed per second."""
     theme: dict[str, str] = THEMES[mode]
     dark: bool = mode == "dark"
+    series: str
+    metric: str
+    series, metric = CHARTS[chart]
     title: str
     note: str
-    title, note = TITLES.get(series, (series, ""))
+    title, note = TITLES.get(chart, (chart, ""))
     lines: dict[str, list[Entry]] = {}
     axis_name: str = ""
     for library in LIBRARIES:
         for line in entries(documents.get(library), "series"):
             if line.get("name") == series:
-                lines[library] = entries(line, "points")
+                lines[library] = sorted(entries(line, "points"), key=lambda e: number(e.get("x")))
                 axis_name = str(line.get("axis", ""))
+
+    def values(point: Entry) -> tuple[float, float, float]:
+        """The point's median and its band's two ends, in the chart's unit."""
+        if metric == "rate":
+            x: float = number(point.get("x"))
+            per: list[float] = [x * 1e9 / stat(point, key) if stat(point, key) else 0.0
+                                for key in ("median_ns", "max_ns", "min_ns")]
+            return per[0], per[1], per[2]
+        return stat(point, "median_ns"), stat(point, "min_ns"), stat(point, "max_ns")
+
     xs: list[float] = sorted({number(p.get("x")) for points in lines.values() for p in points})
-    lows: list[float] = [stat(p, "min_ns") for points in lines.values() for p in points]
-    top: float = max((stat(p, "max_ns") for points in lines.values() for p in points), default=0.0)
-    # A sweep over powers of ten is drawn on logarithmic axes, so every point stays readable.
-    log: bool = bool(xs) and xs[0] > 0 and xs[-1] / xs[0] >= 100 and min(lows, default=0.0) > 0
-    scale_note: str = (" Both axes are logarithmic: each gridline is ten times the last, and equal gaps between "
-                       "lines are equal ratios." if log else " The time axis starts at zero.")
+    lows: list[float] = [values(p)[1] for points in lines.values() for p in points]
+    top: float = max((values(p)[2] for points in lines.values() for p in points), default=0.0)
+    # A sweep over powers of ten has a logarithmic x axis, and a logarithmic time axis, so every point stays
+    # readable; throughput keeps a linear axis from zero.
+    log_x: bool = bool(xs) and xs[0] > 0 and xs[-1] / xs[0] >= 100
+    log_y: bool = log_x and metric == "time" and min(lows, default=0.0) > 0
+    scale_note: str
+    if log_y:
+        scale_note = (" Both axes are logarithmic: each gridline is ten times the last, and equal gaps between lines "
+                      "are equal ratios.")
+    elif log_x:
+        scale_note = f" The {axis_name} axis is logarithmic; the throughput axis is linear from zero."
+    else:
+        scale_note = " The time axis starts at zero."
     body: list[str]
     y: float
     body, y = header(system, environment(documents), title, note + " Lines join medians; bands span the fastest and "
@@ -331,53 +368,58 @@ def line_chart(system: str, documents: dict[str, Result], series: str, mode: str
     plot_top: float = y + 8
     plot_h: float = 320
     axis: list[float]
-    if log:
-        first: int = math.floor(math.log10(min(lows)))
-        last: int = math.ceil(math.log10(top))
-        axis = [10.0 ** e for e in range(first, last + 1)]
+    if log_y:
+        axis = [10.0 ** e for e in range(math.floor(math.log10(min(lows))), math.ceil(math.log10(top)) + 1)]
     else:
         axis = ticks(top)
 
     def px(value: float) -> float:
-        if log:
+        if log_x:
             return left + (math.log10(value) - math.log10(xs[0])) / (math.log10(xs[-1]) - math.log10(xs[0])) * (right - left)
         span: float = (xs[-1] - xs[0]) if len(xs) > 1 else 1.0
         return left + (value - xs[0]) / span * (right - left)
 
-    def py(ns: float) -> float:
-        if log:
-            share: float = (math.log10(ns) - math.log10(axis[0])) / (math.log10(axis[-1]) - math.log10(axis[0]))
+    def py(value: float) -> float:
+        if log_y:
+            share: float = (math.log10(value) - math.log10(axis[0])) / (math.log10(axis[-1]) - math.log10(axis[0]))
             return plot_top + plot_h - share * plot_h
-        return plot_top + plot_h - ns / axis[-1] * plot_h
+        return plot_top + plot_h - value / axis[-1] * plot_h
+
+    def label(value: float) -> str:
+        if metric == "rate":
+            return rate(value)
+        return duration(value) if log_y else tick(value, axis[-1])
 
     for value in axis:
         gy: float = py(value)
         body.append(f'<line x1="{left:.1f}" y1="{gy:.1f}" x2="{right:.1f}" y2="{gy:.1f}" stroke="{theme["grid"]}"/>')
-        label: str = duration(value) if log else tick(value, axis[-1])
-        body.append(text(left - 10, gy + 4, label, 11, theme["muted"], anchor="end"))
+        body.append(text(left - 10, gy + 4, label(value), 11, theme["muted"], anchor="end"))
     for value in xs:
         body.append(text(px(value), plot_top + plot_h + 18, grouped(value), 11, theme["muted"], anchor="middle"))
     body.append(text((left + right) / 2, plot_top + plot_h + 40, axis_name, 12, theme["muted"], anchor="middle"))
     ends: list[tuple[float, str]] = []
     for library in LIBRARIES:
-        points: list[Entry] = sorted(lines.get(library, []), key=lambda p: number(p.get("x")))
+        points: list[Entry] = lines.get(library, [])
         if not points:
             continue
         fill: str = color(library, dark)
-        band: str = " ".join(f"{px(number(p.get('x'))):.1f},{py(stat(p, 'max_ns')):.1f}" for p in points) + " " + \
-            " ".join(f"{px(number(p.get('x'))):.1f},{py(stat(p, 'min_ns')):.1f}" for p in reversed(points))
+        band: str = (" ".join(f"{px(number(p.get('x'))):.1f},{py(values(p)[2]):.1f}" for p in points) + " "
+                     + " ".join(f"{px(number(p.get('x'))):.1f},{py(values(p)[1]):.1f}" for p in reversed(points)))
         body.append(f'<polygon points="{band}" fill="{fill}" opacity="0.14"/>')
-        path: str = " ".join(f"{px(number(p.get('x'))):.1f},{py(stat(p, 'median_ns')):.1f}" for p in points)
+        path: str = " ".join(f"{px(number(p.get('x'))):.1f},{py(values(p)[0]):.1f}" for p in points)
         body.append(f'<polyline points="{path}" fill="none" stroke="{fill}" stroke-width="2" '
                     f'stroke-linejoin="round" stroke-linecap="round"/>')
         for p in points:
-            detail: str = (f"{library}, {grouped(number(p.get('x')))} {axis_name}: median "
-                           f"{duration(stat(p, 'median_ns'))}, fastest {duration(stat(p, 'min_ns'))}, slowest "
-                           f"{duration(stat(p, 'max_ns'))}")
+            mid: float
+            low: float
+            high: float
+            mid, low, high = values(p)
+            kind: str = "nodes computed per second" if metric == "rate" else "per write"
+            detail: str = (f"{library}, {grouped(number(p.get('x')))} {axis_name}: {label(mid)} {kind} (median; "
+                           f"samples from {label(low)} to {label(high)})")
             body.append(f'<g><title>{escape(detail)}</title><circle cx="{px(number(p.get("x"))):.1f}" '
-                        f'cy="{py(stat(p, "median_ns")):.1f}" r="4" fill="{fill}" stroke="{theme["bg"]}" '
-                        f'stroke-width="2"/></g>')
-        ends.append((py(stat(points[-1], "median_ns")), library))
+                        f'cy="{py(mid):.1f}" r="4" fill="{fill}" stroke="{theme["bg"]}" stroke-width="2"/></g>')
+        ends.append((py(values(points[-1])[0]), library))
     # Direct labels at the lines' ends, nudged apart so none overlap.
     ends.sort()
     placed: list[float] = []
@@ -457,9 +499,9 @@ def main(argv: list[str]) -> int:
     for system, documents in found.items():
         for mode in THEMES:
             drawn: dict[str, str] = {"cases": cases_chart(system, documents, mode)}
-            for series in TITLES:
+            for chart, (series, _) in CHARTS.items():
                 if any(line.get("name") == series for d in documents.values() for line in entries(d, "series")):
-                    drawn[series] = line_chart(system, documents, series, mode)
+                    drawn[chart] = line_chart(system, documents, chart, mode)
             for name, content in drawn.items():
                 path: Path = charts / f"{system}-{name}-{mode}.svg"
                 path.write_text(content, encoding="utf-8", newline="\n")

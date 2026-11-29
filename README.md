@@ -64,6 +64,13 @@ and reliable enough for most synchronous work, native GUIs included.
 </picture>
 </a>
 
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-throughput-dark.svg">
+  <img alt="Nodes computed per second by lithia, Leptos, Dioxus and Sycamore as more nodes do work, on Linux" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-throughput-light.svg" width="100%">
+</picture>
+</a>
+
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-work-dark.svg">
@@ -85,6 +92,13 @@ and reliable enough for most synchronous work, native GUIs included.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-width-dark.svg">
   <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore as more nodes do work, on macOS" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-width-light.svg" width="100%">
+</picture>
+</a>
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-throughput-dark.svg">
+  <img alt="Nodes computed per second by lithia, Leptos, Dioxus and Sycamore as more nodes do work, on macOS" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-throughput-light.svg" width="100%">
 </picture>
 </a>
 
@@ -111,6 +125,13 @@ and reliable enough for most synchronous work, native GUIs included.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-width-dark.svg">
   <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore as more nodes do work, on Windows" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-width-light.svg" width="100%">
+</picture>
+</a>
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-throughput-dark.svg">
+  <img alt="Nodes computed per second by lithia, Leptos, Dioxus and Sycamore as more nodes do work, on Windows" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-throughput-light.svg" width="100%">
 </picture>
 </a>
 
