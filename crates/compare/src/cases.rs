@@ -18,7 +18,7 @@ pub const PARALLEL: u64 = 64;
 /// Rounds of work per node in `parallel`.
 pub const WORK: u64 = 20_000;
 /// Nodes in each point of the `width` series, each doing `WORK` rounds.
-pub const WIDTHS: [u64; 8] = [32, 64, 96, 128, 160, 192, 224, 256];
+pub const WIDTHS: [u64; 7] = [10, 30, 100, 300, 1_000, 3_000, 10_000];
 /// Rounds per node in each point of the `work` series, over `PARALLEL` nodes.
 pub const ROUNDS: [u64; 9] = [0, 2_500, 5_000, 7_500, 10_000, 12_500, 15_000, 17_500, 20_000];
 

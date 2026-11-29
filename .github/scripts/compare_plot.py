@@ -36,8 +36,8 @@ THEMES: dict[str, dict[str, str]] = {
 FONT: str = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 TITLES: dict[str, tuple[str, str]] = {
     "width": ("Time per write as more nodes do work",
-              "Each node does 20 000 xorshift rounds after the write; lithia runs them on its worker threads, "
-              "the others on the reading thread."),
+              "From 10 to 10 000 nodes, each doing 20 000 xorshift rounds after the write; lithia runs them on its "
+              "worker threads, the others on the reading thread."),
     "work": ("Time per write as each node's work grows",
              "64 nodes, each doing that many xorshift rounds after the write; at 0 the time is the library's own "
              "cost, and the lines cross where running in parallel starts to pay."),
@@ -308,10 +308,6 @@ def line_chart(system: str, documents: dict[str, Result], series: str, mode: str
     title: str
     note: str
     title, note = TITLES.get(series, (series, ""))
-    body: list[str]
-    y: float
-    body, y = header(system, environment(documents), title, note + " Lines join medians; bands span the fastest and "
-                     "slowest sample. The time axis starts at zero.", theme, dark)
     lines: dict[str, list[Entry]] = {}
     axis_name: str = ""
     for library in LIBRARIES:
@@ -320,25 +316,45 @@ def line_chart(system: str, documents: dict[str, Result], series: str, mode: str
                 lines[library] = entries(line, "points")
                 axis_name = str(line.get("axis", ""))
     xs: list[float] = sorted({number(p.get("x")) for points in lines.values() for p in points})
+    lows: list[float] = [stat(p, "min_ns") for points in lines.values() for p in points]
     top: float = max((stat(p, "max_ns") for points in lines.values() for p in points), default=0.0)
-    axis: list[float] = ticks(top)
+    # A sweep over powers of ten is drawn on logarithmic axes, so every point stays readable.
+    log: bool = bool(xs) and xs[0] > 0 and xs[-1] / xs[0] >= 100 and min(lows, default=0.0) > 0
+    scale_note: str = (" Both axes are logarithmic: each gridline is ten times the last, and equal gaps between "
+                       "lines are equal ratios." if log else " The time axis starts at zero.")
+    body: list[str]
+    y: float
+    body, y = header(system, environment(documents), title, note + " Lines join medians; bands span the fastest and "
+                     "slowest sample." + scale_note, theme, dark)
     left: float = MARGIN + 62
     right: float = WIDTH - MARGIN - 104
     plot_top: float = y + 8
     plot_h: float = 320
-    low_x: float = xs[0] if xs else 0.0
-    span: float = (xs[-1] - low_x) if len(xs) > 1 else 1.0
+    axis: list[float]
+    if log:
+        first: int = math.floor(math.log10(min(lows)))
+        last: int = math.ceil(math.log10(top))
+        axis = [10.0 ** e for e in range(first, last + 1)]
+    else:
+        axis = ticks(top)
 
     def px(value: float) -> float:
-        return left + (value - low_x) / span * (right - left)
+        if log:
+            return left + (math.log10(value) - math.log10(xs[0])) / (math.log10(xs[-1]) - math.log10(xs[0])) * (right - left)
+        span: float = (xs[-1] - xs[0]) if len(xs) > 1 else 1.0
+        return left + (value - xs[0]) / span * (right - left)
 
     def py(ns: float) -> float:
+        if log:
+            share: float = (math.log10(ns) - math.log10(axis[0])) / (math.log10(axis[-1]) - math.log10(axis[0]))
+            return plot_top + plot_h - share * plot_h
         return plot_top + plot_h - ns / axis[-1] * plot_h
 
     for value in axis:
         gy: float = py(value)
         body.append(f'<line x1="{left:.1f}" y1="{gy:.1f}" x2="{right:.1f}" y2="{gy:.1f}" stroke="{theme["grid"]}"/>')
-        body.append(text(left - 10, gy + 4, tick(value, axis[-1]), 11, theme["muted"], anchor="end"))
+        label: str = duration(value) if log else tick(value, axis[-1])
+        body.append(text(left - 10, gy + 4, label, 11, theme["muted"], anchor="end"))
     for value in xs:
         body.append(text(px(value), plot_top + plot_h + 18, grouped(value), 11, theme["muted"], anchor="middle"))
     body.append(text((left + right) / 2, plot_top + plot_h + 40, axis_name, 12, theme["muted"], anchor="middle"))
