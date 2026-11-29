@@ -11,7 +11,7 @@ mod lithia;
 mod measure;
 mod sycamore;
 
-use cases::{CASES, Case};
+use cases::{CASES, Case, SERIES, Series};
 use measure::Stats;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -78,19 +78,18 @@ fn main() {
                 "sycamore" => sycamore::run(case),
                 other => unreachable!("no library {other}"),
             };
-            println!(
-                "{:9} {:10} median {:>12.0} ns  (fastest {:.0}, slowest {:.0}; {} samples of {})",
-                library.name, case.name, stats.median_ns, stats.min_ns, stats.max_ns, stats.samples, stats.iterations
-            );
-            results.push(json!({
-                "name": case.name,
-                "what": case.what,
-                "median_ns": stats.median_ns,
-                "min_ns": stats.min_ns,
-                "max_ns": stats.max_ns,
-                "samples": stats.samples,
-                "iterations_per_sample": stats.iterations,
-            }));
+            report(library.name, case.name, &stats);
+            results.push(json!({ "name": case.name, "what": case.what, "stats": timings(&stats) }));
+        }
+        let mut lines: Vec<Value> = Vec::new();
+        for series in SERIES.iter().filter(|s: &&Series| case.as_deref().is_none_or(|n: &str| n == s.name)) {
+            let mut points: Vec<Value> = Vec::new();
+            for (x, width, rounds) in (series.points)() {
+                let stats: Stats = parallel(library.name, width, rounds);
+                report(library.name, &format!("{} {x}", series.name), &stats);
+                points.push(json!({ "x": x, "nodes": width, "rounds": rounds, "stats": timings(&stats) }));
+            }
+            lines.push(json!({ "name": series.name, "what": series.what, "axis": series.axis, "points": points }));
         }
         let document: Value = json!({
             "schema": 1,
@@ -101,6 +100,7 @@ fn main() {
             "how": library.how,
             "environment": environment,
             "cases": results,
+            "series": lines,
         });
         let dir: PathBuf = out.join(library.name);
         std::fs::create_dir_all(&dir).expect("the output folder");
@@ -108,6 +108,37 @@ fn main() {
         let text: String = serde_json::to_string_pretty(&document).expect("JSON") + "\n";
         std::fs::write(&file, text).unwrap_or_else(|e: std::io::Error| panic!("{}: {e}", file.display()));
     }
+}
+
+/// `width` nodes that each do `rounds` of work, on one library.
+fn parallel(library: &str, width: u64, rounds: u64) -> Stats {
+    match library {
+        "lithia" => ::lithia::__private::block_on_main(
+            tokio::runtime::Builder::new_multi_thread(),
+            lithia::parallel(width, rounds),
+        ),
+        "leptos" => leptos::parallel(width, rounds),
+        "dioxus" => dioxus::parallel(width, rounds),
+        "sycamore" => sycamore::parallel(width, rounds),
+        other => unreachable!("no library {other}"),
+    }
+}
+
+fn report(library: &str, what: &str, stats: &Stats) {
+    println!(
+        "{library:9} {what:14} median {:>12.0} ns  (fastest {:.0}, slowest {:.0}; {} samples of {})",
+        stats.median_ns, stats.min_ns, stats.max_ns, stats.samples, stats.iterations
+    );
+}
+
+fn timings(stats: &Stats) -> Value {
+    json!({
+        "median_ns": stats.median_ns,
+        "min_ns": stats.min_ns,
+        "max_ns": stats.max_ns,
+        "samples": stats.samples,
+        "iterations_per_sample": stats.iterations,
+    })
 }
 
 /// The value after `name` among the arguments.

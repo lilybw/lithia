@@ -4,7 +4,7 @@
 //! Dioxus's single-threaded `Signal` and `Memo` in a `VirtualDom` with an empty app; after a write,
 //! `process_events` runs the memos' updates, as an app's event loop would.
 
-use crate::cases::{self, CREATE, Case, DEEP, DIAMONDS, PARALLEL, TREE};
+use crate::cases::{self, CREATE, Case, DEEP, DIAMONDS, PARALLEL, TREE, WORK};
 use crate::measure::{self, Stats};
 use dioxus_core::{Element, ScopeId, VNode, VirtualDom, with_owner};
 use dioxus_signals::{AnyStorage, Memo, Owner, ReadableExt, Signal, UnsyncStorage, WritableExt};
@@ -35,7 +35,7 @@ struct Graph {
     read: Box<dyn Fn() -> u64>,
 }
 
-fn build(name: &str) -> Graph {
+fn build(name: &str, width: u64, rounds: u64) -> Graph {
     let mut source: Signal<u64> = Signal::new(0);
     match name {
         "deep" => {
@@ -85,7 +85,7 @@ fn build(name: &str) -> Graph {
         }
         "parallel" => {
             let nodes: Vec<Node> =
-                (0..PARALLEL).map(|k: u64| Memo::new(move || cases::work(*source.read() + k))).collect();
+                (0..width).map(|k: u64| Memo::new(move || cases::work(*source.read() + k, rounds))).collect();
             Graph {
                 write: Box::new(move |i: u64| source.set(i)),
                 read: Box::new(move || nodes.iter().fold(0, |sum: u64, node: &Node| sum.wrapping_add(*node.peek()))),
@@ -114,8 +114,20 @@ pub fn run(case: &Case) -> Stats {
             seen
         });
     }
-    let mut graph: Graph = dom.in_scope(ScopeId::ROOT, || build(case.name));
-    measure::sync(case.name, case.expected, |i: u64| -> u64 {
+    drive(&mut dom, case.name, case.expected, PARALLEL, WORK)
+}
+
+/// `width` nodes that each do `rounds` of work on the source.
+pub fn parallel(width: u64, rounds: u64) -> Stats {
+    let mut dom: VirtualDom = VirtualDom::new(app);
+    dom.rebuild_in_place();
+    drive(&mut dom, "parallel", move |i: u64| -> u64 { cases::parallel_sum(i, width, rounds) }, width, rounds)
+}
+
+/// Builds a case's graph in the root scope and times its writes.
+fn drive(dom: &mut VirtualDom, name: &str, expected: impl Fn(u64) -> u64, width: u64, rounds: u64) -> Stats {
+    let mut graph: Graph = dom.in_scope(ScopeId::ROOT, || build(name, width, rounds));
+    measure::sync(name, expected, |i: u64| -> u64 {
         dom.in_scope(ScopeId::ROOT, || (graph.write)(i));
         dom.process_events();
         dom.in_scope(ScopeId::ROOT, || (graph.read)())

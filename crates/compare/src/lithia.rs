@@ -4,7 +4,7 @@
 //! lithia: `node!` sources and derived nodes in a tokio task on a multi-threaded runtime. A write
 //! propagates on the runtime's worker threads; `flush` waits for it, and the leaves are then read.
 
-use crate::cases::{self, CREATE, Case, DEEP, DIAMONDS, PARALLEL, TREE};
+use crate::cases::{self, CREATE, Case, DEEP, DIAMONDS, PARALLEL, TREE, WORK};
 use crate::measure::{self, Stats};
 use lithia::{DerivedNode, Readable, SourceNode, node};
 
@@ -100,16 +100,24 @@ pub async fn run(case: &'static Case) -> Stats {
             })
             .await
         }
-        "parallel" => {
-            let nodes: Vec<Node> =
-                (0..PARALLEL).map(|k: u64| -> Node { node!(|source| cases::work(*source.get() + *k)) }).collect();
-            measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
-                source.set(i);
-                lithia::flush().await;
-                nodes.iter().fold(0, |sum: u64, node: &Node| sum.wrapping_add(*node.get()))
-            })
-            .await
-        }
+        "parallel" => parallel(PARALLEL, WORK).await,
         other => unreachable!("no case {other}"),
     }
+}
+
+/// `width` nodes that each do `rounds` of work on the source.
+pub async fn parallel(width: u64, rounds: u64) -> Stats {
+    let source: SourceNode<u64> = node!(0u64);
+    let nodes: Vec<Node> =
+        (0..width).map(|k: u64| -> Node { node!(|source| cases::work(*source.get() + *k, *rounds)) }).collect();
+    measure::asynchronous(
+        "parallel",
+        move |i: u64| -> u64 { cases::parallel_sum(i, width, rounds) },
+        async |i: u64| -> u64 {
+            source.set(i);
+            lithia::flush().await;
+            nodes.iter().fold(0, |sum: u64, node: &Node| sum.wrapping_add(*node.get()))
+        },
+    )
+    .await
 }

@@ -21,13 +21,13 @@ pub struct Stats {
 }
 
 /// Times `step(i)`, which writes for iteration `i` and returns what it observed.
-pub fn sync(name: &str, expected: fn(u64) -> u64, mut step: impl FnMut(u64) -> u64) -> Stats {
+pub fn sync(name: &str, expected: impl Fn(u64) -> u64, mut step: impl FnMut(u64) -> u64) -> Stats {
     let mut i: u64 = 0;
     let started: Instant = Instant::now();
     let mut warm: u64 = 0;
     while warm < 3 || started.elapsed() < WARM_UP {
         i += 1;
-        check(name, expected, i, step(i));
+        check(name, &expected, i, step(i));
         warm += 1;
     }
     let iterations: u64 = per_sample(started.elapsed(), warm);
@@ -40,19 +40,19 @@ pub fn sync(name: &str, expected: fn(u64) -> u64, mut step: impl FnMut(u64) -> u
             seen = black_box(step(black_box(i)));
         }
         times.push(start.elapsed().as_nanos() as f64 / iterations as f64);
-        check(name, expected, i, seen);
+        check(name, &expected, i, seen);
     }
     stats(times, iterations)
 }
 
 /// As [`sync`], for a step that awaits.
-pub async fn asynchronous(name: &str, expected: fn(u64) -> u64, mut step: impl AsyncFnMut(u64) -> u64) -> Stats {
+pub async fn asynchronous(name: &str, expected: impl Fn(u64) -> u64, mut step: impl AsyncFnMut(u64) -> u64) -> Stats {
     let mut i: u64 = 0;
     let started: Instant = Instant::now();
     let mut warm: u64 = 0;
     while warm < 3 || started.elapsed() < WARM_UP {
         i += 1;
-        check(name, expected, i, step(i).await);
+        check(name, &expected, i, step(i).await);
         warm += 1;
     }
     let iterations: u64 = per_sample(started.elapsed(), warm);
@@ -65,7 +65,7 @@ pub async fn asynchronous(name: &str, expected: fn(u64) -> u64, mut step: impl A
             seen = black_box(step(black_box(i)).await);
         }
         times.push(start.elapsed().as_nanos() as f64 / iterations as f64);
-        check(name, expected, i, seen);
+        check(name, &expected, i, seen);
     }
     stats(times, iterations)
 }
@@ -75,7 +75,7 @@ fn per_sample(warm_up: Duration, runs: u64) -> u64 {
     ((SAMPLE.as_nanos() as f64 / each).ceil() as u64).max(1)
 }
 
-fn check(name: &str, expected: fn(u64) -> u64, i: u64, seen: u64) {
+fn check(name: &str, expected: &impl Fn(u64) -> u64, i: u64, seen: u64) {
     let want: u64 = expected(i);
     assert_eq!(seen, want, "{name}: iteration {i} observed {seen}, a correct run observes {want}");
 }

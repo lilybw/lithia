@@ -4,7 +4,7 @@
 //! `sycamore-reactive`, single-threaded: `create_signal` and `create_selector`, memos that recompute
 //! eagerly when a write propagates and notify only when their value changes.
 
-use crate::cases::{self, CREATE, Case, DEEP, DIAMONDS, PARALLEL, TREE};
+use crate::cases::{self, CREATE, Case, DEEP, DIAMONDS, PARALLEL, TREE, WORK};
 use crate::measure::{self, Stats};
 use sycamore_reactive::{
     NodeHandle, ReadSignal, RootHandle, Signal, create_child_scope, create_root, create_selector, create_signal,
@@ -27,7 +27,7 @@ fn diamond<R: Fn() -> u64 + Copy + 'static>(a: R) -> Memo {
 }
 
 /// Builds the case's graph in a root and returns its step.
-fn build(name: &str) -> (RootHandle, Box<dyn FnMut(u64) -> u64>) {
+fn build(name: &str, width: u64, rounds: u64) -> (RootHandle, Box<dyn FnMut(u64) -> u64>) {
     let mut step: Option<Box<dyn FnMut(u64) -> u64>> = None;
     let root: RootHandle = create_root(|| {
         let source: Signal<u64> = create_signal(0);
@@ -97,7 +97,7 @@ fn build(name: &str) -> (RootHandle, Box<dyn FnMut(u64) -> u64>) {
             }),
             "parallel" => {
                 let nodes: Vec<Memo> =
-                    (0..PARALLEL).map(|k: u64| create_selector(move || cases::work(source.get() + k))).collect();
+                    (0..width).map(|k: u64| create_selector(move || cases::work(source.get() + k, rounds))).collect();
                 Box::new(move |i: u64| -> u64 {
                     source.set(i);
                     nodes.iter().fold(0, |sum: u64, node: &Memo| sum.wrapping_add(node.get()))
@@ -110,8 +110,18 @@ fn build(name: &str) -> (RootHandle, Box<dyn FnMut(u64) -> u64>) {
 }
 
 pub fn run(case: &Case) -> Stats {
-    let (root, mut step): (RootHandle, Box<dyn FnMut(u64) -> u64>) = build(case.name);
-    let stats: Stats = root.run_in(|| measure::sync(case.name, case.expected, |i: u64| step(i)));
+    drive(case.name, case.expected, PARALLEL, WORK)
+}
+
+/// `width` nodes that each do `rounds` of work on the source.
+pub fn parallel(width: u64, rounds: u64) -> Stats {
+    drive("parallel", move |i: u64| -> u64 { cases::parallel_sum(i, width, rounds) }, width, rounds)
+}
+
+/// Builds a case's graph in a root and times its writes.
+fn drive(name: &str, expected: impl Fn(u64) -> u64, width: u64, rounds: u64) -> Stats {
+    let (root, mut step): (RootHandle, Box<dyn FnMut(u64) -> u64>) = build(name, width, rounds);
+    let stats: Stats = root.run_in(|| measure::sync(name, expected, |i: u64| step(i)));
     root.dispose();
     stats
 }

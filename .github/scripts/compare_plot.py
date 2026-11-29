@@ -2,14 +2,14 @@
 # SPDX-FileCopyrightText: 2026 lithia Authors
 # SPDX-License-Identifier: MPL-2.0
 
-"""Charts the comparison results lithia-compare writes, one light and one dark SVG per OS.
+"""Charts the comparison results lithia-compare writes, in light and dark SVGs per OS.
 
   compare_plot.py [--data DIR]
 
-Reads DIR/<library>/<os>.json (default docs/comparative) and writes DIR/charts/<os>-light.svg,
-DIR/charts/<os>-dark.svg and DIR/README.md, which lists every number and the environment it came from.
-Every case gets its own panel and its own linear axis from zero: bars are medians, whiskers span
-the fastest and slowest sample, and each value is printed.
+Reads DIR/<library>/<os>.json (default docs/comparative) and writes, under DIR/charts, for each OS:
+<os>-cases-<mode>.svg, a panel per case; <os>-width-<mode>.svg and <os>-work-<mode>.svg, a line per
+library as the parallel work grows. DIR/README.md lists every number and the environment behind it.
+Time axes are linear from zero; medians are drawn, with the fastest and slowest sample around them.
 """
 
 import datetime
@@ -22,16 +22,26 @@ from pathlib import Path
 ROOT: Path = Path(__file__).resolve().parents[2]
 LIBRARIES: list[str] = ["lithia", "leptos", "dioxus", "sycamore"]
 SYSTEMS: dict[str, str] = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}
-# Light and dark steps of a palette checked for colour-vision separation; identity is also in each row's label.
+# Cases run and listed in README.md but left out of the charts.
+UNCHARTED: set[str] = {"tree", "create"}
+# Light and dark steps checked for colour-vision separation across all pairs; every series is also labelled.
 COLORS: dict[str, tuple[str, str]] = {
-    "lithia": ("#257de0", "#338ced"), "leptos": ("#f47230", "#e76624"),
-    "dioxus": ("#00b894", "#00a888"), "sycamore": ("#f2a600", "#d28e05"),
+    "lithia": ("#a8549c", "#a9579e"), "leptos": ("#257de0", "#338ced"),
+    "dioxus": ("#00b894", "#00a888"), "sycamore": ("#f47230", "#e76624"),
 }
 THEMES: dict[str, dict[str, str]] = {
     "light": {"bg": "#ffffff", "fg": "#1d1d1f", "muted": "#6e6e73", "grid": "#e8e8ed", "whisker": "#1d1d1f"},
     "dark": {"bg": "#0d1117", "fg": "#e6edf3", "muted": "#8b949e", "grid": "#30363d", "whisker": "#e6edf3"},
 }
 FONT: str = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+TITLES: dict[str, tuple[str, str]] = {
+    "width": ("Time per write as more nodes do work",
+              "Each node does 20 000 xorshift rounds after the write; lithia runs them on its worker threads, "
+              "the others on the reading thread."),
+    "work": ("Time per write as each node's work grows",
+             "64 nodes, each doing that many xorshift rounds after the write; at 0 the time is the library's own "
+             "cost, and the lines cross where running in parallel starts to pay."),
+}
 
 WIDTH: int = 960
 MARGIN: int = 36
@@ -43,6 +53,7 @@ ROW: int = 26
 BAR: int = 14
 
 Result = dict[str, object]
+Entry = dict[str, object]
 
 
 def load(data: Path) -> dict[str, dict[str, Result]]:
@@ -59,9 +70,14 @@ def number(value: object) -> float:
     return float(value) if isinstance(value, (int, float)) else 0.0
 
 
-def cases(document: Result) -> list[dict[str, object]]:
-    listed: object = document.get("cases", [])
-    return [c for c in listed if isinstance(c, dict)] if isinstance(listed, list) else []
+def entries(container: object, key: str) -> list[Entry]:
+    listed: object = container.get(key, []) if isinstance(container, dict) else []
+    return [e for e in listed if isinstance(e, dict)] if isinstance(listed, list) else []
+
+
+def stat(entry: Entry, key: str) -> float:
+    stats: object = entry.get("stats")
+    return number(stats.get(key)) if isinstance(stats, dict) else 0.0
 
 
 def duration(ns: float) -> str:
@@ -91,8 +107,12 @@ def ticks(top: float) -> list[float]:
     raw: float = top / 4
     power: float = 10 ** math.floor(math.log10(raw))
     step: float = next(m * power for m in (1, 2, 2.5, 5, 10) if m * power >= raw)
-    count: int = math.ceil(top / step)
-    return [i * step for i in range(count + 1)]
+    return [i * step for i in range(math.ceil(top / step) + 1)]
+
+
+def grouped(n: float) -> str:
+    """An integer with thin groups of three digits, as `20 000`."""
+    return f"{n:,.0f}".replace(",", " ")
 
 
 def wrap(text: str, width: int) -> list[str]:
@@ -112,57 +132,8 @@ def text(x: float, y: float, content: str, size: int, fill: str, weight: int = 4
             f'text-anchor="{anchor}">{escape(content)}</text>')
 
 
-def bar(x: float, y: float, length: float, color: str) -> str:
-    """A bar anchored at the axis, its data end rounded."""
-    r: float = min(4.0, length / 2, BAR / 2)
-    if length <= 0:
-        return ""
-    return (f'<path d="M{x:.1f},{y:.1f} h{length - r:.1f} a{r},{r} 0 0 1 {r},{r} v{BAR - 2 * r:.1f} '
-            f'a{r},{r} 0 0 1 {-r},{r} h{-(length - r):.1f} z" fill="{color}"/>')
-
-
-def panel(x: float, y: float, width: float, name: str, what: str, rows: dict[str, dict[str, object] | None],
-          theme: dict[str, str], dark: bool) -> tuple[str, float]:
-    """One case's panel at (x, y); returns its SVG and height."""
-    out: list[str] = [text(x, y + 14, name, 15, theme["fg"], 600)]
-    lines: list[str] = wrap(what, int(width / 7))
-    for i, line in enumerate(lines):
-        out.append(text(x, y + 34 + 16 * i, line, 12, theme["muted"]))
-    top: float = y + 34 + 16 * len(lines)
-    plot_x: float = x + LABEL
-    plot_w: float = width - LABEL - VALUE
-    highest: float = max((number(r.get("max_ns")) for r in rows.values() if r), default=0.0)
-    axis: list[float] = ticks(highest)
-    scale: float = plot_w / axis[-1]
-    rows_h: float = ROW * len(LIBRARIES)
-    for value in axis:
-        gx: float = plot_x + value * scale
-        out.append(f'<line x1="{gx:.1f}" y1="{top:.1f}" x2="{gx:.1f}" y2="{top + rows_h:.1f}" '
-                   f'stroke="{theme["grid"]}" stroke-width="1"/>')
-        out.append(text(gx, top + rows_h + 14, tick(value, axis[-1]), 10, theme["muted"], anchor="middle"))
-    for i, library in enumerate(LIBRARIES):
-        row_y: float = top + ROW * i + (ROW - BAR) / 2
-        mid: float = row_y + BAR / 2
-        out.append(text(x, mid + 4, library, 12, theme["fg"]))
-        result: dict[str, object] | None = rows.get(library)
-        if not result:
-            out.append(text(plot_x + 4, mid + 4, "no result", 11, theme["muted"]))
-            continue
-        median: float = number(result.get("median_ns"))
-        low: float = number(result.get("min_ns"))
-        high: float = number(result.get("max_ns"))
-        out.append(bar(plot_x, row_y, median * scale, COLORS[library][1 if dark else 0]))
-        lx: float = plot_x + low * scale
-        hx: float = plot_x + high * scale
-        out.append(f'<g stroke="{theme["whisker"]}" stroke-width="1.25" opacity="0.7">'
-                   f'<line x1="{lx:.1f}" y1="{mid:.1f}" x2="{hx:.1f}" y2="{mid:.1f}"/>'
-                   f'<line x1="{lx:.1f}" y1="{mid - 4:.1f}" x2="{lx:.1f}" y2="{mid + 4:.1f}"/>'
-                   f'<line x1="{hx:.1f}" y1="{mid - 4:.1f}" x2="{hx:.1f}" y2="{mid + 4:.1f}"/></g>')
-        detail: str = f"{library}: median {duration(median)}, fastest {duration(low)}, slowest {duration(high)}"
-        out.append(f'<g><title>{escape(detail)}</title>'
-                   + text(max(hx, plot_x + median * scale) + 6, mid + 4, duration(median), 12, theme["fg"], 500)
-                   + "</g>")
-    return "\n".join(out), (top - y) + rows_h + 22
+def color(library: str, dark: bool) -> str:
+    return COLORS[library][1 if dark else 0]
 
 
 def environment(documents: dict[str, Result]) -> dict[str, object]:
@@ -190,52 +161,25 @@ def versions(documents: dict[str, Result]) -> str:
     return ", ".join(f"{d.get('package')} {d.get('version')}" for lib in LIBRARIES if (d := documents.get(lib)))
 
 
-def chart(system: str, documents: dict[str, Result], mode: str) -> str:
-    theme: dict[str, str] = THEMES[mode]
-    dark: bool = mode == "dark"
-    env: dict[str, object] = environment(documents)
-    body: list[str] = [text(MARGIN, 44, "From one write until every reader has the new value", 22, theme["fg"], 600)]
-    for i, line in enumerate(wrap(f"{SYSTEMS.get(system, system)}, {runner(env)}. Median of each case's samples; the "
-                                  "whisker spans the fastest and slowest sample. Each case has its own scale, "
-                                  "starting at zero. Shorter is faster.", 120)):
+def header(system: str, env: dict[str, object], title: str, note: str, theme: dict[str, str],
+           dark: bool) -> tuple[list[str], float]:
+    """Title, subtitle and legend; returns them and the y below."""
+    body: list[str] = [text(MARGIN, 44, title, 22, theme["fg"], 600)]
+    lines: list[str] = wrap(f"{SYSTEMS.get(system, system)}, {runner(env)}. {note}", 124)
+    for i, line in enumerate(lines):
         body.append(text(MARGIN, 68 + 18 * i, line, 13, theme["muted"]))
-    legend_y: float = 118
-    lx: float = MARGIN
+    y: float = 68 + 18 * len(lines) + 14
+    x: float = MARGIN
     for library in LIBRARIES:
-        body.append(f'<rect x="{lx:.1f}" y="{legend_y - 10:.1f}" width="12" height="12" rx="3" '
-                    f'fill="{COLORS[library][1 if dark else 0]}"/>')
-        body.append(text(lx + 18, legend_y, library, 12, theme["fg"]))
-        lx += 18 + 8 * len(library) + 28
-    order: list[tuple[str, str]] = []
-    rows: dict[str, dict[str, dict[str, object] | None]] = {}
-    for library in LIBRARIES:
-        for case in cases(documents.get(library, {})):
-            name: str = str(case.get("name"))
-            if name not in rows:
-                order.append((name, str(case.get("what", ""))))
-                rows[name] = {lib: None for lib in LIBRARIES}
-            rows[name][library] = case
-    y: float = legend_y + 40
-    svg: str
-    tall: float
-    # The parallel case leads, at full width: it is the work lithia is built for.
-    lead: list[tuple[str, str]] = [c for c in order if c[0] == "parallel"]
-    rest: list[tuple[str, str]] = [c for c in order if c[0] != "parallel"]
-    for name, what in lead:
-        body.append(text(MARGIN, y, "Parallel work", 17, theme["fg"], 600))
-        svg, tall = panel(MARGIN, y + 16, WIDTH - 2 * MARGIN, name, what, rows[name], theme, dark)
-        body.append(svg)
-        y += 16 + tall + 30
-    if rest:
-        body.append(text(MARGIN, y, "Synchronous work", 17, theme["fg"], 600))
-        y += 16
-    for start in range(0, len(rest), 2):
-        heights: list[float] = []
-        for column, (name, what) in enumerate(rest[start:start + 2]):
-            svg, tall = panel(MARGIN + column * (PANEL + GAP), y, PANEL, name, what, rows[name], theme, dark)
-            body.append(svg)
-            heights.append(tall)
-        y += max(heights) + 18
+        body.append(f'<rect x="{x:.1f}" y="{y - 10:.1f}" width="12" height="12" rx="3" fill="{color(library, dark)}"/>')
+        body.append(text(x + 18, y, library, 12, theme["fg"]))
+        x += 18 + 8 * len(library) + 28
+    return body, y + 28
+
+
+def footer(system: str, documents: dict[str, Result], y: float, theme: dict[str, str]) -> tuple[list[str], float]:
+    """The machine and versions, with an ⓘ whose hover gives every detail; returns them and the height."""
+    env: dict[str, object] = environment(documents)
     detail: list[str] = [f"{SYSTEMS.get(system, system)}: {runner(env)}", f"CPU: {env.get('cpu') or 'unknown'}, "
                          f"{env.get('logical_cores')} logical cores", f"Compiler: {env.get('rustc')}, "
                          f"{env.get('profile')} build; tokio {env.get('tokio')}"]
@@ -243,30 +187,206 @@ def chart(system: str, documents: dict[str, Result], mode: str) -> str:
         if d := documents.get(library):
             detail.append(f"{d.get('package')} {d.get('version')}: {d.get('api')}; {d.get('how')}")
     detail.append(f"Commit {str(env.get('commit') or 'unknown')[:12]}, run {env.get('run') or 'local'}, {when(env)}")
-    foot: list[str] = [f"{runner(env)} · {env.get('cpu') or 'CPU unknown'}, {env.get('logical_cores')} logical cores · "
-                       f"{env.get('rustc')}", f"{versions(documents)} · {when(env)}"]
-    y += 6
-    body.append(f'<line x1="{MARGIN}" y1="{y:.1f}" x2="{WIDTH - MARGIN}" y2="{y:.1f}" stroke="{theme["grid"]}"/>')
-    body.append(f'<g><title>{escape(chr(10).join(detail))}</title>'
-                f'<circle cx="{MARGIN + 9}" cy="{y + 25:.1f}" r="9" fill="none" stroke="{theme["muted"]}" stroke-width="1.5"/>'
-                + text(MARGIN + 9, y + 30, "i", 12, theme["muted"], 700, "middle") + "</g>")
-    for i, line in enumerate(foot):
+    lines: list[str] = [f"{runner(env)} · {env.get('cpu') or 'CPU unknown'}, {env.get('logical_cores')} logical "
+                        f"cores · {env.get('rustc')}", f"{versions(documents)} · {when(env)}"]
+    body: list[str] = [
+        f'<line x1="{MARGIN}" y1="{y:.1f}" x2="{WIDTH - MARGIN}" y2="{y:.1f}" stroke="{theme["grid"]}"/>',
+        f'<g><title>{escape(chr(10).join(detail))}</title><circle cx="{MARGIN + 9}" cy="{y + 25:.1f}" r="9" '
+        f'fill="none" stroke="{theme["muted"]}" stroke-width="1.5"/>'
+        + text(MARGIN + 9, y + 30, "i", 12, theme["muted"], 700, "middle") + "</g>",
+    ]
+    for i, line in enumerate(lines):
         body.append(text(MARGIN + 28, y + 22 + 16 * i, line, 11, theme["muted"]))
-    height: float = y + 58
+    return body, 58
+
+
+def svg(body: list[str], height: float, label: str, theme: dict[str, str]) -> str:
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height:.0f}" '
-            f'viewBox="0 0 {WIDTH} {height:.0f}" font-family="{FONT}" role="img">\n'
-            f'<title>lithia compared with Leptos, Dioxus and Sycamore on {SYSTEMS.get(system, system)}</title>\n'
+            f'viewBox="0 0 {WIDTH} {height:.0f}" font-family="{FONT}" role="img">\n<title>{escape(label)}</title>\n'
             f'<rect width="100%" height="100%" fill="{theme["bg"]}"/>\n' + "\n".join(body) + "\n</svg>\n")
+
+
+def bar(x: float, y: float, length: float, fill: str) -> str:
+    """A bar anchored at the axis, its data end rounded."""
+    if length <= 0:
+        return ""
+    r: float = min(4.0, length / 2, BAR / 2)
+    return (f'<path d="M{x:.1f},{y:.1f} h{length - r:.1f} a{r},{r} 0 0 1 {r},{r} v{BAR - 2 * r:.1f} '
+            f'a{r},{r} 0 0 1 {-r},{r} h{-(length - r):.1f} z" fill="{fill}"/>')
+
+
+def panel(x: float, y: float, width: float, name: str, what: str, rows: dict[str, Entry | None],
+          theme: dict[str, str], dark: bool) -> tuple[str, float]:
+    """One case's panel at (x, y); returns its SVG and height."""
+    out: list[str] = [text(x, y + 14, name, 15, theme["fg"], 600)]
+    lines: list[str] = wrap(what, int(width / 7))
+    for i, line in enumerate(lines):
+        out.append(text(x, y + 34 + 16 * i, line, 12, theme["muted"]))
+    top: float = y + 34 + 16 * len(lines)
+    plot_x: float = x + LABEL
+    plot_w: float = width - LABEL - VALUE
+    axis: list[float] = ticks(max((stat(r, "max_ns") for r in rows.values() if r), default=0.0))
+    scale: float = plot_w / axis[-1]
+    rows_h: float = ROW * len(LIBRARIES)
+    for value in axis:
+        gx: float = plot_x + value * scale
+        out.append(f'<line x1="{gx:.1f}" y1="{top:.1f}" x2="{gx:.1f}" y2="{top + rows_h:.1f}" '
+                   f'stroke="{theme["grid"]}" stroke-width="1"/>')
+        out.append(text(gx, top + rows_h + 14, tick(value, axis[-1]), 10, theme["muted"], anchor="middle"))
+    for i, library in enumerate(LIBRARIES):
+        row_y: float = top + ROW * i + (ROW - BAR) / 2
+        mid: float = row_y + BAR / 2
+        out.append(text(x, mid + 4, library, 12, theme["fg"]))
+        result: Entry | None = rows.get(library)
+        if not result:
+            out.append(text(plot_x + 4, mid + 4, "no result", 11, theme["muted"]))
+            continue
+        median: float = stat(result, "median_ns")
+        low: float = stat(result, "min_ns")
+        high: float = stat(result, "max_ns")
+        out.append(bar(plot_x, row_y, median * scale, color(library, dark)))
+        lx: float = plot_x + low * scale
+        hx: float = plot_x + high * scale
+        out.append(f'<g stroke="{theme["whisker"]}" stroke-width="1.25" opacity="0.7">'
+                   f'<line x1="{lx:.1f}" y1="{mid:.1f}" x2="{hx:.1f}" y2="{mid:.1f}"/>'
+                   f'<line x1="{lx:.1f}" y1="{mid - 4:.1f}" x2="{lx:.1f}" y2="{mid + 4:.1f}"/>'
+                   f'<line x1="{hx:.1f}" y1="{mid - 4:.1f}" x2="{hx:.1f}" y2="{mid + 4:.1f}"/></g>')
+        detail: str = f"{library}: median {duration(median)}, fastest {duration(low)}, slowest {duration(high)}"
+        out.append(f'<g><title>{escape(detail)}</title>'
+                   + text(max(hx, plot_x + median * scale) + 6, mid + 4, duration(median), 12, theme["fg"], 500) + "</g>")
+    return "\n".join(out), (top - y) + rows_h + 22
+
+
+def cases_chart(system: str, documents: dict[str, Result], mode: str) -> str:
+    theme: dict[str, str] = THEMES[mode]
+    dark: bool = mode == "dark"
+    body: list[str]
+    y: float
+    body, y = header(system, environment(documents), "From one write until every reader has the new value",
+                     "Median of each case's samples; the whisker spans the fastest and slowest sample. Each case has "
+                     "its own scale, starting at zero. Shorter is faster.", theme, dark)
+    order: list[tuple[str, str]] = []
+    rows: dict[str, dict[str, Entry | None]] = {}
+    for library in LIBRARIES:
+        for case in entries(documents.get(library), "cases"):
+            name: str = str(case.get("name"))
+            if name in UNCHARTED:
+                continue
+            if name not in rows:
+                order.append((name, str(case.get("what", ""))))
+                rows[name] = {lib: None for lib in LIBRARIES}
+            rows[name][library] = case
+    out: str
+    tall: float
+    y += 12
+    # The parallel case leads, at full width: it is the work lithia is built for.
+    for name, what in [c for c in order if c[0] == "parallel"]:
+        body.append(text(MARGIN, y, "Parallel work", 17, theme["fg"], 600))
+        out, tall = panel(MARGIN, y + 16, WIDTH - 2 * MARGIN, name, what, rows[name], theme, dark)
+        body.append(out)
+        y += 16 + tall + 30
+    rest: list[tuple[str, str]] = [c for c in order if c[0] != "parallel"]
+    if rest:
+        body.append(text(MARGIN, y, "Synchronous work", 17, theme["fg"], 600))
+        y += 16
+    for start in range(0, len(rest), 2):
+        heights: list[float] = []
+        for column, (name, what) in enumerate(rest[start:start + 2]):
+            out, tall = panel(MARGIN + column * (PANEL + GAP), y, PANEL, name, what, rows[name], theme, dark)
+            body.append(out)
+            heights.append(tall)
+        y += max(heights) + 18
+    foot: list[str]
+    foot, tall = footer(system, documents, y + 6, theme)
+    return svg(body + foot, y + 6 + tall, f"lithia, Leptos, Dioxus and Sycamore in each case on "
+               f"{SYSTEMS.get(system, system)}", theme)
+
+
+def line_chart(system: str, documents: dict[str, Result], series: str, mode: str) -> str:
+    theme: dict[str, str] = THEMES[mode]
+    dark: bool = mode == "dark"
+    title: str
+    note: str
+    title, note = TITLES.get(series, (series, ""))
+    body: list[str]
+    y: float
+    body, y = header(system, environment(documents), title, note + " Lines join medians; bands span the fastest and "
+                     "slowest sample. The time axis starts at zero.", theme, dark)
+    lines: dict[str, list[Entry]] = {}
+    axis_name: str = ""
+    for library in LIBRARIES:
+        for line in entries(documents.get(library), "series"):
+            if line.get("name") == series:
+                lines[library] = entries(line, "points")
+                axis_name = str(line.get("axis", ""))
+    xs: list[float] = sorted({number(p.get("x")) for points in lines.values() for p in points})
+    top: float = max((stat(p, "max_ns") for points in lines.values() for p in points), default=0.0)
+    axis: list[float] = ticks(top)
+    left: float = MARGIN + 62
+    right: float = WIDTH - MARGIN - 104
+    plot_top: float = y + 8
+    plot_h: float = 320
+    low_x: float = xs[0] if xs else 0.0
+    span: float = (xs[-1] - low_x) if len(xs) > 1 else 1.0
+
+    def px(value: float) -> float:
+        return left + (value - low_x) / span * (right - left)
+
+    def py(ns: float) -> float:
+        return plot_top + plot_h - ns / axis[-1] * plot_h
+
+    for value in axis:
+        gy: float = py(value)
+        body.append(f'<line x1="{left:.1f}" y1="{gy:.1f}" x2="{right:.1f}" y2="{gy:.1f}" stroke="{theme["grid"]}"/>')
+        body.append(text(left - 10, gy + 4, tick(value, axis[-1]), 11, theme["muted"], anchor="end"))
+    for value in xs:
+        body.append(text(px(value), plot_top + plot_h + 18, grouped(value), 11, theme["muted"], anchor="middle"))
+    body.append(text((left + right) / 2, plot_top + plot_h + 40, axis_name, 12, theme["muted"], anchor="middle"))
+    ends: list[tuple[float, str]] = []
+    for library in LIBRARIES:
+        points: list[Entry] = sorted(lines.get(library, []), key=lambda p: number(p.get("x")))
+        if not points:
+            continue
+        fill: str = color(library, dark)
+        band: str = " ".join(f"{px(number(p.get('x'))):.1f},{py(stat(p, 'max_ns')):.1f}" for p in points) + " " + \
+            " ".join(f"{px(number(p.get('x'))):.1f},{py(stat(p, 'min_ns')):.1f}" for p in reversed(points))
+        body.append(f'<polygon points="{band}" fill="{fill}" opacity="0.14"/>')
+        path: str = " ".join(f"{px(number(p.get('x'))):.1f},{py(stat(p, 'median_ns')):.1f}" for p in points)
+        body.append(f'<polyline points="{path}" fill="none" stroke="{fill}" stroke-width="2" '
+                    f'stroke-linejoin="round" stroke-linecap="round"/>')
+        for p in points:
+            detail: str = (f"{library}, {grouped(number(p.get('x')))} {axis_name}: median "
+                           f"{duration(stat(p, 'median_ns'))}, fastest {duration(stat(p, 'min_ns'))}, slowest "
+                           f"{duration(stat(p, 'max_ns'))}")
+            body.append(f'<g><title>{escape(detail)}</title><circle cx="{px(number(p.get("x"))):.1f}" '
+                        f'cy="{py(stat(p, "median_ns")):.1f}" r="4" fill="{fill}" stroke="{theme["bg"]}" '
+                        f'stroke-width="2"/></g>')
+        ends.append((py(stat(points[-1], "median_ns")), library))
+    # Direct labels at the lines' ends, nudged apart so none overlap.
+    ends.sort()
+    placed: list[float] = []
+    for end_y, library in ends:
+        label_y: float = max(end_y, placed[-1] + 16) if placed else end_y
+        placed.append(label_y)
+        body.append(f'<rect x="{right + 14:.1f}" y="{label_y - 6:.1f}" width="10" height="3" rx="1.5" '
+                    f'fill="{color(library, dark)}"/>')
+        body.append(text(right + 30, label_y, library, 12, theme["fg"]))
+    foot: list[str]
+    tall: float
+    bottom: float = plot_top + plot_h + 60
+    foot, tall = footer(system, documents, bottom, theme)
+    return svg(body + foot, bottom + tall, f"{title}, lithia, Leptos, Dioxus and Sycamore on "
+               f"{SYSTEMS.get(system, system)}", theme)
 
 
 def table(found: dict[str, dict[str, Result]]) -> str:
     out: list[str] = [
         "<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->", "<!-- SPDX-License-Identifier: MPL-2.0 -->", "",
         "# Comparison results", "",
-        "Written by `.github/scripts/compare_plot.py` from the JSON files beside it, which "
-        "`crates/compare` writes on GitHub-hosted runners. Times are per iteration: one write, then "
-        "reading every leaf. Each sample times enough iterations to take about 10 ms; each library is "
-        "checked to have computed the right values after every sample.", "",
+        "Written by `.github/scripts/compare_plot.py` from the JSON files beside it, which `crates/compare` "
+        "writes on GitHub-hosted runners. Times are per iteration: one write, then reading every leaf. Each sample "
+        "times enough iterations to take about 10 ms, and each library's values are checked after every sample. "
+        f"The charts leave out {' and '.join(sorted(UNCHARTED))}; their numbers are here.", "",
     ]
     for system in sorted(found, key=lambda s: list(SYSTEMS).index(s) if s in SYSTEMS else 99):
         documents: dict[str, Result] = found[system]
@@ -281,16 +401,33 @@ def table(found: dict[str, dict[str, Result]]) -> str:
         out += ["", "| case | " + " | ".join(LIBRARIES) + " |", "|---|" + "---:|" * len(LIBRARIES)]
         names: list[str] = []
         for library in LIBRARIES:
-            names += [str(c.get("name")) for c in cases(documents.get(library, {})) if str(c.get("name")) not in names]
+            names += [str(c.get("name")) for c in entries(documents.get(library), "cases") if str(c.get("name")) not in names]
         for name in names:
             cells: list[str] = []
             for library in LIBRARIES:
-                hit: list[dict[str, object]] = [c for c in cases(documents.get(library, {})) if c.get("name") == name]
-                cells.append(f"{duration(number(hit[0].get('median_ns')))} ({duration(number(hit[0].get('min_ns')))}"
-                             f"–{duration(number(hit[0].get('max_ns')))})" if hit else "—")
+                hit: list[Entry] = [c for c in entries(documents.get(library), "cases") if c.get("name") == name]
+                cells.append(cell(hit[0]) if hit else "—")
             out.append(f"| {name} | " + " | ".join(cells) + " |")
+        for series in ("width", "work"):
+            rows: dict[str, dict[float, Entry]] = {}
+            axis_name: str = series
+            for library in LIBRARIES:
+                for line in entries(documents.get(library), "series"):
+                    if line.get("name") == series:
+                        axis_name = str(line.get("axis", series))
+                        rows[library] = {number(p.get("x")): p for p in entries(line, "points")}
+            if not rows:
+                continue
+            out += ["", f"| {axis_name} | " + " | ".join(LIBRARIES) + " |", "|---:|" + "---:|" * len(LIBRARIES)]
+            for x in sorted({x for points in rows.values() for x in points}):
+                out.append(f"| {grouped(x)} | " + " | ".join(
+                    cell(rows[lib][x]) if x in rows.get(lib, {}) else "—" for lib in LIBRARIES) + " |")
         out += ["", "Each cell: median (fastest–slowest sample).", ""]
     return "\n".join(out)
+
+
+def cell(entry: Entry) -> str:
+    return f"{duration(stat(entry, 'median_ns'))} ({duration(stat(entry, 'min_ns'))}–{duration(stat(entry, 'max_ns'))})"
 
 
 def main(argv: list[str]) -> int:
@@ -303,9 +440,14 @@ def main(argv: list[str]) -> int:
     charts.mkdir(parents=True, exist_ok=True)
     for system, documents in found.items():
         for mode in THEMES:
-            path: Path = charts / f"{system}-{mode}.svg"
-            path.write_text(chart(system, documents, mode), encoding="utf-8", newline="\n")
-            print(f"wrote {path}")
+            drawn: dict[str, str] = {"cases": cases_chart(system, documents, mode)}
+            for series in TITLES:
+                if any(line.get("name") == series for d in documents.values() for line in entries(d, "series")):
+                    drawn[series] = line_chart(system, documents, series, mode)
+            for name, content in drawn.items():
+                path: Path = charts / f"{system}-{name}-{mode}.svg"
+                path.write_text(content, encoding="utf-8", newline="\n")
+                print(f"wrote {path}")
     (data / "README.md").write_text(table(found), encoding="utf-8", newline="\n")
     return 0
 
