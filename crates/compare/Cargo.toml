@@ -16,7 +16,12 @@ publish = false
 dioxus-core = "0.7.10"
 dioxus-signals = "0.7.10"
 lithia = { package = "lithia-core", path = "../lithia" }
+mimalloc = { version = "0.1", optional = true }
 reactive_graph = "0.2.16"
 serde_json = "1"
 sycamore-reactive = "0.9.4"
 tokio = { version = "1", features = ["full"] }
+
+[features]
+# Every library on mimalloc instead of the system allocator; the results name the allocator.
+mimalloc = ["dep:mimalloc"]

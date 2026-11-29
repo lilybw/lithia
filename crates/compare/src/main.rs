@@ -18,6 +18,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// A compared library: its name, crate, version, the types used and how one iteration observes a write.
 struct Library {
     name: &'static str,
@@ -170,6 +174,7 @@ fn environment() -> Value {
         "logical_cores": std::thread::available_parallelism().map_or(0, |n: std::num::NonZeroUsize| n.get()),
         "rustc": env!("COMPARE_RUSTC"),
         "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
+        "allocator": if cfg!(feature = "mimalloc") { "mimalloc" } else { "system" },
         "tokio": env!("COMPARE_VERSION_TOKIO"),
         "runner_image": var("ImageOS"),
         "runner_image_version": var("ImageVersion"),

@@ -162,6 +162,18 @@ def runner(env: dict[str, object]) -> str:
     return f"{env.get('os', '?')} {env.get('arch', '')}".strip()
 
 
+def allocator(documents: dict[str, Result]) -> str:
+    """The allocator the results ran on, or each library's when they differ."""
+    used: dict[str, str] = {}
+    for library in LIBRARIES:
+        env: object = documents.get(library, {}).get("environment")
+        if isinstance(env, dict):
+            used[library] = str(env.get("allocator") or "system")
+    if len(set(used.values())) <= 1:
+        return f"{next(iter(used.values()), 'system')} allocator"
+    return "allocators differ: " + ", ".join(f"{lib} {name}" for lib, name in used.items())
+
+
 def versions(documents: dict[str, Result]) -> str:
     return ", ".join(f"{d.get('package')} {d.get('version')}" for lib in LIBRARIES if (d := documents.get(lib)))
 
@@ -187,13 +199,15 @@ def footer(system: str, documents: dict[str, Result], y: float, theme: dict[str,
     env: dict[str, object] = environment(documents)
     detail: list[str] = [f"{SYSTEMS.get(system, system)}: {runner(env)}", f"CPU: {env.get('cpu') or 'unknown'}, "
                          f"{env.get('logical_cores')} logical cores", f"Compiler: {env.get('rustc')}, "
-                         f"{env.get('profile')} build; tokio {env.get('tokio')}"]
+                         f"{env.get('profile')} build, {allocator(documents)}; tokio {env.get('tokio')}"]
     for library in LIBRARIES:
         if d := documents.get(library):
             detail.append(f"{d.get('package')} {d.get('version')}: {d.get('api')}; {d.get('how')}")
     detail.append(f"Commit {str(env.get('commit') or 'unknown')[:12]}, run {env.get('run') or 'local'}, {when(env)}")
-    lines: list[str] = [f"{runner(env)} · {env.get('cpu') or 'CPU unknown'}, {env.get('logical_cores')} logical "
-                        f"cores · {env.get('rustc')}", f"{versions(documents)} · {when(env)}"]
+    lines: list[str] = [wrapped for line in (f"{runner(env)} · {env.get('cpu') or 'CPU unknown'}, "
+                                             f"{env.get('logical_cores')} logical cores · {env.get('rustc')}",
+                                             f"{allocator(documents)} · {versions(documents)} · {when(env)}")
+                        for wrapped in wrap(line, 140)]
     body: list[str] = [
         f'<line x1="{MARGIN}" y1="{y:.1f}" x2="{WIDTH - MARGIN}" y2="{y:.1f}" stroke="{theme["grid"]}"/>',
         f'<g><title>{escape(chr(10).join(detail))}</title><circle cx="{MARGIN + 9}" cy="{y + 25:.1f}" r="9" '
@@ -202,7 +216,7 @@ def footer(system: str, documents: dict[str, Result], y: float, theme: dict[str,
     ]
     for i, line in enumerate(lines):
         body.append(text(MARGIN + 28, y + 22 + 16 * i, line, 11, theme["muted"]))
-    return body, 58
+    return body, 26 + 16 * len(lines)
 
 
 def svg(body: list[str], height: float, label: str, theme: dict[str, str]) -> str:
@@ -451,7 +465,7 @@ def table(found: dict[str, dict[str, Result]]) -> str:
         env: dict[str, object] = environment(documents)
         out += [f"## {SYSTEMS.get(system, system)}", "",
                 f"{runner(env)}; {env.get('cpu') or 'CPU unknown'}, {env.get('logical_cores')} logical cores; "
-                f"{env.get('rustc')}, {env.get('profile')} build; tokio {env.get('tokio')}; commit "
+                f"{env.get('rustc')}, {env.get('profile')} build, {allocator(documents)}; tokio {env.get('tokio')}; commit "
                 f"`{str(env.get('commit') or 'unknown')[:12]}`, run {env.get('run') or 'local'}, {when(env)}.", ""]
         for library in LIBRARIES:
             if d := documents.get(library):
