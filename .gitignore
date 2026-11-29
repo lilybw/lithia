@@ -1,4 +1,5 @@
 /target
+/crates/compare/target
 **/*.rs.bk
 *.pdb
 .idea/

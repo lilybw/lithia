@@ -185,6 +185,15 @@ jobs:
           gh release create "$TAG" target/dist/* --target "$GITHUB_SHA" --title "lithia $VERSION" \
             --notes-file target/release-notes.md "${flags[@]}"
 
+  # Comparison results, their charts and the verification badges, on the `stats` branch the README
+  # reads; compare.yml never fails, so neither does this.
+  compare:
+    needs: publish
+    if: ${{ !inputs.dry-run }}
+    uses: ./.github/workflows/compare.yml
+    permissions:
+      contents: write
+
   # The docs site lists every release; pre-releases stay off it.
   pages:
     needs: [candidate, publish]

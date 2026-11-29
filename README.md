@@ -1,5 +1,15 @@
 # lithia
 
+[![nightly](https://github.com/lilybw/lithia/actions/workflows/nightly.yml/badge.svg?branch=nightly)](https://github.com/lilybw/lithia/actions/workflows/nightly.yml)
+[![extended checks](https://github.com/lilybw/lithia/actions/workflows/extended.yml/badge.svg?branch=nightly)](https://github.com/lilybw/lithia/actions/workflows/extended.yml)
+[![crates.io](https://img.shields.io/crates/v/lithia-core)](https://crates.io/crates/lithia-core)
+[![docs.rs](https://img.shields.io/docsrs/lithia-core)](https://docs.rs/lithia-core)
+[![minimum Rust](https://img.shields.io/crates/msrv/lithia-core)](https://crates.io/crates/lithia-core)
+[![license](https://img.shields.io/crates/l/lithia-core)](https://github.com/lilybw/lithia/blob/nightly/LICENSE)
+[![TLA+ models](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/lilybw/lithia/stats/docs/badges/tla.json)](https://github.com/lilybw/lithia/tree/nightly/docs/tla)
+[![loom models](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/lilybw/lithia/stats/docs/badges/loom.json)](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md)
+[![tests](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/lilybw/lithia/stats/docs/badges/tests.json)](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md)
+
 Thread-safe, fine-grained reactivity for Rust, after Solid 2.0's signals. One macro, `node!`, makes
 every kind of node; tokio runs them across threads.
 
@@ -34,6 +44,70 @@ async fn main() {
 - Every release passes the tests on Linux, macOS and Windows, the loom models, and TLC on
   [TLA+ models](docs/tla) of scheduling and lifetimes. [`docs/VERIFICATION.md`](docs/VERIFICATION.md)
   lists every check.
+
+## How it compares
+
+As far as we know, lithia is the first engine of its class,\* and it shines in parallel work: when node
+bodies do real work, it runs them on every core. In synchronous work the libraries we tested mostly
+outperform it, Dioxus and Sycamore in every case and Leptos in some, because lithia pays for its
+scheduling and thread safety at every node. It is still fast and reliable enough for most synchronous
+work, native GUIs included.
+
+\* As of November 2026: signal engines that are thread-safe throughout, run derived work in parallel,
+and have their scheduler checked against a formal model.
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-dark.svg">
+  <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore in seven cases on Linux; every number is in docs/comparative on the stats branch" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-light.svg" width="100%">
+</picture>
+</a>
+
+<details>
+<summary>macOS and Windows</summary>
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-dark.svg">
+  <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore in seven cases on macOS; every number is in docs/comparative on the stats branch" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-light.svg" width="100%">
+</picture>
+</a>
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-dark.svg">
+  <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore in seven cases on Windows; every number is in docs/comparative on the stats branch" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-light.svg" width="100%">
+</picture>
+</a>
+
+</details>
+
+With every release, all four libraries run the same seven cases on GitHub-hosted Linux, macOS and
+Windows runners, each at its newest compatible release, and every run is checked for the right values.
+[Every number, machine and version](https://github.com/lilybw/lithia/blob/stats/docs/comparative/README.md)
+is beside the charts; open a chart and hover ⓘ for the same.
+
+The table sets lithia beside the reactive cores of three Rust UI frameworks. lithia is an engine, not a
+framework, and it is new; "—" means we found no such feature in that project's code or documentation
+(November 2026).
+
+| | lithia | Leptos (`reactive_graph`) | Dioxus (`dioxus-signals`) | Sycamore (`sycamore-reactive`) |
+|---|:-:|:-:|:-:|:-:|
+| Nodes usable from any thread | ✓ | ✓ `Arc` types | signals only | — |
+| Derived values computed on all cores | ✓ | — | — | — |
+| Async derived values | ✓ | ✓ | ✓ in components | ✓ `sycamore` |
+| Dependencies tracked as a body runs, conditional ones too | — declared per node | ✓ | ✓ | ✓ |
+| `Copy` handles | — | ✓ | ✓ | ✓ |
+| Owner scopes that free all they created | — freed when unreachable | ✓ | ✓ | ✓ |
+| Freed when unreachable, without an owner | ✓ | ✓ `Arc` types | — | — |
+| Stores for nested fields | — | ✓ `reactive_stores` | ✓ `dioxus-stores` | — |
+| Runs in the browser (wasm32) | — | ✓ | ✓ | ✓ |
+| A UI framework on top | — | ✓ | ✓ | ✓ |
+| Scheduler checked against a TLA+ model | ✓ | — | — | — |
+| Concurrency model-checked with loom | ✓ | — | — | — |
+| Miri in CI | ✓ | — | — | ✓ |
+| Minimum Rust | 1.95 | 1.88 | 1.79 | 1.94 |
+| First release | 2026 | 2024 (Leptos 2022) | 2023 (Dioxus 2021) | 2021 |
 
 ## Using it
 
