@@ -4,17 +4,21 @@
 
 """Runs crates/compare on this machine and draws its charts, as compare.yml does on GitHub's runners.
 
-  compare_local.py [--out DIR] [--only LIBRARY] [--mimalloc] [--update] [--no-open]
+  compare_local.py [--machine NAME | --out DIR] [--only LIBRARY] [--mimalloc] [--update] [--no-open]
 
-The results go to DIR/<library>/<os>.json (default target/compare), the charts to DIR/charts, and
-DIR/index.html shows every chart, light or dark as the system is. --only runs one library and keeps
-the others' earlier results. --mimalloc runs every library on mimalloc, which the charts then name.
---update first moves the compared libraries to their newest compatible releases, as the workflow
-does; that changes crates/compare/Cargo.lock. Nothing here touches the `stats` branch.
+The results replace this machine's set, docs/comparative/<machine>/<library>/<os>.json, where the
+machine is named by its host name or --machine; the charts go to its charts folder, and its index.html
+shows them all. docs/comparative/README.md and the README's chart block are then rewritten to list
+every machine's set; commit them with it. --out writes elsewhere and leaves those alone. --only runs
+one library and keeps the others' earlier results. --mimalloc runs every library on mimalloc, which
+the charts then name. --update first moves the compared libraries to their newest compatible
+releases, as the workflow does; that changes crates/compare/Cargo.lock.
 """
 
 import html
 import io
+import platform
+import re
 import subprocess
 import sys
 import webbrowser
@@ -22,6 +26,7 @@ from pathlib import Path
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 MANIFEST: Path = ROOT / "crates/compare/Cargo.toml"
+COMPARATIVE: Path = ROOT / "docs/comparative"
 SYSTEMS: dict[str, str] = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}
 CHARTS: list[tuple[str, str]] = [
     ("width", "Time per write as more nodes do work"),
@@ -35,6 +40,13 @@ def run(command: list[str]) -> None:
     print("$ " + " ".join(command), flush=True)
     if subprocess.run(command, cwd=ROOT).returncode != 0:
         sys.exit(f"failed: {' '.join(command)}")
+
+
+def machine_name(argv: list[str]) -> str:
+    """--machine, or this machine's host name, as a folder name."""
+    given: str = argv[argv.index("--machine") + 1] if "--machine" in argv[:-1] else platform.node()
+    name: str = re.sub(r"[^a-z0-9-]+", "-", given.split(".")[0].lower()).strip("-")
+    return name or "this-machine"
 
 
 def page(out: Path) -> Path:
@@ -54,7 +66,7 @@ def page(out: Path) -> Path:
             sections.append(f"<h2>{name}</h2>\n" + "\n".join(figures))
     document: str = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>lithia comparison</title>
+<title>lithia comparison on {html.escape(out.name)}</title>
 <style>
   :root {{ color-scheme: light dark; --bg: #f5f5f7; --fg: #1d1d1f; --muted: #6e6e73; }}
   @media (prefers-color-scheme: dark) {{ :root {{ --bg: #010409; --fg: #e6edf3; --muted: #8b949e; }} }}
@@ -66,7 +78,7 @@ def page(out: Path) -> Path:
   figure {{ margin: 0 0 24px; }} img {{ width: 100%; height: auto; border-radius: 12px; display: block; }}
 </style></head>
 <body><main>
-<h1>lithia comparison</h1>
+<h1>lithia comparison on {html.escape(out.name)}</h1>
 <p>Drawn from the results in this folder. Open a chart on its own and hover ⓘ for the machine and versions;
 README.md beside it lists every number.</p>
 {chr(10).join(sections) or "<p>No charts yet.</p>"}
@@ -80,12 +92,13 @@ README.md beside it lists every number.</p>
 def main(argv: list[str]) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to a code page
-    known: set[str] = {"--out", "--only", "--mimalloc", "--update", "--no-open"}
+    known: set[str] = {"--machine", "--out", "--only", "--mimalloc", "--update", "--no-open"}
     for arg in argv:
         if arg.startswith("--") and arg not in known:
             print(__doc__, file=sys.stderr)
             return 2
-    out: Path = (Path(argv[argv.index("--out") + 1]) if "--out" in argv[:-1] else ROOT / "target/compare").resolve()
+    own: bool = "--out" not in argv[:-1]
+    out: Path = (COMPARATIVE / machine_name(argv) if own else Path(argv[argv.index("--out") + 1])).resolve()
     if "--update" in argv:
         run(["cargo", "update", "--manifest-path", str(MANIFEST)])
     command: list[str] = ["cargo", "run", "--release", "--manifest-path", str(MANIFEST)]
@@ -97,6 +110,8 @@ def main(argv: list[str]) -> int:
     run(command)
     run([sys.executable, str(ROOT / ".github/scripts/compare_plot.py"), "--data", str(out)])
     index: Path = page(out)
+    if own:
+        run([sys.executable, str(ROOT / ".github/scripts/compare_plot.py"), "--readme"])
     print(f"charts: {index}")
     if "--no-open" not in argv:
         webbrowser.open(index.as_uri())

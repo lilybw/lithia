@@ -48,71 +48,75 @@ async fn main() {
 ## How it compares
 
 lithia's scheduler is derived from MV-RP,\* and as far as we know lithia is the first signal engine for
-Rust built on it. It shines in parallel work: when node bodies do real work, it runs them on every core. In
-synchronous work the libraries we tested mostly outperform it, Dioxus and Sycamore in every case and
-Leptos in some, because lithia pays for its scheduling and thread safety at every node. It is still fast
-and reliable enough for most synchronous work, native GUIs included.
+Rust built on it. It shines in parallel work: when node bodies do real work, it runs them on every
+core. In synchronous work the libraries we tested outperform it in most cases, because lithia pays for
+its scheduling and thread safety at every node. It is still fast and reliable enough for most
+synchronous work, native GUIs included.
 
 \* MV-RP (Multi-Version RP) is the thread-safe propagation algorithm REScala introduced for Scala:
 [Drechsler, Mogk, Salvaneschi and Mezini, *Thread-Safe Reactive Programming*, OOPSLA 2018](https://doi.org/10.1145/3276477).
 "First" is as of November 2026, among the crates we could find.
 
-<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<!-- comparison charts: written by .github/scripts/compare_plot.py --readme; edits here are replaced -->
+
+### On GitHub's runners
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-width-dark.svg">
-  <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore as more nodes do work, on Linux" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-width-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-width-dark.svg">
+  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-width-light.svg" width="100%">
 </picture>
 </a>
 
-<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-throughput-dark.svg">
-  <img alt="Nodes computed per second by lithia, Leptos, Dioxus and Sycamore as more nodes do work, on Linux" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-throughput-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-throughput-dark.svg">
+  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-throughput-light.svg" width="100%">
 </picture>
 </a>
 
-<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-work-dark.svg">
-  <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore as each node's work grows, on Linux" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-work-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-work-dark.svg">
+  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-work-light.svg" width="100%">
 </picture>
 </a>
 
-<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-cases-dark.svg">
-  <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore in one parallel and four synchronous cases, on Linux" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/linux-cases-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-cases-dark.svg">
+  <img alt="Time per write in one parallel and four synchronous cases, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-cases-light.svg" width="100%">
 </picture>
 </a>
 
 <details>
 <summary>macOS</summary>
 
-<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-width-dark.svg">
-  <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore as more nodes do work, on macOS" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-width-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-width-dark.svg">
+  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-width-light.svg" width="100%">
 </picture>
 </a>
 
-<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-throughput-dark.svg">
-  <img alt="Nodes computed per second by lithia, Leptos, Dioxus and Sycamore as more nodes do work, on macOS" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-throughput-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-throughput-dark.svg">
+  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-throughput-light.svg" width="100%">
 </picture>
 </a>
 
-<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-work-dark.svg">
-  <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore as each node's work grows, on macOS" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-work-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-work-dark.svg">
+  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-work-light.svg" width="100%">
 </picture>
 </a>
 
-<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-cases-dark.svg">
-  <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore in one parallel and four synchronous cases, on macOS" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/macos-cases-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-cases-dark.svg">
+  <img alt="Time per write in one parallel and four synchronous cases, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-cases-light.svg" width="100%">
 </picture>
 </a>
 
@@ -121,42 +125,79 @@ and reliable enough for most synchronous work, native GUIs included.
 <details>
 <summary>Windows</summary>
 
-<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-width-dark.svg">
-  <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore as more nodes do work, on Windows" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-width-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-width-dark.svg">
+  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-width-light.svg" width="100%">
 </picture>
 </a>
 
-<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-throughput-dark.svg">
-  <img alt="Nodes computed per second by lithia, Leptos, Dioxus and Sycamore as more nodes do work, on Windows" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-throughput-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-throughput-dark.svg">
+  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-throughput-light.svg" width="100%">
 </picture>
 </a>
 
-<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-work-dark.svg">
-  <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore as each node's work grows, on Windows" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-work-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-work-dark.svg">
+  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-work-light.svg" width="100%">
 </picture>
 </a>
 
-<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-cases-dark.svg">
-  <img alt="Time per write for lithia, Leptos, Dioxus and Sycamore in one parallel and four synchronous cases, on Windows" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/charts/windows-cases-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-cases-dark.svg">
+  <img alt="Time per write in one parallel and four synchronous cases, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-cases-light.svg" width="100%">
 </picture>
 </a>
 
 </details>
 
+### On our own machines
+
+<details>
+<summary><b>spectra</b>: AMD Ryzen 7 8845HS w/ Radeon 780M Graphics, 8 cores, 16 threads, 13 GiB; CachyOS; mimalloc allocator</summary>
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-width-dark.svg">
+  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-width-light.svg" width="100%">
+</picture>
+</a>
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-throughput-dark.svg">
+  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-throughput-light.svg" width="100%">
+</picture>
+</a>
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-work-dark.svg">
+  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-work-light.svg" width="100%">
+</picture>
+</a>
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-dark.svg">
+  <img alt="Time per write in one parallel and four synchronous cases, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-light.svg" width="100%">
+</picture>
+</a>
+
+</details>
+
+<!-- end of comparison charts -->
+
 With every release, all four libraries run the same cases on GitHub-hosted Linux, macOS and Windows
-runners, each at its newest compatible release, and every run is checked for the right values. The
-charts show all but two cases, a summing tree and creating nodes, where lithia is slowest; the results
-page lists those too.
-[Every number, machine and version](https://github.com/lilybw/lithia/blob/stats/docs/comparative/README.md)
-is beside the charts; open a chart and hover ⓘ for the same.
+runners, each at its newest compatible release, and every run is checked for the right values; we run
+them on our own machines too. The charts show all but two cases, a summing tree and creating nodes,
+where lithia is slowest; the results pages list those too.
+[Every set of results](https://github.com/lilybw/lithia/blob/nightly/docs/comparative/README.md) names
+the machine, compiler and versions it was measured with; open a chart and hover ⓘ for the same.
 
 The table sets lithia beside the reactive cores of three Rust UI frameworks. lithia is an engine, not a
 framework, and it is new; "—" means we found no such feature in that project's code or documentation

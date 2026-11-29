@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # Runs crates/compare on GitHub-hosted Linux, macOS and Windows runners against the newest
-# compatible releases of the compared libraries, then commits the results, their charts and the
-# verification badges to the `stats` branch, which the README's images and badges read. Run by
+# compatible releases of the compared libraries, then commits the results and their charts to
+# docs/comparative/github-runner, and the verification badges, on the `stats` branch, which the
+# README's images and badges read. Run by
 # publish.yml after a release, or by hand. It never fails a run: a job that fails leaves the
 # previous results in place, each still naming the commit and environment it came from.
 name: compare
@@ -93,13 +94,13 @@ jobs:
 
       - name: Results, charts and badges
         run: |
-          mkdir -p stats/docs/comparative
-          if [ -d results ]; then cp -R results/. stats/docs/comparative/; fi
-          python3 .github/scripts/compare_plot.py --data stats/docs/comparative
+          mkdir -p stats/docs/comparative/github-runner
+          if [ -d results ]; then cp -R results/. stats/docs/comparative/github-runner/; fi
+          python3 .github/scripts/compare_plot.py --data stats/docs/comparative/github-runner
           python3 .github/scripts/badges.py --out stats/docs/badges
           printf '%s\n' "# stats" "" \
             "Written by \`.github/workflows/compare.yml\` on the \`nightly\` branch; edits here are overwritten." \
-            "\`docs/comparative\` holds the comparison results and their charts, \`docs/badges\` the README's badges." \
+            "\`docs/comparative/github-runner\` holds the runners' comparison results and their charts, \`docs/badges\` the README's badges." \
             > stats/README.md
 
       - name: Commit and push

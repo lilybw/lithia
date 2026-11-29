@@ -173,6 +173,7 @@ fn environment() -> Value {
         sha => sha,
     };
     json!({
+        "host": non_empty(output("hostname", &[])),
         "os": std::env::consts::OS,
         "os_version": non_empty(machine.os_version),
         "arch": std::env::consts::ARCH,
