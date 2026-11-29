@@ -155,11 +155,22 @@ def when(env: dict[str, object]) -> str:
 
 
 def runner(env: dict[str, object]) -> str:
+    """The GitHub runner image, or the operating system a local run reported."""
     image: object = env.get("runner_image")
     version: object = env.get("runner_image_version")
     if isinstance(image, str):
         return f"GitHub-hosted {image}" + (f" ({version})" if isinstance(version, str) else "")
-    return f"{env.get('os', '?')} {env.get('arch', '')}".strip()
+    return f"{env.get('os_version') or env.get('os', '?')} {env.get('arch', '')}".strip()
+
+
+def hardware(env: dict[str, object]) -> str:
+    """The CPU, its cores and threads, and the memory, as the run detected them."""
+    logical: object = env.get("logical_cores")
+    physical: object = env.get("physical_cores")
+    cores: str = (f"{physical} cores, {logical} threads" if isinstance(physical, int) and physical != logical
+                  else f"{logical} cores")
+    memory: float = number(env.get("memory_bytes"))
+    return f"{env.get('cpu') or 'CPU unknown'}, {cores}" + (f", {memory / 2 ** 30:.0f} GiB" if memory else "")
 
 
 def allocator(documents: dict[str, Result]) -> str:
@@ -197,15 +208,14 @@ def header(system: str, env: dict[str, object], title: str, note: str, theme: di
 def footer(system: str, documents: dict[str, Result], y: float, theme: dict[str, str]) -> tuple[list[str], float]:
     """The machine and versions, with an ⓘ whose hover gives every detail; returns them and the height."""
     env: dict[str, object] = environment(documents)
-    detail: list[str] = [f"{SYSTEMS.get(system, system)}: {runner(env)}", f"CPU: {env.get('cpu') or 'unknown'}, "
-                         f"{env.get('logical_cores')} logical cores", f"Compiler: {env.get('rustc')}, "
+    detail: list[str] = [f"{SYSTEMS.get(system, system)}: {runner(env)}", f"Machine: {hardware(env)}",
+                         f"Compiler: {env.get('rustc')}, "
                          f"{env.get('profile')} build, {allocator(documents)}; tokio {env.get('tokio')}"]
     for library in LIBRARIES:
         if d := documents.get(library):
             detail.append(f"{d.get('package')} {d.get('version')}: {d.get('api')}; {d.get('how')}")
     detail.append(f"Commit {str(env.get('commit') or 'unknown')[:12]}, run {env.get('run') or 'local'}, {when(env)}")
-    lines: list[str] = [wrapped for line in (f"{runner(env)} · {env.get('cpu') or 'CPU unknown'}, "
-                                             f"{env.get('logical_cores')} logical cores · {env.get('rustc')}",
+    lines: list[str] = [wrapped for line in (f"{runner(env)} · {hardware(env)} · {env.get('rustc')}",
                                              f"{allocator(documents)} · {versions(documents)} · {when(env)}")
                         for wrapped in wrap(line, 140)]
     body: list[str] = [
@@ -464,7 +474,7 @@ def table(found: dict[str, dict[str, Result]]) -> str:
         documents: dict[str, Result] = found[system]
         env: dict[str, object] = environment(documents)
         out += [f"## {SYSTEMS.get(system, system)}", "",
-                f"{runner(env)}; {env.get('cpu') or 'CPU unknown'}, {env.get('logical_cores')} logical cores; "
+                f"{runner(env)}; {hardware(env)}; "
                 f"{env.get('rustc')}, {env.get('profile')} build, {allocator(documents)}; tokio {env.get('tokio')}; commit "
                 f"`{str(env.get('commit') or 'unknown')[:12]}`, run {env.get('run') or 'local'}, {when(env)}.", ""]
         for library in LIBRARIES:
