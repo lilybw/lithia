@@ -1,0 +1,837 @@
+diff --git a/crates/lithia/src/context.rs b/crates/lithia/src/context.rs
+index a7a117b..353aab6 100644
+--- a/crates/lithia/src/context.rs
++++ b/crates/lithia/src/context.rs
+@@ -73,6 +73,12 @@ impl Frame {
+         self.batch.borrow_mut().take().unwrap_or_default()
+     }
+ 
++    /// Drops what was recorded, if anything, without making an empty batch to drop.
++    pub(crate) fn discard_batch(&self) {
++        let recorded: Option<Batch> = self.batch.borrow_mut().take();
++        drop(recorded);
++    }
++
+     /// The batch being collected, made if nothing was recorded yet.
+     fn batch_mut(&self) -> RefMut<'_, Batch> {
+         RefMut::map(self.batch.borrow_mut(), |batch: &mut Option<Batch>| batch.get_or_insert_with(Batch::default))
+diff --git a/crates/lithia/src/exec/fast_path.rs b/crates/lithia/src/exec/fast_path.rs
+index 8dd2b84..bcbf07d 100644
+--- a/crates/lithia/src/exec/fast_path.rs
++++ b/crates/lithia/src/exec/fast_path.rs
+@@ -107,12 +107,13 @@ impl Open {
+             #[cfg(lithia_loom)]
+             let heavy: bool = false;
+             if heavy || ran >= RUNS {
+-                hand_on(node, queue, heavy);
++                hand_on(node, weak, queue, heavy);
+                 break;
+             }
+             ran += 1;
+-            // Boxed only when it does not finish in this poll.
+-            if let Some(task) = node.clone().run_here(cx) {
++            // The run takes the queue's weak reference over and borrows this strong one, held
++            // until after its poll, for that poll (spec §10.1). Boxed only when it does not finish.
++            if let Some(task) = node.run_here(&node, weak, cx) {
+                 spawn_task(node.header().runtime.as_ref(), task);
+             }
+             drop(node);
+@@ -277,13 +278,14 @@ fn pack(mut nodes: Vec<NodeRef>) {
+     }
+ }
+ 
+-/// Hands on the runs left once the budget is spent: after heavy runs, each gets a task of its own;
+-/// after many cheap ones, they go on together in one runner task.
+-fn hand_on(node: NodeRef, queue: &mut VecDeque<WeakNodeRef>, heavy: bool) {
++/// Hands on the runs left, `node` (whose weak reference is `weak`) first, once the budget is spent:
++/// after heavy runs, each gets a task of its own; after many cheap ones, one runner task.
++fn hand_on(node: NodeRef, weak: WeakNodeRef, queue: &mut VecDeque<WeakNodeRef>, heavy: bool) {
+     let runtime: Option<tokio::runtime::Handle> = node.header().runtime.clone();
+     let key: RuntimeKey = runtime_of(&node);
+     let mut left: VecDeque<WeakNodeRef> = VecDeque::with_capacity(queue.len() + 2);
+-    left.push_back(Arc::downgrade(&node));
++    // `weak` is `node`'s own, so it goes on as it is.
++    left.push_back(weak);
+     drop(node);
+     while let Some(weak) = take_next() {
+         left.push_back(weak);
+diff --git a/crates/lithia/src/graph/ids.rs b/crates/lithia/src/graph/ids.rs
+index 117465f..1e4f1cd 100644
+--- a/crates/lithia/src/graph/ids.rs
++++ b/crates/lithia/src/graph/ids.rs
+@@ -139,10 +139,6 @@ impl<T: Bits> Atomic<T> {
+         self.0.store(value.to_bits(), order);
+     }
+ 
+-    pub(crate) fn swap(&self, value: T, order: Ordering) -> T {
+-        T::from_bits(self.0.swap(value.to_bits(), order))
+-    }
+-
+     /// Raises the value to `value` if it is larger; returns the previous value.
+     pub(crate) fn fetch_max(&self, value: T, order: Ordering) -> T {
+         T::from_bits(self.0.fetch_max(value.to_bits(), order))
+diff --git a/crates/lithia/src/graph/node.rs b/crates/lithia/src/graph/node.rs
+index be68154..be747f4 100644
+--- a/crates/lithia/src/graph/node.rs
++++ b/crates/lithia/src/graph/node.rs
+@@ -101,9 +101,16 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
+     fn header(&self) -> &Header;
+     /// Spawns a run task on the node's runtime.
+     fn spawn_run(self: Arc<Self>);
+-    /// Polls the node's next run once on this thread; the run, boxed, if it did not finish
+-    /// (spec §11.4, step 4).
+-    fn run_here(self: Arc<Self>, cx: &mut std::task::Context<'_>) -> Option<crate::exec::fast_path::RunTask>;
++    /// Polls the node's next run once here, which takes `weak` over and borrows `node`, this node,
++    /// for the poll; the run, boxed, if it did not finish (spec §10.1, §11.4 step 4).
++    fn run_here(
++        &self,
++        node: &NodeRef,
++        weak: WeakNodeRef,
++        cx: &mut std::task::Context<'_>,
++    ) -> Option<crate::exec::fast_path::RunTask>;
++    /// The node as `Any`, borrowed, to reach its value type.
++    fn as_any(&self) -> &(dyn std::any::Any + Send + Sync);
+     /// Drops the value where the `disposed` option says so, and the body.
+     fn release_payload(&self);
+     /// The node as `Any`, to recover its value type.
+@@ -119,18 +126,28 @@ impl<K: NodeValue> AnyNode for Node<K> {
+         self
+     }
+ 
++    fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
++        self
++    }
++
+     fn spawn_run(self: Arc<Self>) {
+         let runtime: Option<Handle> = self.header.runtime.clone();
+-        let future: crate::run::RunFuture<K> = crate::run::RunFuture::new(&self);
++        let typed: WeakTypedNodeRef<K> = Arc::downgrade(&self);
++        let weak: WeakNodeRef = typed;
++        let future: crate::run::RunFuture<K> = crate::run::RunFuture::new(weak, &self.header);
+         drop(self);
+         crate::exec::spawn::spawn(runtime.as_ref(), future, crate::exec::spawn::Orphan::Drop);
+     }
+ 
+-    fn run_here(self: Arc<Self>, cx: &mut std::task::Context<'_>) -> Option<crate::exec::fast_path::RunTask> {
+-        let mut future: crate::run::RunFuture<K> = crate::run::RunFuture::new(&self);
+-        drop(self);
++    fn run_here(
++        &self,
++        node: &NodeRef,
++        weak: WeakNodeRef,
++        cx: &mut std::task::Context<'_>,
++    ) -> Option<crate::exec::fast_path::RunTask> {
++        let mut future: crate::run::RunFuture<K> = crate::run::RunFuture::new(weak, &self.header);
+         // `RunFuture` is `Unpin`, so it may move into a box after this poll.
+-        match Pin::new(&mut future).poll(cx) {
++        match future.poll_with(cx, Some(node)) {
+             std::task::Poll::Ready(()) => None,
+             std::task::Poll::Pending => Some(Box::pin(future)),
+         }
+diff --git a/crates/lithia/src/protocol/deliver.rs b/crates/lithia/src/protocol/deliver.rs
+index c896954..ebd71d6 100644
+--- a/crates/lithia/src/protocol/deliver.rs
++++ b/crates/lithia/src/protocol/deliver.rs
+@@ -112,17 +112,25 @@ pub(crate) fn deliver_into(
+         let chain: WriterSet = base.with(writer);
+         for (node, stamp) in &writes {
+             let children: Children = counted.next().unwrap_or_default();
+-            release_children(node, children, epoch, *stamp, &chain, Some(node.header().site), &mut work);
++            release_children(node.header().id, children, epoch.id, *stamp, &chain, Some(node.header().site), &mut work);
+         }
+         for (node, stamp) in &reflows {
+             if node.header().kind != Kind::Derived {
+                 let children: Children = counted.next().unwrap_or_default();
+-                release_children(node, children, epoch, *stamp, &chain, Some(node.header().site), &mut work);
++                release_children(
++                    node.header().id,
++                    children,
++                    epoch.id,
++                    *stamp,
++                    &chain,
++                    Some(node.header().site),
++                    &mut work,
++                );
+             }
+         }
+         if let Some(item) = &own {
+             let children: Children = counted.next().unwrap_or_default();
+-            release_children(item.node, children, epoch, item.stamp, base, None, &mut work);
++            release_children(item.node.header().id, children, epoch.id, item.stamp, base, None, &mut work);
+         }
+     }
+     for node in creations.iter().chain(reruns.iter()).chain(refreshes.iter()) {
+diff --git a/crates/lithia/src/protocol/lifecycle.rs b/crates/lithia/src/protocol/lifecycle.rs
+index d63d1a4..08937ea 100644
+--- a/crates/lithia/src/protocol/lifecycle.rs
++++ b/crates/lithia/src/protocol/lifecycle.rs
+@@ -361,7 +361,11 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
+                 }
+             }
+             address_releases(sched, &mut work, released);
+-            header.clear_bits(phase::PENDING);
++            // `commit` cleared it already unless the run published nothing; only a run start, under
++            // this lock, sets it, so it is tested first (spec §7.3).
++            if header.phase() & phase::PENDING != 0 {
++                header.clear_bits(phase::PENDING);
++            }
+             let follow_up: bool =
+                 !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
+             if end == End::Finished && follow_up && !sched.queued && !header.is_ghost() {
+diff --git a/crates/lithia/src/protocol/propagate.rs b/crates/lithia/src/protocol/propagate.rs
+index e28cc0c..e8ec4dc 100644
+--- a/crates/lithia/src/protocol/propagate.rs
++++ b/crates/lithia/src/protocol/propagate.rs
+@@ -20,41 +20,40 @@ pub(super) struct CutRerun {
+ /// its obligation captured, so each wait counted here is one its parent's release will meet.
+ pub(crate) fn frame(root: &Header, children: &[NodeRef], epoch: &Arc<Epoch>, work: &mut Work) {
+     let mut stack: Vec<(NodeRef, Children)> = Vec::new();
+-    frame_level(root, children, epoch, &mut stack);
++    for child in children {
++        if let Some(grandchildren) = frame_child(root, child, epoch) {
++            stack.push((child.clone(), grandchildren));
++        }
++    }
++    // Below the first level each node is held once, taken from its parent's subscriber list: on
++    // the stack while its children are framed, then in `keep` until the step's drain, after every
++    // lock is released (spec §11.4, step 4).
+     while let Some((parent, children)) = stack.pop() {
+-        frame_level(parent.header(), &children, epoch, &mut stack);
++        for child in children {
++            match frame_child(parent.header(), &child, epoch) {
++                Some(grandchildren) => stack.push((child, grandchildren)),
++                None => work.keep.push(child),
++            }
++        }
+         work.keep.push(parent);
+-        work.keep.extend(children);
+     }
+ }
+ 
+-/// Frames `children` of `parent` in `epoch` unless either is a ghost; those it opens an entry on go
+-/// on `stack` with their subscribers, unless a run of theirs still owes the epoch.
+-pub(super) fn frame_level(
+-    parent: &Header,
+-    children: &[NodeRef],
+-    epoch: &Arc<Epoch>,
+-    stack: &mut Vec<(NodeRef, Children)>,
+-) {
+-    for child in children {
+-        let recurse: Option<Children> = {
+-            let header: &Header = child.header();
+-            let mut guard: SchedGuard<'_> = header.lock_sched();
+-            let sched: &mut Sched = &mut guard;
+-            match header.parent_index(parent.id) {
+-                None => None,
+-                // A ghost parent's release may have gone by already; disposal reruns its survivors.
+-                Some(_) if header.is_ghost() || parent.is_ghost() => None,
+-                Some(index) => {
+-                    let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
+-                    entry.waiting.add(index);
+-                    entry.due.remove(Due::RUNNABLE);
+-                    framed
+-                }
+-            }
+-        };
+-        if let Some(grandchildren) = recurse {
+-            stack.push((child.clone(), grandchildren));
++/// Frames `child` of `parent` in `epoch` unless either is a ghost; the child's subscribers, to frame
++/// next, if this opened its entry and no run of its own still owes the epoch.
++pub(super) fn frame_child(parent: &Header, child: &NodeRef, epoch: &Arc<Epoch>) -> Option<Children> {
++    let header: &Header = child.header();
++    let mut guard: SchedGuard<'_> = header.lock_sched();
++    let sched: &mut Sched = &mut guard;
++    match header.parent_index(parent.id) {
++        None => None,
++        // A ghost parent's release may have gone by already; disposal reruns its survivors.
++        Some(_) if header.is_ghost() || parent.is_ghost() => None,
++        Some(index) => {
++            let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
++            entry.waiting.add(index);
++            entry.due.remove(Due::RUNNABLE);
++            framed
+         }
+     }
+ }
+@@ -82,21 +81,20 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
+ 
+ /// Releases each of `children` that waits on `from` in `epoch`, once.
+ pub(super) fn release_children(
+-    from: &NodeRef,
++    from: NodeId,
+     children: Children,
+-    epoch: &Arc<Epoch>,
++    epoch: EpochId,
+     carry: Stamp,
+     writers: &WriterSet,
+     origin: Option<&'static Site>,
+     work: &mut Work,
+ ) {
+-    let from_id: NodeId = from.header().id;
+     for child in children {
+-        {
++        let queued: bool = {
+             let header: &Header = child.header();
+             let mut guard: SchedGuard<'_> = header.lock_sched();
+             let sched: &mut Sched = &mut guard;
+-            if let (Some(index), Some(entry)) = (header.parent_index(from_id), sched.entries.get_mut(&epoch.id))
++            if let (Some(index), Some(entry)) = (header.parent_index(from), sched.entries.get_mut(&epoch))
+                 && entry.waiting.take(index)
+             {
+                 entry.writers.union(writers);
+@@ -107,12 +105,18 @@ pub(super) fn release_children(
+                 if entry.writers.contains(header.writer) {
+                     entry.due.insert(Due::CUT);
+                 }
+-                if entry.waiting.is_empty() {
+-                    decide(&child, sched, epoch.id, work);
+-                }
++                entry.waiting.is_empty() && decide(&child, sched, epoch, work)
++            } else {
++                false
+             }
++        };
++        // Taken from a subscriber list and dropped with no lock held: a queued child goes to the
++        // step's spawns as it is, any other to `keep`, which holds a last reference (spec §11.4, step 4).
++        if queued {
++            work.spawns.push(child);
++        } else {
++            work.keep(child);
+         }
+-        work.keep(child);
+     }
+ }
+ 
+@@ -172,18 +176,20 @@ pub(super) fn fail_by_parents(header: &Header, sched: &mut Sched, causes: Causes
+     work.diags.push(Diag::ParentsFailed { site: header.site, parent });
+ }
+ 
+-/// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2).
+-pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) {
++/// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2). True if
++/// it queued a run of `node`, which the caller then hands to `work.spawns`.
++#[must_use]
++pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) -> bool {
+     let header: &Header = node.header();
+     if header.is_ghost() {
+         settle(node, sched, epoch, work);
+-        return;
++        return false;
+     }
+     if sched.unseeded {
+-        return;
++        return false;
+     }
+     let Some(entry) = sched.entries.get(&epoch) else {
+-        return;
++        return false;
+     };
+     if entry.due.contains(Due::CUT) {
+         work.diags.push(Diag::Cut { writer: header.site, is_unit: header.is_unit, written: entry.origin });
+@@ -193,7 +199,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+             writers: entry.writers.clone(),
+         });
+         settle(node, sched, epoch, work);
+-        return;
++        return false;
+     }
+     let mut force: bool = false;
+     match parent_failures(node, header.shape.resilience) {
+@@ -208,7 +214,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+                 work.wakes.push(slot.shared.clone());
+             }
+             settle(node, sched, epoch, work);
+-            return;
++            return false;
+         }
+         // Recovered: a status change, which reruns the node only if it never ran or a parent
+         // changed since its last run; otherwise it is restored as it was (spec §9.2).
+@@ -225,7 +231,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+     }
+     let ran_at: Stamp = sched.ran_at;
+     let Some(entry) = sched.entries.get_mut(&epoch) else {
+-        return;
++        return false;
+     };
+     entry.due.set(Due::FORCE, force || entry.due.contains(Due::FORCE));
+     let changed: bool = entry.newest > ran_at;
+@@ -233,7 +239,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+         if entry.newest.is_some() {
+             // A run started after this change absorbed it: the epoch waits for its item, or its successor's.
+             if join_run(node, sched, epoch, work) {
+-                return;
++                return false;
+             }
+             // That run has released, or ended: the children test the node's current version.
+             if let Some(entry) = sched.entries.get_mut(&epoch) {
+@@ -241,7 +247,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+             }
+         }
+         settle(node, sched, epoch, work);
+-        return;
++        return false;
+     }
+     entry.due.insert(Due::RUNNABLE);
+     let waits_for_run: bool = entry.reflow_only(ran_at);
+@@ -256,13 +262,12 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+     }
+     match sched.run.as_mut() {
+         // Under `batches = WHOLE`, the last epoch to become ready starts the run (or `settle` does).
+-        None if whole_wait => {}
++        None if whole_wait => false,
+         None => {
+             sched.take_generation(&mut work.released);
+-            if !sched.queued {
+-                sched.queued = true;
+-                work.spawns.push(node.clone());
+-            }
++            let queue: bool = !sched.queued;
++            sched.queued = true;
++            queue
+         }
+         Some(slot) => {
+             // A run that protected another is not protected before its first item: the entry waits,
+@@ -271,6 +276,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+                 slot.supersede(header.site, work);
+                 work.wakes.push(slot.shared.clone());
+             }
++            false
+         }
+     }
+ }
+@@ -334,9 +340,11 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+             served.writers.union(&entry.writers);
+         }
+         None => work.release(Release {
+-            from: node.clone(),
++            from: node.header().id,
++            // The walk's reference may be the last; the release holds the node until it is carried out.
++            hold: Some(node.clone()),
+             children: sched.children(),
+-            epoch: entry.epoch.clone(),
++            epoch: entry.epoch.id,
+             carry: entry.carry,
+             writers: entry.writers,
+             origin: entry.origin,
+@@ -357,8 +365,8 @@ pub(super) fn evaluate(node: &NodeRef, work: &mut Work) {
+         .map(|(id, _): (&EpochId, &Entry)| *id)
+         .collect();
+     for epoch in ready {
+-        if sched.entries.contains_key(&epoch) {
+-            decide(node, sched, epoch, work);
++        if sched.entries.contains_key(&epoch) && decide(node, sched, epoch, work) {
++            work.spawns.push(node.clone());
+         }
+     }
+ }
+diff --git a/crates/lithia/src/protocol/work.rs b/crates/lithia/src/protocol/work.rs
+index cb9017e..4436386 100644
+--- a/crates/lithia/src/protocol/work.rs
++++ b/crates/lithia/src/protocol/work.rs
+@@ -10,10 +10,13 @@ pub(super) type Wakes = Vec<Arc<RunControl>>;
+ 
+ /// A parent telling its waiting children that it settled an epoch.
+ pub(crate) struct Release {
+-    pub(super) from: NodeRef,
++    pub(super) from: NodeId,
++    /// The parent, held until the release is carried out unless the step's caller holds it (spec §10.1).
++    pub(super) hold: Option<NodeRef>,
+     /// The parent's subscribers when the release was gathered: those its obligation counted.
+     pub(super) children: Children,
+-    pub(super) epoch: Arc<Epoch>,
++    /// The epoch released; the entries the release reaches hold it.
++    pub(super) epoch: EpochId,
+     /// Change stamp to compare against each child's last run, or 0.
+     pub(super) carry: Stamp,
+     pub(super) writers: WriterSet,
+@@ -21,12 +24,14 @@ pub(crate) struct Release {
+ }
+ 
+ impl Release {
+-    /// A run's record released as it stands; `address_releases` fills in the children.
++    /// A run's record released as it stands; `address_releases` fills in the children. The step
++    /// that gathers it is its node's own, whose caller holds the node until the step is drained.
+     pub(super) fn unaddressed(from: &NodeRef, record: &Served) -> Release {
+         Release {
+-            from: from.clone(),
++            from: from.header().id,
++            hold: None,
+             children: Children::new(),
+-            epoch: record.epoch.clone(),
++            epoch: record.epoch.id,
+             carry: record.carry,
+             writers: record.writers.clone(),
+             origin: None,
+@@ -180,9 +185,11 @@ pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
+         let mut batch: Vec<Release> = Vec::new();
+         while !work.releases.is_empty() {
+             std::mem::swap(&mut batch, &mut work.releases);
+-            for Release { from, children, epoch, carry, writers, origin } in batch.drain(..) {
+-                release_children(&from, children, &epoch, carry, &writers, origin, &mut work);
+-                work.keep(from);
++            for Release { from, hold, children, epoch, carry, writers, origin } in batch.drain(..) {
++                release_children(from, children, epoch, carry, &writers, origin, &mut work);
++                if let Some(node) = hold {
++                    work.keep(node);
++                }
+             }
+         }
+         keep_spare(batch);
+diff --git a/crates/lithia/src/run/future.rs b/crates/lithia/src/run/future.rs
+index 166ddda..3ab3e5e 100644
+--- a/crates/lithia/src/run/future.rs
++++ b/crates/lithia/src/run/future.rs
+@@ -35,83 +35,95 @@ pub(super) enum RunState<K: NodeValue> {
+     Done,
+ }
+ 
+-/// The task of one run; holds its node weakly (spec §10.1).
++/// The task of one run; holds its node weakly, through its control alone (spec §10.1).
+ pub(crate) struct RunFuture<K: NodeValue> {
+-    pub(super) node: WeakTypedNodeRef<K>,
+     /// The runtime its task runs on, for the fast path.
+     pub(super) runtime: crate::exec::fast_path::RuntimeKey,
+-    pub(super) shared: Arc<RunControl>,
++    /// Entered around every poll, so no poll clones the run's control; its target holds it.
++    pub(super) frame: Frame,
+     pub(super) state: RunState<K>,
+     pub(super) polls: u32,
+ }
+ 
++/// The control of the run `frame` belongs to.
++fn control(frame: &Frame) -> &Arc<RunControl> {
++    match &frame.target {
++        Target::Run(shared) => shared,
++        Target::Scope(_) => unreachable!("lithia: a run's frame targets its run"),
++    }
++}
++
++/// `node` as the node of value type `K` it is; `None` only for a node of another type.
++pub(super) fn typed<K: NodeValue>(node: &NodeRef) -> Option<&Node<K>> {
++    node.as_any().downcast_ref::<Node<K>>()
++}
++
++/// Ends a run's state, dropping its body's future.
++fn stop<K: NodeValue>(state: &mut RunState<K>) {
++    let ended: RunState<K> = std::mem::replace(state, RunState::Done);
++    drop(ended);
++}
++
++/// Builds the run's state from the node's body.
++fn prepare<K: NodeValue>(node: &Node<K>, shared: &Arc<RunControl>) -> RunState<K> {
++    let mut body: MutexGuard<'_, BodySlot<K>> = node.body.lock();
++    let yielder = || Yielder { shared: shared.clone(), item: std::marker::PhantomData };
++    match body.as_ref() {
++        Some(Body::Sync(f)) => return RunState::Sync(f.clone()),
++        // The bodies' futures are boxed already; their output is mapped as they are polled.
++        Some(Body::Async(f)) => {
++            let f: AsyncFn<K> = f.clone();
++            drop(body);
++            return RunState::Item(f());
++        }
++        Some(Body::Gen(f)) => {
++            let f: GenFn<K> = f.clone();
++            drop(body);
++            return RunState::Items(f(yielder()));
++        }
++        _ => {}
++    }
++    match body.take() {
++        Some(Body::Once(future)) => RunState::Item(future),
++        Some(Body::OnceGen(start)) => {
++            drop(body);
++            RunState::Items(start(yielder()))
++        }
++        _ => RunState::Done,
++    }
++}
++
+ impl<K: NodeValue> RunFuture<K> {
+-    pub(crate) fn new(strong: &TypedNodeRef<K>) -> RunFuture<K> {
+-        let header: &Header = &strong.header;
++    /// A run of the node `node` refers to, made with that node's header; the run takes `node` over.
++    pub(crate) fn new(node: WeakNodeRef, header: &Header) -> RunFuture<K> {
+         let expected: RunId = if header.kind == crate::graph::node::Kind::AsyncSource {
+             header.block_run.load(Ordering::SeqCst)
+         } else {
+             RunId::NONE
+         };
+-        let node: WeakTypedNodeRef<K> = Arc::downgrade(strong);
+-        let weak: WeakNodeRef = node.clone();
++        let shared: Arc<RunControl> = Arc::new(RunControl::new(node, Some(header.id), header.scope.clone(), expected));
+         RunFuture {
+-            node,
+             runtime: crate::exec::fast_path::runtime_key(header),
+-            shared: Arc::new(RunControl::new(weak, Some(header.id), header.scope.clone(), expected)),
++            frame: Frame::new(Target::Run(shared)),
+             state: RunState::Init,
+             polls: 0,
+         }
+     }
+ 
+-    /// Builds the run's state from the node's body.
+-    fn prepare(&self, node: &TypedNodeRef<K>) -> RunState<K> {
+-        let mut body: MutexGuard<'_, BodySlot<K>> = node.body.lock();
+-        let yielder = || Yielder { shared: self.shared.clone(), node: Arc::downgrade(node) };
+-        match body.as_ref() {
+-            Some(Body::Sync(f)) => return RunState::Sync(f.clone()),
+-            // The bodies' futures are boxed already; their output is mapped as they are polled.
+-            Some(Body::Async(f)) => {
+-                let f: AsyncFn<K> = f.clone();
+-                drop(body);
+-                return RunState::Item(f());
+-            }
+-            Some(Body::Gen(f)) => {
+-                let f: GenFn<K> = f.clone();
+-                drop(body);
+-                return RunState::Items(f(yielder()));
+-            }
+-            _ => {}
+-        }
+-        match body.take() {
+-            Some(Body::Once(future)) => RunState::Item(future),
+-            Some(Body::OnceGen(start)) => {
+-                drop(body);
+-                RunState::Items(start(yielder()))
+-            }
+-            _ => RunState::Done,
+-        }
+-    }
+-
+-    fn stop(&mut self) {
+-        let state: RunState<K> = std::mem::replace(&mut self.state, RunState::Done);
+-        drop(state);
+-    }
+-}
+-
+-impl<K: NodeValue> Future for RunFuture<K> {
+-    type Output = ();
+-
+-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+-        let this: &mut RunFuture<K> = self.get_mut();
++    /// Polls the run once; `held`, a strong reference to its node that the caller holds across the
++    /// poll, spares it an upgrade (spec §10.1).
++    pub(crate) fn poll_with(&mut self, cx: &mut Context<'_>, held: Option<&NodeRef>) -> Poll<()> {
+         // The poll's deferred drops are queued together when it ends (spec §10.3).
+         let _drops: crate::lifetime::drops::DropBatch = crate::lifetime::drops::gather();
+         // A run task runs the ready runs its step hands it next (spec §11.4, step 4); a run it
+         // polls that way opens nothing of its own.
+-        let open: Option<crate::exec::fast_path::Open> = crate::exec::fast_path::open(this.runtime);
++        let open: Option<crate::exec::fast_path::Open> = crate::exec::fast_path::open(self.runtime);
++        // Only a run loop, whose fast path is open, lends its reference: it closes these tokens
++        // after dropping that reference.
++        debug_assert!(held.is_none() || open.is_none(), "lithia: a run lent a reference opened the fast path");
+         // Every strong reference to the node is gone before any token closes, so a settled
+         // scope never finds the node alive only because its run task is finishing (spec §10.1).
+-        let (polled, closes): (Poll<()>, Tokens) = this.poll_run(cx);
++        let (polled, closes): (Poll<()>, Tokens) = self.poll_run(cx, held);
+         match &open {
+             Some(open) => {
+                 closes.close();
+@@ -123,70 +135,74 @@ impl<K: NodeValue> Future for RunFuture<K> {
+     }
+ }
+ 
++impl<K: NodeValue> Future for RunFuture<K> {
++    type Output = ();
++
++    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
++        self.get_mut().poll_with(cx, None)
++    }
++}
++
+ impl<K: NodeValue> RunFuture<K> {
+-    fn poll_run(&mut self, cx: &mut Context<'_>) -> (Poll<()>, Tokens) {
+-        if matches!(self.state, RunState::Done) {
++    fn poll_run(&mut self, cx: &mut Context<'_>, held: Option<&NodeRef>) -> (Poll<()>, Tokens) {
++        let RunFuture { frame, state, polls, .. } = self;
++        let shared: &Arc<RunControl> = control(frame);
++        if matches!(state, RunState::Done) {
+             return (Poll::Ready(()), Tokens::new());
+         }
+         // Only a run that can suspend is woken: a synchronous body ends within its first poll.
+-        if matches!(self.state, RunState::Item(_) | RunState::Items(_)) {
+-            self.shared.set_waker(cx.waker());
++        if matches!(state, RunState::Item(_) | RunState::Items(_)) {
++            shared.set_waker(cx.waker());
+         }
+-        let Some(node) = self.node.upgrade() else {
+-            self.stop();
++        // A lent reference outlives this poll; an upgraded one drops as it returns (spec §10.1).
++        let upgraded: Option<NodeRef> = if held.is_some() { None } else { shared.node.upgrade() };
++        let Some((node, typed)) = held.or(upgraded.as_ref()).and_then(|node: &NodeRef| Some((node, typed::<K>(node)?)))
++        else {
++            stop(state);
+             return (Poll::Ready(()), Tokens::new());
+         };
+-        let erased: NodeRef = node.clone();
+         let mut closes: Tokens = Tokens::new();
+-        if matches!(self.state, RunState::Init) {
+-            let (started, pending): (bool, Tokens) = protocol::start_run(&erased, &self.shared);
++        if matches!(state, RunState::Init) {
++            let (started, pending): (bool, Tokens) = protocol::start_run(node, shared);
+             closes.append(pending);
+             if !started {
+-                self.stop();
++                stop(state);
+                 return (Poll::Ready(()), closes);
+             }
+-            let frame: Frame = Frame::new(Target::Run(self.shared.clone()));
+             let prepared: Result<RunState<K>, PanicPayload> =
+-                context::entered(&frame, || catch_unwind(AssertUnwindSafe(|| self.prepare(&node))));
++                context::entered(frame, || catch_unwind(AssertUnwindSafe(|| prepare(typed, shared))));
+             match prepared {
+-                Ok(state) => self.state = state,
++                Ok(prepared) => *state = prepared,
+                 Err(panic) => {
+                     let batch: Batch = frame.take_batch();
+                     let outcome: Outcome = Outcome::Panicked(panic_message(&*panic));
+-                    self.stop();
+-                    closes.append(protocol::after_poll(&erased, &self.shared, batch, &outcome, Stamp::NONE));
++                    stop(state);
++                    closes.append(protocol::after_poll(node, shared, batch, &outcome, Stamp::NONE));
+                     return (Poll::Ready(()), closes);
+                 }
+             }
+-            if matches!(self.state, RunState::Done) {
+-                closes.append(protocol::after_poll(
+-                    &erased,
+-                    &self.shared,
+-                    frame.take_batch(),
+-                    &Outcome::Ended,
+-                    Stamp::NONE,
+-                ));
++            if matches!(state, RunState::Done) {
++                closes.append(protocol::after_poll(node, shared, frame.take_batch(), &Outcome::Ended, Stamp::NONE));
+                 return (Poll::Ready(()), closes);
+             }
++            // What building the state recorded is dropped, never delivered with the poll's batch.
++            frame.discard_batch();
+             // A cancel before this point finds no waker; the check after the poll catches it.
+-            if matches!(self.state, RunState::Item(_) | RunState::Items(_)) {
+-                self.shared.set_waker(cx.waker());
++            if matches!(state, RunState::Item(_) | RunState::Items(_)) {
++                shared.set_waker(cx.waker());
+             }
+-        } else if self.shared.is_cancelled() {
+-            self.stop();
+-            closes.append(protocol::finalize(&erased, &self.shared, End::Finished));
++        } else if shared.is_cancelled() {
++            stop(state);
++            closes.append(protocol::finalize(node, shared, End::Finished));
+             return (Poll::Ready(()), closes);
+         }
+ 
+-        self.shared.begin_poll();
+-        let frame: Frame = Frame::new(Target::Run(self.shared.clone()));
+-        let state: &mut RunState<K> = &mut self.state;
+-        let shared: &RunControl = &self.shared;
+-        let outcome: Outcome = context::entered(&frame, || {
++        shared.begin_poll();
++        let outcome: Outcome = context::entered(frame, || {
+             let polled: Result<Polled<K>, PanicPayload> = {
+                 let _paused: crate::exec::fast_path::Paused = crate::exec::fast_path::pause();
+                 // A panic in the body ends the run and fails its node (spec §9.1).
+-                catch_unwind(AssertUnwindSafe(|| match state {
++                catch_unwind(AssertUnwindSafe(|| match &mut *state {
+                     RunState::Sync(f) => Poll::Ready(Some(f())),
+                     RunState::Item(future) => future.as_mut().poll(cx).map(Some),
+                     RunState::Items(future) => future.as_mut().poll(cx).map(|()| None),
+@@ -194,7 +210,7 @@ impl<K: NodeValue> RunFuture<K> {
+                 }))
+             };
+             match polled {
+-                Ok(Poll::Ready(Some(value))) => match catch_unwind(AssertUnwindSafe(|| node.publish(shared, value))) {
++                Ok(Poll::Ready(Some(value))) => match catch_unwind(AssertUnwindSafe(|| typed.publish(shared, value))) {
+                     Ok(()) => Outcome::Ended,
+                     Err(panic) => Outcome::Panicked(panic_message(&*panic)),
+                 },
+@@ -210,23 +226,24 @@ impl<K: NodeValue> RunFuture<K> {
+             }
+         });
+         let batch: Batch = frame.take_batch();
+-        drop(frame);
+-        self.polls = self.polls.saturating_add(1);
++        *polls = polls.saturating_add(1);
+         let ended: bool = matches!(outcome, Outcome::Ended | Outcome::Panicked(_));
+-        if ended || self.polls >= 2 || matches!(outcome, Outcome::Yielded) {
+-            node.header.diag.under_way.store(true, Ordering::Release);
++        if ended || *polls >= 2 || matches!(outcome, Outcome::Yielded) {
++            typed.header.diag.under_way.store(true, Ordering::Release);
+         }
+         if ended {
+-            self.stop();
++            stop(state);
+         }
+-        let stamp: Stamp = self.shared.stamp.swap(Stamp::NONE, Ordering::SeqCst);
+-        closes.append(protocol::after_poll(&erased, &self.shared, batch, &outcome, stamp));
++        // Only this task writes the stamp, and `begin_poll` resets it before the next poll, so it
++        // is read, not swapped out.
++        let stamp: Stamp = shared.stamp.load(Ordering::SeqCst);
++        closes.append(protocol::after_poll(node, shared, batch, &outcome, stamp));
+         if ended {
+             return (Poll::Ready(()), closes);
+         }
+-        if self.shared.is_cancelled() {
+-            self.stop();
+-            closes.append(protocol::finalize(&erased, &self.shared, End::Finished));
++        if shared.is_cancelled() {
++            stop(state);
++            closes.append(protocol::finalize(node, shared, End::Finished));
+             return (Poll::Ready(()), closes);
+         }
+         (Poll::Pending, closes)
+@@ -240,11 +257,9 @@ impl<K: NodeValue> Drop for RunFuture<K> {
+         }
+         // Dropped before finishing: the runtime shut down (spec §11.3).
+         let state: RunState<K> = std::mem::replace(&mut self.state, RunState::Done);
+-        let closes: Tokens = match self.node.upgrade() {
+-            Some(node) => {
+-                let erased: NodeRef = node;
+-                protocol::abandon(&erased, &self.shared)
+-            }
++        let shared: &Arc<RunControl> = control(&self.frame);
++        let closes: Tokens = match shared.node.upgrade() {
++            Some(node) => protocol::abandon(&node, shared),
+             None => Tokens::new(),
+         };
+         crate::lifetime::drops::drop_later(state, None);
+diff --git a/crates/lithia/src/run/mod.rs b/crates/lithia/src/run/mod.rs
+index feef817..3f7869d 100644
+--- a/crates/lithia/src/run/mod.rs
++++ b/crates/lithia/src/run/mod.rs
+@@ -19,8 +19,7 @@ use crate::graph::epoch::{Scope, Tokens};
+ use crate::graph::ids::{Atomic, NodeId, RunId, Stamp};
+ use crate::graph::lineage::Lineage;
+ use crate::graph::node::{
+-    AsyncFn, Body, BodySlot, BoxFut, Commit, Displaced, GenFn, Header, Node, NodeRef, SyncFn, TypedNodeRef,
+-    WeakNodeRef, WeakTypedNodeRef,
++    AsyncFn, Body, BodySlot, BoxFut, Commit, Displaced, GenFn, Header, Node, NodeRef, SyncFn, WeakNodeRef,
+ };
+ use crate::protocol::{self, End, Outcome};
+ use crate::site::SiteKey;
+diff --git a/crates/lithia/src/run/yielder.rs b/crates/lithia/src/run/yielder.rs
+index d83a47d..fee6185 100644
+--- a/crates/lithia/src/run/yielder.rs
++++ b/crates/lithia/src/run/yielder.rs
+@@ -8,8 +8,9 @@ use super::*;
+ /// Publishes a generator body's items; `yield x` lowers to `yielder.item(x).await` (spec §16).
+ #[doc(hidden)]
+ pub struct Yielder<K: NodeValue> {
++    /// The run's control, through whose weak reference the items reach the node (spec §10.1).
+     pub(super) shared: Arc<RunControl>,
+-    pub(super) node: WeakTypedNodeRef<K>,
++    pub(super) item: std::marker::PhantomData<fn(K)>,
+ }
+ 
+ impl<K: NodeValue> Yielder<K> {
+@@ -35,7 +36,8 @@ impl<K: NodeValue> Future for YieldItem<'_, K> {
+         let this: &mut YieldItem<'_, K> = self.get_mut();
+         match this.value.take() {
+             Some(value) => {
+-                match this.yielder.node.upgrade() {
++                let node: Option<NodeRef> = this.yielder.shared.node.upgrade();
++                match node.as_ref().and_then(typed::<K>) {
+                     Some(node) => node.publish(&this.yielder.shared, value),
+                     None => crate::lifetime::drops::drop_owned(value, None),
+                 }

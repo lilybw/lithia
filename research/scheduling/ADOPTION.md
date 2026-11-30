@@ -91,6 +91,27 @@ between rounds.
 - **The pull request carries:** `Scheduling.tla` with `OneEnd` and `T_End`, the twins, and a
   CHANGELOG row for the new model step.
 
+### H6 `fewer-atomics`: fewer reference-count changes and locked instructions
+
+- **Source:** branch `research/scheduling/fewer-atomics`, results at ef7050e, engine commit
+  89e131a, stacked on H4.
+- **What:** nine sites (A1–A9 in its README) drop `Arc`/`Weak` clones and atomic swaps where a
+  borrow outlives the use. Each site has a written argument.
+  - Locked instructions per run on `deep`: 87 → 64.
+  - Instructions: −1 to −6% against H4.
+  - Median times at 1 CPU: 0.85–0.90 against H4, but only `tree` is beyond noise.
+  - H4 and H6 together give 0.70–0.72 against `BASE` on `deep`, `broad` and `diamonds`, beyond
+    noise.
+- **Points for a reviewer:**
+  - the one `Frame` per future;
+  - epochs no longer held by releases;
+  - the run's stamp read instead of swapped.
+- **Combine with H5** (D4): the textual conflicts are in `poll_run`, `context.rs` and on `PENDING`
+  in `finalize`. Its README says how to resolve each. H8 likely touches the same clones in
+  `settle` and `Release`.
+- **Tools:** its folder keeps `locked.py`, which counts locked instructions per iteration, and
+  `measure.py`.
+
 ## Pending
 
 ### `h1h2-combined`: H1 and H2 together

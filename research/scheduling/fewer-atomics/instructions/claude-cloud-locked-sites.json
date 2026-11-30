@@ -1,0 +1,450 @@
+{
+ "case": "deep",
+ "cpus": 1,
+ "per": "run (100 runs per write)",
+ "parent": "e756ba1, release build with line tables",
+ "branch": "89e131a, release build with line tables",
+ "method": "callgrind --dump-instr=yes at 10 and 110 fixed iterations; executions of each lock-prefixed or xchg instruction of the harness binary's own object, (110 - 10) / 100 / 100 runs; each site is the enclosing function and the outermost line addr2line's inline chain gives. Line numbers differ between the builds where the code moved; totals are exact.",
+ "total": {
+  "parent": 87.28,
+  "branch": 64.1
+ },
+ "sites": {
+  "u64> as core::future::future::Future>::poll @ run/future.rs:114": {
+   "parent": 9.0,
+   "branch": 0.0
+  },
+  "core::ptr::drop_glue @ ptr/mod.rs:825": {
+   "parent": 3.2,
+   "branch": 2.2
+  },
+  "u64>>::publish @ run/future.rs:262": {
+   "parent": 3.0,
+   "branch": 0.0
+  },
+  "u64>>::read_or_panic @ handles.rs:144": {
+   "parent": 3.0,
+   "branch": 3.0
+  },
+  "u64>>::publish @ run/future.rs:277": {
+   "parent": 0.0,
+   "branch": 3.0
+  },
+  "u64>>::commit @ graph/node.rs:229": {
+   "parent": 0.0,
+   "branch": 2.02
+  },
+  "u64>>::commit @ graph/node.rs:193": {
+   "parent": 2.02,
+   "branch": 0.0
+  },
+  "u64>>::commit @ graph/node.rs:212": {
+   "parent": 2.02,
+   "branch": 0.0
+  },
+  "u64>>::commit @ graph/node.rs:210": {
+   "parent": 0.0,
+   "branch": 2.02
+  },
+  "lithia::protocol::lifecycle::finalize @ protocol/lifecycle.rs:378": {
+   "parent": 0.0,
+   "branch": 2.0
+  },
+  "lithia::protocol::work::drain_deferred @ protocol/work.rs:206": {
+   "parent": 2.0,
+   "branch": 0.0
+  },
+  "lithia::run::control::RunControl>>::drop_slow @ sync.rs:2143": {
+   "parent": 2.0,
+   "branch": 2.0
+  },
+  "lithia::graph::sched::Sched>::open_entry @ graph/sched.rs:250": {
+   "parent": 2.0,
+   "branch": 2.0
+  },
+  "lithia::protocol::lifecycle::finalize @ protocol/lifecycle.rs:374": {
+   "parent": 2.0,
+   "branch": 0.0
+  },
+  "dyn lithia::graph::node::AnyNode>); 2]>>::retain @ lib.rs:1738": {
+   "parent": 1.99,
+   "branch": 1.99
+  },
+  "lithia::protocol::propagate::frame @ protocol/propagate.rs:33": {
+   "parent": 0.0,
+   "branch": 1.98
+  },
+  "lithia::exec::fast_path::Open>::run @ exec/fast_path.rs:110": {
+   "parent": 1.14,
+   "branch": 0.95
+  },
+  "bool>>>::drop_slow @ sync.rs:2144": {
+   "parent": 0.0,
+   "branch": 1.01
+  },
+  "lithia::protocol::work::drain_deferred @ protocol/work.rs:213": {
+   "parent": 0.0,
+   "branch": 1.01
+  },
+  "u64>>::commit @ graph/node.rs:230": {
+   "parent": 0.0,
+   "branch": 1.01
+  },
+  "u64>>::commit @ graph/node.rs:213": {
+   "parent": 1.01,
+   "branch": 0.0
+  },
+  "u64>>::drop_slow @ sync.rs:2144": {
+   "parent": 1.01,
+   "branch": 0.0
+  },
+  "lithia::protocol::propagate::decide @ protocol/propagate.rs:264": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::protocol::propagate::frame_level @ protocol/propagate.rs:57": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "u64>>::prepare @ run/future.rs:69": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "u64>>::prepare @ run/future.rs:94": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "u64>>::publish @ run/future.rs:268": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::protocol::lifecycle::start_run @ protocol/lifecycle.rs:98": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "u64>>::commit @ graph/node.rs:201": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::protocol::lifecycle::start_run @ protocol/lifecycle.rs:101": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "u64>>::new @ run/future.rs:104": {
+   "parent": 0.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::work::drain_deferred @ protocol/work.rs:186": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "u64>>::prepare @ run/future.rs:72": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::protocol::lifecycle::start_run @ protocol/lifecycle.rs:108": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::lifecycle::after_poll @ protocol/lifecycle.rs:215": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::work::Release>::unaddressed @ protocol/work.rs:27": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::protocol::lifecycle::after_poll @ protocol/lifecycle.rs:259": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "u64>>::publish @ run/future.rs:276": {
+   "parent": 0.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::lifecycle::start_run @ protocol/lifecycle.rs:20": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "u64>>::publish @ run/future.rs:283": {
+   "parent": 0.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::lifecycle::after_poll @ protocol/lifecycle.rs:193": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::propagate::frame_level @ protocol/propagate.rs:42": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "u64>>::publish @ run/future.rs:261": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "u64>>::new @ run/future.rs:56": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::protocol::propagate::release_children @ protocol/propagate.rs:97": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "u64>>::publish @ run/future.rs:286": {
+   "parent": 0.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::propagate::release_children @ protocol/propagate.rs:112": {
+   "parent": 0.0,
+   "branch": 1.0
+  },
+  "u64>>::new @ run/future.rs:57": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::protocol::lifecycle::after_poll @ protocol/lifecycle.rs:247": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "u64>>::publish @ run/future.rs:287": {
+   "parent": 0.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::propagate::frame_level @ protocol/propagate.rs:55": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::graph::sched::Sched>::open_entry @ graph/sched.rs:252": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::work::drain_deferred @ protocol/work.rs:185": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::protocol::work::Release>::unaddressed @ protocol/work.rs:29": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::protocol::lifecycle::start_run @ protocol/lifecycle.rs:80": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::lifecycle::finalize @ protocol/lifecycle.rs:362": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "u64>>::new @ run/future.rs:61": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::run::future::prepare @ run/future.rs:72": {
+   "parent": 0.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::lifecycle::finalize @ protocol/lifecycle.rs:321": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::lifecycle::after_poll @ protocol/lifecycle.rs:265": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::lifecycle::finalize @ protocol/lifecycle.rs:364": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "u64>>::publish @ run/future.rs:271": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "u64>>::publish @ run/future.rs:272": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::protocol::propagate::release_children @ protocol/propagate.rs:114": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "u64>>::commit @ graph/node.rs:218": {
+   "parent": 0.0,
+   "branch": 1.0
+  },
+  "lithia::run::control::RunControl>::note_stamp @ run/control.rs:173": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "lithia::run::future::prepare @ run/future.rs:69": {
+   "parent": 0.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::propagate::release_children @ protocol/propagate.rs:95": {
+   "parent": 0.0,
+   "branch": 1.0
+  },
+  "lithia::protocol::propagate::release_children @ protocol/propagate.rs:115": {
+   "parent": 1.0,
+   "branch": 0.0
+  },
+  "lithia::run::future::prepare @ run/future.rs:94": {
+   "parent": 0.0,
+   "branch": 1.0
+  },
+  "lithia::run::control::RunControl>>::drop_slow @ sync.rs:2144": {
+   "parent": 1.0,
+   "branch": 1.0
+  },
+  "lithia::exec::fast_path::dispatch @ exec/fast_path.rs:203": {
+   "parent": 0.0,
+   "branch": 0.99
+  },
+  "lithia_compare::lithia::chain::{closure#0}::{closure#0} @ lithia.rs:18": {
+   "parent": 0.99,
+   "branch": 0.99
+  },
+  "lithia::exec::fast_path::Open>::run @ exec/fast_path.rs:96": {
+   "parent": 0.99,
+   "branch": 0.99
+  },
+  "lithia::exec::fast_path::dispatch @ exec/fast_path.rs:202": {
+   "parent": 0.99,
+   "branch": 0.0
+  },
+  "yn lithia::graph::node::AnyNode>>::downgrade>>>::spec_extend @ collections/vec_deque/spec_extend.rs:61": {
+   "parent": 0.99,
+   "branch": 0.99
+  },
+  "lithia::exec::fast_path::Open>::run @ exec/fast_path.rs:119": {
+   "parent": 0.99,
+   "branch": 0.8
+  },
+  "o::runtime::scheduler::multi_thread::handle::Handle>>>::bind @ runtime/task/list.rs:100": {
+   "parent": 0.8,
+   "branch": 0.2
+  },
+  "u64> as lithia::graph::node::AnyNode>::run_here @ graph/node.rs:131": {
+   "parent": 0.8,
+   "branch": 0.0
+  },
+  "lithia::exec::fast_path::Open>::run @ exec/fast_path.rs:115": {
+   "parent": 0.8,
+   "branch": 0.0
+  },
+  "lithia::exec::fast_path::Open>::run @ exec/fast_path.rs:118": {
+   "parent": 0.8,
+   "branch": 0.0
+  },
+  "lithia::graph::epoch::Epoch>, u32)>>::extend @ lib.rs:2321": {
+   "parent": 0.6,
+   "branch": 0.6
+  },
+  "lithia::graph::epoch::Tokens>::close @ graph/epoch.rs:166": {
+   "parent": 0.6,
+   "branch": 0.6
+  },
+  "lithia::graph::epoch::Epoch>::close_tokens @ graph/epoch.rs:277": {
+   "parent": 0.42,
+   "branch": 0.42
+  },
+  "lithia::graph::epoch::Epoch>::close_tokens @ graph/epoch.rs:272": {
+   "parent": 0.41,
+   "branch": 0.41
+  },
+  "lithia::graph::epoch::Tokens>::close @ graph/epoch.rs:168": {
+   "parent": 0.41,
+   "branch": 0.41
+  },
+  "u64>>::poll_with @ run/future.rs:126": {
+   "parent": 0.0,
+   "branch": 0.4
+  },
+  "u64> as lithia::graph::node::AnyNode>::spawn_run @ graph/node.rs:125": {
+   "parent": 0.2,
+   "branch": 0.0
+  },
+  "ime::scheduler::multi_thread::handle::Handle>::bind_new_task @ runtime/scheduler/multi_thread/handle.rs:91": {
+   "parent": 0.2,
+   "branch": 0.2
+  },
+  "tokio::runtime::task::state::State>::transition_to_complete @ runtime/task/state.rs:187": {
+   "parent": 0.2,
+   "branch": 0.2
+  },
+  "tokio::runtime::scheduler::current_thread::Handle>>>>::push @ util/sharded_list.rs:140": {
+   "parent": 0.0,
+   "branch": 0.2
+  },
+  "u64> as lithia::graph::node::AnyNode>::spawn_run @ graph/node.rs:126": {
+   "parent": 0.2,
+   "branch": 0.0
+  },
+  "u64> as lithia::graph::node::AnyNode>::spawn_run @ graph/node.rs:138": {
+   "parent": 0.0,
+   "branch": 0.2
+  },
+  "tokio::runtime::task::state::State>::transition_to_terminal @ runtime/task/state.rs:199": {
+   "parent": 0.2,
+   "branch": 0.2
+  },
+  "u64> as lithia::graph::node::AnyNode>::spawn_run @ graph/node.rs:139": {
+   "parent": 0.0,
+   "branch": 0.2
+  },
+  "tokio::runtime::scheduler::current_thread::Handle>>>>::push @ util/sharded_list.rs:141": {
+   "parent": 0.0,
+   "branch": 0.2
+  },
+  "tokio::runtime::task::state::State>::transition_to_running @ runtime/task/state.rs:118": {
+   "parent": 0.2,
+   "branch": 0.2
+  },
+  "okio::runtime::scheduler::current_thread::Handle>>>>::remove @ util/sharded_list.rs:79": {
+   "parent": 0.2,
+   "branch": 0.2
+  },
+  "tokio::runtime::scheduler::current_thread::Handle>>>>::push @ util/sharded_list.rs:139": {
+   "parent": 0.0,
+   "branch": 0.2
+  },
+  "okio::runtime::scheduler::current_thread::Handle>>>>::remove @ util/sharded_list.rs:87": {
+   "parent": 0.2,
+   "branch": 0.2
+  },
+  "u64> as lithia::graph::node::AnyNode>::spawn_run @ graph/node.rs:123": {
+   "parent": 0.2,
+   "branch": 0.0
+  },
+  "u64> as lithia::graph::node::AnyNode>::spawn_run @ graph/node.rs:134": {
+   "parent": 0.0,
+   "branch": 0.2
+  },
+  "okio::runtime::scheduler::current_thread::Handle>>>>::remove @ util/sharded_list.rs:84": {
+   "parent": 0.2,
+   "branch": 0.2
+  },
+  "u64> as lithia::graph::node::AnyNode>::spawn_run @ graph/node.rs:135": {
+   "parent": 0.0,
+   "branch": 0.2
+  },
+  "u64> as lithia::graph::node::AnyNode>::spawn_run @ graph/node.rs:127": {
+   "parent": 0.2,
+   "branch": 0.0
+  },
+  "tokio::runtime::task::state::State>::drop_join_handle_fast @ runtime/task/state.rs:371": {
+   "parent": 0.2,
+   "branch": 0.2
+  },
+  "u64> as lithia::graph::node::AnyNode>::spawn_run @ graph/node.rs:140": {
+   "parent": 0.0,
+   "branch": 0.2
+  },
+  "u64>>::set @ handles.rs:549": {
+   "parent": 0.09,
+   "branch": 0.09
+  },
+  "kio::runtime::scheduler::multi_thread::worker::Context>::run @ runtime/scheduler/multi_thread/worker.rs:594": {
+   "parent": 0.05,
+   "branch": 0.05
+  }
+ }
+}
