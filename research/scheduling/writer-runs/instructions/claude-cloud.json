@@ -1,0 +1,39 @@
+{
+  "base": "876162faeaea5cf61f42d6bd5764e990df8d03d9",
+  "commit": "3080d750019dfde50e1b562ab53e6103f546b99a",
+  "machine": "claude-cloud",
+  "cpus": 1,
+  "method": "callgrind Ir, (110 - 10 fixed iterations) / 100, every thread",
+  "instructions_per_iteration": {
+    "deep": {
+      "base": 802323.14,
+      "branch": 806209.25,
+      "ratio": 1.004843572129803
+    },
+    "broad": {
+      "base": 9563259.08,
+      "branch": 9536459.99,
+      "ratio": 0.9971977032331952
+    },
+    "diamonds": {
+      "base": 258811.5,
+      "branch": 258724.67,
+      "ratio": 0.9996645048616465
+    },
+    "tree": {
+      "base": 72708.68,
+      "branch": 73620.67,
+      "ratio": 1.0125430691356245
+    },
+    "avoidable": {
+      "base": 161800.92,
+      "branch": 157232.53,
+      "ratio": 0.9717653644985454
+    },
+    "create": {
+      "base": 50386841.57,
+      "branch": 50446843.4,
+      "ratio": 1.001190823400126
+    }
+  }
+}

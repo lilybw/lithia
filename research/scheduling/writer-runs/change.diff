@@ -1,0 +1,357 @@
+diff --git a/crates/lithia/src/api.rs b/crates/lithia/src/api.rs
+index 8a0e1dd..def8b36 100644
+--- a/crates/lithia/src/api.rs
++++ b/crates/lithia/src/api.rs
+@@ -7,6 +7,7 @@ use std::future::Future;
+ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+ use std::sync::Arc;
+ use std::sync::atomic::Ordering;
++use std::task::{Context, Poll};
+ 
+ use tokio::runtime::Handle;
+ 
+@@ -25,13 +26,19 @@ pub async fn flush() {
+     let pending: Option<(Batch, Target)> = protocol::take_pending();
+     let (scope, epochs): (Option<Arc<Scope>>, Epochs) = match pending {
+         None => (Some(context::detached_scope()), Epochs::new()),
+-        Some((batch, target)) => {
+-            let epochs: Epochs = protocol::deliver(&target, batch);
+-            match target {
+-                Target::Scope(scope) => (Some(scope), epochs),
+-                Target::Run(_) => (None, epochs),
+-            }
++        Some((batch, Target::Scope(scope))) => {
++            // The writer runs what its write readies while it waits (spec §11.4, step 4).
++            let mut batch: Option<Batch> = Some(batch);
++            std::future::poll_fn(|cx: &mut Context<'_>| -> Poll<()> {
++                if let Some(batch) = batch.take() {
++                    crate::exec::fast_path::deliver_and_run(batch, &scope, cx);
++                }
++                Poll::Ready(())
++            })
++            .await;
++            (Some(scope), Epochs::new())
+         }
++        Some((batch, target)) => (None, protocol::deliver(&target, batch)),
+     };
+     if let Some(scope) = scope {
+         scope.wait_settled().await;
+diff --git a/crates/lithia/src/context.rs b/crates/lithia/src/context.rs
+index 1dd9328..4442a94 100644
+--- a/crates/lithia/src/context.rs
++++ b/crates/lithia/src/context.rs
+@@ -102,6 +102,16 @@ crate::sync::thread_local! {
+ /// Runs `f` with `frame` current on this thread; the previous frame is current again once `f`
+ /// returns or unwinds. `let n: u32 = context::entered(&frame, || 1);`
+ pub(crate) fn entered<R>(frame: &Frame, f: impl FnOnce() -> R) -> R {
++    enter(frame, f)
++}
++
++/// Runs `f` with no frame current, as between two tasks; the previous frame is current again once
++/// `f` returns or unwinds. `let n: u32 = context::unframed(|| 1);`
++pub(crate) fn unframed<R>(f: impl FnOnce() -> R) -> R {
++    enter(std::ptr::null(), f)
++}
++
++fn enter<R>(frame: *const Frame, f: impl FnOnce() -> R) -> R {
+     /// Restores the previous frame; private to this call, so it is never leaked or reordered.
+     struct Restore {
+         previous: *const Frame,
+diff --git a/crates/lithia/src/exec/fast_path.rs b/crates/lithia/src/exec/fast_path.rs
+index 8dd2b84..15c8d8b 100644
+--- a/crates/lithia/src/exec/fast_path.rs
++++ b/crates/lithia/src/exec/fast_path.rs
+@@ -1,8 +1,9 @@
+ // SPDX-FileCopyrightText: 2026 lithia Authors
+ // SPDX-License-Identifier: MPL-2.0
+ 
+-//! The fast path (spec §11.4, step 4): a run task runs the next ready synchronous run of its own
+-//! runtime itself, in a loop; a step that readies several packs them into runner tasks.
++//! The fast path (spec §11.4, step 4): a run task, or a writer waiting in `flush` on its own write,
++//! runs the next ready synchronous run of its own runtime itself, in a loop; a step that readies
++//! several packs them into runner tasks.
+ 
+ use std::cell::RefCell;
+ use std::collections::VecDeque;
+@@ -11,7 +12,8 @@ use std::pin::Pin;
+ use std::sync::Arc;
+ use std::task::{Context, Poll};
+ 
+-use crate::graph::epoch::Tokens;
++use crate::context::Batch;
++use crate::graph::epoch::{Scope, Tokens};
+ use crate::graph::node::{NodeRef, WeakNodeRef};
+ 
+ /// Ready synchronous runs grouped by runtime, to pack into runner tasks.
+@@ -32,6 +34,18 @@ const SLICE: std::time::Duration = std::time::Duration::from_micros(50);
+ /// Runs between reads of the clock for `SLICE`.
+ #[cfg(not(lithia_loom))]
+ const CLOCK_EVERY: u32 = 4;
++/// How long a writer waiting on its own write runs cheap runs before it hands the rest on.
++#[cfg(not(lithia_loom))]
++const WAIT: std::time::Duration = std::time::Duration::from_millis(1);
++
++/// Whose budget a fast path spends: a task's, or a writer's waiting on its own write.
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum Budget {
++    /// `RUNS` runs or `SLICE` from the first, whichever comes first.
++    Task,
++    /// No cap on runs: a window of `CLOCK_EVERY` runs that takes `SLICE` hands on, as does `WAIT`.
++    Writer,
++}
+ 
+ /// The runtime a run belongs to, as the fast path compares them.
+ #[cfg(not(lithia_loom))]
+@@ -44,7 +58,7 @@ pub(crate) struct RuntimeKey;
+ /// The fast path of the task polled on this thread.
+ #[derive(Default)]
+ struct Inline {
+-    /// Whether a run or runner task on this thread runs further runs itself.
++    /// Whether a run or runner task, or a waiting writer, on this thread runs further runs itself.
+     open: bool,
+     runtime: RuntimeKey,
+     /// Ready synchronous runs of this runtime its steps handed it, to run next here.
+@@ -85,9 +99,19 @@ impl Open {
+     /// Runs the runs handed to this thread, then those in `queue`, back to back within the budget,
+     /// and hands the rest on. Each is its own run, polled here: a loop, never recursion.
+     pub(crate) fn run(&self, cx: &mut Context<'_>, queue: &mut VecDeque<WeakNodeRef>) {
+-        // The clock is read once something runs here, then every `CLOCK_EVERY` runs.
++        self.run_within(cx, queue, Budget::Task);
++    }
++
++    /// Runs the runs handed to a writer waiting on its own write, within the writer's budget.
++    fn run_waiting(&self, cx: &mut Context<'_>) {
++        self.run_within(cx, &mut VecDeque::new(), Budget::Writer);
++    }
++
++    fn run_within(&self, cx: &mut Context<'_>, queue: &mut VecDeque<WeakNodeRef>, budget: Budget) {
++        // The clock is read once something runs here, then every `CLOCK_EVERY` runs: the first
++        // read, and the latest.
+         #[cfg(not(lithia_loom))]
+-        let mut start: Option<std::time::Instant> = None;
++        let mut clock: Option<(std::time::Instant, std::time::Instant)> = None;
+         let mut ran: u32 = 0;
+         loop {
+             let Some(weak) = take_next().or_else(|| queue.pop_front()) else {
+@@ -97,16 +121,25 @@ impl Open {
+                 continue;
+             };
+             #[cfg(not(lithia_loom))]
+-            let heavy: bool = match start {
++            let (heavy, spent): (bool, bool) = match clock {
+                 None => {
+-                    start = Some(std::time::Instant::now());
+-                    false
++                    let now: std::time::Instant = std::time::Instant::now();
++                    clock = Some((now, now));
++                    (false, false)
++                }
++                Some((first, latest)) if ran.is_multiple_of(CLOCK_EVERY) => {
++                    let now: std::time::Instant = std::time::Instant::now();
++                    clock = Some((first, now));
++                    match budget {
++                        Budget::Task => (now - first >= SLICE, false),
++                        Budget::Writer => (now - latest >= SLICE, now - first >= WAIT),
++                    }
+                 }
+-                Some(at) => ran.is_multiple_of(CLOCK_EVERY) && at.elapsed() >= SLICE,
++                Some(_) => (false, false),
+             };
+             #[cfg(lithia_loom)]
+-            let heavy: bool = false;
+-            if heavy || ran >= RUNS {
++            let (heavy, spent): (bool, bool) = (false, false);
++            if heavy || spent || (budget == Budget::Task && ran >= RUNS) {
+                 hand_on(node, queue, heavy);
+                 break;
+             }
+@@ -173,6 +206,31 @@ impl Drop for Paused {
+     }
+ }
+ 
++/// Delivers a waiting writer's batch to `scope`, then runs here the synchronous runs it readies of
++/// this thread's runtime, with no frame current, and hands the rest on (spec §11.4, step 4).
++pub(crate) fn deliver_and_run(batch: Batch, scope: &Arc<Scope>, cx: &mut Context<'_>) {
++    let open: Option<Open> = if batch.is_empty() { None } else { current_runtime().and_then(open) };
++    crate::protocol::deliver_outside(batch, scope);
++    if let Some(open) = open {
++        crate::context::unframed(|| {
++            open.run_waiting(cx);
++            // Closes the runs' tokens, their nodes' references gone (spec §10.1).
++            drop(open);
++        });
++    }
++}
++
++/// The runtime this thread runs in, if any.
++#[cfg(not(lithia_loom))]
++fn current_runtime() -> Option<RuntimeKey> {
++    tokio::runtime::Handle::try_current().ok().map(|handle: tokio::runtime::Handle| Some(handle.id()))
++}
++
++#[cfg(lithia_loom)]
++fn current_runtime() -> Option<RuntimeKey> {
++    Some(RuntimeKey)
++}
++
+ /// Closes a run's tokens when the task's poll ends if it runs on the fast path, else now; its
+ /// node's references are gone either way (spec §10.1).
+ pub(crate) fn close_later(closes: Tokens) {
+diff --git a/crates/lithia/src/exec/model.rs b/crates/lithia/src/exec/model.rs
+index e7b9f5a..c770313 100644
+--- a/crates/lithia/src/exec/model.rs
++++ b/crates/lithia/src/exec/model.rs
+@@ -169,6 +169,21 @@ impl ModelScope {
+         result
+     }
+ 
++    /// Runs `f` as one poll of a lithia task that then awaits `flush()`: the writer runs what its
++    /// batch readies on this thread (spec §11.4, step 4), then runs queued work until settled.
++    pub fn flush_batch<R>(&self, f: impl FnOnce() -> R) -> R {
++        busy();
++        let frame: Frame = Frame::new(Target::Scope(self.0.clone()));
++        let result: R = context::entered(&frame, f);
++        let mut cx: Context<'_> = Context::from_waker(Waker::noop());
++        context::entered(&frame, || {
++            crate::exec::fast_path::deliver_and_run(frame.take_batch(), &self.0, &mut cx);
++        });
++        idle();
++        self.flush();
++        result
++    }
++
+     /// Whether every epoch of the scope has settled.
+     pub fn settled(&self) -> bool {
+         self.0.is_settled()
+diff --git a/crates/test/tests/edge/runtime.rs b/crates/test/tests/edge/runtime.rs
+index 14997b6..5712ab8 100644
+--- a/crates/test/tests/edge/runtime.rs
++++ b/crates/test/tests/edge/runtime.rs
+@@ -241,6 +241,32 @@ async fn a_body_blocking_on_flush_does_not_wait_for_its_own_poll_to_end() {
+     assert_eq!(*doubled.get(), 10);
+ }
+ 
++/// Records the thread each run of a node runs on.
++type Threads = std::sync::Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>>;
++
++#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
++async fn a_flush_runs_the_synchronous_runs_its_write_readies_on_its_own_thread() {
++    let threads: Threads = Threads::default();
++    let a: SourceNode<u32> = node!(0);
++    let (seen_b, seen_c): (Threads, Threads) = (threads.clone(), threads.clone());
++    let b: DerivedNode<u32> = node!(|a| {
++        seen_b.lock().unwrap().push(std::thread::current().id());
++        *a.get() + 1
++    });
++    let c: DerivedNode<u32> = node!(|b| {
++        seen_c.lock().unwrap().push(std::thread::current().id());
++        *b.get() * 10
++    });
++    lithia::flush().await;
++    threads.lock().unwrap().clear();
++    a.set(1);
++    lithia::flush().await;
++    assert_eq!(*c.get(), 20);
++    let here: std::thread::ThreadId = std::thread::current().id();
++    let ran: Vec<std::thread::ThreadId> = threads.lock().unwrap().clone();
++    assert_eq!(ran, vec![here, here], "the writer runs what its write readies (spec §11.4, step 4)");
++}
++
+ #[lithia::test]
+ async fn a_test_may_return_a_result() -> Result<(), String> {
+     let n: SourceNode<u32> = node!(1);
+diff --git a/crates/test/tests/loom/main.rs b/crates/test/tests/loom/main.rs
+index 3952167..938bb23 100644
+--- a/crates/test/tests/loom/main.rs
++++ b/crates/test/tests/loom/main.rs
+@@ -13,6 +13,7 @@ mod keyed;
+ mod lifetime;
+ mod propagation;
+ mod wakes;
++mod writer;
+ 
+ use lithia::__private::model::{self, ModelScope};
+ use lithia::{DerivedNode, SourceNode, Status, node};
+diff --git a/crates/test/tests/loom/writer.rs b/crates/test/tests/loom/writer.rs
+new file mode 100644
+index 0000000..0f21e1e
+--- /dev/null
++++ b/crates/test/tests/loom/writer.rs
+@@ -0,0 +1,77 @@
++// SPDX-FileCopyrightText: 2026 lithia Authors
++// SPDX-License-Identifier: MPL-2.0
++
++//! A writer waiting in `flush` runs what its write readies (spec §11.4, step 4).
++
++use super::*;
++
++/// The writer runs its chain itself and finds its scope settled when it is done.
++#[test]
++fn a_writer_runs_its_own_chain() {
++    check(|| {
++        let scope: ModelScope = ModelScope::new();
++        let (a, c): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
++            let a: SourceNode<i32> = node!(1);
++            let b: DerivedNode<i32> = node!(|a| *a.get() + 1);
++            let c: DerivedNode<i32> = node!(|b| *b.get() * 10);
++            (a, c)
++        });
++        scope.flush();
++        scope.flush_batch(|| a.set(2));
++        assert_eq!(*c.get(), 30);
++        assert!(model::quiet(&a));
++    });
++}
++
++/// The writer's run of a node races a worker's run of it for an earlier write of the same scope:
++/// one run at a time, and the node ends on the last write (spec §7.3, §11.4 step 5).
++#[test]
++fn a_writer_runs_beside_a_worker() {
++    check(|| {
++        with_worker(|| {
++            let scope: ModelScope = ModelScope::new();
++            let (a, doubled): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
++                let a: SourceNode<i32> = node!(1);
++                let doubled: DerivedNode<i32> = node!(|a| *a.get() * 2);
++                (a, doubled)
++            });
++            scope.flush();
++            scope.batch(|| a.set(2));
++            scope.flush_batch(|| a.set(3));
++            assert_eq!(*doubled.get(), 6);
++            assert!(model::quiet(&a));
++        });
++    });
++}
++
++/// Two writers in two scopes each write one input of a join and run what that readies: each
++/// settles, and once both have, the join matches its inputs (spec §8).
++#[test]
++fn two_writers_run_one_join() {
++    check(|| {
++        let scope: ModelScope = ModelScope::new();
++        let (a, b, sum): (SourceNode<i32>, SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
++            let a: SourceNode<i32> = node!(0);
++            let b: SourceNode<i32> = node!(0);
++            let sum: DerivedNode<i32> = node!(|a, b| *a.get() + *b.get());
++            (a, b, sum)
++        });
++        scope.flush();
++        let other: loom::thread::JoinHandle<()> = {
++            let b: SourceNode<i32> = b.clone();
++            loom::thread::spawn(move || {
++                let scope: ModelScope = ModelScope::new();
++                scope.flush_batch(|| b.set(20));
++            })
++        };
++        scope.flush_batch(|| a.set(1));
++        other.join().unwrap();
++        scope.flush();
++        while !model::quiet(&sum) {
++            if !model::run_one() {
++                loom::thread::yield_now();
++            }
++        }
++        assert_eq!(*sum.get(), 21);
++    });
++}

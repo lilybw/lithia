@@ -80,7 +80,11 @@ def main(argv: list[str]) -> int:
     branch: str = git("branch", "--show-current")
     name: str = branch.removeprefix(PREFIX) if branch.startswith(PREFIX) else "local"
     name = "local" if name in ("main", "comparisons", "reference", "survey") else name
-    base: str = (HUB / "BASE").read_text(encoding="utf-8").split()[0]
+    # A branch created from BASE predates the BASE file; the hub on origin has it.
+    recorded: Path = HUB / "BASE"
+    text: str = (recorded.read_text(encoding="utf-8") if recorded.exists()
+                 else git("show", f"origin/{PREFIX}main:research/scheduling/BASE"))
+    base: str = text.split()[0]
     tree: Path = WORK / "worktrees" / f"base-{base[:12]}"
     if not tree.exists():
         git("worktree", "add", "--detach", "--force", str(tree), base)

@@ -91,7 +91,9 @@ On `research/scheduling/<name>`, created from `BASE`:
 4. **Measure on two cores.**
    - `python3 research/scheduling/instructions.py --machine claude-cloud` counts the instructions
      per iteration of each synchronous case, for `BASE` and the branch. It builds both and leaves
-     them in `target/research/bin/`.
+     them in `target/research/bin/`. Round 1's branches carry a copy of the script that predates the
+     `BASE` file: copy the hub's `BASE` in, untracked, before running it, and remove it after. Later
+     rounds' copies read `BASE` from the hub on `origin` when the branch has none.
    - Time the two binaries against each other with the hub's `ab_time.py`, interleaved, with five
      repeats at 1 and 2 CPUs. Save the JSON as `research/scheduling/<name>/claude-cloud/ab.json`.
      Identical builds can differ by 15% here, which is why the overlap rule below decides.
@@ -171,7 +173,7 @@ They are typed Python, checked with
 | experiment | status | verdict | hypothesis |
 |---|---|---|---|
 | `baseline` | active | — | the unchanged engine at `BASE`, measured like every experiment |
-| `writer-runs` | active (wave 1) | — | H1: the writer runs what its write readies |
+| `writer-runs` | done (wave 1) | adopt; combine with H2 for `diamonds` | H1: the writer runs what its write readies |
 | `lazy-parallel` | active (wave 1) | — | H2: cheap steps stay on one thread; parallelism promoted lazily |
 | `floor` | active (wave 1) | — | H3: one ordered sweep, unsound, measurement only |
-| `empty-bookkeeping` | active (wave 1) | — | H4: skip bookkeeping on empty collections |
+| `empty-bookkeeping` | done (wave 1) | adopt | H4: skip bookkeeping on empty collections |
