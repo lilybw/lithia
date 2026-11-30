@@ -169,12 +169,36 @@ A textual check (2026-11-30): each engine diff was applied three-way onto H4+H5 
 
 ## Pending
 
-### `h1h2-combined`: H1 and H2 together
+### `h1h2-combined`: H1 and H2 together, in place of H1 alone
 
-- **What it tests:** whether H1 removes H2's drawbacks (noise from hand-offs, +2–4% at 1 CPU,
-  extra CPU on `broad`) and whether H2 fixes H1's `diamonds`.
+- **Source:** branch `research/scheduling/h1h2-combined` at 5401048, engine commit 15d14a7
+  (attempt 3). It combines H1 attempt 2 (d4c1753) with H2 (68b703c).
 - **Decided** (Lily, 2026-11-30): if H1 alleviates H2's drawbacks, the combination goes into rc.2
-  in place of H1 alone.
+  in place of H1 alone. **It does:**
+  - Hand-off noise is gone: `diamonds` at 2 CPUs ranges 30–45 µs, against H2's 72–94.
+  - The +2–4% at 1 CPU is gone.
+  - `broad`'s extra CPU is gone, through the watcher below.
+  - H2 fixes H1's `diamonds`: 98 → 30 µs at 2 CPUs (105 → 30 against H1 alone, beyond noise), and
+    CPU time per write 113 → 31 µs.
+- **What changes against H1 attempt 2:**
+  - The writer keeps every run a step readies, as H2's tasks do, instead of one.
+  - H2's rescue task per body gives way to one watcher thread, `lithia-stash-watch`. While bodies
+    hold runs, it wakes every 1 ms (`STALL`) and hands runs held behind a body for 1–2 ms to a
+    runner task. That fixes the held-runs deadlock for any number of siblings and workers,
+    `BASE`'s runner-task version included. Its three-sibling test is the committed reproduction
+    the candidate below asks for.
+- **Decide before rc.2:** `STALL` is a time constant. It is not a guess at how long a write takes:
+  it is only how long a body that blocks has to wait before its held siblings are handed on, and
+  such bodies break §11's rule anyway. But it adds a background thread waking 1 000 times a
+  second while bodies hold runs. The options:
+  - accept it as a deadlock rescue;
+  - keep H1 attempt 2's one-run writer and use the watcher only for runner tasks;
+  - look for a trigger that is not a timer.
+- **Gate:** `check.py full` passes: 297 tests and 58 loom models both ways. No TLA+ change. The
+  watcher's arming logic is argued in a comment; the loom models keep a rescue task per stash.
+- **Kept mutations:** F7 and F8 (the watcher never armed) are caught. F2 is updated.
+- `parallel` at 2 CPUs is +3–4%, within noise, in every run. `tree` at 2 CPUs is 8.3 → 8.5 µs
+  against H1 alone, beyond noise.
 
 ## Candidates
 
