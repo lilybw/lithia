@@ -189,3 +189,4 @@ They are typed Python, checked with
 | `run-reuse` | active (wave 2, on H4) | — | H7: no allocation per synchronous run, a lighter publish |
 | `settle-loop` | done (wave 2, on H4) | adopt as a small local gain; H8 as stated disproved | H8: a direct loop for unchanged releases |
 | `h1h2-combined` | active (combination, from `BASE`) | — | H1 and H2 together |
+| `walk-cutoff` | active (on H4) | — | H16: no framing walk below a node whose downstream has no diamond |

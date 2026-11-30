@@ -66,6 +66,7 @@ carries a proposed decision for the culling in phase 2; the maintainer accepted 
 | H13 | Cheaper support checks for chains built handle by handle | P9 | create −50–65% | §10.1, lifetime models | medium | *later*: a lifetime round |
 | H14 | Cached propagation plans for stable regions | L7 | framing cheaper on stable graphs | low | medium | *dropped*: H11 covers it better |
 | H15 | Poll-boundary batches in plain tokio tasks | L8 | writes from plain tasks about 3.7× cheaper | behaviour change (§6.2), `tokio_unstable` | small | *later*: an API decision, not overhead |
+| H16 | No framing walk below a node whose downstream has no diamond | C4, H3, H8 | avoidable from linear in the region to constant (ceiling −90%); chains −5% | high: §7.2, Case N, §11.4 steps 2, 4, 6, 7 | large | **go** (added 2026-11-30) |
 | — | Frame on a worker; spin before parking | P10, P11 | — | — | — | *dropped* (profile): H1 does more; spinning burns a core |
 
 Proposed order:
@@ -294,3 +295,23 @@ Proposed order:
   `tokio_unstable`.
 - **Sources:** L8.
 - **Proposed:** later: an API decision rather than scheduling overhead. **Decision:** *later* (2026-11-30): an API decision.
+
+### H16: No framing walk below a node whose downstream has no diamond
+
+- **Idea:** C4 from the code review. Each node keeps a monotone flag, "no diamond below me", cleared on
+  the common ancestors when a node with several parents is linked. A write below such a node frames
+  nothing; entries open when a release carrying a change arrives, and a release that changed nothing
+  stops the walk at once.
+- **Evidence:** H8 left `avoidable` linear in the region below an unchanged reader, about 1 µs per
+  node. H3's `unordered` build, without framing anywhere, took `avoidable` to 15 698 instructions per
+  write (−90%) and 3.4 µs at 1 CPU: the ceiling for this idea.
+- **Expected effect:** writes cut short by `equals` cost a constant instead of a walk of the region
+  below; chains, fan-outs and trees about −5%; `diamonds` unchanged.
+- **Guarantees at risk:** §7.2's framing, §7.1, §11.4 steps 2, 4, 6 and 7, and Case N: framing is also
+  how a node created mid-write learns which epochs its parents still owe, so a join linked under an
+  unframed region could run between one parent's change and the other's.
+- **Cost to try:** large. New TLA+ actions behind a constant, a loom model of a join linked under an
+  unframed region, and §7.2 rewritten on adoption.
+- **Sources:** C4, H3 (`floor`), H8 (`settle-loop`).
+- **Decision:** *go* (Lily, 2026-11-30): a dedicated experiment, free to try any way of keeping Case N
+  sound.
