@@ -68,6 +68,8 @@ def load(machine: str) -> dict[str, tuple[Grid, dict[str, object]]]:
             grid, env = systems.setdefault(path.stem, ({}, {}))
             if not env and isinstance(document.get("environment"), dict):
                 env.update(cast(dict[str, object], document["environment"]))
+                # The chart spans CPU counts, so the footer names none of them.
+                env.pop("cpus", None)
             for title, stats in panels(document).items():
                 grid.setdefault(title, {}).setdefault(folder.name, {})[cpus] = stats
     return systems
@@ -162,7 +164,7 @@ def table(machine: str, systems: dict[str, tuple[Grid, dict[str, object]]]) -> s
         for title, runs in grid.items():
             base: dict[int, Stats] = runs.get("baseline", {})
             cpus: list[int] = sorted({c for by_cpus in runs.values() for c in by_cpus})
-            out += [f"### {title}", "", "| experiment | " + " | ".join(f"{c} CPUs" for c in cpus) + " |",
+            out += [f"### {title}", "", "| experiment | " + " | ".join(f"{c} CPU{'s' if c > 1 else ''}" for c in cpus) + " |",
                     "|---|" + "---:|" * len(cpus)]
             for name, by_cpus in sorted(runs.items(), key=lambda r: (r[0] != "baseline", r[0])):
                 cells: list[str] = []

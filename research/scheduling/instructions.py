@@ -79,6 +79,7 @@ def main(argv: list[str]) -> int:
     host: str = re.sub(r"[^a-z0-9-]+", "-", given.split(".")[0].lower()).strip("-") or "this-machine"
     branch: str = git("branch", "--show-current")
     name: str = branch.removeprefix(PREFIX) if branch.startswith(PREFIX) else "local"
+    name = "local" if name in ("main", "comparisons", "reference") else name
     base: str = (HUB / "BASE").read_text(encoding="utf-8").split()[0]
     tree: Path = WORK / "worktrees" / f"base-{base[:12]}"
     if not tree.exists():
