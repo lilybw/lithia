@@ -112,6 +112,32 @@ between rounds.
 - **Tools:** its folder keeps `locked.py`, which counts locked instructions per iteration, and
   `measure.py`.
 
+## How the adopted changes fit together
+
+A textual check (2026-11-30): each engine diff was applied three-way onto H4+H5 and onto H4+H6.
+
+| onto | H1 | H2 | H6 | H8 |
+|---|---|---|---|---|
+| H4+H5 | clean | clean | `context.rs` 1 hunk, `run/future.rs` 3 hunks | clean |
+| H4+H6 | `exec/fast_path.rs` 1 hunk | `exec/fast_path.rs` 2 hunks | — | `protocol/propagate.rs` 10 hunks |
+
+- **H5 and H6** conflict only in names: H6's one `Frame` per future and destructured fields, against
+  H5's `end_poll` and `take_recorded`. Both sides are kept. `discard_batch` and `take_recorded`
+  can coexist.
+- **H6 and H5 (semantic):** H6 reads the run's stamp instead of swapping it out. That still holds
+  with H5's merged end:
+  - the stamp is written only while the run's own task polls (`note_stamp`, from publishing the
+    node's own item);
+  - `begin_poll` resets it before every poll;
+  - nothing reads it after a run ends.
+
+  It holds for H7's reuse of a run's control too, as long as `begin_poll` stays the first thing a
+  poll does.
+- **H8 and H6** both rewrite how releases hold references in `propagate.rs`. If H8 is adopted, it is
+  rebuilt on H6 rather than merged.
+- **A clean textual merge proves no semantic fit.** Before rc.2, the adopted changes are combined
+  in one experiment from `BASE`, which passes `check.py full` and TLA+ and is measured as one.
+
 ## Pending
 
 ### `h1h2-combined`: H1 and H2 together
