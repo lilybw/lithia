@@ -112,6 +112,11 @@ On `research/scheduling/<name>`, created from `BASE`:
 - **Interleaving and repeats.** Every experiment runs at every core count, in an order that rotates
   between repeats, three times by default. A result is the median of its repeats' medians, with the
   fastest and slowest sample over all of them.
+- **What instruction counts miss.**
+  - Under valgrind, the fast path's 50 µs budget runs out after a few runs, so callgrind sees more
+    task spawns than a native run makes: about +3% on `deep` and +11% on `broad`.
+  - Locked instructions and traffic between cores cost far more than their count shows.
+  - So judge a change aimed at those by time, not by instructions.
 - **What counts as a difference.**
   - On a machine, the experiment's and the baseline's fastest-to-slowest ranges must not overlap.
   - On two cores, the instruction counts must move the same way.
