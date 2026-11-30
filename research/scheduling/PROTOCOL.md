@@ -181,7 +181,7 @@ They are typed Python, checked with
 |---|---|---|---|
 | `baseline` | active | — | the unchanged engine at `BASE`, measured like every experiment |
 | `writer-runs` | done (wave 1) | adopt; combine with H2 for `diamonds` | H1: the writer runs what its write readies |
-| `lazy-parallel` | active (wave 1) | — | H2: cheap steps stay on one thread; parallelism promoted lazily |
+| `lazy-parallel` | done (wave 1) | inconclusive; combine with H1 | H2: cheap steps stay on one thread; parallelism promoted lazily |
 | `floor` | done (wave 1) | measurement: H5–H7 worth combining; H11 stays later | H3: one ordered sweep, unsound, measurement only |
 | `empty-bookkeeping` | done (wave 1) | adopt | H4: skip bookkeeping on empty collections |
 | `run-sections` | active (wave 2, on H4) | — | H5: one lock section to start a synchronous run, one to end it |

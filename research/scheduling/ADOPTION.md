@@ -50,7 +50,30 @@ between rounds.
   - No spec or CHANGELOG change, since behaviour does not change.
   - `.cargo/mutants.toml` exclusions for each guard's early return, which is an equivalent mutant.
 
+## Candidates
+
+### A fix found by H2: runs held behind a blocking body
+
+- **Source:** branch `research/scheduling/lazy-parallel`, commit a756fc1, attempt 2 in its README:
+  the stash and the rescue task.
+- **The bug, in the engine as it is:** a runner task polls the runs it holds one after another. When
+  a step readies more runs than there are workers, two siblings can share one runner. If the first
+  blocks through `block_in_place` waiting for the second, tokio hands its own queues to another
+  thread, but not the runner's, so both wait for good. Case N does this. A scratch copy of it with
+  `worker_threads = 1` timed out on `BASE`; the copy was not committed.
+- **Before rc.2:**
+  - Reproduce it with a committed test that fails on `nightly`, and list it in
+    `docs/known_bugs.md`.
+  - Fix it on its own, ahead of H2.
+  - Any change that keeps runs privately must handle it too: H1's writer, and H2.
+
 ## Findings that shape later work
+
+- **H2 `lazy-parallel`** (inconclusive):
+  - `diamonds` at 2 CPUs fell 20% in time, within noise, and 21.5% in CPU time, beyond it.
+  - Cheap cases cost 2–4% more at 1 CPU.
+  - Two heavy siblings ran one after the other until a per-node "heavy" hint was added.
+  - To be measured again together with H1, whose hand-offs make most of the noise.
 
 - **H3 `floor`** (measurement only, nothing to adopt):
   - Combining H5–H7 is worth it: the floor is 0.23 µs per node.
