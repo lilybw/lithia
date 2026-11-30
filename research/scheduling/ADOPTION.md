@@ -16,10 +16,15 @@ between rounds.
 - **What:** `flush` delivers with the fast path open on its own thread, runs the synchronous runs it
   keeps, and parks only if something is left. At 2 CPUs: `deep` 176 → 92 µs, `tree` 53 → 8.4 µs,
   `avoidable` 85 → 20 µs. `diamonds` needs H2.
+- **rc.2 waits on this.** Lily, 2026-11-30: the bound on the writer's time must be resolved before
+  rc.2 is released, since how long a write will take cannot be guessed.
 - **Settle before adoption** (raised by Lily, 2026-11-30):
-  - The 1 ms `WAIT` bound. Proposed: no constant and no option; `flush` yields by tokio's
-    cooperative budget (`tokio::task::coop`) and keeps its runs across the yield, while heavy runs
-    go to workers by measured time. To be tried and measured as a further attempt.
+  - The 1 ms `WAIT` bound. No constant and no option. Attempt 2, on the same branch, has `flush`
+    yield by tokio's cooperative budget (`tokio::task::coop`) and keep its runs across the yield.
+    If that fails, other designs follow there.
+  - The runs the writer keeps are private, like a runner task's. So a body that blocks through
+    `block_in_place` waiting for a sibling the writer still holds waits for good (see the candidate
+    below). Attempt 2 tests for this and fixes it.
   - A synchronous body that waits for its flushing task's own concurrent branch
     (`join!(flush(), open_gate())`) blocks the writer. This cannot be prevented in Rust. It already
     deadlocks on a current-thread runtime today. §11 states a rule that holds wherever a body runs:
@@ -40,12 +45,17 @@ between rounds.
 - **Source:** branch `research/scheduling/empty-bookkeeping` at fb7623f, engine commit e756ba1.
 - **What:** eleven guards (G1–G11 in its README). About 1 900–2 000 fewer instructions per run,
   about 22% on `deep`, `broad`, `diamonds` and `tree`.
-- **Change before adoption:**
+- **Change before adoption, so the pitfalls are caught** (Lily, 2026-11-30: they must be caught
+  by tests):
   - G11's `allocates_nothing` should destructure `Work` exhaustively, with no `..`, and test
     `closes`. Then a field added later is a compile error, not a silent leak through
     `mem::forget`.
-  - G6 needs a comment on `Tokens`'s field: assigning a new list over it would leak the old one,
-    since `ManuallyDrop` does not drop on overwrite. Only `swap` and `take` may touch it.
+  - G6: assigning a new list over `Tokens`'s field would leak the old one, since `ManuallyDrop`
+    does not drop on overwrite. The list should sit in a small wrapper that offers only `take`,
+    `swap` and reads, so an overwrite cannot be written.
+  - Unit tests that fill `Tokens` and `Work` with counted references, inline and spilled, closed,
+    appended and dropped, then drain them and check that every count returns. Miri's leak check
+    covers the same paths in the extended run.
 - **The pull request carries:**
   - No spec or CHANGELOG change, since behaviour does not change.
   - `.cargo/mutants.toml` exclusions for each guard's early return, which is an equivalent mutant.
@@ -58,19 +68,37 @@ between rounds.
   with one `Work`. Every other case takes the old path. About 700 fewer instructions per run in
   every case; H4 and H5 together save 28–32% against `BASE` on `deep`, `broad`, `diamonds` and
   `tree`.
-- **Settle before adoption:**
-  - A run now ends before the drain that releases its children, so another thread can see its node
-    idle while that release is on its way. The agent says the spec allows this. Check it against
-    §7.3 and §11.4 step 6, and state it.
-  - Removing the end's follow-up run fails no model, because none leaves an entry waiting on a
-    synchronous run that ends at its first poll. Add a model that does, and a kept mutation.
-- **The pull request carries:**
-  - **TLA+:** `Scheduling.tla` with `OneEnd` and `T_End`. Since the engine always takes the merged
-    end where it applies, the `…End` models should replace the originals rather than double CI.
-    That means `OneEnd = TRUE` in each, with recorded counts for the ones CI has not run:
-    `MCDiamondEnd`, `MCSharedTargetEnd` and `MCWholeEnd`.
-  - A CHANGELOG row for the new model step.
-- **Conflicts:** H6 and H7 change the same functions (`after_poll`, `finalize`, `poll_run`).
+- **Decided** (Lily, 2026-11-30):
+  - **D1.** A run now ends before the drain that releases its children, so another thread can
+    see its node idle while that release is on its way. Accepted. The spec states it; check it
+    against §7.3 and §11.4 step 6.
+  - **D2. Required upon adoption:** a TLA+ model that leaves an entry waiting on a synchronous run
+    that ends at its first poll, so that removing the end's follow-up run fails it. Today no model
+    does, and that mutation survives. Add a kept mutation for it too.
+  - **D3.** The `…End` models replace the originals rather than double CI, since the engine
+    always takes the merged end where it applies. Coverage must not shrink:
+    - **Every model gets a twin.** Today 13 have one, identical but for `OneEnd`, checked by
+      diffing the configurations. The other 8 scheduling models have none yet: `MCBlock`,
+      `MCCreate`, `MCCreateRun`, `MCDispose`, `MCKeyedRerun`, `MCRecover`, `MCReflow` and
+      `MCResilience`.
+    - **Every TLA+ mutation in `docs/tla/README.md`** that a replaced model caught must still fail
+      some model with `OneEnd = TRUE`.
+    - **Counts** are recorded for every twin, including `MCDiamondEnd`, `MCSharedTargetEnd` and
+      `MCWholeEnd` from CI.
+    - **Only then** are the originals removed.
+  - **D4.** H6 and H7 change the same functions (`after_poll`, `finalize`, `poll_run`). Their
+    results are to be combined with H5, conflicts resolved.
+- **The pull request carries:** `Scheduling.tla` with `OneEnd` and `T_End`, the twins, and a
+  CHANGELOG row for the new model step.
+
+## Pending
+
+### `h1h2-combined`: H1 and H2 together
+
+- **What it tests:** whether H1 removes H2's drawbacks (noise from hand-offs, +2–4% at 1 CPU,
+  extra CPU on `broad`) and whether H2 fixes H1's `diamonds`.
+- **Decided** (Lily, 2026-11-30): if H1 alleviates H2's drawbacks, the combination goes into rc.2
+  in place of H1 alone.
 
 ## Candidates
 
