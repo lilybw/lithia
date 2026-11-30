@@ -39,6 +39,7 @@ research/scheduling/
   survey/                       phase 1's reports: profile, literature, code review
   run_all.py                    every experiment × core count × repeat, on one machine
   instructions.py               instructions per iteration under callgrind, branch against BASE
+  ab_time.py                    two harness binaries timed against each other, interleaved
   charts.py                     comparisons/<host>/ from the results
   <name>/README.md              hypothesis, design, guarantees, results, conclusion
   <name>/change.diff            the engine change against BASE
@@ -88,10 +89,14 @@ On `research/scheduling/<name>`, created from `BASE`:
    - An experiment that drops a guarantee to measure what it costs is marked **unsound,
      measurement only**. It cannot be adopted as it is.
 4. **Measure on two cores.**
-   - `python3 research/scheduling/instructions.py --machine <host>` counts the instructions per
-     iteration of each synchronous case, for `BASE` and the branch.
-   - `python3 research/scheduling/run_all.py --only baseline,<name> --cpus 1,2 --repeats 3 --no-commit`
-     times both in one session, interleaved.
+   - `python3 research/scheduling/instructions.py --machine claude-cloud` counts the instructions
+     per iteration of each synchronous case, for `BASE` and the branch. It builds both and leaves
+     them in `target/research/bin/`.
+   - Time the two binaries against each other with the hub's `ab_time.py`, interleaved, with five
+     repeats at 1 and 2 CPUs. Save the JSON as `research/scheduling/<name>/claude-cloud/ab.json`.
+     Identical builds can differ by 15% here, which is why the overlap rule below decides.
+   - When agents share the machine, hold its CPU lock around every build, test and measurement:
+     `flock <lock file> <command>`.
 5. **Write up.**
    - Save `change.diff` from `git diff <BASE> -- crates/`.
    - Add **Results**, quoting the result files.
