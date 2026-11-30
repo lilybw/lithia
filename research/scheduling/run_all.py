@@ -29,7 +29,7 @@ ROOT: Path = Path(__file__).resolve().parents[2]
 HUB: Path = ROOT / "research/scheduling"
 WORK: Path = ROOT / "target/research"
 PREFIX: str = "research/scheduling/"
-RESERVED: set[str] = {"main", "comparisons", "reference"}
+RESERVED: set[str] = {"main", "comparisons", "reference", "survey"}
 OTHERS: list[str] = ["leptos", "dioxus", "sycamore"]
 EXE: str = ".exe" if os.name == "nt" else ""
 

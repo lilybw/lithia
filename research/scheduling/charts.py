@@ -23,7 +23,7 @@ HUB: Path = Path(__file__).resolve().parent
 sys.path.insert(0, str(HUB.parents[1] / ".github/scripts"))
 import compare_plot as plot  # noqa: E402
 
-RESERVED: set[str] = {"main", "comparisons", "reference"}
+RESERVED: set[str] = {"main", "comparisons", "reference", "survey"}
 # The reference palette's categorical steps, light and dark; the baseline is drawn in the text colour.
 SLOTS: list[tuple[str, str]] = [
     ("#257de0", "#338ced"), ("#f47230", "#e76624"), ("#00b894", "#00a888"), ("#f2a600", "#d28e05"),

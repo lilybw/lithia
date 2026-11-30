@@ -24,7 +24,7 @@ and the index of experiments.
   `research/scheduling/<name>`, so the hub is `…/main`.)
 - **An experiment** is a branch `research/scheduling/<name>` created from `BASE`. It holds the engine
   change and the folder `research/scheduling/<name>/`. Names are short, lowercase and hyphenated;
-  `main`, `comparisons` and `reference` are reserved.
+  `main`, `comparisons`, `reference` and `survey` are reserved.
 - **Only the folder goes back to the hub:** on the hub,
   `git checkout research/scheduling/<name> -- research/scheduling/<name>`, then commit. Experiment
   branches are never merged into the hub or each other, and never deleted.
@@ -36,6 +36,7 @@ research/scheduling/
   PROTOCOL.md                   this file
   BASE                          the round's base commit
   HYPOTHESES.md                 candidate hypotheses and the culling decisions
+  survey/                       phase 1's reports: profile, literature, code review
   run_all.py                    every experiment × core count × repeat, on one machine
   instructions.py               instructions per iteration under callgrind, branch against BASE
   charts.py                     comparisons/<host>/ from the results
