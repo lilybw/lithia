@@ -34,9 +34,9 @@ between rounds.
 - **Settle before adoption** (raised by Lily, 2026-11-30):
   - A synchronous body that waits for its flushing task's own concurrent branch
     (`join!(flush(), open_gate())`) blocks the writer. This cannot be prevented in Rust. It already
-    deadlocks on a current-thread runtime today. §11 states a rule that holds wherever a body runs:
-    a synchronous body never waits for another task. A diagnostic flags a synchronous body that runs
-    long.
+    deadlocks on a current-thread runtime today. The §11 rule decided under `h1h2-combined` covers
+    it: a body never waits on other bodies or tasks it shares the graph with; coordination goes
+    through nodes.
   - Task identity. A body is not a task. `tokio::task::id()` in a body is already whichever task
     hosts it. Under `block_on`, as with `#[lithia::main]`, there is none, so it panics. A body also
     sees the writer's `task_local!` values. §11 says a body must not rely on either.
@@ -187,13 +187,14 @@ A textual check (2026-11-30): each engine diff was applied three-way onto H4+H5 
     runner task. That fixes the held-runs deadlock for any number of siblings and workers,
     `BASE`'s runner-task version included. Its three-sibling test is the committed reproduction
     the candidate below asks for.
-- **Decide before rc.2:** `STALL` is a time constant. It is not a guess at how long a write takes:
-  it is only how long a body that blocks has to wait before its held siblings are handed on, and
-  such bodies break §11's rule anyway. But it adds a background thread waking 1 000 times a
-  second while bodies hold runs. The options:
-  - accept it as a deadlock rescue;
-  - keep H1 attempt 2's one-run writer and use the watcher only for runner tasks;
-  - look for a trigger that is not a timer.
+- **Decided** (Lily, 2026-11-30): no watcher, no polling, no timer. Instead, a rule in spec §11:
+  **bodies never wait on each other outside the graph.** If two bodies must coordinate, they do it
+  through nodes, which lithia orders. A synchronous body may still block on something outside the
+  graph, such as I/O; that only delays the runs held behind it. Conforming code then cannot
+  deadlock on held runs, and nothing needs rescuing.
+  - Attempt 4, on the same branch, removes the watcher and the rescue.
+  - It restages Case N and the deadlock tests so bodies wait on the test, not on each other.
+  - It checks that attempt 3's gains hold without a thread.
 - **Gate:** `check.py full` passes: 297 tests and 58 loom models both ways. No TLA+ change. The
   watcher's arming logic is argued in a comment; the loom models keep a rescue task per stash.
 - **Kept mutations:** F7 and F8 (the watcher never armed) are caught. F2 is updated.
