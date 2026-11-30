@@ -50,6 +50,28 @@ between rounds.
   - No spec or CHANGELOG change, since behaviour does not change.
   - `.cargo/mutants.toml` exclusions for each guard's early return, which is an equivalent mutant.
 
+### H5 `run-sections`: a run that ends at its first poll ends in one lock section
+
+- **Source:** branch `research/scheduling/run-sections` at e633071, engine and TLA+ commit 88b05b8,
+  stacked on H4.
+- **What:** `end_first_poll` does in one section what `after_poll`'s two and `finalize`'s one did,
+  with one `Work`. Every other case takes the old path. About 700 fewer instructions per run in
+  every case; H4 and H5 together save 28–32% against `BASE` on `deep`, `broad`, `diamonds` and
+  `tree`.
+- **Settle before adoption:**
+  - A run now ends before the drain that releases its children, so another thread can see its node
+    idle while that release is on its way. The agent says the spec allows this. Check it against
+    §7.3 and §11.4 step 6, and state it.
+  - Removing the end's follow-up run fails no model, because none leaves an entry waiting on a
+    synchronous run that ends at its first poll. Add a model that does, and a kept mutation.
+- **The pull request carries:**
+  - **TLA+:** `Scheduling.tla` with `OneEnd` and `T_End`. Since the engine always takes the merged
+    end where it applies, the `…End` models should replace the originals rather than double CI.
+    That means `OneEnd = TRUE` in each, with recorded counts for the ones CI has not run:
+    `MCDiamondEnd`, `MCSharedTargetEnd` and `MCWholeEnd`.
+  - A CHANGELOG row for the new model step.
+- **Conflicts:** H6 and H7 change the same functions (`after_poll`, `finalize`, `poll_run`).
+
 ## Candidates
 
 ### A fix found by H2: runs held behind a blocking body

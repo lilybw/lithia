@@ -184,7 +184,7 @@ They are typed Python, checked with
 | `lazy-parallel` | done (wave 1) | inconclusive; combine with H1 | H2: cheap steps stay on one thread; parallelism promoted lazily |
 | `floor` | done (wave 1) | measurement: H5–H7 worth combining; H11 stays later | H3: one ordered sweep, unsound, measurement only |
 | `empty-bookkeeping` | done (wave 1) | adopt | H4: skip bookkeeping on empty collections |
-| `run-sections` | active (wave 2, on H4) | — | H5: one lock section to start a synchronous run, one to end it |
+| `run-sections` | done (wave 2, on H4) | adopt | H5: one lock section to start a synchronous run, one to end it |
 | `fewer-atomics` | active (wave 2, on H4) | — | H6: fewer reference-count changes and locked instructions |
 | `run-reuse` | active (wave 2, on H4) | — | H7: no allocation per synchronous run, a lighter publish |
 | `settle-loop` | active (wave 2, on H4) | — | H8: a direct loop for unchanged releases |
