@@ -1,0 +1,32 @@
+{
+  "bench": "cargo bench -p lithia-bench --bench allocs",
+  "allocator": "system",
+  "branch": {
+    "commit": "632f26b",
+    "chain": 0.3,
+    "fan-out": 0.5,
+    "detached write with one child": 8.0,
+    "creation": 9.7
+  },
+  "parent": {
+    "commit": "e756ba1",
+    "chain": 3.2,
+    "fan-out": 2.5,
+    "detached write with one child": 11.0,
+    "creation": 10.6
+  },
+  "base": {
+    "commit": "876162faeaea",
+    "chain": 3.2,
+    "fan-out": 2.5,
+    "detached write with one child": 11.0,
+    "creation": 10.6
+  },
+  "attempt1": {
+    "commit": "057abac",
+    "chain": 0.2,
+    "fan-out": 0.5,
+    "detached write with one child": 8.0,
+    "creation": 9.7
+  }
+}

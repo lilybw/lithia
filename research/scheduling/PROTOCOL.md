@@ -186,7 +186,7 @@ They are typed Python, checked with
 | `empty-bookkeeping` | done (wave 1) | adopt | H4: skip bookkeeping on empty collections |
 | `run-sections` | done (wave 2, on H4) | adopt | H5: one lock section to start a synchronous run, one to end it |
 | `fewer-atomics` | done (wave 2, on H4) | adopt | H6: fewer reference-count changes and locked instructions |
-| `run-reuse` | active (wave 2, on H4) | — | H7: no allocation per synchronous run, a lighter publish |
+| `run-reuse` | done (wave 2, on H4) | adopt; combine with H5 | H7: no allocation per synchronous run, a lighter publish |
 | `settle-loop` | done (wave 2, on H4) | adopt as a small local gain; H8 as stated disproved | H8: a direct loop for unchanged releases |
 | `h1h2-combined` | active (combination, from `BASE`) | — | H1 and H2 together |
 | `walk-cutoff` | active (on H4) | — | H16: no framing walk below a node whose downstream has no diamond |

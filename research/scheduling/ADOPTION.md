@@ -120,6 +120,22 @@ between rounds.
 - **Tools:** its folder keeps `locked.py`, which counts locked instructions per iteration, and
   `measure.py`.
 
+### H7 `run-reuse`: no allocation per synchronous run
+
+- **Source:** branch `research/scheduling/run-reuse` at 21ded03, engine commit 632f26b (attempt
+  2), stacked on H4.
+- **What:**
+  - An ended run's control is passed along the fast path's loop to the next run.
+  - The spawns list is a `SmallVec` with room for one.
+  - Allocations per chain run drop from 3.2 to 0.3, and per fan-out child from 2.5 to 0.5.
+  - Instructions fall 1–9% against H4. Medians fall 4–7% at 1 CPU, within noise.
+  - H4 and H7 together are 0.80–0.83 against `BASE` at 1 CPU on `diamonds` and `tree`, beyond
+    noise.
+- **Guarantee checked:** a superseded run's control does reach its successor, and only the reset
+  of its cancel flag keeps that flag away (§7.3 item 4). Removing the reset fails
+  `the_run_after_a_superseded_one_publishes`; make it a kept mutation.
+- **Combine with H5** (D4). Its README has notes for the combination, mostly renames in `poll_run`.
+
 ## How the adopted changes fit together
 
 A textual check (2026-11-30): each engine diff was applied three-way onto H4+H5 and onto H4+H6.
@@ -143,6 +159,11 @@ A textual check (2026-11-30): each engine diff was applied three-way onto H4+H5 
   poll does.
 - **H8 and H6** both rewrite how releases hold references in `propagate.rs`. If H8 is adopted, it is
   rebuilt on H6 rather than merged.
+- **H7** (checked the same way):
+  - Against H4+H5: 2 hunks in `run/future.rs`.
+  - Against H4+H1 attempt 2: 1 hunk in `exec/fast_path.rs`.
+  - Against H4+H6: 15 hunks in `run/future.rs`, 3 in `graph/node.rs` and 1 in `exec/fast_path.rs`.
+    Both restructure the run future, so H7 is best rebuilt on H6 rather than merged.
 - **A clean textual merge proves no semantic fit.** Before rc.2, the adopted changes are combined
   in one experiment from `BASE`, which passes `check.py full` and TLA+ and is measured as one.
 

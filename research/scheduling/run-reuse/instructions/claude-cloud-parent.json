@@ -1,0 +1,40 @@
+{
+  "parent": "e756ba1",
+  "parent_binary": "/home/claude/research-bin/empty-bookkeeping",
+  "commit": "632f26b32c694db85a59016fb70c38fc84777704",
+  "machine": "claude-cloud",
+  "cpus": 1,
+  "method": "callgrind Ir, (110 - 10 fixed iterations) / 100, every thread; instructions.per_iteration",
+  "instructions_per_iteration": {
+    "deep": {
+      "parent": 611839.98,
+      "branch": 566352.58,
+      "ratio": 0.9256547439086932
+    },
+    "broad": {
+      "parent": 7610760.97,
+      "branch": 7525181.19,
+      "ratio": 0.9887554240190519
+    },
+    "diamonds": {
+      "parent": 201216.01,
+      "branch": 192568.06,
+      "ratio": 0.9570215610576911
+    },
+    "tree": {
+      "parent": 60147.71,
+      "branch": 54953.67,
+      "ratio": 0.9136452576498756
+    },
+    "avoidable": {
+      "parent": 152398.02,
+      "branch": 152240.15,
+      "ratio": 0.9989640941529293
+    },
+    "create": {
+      "parent": 48315248.58,
+      "branch": 47831014.48,
+      "ratio": 0.989977613398838
+    }
+  }
+}
