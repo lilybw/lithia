@@ -417,87 +417,504 @@ runs' changes against `BASE`, from their READMEs:
   slice a task of its own, where H2 hands them on in one runner and here the writer spreads them
   into two after its first run. Natively `broad` is within noise (above).
 
+## Attempt 4: no watcher, under a rule for bodies that block (commit `081ff87`)
+
+Attempt 3 stays as written above; this attempt changes it on one point.
+
+- **The maintainer's decision** (Lily, 2026-11-30) replaces the watcher with a rule for spec §11.
+  Polling and timers bring noise and inconsistency.
+- **The rule:** bodies never wait on each other outside the graph. Two bodies that must coordinate
+  do it through nodes, which lithia orders.
+- **What a body may still do:** a synchronous body may block on something unrelated to the graph.
+  That only delays the runs held behind it until it returns.
+- **Consequence:** conforming code cannot deadlock on held runs, so nothing needs to rescue them.
+
+### Design
+
+**Removed:** everything that existed only to rescue runs held behind a body (`exec/fast_path.rs`,
+−256 lines against attempt 3):
+
+- the watcher thread `lithia-stash-watch`:
+  - its `STALL` (1 ms);
+  - its registry and its `WATCHING` flag;
+  - its arming (`watch::register`, `watch::arm`);
+  - its hand-off to a runner task (`watch::rescue`);
+- the stash:
+  - `Stash`, and `Held` with its counts of fillings;
+  - the thread-local `STASH`;
+  - `stash` and `unstash`;
+- `Rescue`, the loom models' rescue task per filling, which stood in for the watcher;
+- `Paused`'s `stashed` flag.
+
+`pause` and `Paused` are now `BASE`'s again. While a body polls, the runs its host holds wait in the
+saved fast path, and they come back when the body returns. The doc comment of `pause` cites the rule
+(§11).
+
+**Kept**, all of it for speed or fairness:
+
+- H1 attempt 2's writer:
+  - `flush` awaits a `Writer`;
+  - each run spends one unit of tokio's cooperative budget;
+  - `Yield` keeps the runs across polls (`hold`);
+  - if the writer is dropped, each run gets a task of its own (`hand_over`).
+- The writer, and every task, keeps every run a step readies, with no 16-run cap (H2).
+- H2's measured spreading: `Budget`, `READ_EVERY`, `BEAT`, `SLICE`, `RUNS`, `spread` and `hand_on`.
+- H2's heavy hint: `Heavy`, `HEAVY`, `spread_now` and `PACK`.
+- Runner tasks.
+
+**One piece served both.** Before its first run, the fast path moves the queue a runner task or
+writer brings into the thread's `next`.
+
+- H2 did this so that `pause` could stash every held run from one place.
+- The budget also counts the runs held there (`held_next`) to project measured work, and `hand_on`
+  splits them from there.
+- So it stays, and its comment now gives that reason. Without it, both would have to read two
+  queues.
+
+**Not changed:**
+
+- `docs/tla` (see Gate below);
+- the spec, which is never edited on an experiment branch (proposed text below).
+
+### Tests where bodies met outside the graph
+
+How they were found:
+
+- **Searched:** every edge test, validation case and loom model, for bodies that block on a channel,
+  a mutex, a condition variable, a barrier, or a spin on an atomic, inside `block_in_place` or not.
+- **Checked:** what each one waits for.
+- **Confirmed by running:** with the rescue gone, the full suite and both loom runs pass. No other
+  test leaned on it.
+
+Five tests had bodies waiting on each other:
+
+| test | how its bodies met |
+|---|---|
+| validation `case_n_created_mid_propagation` (`cases.rs`) | `_maker` blocked on `slow`'s "started" and `slow` on `_maker`'s "go", both through std channels inside `block_in_place` |
+| loom `case_n_created_mid_propagation` (`loom/cases.rs`) | the same, through `wait_for` spins on two atomics |
+| edge `siblings_a_flush_readies_meet_through_block_in_place` and its `_on_one_worker` variant, `siblings_a_task_on_the_only_worker_readies_meet_through_block_in_place`, and `siblings_a_flush_under_main_readies_meet_through_block_in_place` with its `_on_one_worker` variant (H1 attempt 2, `edge/runtime.rs`) | two siblings meeting at a condition variable inside `block_in_place` |
+| edge `three_siblings_a_runner_task_holds_meet_through_block_in_place_on_one_worker` (attempt 3) | three siblings gathering at a condition variable inside `block_in_place` |
+| loom `a_writers_held_sibling_is_rescued_beside_it` (`loom/writer.rs`, attempt 2) | no meeting, but it modelled the rescue |
+
+The other blocking bodies are fine.
+
+- **Bodies that wait on the test** wait for a gate the test opens, a sleep, or the test's disposal:
+  - `reads_of_a_join` in `edge/propagation.rs` and `consistency.rs`;
+  - the superseded-run gates in `edge/propagation.rs`;
+  - the whole-batches join in `edge/diagnostics.rs`;
+  - Case AR in `support.rs` and in `loom/creation.rs`;
+  - `blocking_work_creating_after_its_node_was_freed_warns`.
+- **Waits through the graph:** `a_body_blocking_on_flush_does_not_wait_for_its_own_poll_to_end`
+  waits for its own write's runs through `flush`.
+- **A `Drop`, not a body:** `a_drop_that_blocks_holds_up_no_later_drop`.
+- **The remaining spins and condition variables** are a test waiting on a body, not a body waiting
+  on a body.
+
+### How each was restaged
+
+**Validation Case N.** The case's interleaving needs two runs of one propagation to make progress at
+once:
+
+- `_maker` creates `m` while `slow`, a sibling, has a run in flight.
+
+Under this combination, a step's synchronous runs share one host. So whichever of the two runs first
+would hold the other behind it. The restaged test therefore keeps them apart by a guarantee of §11,
+and has each body wait only on the test:
+
+- **Separate hosts:** `slow` is created on a second runtime with one worker. A run runs on its
+  node's runtime, and the fast path keeps only runs of its own runtime, so no task holds one body's
+  run behind the other's.
+- **Gates the test opens:**
+  - `slow` blocks, through `block_in_place`, on a gate the test opens last;
+  - `_maker` blocks on a gate the test opens once `slow` has signalled that it started.
+- **Order:** `_maker` creates `m` from `slow` and signals; the test then lets `slow` go and flushes.
+- **Assertions:** as before, `m` is 2. New: `m`'s runs are counted, and the count must be 1, as the
+  loom model already asserted.
+
+The first restaging was wrong, and it shows why the creator must be in the same propagation:
+
+- It readied `_maker` by a later write of the test, after `slow` had started.
+- `m` then ran twice in one run out of three. That is allowed: `m`'s seed lands in an epoch `slow`
+  does not owe, so `m` may run there on `slow`'s settled value and again once `slow` releases.
+- The final version passed 30 runs in a row, and the gate's run.
+
+**Loom Case N.** The spins are gone, and the bodies wait on nothing. `maker` creates `m` while
+`slow`, a sibling in the same epoch, has an open entry or a run in flight, in whatever order the
+model picks:
+
+- **Fast path off:** every interleaving, including `maker` creating `m` at each point of `slow`'s
+  run.
+- **Fast path on:** the two share a runner and run in turn.
+
+`m` runs once and reads 2 either way.
+
+**The six held-runs deadlock tests** checked a pattern that is now outside the contract. Eight tests
+replace them, of what the rule allows. In each:
+
+- **The body:** three siblings read one input. Each blocks, through `block_in_place`, on a `Gate`
+  outside the graph for every write (two writes).
+- **The gate:** a plain thread of the test opens the gate for a write once any body has arrived for
+  it, whatever the others do. So the first body to run blocks with its siblings held behind it.
+- **The check:** once the gate opens, the blocked body returns, and every sibling then runs and
+  reads the write. No wait at the gate times out (5 s bound, never reached).
+- **No sleeps:** ordering is by the condition variable only.
+
+| test | host of the held siblings | runtime |
+|---|---|---|
+| `runs_a_writer_holds_behind_a_blocked_body_run_once_it_returns` | the test's `flush` | 4 workers |
+| `…_on_one_worker` | the test's `flush` | 1 worker |
+| `runs_a_writer_on_the_only_worker_holds_behind_a_blocked_body_run_once_it_returns` | a `lithia::spawn` task's `flush`, on the only worker | 1 worker |
+| `runs_a_writer_under_main_holds_behind_a_blocked_body_run_once_it_returns` | `flush` on `block_on`'s thread | `#[lithia::main]` |
+| `…_on_one_worker` (under main) | `flush` on `block_on`'s thread | `#[lithia::main(worker_threads = 1)]` |
+| `runs_a_runner_task_holds_behind_a_blocked_body_run_once_it_returns` | a runner task: a task that writes and ends without `flush` | 4 workers |
+| `…_on_one_worker` (runner) | a runner task | 1 worker |
+| `runs_a_runner_task_under_main_holds_behind_a_blocked_body_run_once_it_returns` | a runner task | `#[lithia::main]` |
+
+The tests do not assert that the siblings were held, because that is not a promise.
+
+- After the first write, the blocked body's node counts as heavy, by the timing of the host's first
+  run.
+- So with several workers, the second write should spread the siblings at once, which would cover
+  H2's heavy path too. This follows from the code; it was not observed.
+
+**The loom rescue model** becomes `a_writer_keeps_both_siblings_beside_a_worker`. This is what the
+combination changes against H1 attempt 2, which kept one run:
+
+- the writer keeps both siblings its write readies, across its yield;
+- meanwhile a worker runs the same two nodes for an earlier write of the scope;
+- the model checks one run of each node at a time, each ending on the last write.
+
+**Kept mutations** (`.github/scripts/mutations.py`):
+
+- **F8 retired.** The watcher it disarmed is gone, and so is its test.
+- **F2 and F7 stay valid:** their text is unchanged and occurs once. Both are caught (`mutations.py
+  F2 F7`).
+- **No new mutation** was added.
+
+### Correctness gate
+
+- **`check.py full` passes on `081ff87`** (5.8 min):
+  - fmt, clippy, clippy-scaling, clippy-loom and clippy-locks;
+  - doc;
+  - 299 tests: attempt 3's 297, less the six meeting tests, plus the eight that replace them;
+  - 58 loom models with the fast path and 58 without;
+  - tools, spec-refs and mypy.
+- **Kept mutations** F2 and F7 are caught (`mutations.py F2 F7`).
+- **TLA+:** nothing `docs/tla/Scheduling.tla` models changes, and `git diff 876162f -- docs/tla` is
+  empty, so there is nothing to rerun.
+  - The model's steps are the lock sections and atomics of `protocol/`, `run/`, `graph/`, `expand/`
+    and `lifetime/dispose.rs`.
+  - It models run tasks as processes, one slot per node, whose pending work is a set handled in
+    every order.
+  - The stash and the watcher lived in `exec/fast_path.rs`, outside every modelled step.
+  - A stashed run held no token. Removing the stash changes only which thread starts a held run, and
+    when, and the model already explores every order of pending runs.
+- **Not done,** as on every experiment branch: the spec, the CHANGELOG row and the PDF.
+
+### Time per write against `BASE` ([`claude-cloud/ab-attempt4.json`](claude-cloud/ab-attempt4.json))
+
+The run is like attempt 3's:
+
+- `ab_time.py`, interleaved, 5 repeats;
+- the branch binary is `instructions.py`'s build of `081ff87`;
+- µs per write: the median of the repeats' medians, with the fastest and slowest sample over all
+  repeats;
+- bold where the ranges do not overlap.
+
+| case | CPUs | base | attempt 4 | change | ranges overlap |
+|---|---:|---:|---:|---:|---|
+| `diamonds` | 1 | 31.6 (31.4–48.3) | 29.4 (29.3–32.3) | −6.8% | yes |
+| `diamonds` | 2 | 96.7 (93.6–123.4) | 29.5 (29.1–45.1) | **−69.5%** | no |
+| `broad` | 1 | 975.2 (953.4–1 444.9) | 934.2 (919.3–1 005.5) | −4.2% | yes |
+| `broad` | 2 | 890.3 (818.9–1 511.6) | 848.6 (820.2–1 670.9) | −4.7% | yes |
+| `deep` | 1 | 95.1 (94.2–98.9) | 93.3 (91.4–102.8) | −1.8% | yes |
+| `deep` | 2 | 151.0 (145.9–218.7) | 92.5 (91.6–104.4) | **−38.8%** | no |
+| `tree` | 1 | 10.3 (10.3–10.9) | 8.5 (8.4–9.4) | **−17.9%** | no |
+| `tree` | 2 | 46.4 (41.4–68.0) | 8.5 (8.4–12.2) | **−81.8%** | no |
+| `avoidable` | 1 | 22.6 (22.4–23.8) | 20.6 (20.3–26.7) | −8.9% | yes |
+| `avoidable` | 2 | 64.9 (62.8–126.3) | 20.6 (20.5–26.2) | **−68.2%** | no |
+| `parallel` | 1 | 2 096.8 (2 084.7–2 207.0) | 2 075.0 (2 063.7–2 139.1) | −1.0% | yes |
+| `parallel` | 2 | 1 139.3 (1 113.5–1 395.3) | 1 161.3 (1 148.5–1 795.0) | +1.9% | yes |
+
+### Time against attempt 3 ([`claude-cloud/ab-attempt4-vs-attempt3.json`](claude-cloud/ab-attempt4-vs-attempt3.json))
+
+The same, 3 repeats, against attempt 3's binary (`research-bin/h1h2-combined`, `15d14a7`):
+
+| case | CPUs | attempt 3 | attempt 4 | change | ranges overlap |
+|---|---:|---:|---:|---:|---|
+| `diamonds` | 1 | 30.6 (30.4–31.5) | 29.3 (29.1–30.0) | **−4.3%** | no |
+| `diamonds` | 2 | 29.9 (29.7–31.8) | 29.4 (29.2–30.1) | −1.6% | yes |
+| `broad` | 1 | 994.0 (971.2–1 045.9) | 953.7 (920.3–1 039.7) | −4.1% | yes |
+| `broad` | 2 | 1 155.7 (918.9–1 333.9) | 1 062.5 (866.5–1 135.0) | −8.1% | yes |
+| `deep` | 1 | 94.4 (92.5–134.9) | 95.0 (90.9–131.8) | +0.6% | yes |
+| `deep` | 2 | 92.7 (92.1–101.0) | 92.1 (91.0–121.4) | −0.6% | yes |
+| `tree` | 1 | 8.5 (8.4–8.8) | 8.4 (8.4–8.7) | −1.6% | yes |
+| `tree` | 2 | 8.5 (8.4–8.6) | 8.4 (8.3–8.5) | −0.5% | yes |
+| `avoidable` | 1 | 20.5 (20.3–27.4) | 20.6 (20.5–21.6) | +0.6% | yes |
+| `avoidable` | 2 | 20.6 (20.3–20.9) | 20.6 (20.5–21.0) | +0.1% | yes |
+| `parallel` | 1 | 2 111.8 (2 101.3–2 148.3) | 2 074.4 (2 067.5–2 298.1) | −1.8% | yes |
+| `parallel` | 2 | 1 172.7 (1 146.5–1 225.0) | 1 157.1 (1 147.7–1 505.6) | −1.3% | yes |
+
+### CPU time per write ([`claude-cloud/cpu-attempt4.json`](claude-cloud/cpu-attempt4.json), [`cpu-attempt4-broad.json`](claude-cloud/cpu-attempt4-broad.json))
+
+H2's `cpu_time.py` at 2 CPUs, against `BASE`; µs, median with fastest and slowest; wall time is the
+long run's own median.
+
+- **The first run** (3 repeats) was much noisier on `broad` than attempt 3's: `BASE` alone spanned
+  1 432–2 103 µs, against 1 491–1 625 then.
+- **So `broad` was run again** alone, with 9 repeats (second row). Both runs hold the CPU lock;
+  the other agent's work between them may account for the noise.
+
+| case | CPUs | base CPU | attempt 4 CPU | change | base wall | attempt 4 wall |
+|---|---|---|---|---|---|---|
+| `diamonds` | 2 | 111.2 (100.7–112.9) | 29.2 (29.2–29.3) | **−73.7%, beyond noise** | 104.9 | 29.4 |
+| `broad` | 2 | 1 804.2 (1 432.3–2 103.2) | 1 944.5 (1 621.5–2 041.7) | +7.8%, within noise | 1 187.7 | 1 124.2 |
+| `broad`, 9 repeats | 2 | 1 862.3 (1 646.2–2 199.9) | 1 880.3 (1 666.4–2 148.5) | +1.0%, within noise | 1 149.3 | 1 091.8 |
+| `parallel` | 2 | 2 250.7 (2 210.6–2 256.8) | 2 235.7 (2 198.7–2 264.2) | −0.7% | 1 176.5 | 1 224.2 |
+
+### Instructions per iteration ([`instructions/claude-cloud-attempt4.json`](instructions/claude-cloud-attempt4.json))
+
+How it was run:
+
+- `instructions.py --machine claude-cloud --no-write`, with the hub's `BASE` file copied in for the
+  run and removed after;
+- callgrind at 1 CPU, (110 − 10 iterations) ÷ 100, every thread;
+- the JSON is the printed table, rounded to whole instructions.
+
+The last column is attempt 3's count from its own run:
+
+| case | base | attempt 4 | change | attempt 3 | attempt 4 against attempt 3 |
+|---|---:|---:|---:|---:|---:|
+| `deep` | 802 577 | 769 755 | −4.1% | 776 493 | −0.9% |
+| `broad` | 9 535 013 | 7 364 133 | −22.8% | 7 597 174 | −3.1% |
+| `diamonds` | 258 756 | 245 344 | −5.2% | 249 049 | −1.5% |
+| `tree` | 72 821 | 69 422 | −4.7% | 69 883 | −0.7% |
+| `avoidable` | 161 827 | 159 760 | −1.3% | 159 863 | −0.1% |
+| `create` | 50 396 568 | 50 028 518 | −0.7% | 50 159 121 | −0.3% |
+
+What the removal saved:
+
+- **Each body polled with runs held behind it** no longer pays the stash's two lock sections, nor
+  the load of the watcher's flag.
+- **`broad`** pays it once per run of its 1 000-run step, so it saves most.
+- **`diamonds`** pays it 10 times a write.
+- **`tree` and `avoidable`** hold nothing behind a body, so they barely move.
+- **`BASE`'s own counts** moved between the two runs by up to 0.8% (`tree`, 73 381 → 72 821),
+  so the differences of under 1% against attempt 3 are about that size.
+
+### What attempt 4 shows
+
+**It keeps attempt 3's gains, with no thread and no timer.** At 2 CPUs against `BASE`:
+
+| case | attempt 3 | attempt 4 | against `BASE` |
+|---|---:|---:|---|
+| `diamonds` | 30.0 µs | 29.5 µs | beyond noise this time: `BASE`'s fastest sample 93.6 µs, attempt 4's slowest 45.1 |
+| `deep` | 93.3 µs | 92.5 µs | |
+| `tree` | 8.6 µs | 8.5 µs | |
+| `avoidable` | 20.5 µs | 20.6 µs | |
+
+**Against attempt 3 itself:**
+
+- every case is within noise at 2 CPUs;
+- at 1 CPU, `diamonds` is 4.3% faster, beyond noise (30.6 → 29.3 µs).
+
+Two likely causes of the 1-CPU gain, given that the instruction count falls only 1.5%:
+
+- the stash's locked instructions, 10 a write;
+- the watcher's ticks. While a run of writes keeps it armed, it wakes every millisecond and takes
+  the
+  one CPU from the writer.
+
+**`broad`'s CPU stays at `BASE`'s:** +1.0% with 9 repeats, and +7.8% with 3, both within noise.
+
+- H2 alone had +16%, from a rescue task queued per runner poll.
+- Attempt 3 removed that with the watcher.
+- Attempt 4 removes the watcher too, and nothing replaces either.
+
+### Guarantees, where attempt 4 differs from attempt 3
+
+- **§11, bodies that block:** the rule below replaces the watcher's 1–2 ms hand-off. The runs a
+  host holds behind a body wait for that body to return, whatever the host, the step's width or the
+  worker count.
+  - Against `BASE`, this delays more runs. `BASE`'s `pack` split a step into about one runner per
+    worker, so a blocked body held up only its runner's share.
+  - Here a host keeps the whole step. Its next budget reading, which could spread the rest, comes
+    only after the body returns.
+  - So a body that blocks for long leaves its siblings, and idle workers, waiting until it returns.
+    The proposed text sends such work to `lithia::spawn_blocking` or an async body.
+- **§10.3 and §11, lithia's threads:** no new thread. lithia's threads are `BASE`'s.
+- **§11.4 step 1, locks:** the fast path takes no lock of its own again; the stash's leaf mutex is
+  gone.
+- **Loom:** no rescue task stands in for anything. The writer keeping a whole step is modelled by
+  `a_writer_keeps_both_siblings_beside_a_worker`.
+- **`ADOPTION.md`'s candidate "a fix found by H2"** (runs held behind a blocking body) is settled
+  by the rule rather than by code:
+  - siblings that meet through `block_in_place` are outside the contract, in `BASE`'s runner tasks
+    as in this combination;
+  - the committed reproduction it asked for (attempt 3's three-sibling test) is gone with the
+    pattern;
+  - no `known_bugs.md` entry is needed once §11 states the rule.
+
+### Proposed spec text, for the adoption pull request
+
+Not applied on this branch. In §11, the **Bodies** bullet becomes these three:
+
+> - Bodies: every run runs on the tokio runtime where its node was created. A synchronous body runs
+>   in a task of its own, in the task or on the thread whose run or `flush` delivered the write that
+>   readied it, or in a runner task with others (11.4, step 4). So the runs one step readies may
+>   wait in one task while one of them polls, and run once it returns.
+> - Bodies never wait on each other outside the graph. Two bodies that must coordinate do it
+>   through nodes, which lithia orders: a reader runs after what it reads has settled, so reading a
+>   node never waits. A body that waits for another body through a channel, a lock, a condition
+>   variable or a barrier may wait for good, since the other body's run may be held behind it.
+> - A synchronous body may block on something outside the graph that completes without it, such
+>   as file I/O, a timer or a lock held briefly. That delays the runs held behind it until it
+>   returns, and never deadlocks. A wait completes without the body only if it waits for no run
+>   and not for the task whose `flush` runs the body: a branch joined with that `flush`, as in
+>   `join!(flush(), open_gate())`, cannot run while the body blocks its task. Long or blocking work
+>   belongs in `lithia::spawn_blocking`, whose writes stay part of the run (7.1), or in an async
+>   body; neither delays other runs. A body that must block where it runs does so through
+>   `tokio::task::block_in_place`, so that tokio hands the worker's own queue on.
+
+The third bullet keeps the rule `ADOPTION.md` states for H1 attempt 2, that a synchronous body never
+waits for another task, in the form that matters: the task whose `flush` runs it.
+
+**§13, Case N:** the row ("Node created mid-propagation") needs no change, since the case still
+pins the same promise (§7.1: a node created mid-propagation runs once, with its parents settled).
+Its test now stages the interleaving as follows:
+
+- `slow` lives on a second runtime;
+- each body blocks only on a gate the test opens;
+- `m`'s runs are counted.
+
 ## Conclusion
 
-**Against the pre-registered hypothesis** (written for H1 attempt 1; the measured build combines H1
-attempt 2, and has attempt 2's watcher in place of H2's rescue task per body):
+Revised for attempt 4.
 
-| prediction | outcome |
-|---|---|
-| `diamonds` 2 CPUs −55 to −75% | −69.2%, to 30.0 µs, its 1-CPU time; **within noise against `BASE`** by the overlap rule (base's fastest sample 37.2 µs, the combination's slowest 45.3 µs); beyond noise against H1 (−71.4%) and H2 (−62.9%) |
-| `diamonds` 1 CPU −3 to −10% | −2.4%, within noise: just short |
-| `deep` 2 CPUs −35 to −50%, 1 CPU −3 to +2% | −38.5% beyond noise; −2.4% |
-| `tree` 2 CPUs −70 to −85%, 1 CPU −10 to −25% | −81.7% beyond noise; −18.0% |
-| `avoidable` 2 CPUs −60 to −80%, 1 CPU −5 to −15% | −69.0% and −9.0%, both beyond noise |
-| `broad` ±10% at 2 CPUs, −2 to +5% at 1 CPU | −1.1% and +2.4% |
-| `parallel` within noise, −3 to +5% | +3.2% at 2 CPUs and +0.8% at 1 CPU, within noise |
-| against H1: `diamonds` 2 CPUs −55 to −75%, the rest within noise | −71.4% beyond noise; `tree` 2 CPUs +2.9% beyond noise (8.3 → 8.5 µs), the rest within noise |
-| against H2: 2 CPUs `deep` −35 to −50%, `tree` −70 to −85%, `avoidable` −60 to −80%, `diamonds` −50 to −70%; 1 CPU `diamonds` −5 to −10%, `tree` −15 to −25% | −44.7%, −83.6%, −74.6%, −62.9%, all beyond noise; −6.1%, −17.3% |
-| CPU at 2 CPUs: `diamonds` −55 to −75%, `parallel` ±10%, `broad` +5 to +20% | −72.5% beyond noise; +1.3%; `broad` **+0.4%: missed** |
-| instructions within ±3% of H2's counts | missed: 4.5–8% below them on `deep`, `broad`, `diamonds` and `tree` (H1 attempt 2's writer reads no clock, so it keeps chains under valgrind too) |
+- **Both measured builds** combine H2 with H1 attempt 2:
+  - attempt 3 (`15d14a7`), with the watcher;
+  - attempt 4 (`081ff87`), with neither watcher nor rescue, under the rule.
+- **The hypothesis was pre-registered for H1 attempt 1.**
+- **The parents were measured against attempt 3 only.** Attempt 4 is within noise of attempt 3 at
+  2 CPUs on every case, so those comparisons stand.
 
-The four questions:
+**Against the pre-registered hypothesis:**
 
-1. **`diamonds` at 2 CPUs is fixed.** 109 µs at `BASE` (97.7 in this run) and 105 µs on H1 become
-   30.0 µs, the case's 1-CPU time, and its CPU time falls by 72.5%, beyond noise: one thread does
-   the whole write. By the letter of the disproof rule the comparison with `BASE` alone is within
-   noise, through one fast base sample (a write whose worker shared the writer's CPU) and one slow
-   sample of the combination; against both parents the ranges are well apart, and both
-   exploratory runs of the watcher agree (−72%, −72%).
-2. **H2's +2–4% at 1 CPU is gone** against `BASE`: `diamonds` −2.4%, `deep` −2.4%, `tree` −18%,
-   `avoidable` −9%, all faster, and `broad` +2.4% within noise. The second half of the prediction,
-   that `broad` would stay slower than H1, is disproved the favourable way: +0.2% against H1. What
-   is left of the guard rails shows only against H1 alone, +0.5 to +3.8% on the cheap cases at 1 CPU
-   and +2.9% on `tree` at 2 CPUs, the clock reading after a poll's first run.
-3. **`broad`'s extra CPU is gone** (+0.4% against `BASE`, where H2 alone had +16%), so the prediction
-   that it would stay is disproved. But H1 did not remove it: the watcher did. It replaces H2's
-   rescue task per poll, the cause H2 found, as Design step 5 aimed. H1 does not touch runner
-   tasks, where that cause lies; attempt 1, which kept H2's rescue tasks, only added the writer's.
-4. **`parallel` does not slow beyond noise:** +3.2% and +0.8% against `BASE`, +3.7% and +0.6%
-   against H1, −1.3% and +1.0% against H2. But it is slower at 2 CPUs in every run against `BASE`
-   or H1 in attempts 2 and 3 (+6.0%, +3.2%, +3.2%, +3.7%): the writer runs the first 25 µs body itself before it can
-   measure that the step is worth spreading, H2's laziness, plus the watcher's ticks on two busy
-   CPUs. Within the 5% the rule allows.
+| prediction | attempt 3 | attempt 4 |
+|---|---|---|
+| `diamonds` 2 CPUs −55 to −75% | −69.2%, to 30.0 µs; within noise against `BASE` by the overlap rule (one fast `BASE` sample) | −69.5%, to 29.5 µs, its 1-CPU time; **beyond noise** |
+| `diamonds` 1 CPU −3 to −10% | −2.4%, within noise | −6.8%, within noise (one slow `BASE` sample) |
+| `deep` 2 CPUs −35 to −50%, 1 CPU −3 to +2% | −38.5% beyond noise; −2.4% | −38.8% beyond noise; −1.8% |
+| `tree` 2 CPUs −70 to −85%, 1 CPU −10 to −25% | −81.7% beyond noise; −18.0% | −81.8% and −17.9%, both beyond noise |
+| `avoidable` 2 CPUs −60 to −80%, 1 CPU −5 to −15% | −69.0% and −9.0%, both beyond noise | −68.2% beyond noise; −8.9% |
+| `broad` ±10% at 2 CPUs, −2 to +5% at 1 CPU | −1.1% and +2.4% | −4.7% and −4.2%, within noise; 1 CPU faster than predicted |
+| `parallel` within noise, −3 to +5% | +3.2% at 2 CPUs, +0.8% at 1 CPU | +1.9% and −1.0%, within noise |
+| against H1: `diamonds` 2 CPUs −55 to −75%, the rest within noise | −71.4% beyond noise; `tree` 2 CPUs +2.9% beyond noise, the rest within noise | not rerun; within noise of attempt 3 at 2 CPUs |
+| against H2 (2 and 1 CPU) | all as predicted, beyond noise at 2 CPUs | not rerun; within noise of attempt 3 at 2 CPUs |
+| CPU at 2 CPUs: `diamonds` −55 to −75%, `parallel` ±10%, `broad` +5 to +20% | −72.5% beyond noise; +1.3%; `broad` +0.4%: **missed** | −73.7% beyond noise; −0.7%; `broad` +1.0% (9 repeats) and +7.8% (3), within noise: **missed** |
+| instructions within ±3% of H2's counts | missed: 4.5–8% below them | missed further: −4.1%, −22.8%, −5.2%, −4.7% on `deep`, `broad`, `diamonds`, `tree` against `BASE`, where H2 had +1.3%, −13.6%, +2.3%, +1.9% |
+
+**The four questions:**
+
+1. **`diamonds` at 2 CPUs is fixed.**
+   - Time: 96.7 µs at `BASE` in this run (109 µs in the pre-registration) and 105 µs on H1 become
+     29.5 µs, the case's 1-CPU time.
+   - Attempt 4 is beyond noise against `BASE` too, which attempt 3 missed only through one fast
+     `BASE` sample.
+   - CPU time per write: −73.7%, beyond noise. One thread does the whole write.
+2. **H2's +2–4% at 1 CPU is gone** against `BASE`:
+   - `diamonds` −6.8%, `deep` −1.8%, `tree` −17.9%, `avoidable` −8.9%, all faster;
+   - `broad` −4.2%, within noise.
+
+   Against attempt 3, `diamonds` at 1 CPU is 4.3% faster, beyond noise. What the watcher and the
+   stash cost at 1 CPU is gone with them. (Attempt 3's comparison with H1 alone showed the guard
+   rails' +0.5 to +3.8% on the cheap cases at 1 CPU, the clock reading after a poll's first run; not
+   rerun for attempt 4.)
+3. **`broad`'s extra CPU is gone, so the prediction that it would stay is disproved** in both
+   builds:
+   - attempt 4: +1.0% with 9 repeats, +7.8% with 3, both within noise;
+   - attempt 3: +0.4%.
+
+   Its cause was H2's rescue task per runner poll. Attempt 3 replaced it with the watcher, and
+   attempt 4 needs neither. H1 did not remove it; H1 does not touch runner tasks.
+4. **`parallel` does not slow:**
+   - against `BASE`: +1.9% at 2 CPUs and −1.0% at 1 CPU;
+   - against attempt 3: −1.3% and −1.8%;
+   - all within noise.
+
+   Attempt 3's steady +3–4% at 2 CPUs is down to +1.9%, so the watcher's ticks on two busy CPUs may
+   have been part of it. The rest is H2's laziness: the writer runs the first 25 µs body itself
+   before it can measure that the step is worth spreading.
 
 **Does H1 alleviate H2's drawbacks?** Yes for two of three, and the integration settles the third.
 
-- *Noise from hand-offs:* gone. `diamonds` at 2 CPUs spans 29.8–45.3 µs here against 71.5–93.6 µs
-  for H2, since the write no longer leaves the writer.
-- *+2–4% at 1 CPU:* gone against `BASE`, because H1's savings at 1 CPU exceed the guard rails, and
-  the watcher removed the rescue task per poll that was part of them.
-- *Extra CPU on `broad`:* gone, by the watcher, not by H1.
-- And H2 fixes H1's `diamonds` at 2 CPUs (−71% against H1 attempt 2); at 1 CPU it is 2.6% faster
-  than H1 attempt 2, within noise, part of the gain its keep-one rule gave up.
+- **Hand-off noise:** gone. At 2 CPUs `diamonds` spans 29.1–45.1 µs here, against 71.5–93.6 µs for
+  H2, since the write no longer leaves the writer.
+- **+2–4% at 1 CPU:** gone against `BASE`, because H1's savings at 1 CPU exceed the guard rails.
+  Neither the rescue task per poll nor the watcher is left to add to them.
+- **Extra CPU on `broad`:** gone. It went in attempt 3 through the watcher, and in attempt 4 through
+  the rule that makes any rescue unnecessary; not through H1.
+- **H2 fixes H1's `diamonds` at 2 CPUs:** −71% against H1 attempt 2.
 
 **What the attempts found:**
 
-1. **H2's rescue task does not fit a writer on `block_on`'s thread.** There every rescue spawn goes
-   through tokio's inject queue and wakes a worker. Merged as it was (attempt 1), `diamonds` got
-   41% slower at 1 CPU and kept H2's 88 µs at 2 CPUs, since a rescue polled mid-body took the held
-   branch and the write followed it. The combination needs a rescue that costs nothing until a body
-   has actually stalled.
-2. **The stash watcher is that rescue,** and it is better for tasks too: no task per poll, any width
-   and worker count, and bodies that block without `block_in_place`. It also fixes the base's own
-   case from `ADOPTION.md`, three siblings a runner task holds on one worker (a new test that fails
-   without it). Its costs: a thread, waking 1 000 times a second while bodies hold runs, and 1–2 ms
-   before a body blocked on a held sibling sees it run.
-3. **The keep-one rule and the watcher are alternatives.** H1 attempt 2 keeps one run so that
-   nothing waits behind a writer's body; the combination keeps a whole step and lets the watcher hand
-   on what waits. Keeping a whole step is what `diamonds` needs; H1 attempt 2's five sibling tests
-   pass either way.
+1. **H2's rescue task does not fit a writer on `block_on`'s thread.**
+   - There every rescue spawn goes through tokio's inject queue and wakes a worker.
+   - Merged as it was (attempt 1), `diamonds` got 41% slower at 1 CPU.
+   - It also kept H2's 88 µs at 2 CPUs, since a rescue polled mid-body took the held branch and the
+     write followed it.
+2. **A watcher can rescue at no cost per write** (attempt 3). Its price is a thread, a 1 ms timer
+   while bodies hold runs, and 1–2 ms before a body blocked on a held sibling sees it run. The
+   maintainer rejected the timer.
+3. **Under the rule, nothing needs rescuing** (attempt 4).
+   - Removing the rescue costs nothing measured and saves a little:
+     - no thread, no timer, no constant of its own;
+     - no lock section per body polled with runs held behind it;
+     - 0.1–3.1% fewer instructions than attempt 3;
+     - `diamonds` 4.3% faster at 1 CPU.
+   - What it gives up: a body that blocks holds up the whole step its host keeps until it returns.
+     In `BASE` it held up only its runner's share. The proposed §11 text sends long or blocking work
+     to `lithia::spawn_blocking` or an async body.
+4. **Siblings no longer run in parallel unless measured work or the heavy hint spreads them.**
+   - A test that needs two bodies of one step running at once can no longer get it from a second
+     worker.
+   - Restaging Case N showed this: its two bodies now need runtimes of their own to make progress
+     together.
+   - A first restaging, which readied the creator by a later write instead, let `m` run twice. That
+     is allowed across epochs, and the restaged case now counts `m`'s runs.
+5. **The keep-one rule (H1 attempt 2) and keeping a whole step are alternatives.**
+   - Keeping a whole step is what `diamonds` needs.
+   - Under the rule, keeping a whole step needs no rescue either.
 
-**Verdict: adopt**, attempt 3, in place of H1 alone, as the maintainer decided for this outcome:
-`diamonds` at 2 CPUs −71% against H1 attempt 2 and −72.5% in CPU time against `BASE`, every
-other case within noise of H1 attempt 2 but `tree` at 2 CPUs (+2.9%, 0.2 µs), no H2 drawback left,
-and the gate passes. For adoption, beyond what `ADOPTION.md` lists for H1 attempt 2:
+**Verdict: adopt attempt 4** (`081ff87`), in place of attempt 3 and of H1 alone. This is the outcome
+for which the maintainer decided the combination goes into rc.2:
 
-- The spec text for the combined rule (Guarantees, attempt 3), the CHANGELOG row and the PDF.
-- The watcher is a new lithia thread and a new mechanism: review its arming argument (the code's
-  comment), and consider a loom model of arming and stopping with an explicit look in place of the
-  clock; today loom models a rescue task per filling instead.
-- `STALL` (1 ms) is a time constant, of the kind the maintainer asked H1 to avoid for the writer's
-  budget. It bounds how long a blocked body waits for its sibling, not how long a write runs; H2's
-  `BEAT` (50 µs) and `HEAVY` (20 µs) are the others the combination reads.
-- H1 attempt 2's F6 (keep one run) does not apply; F7 and F8 are kept.
-- Not tried: making the writer keep a share when it spreads (it hands every share on now), which
-  might take `parallel`'s +3% back.
+- `diamonds` at 2 CPUs −69.5% against `BASE`, beyond noise, and −73.7% in CPU time;
+- `deep`, `tree` and `avoidable` keep H1's gains;
+- every case is within noise of attempt 3 at 2 CPUs, and `diamonds` is faster at 1 CPU;
+- no H2 drawback is left, and no thread or timer is added;
+- the gate passes.
+
+For adoption, beyond what `ADOPTION.md` lists for H1 attempt 2:
+
+- **The spec:**
+  - the proposed §11 text above;
+  - attempt 3's guarantee changes for §11.2, §11.3 and §11.4 step 4, less every line about the
+    watcher and the stash;
+  - the CHANGELOG row and the PDF.
+- **The tests:**
+  - the eight blocked-body tests in `edge/runtime.rs`, in place of H1 attempt 2's deadlock tests;
+  - Case N as restaged, in `crates/validation` and in the loom models;
+  - H1's three loom models, with `a_writer_keeps_both_siblings_beside_a_worker` in place of the
+    rescue model.
+- **Kept mutations:**
+  - F7, and F2 with its updated text;
+  - F8 is retired;
+  - H1 attempt 2's F6 (keep one run) does not apply.
+- **`ADOPTION.md`'s candidate "a fix found by H2"** is settled by the rule rather than by code; no
+  `known_bugs.md` entry is needed.
+- **Time constants:** `STALL` is gone. The ones the combination still reads are H2's, for measured
+  spreading and the heavy hint: `BEAT` (= `SLICE`, 50 µs) and `HEAVY` (20 µs). The writer has none
+  of its own.
+- **Not tried:** making the writer keep a share when it spreads (it hands every share on now), which
+  might take `parallel`'s last +2% back.

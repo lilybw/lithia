@@ -167,39 +167,53 @@ A textual check (2026-11-30): each engine diff was applied three-way onto H4+H5 
 - **A clean textual merge proves no semantic fit.** Before rc.2, the adopted changes are combined
   in one experiment from `BASE`, which passes `check.py full` and TLA+ and is measured as one.
 
-## Pending
+## In place of H1 alone
 
-### `h1h2-combined`: H1 and H2 together, in place of H1 alone
+### `h1h2-combined`: H1 and H2 together (attempt 4)
 
-- **Source:** branch `research/scheduling/h1h2-combined` at 5401048, engine commit 15d14a7
-  (attempt 3). It combines H1 attempt 2 (d4c1753) with H2 (68b703c).
+- **Source:** branch `research/scheduling/h1h2-combined` at 2ccef03, engine and test commit
+  081ff87 (attempt 4). It combines H1 attempt 2 (d4c1753) with H2 (68b703c), from `BASE`.
 - **Decided** (Lily, 2026-11-30): if H1 alleviates H2's drawbacks, the combination goes into rc.2
-  in place of H1 alone. **It does:**
-  - Hand-off noise is gone: `diamonds` at 2 CPUs ranges 30–45 µs, against H2's 72–94.
-  - The +2–4% at 1 CPU is gone.
-  - `broad`'s extra CPU is gone, through the watcher below.
-  - H2 fixes H1's `diamonds`: 98 → 30 µs at 2 CPUs (105 → 30 against H1 alone, beyond noise), and
-    CPU time per write 113 → 31 µs.
-- **What changes against H1 attempt 2:**
-  - The writer keeps every run a step readies, as H2's tasks do, instead of one.
-  - H2's rescue task per body gives way to one watcher thread, `lithia-stash-watch`. While bodies
-    hold runs, it wakes every 1 ms (`STALL`) and hands runs held behind a body for 1–2 ms to a
-    runner task. That fixes the held-runs deadlock for any number of siblings and workers,
-    `BASE`'s runner-task version included. Its three-sibling test is the committed reproduction
-    the candidate below asks for.
-- **Decided** (Lily, 2026-11-30): no watcher, no polling, no timer. Instead, a rule in spec §11:
-  **bodies never wait on each other outside the graph.** If two bodies must coordinate, they do it
-  through nodes, which lithia orders. A synchronous body may still block on something outside the
-  graph, such as I/O; that only delays the runs held behind it. Conforming code then cannot
-  deadlock on held runs, and nothing needs rescuing.
-  - Attempt 4, on the same branch, removes the watcher and the rescue.
-  - It restages Case N and the deadlock tests so bodies wait on the test, not on each other.
-  - It checks that attempt 3's gains hold without a thread.
-- **Gate:** `check.py full` passes: 297 tests and 58 loom models both ways. No TLA+ change. The
-  watcher's arming logic is argued in a comment; the loom models keep a rescue task per stash.
-- **Kept mutations:** F7 and F8 (the watcher never armed) are caught. F2 is updated.
-- `parallel` at 2 CPUs is +3–4%, within noise, in every run. `tree` at 2 CPUs is 8.3 → 8.5 µs
-  against H1 alone, beyond noise.
+  in place of H1 alone. It does:
+  - Hand-off noise is gone.
+  - H2's +2–4% at 1 CPU is gone.
+  - `broad`'s CPU stays at `BASE`'s (+1.0% over 9 repeats, within noise).
+  - H2 fixes H1's `diamonds`.
+- **Results at 2 CPUs against `BASE`:**
+  - `diamonds` 96.7 → 29.5 µs, with CPU time per write −74%;
+  - `deep` 151 → 92.5;
+  - `tree` 46.4 → 8.5;
+  - `avoidable` 64.9 → 20.6.
+
+  All four are beyond noise. `parallel` and `broad` are within noise. At 1 CPU, `tree` is 10.3 → 8.5.
+- **Design:**
+  - H1 attempt 2's `Writer` runs under tokio's cooperative budget.
+  - The writer and tasks keep every run a step readies.
+  - Runs are spread by H2's measured work and the per-node heavy hint.
+  - There is no watcher, no polling and no rescue (Lily, 2026-11-30).
+- **The §11 rule it rests on** (Lily, 2026-11-30): bodies never wait on each other outside the
+  graph. Two bodies that coordinate do it through nodes, which lithia orders.
+  - A synchronous body may block on something outside the graph that completes without it, such
+    as I/O. That delays the runs held behind it until it returns, but never deadlocks.
+  - The proposed spec text is in the branch's README, under attempt 4: §11's Bodies bullet becomes
+    three. §13's Case N row is unchanged.
+- **Tests:**
+  - Case N, natively and in loom, is restaged so its bodies wait on gates the test opens, never on
+    each other. It still asserts that `m` runs once with its parents settled.
+  - The six held-runs deadlock tests are replaced by eight tests of what the rule allows. These
+    cover the writer and the runner task, with 1 and 4 workers and under `#[lithia::main]`.
+  - F8 is retired; F2 and F7 are still caught.
+- **Gate:** `check.py full` passes: 299 tests and 58 loom models both ways. No TLA+ change.
+- **What the rule costs:**
+  - A body that blocks holds up its whole step until it returns, where `BASE` held only one runner's
+    share.
+  - Siblings of one step run in parallel only when measured work or the heavy hint spreads them.
+- **Time constants that remain:** they decide only where runs go, never correctness.
+  - `RUNS` (32) and `SLICE` (50 µs) are `BASE`'s fast-path budget (§11.4 step 4).
+  - H2 adds `BEAT` (= `SLICE`), its heartbeat for spreading measured work, and `HEAVY` (20 µs),
+    the heavy hint's threshold.
+  - Whether to replace them with counts or per-node history is open (Lily's concern: noise and
+    inconsistency).
 
 ## Candidates
 
@@ -218,23 +232,16 @@ A textual check (2026-11-30): each engine diff was applied three-way onto H4+H5 
   - H6 likely touches the same reference-count changes in `settle` and `Release`.
   - Decide whether a gain on writes cut short by `equals` is worth that fragility.
 
-### A fix found by H2: runs held behind a blocking body
+### A fix found by H2: runs held behind a blocking body (settled by the rule)
 
-- **Source:** branch `research/scheduling/lazy-parallel`, commit a756fc1, attempt 2 in its README:
-  the stash and the rescue task.
-- **The bug, in the engine as it is:** a runner task polls the runs it holds one after another. When
-  a step readies more runs than there are workers, two siblings can share one runner. If the first
-  blocks through `block_in_place` waiting for the second, tokio hands its own queues to another
-  thread, but not the runner's, so both wait for good. Case N does this. A scratch copy of it with
-  `worker_threads = 1` timed out on `BASE`; the copy was not committed.
-- **Confirmed** by H1 attempt 2's tests: two siblings meeting through `block_in_place` on one
-  worker hang on `BASE`. Attempt 2 keeps the writer out of it. Runner tasks still hold a share
-  privately, so more siblings than workers that meet still hang.
-- **Before rc.2:**
-  - Reproduce it with a committed test that fails on `nightly`: three siblings on one worker, since
-    attempt 2 no longer reaches the two-sibling case. List it in `docs/known_bugs.md`.
-  - Fix it on its own, ahead of H2.
-  - Any change that keeps runs privately must handle it too: H1's writer, and H2.
+- **The bug in `BASE`:** runs a runner task holds wait behind a body that blocks. Siblings that
+  meet through `block_in_place` on one worker hang. H2 found it, and H1 attempt 2's tests confirmed
+  it on `BASE`.
+- **Settled by the §11 rule, not by code** (see `h1h2-combined`): bodies never wait on each other
+  outside the graph, so conforming code cannot hit it.
+  - The tests that staged it are replaced.
+  - No `known_bugs.md` entry is needed.
+  - rc.2's spec states the rule.
 
 ## Findings that shape later work
 

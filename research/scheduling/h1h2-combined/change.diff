@@ -43,7 +43,7 @@ index 1dd9328..4442a94 100644
      struct Restore {
          previous: *const Frame,
 diff --git a/crates/lithia/src/exec/fast_path.rs b/crates/lithia/src/exec/fast_path.rs
-index 8dd2b84..26e136c 100644
+index 8dd2b84..37c25d3 100644
 --- a/crates/lithia/src/exec/fast_path.rs
 +++ b/crates/lithia/src/exec/fast_path.rs
 @@ -1,8 +1,9 @@
@@ -134,43 +134,8 @@ index 8dd2b84..26e136c 100644
      open: bool,
      runtime: RuntimeKey,
      /// Ready synchronous runs of this runtime its steps handed it, to run next here.
-@@ -57,11 +94,43 @@ impl Inline {
-     const CLOSED: Inline = Inline { open: false, runtime: NO_RUNTIME, next: VecDeque::new(), closes: Tokens::new() };
- }
- 
-+/// The runs a host holds while one of its bodies polls, where the watcher takes them once the body
-+/// has held them past a stall, so a body that blocks never waits for good on one of them (spec §11).
-+struct Stash {
-+    held: crate::sync::Mutex<Held>,
-+}
-+
-+impl Stash {
-+    fn new() -> Arc<Stash> {
-+        let stash: Arc<Stash> = Arc::new(Stash { held: crate::sync::Mutex::new(Held::default()) });
-+        #[cfg(not(lithia_loom))]
-+        watch::register(&stash);
-+        stash
-+    }
-+}
-+
-+/// What a stash holds, with how often bodies have filled it and how often the watcher last saw.
-+#[derive(Default)]
-+struct Held {
-+    runtime: RuntimeKey,
-+    runs: VecDeque<WeakNodeRef>,
-+    #[cfg(not(lithia_loom))]
-+    filled: u64,
-+    #[cfg(not(lithia_loom))]
-+    seen: u64,
-+    /// Loom models have no watcher: a rescue task per filling takes the runs instead.
-+    #[cfg(lithia_loom)]
-+    rescue: bool,
-+}
-+
- crate::sync::thread_local! {
+@@ -61,7 +98,8 @@ crate::sync::thread_local! {
      static INLINE: RefCell<Inline> = const { RefCell::new(Inline::CLOSED) };
-+    /// This thread's stash, made when it first holds runs behind a body.
-+    static STASH: RefCell<Option<Arc<Stash>>> = const { RefCell::new(None) };
  }
  
 -/// The fast path, open while a run or runner task is polled; closes when dropped.
@@ -179,7 +144,7 @@ index 8dd2b84..26e136c 100644
  pub(crate) struct Open(());
  
  /// Opens the fast path for the task polled on this thread, which runs on `runtime`; `None`
-@@ -85,41 +154,187 @@ impl Open {
+@@ -85,41 +123,188 @@ impl Open {
      /// Runs the runs handed to this thread, then those in `queue`, back to back within the budget,
      /// and hands the rest on. Each is its own run, polled here: a loop, never recursion.
      pub(crate) fn run(&self, cx: &mut Context<'_>, queue: &mut VecDeque<WeakNodeRef>) {
@@ -197,7 +162,8 @@ index 8dd2b84..26e136c 100644
 +    }
 +
 +    fn run_as(&self, cx: &mut Context<'_>, queue: &mut VecDeque<WeakNodeRef>, host: Host) -> bool {
-+        // Every run the host holds waits in one place, which a body's pause can stash.
++        // Every run the host holds waits in one place, where the budget counts it and a hand-on
++        // takes it.
 +        if !queue.is_empty() {
 +            let _ = INLINE.try_with(|cell: &RefCell<Inline>| {
 +                let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
@@ -386,256 +352,17 @@ index 8dd2b84..26e136c 100644
  impl Drop for Open {
      fn drop(&mut self) {
          let (next, closes): (VecDeque<WeakNodeRef>, Tokens) = INLINE
-@@ -143,24 +358,244 @@ impl Drop for Open {
- /// for runs only its own poll's end would start; reopened as it was when dropped.
- pub(crate) struct Paused {
-     saved: Option<Inline>,
-+    /// Whether the runs the task holds wait in this thread's stash meanwhile.
-+    stashed: bool,
+@@ -146,7 +331,8 @@ pub(crate) struct Paused {
      _thread: std::marker::PhantomData<*const ()>,
  }
  
 -/// Closes the fast path of this thread, if open, until the guard drops.
-+/// Closes the fast path of this thread, if open, until the guard drops; the runs it holds wait in
-+/// the thread's stash meanwhile.
++/// Closes the fast path of this thread, if open, until the guard drops. The runs the host holds
++/// wait for the body: bodies never wait on each other outside the graph (spec §11).
  pub(crate) fn pause() -> Paused {
--    let saved: Option<Inline> = INLINE
-+    let mut saved: Option<Inline> = INLINE
+     let saved: Option<Inline> = INLINE
          .try_with(|cell: &RefCell<Inline>| {
-             let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
-             inline.open.then(|| std::mem::take(&mut *inline))
-         })
-         .ok()
-         .flatten();
--    Paused { saved, _thread: std::marker::PhantomData }
-+    let stashed: bool = match saved.as_mut() {
-+        Some(inline) if !inline.next.is_empty() => match stash(inline.runtime, std::mem::take(&mut inline.next)) {
-+            Ok(()) => true,
-+            Err(runs) => {
-+                inline.next = runs;
-+                false
-+            }
-+        },
-+        _ => false,
-+    };
-+    Paused { saved, stashed, _thread: std::marker::PhantomData }
-+}
-+
-+/// Puts the runs a host holds in this thread's stash while a body polls, where the watcher looks;
-+/// the runs back if the thread has no stash.
-+fn stash(runtime: RuntimeKey, runs: VecDeque<WeakNodeRef>) -> Result<(), VecDeque<WeakNodeRef>> {
-+    let mut runs: Option<VecDeque<WeakNodeRef>> = Some(runs);
-+    let rescue: Option<Arc<Stash>> = STASH
-+        .try_with(|cell: &RefCell<Option<Arc<Stash>>>| {
-+            let mut slot: std::cell::RefMut<'_, Option<Arc<Stash>>> = cell.borrow_mut();
-+            let stash: &Arc<Stash> = slot.get_or_insert_with(Stash::new);
-+            let mut held: crate::sync::MutexGuard<'_, Held> = stash.held.lock();
-+            // In use by a body further out, as on a thread driving another runtime from a body.
-+            if !held.runs.is_empty() {
-+                return None;
-+            }
-+            held.runtime = runtime;
-+            held.runs = runs.take().unwrap_or_default();
-+            #[cfg(not(lithia_loom))]
-+            {
-+                held.filled = held.filled.wrapping_add(1);
-+                drop(held);
-+                // After the filling, so either the watcher's next look sees the runs or this sees it
-+                // stopped.
-+                watch::arm();
-+                None
-+            }
-+            #[cfg(lithia_loom)]
-+            {
-+                let queued: bool = std::mem::replace(&mut held.rescue, true);
-+                drop(held);
-+                (!queued).then(|| stash.clone())
-+            }
-+        })
-+        .unwrap_or(None);
-+    if let Some(runs) = runs {
-+        return Err(runs);
-+    }
-+    #[cfg(lithia_loom)]
-+    if let Some(stash) = rescue {
-+        crate::exec::spawn::spawn(None, Rescue { stash, polled: false }, crate::exec::spawn::Orphan::Drop);
-+    }
-+    #[cfg(not(lithia_loom))]
-+    debug_assert!(rescue.is_none());
-+    Ok(())
-+}
-+
-+/// Takes back the runs this thread's stash still holds once a body's poll ends.
-+fn unstash() -> VecDeque<WeakNodeRef> {
-+    STASH
-+        .try_with(|cell: &RefCell<Option<Arc<Stash>>>| {
-+            cell.borrow().as_ref().map(|stash: &Arc<Stash>| std::mem::take(&mut stash.held.lock().runs))
-+        })
-+        .ok()
-+        .flatten()
-+        .unwrap_or_default()
-+}
-+
-+/// lithia's stash watcher: it looks at every thread's stash each `STALL` while bodies fill them, and
-+/// hands on the runs of one the same body has held since its last look (spec §11).
-+#[cfg(not(lithia_loom))]
-+#[allow(clippy::disallowed_types)] // lithia's own thread, absent from loom builds
-+mod watch {
-+    use std::collections::VecDeque;
-+    use std::sync::atomic::{AtomicBool, Ordering};
-+    use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
-+    use std::time::Duration;
-+
-+    use super::{Held, Runner, RuntimeKey, Stash};
-+    use crate::graph::node::{NodeRef, WeakNodeRef};
-+
-+    /// How long a body may hold runs before the watcher hands them on.
-+    const STALL: Duration = Duration::from_millis(1);
-+
-+    /// Whether the watcher looks; every body that fills a stash reads it, without the lock.
-+    static WATCHING: AtomicBool = AtomicBool::new(false);
-+
-+    struct Watch {
-+        state: Mutex<State>,
-+        wake: Condvar,
-+    }
-+
-+    struct State {
-+        stashes: Vec<Weak<Stash>>,
-+        started: bool,
-+    }
-+
-+    static WATCH: LazyLock<Watch> = LazyLock::new(|| Watch {
-+        state: Mutex::new(State { stashes: Vec::new(), started: false }),
-+        wake: Condvar::new(),
-+    });
-+
-+    fn lock() -> MutexGuard<'static, State> {
-+        WATCH.state.lock().unwrap_or_else(PoisonError::into_inner)
-+    }
-+
-+    /// Adds a thread's stash to those the watcher looks at.
-+    pub(super) fn register(stash: &Arc<Stash>) {
-+        lock().stashes.push(Arc::downgrade(stash));
-+    }
-+
-+    /// Has the watcher look, starting it the first time; called once a stash has been filled.
-+    pub(super) fn arm() {
-+        if WATCHING.load(Ordering::SeqCst) {
-+            return;
-+        }
-+        let mut state: MutexGuard<'static, State> = lock();
-+        if WATCHING.swap(true, Ordering::SeqCst) {
-+            return;
-+        }
-+        if state.started {
-+            WATCH.wake.notify_one();
-+            return;
-+        }
-+        let started: std::io::Result<std::thread::JoinHandle<()>> =
-+            std::thread::Builder::new().name("lithia-stash-watch".to_string()).spawn(watch);
-+        // Without a watcher, runs held behind a body wait for it; the next filling tries again.
-+        state.started = started.is_ok();
-+        WATCHING.store(state.started, Ordering::SeqCst);
-+    }
-+
-+    fn watch() {
-+        let mut state: MutexGuard<'static, State> = lock();
-+        loop {
-+            while !WATCHING.load(Ordering::SeqCst) {
-+                state = WATCH.wake.wait(state).unwrap_or_else(PoisonError::into_inner);
-+            }
-+            (state, _) = WATCH.wake.wait_timeout(state, STALL).unwrap_or_else(PoisonError::into_inner);
-+            // Stopped before the look: a filling after a stash's look then finds it stopped, through
-+            // that stash's lock, and arms it again; one before is seen.
-+            WATCHING.store(false, Ordering::SeqCst);
-+            let mut busy: bool = false;
-+            let mut stalled: Vec<(RuntimeKey, VecDeque<WeakNodeRef>)> = Vec::new();
-+            state.stashes.retain(|weak: &Weak<Stash>| -> bool {
-+                let Some(stash) = weak.upgrade() else {
-+                    return false;
-+                };
-+                let mut held: crate::sync::MutexGuard<'_, Held> = stash.held.lock();
-+                let filled: u64 = held.filled;
-+                let moved: bool = std::mem::replace(&mut held.seen, filled) != filled;
-+                busy |= moved || !held.runs.is_empty();
-+                if !moved && !held.runs.is_empty() {
-+                    stalled.push((held.runtime, std::mem::take(&mut held.runs)));
-+                }
-+                true
-+            });
-+            if busy {
-+                WATCHING.store(true, Ordering::SeqCst);
-+            }
-+            if stalled.is_empty() {
-+                continue;
-+            }
-+            drop(state);
-+            for (runtime, queue) in stalled {
-+                rescue(runtime, queue);
-+            }
-+            state = lock();
-+        }
-+    }
-+
-+    /// Hands runs taken from a stalled body to a runner task of their runtime.
-+    fn rescue(runtime: RuntimeKey, queue: VecDeque<WeakNodeRef>) {
-+        let handle: Option<tokio::runtime::Handle> =
-+            queue.iter().find_map(WeakNodeRef::upgrade).and_then(|node: NodeRef| node.header().runtime.clone());
-+        if let Some(handle) = handle {
-+            super::spawn_runner(Some(handle), Runner { runtime, queue });
-+        }
-+    }
-+}
-+
-+/// Runs what a thread's stash holds when polled, as a runner task would, in loom models, where it
-+/// stands for the watcher's take at any point while the body polls; nothing if the body has ended.
-+#[cfg(lithia_loom)]
-+struct Rescue {
-+    stash: Arc<Stash>,
-+    polled: bool,
-+}
-+
-+#[cfg(lithia_loom)]
-+impl Future for Rescue {
-+    type Output = ();
-+
-+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-+        let this: &mut Rescue = self.get_mut();
-+        this.polled = true;
-+        let (runtime, queue): (RuntimeKey, VecDeque<WeakNodeRef>) = {
-+            let mut held: crate::sync::MutexGuard<'_, Held> = this.stash.held.lock();
-+            held.rescue = false;
-+            (held.runtime, std::mem::take(&mut held.runs))
-+        };
-+        if queue.is_empty() {
-+            return Poll::Ready(());
-+        }
-+        Pin::new(&mut Runner { runtime, queue }).poll(cx)
-+    }
-+}
-+
-+#[cfg(lithia_loom)]
-+impl Drop for Rescue {
-+    fn drop(&mut self) {
-+        // Dropped unpolled, as by a runtime shutting down: the next pause queues another.
-+        if !self.polled {
-+            self.stash.held.lock().rescue = false;
-+        }
-+    }
- }
- 
- impl Drop for Paused {
-     fn drop(&mut self) {
--        if let Some(saved) = self.saved.take() {
-+        if let Some(mut saved) = self.saved.take() {
-+            if self.stashed {
-+                saved.next = unstash();
-+            }
-             let _ = INLINE.try_with(|cell: &RefCell<Inline>| {
-                 let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
-                 debug_assert!(
-@@ -173,6 +608,81 @@ impl Drop for Paused {
+@@ -173,6 +359,81 @@ impl Drop for Paused {
      }
  }
  
@@ -717,7 +444,7 @@ index 8dd2b84..26e136c 100644
  /// Closes a run's tokens when the task's poll ends if it runs on the fast path, else now; its
  /// node's references are gone either way (spec §10.1).
  pub(crate) fn close_later(closes: Tokens) {
-@@ -223,16 +733,14 @@ pub(crate) fn dispatch(mut spawns: Vec<NodeRef>) {
+@@ -223,16 +484,14 @@ pub(crate) fn dispatch(mut spawns: Vec<NodeRef>) {
  }
  
  /// Takes synchronous runs of one runtime to run next on this thread, if its fast path is open
@@ -736,7 +463,7 @@ index 8dd2b84..26e136c 100644
                  if fits {
                      inline.next.extend(nodes.iter().map(Arc::downgrade));
                  }
-@@ -245,9 +753,38 @@ fn take_next() -> Option<WeakNodeRef> {
+@@ -245,9 +504,38 @@ fn take_next() -> Option<WeakNodeRef> {
      INLINE.try_with(|cell: &RefCell<Inline>| cell.borrow_mut().next.pop_front()).ok().flatten()
  }
  
@@ -778,7 +505,7 @@ index 8dd2b84..26e136c 100644
      let size: usize = nodes.len().div_ceil(workers(&nodes[0])).clamp(1, PACK);
      let share: usize = size.min(nodes.len());
      if keep(&nodes[..share]) {
-@@ -256,7 +793,7 @@ fn pack(mut nodes: Vec<NodeRef>) {
+@@ -256,7 +544,7 @@ fn pack(mut nodes: Vec<NodeRef>) {
      if nodes.is_empty() {
          return;
      }
@@ -787,7 +514,7 @@ index 8dd2b84..26e136c 100644
          for node in nodes {
              node.spawn_run();
          }
-@@ -277,27 +814,28 @@ fn pack(mut nodes: Vec<NodeRef>) {
+@@ -277,27 +565,28 @@ fn pack(mut nodes: Vec<NodeRef>) {
      }
  }
  
@@ -832,7 +559,7 @@ index 8dd2b84..26e136c 100644
  }
  
  /// Ready synchronous runs of one runtime, run back to back as one task.
-@@ -391,7 +929,7 @@ fn same_runtime(_: RuntimeKey, _: RuntimeKey) -> bool {
+@@ -391,7 +680,7 @@ fn same_runtime(_: RuntimeKey, _: RuntimeKey) -> bool {
      true
  }
  
@@ -894,10 +621,10 @@ index ed9b627..e3964e0 100644
      /// The `changes()` channel, made by the first stream.
      pub(crate) changes: Mutex<Option<ChangeSender>>,
 diff --git a/crates/test/tests/edge/runtime.rs b/crates/test/tests/edge/runtime.rs
-index 14997b6..01250e7 100644
+index 14997b6..6aab646 100644
 --- a/crates/test/tests/edge/runtime.rs
 +++ b/crates/test/tests/edge/runtime.rs
-@@ -241,6 +241,224 @@ async fn a_body_blocking_on_flush_does_not_wait_for_its_own_poll_to_end() {
+@@ -241,6 +241,229 @@ async fn a_body_blocking_on_flush_does_not_wait_for_its_own_poll_to_end() {
      assert_eq!(*doubled.get(), 10);
  }
  
@@ -927,75 +654,131 @@ index 14997b6..01250e7 100644
 +    assert_eq!(ran, vec![here, here], "the writer runs what its write readies (spec §11.4, step 4)");
 +}
 +
-+/// How long a sibling waits for the other before it gives up and counts a miss.
-+const MEET: Duration = Duration::from_secs(5);
++/// How long a body or the gate's thread waits before it gives up and counts a miss.
++const GATE: Duration = Duration::from_secs(5);
 +
-+/// Where two sibling bodies wait, through `block_in_place`, until both have arrived for a write.
++/// Writes each test of a body blocked outside the graph makes.
++const ROUNDS: u32 = 2;
++
++/// Something outside the graph that bodies block on: a thread of the test's opens it for each
++/// round once a body has arrived for it, whatever the other bodies do (spec §11).
 +#[derive(Default)]
-+struct Meeting {
-+    arrived: std::sync::Mutex<u32>,
-+    all: std::sync::Condvar,
++struct Gate {
++    /// The last round a body arrived for, and the last round opened.
++    rounds: std::sync::Mutex<(u32, u32)>,
++    changed: std::sync::Condvar,
 +    missed: std::sync::atomic::AtomicU32,
 +}
 +
-+impl Meeting {
-+    /// Arrives for write `round` and blocks until the sibling has too, or `MEET` has passed.
-+    fn meet(&self, round: u32) {
++impl Gate {
++    /// Arrives for `round` and blocks, through `block_in_place`, until the gate opens for it.
++    fn pass(&self, round: u32) {
 +        tokio::task::block_in_place(|| {
-+            let mut arrived: std::sync::MutexGuard<'_, u32> = self.arrived.lock().unwrap();
-+            *arrived += 1;
-+            self.all.notify_all();
-+            let (_arrived, waited): (std::sync::MutexGuard<'_, u32>, std::sync::WaitTimeoutResult) =
-+                self.all.wait_timeout_while(arrived, MEET, |n: &mut u32| *n < 2 * round).unwrap();
++            let mut rounds: std::sync::MutexGuard<'_, (u32, u32)> = self.rounds.lock().unwrap();
++            rounds.0 = rounds.0.max(round);
++            self.changed.notify_all();
++            let (_rounds, waited): (std::sync::MutexGuard<'_, (u32, u32)>, std::sync::WaitTimeoutResult) =
++                self.changed.wait_timeout_while(rounds, GATE, |rounds: &mut (u32, u32)| rounds.1 < round).unwrap();
 +            if waited.timed_out() {
 +                self.missed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 +            }
 +        });
 +    }
-+}
 +
-+/// Writes twice to the input of two siblings that meet: neither may wait behind the other in a
-+/// queue only its own blocked thread runs (spec §11, §11.4 step 4).
-+async fn siblings_meet_on_each_write() {
-+    let meeting: std::sync::Arc<Meeting> = std::sync::Arc::default();
-+    let a: SourceNode<u32> = node!(0);
-+    let (for_b, for_c): (std::sync::Arc<Meeting>, std::sync::Arc<Meeting>) = (meeting.clone(), meeting.clone());
-+    let b: DerivedNode<u32> = node!(|a| {
-+        let round: u32 = *a.get();
-+        if round > 0 {
-+            for_b.meet(round);
-+        }
-+        round
-+    });
-+    let c: DerivedNode<u32> = node!(|a| {
-+        let round: u32 = *a.get();
-+        if round > 0 {
-+            for_c.meet(round);
-+        }
-+        round
-+    });
-+    lithia::flush().await;
-+    for round in 1..=2 {
-+        a.set(round);
-+        lithia::flush().await;
-+        assert_eq!((*b.get(), *c.get()), (round, round));
++    /// Opens each round, on a thread outside the runtime, once a body has arrived for it.
++    fn open_each_round(gate: std::sync::Arc<Gate>) -> std::thread::JoinHandle<()> {
++        std::thread::spawn(move || {
++            for round in 1..=ROUNDS {
++                let rounds: std::sync::MutexGuard<'_, (u32, u32)> = gate.rounds.lock().unwrap();
++                let (mut rounds, waited): (std::sync::MutexGuard<'_, (u32, u32)>, std::sync::WaitTimeoutResult) =
++                    gate.changed.wait_timeout_while(rounds, GATE, |rounds: &mut (u32, u32)| rounds.0 < round).unwrap();
++                if waited.timed_out() {
++                    gate.missed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                }
++                rounds.1 = round;
++                gate.changed.notify_all();
++            }
++        })
 +    }
-+    assert_eq!(meeting.missed.load(std::sync::atomic::Ordering::Relaxed), 0, "a sibling waited for good");
 +}
 +
-+#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
-+async fn siblings_a_flush_readies_meet_through_block_in_place() {
-+    siblings_meet_on_each_write().await;
++/// How a test's write reaches the siblings that block at the gate.
++#[derive(Clone, Copy)]
++enum Write {
++    /// The caller writes and awaits `flush`, whose writer runs what the write readies.
++    Flush,
++    /// A task writes and ends without `flush`: its poll's end readies the siblings into one runner
++    /// task.
++    Ended,
++}
++
++/// Three siblings block at the gate on every write: the first to run blocks with the others held
++/// behind it, and once the gate opens it returns and they run (spec §11, §11.4 step 4).
++async fn held_behind_a_blocked_body(write: Write) {
++    let gate: std::sync::Arc<Gate> = std::sync::Arc::default();
++    let a: SourceNode<u32> = node!(0);
++    let siblings: Vec<DerivedNode<u32>> = (0..3)
++        .map(|_: u32| -> DerivedNode<u32> {
++            let gate: std::sync::Arc<Gate> = gate.clone();
++            node!(|a| {
++                let round: u32 = *a.get();
++                if round > 0 {
++                    gate.pass(round);
++                }
++                round
++            })
++        })
++        .collect();
++    lithia::flush().await;
++    let opener: std::thread::JoinHandle<()> = Gate::open_each_round(gate.clone());
++    for round in 1..=ROUNDS {
++        match write {
++            Write::Flush => {
++                a.set(round);
++                lithia::flush().await;
++            }
++            Write::Ended => {
++                let input: SourceNode<u32> = a.clone();
++                lithia::spawn(async move {
++                    input.set(round);
++                })
++                .await
++                .unwrap();
++                for sibling in &siblings {
++                    lithia::test::settled(sibling).await;
++                }
++            }
++        }
++        let values: Vec<u32> = siblings.iter().map(|sibling: &DerivedNode<u32>| *sibling.get()).collect();
++        assert_eq!(values, [round; 3], "every sibling runs once the blocked body returns");
++    }
++    opener.join().unwrap();
++    assert_eq!(gate.missed.load(std::sync::atomic::Ordering::Relaxed), 0, "a wait at the gate timed out");
++}
++
++#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
++async fn runs_a_writer_holds_behind_a_blocked_body_run_once_it_returns() {
++    held_behind_a_blocked_body(Write::Flush).await;
 +}
 +
 +#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
-+async fn siblings_a_flush_readies_meet_through_block_in_place_on_one_worker() {
-+    siblings_meet_on_each_write().await;
++async fn runs_a_writer_holds_behind_a_blocked_body_run_once_it_returns_on_one_worker() {
++    held_behind_a_blocked_body(Write::Flush).await;
 +}
 +
 +#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
-+async fn siblings_a_task_on_the_only_worker_readies_meet_through_block_in_place() {
-+    lithia::spawn(siblings_meet_on_each_write()).await.unwrap();
++async fn runs_a_writer_on_the_only_worker_holds_behind_a_blocked_body_run_once_it_returns() {
++    lithia::spawn(held_behind_a_blocked_body(Write::Flush)).await.unwrap();
++}
++
++#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
++async fn runs_a_runner_task_holds_behind_a_blocked_body_run_once_it_returns() {
++    held_behind_a_blocked_body(Write::Ended).await;
++}
++
++#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
++async fn runs_a_runner_task_holds_behind_a_blocked_body_run_once_it_returns_on_one_worker() {
++    held_behind_a_blocked_body(Write::Ended).await;
 +}
 +
 +/// A `flush` polled by hand.
@@ -1039,89 +822,89 @@ index 14997b6..01250e7 100644
 +}
 +
 +#[lithia::main]
-+async fn meet_under_main() {
-+    siblings_meet_on_each_write().await;
++async fn writer_held_under_main() {
++    held_behind_a_blocked_body(Write::Flush).await;
 +}
 +
 +#[lithia::main(worker_threads = 1)]
-+async fn meet_under_main_on_one_worker() {
-+    siblings_meet_on_each_write().await;
++async fn writer_held_under_main_on_one_worker() {
++    held_behind_a_blocked_body(Write::Flush).await;
++}
++
++#[lithia::main]
++async fn runner_held_under_main() {
++    held_behind_a_blocked_body(Write::Ended).await;
 +}
 +
 +#[test]
-+fn siblings_a_flush_under_main_readies_meet_through_block_in_place() {
-+    meet_under_main();
++fn runs_a_writer_under_main_holds_behind_a_blocked_body_run_once_it_returns() {
++    writer_held_under_main();
 +}
 +
 +#[test]
-+fn siblings_a_flush_under_main_readies_meet_through_block_in_place_on_one_worker() {
-+    meet_under_main_on_one_worker();
++fn runs_a_writer_under_main_holds_behind_a_blocked_body_run_once_it_returns_on_one_worker() {
++    writer_held_under_main_on_one_worker();
 +}
 +
-+/// Where `count` sibling bodies wait, through `block_in_place`, until all have arrived.
-+struct Gathering {
-+    count: u32,
-+    arrived: std::sync::Mutex<u32>,
-+    all: std::sync::Condvar,
-+    missed: std::sync::atomic::AtomicU32,
-+}
-+
-+impl Gathering {
-+    fn new(count: u32) -> Gathering {
-+        Gathering { count, arrived: Default::default(), all: Default::default(), missed: Default::default() }
-+    }
-+
-+    /// Arrives and blocks until every sibling has too, or `MEET` has passed.
-+    fn gather(&self) {
-+        tokio::task::block_in_place(|| {
-+            let mut arrived: std::sync::MutexGuard<'_, u32> = self.arrived.lock().unwrap();
-+            *arrived += 1;
-+            self.all.notify_all();
-+            let (_arrived, waited): (std::sync::MutexGuard<'_, u32>, std::sync::WaitTimeoutResult) =
-+                self.all.wait_timeout_while(arrived, MEET, |n: &mut u32| *n < self.count).unwrap();
-+            if waited.timed_out() {
-+                self.missed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-+            }
-+        });
-+    }
-+}
-+
-+#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
-+async fn three_siblings_a_runner_task_holds_meet_through_block_in_place_on_one_worker() {
-+    let gathering: std::sync::Arc<Gathering> = std::sync::Arc::new(Gathering::new(3));
-+    let a: SourceNode<u32> = node!(0);
-+    let siblings: Vec<DerivedNode<u32>> = (0..3)
-+        .map(|_: u32| -> DerivedNode<u32> {
-+            let gathering: std::sync::Arc<Gathering> = gathering.clone();
-+            node!(|a| {
-+                let round: u32 = *a.get();
-+                if round > 0 {
-+                    gathering.gather();
-+                }
-+                round
-+            })
-+        })
-+        .collect();
-+    lithia::flush().await;
-+    // A task that writes and ends without `flush`: its poll's end delivers, readying the three into
-+    // one runner task, which holds the others behind the first body (spec §11, §11.4 step 4).
-+    let input: SourceNode<u32> = a.clone();
-+    lithia::spawn(async move {
-+        input.set(1);
-+    })
-+    .await
-+    .unwrap();
-+    for sibling in &siblings {
-+        lithia::test::settled(sibling).await;
-+        assert_eq!(*sibling.get(), 1);
-+    }
-+    let missed: u32 = gathering.missed.load(std::sync::atomic::Ordering::Relaxed);
-+    assert_eq!(missed, 0, "a sibling waited for good on a run its runner task held");
++#[test]
++fn runs_a_runner_task_under_main_holds_behind_a_blocked_body_run_once_it_returns() {
++    runner_held_under_main();
 +}
 +
  #[lithia::test]
  async fn a_test_may_return_a_result() -> Result<(), String> {
      let n: SourceNode<u32> = node!(1);
+diff --git a/crates/test/tests/loom/cases.rs b/crates/test/tests/loom/cases.rs
+index c05282e..4847565 100644
+--- a/crates/test/tests/loom/cases.rs
++++ b/crates/test/tests/loom/cases.rs
+@@ -126,13 +126,13 @@ fn case_m_clamp_through_memo() {
+     });
+ }
+ 
++/// `maker` creates `m` while `slow`, a sibling in the same epoch, has an open entry or a run in
++/// flight, in whichever order the model picks; the bodies wait on nothing (spec §11).
+ #[test]
+ fn case_n_created_mid_propagation() {
+     check(|| {
+         with_worker(|| {
+             let scope: ModelScope = ModelScope::new();
+-            let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+-            let go: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+             let (holder, m_runs, _slow, _maker): (
+                 SourceNode<Option<DerivedNode<i32>>>,
+                 SourceNode<u32>,
+@@ -140,27 +140,22 @@ fn case_n_created_mid_propagation() {
+                 DerivedNode<()>,
+             ) = scope.batch(|| {
+                 let a: SourceNode<i32> = node!(1);
+-                let slow: DerivedNode<i32> = node!(|a| {
+-                    started.store(true, Ordering::SeqCst);
+-                    wait_for(go); // still running while `m` is created
+-                    *a.get()
+-                });
++                let slow: DerivedNode<i32> = node!(|a| *a.get());
+                 let holder: SourceNode<Option<DerivedNode<i32>>> = node!(None);
+                 let m_runs: SourceNode<u32> = node!(0);
+                 let maker: DerivedNode<()> = node!(|a| {
+-                    wait_for(started);
++                    let _ = a.get();
+                     holder.set(Some(node!(|slow| {
+                         m_runs.update(|n: &u32| n + 1);
+                         *slow.get() + 1
+                     })));
+-                    go.store(true, Ordering::SeqCst);
+                 });
+                 (holder, m_runs, slow, maker)
+             });
+             scope.flush();
+             let m: DerivedNode<i32> = (*holder.get()).clone().expect("set by maker");
+             assert_eq!(*m.get(), 2);
+-            assert_eq!(*m_runs.get(), 1, "m's entry waited on slow's in-flight run, so m ran once");
++            assert_eq!(*m_runs.get(), 1, "m's entry waited on slow's open entry or in-flight run, so m ran once");
+             holder.set(None);
+         });
+     });
 diff --git a/crates/test/tests/loom/main.rs b/crates/test/tests/loom/main.rs
 index 3952167..938bb23 100644
 --- a/crates/test/tests/loom/main.rs
@@ -1136,10 +919,10 @@ index 3952167..938bb23 100644
  use lithia::{DerivedNode, SourceNode, Status, node};
 diff --git a/crates/test/tests/loom/writer.rs b/crates/test/tests/loom/writer.rs
 new file mode 100644
-index 0000000..84fb30f
+index 0000000..8473859
 --- /dev/null
 +++ b/crates/test/tests/loom/writer.rs
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,100 @@
 +// SPDX-FileCopyrightText: 2026 lithia Authors
 +// SPDX-License-Identifier: MPL-2.0
 +
@@ -1186,10 +969,11 @@ index 0000000..84fb30f
 +    });
 +}
 +
-+/// The writer holds one sibling while it runs the other's body, and a worker's rescue may take the
-+/// held one meanwhile: each runs once, and the scope settles (spec §11, §11.4 step 4).
++/// The writer keeps both siblings its write readies, across its yield, while a worker runs them for
++/// an earlier write of the same scope: one run of each at a time, each ending on the last write
++/// (spec §7.3, §11.4 step 4).
 +#[test]
-+fn a_writers_held_sibling_is_rescued_beside_it() {
++fn a_writer_keeps_both_siblings_beside_a_worker() {
 +    check(|| {
 +        with_worker(|| {
 +            let scope: ModelScope = ModelScope::new();
@@ -1200,8 +984,9 @@ index 0000000..84fb30f
 +                (a, left, right)
 +            });
 +            scope.flush();
-+            scope.flush_batch(|| a.set(2));
-+            assert_eq!((*left.get(), *right.get()), (3, 20));
++            scope.batch(|| a.set(2));
++            scope.flush_batch(|| a.set(3));
++            assert_eq!((*left.get(), *right.get()), (4, 30));
 +            assert!(model::quiet(&a));
 +        });
 +    });
@@ -1238,3 +1023,92 @@ index 0000000..84fb30f
 +        assert_eq!(*sum.get(), 21);
 +    });
 +}
+diff --git a/crates/validation/tests/cases.rs b/crates/validation/tests/cases.rs
+index 9d305b5..7696122 100644
+--- a/crates/validation/tests/cases.rs
++++ b/crates/validation/tests/cases.rs
+@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
+ use std::time::Duration;
+ 
+ use lithia::{Accessor, Changes, DerivedNode, Ref, Setter, SourceNode, Status, node};
++use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+ use tokio::sync::oneshot;
+ 
+ // Case A: nested creation and a write-back stop.
+@@ -278,31 +279,61 @@ async fn case_m_clamp_through_memo() {
+ // Case N: node created mid-propagation.
+ #[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+ async fn case_n_created_mid_propagation() {
+-    let (started_tx, started_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+-    let (go_tx, go_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+-    let started_rx: Arc<Mutex<mpsc::Receiver<()>>> = Arc::new(Mutex::new(started_rx));
+-    let go_rx: Arc<Mutex<mpsc::Receiver<()>>> = Arc::new(Mutex::new(go_rx));
++    // The bodies wait on the test, never on each other (spec §11). `slow` lives on a runtime of its
++    // own, so neither body's run waits in a task behind the other's.
++    let other: Other =
++        Other(Some(tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap()));
++    let (started_tx, mut started_rx): (UnboundedSender<()>, UnboundedReceiver<()>) = unbounded_channel();
++    let (made_tx, mut made_rx): (UnboundedSender<()>, UnboundedReceiver<()>) = unbounded_channel();
++    let (slow_tx, slow_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
++    let (make_tx, make_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
++    let slow_rx: Arc<Mutex<mpsc::Receiver<()>>> = Arc::new(Mutex::new(slow_rx));
++    let make_rx: Arc<Mutex<mpsc::Receiver<()>>> = Arc::new(Mutex::new(make_rx));
+     let base: usize = lithia::test::live_nodes().await;
+     let a: SourceNode<i32> = node!(1);
+-    let slow: DerivedNode<i32> = node!(|a| {
+-        started_tx.send(()).unwrap();
+-        // Still running while `m` is created; blocking hands the worker's queue on.
+-        tokio::task::block_in_place(|| go_rx.lock().unwrap().recv().unwrap());
+-        *a.get()
+-    });
++    let slow: DerivedNode<i32> = {
++        let _entered: tokio::runtime::EnterGuard<'_> = other.0.as_ref().unwrap().enter();
++        node!(|a| {
++            started_tx.send(()).unwrap();
++            // Still running while `m` is created; blocking hands the worker's queue on.
++            tokio::task::block_in_place(|| slow_rx.lock().unwrap().recv().unwrap());
++            *a.get()
++        })
++    };
+     let holder: SourceNode<Option<DerivedNode<i32>>> = node!(None);
++    let m_runs: SourceNode<u32> = node!(0);
+     let _maker: DerivedNode<()> = node!(|a| {
+-        tokio::task::block_in_place(|| started_rx.lock().unwrap().recv().unwrap());
+-        holder.set(Some(node!(|slow| *slow.get() + 1)));
+-        go_tx.send(()).unwrap();
++        let _ = a.get();
++        tokio::task::block_in_place(|| make_rx.lock().unwrap().recv().unwrap());
++        holder.set(Some(node!(|slow| {
++            m_runs.update(|n: &u32| n + 1);
++            *slow.get() + 1
++        })));
++        made_tx.send(()).unwrap();
+     });
++    started_rx.recv().await.unwrap(); // `slow`'s first run is in flight
++    make_tx.send(()).unwrap();
++    made_rx.recv().await.unwrap(); // `_maker` has created `m` meanwhile
++    slow_tx.send(()).unwrap();
+     lithia::flush().await;
+     let m: DerivedNode<i32> = (*holder.get()).clone().expect("set by _maker");
+-    assert_eq!(*m.get(), 2); // `m`'s entry waited on `slow`'s in-flight run, so `m` ran once, after it
+-    drop((a, slow, holder, _maker, m));
++    assert_eq!(*m.get(), 2);
++    assert_eq!(*m_runs.get(), 1, "`m`'s entry waited on `slow`'s in-flight run, so `m` ran once, after it");
++    drop((a, slow, holder, m_runs, _maker, m));
+     assert_eq!(lithia::test::live_nodes().await, base); // nothing holds itself
+ }
+ 
++/// A second runtime, shut down without blocking when dropped within the test's own.
++struct Other(Option<tokio::runtime::Runtime>);
++
++impl Drop for Other {
++    fn drop(&mut self) {
++        if let Some(runtime) = self.0.take() {
++            runtime.shutdown_background();
++        }
++    }
++}
++
+ // Case O: a run that yields nothing.
+ #[lithia::test]
+ async fn case_o_yield_nothing() {
