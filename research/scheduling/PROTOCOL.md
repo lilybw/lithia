@@ -175,5 +175,5 @@ They are typed Python, checked with
 | `baseline` | active | — | the unchanged engine at `BASE`, measured like every experiment |
 | `writer-runs` | done (wave 1) | adopt; combine with H2 for `diamonds` | H1: the writer runs what its write readies |
 | `lazy-parallel` | active (wave 1) | — | H2: cheap steps stay on one thread; parallelism promoted lazily |
-| `floor` | active (wave 1) | — | H3: one ordered sweep, unsound, measurement only |
+| `floor` | done (wave 1) | measurement: H5–H7 worth combining; H11 stays later | H3: one ordered sweep, unsound, measurement only |
 | `empty-bookkeeping` | done (wave 1) | adopt | H4: skip bookkeeping on empty collections |

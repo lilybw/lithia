@@ -1,0 +1,36 @@
+{
+  "base": "876162faeaea5cf61f42d6bd5764e990df8d03d9",
+  "commit": "135d9f5225a253751d2fb529e149ae77ba7e5016",
+  "machine": "claude-cloud",
+  "cpus": 1,
+  "variant": "unordered",
+  "rustflags": "--cfg lithia_floor=\"unordered\"",
+  "method": "callgrind Ir, (110 - 10 fixed iterations) / 100, every thread; the variant built like instructions.py's build() with RUSTFLAGS set; BASE's counts from claude-cloud.json, the same BASE binary",
+  "instructions_per_iteration": {
+    "deep": {
+      "base": 802692.5,
+      "branch": 758179.48,
+      "ratio": 0.9445453645075792
+    },
+    "broad": {
+      "base": 9562770.07,
+      "branch": 9209484.09,
+      "ratio": 0.9630561043072323
+    },
+    "diamonds": {
+      "base": 258764.85,
+      "branch": 491961.05,
+      "ratio": 1.9011896322085475
+    },
+    "tree": {
+      "base": 73389.6,
+      "branch": 69091.11,
+      "ratio": 0.9414291670754439
+    },
+    "avoidable": {
+      "base": 161640.23,
+      "branch": 15697.92,
+      "ratio": 0.09711641711967373
+    }
+  }
+}
