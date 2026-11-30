@@ -25,6 +25,10 @@ and the index of experiments.
 - **An experiment** is a branch `research/scheduling/<name>` created from `BASE`. It holds the engine
   change and the folder `research/scheduling/<name>/`. Names are short, lowercase and hyphenated;
   `main`, `comparisons`, `reference` and `survey` are reserved.
+- **A stacked experiment** starts instead from the engine commit of an experiment of the same round
+  that was judged *adopt*, its parent, when the two touch the same code. Its README names the
+  parent, and it is measured against the parent as well as against `BASE`, so its own effect is
+  the difference from the parent.
 - **Only the folder goes back to the hub:** on the hub,
   `git checkout research/scheduling/<name> -- research/scheduling/<name>`, then commit. Experiment
   branches are never merged into the hub or each other, and never deleted.
@@ -36,6 +40,7 @@ research/scheduling/
   PROTOCOL.md                   this file
   BASE                          the round's base commit
   HYPOTHESES.md                 candidate hypotheses and the culling decisions
+  ADOPTION.md                   what the adoption pull request (1.0.0-rc.2) must carry
   survey/                       phase 1's reports: profile, literature, code review
   run_all.py                    every experiment × core count × repeat, on one machine
   instructions.py               instructions per iteration under callgrind, branch against BASE
@@ -68,6 +73,8 @@ research/scheduling/
    `BASE` and measured as one. Whatever is adopted reaches `nightly` as a fresh pull request with full
    verification: the spec, TLA+, loom, CHANGELOG, `check.py full` and the extended run. Research
    branches are never merged into `nightly`, and no single result gets a pull request of its own.
+   [`ADOPTION.md`](ADOPTION.md) lists what that pull request must carry; it is release candidate
+   1.0.0-rc.2.
 
 ## Experiment procedure
 
@@ -177,3 +184,7 @@ They are typed Python, checked with
 | `lazy-parallel` | active (wave 1) | — | H2: cheap steps stay on one thread; parallelism promoted lazily |
 | `floor` | done (wave 1) | measurement: H5–H7 worth combining; H11 stays later | H3: one ordered sweep, unsound, measurement only |
 | `empty-bookkeeping` | done (wave 1) | adopt | H4: skip bookkeeping on empty collections |
+| `run-sections` | active (wave 2, on H4) | — | H5: one lock section to start a synchronous run, one to end it |
+| `fewer-atomics` | active (wave 2, on H4) | — | H6: fewer reference-count changes and locked instructions |
+| `run-reuse` | active (wave 2, on H4) | — | H7: no allocation per synchronous run, a lighter publish |
+| `settle-loop` | active (wave 2, on H4) | — | H8: a direct loop for unchanged releases |
