@@ -1,0 +1,765 @@
+diff --git a/crates/lithia/src/context.rs b/crates/lithia/src/context.rs
+index 1dd9328..a7a117b 100644
+--- a/crates/lithia/src/context.rs
++++ b/crates/lithia/src/context.rs
+@@ -3,7 +3,7 @@
+ 
+ //! Where lithia is running on this thread: frames, batches and scopes (spec §6.2, §11.3).
+ 
+-use std::cell::{Cell, RefCell};
++use std::cell::{Cell, RefCell, RefMut};
+ use std::collections::BTreeMap;
+ use std::marker::PhantomData;
+ use std::sync::{Arc, Weak};
+@@ -60,16 +60,22 @@ pub(crate) enum Target {
+ /// One batch being collected.
+ pub(crate) struct Frame {
+     pub(crate) target: Target,
+-    pub(crate) batch: RefCell<Batch>,
++    /// Made at the first record: most frames record nothing, and then build and drop no batch.
++    batch: RefCell<Option<Batch>>,
+ }
+ 
+ impl Frame {
+     pub(crate) fn new(target: Target) -> Frame {
+-        Frame { target, batch: RefCell::new(Batch::default()) }
++        Frame { target, batch: RefCell::new(None) }
+     }
+ 
+     pub(crate) fn take_batch(&self) -> Batch {
+-        std::mem::take(&mut *self.batch.borrow_mut())
++        self.batch.borrow_mut().take().unwrap_or_default()
++    }
++
++    /// The batch being collected, made if nothing was recorded yet.
++    fn batch_mut(&self) -> RefMut<'_, Batch> {
++        RefMut::map(self.batch.borrow_mut(), |batch: &mut Option<Batch>| batch.get_or_insert_with(Batch::default))
+     }
+ 
+     pub(crate) fn scope(&self) -> Arc<Scope> {
+@@ -323,7 +329,7 @@ pub(crate) fn record_reruns(nodes: Vec<WeakNodeRef>) {
+ pub(crate) fn record_defer(deferred: Deferred) {
+     let pending: Option<Deferred> = with_frame(move |frame: Option<&Frame>| match frame {
+         Some(frame) => {
+-            frame.batch.borrow_mut().defers.push(deferred);
++            frame.batch_mut().defers.push(deferred);
+             None
+         }
+         None => Some(deferred),
+@@ -340,7 +346,7 @@ pub(crate) fn record_defer(deferred: Deferred) {
+ fn record(push: impl FnOnce(&mut Batch)) {
+     let detached: Option<Batch> = with_frame(move |frame: Option<&Frame>| match frame {
+         Some(frame) => {
+-            push(&mut frame.batch.borrow_mut());
++            push(&mut frame.batch_mut());
+             None
+         }
+         None => {
+diff --git a/crates/lithia/src/expand/keyed.rs b/crates/lithia/src/expand/keyed.rs
+index 294bc7c..f1b6524 100644
+--- a/crates/lithia/src/expand/keyed.rs
++++ b/crates/lithia/src/expand/keyed.rs
+@@ -377,12 +377,18 @@ impl KeyedSet {
+ 
+     /// Moves every node of `other` in, after this set's own.
+     pub(crate) fn merge(&mut self, other: KeyedSet) {
++        if other.is_empty() {
++            return;
++        }
+         for (hash, mut list) in other.0 {
+             self.0.entry(hash).or_default().append(&mut list);
+         }
+     }
+ 
+     pub(crate) fn drain_into(&mut self, out: &mut Vec<NodeRef>) {
++        if self.is_empty() {
++            return;
++        }
+         for (_, list) in std::mem::take(&mut self.0) {
+             out.extend(list);
+         }
+diff --git a/crates/lithia/src/graph/epoch.rs b/crates/lithia/src/graph/epoch.rs
+index da80319..a69a63e 100644
+--- a/crates/lithia/src/graph/epoch.rs
++++ b/crates/lithia/src/graph/epoch.rs
+@@ -3,6 +3,7 @@
+ 
+ //! Scopes and the epoch tree with its progress accounting (spec §7.1, §11.3, §11.4 step 6).
+ 
++use std::mem::ManuallyDrop;
+ use std::sync::atomic::Ordering;
+ use std::sync::{Arc, Weak};
+ 
+@@ -100,16 +101,17 @@ pub(crate) type SettleHook = Box<dyn FnOnce() + Send>;
+ /// node reference (spec §10.1); dropping them unclosed is a bug, caught in debug builds.
+ #[must_use = "epoch tokens must be closed with `Tokens::close`"]
+ #[derive(Default)]
+-pub(crate) struct Tokens(TokenList);
++pub(crate) struct Tokens(ManuallyDrop<TokenList>);
+ 
+-/// Tokens by epoch; most steps hold one or two epochs' worth, inline.
++/// Tokens by epoch; most steps hold one or two epochs' worth, inline. `Tokens` drops it by hand,
++/// so an empty one costs a test.
+ type TokenList = smallvec::SmallVec<TokenSlots>;
+ /// The inline part of a `TokenList`.
+ type TokenSlots = [(Arc<Epoch>, u32); 2];
+ 
+ impl Tokens {
+     pub(crate) const fn new() -> Tokens {
+-        Tokens(TokenList::new_const())
++        Tokens(ManuallyDrop::new(TokenList::new_const()))
+     }
+ 
+     /// Adds one token of `epoch`.
+@@ -117,6 +119,14 @@ impl Tokens {
+         self.add(epoch, 1);
+     }
+ 
++    /// Adds one token of `epoch`, cloning it only when it starts an entry of its own.
++    pub(crate) fn push_ref(&mut self, epoch: &Arc<Epoch>) {
++        match self.0.last_mut() {
++            Some((last, held)) if Arc::ptr_eq(last, epoch) => *held += 1,
++            _ => self.0.push((epoch.clone(), 1)),
++        }
++    }
++
+     /// Adds `count` tokens of `epoch`; consecutive tokens of one epoch share an entry.
+     pub(crate) fn add(&mut self, epoch: Arc<Epoch>, count: u32) {
+         if count == 0 {
+@@ -130,6 +140,9 @@ impl Tokens {
+ 
+     /// Takes over `other`'s tokens.
+     pub(crate) fn append(&mut self, mut other: Tokens) {
++        if other.0.is_empty() {
++            return;
++        }
+         if self.0.is_empty() {
+             std::mem::swap(&mut self.0, &mut other.0);
+         } else {
+@@ -149,7 +162,7 @@ impl Tokens {
+     /// Closes every token; the tokens of one epoch close in one step, so fewer writes hit its
+     /// shared counters, in id order, so loom models stay deterministic.
+     pub(crate) fn close(mut self) {
+-        let mut list: TokenList = std::mem::take(&mut self.0);
++        let mut list: TokenList = std::mem::take(&mut *self.0);
+         if list.is_empty() {
+             return;
+         }
+@@ -167,10 +180,15 @@ impl Tokens {
+ 
+ impl Drop for Tokens {
+     fn drop(&mut self) {
+-        if !self.0.is_empty() && !std::thread::panicking() {
++        // Most lists are empty and inline, and so own nothing: they are left as they are.
++        if self.0.is_empty() && !self.0.spilled() {
++            return;
++        }
++        let list: TokenList = std::mem::take(&mut *self.0);
++        if !list.is_empty() && !std::thread::panicking() {
+             debug_assert!(false, "lithia: epoch tokens dropped unclosed");
+             // A release build closes them late rather than leave the scope unsettled for good.
+-            Tokens(std::mem::take(&mut self.0)).close();
++            Tokens(ManuallyDrop::new(list)).close();
+         }
+     }
+ }
+diff --git a/crates/lithia/src/graph/sched.rs b/crates/lithia/src/graph/sched.rs
+index 93fced7..43c4ee9 100644
+--- a/crates/lithia/src/graph/sched.rs
++++ b/crates/lithia/src/graph/sched.rs
+@@ -155,6 +155,10 @@ impl Sched {
+ 
+     /// Releases the generation: unkeyed nodes into `out`, keyed ones into the holdover.
+     pub(crate) fn take_generation(&mut self, out: &mut Vec<NodeRef>) {
++        // Most runs create nothing: no member to mark undecided, nothing to move (spec §10.1).
++        if self.generation.is_empty() && self.keyed.is_empty() {
++            return;
++        }
+         // Undecided until the release lands: a run of theirs must not start in between.
+         for node in &self.generation {
+             node.header().keyed.undecided.store(true, Ordering::SeqCst);
+diff --git a/crates/lithia/src/protocol/lifecycle.rs b/crates/lithia/src/protocol/lifecycle.rs
+index 6dfce9d..407995c 100644
+--- a/crates/lithia/src/protocol/lifecycle.rs
++++ b/crates/lithia/src/protocol/lifecycle.rs
+@@ -80,7 +80,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
+                     header.runs.advance(Ordering::SeqCst)
+                 };
+                 shared.set_id(id);
+-                shared.set_scope(served[0].epoch.scope.clone());
++                shared.set_scope(&served[0].epoch.scope);
+                 if !sched.suppress_in.is_empty() {
+                     // What the lineage wrote there by now: a run cut by a write from its own task
+                     // may record its earlier writes only after the cut (spec §7.4, Case AA).
+@@ -122,7 +122,9 @@ pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList
+             released += 1;
+             work.release(Release::unaddressed(node, &record));
+         }
+-        work.closes.add(record.epoch.clone(), record.tokens);
++        if record.tokens > 0 {
++            work.closes.add(record.epoch.clone(), record.tokens);
++        }
+     }
+     address_releases(sched, work, released);
+ }
+@@ -253,7 +255,7 @@ pub(crate) fn after_poll(
+                     record.carry = record.carry.max(own_stamp);
+                     released += usize::from(release_or_fold(entries, node, record, &mut work));
+                 }
+-                if closes_tokens {
++                if closes_tokens && record.tokens > 0 {
+                     work.closes.add(record.epoch.clone(), record.tokens);
+                     record.tokens = 0;
+                 }
+@@ -353,7 +355,10 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
+                 if !record.released {
+                     released += usize::from(release_or_fold(&mut sched.entries, node, &record, &mut work));
+                 }
+-                work.closes.add(record.epoch.clone(), record.tokens);
++                // A poll that did not yield has closed its tokens already.
++                if record.tokens > 0 {
++                    work.closes.add(record.epoch.clone(), record.tokens);
++                }
+             }
+             address_releases(sched, &mut work, released);
+             header.clear_bits(phase::PENDING);
+@@ -406,7 +411,9 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
+             .map(|(id, _): (&EpochId, &Entry)| *id)
+             .collect();
+         for epoch in ready {
+-            settle(node, sched, epoch, &mut work);
++            if let Some(settled) = settle(node, sched, epoch, &mut work) {
++                work.release(settled.into_release(node.clone()));
++            }
+         }
+         let handover: ServedList = std::mem::take(&mut sched.handover);
+         close_served(node, sched, handover, &mut work);
+@@ -445,7 +452,9 @@ pub(crate) fn retire(node: &NodeRef) {
+         let sched: &mut Sched = &mut guard;
+         let epochs: Vec<EpochId> = sched.entries.keys().copied().collect();
+         for epoch in epochs {
+-            settle(node, sched, epoch, &mut work);
++            if let Some(settled) = settle(node, sched, epoch, &mut work) {
++                work.release(settled.into_release(node.clone()));
++            }
+         }
+         let handover: ServedList = std::mem::take(&mut sched.handover);
+         close_served(node, sched, handover, &mut work);
+diff --git a/crates/lithia/src/protocol/propagate.rs b/crates/lithia/src/protocol/propagate.rs
+index e28cc0c..8f59872 100644
+--- a/crates/lithia/src/protocol/propagate.rs
++++ b/crates/lithia/src/protocol/propagate.rs
+@@ -80,7 +80,8 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
+     epoch.close_token();
+ }
+ 
+-/// Releases each of `children` that waits on `from` in `epoch`, once.
++/// Releases each of `children` that waits on `from` in `epoch`, once; a child that settles releases
++/// its own children in the same loop, with no release record (spec §7.2).
+ pub(super) fn release_children(
+     from: &NodeRef,
+     children: Children,
+@@ -91,28 +92,82 @@ pub(super) fn release_children(
+     work: &mut Work,
+ ) {
+     let from_id: NodeId = from.header().id;
++    let mut next: Option<Onward> = None;
+     for child in children {
+-        {
+-            let header: &Header = child.header();
+-            let mut guard: SchedGuard<'_> = header.lock_sched();
+-            let sched: &mut Sched = &mut guard;
+-            if let (Some(index), Some(entry)) = (header.parent_index(from_id), sched.entries.get_mut(&epoch.id))
+-                && entry.waiting.take(index)
+-            {
+-                entry.writers.union(writers);
+-                entry.newest = entry.newest.max(carry);
+-                if origin.is_some() {
+-                    entry.origin = origin;
+-                }
+-                if entry.writers.contains(header.writer) {
+-                    entry.due.insert(Due::CUT);
+-                }
+-                if entry.waiting.is_empty() {
+-                    decide(&child, sched, epoch.id, work);
+-                }
++        match release_child(&child, from_id, epoch, carry, writers, origin, work) {
++            None => work.keep(child),
++            Some(settled) if next.is_none() => next = Some((child, settled)),
++            Some(settled) => work.release(settled.into_release(child)),
++        }
++    }
++    if let Some(onward) = next {
++        settle_below(onward, epoch, work);
++    }
++}
++
++/// A settled child and the release it gathered, still to be carried out.
++type Onward = (NodeRef, Settled);
++
++/// Takes `from`'s release in `epoch` on `child`, under its lock alone (spec §11.4 step 1); returns the
++/// release `child` gathered if that settled it.
++// Inlined into both loops, so a release that settles nothing costs what it did before the loop.
++#[inline(always)]
++fn release_child(
++    child: &NodeRef,
++    from: NodeId,
++    epoch: &Arc<Epoch>,
++    carry: Stamp,
++    writers: &WriterSet,
++    origin: Option<&'static Site>,
++    work: &mut Work,
++) -> Option<Settled> {
++    let header: &Header = child.header();
++    let mut guard: SchedGuard<'_> = header.lock_sched();
++    let sched: &mut Sched = &mut guard;
++    let (Some(index), Some(entry)) = (header.parent_index(from), sched.entries.get_mut(&epoch.id)) else {
++        return None;
++    };
++    if !entry.waiting.take(index) {
++        return None;
++    }
++    entry.writers.union(writers);
++    entry.newest = entry.newest.max(carry);
++    if origin.is_some() {
++        entry.origin = origin;
++    }
++    if entry.writers.contains(header.writer) {
++        entry.due.insert(Due::CUT);
++    }
++    if !entry.waiting.is_empty() {
++        return None;
++    }
++    decide(child, sched, epoch.id, work)
++}
++
++/// Carries out a settled child's release, and the release of each child below that settles in turn,
++/// in one loop (spec §7.2); a second child settled by one release has its release queued in `work`.
++// Kept out of line, so its state costs nothing to a release that settles no child.
++#[inline(never)]
++fn settle_below(mut onward: Onward, epoch: &Arc<Epoch>, work: &mut Work) {
++    loop {
++        let (node, settled): Onward = onward;
++        let Settled { children, epoch: own, carry, writers, origin }: Settled = settled;
++        debug_assert!(Arc::ptr_eq(&own, epoch), "lithia: a settled entry of another epoch");
++        drop(own);
++        let from_id: NodeId = node.header().id;
++        let mut next: Option<Onward> = None;
++        for child in children {
++            match release_child(&child, from_id, epoch, carry, &writers, origin, work) {
++                None => work.keep(child),
++                Some(settled) if next.is_none() => next = Some((child, settled)),
++                Some(settled) => work.release(settled.into_release(child)),
+             }
+         }
+-        work.keep(child);
++        work.keep(node);
++        match next {
++            Some(below) => onward = below,
++            None => return,
++        }
+     }
+ }
+ 
+@@ -172,19 +227,17 @@ pub(super) fn fail_by_parents(header: &Header, sched: &mut Sched, causes: Causes
+     work.diags.push(Diag::ParentsFailed { site: header.site, parent });
+ }
+ 
+-/// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2).
+-pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) {
++/// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2); a settle
++/// hands back the release it gathered.
++pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) -> Option<Settled> {
+     let header: &Header = node.header();
+     if header.is_ghost() {
+-        settle(node, sched, epoch, work);
+-        return;
++        return settle(node, sched, epoch, work);
+     }
+     if sched.unseeded {
+-        return;
++        return None;
+     }
+-    let Some(entry) = sched.entries.get(&epoch) else {
+-        return;
+-    };
++    let entry: &Entry = sched.entries.get(&epoch)?;
+     if entry.due.contains(Due::CUT) {
+         work.diags.push(Diag::Cut { writer: header.site, is_unit: header.is_unit, written: entry.origin });
+         work.cut_reruns.push(CutRerun {
+@@ -192,8 +245,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+             epoch: Arc::downgrade(&entry.epoch),
+             writers: entry.writers.clone(),
+         });
+-        settle(node, sched, epoch, work);
+-        return;
++        return settle(node, sched, epoch, work);
+     }
+     let mut force: bool = false;
+     match parent_failures(node, header.shape.resilience) {
+@@ -207,8 +259,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+                 slot.supersede(header.site, work);
+                 work.wakes.push(slot.shared.clone());
+             }
+-            settle(node, sched, epoch, work);
+-            return;
++            return settle(node, sched, epoch, work);
+         }
+         // Recovered: a status change, which reruns the node only if it never ran or a parent
+         // changed since its last run; otherwise it is restored as it was (spec §9.2).
+@@ -224,24 +275,21 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+         None => {}
+     }
+     let ran_at: Stamp = sched.ran_at;
+-    let Some(entry) = sched.entries.get_mut(&epoch) else {
+-        return;
+-    };
++    let entry: &mut Entry = sched.entries.get_mut(&epoch)?;
+     entry.due.set(Due::FORCE, force || entry.due.contains(Due::FORCE));
+     let changed: bool = entry.newest > ran_at;
+     if !(entry.due.intersects(Due::FIRST | Due::FORCE | Due::REFLOW) || changed) {
+         if entry.newest.is_some() {
+             // A run started after this change absorbed it: the epoch waits for its item, or its successor's.
+             if join_run(node, sched, epoch, work) {
+-                return;
++                return None;
+             }
+             // That run has released, or ended: the children test the node's current version.
+             if let Some(entry) = sched.entries.get_mut(&epoch) {
+                 entry.carry = entry.carry.max(header.version.load(Ordering::SeqCst));
+             }
+         }
+-        settle(node, sched, epoch, work);
+-        return;
++        return settle(node, sched, epoch, work);
+     }
+     entry.due.insert(Due::RUNNABLE);
+     let waits_for_run: bool = entry.reflow_only(ran_at);
+@@ -273,6 +321,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+             }
+         }
+     }
++    None
+ }
+ 
+ /// The last epoch a `batches = WHOLE` node waited for has left: the run a handover or the other
+@@ -318,31 +367,30 @@ pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work:
+     true
+ }
+ 
+-/// Closes an entry without running; its children are released unless a run still owes them.
+-pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) {
+-    let Some(entry) = sched.entries.remove(&epoch) else {
+-        return;
+-    };
++/// Closes an entry without running; hands back its children's release, unless a run still owes
++/// them the epoch and takes the entry's stamp and writers instead (spec §7.2).
++pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) -> Option<Settled> {
++    let entry: Entry = sched.entries.remove(&epoch)?;
+     if sched.entries.is_empty() {
+         sched.whole_deferred = 0;
+     }
+     wake_gated(sched, work);
+     queue_whole(node, sched, work);
++    work.closes.push_ref(&entry.epoch);
+     match sched.owed_mut(epoch) {
+         Some(served) => {
+             served.carry = served.carry.max(entry.carry);
+             served.writers.union(&entry.writers);
++            None
+         }
+-        None => work.release(Release {
+-            from: node.clone(),
++        None => Some(Settled {
+             children: sched.children(),
+-            epoch: entry.epoch.clone(),
++            epoch: entry.epoch,
+             carry: entry.carry,
+             writers: entry.writers,
+             origin: entry.origin,
+         }),
+     }
+-    work.closes.push(entry.epoch);
+ }
+ 
+ /// Decides every ready entry not yet marked runnable.
+@@ -357,8 +405,10 @@ pub(super) fn evaluate(node: &NodeRef, work: &mut Work) {
+         .map(|(id, _): (&EpochId, &Entry)| *id)
+         .collect();
+     for epoch in ready {
+-        if sched.entries.contains_key(&epoch) {
+-            decide(node, sched, epoch, work);
++        if sched.entries.contains_key(&epoch)
++            && let Some(settled) = decide(node, sched, epoch, work)
++        {
++            work.release(settled.into_release(node.clone()));
+         }
+     }
+ }
+diff --git a/crates/lithia/src/protocol/work.rs b/crates/lithia/src/protocol/work.rs
+index c9670b9..b56777c 100644
+--- a/crates/lithia/src/protocol/work.rs
++++ b/crates/lithia/src/protocol/work.rs
+@@ -34,6 +34,26 @@ impl Release {
+     }
+ }
+ 
++/// The release a node gathered as it settled an entry, under its lock, for the caller to carry out
++/// (spec §7.2, §11.4 step 4).
++#[must_use = "a settled entry's children wait for its release"]
++pub(super) struct Settled {
++    /// The node's subscribers when it settled: those its obligation counted.
++    pub(super) children: Children,
++    pub(super) epoch: Arc<Epoch>,
++    pub(super) carry: Stamp,
++    pub(super) writers: WriterSet,
++    pub(super) origin: Option<&'static Site>,
++}
++
++impl Settled {
++    /// The release as a record for a step's `Work`, from `from`, the node that settled.
++    pub(super) fn into_release(self, from: NodeRef) -> Release {
++        let Settled { children, epoch, carry, writers, origin }: Settled = self;
++        Release { from, children, epoch, carry, writers, origin }
++    }
++}
++
+ /// Folds an unreleased record into its epoch's open entry, whose close releases it, or else releases
+ /// it now; true if released, for `address_releases` to count.
+ pub(super) fn release_or_fold(entries: &mut Entries, from: &NodeRef, record: &Served, work: &mut Work) -> bool {
+@@ -127,6 +147,18 @@ impl Work {
+         }
+     }
+ 
++    /// Whether no part has a buffer, so that once its tokens are taken, dropping it frees nothing.
++    fn allocates_nothing(&self) -> bool {
++        self.releases.capacity() == 0
++            && self.spawns.capacity() == 0
++            && self.wakes.capacity() == 0
++            && self.diags.capacity() == 0
++            && self.keep.capacity() == 0
++            && self.released.capacity() == 0
++            && self.resumes.capacity() == 0
++            && self.cut_reruns.capacity() == 0
++    }
++
+     fn is_drained(&self) -> bool {
+         self.releases.is_empty()
+             && self.spawns.is_empty()
+@@ -161,23 +193,30 @@ pub(crate) fn drain(work: Work) {
+ 
+ /// Like `drain`, but hands the token closes back to the caller.
+ pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
+-    // In the order gathered: the releases a batch adds form the next batch.
+-    let mut batch: Vec<Release> = Vec::new();
+-    while !work.releases.is_empty() {
+-        std::mem::swap(&mut batch, &mut work.releases);
+-        for Release { from, children, epoch, carry, writers, origin } in batch.drain(..) {
+-            release_children(&from, children, &epoch, carry, &writers, origin, &mut work);
+-            work.keep(from);
++    // Most steps leave most parts empty; each runs only if it holds something, in the order below
++    // (spec §11.4, step 1), so an empty step costs a few tests.
++    if !work.releases.is_empty() {
++        // In the order gathered: the releases a batch adds form the next batch.
++        let mut batch: Vec<Release> = Vec::new();
++        while !work.releases.is_empty() {
++            std::mem::swap(&mut batch, &mut work.releases);
++            for Release { from, children, epoch, carry, writers, origin } in batch.drain(..) {
++                release_children(&from, children, &epoch, carry, &writers, origin, &mut work);
++                work.keep(from);
++            }
+         }
++        keep_spare(batch);
+     }
+-    keep_spare(batch);
+-    // Most steps leave most of these empty; each part is skipped then, so an empty step costs little.
+-    for diag in std::mem::take(&mut work.diags) {
+-        diag.emit();
++    if !work.diags.is_empty() {
++        for diag in std::mem::take(&mut work.diags) {
++            diag.emit();
++        }
+     }
+-    for rerun in std::mem::take(&mut work.cut_reruns) {
+-        if let Some(epoch) = rerun.epoch.upgrade() {
+-            epoch.on_settle(Box::new(move || rerun_cut(rerun)));
++    if !work.cut_reruns.is_empty() {
++        for rerun in std::mem::take(&mut work.cut_reruns) {
++            if let Some(epoch) = rerun.epoch.upgrade() {
++                epoch.on_settle(Box::new(move || rerun_cut(rerun)));
++            }
+         }
+     }
+     if !(work.keep.is_empty() && work.released.is_empty()) {
+@@ -187,27 +226,35 @@ pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
+         drop(std::mem::take(&mut work.keep));
+         crate::lifetime::support::release_generation(std::mem::take(&mut work.released));
+     }
+-    let mut spawns: Vec<NodeRef> = std::mem::take(&mut work.spawns);
+-    for weak in std::mem::take(&mut work.resumes) {
+-        if let Some(node) = weak.upgrade()
+-            && queue_if_runnable(&node)
+-        {
+-            spawns.push(node);
++    if !(work.spawns.is_empty() && work.resumes.is_empty()) {
++        let mut spawns: Vec<NodeRef> = std::mem::take(&mut work.spawns);
++        for weak in std::mem::take(&mut work.resumes) {
++            if let Some(node) = weak.upgrade()
++                && queue_if_runnable(&node)
++            {
++                spawns.push(node);
++            }
++        }
++        if spawns.len() > 1 {
++            spawns.sort_by_key(|node: &NodeRef| node.header().id);
++            spawns.dedup_by_key(|node: &mut NodeRef| node.header().id);
++        }
++        if !spawns.is_empty() {
++            crate::exec::fast_path::dispatch(spawns);
+         }
+     }
+-    if spawns.len() > 1 {
+-        spawns.sort_by_key(|node: &NodeRef| node.header().id);
+-        spawns.dedup_by_key(|node: &mut NodeRef| node.header().id);
+-    }
+-    if !spawns.is_empty() {
+-        crate::exec::fast_path::dispatch(spawns);
+-    }
+-    for run in std::mem::take(&mut work.wakes) {
+-        run.wake();
++    if !work.wakes.is_empty() {
++        for run in std::mem::take(&mut work.wakes) {
++            run.wake();
++        }
+     }
+     let closes: Tokens = std::mem::take(&mut work.closes);
+-    drop(work);
+     progress::bump();
++    if work.allocates_nothing() {
++        // Drained, its tokens taken and no buffer made: dropping it would only test empty parts.
++        std::mem::forget(work);
++    }
++    // Otherwise it drops in place, which moving it into `drop` would copy first.
+     closes
+ }
+ 
+@@ -233,5 +280,8 @@ pub(crate) fn resume(node: &NodeRef) {
+ 
+ /// Hands the nodes this creator gated to `work`, to start again; they gate again if it still decides them.
+ pub(super) fn wake_gated(sched: &mut Sched, work: &mut Work) {
++    if sched.gated.is_empty() {
++        return;
++    }
+     work.resumes.extend(sched.gated.drain(..).map(|(_, weak): (NodeId, crate::graph::node::WeakNodeRef)| weak));
+ }
+diff --git a/crates/lithia/src/run/control.rs b/crates/lithia/src/run/control.rs
+index 957fb72..11a9cd0 100644
+--- a/crates/lithia/src/run/control.rs
++++ b/crates/lithia/src/run/control.rs
+@@ -21,7 +21,8 @@ pub(crate) struct RunControl {
+     pub(crate) node: WeakNodeRef,
+     /// The node's id; none once a run is made for a node already freed.
+     pub(crate) node_id: Option<NodeId>,
+-    /// The scope of the epochs the run serves, set once as it starts; until then, the node's.
++    /// The scope of the epochs the run serves, set once as it starts unless it is the node's;
++    /// unset, the node's.
+     #[allow(clippy::disallowed_types)] // set under the scheduling lock before the body first polls
+     pub(super) scope: std::sync::OnceLock<Arc<Scope>>,
+     pub(super) home: Arc<Scope>,
+@@ -124,9 +125,13 @@ impl RunControl {
+         self.scope.get().unwrap_or(&self.home).clone()
+     }
+ 
+-    /// Sets the scope as the run starts; a run starts once.
+-    pub(crate) fn set_scope(&self, scope: Arc<Scope>) {
+-        let set: Result<(), Arc<Scope>> = self.scope.set(scope);
++    /// Sets the scope as the run starts; a run starts once. The node's own scope is left unset,
++    /// as `scope` returns it then (spec §11.3).
++    pub(crate) fn set_scope(&self, scope: &Arc<Scope>) {
++        if Arc::ptr_eq(scope, &self.home) {
++            return;
++        }
++        let set: Result<(), Arc<Scope>> = self.scope.set(scope.clone());
+         debug_assert!(set.is_ok(), "lithia: a run's scope was set twice");
+     }
+ 
+diff --git a/crates/test/tests/edge/propagation.rs b/crates/test/tests/edge/propagation.rs
+index 665cdde..170939f 100644
+--- a/crates/test/tests/edge/propagation.rs
++++ b/crates/test/tests/edge/propagation.rs
+@@ -36,6 +36,75 @@ async fn a_wide_join_runs_once_per_change() {
+     assert_eq!(*runs.get(), 20, "one run per change, never a glitch");
+ }
+ 
++#[lithia::test]
++async fn a_long_chain_below_a_reader_that_keeps_its_value_settles_without_running() {
++    let source: SourceNode<u64> = node!(0);
++    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
++    let reader: DerivedNode<u64> = node!(|source| *source.get() / 10);
++    let mut tail: DerivedNode<u64> = reader.clone();
++    for _ in 0..2_000 {
++        let previous: DerivedNode<u64> = tail.clone();
++        tail = node!(|previous| {
++            runs.fetch_add(1, Ordering::SeqCst);
++            *previous.get() + 1
++        });
++    }
++    lithia::flush().await;
++    assert_eq!((*tail.get(), runs.load(Ordering::SeqCst)), (2_000, 2_000));
++    for value in 1..10u64 {
++        source.set(value);
++        lithia::flush().await;
++    }
++    assert_eq!((*tail.get(), runs.load(Ordering::SeqCst)), (2_000, 2_000), "the chain settles unchanged");
++    source.set(10);
++    lithia::flush().await;
++    assert_eq!((*tail.get(), runs.load(Ordering::SeqCst)), (2_001, 4_000), "a change runs each node once");
++}
++
++#[lithia::test]
++async fn joins_below_a_reader_that_keeps_its_value_wait_for_every_settled_path() {
++    let source: SourceNode<u64> = node!(0);
++    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
++    let reader: DerivedNode<u64> = node!(|source| *source.get() / 10);
++    let mut level: Vec<DerivedNode<u64>> = (0..32u64)
++        .map(|k: u64| -> DerivedNode<u64> {
++            node!(|reader| {
++                runs.fetch_add(1, Ordering::SeqCst);
++                *reader.get() + *k
++            })
++        })
++        .collect();
++    while level.len() > 1 {
++        level = level
++            .chunks(2)
++            .map(|pair: &[DerivedNode<u64>]| -> DerivedNode<u64> {
++                let (x, y): (&DerivedNode<u64>, &DerivedNode<u64>) = (&pair[0], &pair[1]);
++                node!(|x, y| {
++                    runs.fetch_add(1, Ordering::SeqCst);
++                    *x.get() + *y.get()
++                })
++            })
++            .collect();
++    }
++    let root: DerivedNode<u64> = level.remove(0);
++    let joined: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
++    let join: DerivedNode<u64> = node!(|root, source| {
++        joined.fetch_add(1, Ordering::SeqCst);
++        *root.get() + *source.get()
++    });
++    lithia::flush().await;
++    assert_eq!((*join.get(), runs.load(Ordering::SeqCst), joined.load(Ordering::SeqCst)), (496, 63, 1));
++    for value in 1..10u64 {
++        source.set(value);
++        lithia::flush().await;
++        assert_eq!(*join.get(), 496 + value, "the join reads the settled root");
++    }
++    assert_eq!((runs.load(Ordering::SeqCst), joined.load(Ordering::SeqCst)), (63, 10), "nothing settled ran");
++    source.set(10);
++    lithia::flush().await;
++    assert_eq!((*join.get(), runs.load(Ordering::SeqCst), joined.load(Ordering::SeqCst)), (538, 126, 11));
++}
++
+ #[lithia::test]
+ async fn one_node_through_two_handles_is_one_dependency() {
+     let a: SourceNode<u32> = node!(1);

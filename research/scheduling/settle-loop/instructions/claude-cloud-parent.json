@@ -1,0 +1,53 @@
+{
+  "parent": "e756ba1",
+  "parent_binary": "/home/claude/research-bin/empty-bookkeeping",
+  "commit": "d6eb10ba6ce9d398b54df39a7eb8df09c07e2798",
+  "attempt_1_commit": "9825c5b",
+  "machine": "claude-cloud",
+  "cpus": 1,
+  "method": "callgrind Ir, (110 - 10 fixed iterations) / 100, every thread",
+  "instructions_per_iteration": {
+    "deep": {
+      "parent": 612052.88,
+      "branch": 612703.43,
+      "ratio": 1.001062898356103,
+      "attempt_1": 627603.93,
+      "attempt_1_ratio": 1.0254080170327766
+    },
+    "broad": {
+      "parent": 7620204.88,
+      "branch": 7572501.02,
+      "ratio": 0.9937398192369862,
+      "attempt_1": 7724189.7,
+      "attempt_1_ratio": 1.0136459349371194
+    },
+    "diamonds": {
+      "parent": 201174.01,
+      "branch": 201066.53,
+      "ratio": 0.9994657361554805,
+      "attempt_1": 205503.07,
+      "attempt_1_ratio": 1.0215189824967947
+    },
+    "tree": {
+      "parent": 58369.72,
+      "branch": 56947.84,
+      "ratio": 0.9756401092895425,
+      "attempt_1": 59616.2,
+      "attempt_1_ratio": 1.0213549079899646
+    },
+    "avoidable": {
+      "parent": 152363.38,
+      "branch": 138782.64,
+      "ratio": 0.9108661149417925,
+      "attempt_1": 143610.97,
+      "attempt_1_ratio": 0.9425556849683959
+    },
+    "create": {
+      "parent": 48314976.03,
+      "branch": 48286970.09,
+      "ratio": 0.9994203466026226,
+      "attempt_1": 48386202.1,
+      "attempt_1_ratio": 1.0014742027390384
+    }
+  }
+}

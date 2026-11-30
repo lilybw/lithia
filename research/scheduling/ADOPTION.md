@@ -102,6 +102,21 @@ between rounds.
 
 ## Candidates
 
+### H8 `settle-loop`: a direct loop below an unchanged release
+
+- **Source:** branch `research/scheduling/settle-loop` at e9ebfca, engine commit d6eb10b
+  (attempt 4), stacked on H4.
+- **What:** nodes below a release that changed nothing are settled in a direct loop.
+  - On `avoidable`: 8.9% fewer instructions per write than H4 (136 per settled node), and 1 CPU
+    times of 21.7 → 19.1 µs. Every other case is unchanged.
+  - The hypothesis as stated (−35–50%) is disproved. The agent's verdict is adopt, for the small
+    gain.
+- **To weigh:**
+  - The gain depends on `#[inline(always)]` on `release_child` and `#[inline(never)]` on
+    `settle_below`, which a compiler change could undo.
+  - H6 likely touches the same reference-count changes in `settle` and `Release`.
+  - Decide whether a gain on writes cut short by `equals` is worth that fragility.
+
 ### A fix found by H2: runs held behind a blocking body
 
 - **Source:** branch `research/scheduling/lazy-parallel`, commit a756fc1, attempt 2 in its README:

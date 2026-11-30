@@ -187,5 +187,5 @@ They are typed Python, checked with
 | `run-sections` | done (wave 2, on H4) | adopt | H5: one lock section to start a synchronous run, one to end it |
 | `fewer-atomics` | active (wave 2, on H4) | — | H6: fewer reference-count changes and locked instructions |
 | `run-reuse` | active (wave 2, on H4) | — | H7: no allocation per synchronous run, a lighter publish |
-| `settle-loop` | active (wave 2, on H4) | — | H8: a direct loop for unchanged releases |
+| `settle-loop` | done (wave 2, on H4) | adopt as a small local gain; H8 as stated disproved | H8: a direct loop for unchanged releases |
 | `h1h2-combined` | active (combination, from `BASE`) | — | H1 and H2 together |
