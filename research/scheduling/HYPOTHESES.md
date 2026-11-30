@@ -12,8 +12,8 @@ reports in [`survey/`](survey) produced them:
 
 Where they overlap, they are merged here into one hypothesis that cites each source. The source ids
 lead to the detail: the evidence, the expected effect and the spec sections at risk. Each entry
-carries a proposed decision for the culling in phase 2. **Decision** stays *open* until the maintainer
-sets it.
+carries a proposed decision for the culling in phase 2; the maintainer accepted every proposal on
+2026-11-30, as each **Decision** records.
 
 ## What phase 1 found
 
@@ -97,7 +97,7 @@ Proposed order:
   both ways.
 - **Sources:** P1, C1, C11. Literature §5: run-to-completion (Noria's thread domains, Excel's child
   chains).
-- **Proposed:** go. **Decision:** *open*.
+- **Proposed:** go. **Decision:** *go* (2026-11-30): wave 1, `research/scheduling/writer-runs`.
 
 ### H2: Create parallelism lazily: cheap steps stay on one thread
 
@@ -117,7 +117,7 @@ Proposed order:
   field in the header, and loom.
 - **Sources:** P7, C5, L2. Literature §5: heartbeat scheduling (PLDI 2018), Rayon `join`, oneTBB's
   bypass.
-- **Proposed:** go. **Decision:** *open*.
+- **Proposed:** go. **Decision:** *go* (2026-11-30): wave 1, `research/scheduling/lazy-parallel`.
 
 ### H3: Measure the floor: one ordered sweep, no ordering guarantees
 
@@ -136,7 +136,7 @@ Proposed order:
   measurement only.**
 - **Cost to try:** small to medium; no TLA+ work.
 - **Sources:** L4, C9.
-- **Proposed:** go, as a measurement. **Decision:** *open*.
+- **Proposed:** go, as a measurement. **Decision:** *go* (2026-11-30), as a measurement: wave 1, `research/scheduling/floor`.
 
 ### H4: Skip bookkeeping on empty collections
 
@@ -151,7 +151,7 @@ Proposed order:
 - **Cost to try:** small: local guards in `graph/sched.rs`, `expand/keyed.rs`, `protocol/work.rs`,
   `context.rs` and `run/control.rs`.
 - **Sources:** P2.
-- **Proposed:** go. **Decision:** *open*.
+- **Proposed:** go. **Decision:** *go* (2026-11-30): wave 1, `research/scheduling/empty-bookkeeping`.
 
 ### H5: One lock section to start a synchronous run, one to end it
 
@@ -167,7 +167,7 @@ Proposed order:
   The TLA+ steps get coarser, so the old models' counts should hold.
 - **Cost to try:** medium to large: the run lifecycle is the most intricate code in the engine.
 - **Sources:** P3, C2.
-- **Proposed:** go, after H4. **Decision:** *open*.
+- **Proposed:** go, after H4. **Decision:** *go* (2026-11-30): wave 2, after H4.
 
 ### H6: Fewer reference-count changes and locked instructions
 
@@ -182,7 +182,7 @@ Proposed order:
 - **Cost to try:** medium: many small sites, each needing an argument for why the referent outlives
   the borrow.
 - **Sources:** C3, P4.
-- **Proposed:** go. **Decision:** *open*.
+- **Proposed:** go. **Decision:** *go* (2026-11-30): wave 2.
 
 ### H7: No allocation per synchronous run, and a lighter publish
 
@@ -195,7 +195,7 @@ Proposed order:
   §11.3, §6.4, and §10.3 (values with drop glue still drop off the protocol).
 - **Cost to try:** small to medium.
 - **Sources:** P8, C6, C7.
-- **Proposed:** go. **Decision:** *open*.
+- **Proposed:** go. **Decision:** *go* (2026-11-30): wave 2.
 
 ### H8: A direct loop for unchanged releases
 
@@ -207,7 +207,7 @@ Proposed order:
   (one scheduling lock at a time). The steps match today's, so the TLA+ models are unaffected.
 - **Cost to try:** medium: `protocol/propagate.rs` and `protocol/work.rs`.
 - **Sources:** P6.
-- **Proposed:** go. **Decision:** *open*.
+- **Proposed:** go. **Decision:** *go* (2026-11-30): wave 2.
 
 ### H9: No writes to lines every run of a write shares
 
@@ -220,7 +220,7 @@ Proposed order:
 - **Cost to try:** medium to large.
 - **Sources:** P5.
 - **Proposed:** later. It matters most at many cores, so measure the shared lines on a big machine
-  first. **Decision:** *open*.
+  first. **Decision:** *later* (2026-11-30): measure on many cores first.
 
 ### H10: Hot and cold halves of the node record
 
@@ -229,7 +229,7 @@ Proposed order:
 - **Guarantees at risk:** none.
 - **Cost to try:** small to medium.
 - **Sources:** C8.
-- **Proposed:** later, after H1. **Decision:** *open*.
+- **Proposed:** later, after H1. **Decision:** *later* (2026-11-30): after H1.
 
 ### H11: Replace framing with a height-ordered frontier and join counters
 
@@ -254,8 +254,7 @@ Proposed order:
 - **Cost to try:** large.
 - **Sources:** L1, L3, C4, P12, L5. Literature §2 (Incremental, Solid 2.0) and §1 (FrameSweep: lazy
   framing "only shifts" the cost).
-- **Proposed:** later: only if H3 shows that ordering is a large part of the cost. **Decision:**
-  *open*.
+- **Proposed:** later: only if H3 shows that ordering is a large part of the cost. **Decision:** *later* (2026-11-30): after H3.
 
 ### H12: Batch token changes per thread or per walk
 
@@ -266,7 +265,7 @@ Proposed order:
   opens were not done before. `flush` must never return early. Needs a TLA+ change.
 - **Cost to try:** small, plus TLA+.
 - **Sources:** C10, L6.
-- **Proposed:** later. **Decision:** *open*.
+- **Proposed:** later. **Decision:** *later* (2026-11-30).
 
 ### H13: Cheaper support checks for chains built handle by handle
 
@@ -278,13 +277,13 @@ Proposed order:
 - **Cost to try:** medium.
 - **Sources:** P9.
 - **Proposed:** later: lifetime work, for its own round. Confirm the drop-thread contention first.
-  **Decision:** *open*.
+  **Decision:** *later* (2026-11-30): a lifetime round.
 
 ### H14: Cached propagation plans for stable regions
 
 - **Sources:** L7.
 - **Proposed:** dropped. H11 removes the walk the plans would cache, and the plans add invalidation
-  work wherever bodies rebuild their children. **Decision:** *open*.
+  work wherever bodies rebuild their children. **Decision:** *dropped* (2026-11-30): H11 covers it.
 
 ### H15: Poll-boundary batches in plain tokio tasks
 
@@ -294,4 +293,4 @@ Proposed order:
 - **Guarantees at risk:** a behaviour change to §6.2 (batch boundaries). It depends on
   `tokio_unstable`.
 - **Sources:** L8.
-- **Proposed:** later: an API decision rather than scheduling overhead. **Decision:** *open*.
+- **Proposed:** later: an API decision rather than scheduling overhead. **Decision:** *later* (2026-11-30): an API decision.

@@ -166,3 +166,7 @@ They are typed Python, checked with
 | experiment | status | verdict | hypothesis |
 |---|---|---|---|
 | `baseline` | active | — | the unchanged engine at `BASE`, measured like every experiment |
+| `writer-runs` | active (wave 1) | — | H1: the writer runs what its write readies |
+| `lazy-parallel` | active (wave 1) | — | H2: cheap steps stay on one thread; parallelism promoted lazily |
+| `floor` | active (wave 1) | — | H3: one ordered sweep, unsound, measurement only |
+| `empty-bookkeeping` | active (wave 1) | — | H4: skip bookkeeping on empty collections |
