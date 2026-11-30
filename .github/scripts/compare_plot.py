@@ -187,7 +187,10 @@ def hardware(env: dict[str, object]) -> str:
     cores: str = (f"{physical} cores, {logical} threads" if isinstance(physical, int) and physical != logical
                   else f"{logical} cores")
     memory: float = number(env.get("memory_bytes"))
-    return f"{env.get('cpu') or 'CPU unknown'}, {cores}" + (f", {memory / 2 ** 30:.0f} GiB" if memory else "")
+    used: object = env.get("cpus")
+    limited: str = (f", run on {used} of them ({env.get('cpu_limit')})"
+                    if isinstance(used, int) and isinstance(logical, int) and used < logical else "")
+    return f"{env.get('cpu') or 'CPU unknown'}, {cores}" + (f", {memory / 2 ** 30:.0f} GiB" if memory else "") + limited
 
 
 def allocator(documents: dict[str, Result]) -> str:

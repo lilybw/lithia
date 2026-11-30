@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Runs the same cases on lithia and other Rust reactive libraries and writes, per library, the
-//! timings and the environment they were taken in: `lithia-compare [--out DIR] [--only LIB] [--case NAME]`.
+//! Runs the same cases on lithia and other Rust reactive libraries and writes, per library, the timings and
+//! the environment: `lithia-compare [--out DIR] [--only LIB] [--case NAME] [--cpus N] [--fixed N]`.
 
 mod cases;
+mod cpus;
 mod dioxus;
 mod leptos;
 mod lithia;
@@ -68,15 +69,21 @@ fn main() {
     let out: PathBuf = PathBuf::from(flag(&args, "--out").unwrap_or_else(|| "docs/comparative".to_owned()));
     let only: Option<String> = flag(&args, "--only");
     let case: Option<String> = flag(&args, "--case");
-    let environment: Value = environment();
+    // Limit the CPUs before any thread starts, so every later thread inherits the affinity.
+    let machine: usize = cpus::allowed().len();
+    let limit: Option<cpus::Limit> =
+        flag(&args, "--cpus").map(|n: String| cpus::limit(n.parse::<usize>().expect("--cpus takes a number")));
+    if let Some(n) = flag(&args, "--fixed") {
+        measure::fix(n.parse::<u64>().expect("--fixed takes a number"));
+    }
+    let workers: Option<usize> = limit.as_ref().map(|l: &cpus::Limit| l.cpus.len());
+    let environment: Value = environment(limit.as_ref(), machine);
     for library in LIBRARIES.iter().filter(|l: &&Library| only.as_deref().is_none_or(|o: &str| o == l.name)) {
         let mut results: Vec<Value> = Vec::new();
         for case in CASES.iter().filter(|c: &&Case| case.as_deref().is_none_or(|n: &str| n == c.name)) {
             let stats: Stats = match library.name {
                 // The entry `#[lithia::main]` expands to: a lithia scope in `block_on` on a fresh runtime.
-                "lithia" => {
-                    ::lithia::__private::block_on_main(tokio::runtime::Builder::new_multi_thread(), lithia::run(case))
-                }
+                "lithia" => ::lithia::__private::block_on_main(runtime(workers), lithia::run(case)),
                 "leptos" => leptos::run(case),
                 "dioxus" => dioxus::run(case),
                 "sycamore" => sycamore::run(case),
@@ -89,7 +96,7 @@ fn main() {
         for series in SERIES.iter().filter(|s: &&Series| case.as_deref().is_none_or(|n: &str| n == s.name)) {
             let mut points: Vec<Value> = Vec::new();
             for (x, width, rounds) in (series.points)() {
-                let stats: Stats = parallel(library.name, width, rounds);
+                let stats: Stats = parallel(library.name, width, rounds, workers);
                 report(library.name, &format!("{} {x}", series.name), &stats);
                 points.push(json!({ "x": x, "nodes": width, "rounds": rounds, "stats": timings(&stats) }));
             }
@@ -115,12 +122,9 @@ fn main() {
 }
 
 /// `width` nodes that each do `rounds` of work, on one library.
-fn parallel(library: &str, width: u64, rounds: u64) -> Stats {
+fn parallel(library: &str, width: u64, rounds: u64, workers: Option<usize>) -> Stats {
     match library {
-        "lithia" => ::lithia::__private::block_on_main(
-            tokio::runtime::Builder::new_multi_thread(),
-            lithia::parallel(width, rounds),
-        ),
+        "lithia" => ::lithia::__private::block_on_main(runtime(workers), lithia::parallel(width, rounds)),
         "leptos" => leptos::parallel(width, rounds),
         "dioxus" => dioxus::parallel(width, rounds),
         "sycamore" => sycamore::parallel(width, rounds),
@@ -145,6 +149,15 @@ fn timings(stats: &Stats) -> Value {
     })
 }
 
+/// A multi-threaded runtime builder, with `workers` worker threads when the run is limited.
+fn runtime(workers: Option<usize>) -> tokio::runtime::Builder {
+    let mut builder: tokio::runtime::Builder = tokio::runtime::Builder::new_multi_thread();
+    if let Some(n) = workers {
+        builder.worker_threads(n);
+    }
+    builder
+}
+
 /// The value after `name` among the arguments.
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a: &String| a == name).and_then(|at: usize| args.get(at + 1).cloned())
@@ -165,7 +178,7 @@ fn output(program: &str, args: &[&str]) -> String {
 }
 
 /// The machine, toolchain and run these results come from, all detected where the run happens.
-fn environment() -> Value {
+fn environment(limit: Option<&cpus::Limit>, logical: usize) -> Value {
     let unix: u64 = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d: std::time::Duration| d.as_secs());
     let machine: Machine = machine();
     let commit: Value = match var("GITHUB_SHA") {
@@ -179,8 +192,12 @@ fn environment() -> Value {
         "arch": std::env::consts::ARCH,
         "cpu": machine.cpu,
         "physical_cores": machine.physical_cores,
-        "logical_cores": std::thread::available_parallelism().map_or(0, |n: std::num::NonZeroUsize| n.get()),
+        "logical_cores": logical,
         "memory_bytes": machine.memory_bytes,
+        "cpus": limit.map_or_else(|| cpus::allowed().len(), |l: &cpus::Limit| l.cpus.len()),
+        "cpu_list": limit.map_or_else(cpus::allowed, |l: &cpus::Limit| l.cpus.clone()),
+        "cpu_limit": limit.map_or("none", |l: &cpus::Limit| l.how),
+        "fixed_iterations": measure::fixed(),
         "rustc": env!("COMPARE_RUSTC"),
         "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
         "allocator": if cfg!(feature = "mimalloc") { "mimalloc" } else { "system" },

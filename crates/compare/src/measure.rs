@@ -4,12 +4,24 @@
 //! Timing: a warm-up, then samples of a calibrated number of iterations, checked after each sample.
 
 use std::hint::black_box;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Samples per case.
 pub const SAMPLES: usize = 21;
 const WARM_UP: Duration = Duration::from_millis(100);
 const SAMPLE: Duration = Duration::from_millis(10);
+static FIXED: AtomicU64 = AtomicU64::new(0);
+
+/// Makes every case run one warm-up iteration and one sample of exactly `n`, for counting instructions.
+pub fn fix(n: u64) {
+    FIXED.store(n, Ordering::Relaxed);
+}
+
+/// The fixed iterations per sample, if [`fix`] set them.
+pub fn fixed() -> Option<u64> {
+    Some(FIXED.load(Ordering::Relaxed)).filter(|n: &u64| *n > 0)
+}
 
 /// Nanoseconds per iteration: the median, fastest and slowest of the samples.
 pub struct Stats {
@@ -25,14 +37,15 @@ pub fn sync(name: &str, expected: impl Fn(u64) -> u64, mut step: impl FnMut(u64)
     let mut i: u64 = 0;
     let started: Instant = Instant::now();
     let mut warm: u64 = 0;
-    while warm < 3 || started.elapsed() < WARM_UP {
+    while warm < 1 || (fixed().is_none() && (warm < 3 || started.elapsed() < WARM_UP)) {
         i += 1;
         check(name, &expected, i, step(i));
         warm += 1;
     }
-    let iterations: u64 = per_sample(started.elapsed(), warm);
-    let mut times: Vec<f64> = Vec::with_capacity(SAMPLES);
-    for _ in 0..SAMPLES {
+    let iterations: u64 = fixed().unwrap_or_else(|| per_sample(started.elapsed(), warm));
+    let samples: usize = if fixed().is_some() { 1 } else { SAMPLES };
+    let mut times: Vec<f64> = Vec::with_capacity(samples);
+    for _ in 0..samples {
         let start: Instant = Instant::now();
         let mut seen: u64 = 0;
         for _ in 0..iterations {
@@ -50,14 +63,15 @@ pub async fn asynchronous(name: &str, expected: impl Fn(u64) -> u64, mut step: i
     let mut i: u64 = 0;
     let started: Instant = Instant::now();
     let mut warm: u64 = 0;
-    while warm < 3 || started.elapsed() < WARM_UP {
+    while warm < 1 || (fixed().is_none() && (warm < 3 || started.elapsed() < WARM_UP)) {
         i += 1;
         check(name, &expected, i, step(i).await);
         warm += 1;
     }
-    let iterations: u64 = per_sample(started.elapsed(), warm);
-    let mut times: Vec<f64> = Vec::with_capacity(SAMPLES);
-    for _ in 0..SAMPLES {
+    let iterations: u64 = fixed().unwrap_or_else(|| per_sample(started.elapsed(), warm));
+    let samples: usize = if fixed().is_some() { 1 } else { SAMPLES };
+    let mut times: Vec<f64> = Vec::with_capacity(samples);
+    for _ in 0..samples {
         let start: Instant = Instant::now();
         let mut seen: u64 = 0;
         for _ in 0..iterations {

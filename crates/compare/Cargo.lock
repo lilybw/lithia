@@ -387,12 +387,14 @@ version = "0.0.0"
 dependencies = [
  "dioxus-core",
  "dioxus-signals",
+ "libc",
  "lithia-core",
  "mimalloc",
  "reactive_graph",
  "serde_json",
  "sycamore-reactive",
  "tokio",
+ "windows-sys",
 ]
 
 [[package]]
