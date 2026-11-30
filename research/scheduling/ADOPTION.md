@@ -12,19 +12,26 @@ between rounds.
 
 ### H1 `writer-runs`: `flush` runs what its write readies
 
-- **Source:** branch `research/scheduling/writer-runs` at 5be7355, engine commit 3080d75.
-- **What:** `flush` delivers with the fast path open on its own thread, runs the synchronous runs it
-  keeps, and parks only if something is left. At 2 CPUs: `deep` 176 → 92 µs, `tree` 53 → 8.4 µs,
-  `avoidable` 85 → 20 µs. `diamonds` needs H2.
-- **rc.2 waits on this.** Lily, 2026-11-30: the bound on the writer's time must be resolved before
-  rc.2 is released, since how long a write will take cannot be guessed.
+- **Source:** branch `research/scheduling/writer-runs` at 5f9dea5. Attempt 2 is the one to adopt:
+  engine commit d4c1753, on top of attempt 1's 3080d75.
+- **What:** `flush` awaits a `Writer` future that runs, on its own thread, the synchronous runs its
+  write readies.
+  - Each run spends one unit of tokio's cooperative budget. When the budget runs out, the writer
+    yields and keeps its runs across the yield. If the future is dropped, each remaining run gets
+    its own task.
+  - The writer keeps only one run at a time; the others a step readies go to runner tasks as
+    before.
+  - At 2 CPUs: `deep` 179 → 92 µs, `tree` 57 → 8.3 µs, `avoidable` 87 → 20 µs. `parallel` is
+    unchanged. `diamonds` at 1 CPU is back at `BASE`, about 9% slower than attempt 1.
+- **The bound on the writer's time is resolved** (Lily, 2026-11-30: no time guesses). Attempt 2
+  has no clock, no constant and no option:
+  - `WAIT`, the 32-run cap and the 50 µs heavy window are gone.
+  - `block_on` (tokio 1.54.1) gives the same budget of 128 a worker gives a task. A yield there
+    only refills it, since nothing else runs on that thread.
+- **The writer's held-runs deadlock is fixed.** Attempt 1 hung when two siblings met through
+  `block_in_place` on one worker; attempt 2 keeps one run, and its new tests fail again without
+  that. Kept mutations F6 and F7 come with it.
 - **Settle before adoption** (raised by Lily, 2026-11-30):
-  - The 1 ms `WAIT` bound. No constant and no option. Attempt 2, on the same branch, has `flush`
-    yield by tokio's cooperative budget (`tokio::task::coop`) and keep its runs across the yield.
-    If that fails, other designs follow there.
-  - The runs the writer keeps are private, like a runner task's. So a body that blocks through
-    `block_in_place` waiting for a sibling the writer still holds waits for good (see the candidate
-    below). Attempt 2 tests for this and fixes it.
   - A synchronous body that waits for its flushing task's own concurrent branch
     (`join!(flush(), open_gate())`) blocks the writer. This cannot be prevented in Rust. It already
     deadlocks on a current-thread runtime today. §11 states a rule that holds wherever a body runs:
@@ -36,8 +43,9 @@ between rounds.
 - **The pull request carries:**
   - spec §11, §11.2, §11.3 and §11.4 step 4;
   - a CHANGELOG row and the PDF;
-  - the three loom models in `tests/loom/writer.rs`, `ModelScope::flush_batch` and the edge test
-    in `edge/runtime.rs`.
+  - the three loom models in `tests/loom/writer.rs`, `ModelScope::flush_batch`, and the edge tests
+    in `edge/runtime.rs`, the deadlock tests included;
+  - kept mutations F6 and F7, and F5's updated text.
   - No TLA+ change: `Scheduling.tla` models runs per node, not the thread that hosts them.
 
 ### H4 `empty-bookkeeping`: skip bookkeeping on empty collections
@@ -173,9 +181,12 @@ A textual check (2026-11-30): each engine diff was applied three-way onto H4+H5 
   blocks through `block_in_place` waiting for the second, tokio hands its own queues to another
   thread, but not the runner's, so both wait for good. Case N does this. A scratch copy of it with
   `worker_threads = 1` timed out on `BASE`; the copy was not committed.
+- **Confirmed** by H1 attempt 2's tests: two siblings meeting through `block_in_place` on one
+  worker hang on `BASE`. Attempt 2 keeps the writer out of it. Runner tasks still hold a share
+  privately, so more siblings than workers that meet still hang.
 - **Before rc.2:**
-  - Reproduce it with a committed test that fails on `nightly`, and list it in
-    `docs/known_bugs.md`.
+  - Reproduce it with a committed test that fails on `nightly`: three siblings on one worker, since
+    attempt 2 no longer reaches the two-sibling case. List it in `docs/known_bugs.md`.
   - Fix it on its own, ahead of H2.
   - Any change that keeps runs privately must handle it too: H1's writer, and H2.
 

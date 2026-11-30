@@ -180,7 +180,7 @@ They are typed Python, checked with
 | experiment | status | verdict | hypothesis |
 |---|---|---|---|
 | `baseline` | active | — | the unchanged engine at `BASE`, measured like every experiment |
-| `writer-runs` | active (attempt 2: tokio's budget) | adopt; combine with H2 for `diamonds` | H1: the writer runs what its write readies |
+| `writer-runs` | done (attempt 2) | adopt attempt 2 (tokio's budget, one run kept) | H1: the writer runs what its write readies |
 | `lazy-parallel` | done (wave 1) | inconclusive; combine with H1 | H2: cheap steps stay on one thread; parallelism promoted lazily |
 | `floor` | done (wave 1) | measurement: H5–H7 worth combining; H11 stays later | H3: one ordered sweep, unsound, measurement only |
 | `empty-bookkeeping` | done (wave 1) | adopt | H4: skip bookkeeping on empty collections |
