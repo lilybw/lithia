@@ -145,9 +145,29 @@ def merge(files: list[Path], name: str, commit: str) -> Document:
     }
 
 
+VALUED: set[str] = {"--machine", "--only", "--cpus", "--cases", "--repeats"}
+FLAGS: set[str] = {"--mimalloc", "--no-reference", "--no-commit", "--no-push"}
+
+
+def check_args(argv: list[str]) -> None:
+    """Prints the usage for --help and refuses anything unknown, so a typo never starts a full run."""
+    if "--help" in argv or "-h" in argv:
+        print(__doc__)
+        sys.exit(0)
+    i: int = 0
+    while i < len(argv):
+        if argv[i] in VALUED and i + 1 < len(argv):
+            i += 2
+        elif argv[i] in FLAGS:
+            i += 1
+        else:
+            sys.exit(f"unknown or incomplete argument: {argv[i]} (see --help)")
+
+
 def main(argv: list[str]) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    check_args(argv)
     host: str = machine_name(argv)
     commit: bool = "--no-commit" not in argv
     if commit and git("branch", "--show-current") != f"{PREFIX}main":
