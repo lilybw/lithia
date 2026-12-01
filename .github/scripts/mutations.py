@@ -39,8 +39,8 @@ class Mutation:
 MUTATIONS: list[Mutation] = [
     Mutation(
         "W1", "A parent framed again before its release arrived counted once", "crates/lithia/src/protocol/propagate.rs",
-        "                    entry.waiting.add(index);\n                    entry.due.remove(Due::RUNNABLE);",
-        "                    entry.waiting.ensure(index);\n                    entry.due.remove(Due::RUNNABLE);",
+        "            entry.waiting.add(index);\n            entry.due.remove(Due::RUNNABLE);",
+        "            entry.waiting.ensure(index);\n            entry.due.remove(Due::RUNNABLE);",
         "loom", "two_runs_write_one_source_in_one_epoch",
     ),
     Mutation(
@@ -73,8 +73,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "F2", "Runs left past a task's budget dropped instead of handed on", "crates/lithia/src/exec/fast_path.rs",
-        "    left.extend(queue.drain(..));\n",
-        "    queue.clear();\n",
+        "    spawn_runner(runtime, Runner { runtime: key, queue: left });\n",
+        "    let _: (Option<tokio::runtime::Handle>, VecDeque<WeakNodeRef>) = (runtime, left);\n",
         "edge", "a_wide_fan_out_runs_every_child_once_per_write",
     ),
     Mutation(
@@ -85,9 +85,15 @@ MUTATIONS: list[Mutation] = [
         "edge", "ready_runs_packed_for_a_runtime_that_shuts_down_fail_like_runs",
     ),
     Mutation(
+        "F7", "A flush dropped across a yield dropping the runs it keeps", "crates/lithia/src/exec/fast_path.rs",
+        "        hand_over(&mut self.held);\n",
+        "        self.held.clear();\n",
+        "edge", "a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs",
+    ),
+    Mutation(
         "F4", "Tokens of one epoch closed together counted as one", "crates/lithia/src/graph/epoch.rs",
-        "            epoch.close_tokens(count as usize);\n",
-        "            epoch.close_tokens(1);\n",
+        "        epoch.close_tokens(count as usize);\n",
+        "        epoch.close_tokens(1);\n",
         "deep_chain", "",
     ),
     Mutation(
@@ -153,8 +159,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W7", "A framing walk opening entries below a ghost", "crates/lithia/src/protocol/propagate.rs",
-        "                Some(_) if header.is_ghost() || parent.is_ghost() => None,\n",
-        "                Some(_) if header.is_ghost() => None,\n",
+        "        Some(_) if header.is_ghost() || parent.is_ghost() => None,\n",
+        "        Some(_) if header.is_ghost() => None,\n",
         "loom", "a_write_frames_through_a_node_being_disposed",
     ),
     Mutation(

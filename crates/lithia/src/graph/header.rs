@@ -79,6 +79,8 @@ pub(crate) struct Header {
     pub(crate) runtime: Option<Handle>,
     /// Whether its body is synchronous, so its runs may take the fast path (spec §11.4, step 4).
     pub(crate) sync_body: bool,
+    /// Whether its runs proved heavy on the fast path, so a step spreads them at once (spec §11.4, step 4).
+    pub(crate) heavy: crate::exec::fast_path::Heavy,
     pub(crate) scope: Arc<Scope>,
     /// The `changes()` channel, made by the first stream.
     pub(crate) changes: Mutex<Option<ChangeSender>>,

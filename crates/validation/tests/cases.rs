@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lithia::{Accessor, Changes, DerivedNode, Ref, Setter, SourceNode, Status, node};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
 // Case A: nested creation and a write-back stop.
@@ -278,29 +279,59 @@ async fn case_m_clamp_through_memo() {
 // Case N: node created mid-propagation.
 #[lithia::test(flavor = "multi_thread", worker_threads = 2)]
 async fn case_n_created_mid_propagation() {
-    let (started_tx, started_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
-    let (go_tx, go_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
-    let started_rx: Arc<Mutex<mpsc::Receiver<()>>> = Arc::new(Mutex::new(started_rx));
-    let go_rx: Arc<Mutex<mpsc::Receiver<()>>> = Arc::new(Mutex::new(go_rx));
+    // The bodies wait on the test, never on each other (spec §11). `slow` lives on a runtime of its
+    // own, so neither body's run waits in a task behind the other's.
+    let other: Other =
+        Other(Some(tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap()));
+    let (started_tx, mut started_rx): (UnboundedSender<()>, UnboundedReceiver<()>) = unbounded_channel();
+    let (made_tx, mut made_rx): (UnboundedSender<()>, UnboundedReceiver<()>) = unbounded_channel();
+    let (slow_tx, slow_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+    let (make_tx, make_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+    let slow_rx: Arc<Mutex<mpsc::Receiver<()>>> = Arc::new(Mutex::new(slow_rx));
+    let make_rx: Arc<Mutex<mpsc::Receiver<()>>> = Arc::new(Mutex::new(make_rx));
     let base: usize = lithia::test::live_nodes().await;
     let a: SourceNode<i32> = node!(1);
-    let slow: DerivedNode<i32> = node!(|a| {
-        started_tx.send(()).unwrap();
-        // Still running while `m` is created; blocking hands the worker's queue on.
-        tokio::task::block_in_place(|| go_rx.lock().unwrap().recv().unwrap());
-        *a.get()
-    });
+    let slow: DerivedNode<i32> = {
+        let _entered: tokio::runtime::EnterGuard<'_> = other.0.as_ref().unwrap().enter();
+        node!(|a| {
+            started_tx.send(()).unwrap();
+            // Still running while `m` is created; blocking hands the worker's queue on.
+            tokio::task::block_in_place(|| slow_rx.lock().unwrap().recv().unwrap());
+            *a.get()
+        })
+    };
     let holder: SourceNode<Option<DerivedNode<i32>>> = node!(None);
+    let m_runs: SourceNode<u32> = node!(0);
     let _maker: DerivedNode<()> = node!(|a| {
-        tokio::task::block_in_place(|| started_rx.lock().unwrap().recv().unwrap());
-        holder.set(Some(node!(|slow| *slow.get() + 1)));
-        go_tx.send(()).unwrap();
+        let _ = a.get();
+        tokio::task::block_in_place(|| make_rx.lock().unwrap().recv().unwrap());
+        holder.set(Some(node!(|slow| {
+            m_runs.update(|n: &u32| n + 1);
+            *slow.get() + 1
+        })));
+        made_tx.send(()).unwrap();
     });
+    started_rx.recv().await.unwrap(); // `slow`'s first run is in flight
+    make_tx.send(()).unwrap();
+    made_rx.recv().await.unwrap(); // `_maker` has created `m` meanwhile
+    slow_tx.send(()).unwrap();
     lithia::flush().await;
     let m: DerivedNode<i32> = (*holder.get()).clone().expect("set by _maker");
-    assert_eq!(*m.get(), 2); // `m`'s entry waited on `slow`'s in-flight run, so `m` ran once, after it
-    drop((a, slow, holder, _maker, m));
+    assert_eq!(*m.get(), 2);
+    assert_eq!(*m_runs.get(), 1, "`m`'s entry waited on `slow`'s in-flight run, so `m` ran once, after it");
+    drop((a, slow, holder, m_runs, _maker, m));
     assert_eq!(lithia::test::live_nodes().await, base); // nothing holds itself
+}
+
+/// A second runtime, shut down without blocking when dropped within the test's own.
+struct Other(Option<tokio::runtime::Runtime>);
+
+impl Drop for Other {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
+    }
 }
 
 // Case O: a run that yields nothing.

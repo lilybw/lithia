@@ -247,6 +247,7 @@ fn new_node<K: NodeValue>(
             lineage,
             runtime,
             sync_body,
+            heavy: Default::default(),
             scope,
             changes: Mutex::new(None),
             streamed: AtomicBool::new(false),

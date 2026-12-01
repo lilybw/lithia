@@ -121,6 +121,16 @@ crate::sync::thread_local! {
 /// Runs `f` with `frame` current on this thread; the previous frame is current again once `f`
 /// returns or unwinds. `let n: u32 = context::entered(&frame, || 1);`
 pub(crate) fn entered<R>(frame: &Frame, f: impl FnOnce() -> R) -> R {
+    enter(frame, f)
+}
+
+/// Runs `f` with no frame current, as between two tasks; the previous frame is current again once
+/// `f` returns or unwinds. `let n: u32 = context::unframed(|| 1);`
+pub(crate) fn unframed<R>(f: impl FnOnce() -> R) -> R {
+    enter(std::ptr::null(), f)
+}
+
+fn enter<R>(frame: *const Frame, f: impl FnOnce() -> R) -> R {
     /// Restores the previous frame; private to this call, so it is never leaked or reordered.
     struct Restore {
         previous: *const Frame,
