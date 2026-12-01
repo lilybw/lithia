@@ -377,12 +377,18 @@ impl KeyedSet {
 
     /// Moves every node of `other` in, after this set's own.
     pub(crate) fn merge(&mut self, other: KeyedSet) {
+        if other.is_empty() {
+            return;
+        }
         for (hash, mut list) in other.0 {
             self.0.entry(hash).or_default().append(&mut list);
         }
     }
 
     pub(crate) fn drain_into(&mut self, out: &mut Vec<NodeRef>) {
+        if self.is_empty() {
+            return;
+        }
         for (_, list) in std::mem::take(&mut self.0) {
             out.extend(list);
         }

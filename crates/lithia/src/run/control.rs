@@ -21,7 +21,8 @@ pub(crate) struct RunControl {
     pub(crate) node: WeakNodeRef,
     /// The node's id; none once a run is made for a node already freed.
     pub(crate) node_id: Option<NodeId>,
-    /// The scope of the epochs the run serves, set once as it starts; until then, the node's.
+    /// The scope of the epochs the run serves, set once as it starts unless it is the node's;
+    /// unset, the node's.
     #[allow(clippy::disallowed_types)] // set under the scheduling lock before the body first polls
     pub(super) scope: std::sync::OnceLock<Arc<Scope>>,
     pub(super) home: Arc<Scope>,
@@ -124,9 +125,13 @@ impl RunControl {
         self.scope.get().unwrap_or(&self.home).clone()
     }
 
-    /// Sets the scope as the run starts; a run starts once.
-    pub(crate) fn set_scope(&self, scope: Arc<Scope>) {
-        let set: Result<(), Arc<Scope>> = self.scope.set(scope);
+    /// Sets the scope as the run starts; a run starts once. The node's own scope is left unset,
+    /// as `scope` returns it then (spec §11.3).
+    pub(crate) fn set_scope(&self, scope: &Arc<Scope>) {
+        if Arc::ptr_eq(scope, &self.home) {
+            return;
+        }
+        let set: Result<(), Arc<Scope>> = self.scope.set(scope.clone());
         debug_assert!(set.is_ok(), "lithia: a run's scope was set twice");
     }
 
