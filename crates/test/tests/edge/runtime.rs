@@ -430,9 +430,7 @@ async fn a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs() {
     let mut dropped: Flush = Box::pin(lithia::flush());
     assert!(poll_once(&mut dropped).await.is_pending());
     drop(dropped);
-    // The write's epoch, not `tail`'s subtree: a write to a solo chain goes unframed, so `tail` has
-    // no entry until the runs handed on reach it (spec §7.2, Framing).
-    lithia::flush().await;
+    lithia::test::settled(&tail).await;
     assert_eq!(*tail.get(), 302);
 }
 

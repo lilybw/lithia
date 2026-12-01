@@ -260,6 +260,20 @@ MUTATIONS: list[Mutation] = [
         "        let _ = (&children, waves);\n",
         "loom", "case_n_a_join_created_under_an_unframed_write",
     ),
+    Mutation(
+        "W11", "`settled` not waiting for an unframed write on its way to the node (spec §7.2, Framing)",
+        "crates/lithia/src/graph/header.rs",
+        "    chain_root(node).is_some_and(|root: NodeRef| {\n",
+        "    false && chain_root(node).is_some_and(|root: NodeRef| {\n",
+        "edge", "settled_waits_for_an_unframed_write_still_above_the_node",
+    ),
+    Mutation(
+        "W12", "A wave framed again leaving its root's list, so `settled` misses the write while the link frames it",
+        "crates/lithia/src/graph/sched.rs",
+        "        taken\n    }\n",
+        "        self.waves.retain(|wave: &Wave| !wave.reframed);\n        taken\n    }\n",
+        "loom", "a_node_an_unframed_write_has_yet_to_reach_is_not_quiet",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

@@ -197,6 +197,46 @@ fn case_n_a_join_created_under_an_unframed_write() {
     });
 }
 
+/// `settled`'s promise under an unframed write: a node the write has yet to reach is not quiet, also
+/// while a run that ended at its first poll still carries the release on, or a link frames the
+/// write again (spec §7.2, Framing; §11.4 step 6).
+#[test]
+fn a_node_an_unframed_write_has_yet_to_reach_is_not_quiet() {
+    check(|| {
+        with_worker(|| {
+            let scope: ModelScope = ModelScope::new();
+            let (s, c, holder, _maker): (
+                SourceNode<i32>,
+                DerivedNode<i32>,
+                SourceNode<Option<DerivedNode<i32>>>,
+                DerivedNode<()>,
+            ) = scope.batch(|| {
+                // Every node below `s` has one parent, so a write of `s` alone goes unframed.
+                let s: SourceNode<i32> = node!(0);
+                let a: DerivedNode<i32> = node!(|s| *s.get() + 1);
+                let b: DerivedNode<i32> = node!(|a| *a.get() + 1);
+                let c: DerivedNode<i32> = node!(|b| *b.get() + 1);
+                let holder: SourceNode<Option<DerivedNode<i32>>> = node!(None);
+                // A run the write releases links a node under `a`, which frames the write again.
+                let maker: DerivedNode<()> = node!(|s| {
+                    if *s.get() > 0 {
+                        holder.set(Some(node!(|a| *a.get())));
+                    }
+                });
+                (s, c, holder, maker)
+            });
+            scope.flush();
+            scope.batch(|| s.set(10));
+            while !model::quiet(&c) {
+                loom::thread::yield_now();
+            }
+            assert_eq!(*c.get(), 13, "`c` was quiet before the write reached it");
+            scope.flush();
+            holder.set(None);
+        });
+    });
+}
+
 #[test]
 fn case_p_unconditional_writeback() {
     check(|| {
