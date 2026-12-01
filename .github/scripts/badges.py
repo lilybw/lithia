@@ -28,7 +28,8 @@ def tla() -> tuple[int, int, int]:
     bounded: int = 0
     for line in (ROOT / "docs/tla/models/counts.tsv").read_text(encoding="utf-8").splitlines():
         fields: list[str] = line.split("\t")
-        if line.startswith("#") or len(fields) < 2:
+        # MODEL/D rows bound a model already counted: the quick tier's shallow searches.
+        if line.startswith("#") or len(fields) < 2 or "/" in fields[0]:
             continue
         models += 1
         if fields[1].isdigit():
