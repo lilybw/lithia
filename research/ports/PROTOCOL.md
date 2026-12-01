@@ -51,7 +51,8 @@ measurements, all in `measure.py`:
   nodes pay.
 - `variants`: a cell of 8 ports with 4 readers each, one port or all changed, as ports, projections
   and one plain value.
-- `sweep`: per port of a node (P = 1 to 64, no readers), per reader of an unchanged port, per changed
+- `sweep`: per port of a node (P = 1 to 64, no readers; configurations an engine refuses, such as more
+  ports than it allows, are skipped), per reader of an unchanged port, per changed
   port per write (K of 16 and of 64), and per creation.
 
 Plain-node overhead counts as a difference only beyond ±0.5%, what a case moves between runs here.

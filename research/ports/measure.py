@@ -66,6 +66,13 @@ def per_iteration(example: str, args: list[str]) -> tuple[float, float]:
     return (counts[1] - counts[0]) / span, (runs[1] - runs[0]) / span
 
 
+def supported(example: str, args: list[str]) -> bool:
+    """Whether this engine runs `example` with `args` at all: a ports variant past its port limit does not."""
+    done: subprocess.CompletedProcess[str] = subprocess.run([str(EXAMPLES / example), *args, "1"],
+                                                            capture_output=True, encoding="utf-8")
+    return done.returncode == 0
+
+
 def build_examples() -> list[str]:
     """Builds the examples; returns the variants this engine offers."""
     features: list[str] = ["--features", "ports"] if has_ports() else []
@@ -115,10 +122,11 @@ def sweep(quick: bool) -> dict[str, dict[str, float]]:
         configs += [("create", v, p, p, 1) for v in ("ports", "projections", "plain")]
     results: dict[str, dict[str, float]] = {}
     for mode, variant, p, k, r in dict.fromkeys(configs):
-        if variant not in offered:
+        args: list[str] = [mode, variant, str(p), str(k), str(r)]
+        if variant not in offered or not supported("ports_sweep", args):
             continue
         key: str = f"{mode}/{variant}/P{p}/K{k}/R{r}"
-        instructions, runs = per_iteration("ports_sweep", [mode, variant, str(p), str(k), str(r)])
+        instructions, runs = per_iteration("ports_sweep", args)
         results[key] = {"instructions": instructions, "runs": runs}
         print(f"{key:32} {instructions:12,.0f} {runs:6.0f} runs", flush=True)
     return results
