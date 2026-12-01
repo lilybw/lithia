@@ -7,4 +7,5 @@
 
 | set | machine | system | compiler and allocator | commit | date | results |
 |---|---|---|---|---|---|---|
+| minas-tirith | AMD Ryzen 9 7950X3D 16-Core Processor, 16 cores, 32 threads, 63 GiB | Microsoft Windows 11 Home 10.0.26300 x86_64 | rustc 1.97.0 (2d8144b78 2026-07-07), mimalloc allocator | `7d9be9ae6152` | 2026-12-01 | [numbers](minas-tirith/README.md), [charts](minas-tirith/charts) |
 | spectra | AMD Ryzen 7 8845HS w/ Radeon 780M Graphics, 8 cores, 16 threads, 13 GiB | CachyOS x86_64 | rustc 1.100.0 (0ef1bc386 2026-11-09) (Arch Linux rust 1:1.100.0-1), mimalloc allocator | `c6f059fa23fa` | 2026-11-29 | [numbers](spectra/README.md), [charts](spectra/charts) |

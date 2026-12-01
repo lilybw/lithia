@@ -158,6 +158,39 @@ synchronous work, native GUIs included.
 ### On our own machines
 
 <details>
+<summary><b>minas-tirith</b>: AMD Ryzen 9 7950X3D 16-Core Processor, 16 cores, 32 threads, 63 GiB; Microsoft Windows 11 Home 10.0.26300; mimalloc allocator</summary>
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-width-dark.svg">
+  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-width-light.svg" width="100%">
+</picture>
+</a>
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-throughput-dark.svg">
+  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-throughput-light.svg" width="100%">
+</picture>
+</a>
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-work-dark.svg">
+  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-work-light.svg" width="100%">
+</picture>
+</a>
+
+<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-dark.svg">
+  <img alt="Time per write in one parallel and four synchronous cases, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-light.svg" width="100%">
+</picture>
+</a>
+
+</details>
+
+<details>
 <summary><b>spectra</b>: AMD Ryzen 7 8845HS w/ Radeon 780M Graphics, 8 cores, 16 threads, 13 GiB; CachyOS; mimalloc allocator</summary>
 
 <a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
