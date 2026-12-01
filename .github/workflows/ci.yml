@@ -163,6 +163,15 @@ jobs:
           - MCBlock
           - MCDefer
           - MCShutdown
+          - MCReflowSync
+          - MCCreateFramed
+          - MCCreatorFramed
+          - MCCutChain
+          - MCCutJoin
+          - MCCutChild
+          - MCCutWriteBack
+          - MCCutReflow
+          - MCCutFail
           - MCReturn
           - MCWriter
           - MCGeneration

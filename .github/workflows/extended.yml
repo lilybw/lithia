@@ -170,6 +170,11 @@ jobs:
           - model: MCSharedTarget
           - model: MCWhole
           - model: MCDiamond
+          - model: MCCutKeyed
+          - model: MCCutJoinBeside
+          - model: MCCutChildBeside
+          - model: MCCutOutside
+          - model: MCCutMixed
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
