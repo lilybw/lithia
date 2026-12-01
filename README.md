@@ -48,10 +48,10 @@ async fn main() {
 ## How it compares
 
 lithia's scheduler is derived from MV-RP,\* and as far as we know lithia is the first signal engine for
-Rust built on it. It shines in parallel work: when node bodies do real work, it runs them on every
-core. In synchronous work the libraries we tested outperform it in most cases, because lithia pays for
-its scheduling and thread safety at every node. It is still fast and reliable enough for most
-synchronous work, native GUIs included.
+Rust built on it. It leads in parallel work: when node bodies do real work, it runs them on every core.
+In synchronous work it pays for scheduling and thread safety at every node. Sycamore, which runs on one
+thread, is fastest in most of those cases, and lithia ranges from first, on a broad fan-out, to last, at
+creating nodes. It is fast enough for most synchronous work, native GUIs included.
 
 \* MV-RP (Multi-Version RP) is the thread-safe propagation algorithm REScala introduced for Scala:
 [Drechsler, Mogk, Salvaneschi and Mezini, *Thread-Safe Reactive Programming*, OOPSLA 2018](https://doi.org/10.1145/3276477).
@@ -85,7 +85,7 @@ synchronous work, native GUIs included.
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-cases-dark.svg">
-  <img alt="Time per write in one parallel and four synchronous cases, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-cases-light.svg" width="100%">
+  <img alt="Time per write in each case, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-cases-light.svg" width="100%">
 </picture>
 </a>
 
@@ -116,7 +116,7 @@ synchronous work, native GUIs included.
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-cases-dark.svg">
-  <img alt="Time per write in one parallel and four synchronous cases, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-cases-light.svg" width="100%">
+  <img alt="Time per write in each case, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-cases-light.svg" width="100%">
 </picture>
 </a>
 
@@ -149,7 +149,7 @@ synchronous work, native GUIs included.
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-cases-dark.svg">
-  <img alt="Time per write in one parallel and four synchronous cases, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-cases-light.svg" width="100%">
+  <img alt="Time per write in each case, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-cases-light.svg" width="100%">
 </picture>
 </a>
 
@@ -184,7 +184,7 @@ synchronous work, native GUIs included.
 <a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-dark.svg">
-  <img alt="Time per write in one parallel and four synchronous cases, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-light.svg" width="100%">
+  <img alt="Time per write in each case, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-light.svg" width="100%">
 </picture>
 </a>
 
@@ -217,7 +217,7 @@ synchronous work, native GUIs included.
 <a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-dark.svg">
-  <img alt="Time per write in one parallel and four synchronous cases, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-light.svg" width="100%">
+  <img alt="Time per write in each case, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-light.svg" width="100%">
 </picture>
 </a>
 
@@ -227,8 +227,7 @@ synchronous work, native GUIs included.
 
 With every release, all four libraries run the same cases on GitHub-hosted Linux, macOS and Windows
 runners, each at its newest compatible release, and every run is checked for the right values; we run
-them on our own machines too. The charts show all but two cases, a summing tree and creating nodes,
-where lithia is slowest; the results pages list those too.
+them on our own machines too.
 [Every set of results](https://github.com/lilybw/lithia/blob/nightly/docs/comparative/README.md) names
 the machine, compiler and versions it was measured with; open a chart and hover ⓘ for the same.
 
@@ -261,12 +260,11 @@ framework, and it is new; "—" means we found no such feature in that project's
 lithia-core = "1"
 ```
 
-On crates.io the package is `lithia-core`, since another project has the name `lithia` there; code names
-it `lithia`. To follow development instead, pin a `nightly` commit:
-`lithia-core = { git = "https://github.com/lilybw/lithia", rev = "<commit>" }`.
+On crates.io the package is `lithia-core`; code names it `lithia`. To follow development instead, pin a
+`nightly` commit: `lithia-core = { git = "https://github.com/lilybw/lithia", rev = "<commit>" }`.
 
-It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithia::main]` and `#[lithia::test]`, or use
-it from inside any tokio runtime.
+It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithia::main]` and
+`#[lithia::test]`, or use it from inside any tokio runtime.
 
 lithia follows semantic versioning, except for `lithia::__private`, which only the macros' expansions
 use, and `lithia::test`, test utilities that may change in any release. `lithia-macro` is pinned to the

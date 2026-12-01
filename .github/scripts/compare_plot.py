@@ -25,8 +25,6 @@ from pathlib import Path
 ROOT: Path = Path(__file__).resolve().parents[2]
 LIBRARIES: list[str] = ["lithia", "leptos", "dioxus", "sycamore"]
 SYSTEMS: dict[str, str] = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}
-# Cases run and listed in README.md but left out of the charts.
-UNCHARTED: set[str] = {"tree", "create"}
 # Light and dark steps checked for colour-vision separation across all pairs; every series is also labelled.
 COLORS: dict[str, tuple[str, str]] = {
     "lithia": ("#a8549c", "#a9579e"), "leptos": ("#257de0", "#338ced"),
@@ -47,7 +45,7 @@ ALT: dict[str, str] = {
     "width": "Time per write as more nodes do work",
     "throughput": "Nodes computed per second as more nodes do work",
     "work": "Time per write as each node's work grows",
-    "cases": "Time per write in one parallel and four synchronous cases",
+    "cases": "Time per write in each case",
 }
 FONT: str = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 # Each line chart: the series it draws and what it plots of it, time per write or nodes per second.
@@ -319,8 +317,6 @@ def cases_chart(system: str, documents: dict[str, Result], mode: str) -> str:
     for library in LIBRARIES:
         for case in entries(documents.get(library), "cases"):
             name: str = str(case.get("name"))
-            if name in UNCHARTED:
-                continue
             if name not in rows:
                 order.append((name, str(case.get("what", ""))))
                 rows[name] = {lib: None for lib in LIBRARIES}
@@ -487,8 +483,7 @@ def table(found: dict[str, dict[str, Result]]) -> str:
         "# Comparison results", "",
         "Written by `.github/scripts/compare_plot.py` from the JSON files beside it, which `crates/compare` "
         "writes on GitHub-hosted runners. Times are per iteration: one write, then reading every leaf. Each sample "
-        "times enough iterations to take about 10 ms, and each library's values are checked after every sample. "
-        f"The charts leave out {' and '.join(sorted(UNCHARTED))}; their numbers are here.", "",
+        "times enough iterations to take about 10 ms, and each library's values are checked after every sample.", "",
     ]
     for system in sorted(found, key=lambda s: list(SYSTEMS).index(s) if s in SYSTEMS else 99):
         documents: dict[str, Result] = found[system]
