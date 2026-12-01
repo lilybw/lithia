@@ -87,6 +87,7 @@ cargo bench -p lithia-bench --bench scaling # only on request: shared state at 1
 RUSTFLAGS="--cfg lithia_loom" CARGO_TARGET_DIR=target/loom cargo test --release -p lithia-test --test loom
 LITHIA_RANDOM_SEEDS=500 cargo test -p lithia-test --test edge --release -- random  # more random graphs
 python3 .github/scripts/tlc.py MCReturn  # one TLA+ model, against its recorded state count; Java 11+
+python3 .github/scripts/tlc.py --tier quick --jobs 2  # every model in minutes, the larger to a depth bound
 python3 .github/scripts/check.py full    # fmt, clippy, rustdoc, tests and loom, one line per step
 .github/scripts/mutations.py    # each kept mutation must fail the test named for it (docs/VERIFICATION.md)
 .github/scripts/stress.sh 100 50 50  # every test binary 100 times in release, 50 in debug, 50 on one core

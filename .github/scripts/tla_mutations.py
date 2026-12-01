@@ -1,0 +1,561 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 lithia Authors
+# SPDX-License-Identifier: MPL-2.0
+
+"""Replays the rules the mutation tables of docs/tla/README.md undo, each in a copy of docs/tla, and
+checks that TLC finds a violation on the row's model. The working tree is never changed.
+
+Usage: tla_mutations.py [--list] [--minutes M] [--models MODEL... | --tier TIER --jobs N] [ID ...]. `--list` checks that
+every mutation applies and prints it; `--models` checks each mutation against those models instead of
+its own (an argument naming a mutation is an ID wherever it stands); `--tier` runs each mutation on the
+models of counts.tsv's tiers until one catches it, its own model's rows first, N mutations at a time, and
+reports how many the tier catches; `--minutes` stops TLC after M. Exits
+1 if a mutation that should be caught is not caught by its own model. The jar is TLA_TOOLS, else
+target/tla2tools.jar, fetched if missing; TLC runs with one worker.
+
+IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
+it), S23-S31 the OneEnd and CutOff table, L1-L9 the three tables of Lifetimes.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tlc import NAME, read_counts, shallow  # noqa: E402  (tlc.py beside this script)
+
+ROOT: Path = Path(__file__).resolve().parents[2]
+TLA: Path = ROOT / "docs/tla"
+# The release docs/tla/tlc.sh fetches.
+JAR_URL: str = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
+VIOLATED: re.Pattern[str] = re.compile(
+    r"^Error: (?:Invariant (\w+) is violated|Action property (\w+) is violated|Temporal property (\w+) was violated)", re.M
+)
+TEMPORAL: str = "temporal properties"
+SPEC_ERROR: re.Pattern[str] = re.compile(r"\*\*\* Parse Error|Semantic errors:|\*\*\* Errors:|Lexical error", re.M)
+STATES: re.Pattern[str] = re.compile(r"([\d,]+) distinct states found")
+
+
+@dataclass(frozen=True)
+class SpecMutation:
+    id: str
+    what: str
+    file: str
+    old: str
+    new: str
+    model: str
+    fails: str
+    # Further replacements a rule spread over several steps needs, applied in order after (old, new).
+    more: tuple[tuple[str, str], ...] = ()
+    caught: bool = True
+    reason: str = ""
+
+
+def lines(*parts: str) -> str:
+    """Joins `parts` with newlines: one replacement spanning several lines of a spec."""
+    return "\n".join(parts)
+
+
+# The seed's re-framing of an unframed wave (SeedStep), undone: the wave is taken and forgotten.
+SEED_REFRAME: tuple[tuple[str, str], ...] = (
+    (r"/\ plan' = [plan EXCEPT ![p] = @ \cup {[f |-> w.s, e |-> e, ca |-> w.ca, wr |-> {}] : w \in RS}]",
+     r"/\ plan' = plan"),
+    (r"LET again == UNION {{<<w.s, c, e>> : c \in Children(w.s)} : w \in RS} IN", r"LET again == {} IN"),
+)
+
+MUTATIONS: list[SpecMutation] = [
+    # Scheduling: the 2026-12-01 table, every rule on the current models.
+    SpecMutation(
+        "S1", "Waits count each release a parent owes (finding 1)", "Scheduling.tla",
+        "![c][e].w[a] = @ + 1, ![c][e].rn = FALSE]\n", "![c][e].w[a] = 1, ![c][e].rn = FALSE]\n",
+        "MCSharedTarget", "NoStuckWait",
+        more=((r"![c][e].w[a] = @ + 1, ![c][e].rn = FALSE, ![c][e].fm = TRUE]",
+               r"![c][e].w[a] = 1, ![c][e].rn = FALSE, ![c][e].fm = TRUE]"),),
+    ),
+    SpecMutation(
+        "S2", "A successor releases with its predecessor's stamp (finding 2)", "Scheduling.tla",
+        r"IF first /\ it > 0 /\ ~sv[e].rel THEN [sv[e] EXCEPT !.ca = Max(@, it)] ELSE sv[e]]]", "sv[e]]]",
+        "MCSupersede", "ScopeConsistent",
+    ),
+    SpecMutation(
+        "S3", "An absorbed change joins the run in flight (finding 4)", "Scheduling.tla",
+        r"THEN IF en0.nw > 0 /\ Unreleased(sx)", r"THEN IF en0.nw > 0 /\ Unreleased(sx) /\ ~sx.run.on",
+        "MCAbsorb", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "S4", "A late failure tells the children", "Scheduling.tla",
+        r"![p].fl = cur /\ ~loc[p].first]", r"![p].fl = FALSE]",
+        "MCRecover", "ResilienceConsistent",
+    ),
+    SpecMutation(
+        "S5", "An absorbed change joins a handover", "Scheduling.tla",
+        r"THEN IF en0.nw > 0 /\ Unreleased(sx)", r"THEN IF en0.nw > 0 /\ Unreleased(sx) /\ sx.run.on",
+        "MCWhole", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "S6", "A walk skips a ghost parent", "Scheduling.tla",
+        r"IF c \in ghost \/ a \in ghost", r"IF c \in ghost",
+        "MCDispose", "NoStuckWait",
+    ),
+    SpecMutation(
+        "S7", "Survivors rerun", "Scheduling.tla",
+        r"LET rr == {c \in loc[p].rr : c \notin ghost}  e == nextE IN", r"LET rr == {}  e == nextE IN",
+        "MCDispose", "ResilienceConsistent",
+    ),
+    SpecMutation(
+        "S8", "A whole node's run waits while an entry of it does", "Scheduling.tla",
+        r"try == ~s.run.on /\ ~WholeWait(n, s) /\ st", r"try == ~s.run.on /\ st",
+        "MCWhole", "WholeTogether",
+    ),
+    SpecMutation(
+        "S9", "A yield keeps the run's tokens", "Scheduling.tla",
+        r"!.tok = IF yld THEN @ ELSE 0]]", r"!.tok = 0]]",
+        "MCGenerator", "YieldsHeld",
+        more=((r"IF e \in DOMAIN sv /\ ~yld THEN sv[e].tok ELSE 0", r"IF e \in DOMAIN sv THEN sv[e].tok ELSE 0"),),
+    ),
+    SpecMutation(
+        "S10", "A gated node does not start", "Scheduling.tla",
+        r'/\ st # "gated" /\ DOMAIN served', r"/\ DOMAIN served",
+        "MCCreator", "CreatorFirst",
+    ),
+    SpecMutation(
+        "S11", "Settling, joining and finishing wake gated nodes", "Scheduling.tla",
+        r"w0 == [w EXCEPT !.rs = @ \cup s.gt,", r"w0 == [w EXCEPT !.rs = @,",
+        "MCCreator", "Terminates",
+        more=(
+            (r"s2, [w EXCEPT !.rs = @ \cup s.gt,", r"s2, [w EXCEPT !.rs = @,"),
+            (lines(r"         /\ rs' = [rs EXCEPT ![p] = @ \cup s.gt]", r"         /\ IF r.restart /\ ~sh"),
+             lines(r"         /\ rs' = rs", r"         /\ IF r.restart /\ ~sh")),
+        ),
+    ),
+    SpecMutation(
+        "S12", "A reflow makes its node run", "Scheduling.tla",
+        r"IF ~(en0.fo \/ en0.rf \/ en0.nw > ranAt[n])", r"IF ~(en0.fo \/ en0.nw > ranAt[n])",
+        "MCReflowBack", "ReflowRan",
+    ),
+    SpecMutation(
+        "S13", "A shutdown tells the children of the dropped run's epochs", "Scheduling.tla",
+        r"ChildDelTo(p, IF n \in ghost THEN {} ELSE loc[p].snap,", r"ChildDelTo(p, {},",
+        "MCShutdown", "ResilienceConsistent",
+    ),
+    SpecMutation(
+        "S14", "A node decides nothing before its seed", "Scheduling.tla",
+        r"    ELSE IF n \in unseeded THEN <<s, w>>" + "\n", "",
+        "MCCreate", "SeededFirst",
+    ),
+    SpecMutation(
+        "S15", "Linking opens entries in the epochs a parent still owes", "Scheduling.tla",
+        r"LinkEps(c) == {e \in Epoch : \E q \in Parents[c] : OwesEpoch(q, e)}", r"LinkEps(c) == {}",
+        "MCCreateFramed", "ScopeConsistent",
+    ),
+    SpecMutation(
+        "S16", "A poll's creations are delivered with its batch", "Scheduling.tla",
+        r'![p].cs = {<<x, "first">> : x \in newN} \cup ', r"![p].cs = ",
+        "MCCreateRun", "Terminates",
+    ),
+    SpecMutation(
+        "S17", "A keyed node waits until its creator's run reclaims it", "Scheduling.tla",
+        r"ELSE IF n \in ghost \/ ~DecidesFor(cr, n) THEN", r"ELSE IF n \in ghost \/ ~Decides(cr) THEN",
+        "MCKeyedRerun", "CreatorFirst",
+    ),
+    SpecMutation(
+        "S18", "A reclaim with new captures reruns its node", "Scheduling.tla",
+        r' \cup {<<x, "refresh">> : x \in {y \in chd : ~OwesRun(y)}}]', "]",
+        "MCKeyedRerun", "RefreshRan",
+    ),
+    SpecMutation(
+        "S19", "A write cancels the block's run", "Scheduling.tla",
+        r"/\ run' = IF s \in Blocks /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run", r"/\ run' = run",
+        "MCBlock", "BlocksStop",
+    ),
+    SpecMutation(
+        "S20", "A run start closes a stopped block's epochs", "Scheduling.tla",
+        r"stop == n \in ghost \/ n \in killed", r"stop == n \in ghost",
+        "MCBlock", "BlocksStop",
+    ),
+    SpecMutation(
+        "S21", "A deferred function fires once its epoch has settled", "Scheduling.tla",
+        r"Fire(q) == o = 0 /\ \E j", r"Fire(q) == \E j",
+        "MCDefer", "DeferAfterChanges",
+    ),
+    SpecMutation(
+        "S22", "A deferred function holds a scope token until its writes are delivered", "Scheduling.tla",
+        r"scope' = scope + 1 + Cardinality(ds)", r"scope' = scope + 1",
+        "MCDefer", "TreeCounts",
+    ),
+    # Scheduling: the OneEnd and CutOff table.
+    SpecMutation(
+        "S23", "The one-step end wakes the nodes the run gated", "Scheduling.tla",
+        lines(r"          /\ rs' = [rs EXCEPT ![p] = @ \cup s.gt]", r"          /\ queued'"),
+        lines(r"          /\ rs' = rs", r"          /\ queued'"),
+        "MCCreatorFramed", "Terminates",
+    ),
+    SpecMutation(
+        "S24", "The one-step end queues a follow-up run (D2)", "Scheduling.tla",
+        r"follow == /\ ~WholeWait(n,", r"follow == FALSE /\ ~WholeWait(n,",
+        "MCReflowSync", "Terminates",
+    ),
+    SpecMutation(
+        "S25", "A link frames the waves under way at its parents' roots again (Case N)", "Scheduling.tla",
+        r"Reframed(NewN) == {w \in LinkWaves(NewN) : own[w.e] > 0}", r"Reframed(NewN) == {}",
+        "MCCutJoin", "NoGlitch",
+    ),
+    SpecMutation(
+        "S26", "Both re-framings, on a link and on a seed: the wave is only forgotten", "Scheduling.tla",
+        r"Reframed(NewN) == {w \in LinkWaves(NewN) : own[w.e] > 0}", r"Reframed(NewN) == {}",
+        "MCCutChild", "NoGlitch",
+        more=SEED_REFRAME,
+    ),
+    SpecMutation(
+        "S27", "A seed frames the wave of its node's root again", "Scheduling.tla",
+        SEED_REFRAME[0][0], SEED_REFRAME[0][1],
+        "MCCutKeyed", "NoGlitch",
+        more=SEED_REFRAME[1:],
+    ),
+    SpecMutation(
+        "S28", "Framing upgrades the uncounted entries and records it meets", "Scheduling.tla",
+        r"ELSE IF e \in DOMAIN ent[c] /\ ent[c][e].fm", r"ELSE IF e \in DOMAIN ent[c]",
+        "MCCutJoin", "ScopeConsistent",
+        more=((lines(r"                /\ Upgrade(c, e, s)",
+                     r"                /\ own' = [own EXCEPT ![e] = @ + 1]",
+                     r"                /\ sub' = si[1] /\ scope' = si[2]",
+                     r"                /\ fr' = [fr EXCEPT ![p] = (@ \ {x}) \cup (IF counted THEN {} ELSE kids)]"),
+               lines(r"                /\ UNCHANGED <<run, inh>>",
+                     r"                /\ own' = [own EXCEPT ![e] = @ + 1]",
+                     r"                /\ sub' = si[1] /\ scope' = si[2]",
+                     r"                /\ fr' = [fr EXCEPT ![p] = @ \ {x}]")),),
+    ),
+    SpecMutation(
+        "S29", "A link counts only counted obligations", "Scheduling.tla",
+        lines(r"LinkEps(c) == {e \in Epoch : \E q \in Parents[c] : OwesEpoch(q, e)}",
+              r"LinkEnt(c) ==",
+              r"    [e \in LinkEps(c) |-> NewEntry([x \in Node |-> IF x \in Parents[c] /\ OwesEpoch(x, e) THEN 1 ELSE 0], {}, FALSE)]"),
+        lines(r"OwesAny(q, e) == e \in DOMAIN ent[q] \/ RunOwes(NS(q), e) \/ InhOwes(NS(q), e)",
+              r"LinkEps(c) == {e \in Epoch : \E q \in Parents[c] : OwesAny(q, e)}",
+              r"LinkEnt(c) ==",
+              r"    [e \in LinkEps(c) |-> NewEntry([x \in Node |-> IF x \in Parents[c] /\ OwesAny(x, e) THEN 1 ELSE 0], {}, FALSE)]"),
+        "MCCutJoin", "WaitsCounted",
+    ),
+    SpecMutation(
+        "S30", "An uncounted release opens an entry for a child whose resilience sees failures", "Scheduling.tla",
+        r" \/ c \in FailAny \cup FailAll)", ")",
+        "MCCutFail", "ResilienceConsistent",
+    ),
+    SpecMutation(
+        "S31", "A seed that upgrades a runnable entry decides it again after framing", "Scheduling.tla",
+        r"[Mod(@) EXCEPT !.rn = FALSE]", r"Mod(@)",
+        "MCCutReflow", "NoStuckWait",
+    ),
+    # Lifetimes: keyed nodes, holdovers and disposal.
+    # The table of 2026-12-01's absorbed-change review (rc.2), on the spec with ChangesSeen.
+    SpecMutation(
+        "S32", "An uncounted release opens an entry while the child's version is newer than its change (1)",
+        "Scheduling.tla",
+        r"(m.ca > 0 /\ (Unreleased(NS(c)) \/ version[c] > m.ca))", r"(m.ca > 0 /\ Unreleased(NS(c)))",
+        "MCCutChain", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "S33", "An entry a run takes or joins releases with a newer version (2)", "Scheduling.tla",
+        r"EntCa(n, en) == IF en.nw > 0 /\ version[n] > en.nw THEN Max(en.ca, version[n]) ELSE en.ca",
+        r"EntCa(n, en) == en.ca",
+        "MCCutChain", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "S34", "An uncounted release opens an entry while a run or handover of the child owes an epoch",
+        "Scheduling.tla",
+        r"(m.ca > 0 /\ (Unreleased(NS(c)) \/ version[c] > m.ca))", r"(m.ca > 0 /\ version[c] > m.ca)",
+        "MCCutChain", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "S35", "An absorbed change joins a handover, unframed", "Scheduling.tla",
+        r"THEN IF en0.nw > 0 /\ Unreleased(sx)", r"THEN IF en0.nw > 0 /\ Unreleased(sx) /\ sx.run.on",
+        "MCCutAbsorb", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "L1", "Creation holds no ghost", "Lifetimes.tla",
+        r"IF Supportable(n) /\ n \notin ghost THEN", r"IF Supportable(n) THEN",
+        "MCDisposal", "GhostsReleased",
+    ),
+    SpecMutation(
+        "L2", "A ghost is never an anchor", "Lifetimes.tla",
+        r"AnchorsIn(V) == {n \in V \ ghost : anchors[n] # 0}", r"AnchorsIn(V) == {n \in V : anchors[n] # 0}",
+        "MCDisposal", "NoLeak",
+    ),
+    SpecMutation(
+        "L3", "Teardown sweeps the survivors", "Lifetimes.tla",
+        r"TearDown(t, F \cup G, (UNION {Desc(f) : f \in F \cup G}) \ (ghost \cup G))", r"TearDown(t, F \cup G, {})",
+        "MCDisposal", "NoLeak",
+    ),
+    SpecMutation(
+        "L4", "A run's end sweeps the holdover it releases", "Lifetimes.tla",
+        lines(r"       /\ hover' = [hover EXCEPT ![c] = {}]",
+              r"       /\ queue' = [queue EXCEPT ![t] = @ \cup {m \in rel : NeedsSweep(m, live)}]"),
+        lines(r"       /\ hover' = [hover EXCEPT ![c] = {}]", r"       /\ queue' = queue"),
+        "MCKeyed", "NoLeak",
+    ),
+    # Lifetimes: children linked during a teardown.
+    SpecMutation(
+        "L5", "A teardown disposes of a late child whose parents are all ghosts", "Lifetimes.tla",
+        r"O == {c \in late[t] \cap live : c \notin ghost /\ Parents[c] \subseteq ghost}", r"O == {}",
+        "MCLateChild", "OrphansDisposed",
+    ),
+    # Lifetimes: rises and falls without the sweep lock.
+    SpecMutation(
+        "L6", "A rise without the lock waits for a sweep under way", "Lifetimes.tla",
+        r"IF lock = None /\ letGo = {}", r"IF letGo = {}",
+        "MCFastRise", "LetGoSound",
+    ),
+    SpecMutation(
+        "L7", "A handle added onto a rise not done takes the lock", "Lifetimes.tla",
+        r"CASE anchors[n] # 0 /\ ~(FastRise /\ RisingOf(n)) ->", r"CASE anchors[n] # 0 ->",
+        "MCFastRise", "LetGoSound",
+    ),
+    SpecMutation(
+        "L8", "Only a parent that anchors lets a fall skip its sweep, not one support holds", "Lifetimes.tla",
+        r"p \notin ghost /\ anchors[p] # 0", r"p \notin ghost /\ (anchors[p] # 0 \/ p \in support)",
+        "MCSkip", "NoLeak",
+    ),
+    SpecMutation(
+        "L9", "No fall skips its sweep once a node has been scoped", "Lifetimes.tla",
+        r"PlainlySupported(n) == scoped = {} /\ ", r"PlainlySupported(n) == ",
+        "MCScopedFast", "NoLeak",
+    ),
+]
+
+
+def apply(m: SpecMutation, text: str) -> str:
+    """`text` with every replacement of `m` made; raises ValueError if an old text is not there once."""
+    for old, new in ((m.old, m.new), *m.more):
+        count: int = text.count(old)
+        if count != 1:
+            raise ValueError(f"{m.id}: {count} occurrences in {m.file} of {old!r}")
+        text = text.replace(old, new)
+    return text
+
+
+def mutated(m: SpecMutation, dest: Path) -> Path:
+    """Copies docs/tla into `dest` with `m` applied and returns `dest`; models are under dest/models."""
+    shutil.copytree(TLA, dest, dirs_exist_ok=True)
+    spec: Path = dest / m.file
+    spec.write_text(apply(m, (TLA / m.file).read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+    return dest
+
+
+def violation(output: str) -> str | None:
+    """The property TLC's output reports violated, `temporal properties` if it does not name it, None if none."""
+    if SPEC_ERROR.search(output):
+        return None
+    named: re.Match[str] | None = VIOLATED.search(output)
+    if named:
+        return next(group for group in named.groups() if group)
+    if "Temporal properties were violated" in output:
+        return TEMPORAL
+    if "Deadlock reached" in output:
+        return "deadlock"
+    error: re.Match[str] | None = re.search(r"^Error: (.*)$", output, re.M)
+    return f"Error: {error.group(1)}" if error else None
+
+
+def temporal_names(models: Path, model: str) -> list[str]:
+    """The PROPERTIES of `model` that are not action properties, which TLC would name."""
+    cfg: str = (models / f"{model}.cfg").read_text(encoding="utf-8")
+    found: re.Match[str] | None = re.search(r"^PROPERTIES\s+(.*)$", cfg, re.M)
+    if not found:
+        return []
+    specs: str = "".join(p.read_text(encoding="utf-8") for p in models.parent.glob("*.tla"))
+    return [name for name in found.group(1).split()
+            if not re.search(rf"^{name}\s*==\s*\[\]\[", specs, re.M)]
+
+
+def jar() -> Path:
+    """TLA_TOOLS, or target/tla2tools.jar, fetched as docs/tla/tlc.sh does if missing."""
+    path: Path = Path(os.environ.get("TLA_TOOLS", str(ROOT / "target/tla2tools.jar")))
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part: Path = path.with_name(f"{path.name}.part.{os.getpid()}")
+        # GitHub's release downloads fail now and then (HTTP 618), so a failed fetch is retried.
+        for attempt in range(5):
+            try:
+                with urllib.request.urlopen(JAR_URL) as response:
+                    part.write_bytes(response.read())
+                break
+            except OSError:
+                if attempt == 4:
+                    raise
+                time.sleep(2 ** attempt)
+        part.replace(path)
+    return path
+
+
+def tlc(models: Path, model: str, minutes: float | None) -> tuple[str, float]:
+    """TLC's output on `model` in the directory `models`, with one worker, and the seconds it took."""
+    started: float = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="tlc-states-") as states:
+        command: list[str] = [
+            "java", "-XX:+UseParallelGC", "-XX:MaxRAMPercentage=75", "-DTLA-Library=..", "-cp", str(jar()),
+            # A small fingerprint set, as several runs may share the machine (--jobs).
+            "tlc2.TLC", "-workers", "1", "-fpmem", "0.0625", "-metadir", states, model,
+        ]
+        proc: subprocess.Popen[str] = subprocess.Popen(
+            command, cwd=models, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
+            errors="replace",
+        )
+        output: str
+        try:
+            output = proc.communicate(timeout=minutes * 60 if minutes else None)[0]
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            output = proc.communicate()[0] + f"\n(stopped after {minutes} minutes)\n"
+    return output, time.monotonic() - started
+
+
+@dataclass(frozen=True)
+class Outcome:
+    model: str
+    violated: str | None
+    states: str
+    seconds: float
+    note: str
+
+
+def check(m: SpecMutation, model: str, minutes: float | None) -> Outcome:
+    """Runs TLC on `model` with `m` applied and reports what it found."""
+    with tempfile.TemporaryDirectory(prefix=f"tla-{m.id}-") as tmp:
+        dest: Path = mutated(m, Path(tmp) / "tla")
+        named: re.Match[str] | None = NAME.fullmatch(model)
+        # MODEL/D is searched to depth D through the module tlc.py writes for it.
+        module: str = shallow(named[1], named[2], dest / "models") if named and named[2] else model
+        output: str
+        seconds: float
+        output, seconds = tlc(dest / "models", module, minutes)
+        found: str | None = violation(output)
+        if found == TEMPORAL:
+            names: list[str] = temporal_names(dest / "models", module)
+            found = names[0] if len(names) == 1 else f"{TEMPORAL} ({' '.join(names)})"
+        counts: list[str] = STATES.findall(output)
+        note: str = ""
+        if SPEC_ERROR.search(output):
+            note = "the mutated spec does not parse"
+        elif "stopped after" in output:
+            note = "timed out"
+        elif found is None and "No error has been found" not in output:
+            note = "TLC did not finish: " + " | ".join(output.strip().splitlines()[-3:])
+    return Outcome(model, found, counts[-1] if counts else "?", seconds, note)
+
+
+def against_tier(m: SpecMutation, rows: list[str], minutes: float | None) -> tuple[Outcome | None, int, float]:
+    """The first of `rows`, its own model's first, that catches `m`; how many ran, and their seconds in all."""
+    ordered: list[str] = sorted(rows, key=lambda r: r.split("/")[0] != m.model)
+    spent: float = 0.0
+    for ran, row in enumerate(ordered, start=1):
+        out: Outcome = check(m, row, minutes)
+        spent += out.seconds
+        if out.violated is not None and not out.note:
+            return out, ran, spent
+    return None, len(ordered), spent
+
+
+def tier_main(chosen: list[SpecMutation], tiers: list[str], jobs: int, minutes: float | None) -> int:
+    """Prints which row of the tiers catches each mutation, then the share caught."""
+    rows: list[str] = [name for name, row in read_counts().items() if row[2] in tiers]
+    jar()  # once, before the runs that share it start
+    missed: list[str] = []
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        runs: dict[Future[tuple[Outcome | None, int, float]], SpecMutation] = {
+            pool.submit(against_tier, m, rows, minutes): m for m in chosen
+        }
+        for done in as_completed(runs):
+            m: SpecMutation = runs[done]
+            out, ran, spent = done.result()
+            if out is None:
+                missed.append(m.id)
+                print(f"{m.id:4} missed by all {ran} rows ({spent:.0f} s): {m.what}", flush=True)
+            else:
+                print(f"{m.id:4} caught by {out.model:20} {out.violated:22} {out.states:>9} states, "
+                      f"row {ran}, {spent:.0f} s", flush=True)
+    caught: int = len(chosen) - len(missed)
+    print(f"{'+'.join(tiers)} tier: {caught} of {len(chosen)} mutations caught ({caught / len(chosen):.0%})"
+          + (f"; missed: {' '.join(sorted(missed))}" if missed else ""))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    known: set[str] = {m.id for m in MUTATIONS}
+    ids: list[str] = []
+    models: list[str] = []
+    minutes: float | None = None
+    after_models: bool = False
+    listing: bool = False
+    tiers: list[str] = []
+    jobs: int = 1
+    args: list[str] = list(argv)
+    while args:
+        arg: str = args.pop(0)
+        if arg == "--list":
+            listing = True
+        elif arg == "--models":
+            after_models = True
+        elif arg == "--minutes":
+            minutes = float(args.pop(0))
+        elif arg == "--tier" and args:
+            tiers = args.pop(0).split(",")
+        elif arg == "--jobs" and args and args[0].isdigit():
+            jobs = max(1, int(args.pop(0)))
+        elif arg.startswith("-"):
+            print(f"unknown option {arg}", file=sys.stderr)
+            return 2
+        elif arg in known or not after_models:
+            ids.append(arg)
+        else:
+            models.append(arg)
+    unknown: list[str] = [i for i in ids if i not in known]
+    unknown += [f"model {x}" for x in models
+                if not ((named := NAME.fullmatch(x)) and (TLA / "models" / f"{named[1]}.cfg").is_file())]
+    if unknown:
+        print(f"unknown: {' '.join(unknown)}", file=sys.stderr)
+        return 2
+    chosen: list[SpecMutation] = [m for m in MUTATIONS if not ids or m.id in ids]
+    if listing:
+        for m in chosen:
+            apply(m, (TLA / m.file).read_text(encoding="utf-8"))
+            mark: str = "" if m.caught else f"  (not caught: {m.reason})"
+            print(f"{m.id:4} {m.model:16} {m.fails:22} {m.what}{mark}")
+        return 0
+    if tiers:
+        return tier_main(chosen, tiers, jobs, minutes)
+    failed: bool = False
+    if jobs > 1:
+        jar()  # once, before the runs that share it start
+    pairs: list[tuple[SpecMutation, str]] = [(m, model) for m in chosen for model in models or [m.model]]
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        runs: dict[Future[Outcome], SpecMutation] = {pool.submit(check, m, model, minutes): m for m, model in pairs}
+        for done in as_completed(runs):
+            mutation: SpecMutation = runs[done]
+            out: Outcome = done.result()
+            model: str = out.model
+            caught: bool = out.violated is not None and not out.note
+            own: bool = model == mutation.model
+            prop: str = out.violated or "-"
+            if caught and own and out.violated != mutation.fails:
+                prop += f" (the table says {mutation.fails})"
+            extra: str = f" [{out.note}]" if out.note else ""
+            if own and not caught and not mutation.caught:
+                extra += f" [expected: {mutation.reason}]"
+            failed |= own and mutation.caught and not caught
+            print(f"{mutation.id:4} {model:16} {'caught' if caught else 'missed':6} {prop:22} "
+                  f"{out.states:>10} states {out.seconds:7.1f} s{extra}", flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

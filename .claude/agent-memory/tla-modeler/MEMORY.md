@@ -12,6 +12,12 @@
   (1.15 million states, 17 min on 4 CI workers) belongs on CI; MCDiamond never finishes (26 million in 4 h in CI), bounded.
 - A background command stops after 2 h: run a long TLC sweep as several commands, not one loop.
 
+- Iterate with `tlc.py --tier quick --jobs 2` (counts.tsv's tiers; `MODEL/D` rows are depth-bounded
+  on one worker, invariants plus NotStuck): about 12 min here, against hours for the ci tier. Record
+  long models' counts from a CI log with `tlc.py --record-from LOG`. `tla_mutations.py` keeps the
+  README's mutation tables as code: add a row there with each new rule, and `--tier quick` says whether
+  the quick tier catches it (deepen that model's row if not).
+
 ## Modelling lessons
 - New features gate behind constants that are off in every existing .cfg; old counts then hold exactly.
 - An undone rule that fails nothing means the model cannot reach it: MCKeyed needed its keyed node to

@@ -56,7 +56,7 @@ def main() -> int:
         about: str = str(entry["summary"])
         about = about if len(about) <= 90 else about[:87] + "..."
         print(f"  {folder:<30} {entry['lines']:>5} lines  {about}")
-    print("Checks: python3 .github/scripts/check.py [full]; TLC: .github/scripts/tlc.py MODEL. See CLAUDE.md.")
+    print("Checks: python3 .github/scripts/check.py [full]; TLC: .github/scripts/tlc.py --tier quick, or MODEL. See CLAUDE.md.")
     return 0
 
 

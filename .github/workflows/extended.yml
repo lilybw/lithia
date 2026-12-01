@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 lithia Authors
 # SPDX-License-Identifier: MPL-2.0
 
-# Slower checks: Miri, the loom models at bound 4 with and without the fast path, TLC on the two
-# largest TLA+ models, the kept mutations, and stress runs of every test binary on Linux (x86-64 and
-# ARM) and macOS (ARM). They run on every push to `nightly`, weekly, and on pull requests; a nightly
-# commit is a release candidate for crates.io only once a full run, cargo-mutants included, passes on it.
+# Slower checks: Miri, the loom models at bound 4 with and without the fast path, TLC on the largest
+# TLA+ models and the TLA+ spec mutations (not on pushes of verify/ branches), the kept mutations, and
+# stress runs of every test binary on Linux (x86-64 and ARM) and macOS (ARM). They run on every push to
+# `nightly`, weekly, and on pull requests; a nightly commit is a release candidate for crates.io only
+# once a full run, cargo-mutants included, passes on it.
 name: extended
 
 on:
@@ -157,24 +158,30 @@ jobs:
           path: target/stress
           if-no-files-found: ignore
 
-  # The models too large for ci.yml; the others run there. MCDiamond takes about four hours and
-  # runners differ in speed, so it stops after 270 minutes: every state up to the depth reached is
-  # checked, and only a violation fails the job.
+  # The models too large for ci.yml, from counts.tsv's extended tier. Pushes of verify/ branches leave
+  # them to the pull request, whose run checks them before nightly takes the work.
+  tla-models:
+    name: tlc models
+    if: ${{ !inputs.tlc && !inputs.mutants && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: list
+        run: echo "matrix=$(python3 .github/scripts/tlc.py --list extended)" >> "$GITHUB_OUTPUT"
+
+  # MCDiamond takes about four hours and runners differ in speed, so it stops after 270 minutes:
+  # every state up to the depth reached is checked, and only a violation fails the job.
   tla:
     name: tlc (${{ matrix.model }})
-    if: ${{ !inputs.tlc && !inputs.mutants }}
+    needs: tla-models
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - model: MCSharedTarget
-          - model: MCWhole
-          - model: MCDiamond
-          - model: MCCutKeyed
-          - model: MCCutJoinBeside
-          - model: MCCutChildBeside
-          - model: MCCutOutside
-          - model: MCCutMixed
+        model: ${{ fromJSON(needs.tla-models.outputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -188,6 +195,24 @@ jobs:
       # MCDiamond is recorded as bounded: TLC explores it for 270 minutes and passes without an error.
       - name: TLC, against the model's recorded state count
         run: python3 .github/scripts/tlc.py ${{ matrix.model }}
+
+  # Each TLA+ spec mutation in tla_mutations.py, a rule the README's tables record, must still fail its
+  # own model: a spec change that silently weakens a property shows up here.
+  tla-mutations:
+    name: tla mutations
+    if: ${{ !inputs.tlc && !inputs.mutants && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Each spec mutation fails its own model
+        run: python3 .github/scripts/tla_mutations.py --jobs 4
 
   mutations:
     name: mutations

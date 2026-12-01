@@ -10,13 +10,15 @@ Two TLA+ specifications of the engine, checked by TLC on the small graphs in [`m
 - [`Lifetimes.tla`](Lifetimes.tla): node lifetimes, support, sweeps, keyed nodes and disposal
   (§10.1–10.5).
 
-Each step is one lock section or one atomic operation of the engine. `ci.yml` checks the models on
-each push and pull request. The largest, `MCSharedTarget`, `MCWhole`, `MCDiamond`, `MCCutKeyed`,
-`MCCutJoinBeside`, `MCCutChildBeside`, `MCCutOutside` and `MCCutMixed`, run in `extended.yml`, which a
-release candidate must pass, so a failing model blocks a release. `MCDiamond` needed about four hours
-before the constants of rc.2: it finished once in CI with 26 147 949 states at depth 109 and no
-error. Since runners differ in speed, `extended.yml` stops it after 270 minutes and passes it if no
-error was found by then.
+Each step is one lock section or one atomic operation of the engine. [`models/counts.tsv`](models/counts.tsv)
+gives each model's tier: the quick tier ([Running](#running)) checks every model in minutes, on each
+push of a `verify/` branch; `ci.yml` checks the others whole on pull requests and on `nightly`. The
+largest, `MCSharedTarget`, `MCWhole`, `MCDiamond`, `MCCutKeyed`, `MCCutJoinBeside`, `MCCutChildBeside`,
+`MCCutOutside` and `MCCutMixed`, run in `extended.yml`, which a release candidate must pass, so a
+failing model blocks a release. `MCDiamond` needed about four hours before the constants of rc.2: it
+finished once in CI with 26 147 949 states at depth 109 and no error. Since runners differ in speed,
+`extended.yml` stops it and `MCCutKeyed` after 270 minutes and passes them if no error was found by
+then.
 
 ## Scheduling
 
@@ -499,4 +501,30 @@ cd docs/tla/models
 CI runs each model through [`.github/scripts/tlc.py`](../../.github/scripts/tlc.py), which also checks its
 distinct states and depth against [`models/counts.tsv`](models/counts.tsv): a change to a spec or a model
 that moves a count fails until `tlc.py MODEL --record` records the new figures, in the same commit and
-with the reason. `MCDiamond` is recorded as bounded: TLC explores it for 270 minutes.
+with the reason; `tlc.py --record-from LOG` records them from a CI job's log. `MCDiamond` and
+`MCCutKeyed` are recorded as bounded: TLC explores them for 270 minutes.
+
+### Quick tier
+
+Most of a full search goes to `Terminates`: on the scheduling models measured, checking liveness takes
+2.6 to 2.9 times as long as the same search with the invariants alone, which add 10 to 30 % to the
+search itself. TLC searches breadth-first, so a safety violation shows at the depth of its shortest
+trace, and most of the recorded mutations fail within the first few thousand states. `tlc.py --tier
+quick` therefore runs the small models whole and every larger one as `MODEL/D`: searched on one worker
+to depth D (one worker, so the bound cuts the same states each time), with its invariants and, in
+place of `Terminates`, `NotStuck`, which fails on any state that is neither quiet nor able to step.
+Most of these searches reach 5 to 40 thousand states in under a minute.
+
+The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
+(S1–S35, L1–L9), which `extended.yml` runs against their own models; `tla_mutations.py --tier quick`
+runs each against the quick tier. On 2026-12-01 it caught 40 of the 44, all four that fail only
+`Terminates` among them, through `NotStuck`. It missed S5 and S35, an absorbed change that joins a
+handover, which `MCWhole` and `MCCutAbsorb` reach only after 775 477 and 343 635 states, and L2 and L4,
+which `NoLeak` sees only in a quiet state, deeper than the lifetimes rows go (depth 10 and 12 would
+catch them, at two to three minutes each). Each row's depth is the shallowest tried that catches
+its model's rules; `MCCutKeyed/40` and `MCCreatorFramed/30`, two minutes each, are the deepest. The tier
+takes 24 minutes on one worker, 10 on GitHub's four-core runners with `--jobs 4`.
+
+`Lifetimes.tla` computes the set of live, referenced nodes once per step: TLC evaluates a definition
+again at every use, and `Next` named it for every pair of threads and nodes. Every lifetimes model
+explores the states it did, 1.9 to 4 times faster.

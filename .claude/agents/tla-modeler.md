@@ -18,8 +18,9 @@ mutation that fails it, recorded in the README's tables; a violation is either a
 engine bug, and an engine bug gets a fix plus a test that fails without it.
 
 Work only in the worktree and files your brief names. Commit there at stable points; never push.
-Before your report: `python3 .github/scripts/check.py full` if engine code changed, and TLC on every
-model you touched or whose count could move.
+While iterating, `tlc.py --tier quick --jobs 2` after each spec change. Before your report: `python3
+.github/scripts/check.py full` if engine code changed, and TLC on every model you touched or whose
+count could move.
 
 Report, briefly: commits; per new model its constants, states, depth and time; whether old counts held;
 properties added; the mutation table; engine bugs with their tests; proposed CHANGELOG rows and spec

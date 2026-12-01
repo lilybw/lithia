@@ -35,6 +35,10 @@ conventions, `docs/VERIFICATION.md` what checks it, `docs/known_bugs.md` what is
 - `python3 .github/scripts/tlc.py MODEL...` runs TLC and compares each model with
   `docs/tla/models/counts.tsv`. A model or spec change that moves a count is recorded with `--record`
   in the same commit, and the commit says why it moved.
+- `tlc.py --tier quick --jobs 2` checks every model in minutes, the larger ones to a depth bound
+  (`MODEL/D`): run it after each spec change while iterating. Pushes of `verify/` branches run only
+  this tier; the full models run on the pull request, so record their moved counts before opening it:
+  run them in CI (below) and record from the job's log with `tlc.py --record-from LOG`.
 - `.github/scripts/mutations.py ID` applies a kept mutation; `python3 .github/scripts/mutants.py FILE
   --re REGEX` runs cargo-mutants in place on a few mutants.
 - Long runs go to CI instead of this machine: `gh workflow run extended.yml --ref BRANCH -f tlc="MCA
