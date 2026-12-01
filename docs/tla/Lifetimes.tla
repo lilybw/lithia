@@ -104,42 +104,50 @@ Refs(n) ==
 
 \* A node whose last strong reference has gone can no longer be upgraded, though its Drop has not run.
 Vis == {n \in live : Refs(n) > 0}
+\* n \in Vis, without building Vis.
+Visible(n) == n \in live /\ Refs(n) > 0
 
 \* Edges support flows along: parent to child, creator to generation, writer to target.
-Succ(n) == {c \in Vis : n \in PP(c)} \cup (gen[n] \cap Vis) \cup (Targets[n] \cap Vis)
-Pred(n) == (PP(n) \cap Vis) \cup {w \in reg \cap Vis : n \in Targets[w]} \cup ({heldBy[n]} \cap Vis)
+\* Over the visible nodes V, which callers compute once per step (TLC does not cache Vis).
+SuccIn(n, V) == {c \in V : n \in PP(c)} \cup (gen[n] \cap V) \cup (Targets[n] \cap V)
+PredIn(n, V) == (PP(n) \cap V) \cup {w \in reg \cap V : n \in Targets[w]} \cup ({heldBy[n]} \cap V)
 
 \* Nodes that depend on a scoped node with no anchor, directly or through nodes without one.
 BlockedBy(A) ==
     LET B[n \in Node] == n \notin A /\ \E p \in PP(n) : (p \in scoped /\ p \notin A) \/ B[p]
     IN {n \in Node : B[n]}
 
-RECURSIVE Fix(_, _)
+RECURSIVE FixIn(_, _, _)
 \* The least superset of S that holds every node of Elig with a predecessor in it.
-Fix(S, Elig) ==
-    LET U == S \cup {n \in Elig : Pred(n) \cap S # {}} IN IF U = S THEN S ELSE Fix(U, Elig)
+FixIn(S, Elig, V) ==
+    LET U == S \cup {n \in Elig : PredIn(n, V) \cap S # {}} IN IF U = S THEN S ELSE FixIn(U, Elig, V)
 
 \* Support from the anchors A, and from nodes counted as supported without a search.
 SupportedBy(A, trusted) ==
-    Fix((A \cup trusted) \cap Vis, {n \in Vis : n \notin scoped /\ n \notin BlockedBy(A)})
+    LET V == Vis
+        B == BlockedBy(A)
+    IN FixIn((A \cup trusted) \cap V, {n \in V : n \notin scoped /\ n \notin B}, V)
 
 \* What the specification means: a node with an outside handle anchors, unless it is a ghost.
 TrueAnchors == {n \in Vis \ ghost : Total(hold, n) > 0}
 TrueSup == SupportedBy(TrueAnchors, {})
 
 \* What the engine reads: the anchor counts of nodes that are not ghosts.
-Anchors == {n \in Vis \ ghost : anchors[n] # 0}
+AnchorsIn(V) == {n \in V \ ghost : anchors[n] # 0}
+Anchors == AnchorsIn(Vis)
 
-RECURSIVE Down(_, _)
+RECURSIVE DownIn(_, _, _)
 \* S and what lies downstream of it, not entering Stop.
-Down(S, Stop) ==
-    LET U == S \cup {c \in UNION {Succ(m) : m \in S} : c \notin Stop} IN IF U = S THEN S ELSE Down(U, Stop)
+DownIn(S, Stop, V) ==
+    LET U == S \cup {c \in UNION {SuccIn(m, V) : m \in S} : c \notin Stop}
+    IN IF U = S THEN S ELSE DownIn(U, Stop, V)
 
 \* What a walk from n holds again under the anchors A: n and the nodes downstream of it that support
 \* would hold and does not, stopping at nodes it holds, ghosts, scoped nodes and nodes a scoped node blocks.
 Rehold(n, A) ==
-    LET Stop == scoped \cup support \cup BlockedBy(A) \cup ghost
-    IN {m \in Down({c \in Succ(n) : c \notin Stop}, Stop) \cup ({n} \ Stop) : Supportable(m)}
+    LET V == Vis
+        Stop == scoped \cup support \cup BlockedBy(A) \cup ghost
+    IN {m \in DownIn({c \in SuccIn(n, V) : c \notin Stop}, Stop, V) \cup ({n} \ Stop) : Supportable(m)}
 
 NeedsSweep(n, l) == n \in support \/ Targets[n] # {} \/ (\E c \in l : n \in PP(c)) \/ gen[n] # {}
 
@@ -152,7 +160,7 @@ RisingOf(n) == \E u \in Thread : rising[u] = n
 \* lifetime/support.rs raise_fallen: a parent that is an anchor supports the node, so nothing downstream
 \* lost support through it. Only while no node has ever been scoped: a scoped node, or one below a
 \* scoped node without handles, may lose support whatever its parents do.
-PlainlySupported(n) == scoped = {} /\ \E p \in PP(n) \cap Vis : p \notin ghost /\ anchors[p] # 0
+PlainlySupported(n) == scoped = {} /\ \E p \in PP(n) : p \notin ghost /\ anchors[p] # 0 /\ Visible(p)
 Outside(t) == Idle(t) /\ budget > 0 /\ budget' = budget - 1
 
 -----------------------------------------------------------------------------
@@ -198,7 +206,7 @@ Rise(R) ==
 \* A body clones a handle it captured: an outside handle from then on.
 BodyClone(t, w, n) ==
     /\ Outside(t)
-    /\ w \in Vis \ Torn /\ n \in Captures(w) /\ hold[t][n] < MaxHandles
+    /\ n \in Captures(w) /\ hold[t][n] < MaxHandles /\ w \notin Torn /\ Visible(w)
     /\ anchors' = [anchors EXCEPT ![n] = @ + 1]
     /\ CASE anchors[n] # 0 /\ ~(FastRise /\ RisingOf(n)) ->
               hold' = [hold EXCEPT ![t][n] = @ + 1] /\ UNCHANGED <<support, letGo, rising>>
@@ -274,7 +282,7 @@ Scope(t, n) ==
 \* starting point; keyed members join the holdover, still held (graph/sched.rs take_generation).
 CreatorRun(t, c) ==
     /\ Outside(t)
-    /\ c \in Vis \ ghost /\ gen[c] \ hover[c] # {}
+    /\ gen[c] \ hover[c] # {} /\ c \notin ghost /\ Visible(c)
     /\ LET rel == gen[c] \ Keyed IN
        /\ heldBy' = [n \in Node |-> IF n \in rel THEN None ELSE heldBy[n]]
        /\ gen' = [gen EXCEPT ![c] = @ \cap Keyed]
@@ -312,8 +320,8 @@ RunEnd(t, c) ==
 CreateAlloc(t, n) ==
     /\ Outside(t)
     /\ n \notin made
-    /\ Captures(n) \cup Parents[n] \subseteq Vis
-    /\ Creator[n] = None \/ Creator[n] \in Vis
+    /\ \A x \in Captures(n) \cup Parents[n] : Visible(x)
+    /\ Creator[n] = None \/ Visible(Creator[n])
     /\ made' = made \cup {n}
     /\ live' = live \cup {n}
     /\ anchors' = [anchors EXCEPT ![n] = 1]
@@ -369,7 +377,7 @@ FreeWalk(cs, fs) ==
 
 DisposeMark(t, r) ==
     /\ Outside(t)
-    /\ r \in Disposable /\ r \in Vis \ ghost /\ hold[t][r] > 0
+    /\ r \in Disposable /\ hold[t][r] > 0 /\ r \notin ghost /\ Visible(r)
     /\ LET F == FreeWalk(Desc(r), {r}) IN
        /\ ghost' = ghost \cup F
        /\ disposing' = [disposing EXCEPT ![t] = F]
@@ -463,14 +471,17 @@ SweepBegin(t) ==
 \* start's exact check may give up.
 SweepEnd(t) ==
     /\ lock = t
-    /\ \E fell \in SUBSET (snap \ Anchors), gaveUp \in SUBSET taken[t],
-         rose \in SUBSET (IF FastRise THEN Anchors \cap dipped ELSE {}) :
-         LET A == ((Anchors \ rose) \cup fell) \cap Vis
-             Elig == {n \in Vis : n \notin scoped /\ n \notin BlockedBy(A)}
-             exact == Fix(A, Elig)
+    /\ LET V == Vis
+           An == AnchorsIn(V)
+       IN \E fell \in SUBSET (snap \ An), gaveUp \in SUBSET taken[t],
+            rose \in SUBSET (IF FastRise THEN An \cap dipped ELSE {}) :
+         LET A == ((An \ rose) \cup fell) \cap V
+             B == BlockedBy(A)
+             Elig == {n \in V : n \notin scoped /\ n \notin B}
+             exact == FixIn(A, Elig, V)
              lost == (taken[t] \ exact) \cup (gaveUp \ A)
-             R == Down(lost, A)
-             sup == Fix(A \cup ((support \cap Vis) \ R), Elig)
+             R == DownIn(lost, A, V)
+             sup == FixIn(A \cup ((support \cap V) \ R), Elig, V)
              L == {n \in R : n \in support /\ n \notin sup}
          IN /\ support' = support \ L
             /\ letGo' = letGo \cup L
