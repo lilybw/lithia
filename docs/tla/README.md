@@ -60,12 +60,13 @@ then.
   is on its way;
 - the walk cut-off (constant `CutOff`): an outside batch of writes alone leaves each written source
   whose region is solo (`Solo`: no node linked below it has two parents or `batches = WHOLE`)
-  unframed, records its wave, and releases its children uncounted; an uncounted release opens an
-  entry only for a change the child has not seen, a change its last run absorbed (while a run or
-  handover still owes an epoch, or once the child's version is newer than the change), or a
-  resilience that sees failures; framing upgrades the uncounted entries and records it meets; and a link under a
-  source with a wave under way, or a seed in its region and epoch, frames the wave again from the
-  source (Case N). Entries and records carry `fm` and releases `cn`, always `TRUE` without it;
+  unframed, records its wave, and releases its children uncounted. An uncounted release opens an
+  entry only for a change the child has not seen, for a change its last run absorbed (while a run or
+  handover still owes an epoch, or once the child's version is newer than the change), or for a
+  resilience that sees failures. Framing upgrades the uncounted entries and records it meets. A link
+  under a source with a wave under way, or a seed in its region and epoch, frames the wave again
+  from the source (Case N). Entries and records carry `fm` and releases `cn`, always `TRUE` without
+  the cut-off;
 - a commit's two halves (constant `Landing`): an outside write of a source or block, and a body's
   item, put the value in the node's cell in one step and take its stamp in the next (`W_Stamp`,
   `T_Stamp`). `readAt` holds the clock reading from which a run may have read a node's value, which
@@ -187,7 +188,7 @@ States are the distinct states TLC finds once it has explored every behaviour, w
 `CutOff` on. `MCDiamond`, `MCSharedTarget`, `MCWhole` and the `MCCut…` models so marked are too large
 to explore outside `extended.yml`. The `MCCut…` models name the cut-off's cases, whose sources are
 solo; the others' writes are cut off too wherever their sources are solo: `MCSupersede` and
-`MCCutChain` now explore the same number of states.
+`MCCutChain` explore the same number of states.
 
 ### Findings
 
@@ -281,8 +282,8 @@ Undoing each new rule fails the model:
 Modelling a run's end in one lock section (`OneEnd`, 2026-11-30, scheduling research H5) and the walk
 cut-off (`CutOff`, 2026-11-30, research H16) found one fault, in H16's own design before adoption: a
 seed upgraded a runnable entry that then ran before its children were framed (`NoStuckWait` on
-`MCCutReflow`); the seed now decides such an entry again once its children are framed. Undoing their
-rules, on the models as they are now (both constants on):
+`MCCutReflow`); the seed decides such an entry again once its children are framed. Undoing their
+rules, on the models as they are (both constants on):
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
@@ -332,14 +333,14 @@ two shared cores, where TLC's time is given; the states are those explored when 
 
 A review of rc.2 (2026-12-01) found that `AbsorbedReleased` and `DeferAfterChanges` checked only the
 written node's children, and `ScopeConsistent` one count for every scope at once, so no property saw a
-change that reached a node but not the nodes below it before its writer's `flush` returned. Both now
+change that reached a node but not the nodes below it before its writer's `flush` returned. Both
 follow the change down the written node's chains of single synchronous parents (`ChangesSeen`), and
 found two faults in rc.2's engine, each fixed in both with a loom model that fails without the fix:
 
 1. An uncounted release whose change the child's last run had absorbed was dropped once that run had
    released, though its item had gone out only in another writer's epoch: the second writer's
    `flush` returned before the node below had run on a value that includes its write.
-   `AbsorbedReleased` fails on `MCCutChain` (2 018 states, 3 s). Such a release now opens the child's
+   `AbsorbedReleased` fails on `MCCutChain` (2 018 states, 3 s). Such a release opens the child's
    entry while the child's version is newer than the change, and `Decide` settles it with that
    version, as it does a framed one; a child whose value is older than the change still stops it.
    Loom model `a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain`, kept mutation W19.
@@ -348,7 +349,7 @@ found two faults in rc.2's engine, each fixed in both with a loom model that fai
    value that includes the change had gone out only in the first run's epoch: framed or not, `flush`
    returned early. With carried changes judged by when a value was published, not when its run
    started, `AbsorbedReleased` fails on `MCCutChain` (26 013 states, depth 27, 56 s). An entry a run
-   takes or joins now releases with at least the node's version when that version is newer than the
+   takes or joins releases with at least the node's version when that version is newer than the
    entry's change (`entry_carry`, `EntCa`). Loom model
    `a_change_read_after_its_run_started_reaches_the_end_of_the_chain`, kept mutation W20.
 3. Found by loom in the same review, not by TLC, as `Scheduling.tla` committed in one step: `commit`
@@ -358,10 +359,10 @@ found two faults in rc.2's engine, each fixed in both with a loom model that fai
    `a_change_read_as_it_lands_reaches_the_end_of_the_chain`). `Landing` splits a commit into the
    step that lands the value and the step that stamps it; with the value readable from where it
    lands (`ReadsStamped` false), `AbsorbedReleased` fails on `MCLanding` (58 732 states, depth 30, 92 s), on loom's trace.
-   `commit` now takes its stamp and stores its version before it releases the value cell's lock;
+   `commit` takes its stamp and stores its version before it releases the value cell's lock;
    kept mutation W21.
 
-The edge test of W6 no longer caught its mutation at rc.2: its `flush` now runs the successor itself
+The edge test of W6 no longer caught its mutation at rc.2: its `flush` runs the successor itself
 on the fast path before it returns, so settling beside the handover went unseen. The loom model
 `a_change_absorbed_by_a_superseded_run_waits_for_its_successor` catches it, framed; `MCCutAbsorb`
 checks the handover under the cut-off.
@@ -378,7 +379,7 @@ checks the handover under the cut-off.
 The rows of the H16 table above for links, resilience and seeds fail as before (`MCCutJoin` 26 and
 526, `MCCutFail` 4 682, `MCCutReflow` 1 432 states).
 
-Two rules guard framed regions only, and stop failing models whose sources are now solo, so each
+Two rules guard framed regions only, and stop failing models whose sources are solo, so each
 has a twin of its old model whose source is not: linking opens entries only for counted obligations,
 so in `MCCreate`, whose write is cut off, the link frames the wave again instead; and the one-step
 end's wake fails nothing in `MCCreator`, `MCCreateRun` or `MCKeyedRerun`, whose writes are cut off.
@@ -420,7 +421,7 @@ holds. The cap is kept so a port reader takes from each write exactly what a pla
 minus writes that change none of its ports. `MCPorts` with its writes racing instead of deferred ran
 28 minutes without finishing or failing; it is a candidate for `extended.yml`.
 
-**`NoGlitch`'s two forms.** Under `CutOff` a wave framed again releases stamps already published, so
+`NoGlitch` has two forms. Under `CutOff` a wave framed again releases stamps already published, so
 the obligation form (no run starts on an entry while a parent still owes the epoch) flags runs that
 are right; the value form takes its place there: a run that publishes its first item for an epoch it
 still owes is a glitch if a run of one of its children took that epoch already. Both were run side by
