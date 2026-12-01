@@ -5,9 +5,73 @@
 
 use super::*;
 
-/// Links a new node to its parents and opens entries for every epoch a parent still owes
-/// a release in (spec §11.4 step 7). Returns whether every parent had been torn down as a ghost.
+/// Links a new node to its parents and frames again the unframed writes under way at their chain
+/// roots (spec §7.2, §11.4 step 7). Returns whether every parent had been torn down as a ghost.
 pub(crate) fn link(node: &NodeRef, parents: &[NodeRef]) -> bool {
+    let all_closed: bool = link_entries(node, parents);
+    // A join or a `batches = WHOLE` node ends its roots' cut-off; a write already under way there is
+    // framed again, so this node waits for its parents in it as framing would have made it (Case N).
+    let header: &Header = node.header();
+    let joins: bool = header.parent_ids.len() > 1 || header.shape.whole_batches();
+    for parent in parents {
+        let Some(root) = chain_root(parent) else {
+            continue;
+        };
+        let (waves, children): (Vec<Wave>, Children) = {
+            let mut guard: SchedGuard<'_> = root.header().lock_sched();
+            if joins {
+                guard.solo = false;
+            }
+            let waves: Vec<Wave> = guard.take_waves(None);
+            let children: Children = if waves.is_empty() { Children::new() } else { guard.children() };
+            (waves, children)
+        };
+        for wave in waves {
+            reframe(&root, &children, wave);
+        }
+    }
+    all_closed
+}
+
+/// Frames `wave` of `root` again, through `children`, and releases them counted with its stamp.
+pub(super) fn reframe(root: &NodeRef, children: &Children, wave: Wave) {
+    // Settled already: nothing of the write is under way any more.
+    let Some(epoch) = wave.under_way().filter(|epoch: &Arc<Epoch>| epoch.try_open_token()) else {
+        return;
+    };
+    let stamp: Stamp = wave.stamp;
+    let mut work: Work = Work::default();
+    frame(root.header(), children, &epoch, &mut work);
+    let carry: Carry<'_> = Carry { stamp, uncounted: None };
+    let origin: Option<&'static Site> = Some(root.header().site);
+    // Named by id: the caller holds `root` until the step is drained (spec §10.1).
+    release_children(root.header().id, children.clone(), epoch.id, carry, &WriterSet::new(), origin, &mut work);
+    drain(work);
+    epoch.close_token();
+}
+
+/// Frames again the unframed writes of `node`'s chain root under way in `epoch`, which a seed on
+/// `node` lands in; returns them, to release counted with the delivery's own releases.
+pub(super) fn reframe_for_seed(node: &NodeRef, epoch: &Arc<Epoch>, work: &mut Work) -> Vec<(NodeRef, Children, Stamp)> {
+    let Some(root) = chain_root(node) else {
+        return Vec::new();
+    };
+    let (waves, children): (Vec<Wave>, Children) = {
+        let mut guard: SchedGuard<'_> = root.header().lock_sched();
+        let waves: Vec<Wave> = guard.take_waves(Some(epoch.id));
+        let children: Children = if waves.is_empty() { Children::new() } else { guard.children() };
+        (waves, children)
+    };
+    let mut out: Vec<(NodeRef, Children, Stamp)> = Vec::new();
+    for wave in waves {
+        frame(root.header(), &children, epoch, work);
+        out.push((root.clone(), children.clone(), wave.stamp));
+    }
+    out
+}
+
+/// Subscribes `node` to `parents` and opens its entries; true if every parent was closed.
+fn link_entries(node: &NodeRef, parents: &[NodeRef]) -> bool {
     let header: &Header = node.header();
     let weak: crate::graph::node::WeakNodeRef = Arc::downgrade(node);
     let mut all_closed: bool = true;
@@ -19,13 +83,18 @@ pub(crate) fn link(node: &NodeRef, parents: &[NodeRef]) -> bool {
             let parent_sched: &mut Sched = &mut parent_guard;
             all_closed &= parent_sched.closed;
             parent_sched.subscribers.insert(header.id, weak.clone());
-            let mut list: Epochs = parent_sched.entries.values().map(|entry: &Entry| entry.epoch.clone()).collect();
+            // An uncounted obligation releases this node anyway; the write's wave is framed again.
+            let mut list: Epochs = parent_sched
+                .entries
+                .values()
+                .filter(|entry: &&Entry| entry.framed)
+                .map(|entry: &Entry| entry.epoch.clone())
+                .collect();
+            let owed = |s: &&Served| !s.released && s.framed;
             if let Some(slot) = &parent_sched.run {
-                list.extend(slot.served.iter().filter(|s: &&Served| !s.released).map(|s: &Served| s.epoch.clone()));
+                list.extend(slot.served.iter().filter(owed).map(|s: &Served| s.epoch.clone()));
             }
-            list.extend(
-                parent_sched.handover.iter().filter(|s: &&Served| !s.released).map(|s: &Served| s.epoch.clone()),
-            );
+            list.extend(parent_sched.handover.iter().filter(owed).map(|s: &Served| s.epoch.clone()));
             list
         };
         let Some(index) = header.parent_index(parent_header.id) else {

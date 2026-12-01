@@ -54,8 +54,8 @@ MUTATIONS: list[Mutation] = [
         "(equivalent: a child linked in between waits on the written node only through an entry, run or "
         "handover that releases it too; the early release reads the same value, and the later one is ignored)",
         "crates/lithia/src/protocol/deliver.rs",
-        "        for (node, stamp) in &writes {\n            let children: Children = counted.next().unwrap_or_default();\n",
-        "        for (node, stamp) in &writes {\n            let _ = counted.next();\n"
+        "        for (node, stamp) in &writes {\n            let (children, framed): (Children, bool) = counted.next().unwrap_or_default();\n",
+        "        for (node, stamp) in &writes {\n            let (_, framed): (Children, bool) = counted.next().unwrap_or_default();\n"
         "            let children: Children = node.header().subscribers();\n",
         "edge", "", caught=False,
     ),
@@ -252,6 +252,13 @@ MUTATIONS: list[Mutation] = [
         "            self.0.is_empty() && !self.0.spilled()\n",
         "            self.0.is_empty() || !self.0.spilled()\n",
         "lib", "dropped_tokens_return_every_reference",
+    ),
+    Mutation(
+        "W9", "A link under an unframed write not framing it again (Case N under the walk cut-off)",
+        "crates/lithia/src/protocol/link.rs",
+        "        for wave in waves {\n            reframe(&root, &children, wave);\n        }\n",
+        "        let _ = (&children, waves);\n",
+        "loom", "case_n_a_join_created_under_an_unframed_write",
     ),
 ]
 

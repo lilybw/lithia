@@ -43,6 +43,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
                         tokens: 1,
                         released: false,
                         carry: entry.carry,
+                        framed: entry.framed,
                     };
                     merge_served(&mut served, record);
                 },

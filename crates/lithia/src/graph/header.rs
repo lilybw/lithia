@@ -92,6 +92,42 @@ pub(crate) struct Header {
     pub(crate) keyed: KeyedState,
     /// What its diagnostics track (spec §12).
     pub(crate) diag: crate::diag::DiagState,
+    /// Where its chain of single parents begins; fixed, as its parents are.
+    pub(crate) chain_root: ChainRoot,
+}
+
+/// Where a node's chain of single parents begins: a write there may go unframed (spec §7.2, Framing).
+pub(crate) enum ChainRoot {
+    /// It has no parents.
+    Own,
+    /// Its one parent's chain begins at this node.
+    Of(WeakNodeRef),
+    /// It has two parents or `batches = WHOLE`: no unframed write reaches it.
+    Joined,
+}
+
+impl ChainRoot {
+    /// The chain root of a node with `parents`, sorted and distinct.
+    pub(crate) fn of(parents: &[NodeRef], whole: bool) -> ChainRoot {
+        match parents {
+            [] => ChainRoot::Own,
+            [parent] if !whole => match &parent.header().chain_root {
+                ChainRoot::Own => ChainRoot::Of(Arc::downgrade(parent)),
+                ChainRoot::Of(root) => ChainRoot::Of(root.clone()),
+                ChainRoot::Joined => ChainRoot::Joined,
+            },
+            _ => ChainRoot::Joined,
+        }
+    }
+}
+
+/// The node `node`'s chain begins at, if one does and it is alive.
+pub(crate) fn chain_root(node: &NodeRef) -> Option<NodeRef> {
+    match &node.header().chain_root {
+        ChainRoot::Own => Some(node.clone()),
+        ChainRoot::Of(root) => root.upgrade(),
+        ChainRoot::Joined => None,
+    }
 }
 
 /// What decides how long a node lives (spec §10.1).

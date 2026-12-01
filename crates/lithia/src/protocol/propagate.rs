@@ -79,12 +79,23 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
     epoch.close_token();
 }
 
-/// Releases each of `children` that waits on `from` in `epoch`, once.
+/// The change a release carries, and whether its children were counted for it (spec §7.2).
+#[derive(Clone, Copy)]
+pub(super) struct Carry<'a> {
+    /// Change stamp to compare against each child's last run, or 0.
+    pub(super) stamp: Stamp,
+    /// `None` if each child waits on it; else its epoch, in which an uncounted release opens entries
+    /// only for a change, so it holds the epoch where a counted one names it by id.
+    pub(super) uncounted: Option<&'a Arc<Epoch>>,
+}
+
+/// Releases each of `children` that waits on `from` in `epoch`, once; an uncounted release reaches
+/// every child it carries a change to, or that still owes an epoch through a run (spec §7.2, Releasing).
 pub(super) fn release_children(
     from: NodeId,
     children: Children,
     epoch: EpochId,
-    carry: Stamp,
+    carry: Carry<'_>,
     writers: &WriterSet,
     origin: Option<&'static Site>,
     work: &mut Work,
@@ -94,18 +105,37 @@ pub(super) fn release_children(
             let header: &Header = child.header();
             let mut guard: SchedGuard<'_> = header.lock_sched();
             let sched: &mut Sched = &mut guard;
-            if let (Some(index), Some(entry)) = (header.parent_index(from), sched.entries.get_mut(&epoch))
-                && entry.waiting.take(index)
-            {
+            let entry: Option<&mut Entry> = match (header.parent_index(from), carry.uncounted) {
+                (None, _) => None,
+                (Some(index), None) => sched
+                    .entries
+                    .get_mut(&epoch)
+                    .and_then(|entry: &mut Entry| -> Option<&mut Entry> { entry.waiting.take(index).then_some(entry) }),
+                // Uncounted: an entry framing opened takes the change but keeps its counted waits.
+                (Some(_), Some(_)) if sched.entries.contains_key(&epoch) => sched.entries.get_mut(&epoch),
+                // A change it has not seen, one a run still owing an epoch absorbed, or a parent's
+                // failure or recovery, which a child under `resilience = PARTIAL` or `NONE` sees (spec
+                // §9.2); a ghost, which framing skips too, is left to disposal.
+                (Some(_), Some(opens))
+                    if !header.is_ghost()
+                        && (carry.stamp > sched.ran_at
+                            || (carry.stamp.is_some() && sched.owes_any())
+                            || !matches!(header.shape.resilience.0, Fails::Never)) =>
+                {
+                    Some(sched.open_unframed(opens))
+                }
+                (Some(_), Some(_)) => None,
+            };
+            if let Some(entry) = entry {
                 entry.writers.union(writers);
-                entry.newest = entry.newest.max(carry);
+                entry.newest = entry.newest.max(carry.stamp);
                 if origin.is_some() {
                     entry.origin = origin;
                 }
                 if entry.writers.contains(header.writer) {
                     entry.due.insert(Due::CUT);
                 }
-                entry.waiting.is_empty() && decide(&child, sched, epoch, work)
+                entry.waiting.is_empty() && !entry.due.contains(Due::RUNNABLE) && decide(&child, sched, epoch, work)
             } else {
                 false
             }
@@ -314,8 +344,8 @@ pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: 
         sched.whole_deferred = 0;
     }
     wake_gated(sched, work);
-    let Entry { epoch, writers, carry, .. } = entry;
-    let record: Served = Served { epoch, writers, tokens: 1, released: false, carry };
+    let Entry { epoch, writers, carry, framed, .. } = entry;
+    let record: Served = Served { epoch, writers, tokens: 1, released: false, carry, framed };
     match sched.run.as_mut() {
         Some(slot) => merge_served(&mut slot.served, record),
         None => merge_served(&mut sched.handover, record),
@@ -338,6 +368,7 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
         Some(served) => {
             served.carry = served.carry.max(entry.carry);
             served.writers.union(&entry.writers);
+            served.framed |= entry.framed;
         }
         None => work.release(Release {
             from: node.header().id,
@@ -348,6 +379,7 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             carry: entry.carry,
             writers: entry.writers,
             origin: entry.origin,
+            uncounted: (!entry.framed).then(|| entry.epoch.clone()),
         }),
     }
     work.closes.push(entry.epoch);

@@ -161,6 +161,42 @@ fn case_n_created_mid_propagation() {
     });
 }
 
+/// Case N under an unframed write: a run the write released creates a join of two nodes its wave
+/// has yet to reach; the link frames the wave again, so the join runs once, on both new values.
+#[test]
+fn case_n_a_join_created_under_an_unframed_write() {
+    check(|| {
+        with_worker(|| {
+            let scope: ModelScope = ModelScope::new();
+            let seen: std::sync::Arc<std::sync::Mutex<Vec<(i32, i32)>>> = Default::default();
+            let (s, holder, _maker): (SourceNode<i32>, SourceNode<Option<DerivedNode<()>>>, DerivedNode<()>) = scope
+                .batch(|| {
+                    // Every node below `s` has one parent, so a write of `s` alone goes unframed.
+                    let s: SourceNode<i32> = node!(0);
+                    let a: DerivedNode<i32> = node!(|s| *s.get() + 1);
+                    let b: DerivedNode<i32> = node!(|a| *a.get() + 1);
+                    let holder: SourceNode<Option<DerivedNode<()>>> = node!(None);
+                    let maker: DerivedNode<()> = node!(|s| {
+                        if *s.get() > 0 {
+                            holder.set(Some(node!(|a, b| {
+                                // Read before locking: a std lock held across a loom switch would block the model.
+                                let pair: (i32, i32) = (*a.get(), *b.get());
+                                seen.lock().unwrap().push(pair);
+                            })));
+                        }
+                    });
+                    (s, holder, maker)
+                });
+            scope.flush();
+            scope.batch(|| s.set(10));
+            scope.flush();
+            let runs: Vec<(i32, i32)> = seen.lock().unwrap().clone();
+            assert_eq!(runs, vec![(11, 12)], "the join waits for both parents in the write's epoch");
+            holder.set(None);
+        });
+    });
+}
+
 #[test]
 fn case_p_unconditional_writeback() {
     check(|| {

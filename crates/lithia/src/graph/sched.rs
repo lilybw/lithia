@@ -60,6 +60,28 @@ pub(crate) struct Sched {
     pub(crate) whole_deferred: u32,
     /// Run starts in the current window, for the rerun-rate warning (spec §12).
     pub(crate) rate: crate::diag::RateWindow,
+    /// On a chain root: no node below has two parents or `batches = WHOLE`, so a write may go
+    /// unframed (spec §7.2, Framing).
+    pub(crate) solo: bool,
+    /// On a chain root: writes delivered unframed whose epochs may still be under way.
+    pub(crate) waves: Vec<Wave>,
+}
+
+/// A write delivered without framing: its epoch and the stamp its release carried (spec §7.2).
+pub(crate) struct Wave {
+    pub(crate) epoch: std::sync::Weak<Epoch>,
+    pub(crate) id: EpochId,
+    pub(crate) stamp: Stamp,
+}
+
+impl Wave {
+    /// Its epoch, while it has not settled.
+    pub(crate) fn under_way(&self) -> Option<Arc<Epoch>> {
+        if self.epoch.strong_count() == 0 {
+            return None;
+        }
+        self.epoch.upgrade().filter(|epoch: &Arc<Epoch>| !epoch.has_settled())
+    }
 }
 
 /// A node's scheduling lock, held; debug builds check the lock's invariants (spec §11.4) as it
@@ -138,7 +160,23 @@ impl Sched {
             suppress_in: Vec::new(),
             whole_deferred: 0,
             rate: crate::diag::RateWindow::new(),
+            solo: true,
+            waves: Vec::new(),
         }
+    }
+
+    /// Takes the waves still under way in `epoch`, or in any epoch if `epoch` is `None`, dropping
+    /// those whose epoch has settled.
+    pub(crate) fn take_waves(&mut self, epoch: Option<EpochId>) -> Vec<Wave> {
+        if self.waves.is_empty() {
+            return Vec::new();
+        }
+        self.waves.retain(|wave: &Wave| wave.under_way().is_some());
+        let (taken, kept): (Vec<Wave>, Vec<Wave>) = std::mem::take(&mut self.waves)
+            .into_iter()
+            .partition(|wave: &Wave| epoch.is_none_or(|id: EpochId| wave.id == id));
+        self.waves = kept;
+        taken
     }
 
     /// Whether this node, as `child`'s creator, may still replace it or keep it: an entry it has not
@@ -213,12 +251,6 @@ impl Sched {
         self.subscribers.live()
     }
 
-    /// Whether the node still owes its children a release for `epoch` through a run.
-    pub(crate) fn owes(&self, epoch: EpochId) -> bool {
-        let owed = |s: &Served| s.epoch.id == epoch && !s.released;
-        self.run.as_ref().is_some_and(|slot: &RunSlot| slot.served.iter().any(owed)) || self.handover.iter().any(owed)
-    }
-
     /// Whether any run work is pending or in flight.
     pub(crate) fn busy(&self) -> bool {
         self.run.is_some() || self.queued || !self.handover.is_empty() || self.releasing
@@ -241,15 +273,55 @@ impl Sched {
         !self.subscribers.is_empty()
     }
 
-    /// The entry for `epoch`, opened with one of its tokens if there is none; with the children to frame
-    /// in it when this opened it and no run still owes them the epoch.
+    /// The entry for `epoch`, framed, opened with one of its tokens if there is none; with the children
+    /// to frame in it unless an entry or a run owing the epoch counted them already (spec §7.2).
     pub(crate) fn open_entry(&mut self, epoch: &Arc<Epoch>) -> (&mut Entry, Option<Children>) {
         let opened: bool = !self.entries.contains_key(&epoch.id);
-        let framed: Option<Children> = (opened && !self.owes(epoch.id)).then(|| self.children());
         if opened {
             epoch.open_token();
         }
-        (self.entries.get_or_insert_with(epoch.id, || Entry::new(epoch.clone())), framed)
+        // An entry an uncounted release opened, and a run owing the epoch through one, counted no
+        // child: framing marks them framed and goes on below (spec §7.2, Framing).
+        let upgrade: bool = self.entries.get(&epoch.id).is_none_or(|entry: &Entry| !entry.framed);
+        let framed: Option<Children> = if upgrade {
+            let counted: Option<bool> = self.owed_mut(epoch.id).map(|record: &mut Served| {
+                let was: bool = record.framed;
+                record.framed = true;
+                was
+            });
+            (counted != Some(true)).then(|| self.children())
+        } else {
+            None
+        };
+        let entry: &mut Entry = self.entries.get_or_insert_with(epoch.id, || Entry::new(epoch.clone()));
+        if upgrade && !opened {
+            // Decided again once its children are framed, so no run releases them before.
+            entry.due.remove(Due::RUNNABLE);
+        }
+        entry.framed = true;
+        (entry, framed)
+    }
+
+    /// The entry for `epoch`, opened by an uncounted release with one of its tokens if there is none;
+    /// framed only if a run owing the epoch counted its children (spec §7.2, Releasing).
+    pub(crate) fn open_unframed(&mut self, epoch: &Arc<Epoch>) -> &mut Entry {
+        if !self.entries.contains_key(&epoch.id) {
+            epoch.open_token();
+            let framed: bool = self.owed_mut(epoch.id).is_some_and(|record: &mut Served| record.framed);
+            let mut entry: Entry = Entry::new(epoch.clone());
+            entry.framed = framed;
+            return self.entries.get_or_insert_with(epoch.id, || entry);
+        }
+        self.entries.get_or_insert_with(epoch.id, || Entry::new(epoch.clone()))
+    }
+
+    /// Whether a run in flight, or the handover a superseded one left, still owes any epoch.
+    pub(crate) fn owes_any(&self) -> bool {
+        let owed: &ServedList = match self.run.as_ref() {
+            Some(slot) => &slot.served,
+            None => &self.handover,
+        };
+        owed.iter().any(|served: &Served| !served.released)
     }
 
     /// No run in flight and an entry ready to run: a run that is owed already.
@@ -369,6 +441,8 @@ pub(crate) struct Entry {
     pub(crate) due: Due,
     /// The written node at the head of the chain, for cut diagnostics.
     pub(crate) origin: Option<&'static Site>,
+    /// Its children were counted for its release: framing, a seed or a link opened it.
+    pub(crate) framed: bool,
 }
 
 bitflags::bitflags! {
@@ -398,6 +472,7 @@ impl Entry {
             carry: Stamp::NONE,
             due: Due::empty(),
             origin: None,
+            framed: true,
         }
     }
 
@@ -422,6 +497,8 @@ pub(crate) struct Served {
     pub(crate) released: bool,
     /// Change stamp to hand on to the children at release.
     pub(crate) carry: Stamp,
+    /// The children were counted for this release, as for an entry's.
+    pub(crate) framed: bool,
 }
 
 /// The run in flight on a node.
@@ -447,6 +524,7 @@ pub(crate) fn merge_served(list: &mut ServedList, incoming: Served) {
             existing.released = existing.released && incoming.released;
             existing.writers.union(&incoming.writers);
             existing.carry = existing.carry.max(incoming.carry);
+            existing.framed |= incoming.framed;
         }
         None => list.push(incoming),
     }
