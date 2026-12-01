@@ -159,13 +159,7 @@ impl<K: NodeValue> RunFuture<K> {
                 }
             }
             if matches!(self.state, RunState::Done) {
-                closes.append(protocol::after_poll(
-                    &erased,
-                    &self.shared,
-                    frame.take_batch(),
-                    &Outcome::Ended,
-                    Stamp::NONE,
-                ));
+                closes.append(end_poll(&erased, &self.shared, frame.take_recorded(), &Outcome::Ended, Stamp::NONE));
                 return (Poll::Ready(()), closes);
             }
             // A cancel before this point finds no waker; the check after the poll catches it.
@@ -209,7 +203,7 @@ impl<K: NodeValue> RunFuture<K> {
                 Err(panic) => Outcome::Panicked(panic_message(&*panic)),
             }
         });
-        let batch: Batch = frame.take_batch();
+        let batch: Option<Batch> = frame.take_recorded();
         drop(frame);
         self.polls = self.polls.saturating_add(1);
         let ended: bool = matches!(outcome, Outcome::Ended | Outcome::Panicked(_));
@@ -220,7 +214,7 @@ impl<K: NodeValue> RunFuture<K> {
             self.stop();
         }
         let stamp: Stamp = self.shared.stamp.swap(Stamp::NONE, Ordering::SeqCst);
-        closes.append(protocol::after_poll(&erased, &self.shared, batch, &outcome, stamp));
+        closes.append(end_poll(&erased, &self.shared, batch, &outcome, stamp));
         if ended {
             return (Poll::Ready(()), closes);
         }
@@ -231,6 +225,17 @@ impl<K: NodeValue> RunFuture<K> {
         }
         (Poll::Pending, closes)
     }
+}
+
+/// Delivers a poll's batch and releases or ends its run; a first poll that ended with nothing to
+/// deliver does all of it in one lock section (spec §7.3 items 1–2).
+fn end_poll(node: &NodeRef, shared: &Arc<RunControl>, batch: Option<Batch>, outcome: &Outcome, stamp: Stamp) -> Tokens {
+    let at_once: bool =
+        matches!(outcome, Outcome::Ended) && !shared.first_done() && batch.as_ref().is_none_or(Batch::is_empty);
+    if at_once && let Some(closes) = protocol::end_first_poll(node, shared, stamp) {
+        return closes;
+    }
+    protocol::after_poll(node, shared, batch.unwrap_or_default(), outcome, stamp)
 }
 
 impl<K: NodeValue> Drop for RunFuture<K> {

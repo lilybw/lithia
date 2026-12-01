@@ -73,6 +73,11 @@ impl Frame {
         self.batch.borrow_mut().take().unwrap_or_default()
     }
 
+    /// Takes the batch, if anything was recorded; unlike `take_batch`, builds none otherwise.
+    pub(crate) fn take_recorded(&self) -> Option<Batch> {
+        self.batch.borrow_mut().take()
+    }
+
     /// The batch being collected, made if nothing was recorded yet.
     fn batch_mut(&self) -> RefMut<'_, Batch> {
         RefMut::map(self.batch.borrow_mut(), |batch: &mut Option<Batch>| batch.get_or_insert_with(Batch::default))

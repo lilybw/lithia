@@ -721,6 +721,38 @@ async fn a_superseded_run_publishes_nothing() {
 }
 
 #[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends() {
+    // The reflow's entry waits for the run in flight, whose end at its first poll queues the next
+    // run (spec §7.3 items 1–2, §11.4 step 3).
+    let n: SourceNode<u32> = node!(0);
+    let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let release: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let slow: DerivedNode<u32> = node!(|n| {
+        let value: u32 = *n.get();
+        runs.fetch_add(1, Ordering::SeqCst);
+        if value == 1 && !started.swap(true, Ordering::SeqCst) {
+            tokio::task::block_in_place(|| {
+                while !release.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+        }
+        value * 10
+    });
+    lithia::flush().await;
+    n.set(1);
+    lithia_test::until(|| started.load(Ordering::SeqCst)).await;
+    // From a plain thread, the reflow is delivered before `join` returns, while the run is blocked.
+    let reflowed: DerivedNode<u32> = slow.clone();
+    std::thread::spawn(move || lithia::reflow(&reflowed)).join().expect("the reflowing thread panicked");
+    release.store(true, Ordering::SeqCst);
+    lithia::test::settled(&slow).await;
+    assert_eq!(runs.load(Ordering::SeqCst), 3, "the reflow runs once the run in flight has ended");
+    assert_eq!(*slow.get(), 10);
+}
+
+#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_function_a_body_defers_counts_in_the_scope_of_the_write_it_serves() {
     let x: SourceNode<u32> = node!(0);
     let done: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));

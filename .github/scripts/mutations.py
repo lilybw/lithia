@@ -222,6 +222,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "units_no_equals_and_generic_code_propagate_every_value",
     ),
     Mutation(
+        "W10", "A run ended in one section not queuing the run an entry waiting on it needs",
+        "crates/lithia/src/protocol/lifecycle.rs",
+        "        if follow_up && !sched.queued && !header.is_ghost() {\n",
+        "        if false && follow_up && !sched.queued && !header.is_ghost() {\n",
+        "edge", "a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends",
+    ),
+    Mutation(
         "B1", "A drained step forgotten though its tokens, held inline, were never taken", "crates/lithia/src/protocol/work.rs",
         "            && closes.owns_nothing()\n",
         "            && { let _ = closes; true }\n",

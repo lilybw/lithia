@@ -159,4 +159,10 @@ exclude_re = [
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ close_served$",
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ after_poll$",
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ finalize$",
+    # A run's first poll that ended with nothing to deliver ends in one section unless `end_first_poll` declines,
+    # and then `after_poll` and `finalize` end it as they end every other run: declining always, or for every run
+    # that published an item, only costs time.
+    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ end_first_poll\\ \\->\\ Option<Tokens>\\ with\\ None$",
+    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ .*\\ with\\ false\\ in\\ end_first_poll$",
+    "protocol/lifecycle\\.rs:\\d+:46: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ end_first_poll$",
 ]
