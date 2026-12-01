@@ -101,9 +101,8 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     fn header(&self) -> &Header;
     /// Spawns a run task on the node's runtime.
     fn spawn_run(self: Arc<Self>);
-    /// Polls the node's next run once here, which takes `weak` over, borrows `node`, this node, for
-    /// the poll, and takes the control `kept` an ended run left, leaving its own in turn; the run,
-    /// boxed, if it did not finish (spec §10.1, §11.4 step 4).
+    /// Polls the node's next run once here, borrowing `node`, this node, and taking over `weak` and the
+    /// control `kept`, where it leaves its own; the run, boxed, if it did not finish (spec §10.1, §11.4 step 4).
     fn run_here(
         &self,
         node: &NodeRef,
