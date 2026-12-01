@@ -29,6 +29,8 @@ Each step is one commit, taken with `git diff <from> <to> -- crates/ …` and `g
 | 5. H7 | `ddf7867` | `e756ba1..632f26b`, rebuilt on H6 | `run/future.rs` 15, `graph/node.rs` 3, `exec/fast_path.rs` 1, `protocol/work.rs` 1 |
 | 6. `h1h2-combined` | `db172d7` | `876162f..081ff87`, crates and `mutations.py` | `exec/fast_path.rs` 3 hunks |
 | 7. H16 | `add53ac` | `e756ba1..e26de61`, crates (no `docs/tla`) and `mutations.py` | `propagate.rs` 3, `deliver.rs` 1, `work.rs` 1, `mutations.py` 1 |
+| 8. `settled` keeps rc.1's promise | `441428b` | new (the maintainer's decision) | — |
+| 9. H16's rules tied to tests | `3d6dda5` | new | — |
 
 ### 1. H4 `empty-bookkeeping`
 
@@ -128,6 +130,51 @@ Its `docs/tla` part is left out. Beyond names, it meets H6 in substance (see Sem
 - `reframe` and the seed re-framing in `deliver_framed` name the root by id; their callers hold it
   until the step is drained.
 - Kept mutation W9 and W3's new text come from H16's `mutations.py`.
+
+### 8. `settled` keeps rc.1's promise
+
+`lithia::test::settled(&n)` waits for a write delivered before or by the call that can reach `n`,
+as rc.1's framing walk made it (the decision, after step 7 had narrowed it; see below).
+
+- **The wave check.** `settled`'s quiet test, and the loom models' `model::quiet`, are also false
+  while the chain root of any node they check holds a wave whose epoch is under way
+  (`graph::header::wave_under_way`). Only unframed writes leave waves, and only a solo region's
+  nodes have a chain root that can hold one, so a framed write is seen through entries as before.
+- **H5's merged end opens no gap.** A run that ends at its first poll hands its tokens back from
+  `end_first_poll`, and they close only after the drain that opens its child's entry (spec §11.4
+  step 6). So the wave's epoch keeps a token open from the write's delivery until the last release
+  it causes has landed, and while a node is idle with its release still on its way the wave is
+  under way. The loom model below explores exactly that, with the fast path and without.
+- **A wave taken to be framed again stays listed.** H16 took a wave out of its root's list when a
+  link or a seed framed it again. Between that and the framing walk's reaching a node below, the
+  node looked quiet while the write was still on its way. The wave now stays, marked `reframed`,
+  until its epoch settles; `take_waves` still hands each wave out once, so the protocol is
+  unchanged (the TLA+ model's "taken out of the list" and a marked wave are the same to every
+  step), and the list is pruned at the root's next write or link as before.
+- **Tests.**
+  - H1's `a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs` waits with `settled(&tail)`
+    again; it failed without the fix (step 7's first check).
+  - `settled_waits_for_an_unframed_write_still_above_the_node` (`edge/propagation.rs`, current
+    thread, no sleeps): `settled` on a node three levels below a solo source, for a write pending
+    in the test's batch and for one a plain thread delivered before the call. Without the wave
+    check `settled` returns at once (kept mutation **W11**).
+  - Loom `a_node_an_unframed_write_has_yet_to_reach_is_not_quiet` (`loom/cases.rs`): a solo chain
+    `s → a → b → c`, a run on `s` that links a node under `a`, and the model thread looping on
+    `quiet(&c)` while the worker runs; whenever `c` is quiet it must read the write. With the wave
+    taken out of the list (kept mutation **W12**) loom finds the window; with the fix it passes
+    with the fast path and without.
+
+### 9. H16's rules tied to tests
+
+The kept mutations H16's README asked for beyond W9, each caught:
+
+- **W13**, the upgrade: framing that meets an entry an uncounted release opened stops there; caught
+  by `case_n_a_join_created_under_an_unframed_write` (loom).
+- **W14**, the counted link: a link counts a new node against a parent's uncounted entry, which no
+  counted release meets; caught by the same model.
+- **W15**, the resilience opening: an uncounted release that carries no change opens no entry at a
+  child under `resilience = PARTIAL` or `NONE`; caught by
+  `a_node_failing_through_its_parent_again_stays_failed`.
 
 ### Kept mutations whose text had gone stale
 
@@ -292,27 +339,28 @@ runner tasks and spawned tasks between them. (For spec §15, which still says 10
 - **`check.py full` passes on `add53ac`:** fmt; clippy (default, scaling bench, `--cfg lithia_loom`,
   each sweep lock); rustdoc; 308 workspace tests and 1 ignored (`cut_short`); the loom models with
   the fast path (59) and without it (59); the tool tests; the spec citations; mypy.
+- **And on `441428b`** (steps 8 and 9 change no engine code beyond it): 309 tests and 1 ignored, 60
+  loom models each way.
 - **Kept mutations** run with `mutations.py`, all as their entries say: caught F2, F4, F7, W1, W7,
-  W9, W10, C1, B1, B2; not caught, as marked equivalent, F5 and W3. F6 does not exist here: H1
-  attempt 2's "keep one run" does not apply to `h1h2-combined`, whose writer keeps every run, and F8
-  was retired with the watcher.
-- `target/loom` was deleted after the gate.
+  W9, W10, W11, W12, W13, W14, W15, C1, B1, B2; not caught, as marked equivalent, F5 and W3. F6 does
+  not exist here: H1 attempt 2's "keep one run" does not apply to `h1h2-combined`, whose writer keeps
+  every run, and F8 was retired with the watcher.
+- The timings above are of `add53ac`. Steps 8 and 9 change no hot path: `take_waves` runs only when a
+  node is linked or seeded under a root with waves, and the rest is `settled`'s and the tests'.
+- `target/loom` was deleted after each gate.
 
 ## What did not compose as expected
 
-- **`lithia::test::settled(&node)` no longer waits for an unframed write still upstream of `node`.**
-  It waits until every run in the node's subtree has ended (`subtree_quiet`). Under framing, a write
-  opened entries on the whole region at delivery, so a node far below the write was "not quiet" at
-  once. Under H16 a write to a solo region opens a node's entry only when the cascade reaches it, so
-  `settled` on a node two or more levels below the written source can return before the write gets
-  there. H1's `a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs` hit it (`tail` 300 nodes
-  down read 301, not 302) and now waits with `flush`, which waits for the write's epoch. With H5's
-  merged end there is also a narrow window in which `settled` on the source itself can see the whole
-  solo region quiet: a node whose run ended at its first poll is idle while its uncounted release is
-  still on its way to a child with no entry. Neither H16 alone (the run ends after its drain) nor H5
-  alone (the child was framed) has that window. `flush` is unaffected. **For the spec and docs:**
-  `settled` is documented as unstable; §13 should say it follows the node's subtree and that a test
-  waits for a write with `flush`, or `settled` should learn to wait for the writes it delivers.
+- **`lithia::test::settled(&node)` stopped waiting for an unframed write still above `node`**, and
+  step 8 restores it. `settled` waits until the node's subtree is quiet. Under framing, a write
+  opened entries on its whole region at delivery, so a node far below it was busy at once; under H16
+  a write to a solo region gives a node an entry only when the cascade reaches it, so `settled` on a
+  node two or more levels below the source returned before the write got there. H1's
+  `a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs` hit it (`tail`, 300 nodes down, read
+  301, not 302). Two narrower windows came with it: H5's merged end leaves a node idle while its
+  uncounted release is still on its way (closed by the epoch's tokens once the wave is checked), and
+  H16's re-framing took a wave out of its root's list before its walk had framed anything (real:
+  loom finds it, W12; closed by keeping the wave listed).
 - **Stale kept mutations.** H6's refactor had silently stranded W1 and W7 (and step 2 F4); nothing
   runs `mutations.py` in `check.py`, so only running it showed it. Fixed here.
 - **H6's A5 needed a change for H16** (above): counted releases still name their epoch by id;
@@ -323,8 +371,9 @@ runner tasks and spawned tasks between them. (For spec §15, which still says 10
 ## Conclusion
 
 rc.2's engine combines H4 (hardened), H5, H6, H7, `h1h2-combined` attempt 4 and H16 in seven
-commits that each pass `check.py`, and as one it passes `check.py full` with every kept mutation
-caught where it should be.
+commits that each pass `check.py`; two more keep `lithia::test::settled`'s rc.1 promise under H16 and
+tie H16's rules to tests. As one it passes `check.py full` with every kept mutation caught where it
+should be.
 
 - **The gains compose.** Each step saves what its experiments saved alone, give or take a few
   percent, and step 6 saves more than `h1h2-combined` did alone. rc.2 runs 40.6–56.8% fewer
@@ -336,11 +385,23 @@ caught where it should be.
   times, not 3.2. `create` and `parallel` are unchanged within noise.
 - **What the combination itself needed:** H7 rebuilt on H6's run future (an `Option<Frame>` from
   which an ended run's control is taken); H6's epoch-by-id releases kept only for counted releases,
-  since H16's uncounted ones open entries; H7's control reuse carried into the writer's loop; one test
-  restaged for `settled`'s narrower reach under H16; three kept mutations' texts brought back in line.
+  since H16's uncounted ones open entries; H7's control reuse carried into the writer's loop; `settled`
+  taught H16's waves, and a wave kept listed while it is framed again; three kept mutations' texts
+  brought back in line.
 - **Added for adoption:** H4's hardening (exhaustive `Work`, the `Held` wrapper, counted-reference
-  unit tests, B1 and B2), D2's engine test and W10, C1, and `.cargo/mutants.toml` exclusions with
-  reasons for the equivalent mutants of H4's, H5's and H7's guards.
+  unit tests, B1 and B2), D2's engine test and W10, C1, `settled`'s tests with W11 and W12, H16's
+  W13–W15, and `.cargo/mutants.toml` exclusions with reasons for the equivalent mutants of H4's, H5's
+  and H7's guards.
 - **Left to others:** the TLA+ combination (which should include a model with `OneEnd` and `CutOff`
-  both on), the spec, CHANGELOG and docs, including what `lithia::test::settled` now promises and
-  §15's allocation count.
+  both on), the spec, CHANGELOG and docs, including §15's allocation count and `settled`'s wording:
+  - **The `pub mod test` listing** (line ~412; §3.5 in `BASE`'s copy): "Delivers the pending batch, then waits until no write is on its way
+    to the node's subtree and every run started in it has ended."
+  - **§7.1** (the epochs paragraph): "…and `lithia::test::settled` until every run in a node's
+    subtree, which follows its runs' creations and writes, has ended and no write that can reach the
+    subtree is still on its way to it (11.3)."
+  - **§11.3** (`lithia::test::settled(&node)`), after its first sentence: "It also waits while an
+    unframed write (7.2) may still reach one of those nodes: while the source its chain of single
+    parents begins at holds such a write whose epoch has not settled. That epoch keeps a token open
+    from the write's delivery until the last release the write causes has opened its child's entry
+    (11.4, step 6), so a node the write has yet to reach is waited for as if the write had been
+    framed."

@@ -23,7 +23,7 @@ index fb2e5e3..29cad62 100644
 +    "run/future\\.rs:\\d+:\\d+: replace\\ RunFuture<K>::ended_control\\ \\->\\ Option<Arc<RunControl>>\\ with\\ None$",
  ]
 diff --git a/.github/scripts/mutations.py b/.github/scripts/mutations.py
-index 2525516..508502f 100755
+index 2525516..8bb8d84 100755
 --- a/.github/scripts/mutations.py
 +++ b/.github/scripts/mutations.py
 @@ -39,8 +39,8 @@ class Mutation:
@@ -89,7 +89,7 @@ index 2525516..508502f 100755
          "loom", "a_write_frames_through_a_node_being_disposed",
      ),
      Mutation(
-@@ -221,6 +227,39 @@ MUTATIONS: list[Mutation] = [
+@@ -221,6 +227,74 @@ MUTATIONS: list[Mutation] = [
          "        if false {\n",
          "edge", "units_no_equals_and_generic_code_propagate_every_value",
      ),
@@ -125,6 +125,41 @@ index 2525516..508502f 100755
 +        "        for wave in waves {\n            reframe(&root, &children, wave);\n        }\n",
 +        "        let _ = (&children, waves);\n",
 +        "loom", "case_n_a_join_created_under_an_unframed_write",
++    ),
++    Mutation(
++        "W11", "`settled` not waiting for an unframed write on its way to the node (spec §7.2, Framing)",
++        "crates/lithia/src/graph/header.rs",
++        "    chain_root(node).is_some_and(|root: NodeRef| {\n",
++        "    false && chain_root(node).is_some_and(|root: NodeRef| {\n",
++        "edge", "settled_waits_for_an_unframed_write_still_above_the_node",
++    ),
++    Mutation(
++        "W12", "A wave framed again leaving its root's list, so `settled` misses the write while the link frames it",
++        "crates/lithia/src/graph/sched.rs",
++        "        taken\n    }\n",
++        "        self.waves.retain(|wave: &Wave| !wave.reframed);\n        taken\n    }\n",
++        "loom", "a_node_an_unframed_write_has_yet_to_reach_is_not_quiet",
++    ),
++    Mutation(
++        "W13", "Framing that meets an entry an uncounted release opened stopping there instead of upgrading it",
++        "crates/lithia/src/graph/sched.rs",
++        "        let upgrade: bool = self.entries.get(&epoch.id).is_none_or(|entry: &Entry| !entry.framed);\n",
++        "        let upgrade: bool = self.entries.get(&epoch.id).is_none();\n",
++        "loom", "case_n_a_join_created_under_an_unframed_write",
++    ),
++    Mutation(
++        "W14", "A link counting a new node against a parent's uncounted entry, which no counted release meets",
++        "crates/lithia/src/protocol/link.rs",
++        "                .filter(|entry: &&Entry| entry.framed)\n",
++        "",
++        "loom", "case_n_a_join_created_under_an_unframed_write",
++    ),
++    Mutation(
++        "W15", "An uncounted release that carries no change not opening the entry a non-resilient child needs",
++        "crates/lithia/src/protocol/propagate.rs",
++        "                            || !matches!(header.shape.resilience.0, Fails::Never)) =>\n",
++        "                            || false) =>\n",
++        "edge", "a_node_failing_through_its_parent_again_stays_failed",
 +    ),
  ]
  
@@ -815,7 +850,7 @@ index 8dd2b84..0de3cc1 100644
  fn workers(node: &NodeRef) -> usize {
      node.header().runtime.as_ref().map_or(1, |handle: &tokio::runtime::Handle| handle.metrics().num_workers().max(1))
 diff --git a/crates/lithia/src/exec/model.rs b/crates/lithia/src/exec/model.rs
-index e7b9f5a..25111e8 100644
+index e7b9f5a..ad48257 100644
 --- a/crates/lithia/src/exec/model.rs
 +++ b/crates/lithia/src/exec/model.rs
 @@ -169,6 +169,22 @@ impl ModelScope {
@@ -841,6 +876,25 @@ index e7b9f5a..25111e8 100644
      /// Whether every epoch of the scope has settled.
      pub fn settled(&self) -> bool {
          self.0.is_settled()
+@@ -215,8 +231,8 @@ pub fn work_until(stop: &loom::sync::atomic::AtomicBool) {
+     }
+ }
+ 
+-/// Whether `node` and its descendants hold no open entry and no run, queued or in flight;
+-/// checked parents first, so an idle parent has already delivered to its children.
++/// Whether `node` and its descendants hold no open entry, no run, queued or in flight, and no unframed
++/// write on its way; checked parents first, so an idle parent has delivered to its children.
+ pub fn quiet<N: Readable>(node: &N) -> bool {
+     let root: NodeRef = node.__lithia_node().0;
+     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
+@@ -230,6 +246,7 @@ pub fn quiet<N: Readable>(node: &N) -> bool {
+         closure.insert(id, node);
+     }
+     closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
++        && !closure.values().any(crate::graph::header::wave_under_way)
+ }
+ 
+ impl ModelScope {
 diff --git a/crates/lithia/src/expand/create.rs b/crates/lithia/src/expand/create.rs
 index 7b647b1..548f288 100644
 --- a/crates/lithia/src/expand/create.rs
@@ -1206,7 +1260,7 @@ index da80319..8e3560d 100644
 +    }
 +}
 diff --git a/crates/lithia/src/graph/header.rs b/crates/lithia/src/graph/header.rs
-index ed9b627..e6da516 100644
+index ed9b627..4998b5e 100644
 --- a/crates/lithia/src/graph/header.rs
 +++ b/crates/lithia/src/graph/header.rs
 @@ -79,6 +79,8 @@ pub(crate) struct Header {
@@ -1218,7 +1272,7 @@ index ed9b627..e6da516 100644
      pub(crate) scope: Arc<Scope>,
      /// The `changes()` channel, made by the first stream.
      pub(crate) changes: Mutex<Option<ChangeSender>>,
-@@ -90,6 +92,42 @@ pub(crate) struct Header {
+@@ -90,6 +92,52 @@ pub(crate) struct Header {
      pub(crate) keyed: KeyedState,
      /// What its diagnostics track (spec §12).
      pub(crate) diag: crate::diag::DiagState,
@@ -1258,6 +1312,16 @@ index ed9b627..e6da516 100644
 +        ChainRoot::Of(root) => root.upgrade(),
 +        ChainRoot::Joined => None,
 +    }
++}
++
++/// Whether an unframed write may still be on its way to `node`: its chain root holds a wave whose
++/// epoch has not settled. Framed, the write would show as `node`'s entry (spec §7.2, Framing).
++pub(crate) fn wave_under_way(node: &NodeRef) -> bool {
++    // The wave's epoch keeps a token open from the write's delivery until the last release it
++    // causes has opened its child's entry (spec §11.4 step 6), so no part of the write is missed.
++    chain_root(node).is_some_and(|root: NodeRef| {
++        root.header().lock_sched().waves.iter().any(|wave: &super::sched::Wave| wave.under_way().is_some())
++    })
  }
  
  /// What decides how long a node lives (spec §10.1).
@@ -1425,10 +1489,10 @@ index be68154..be84db4 100644
          TypeId::of::<K>() == TypeId::of::<()>()
      }
 diff --git a/crates/lithia/src/graph/sched.rs b/crates/lithia/src/graph/sched.rs
-index 93fced7..7d898fc 100644
+index 93fced7..05cbec0 100644
 --- a/crates/lithia/src/graph/sched.rs
 +++ b/crates/lithia/src/graph/sched.rs
-@@ -60,6 +60,28 @@ pub(crate) struct Sched {
+@@ -60,6 +60,30 @@ pub(crate) struct Sched {
      pub(crate) whole_deferred: u32,
      /// Run starts in the current window, for the rerun-rate warning (spec §12).
      pub(crate) rate: crate::diag::RateWindow,
@@ -1444,6 +1508,8 @@ index 93fced7..7d898fc 100644
 +    pub(crate) epoch: std::sync::Weak<Epoch>,
 +    pub(crate) id: EpochId,
 +    pub(crate) stamp: Stamp,
++    /// A link or a seed framed it again: never again, though it stays listed while under way.
++    pub(crate) reframed: bool,
 +}
 +
 +impl Wave {
@@ -1457,7 +1523,7 @@ index 93fced7..7d898fc 100644
  }
  
  /// A node's scheduling lock, held; debug builds check the lock's invariants (spec §11.4) as it
-@@ -138,9 +160,25 @@ impl Sched {
+@@ -138,9 +162,30 @@ impl Sched {
              suppress_in: Vec::new(),
              whole_deferred: 0,
              rate: crate::diag::RateWindow::new(),
@@ -1466,24 +1532,29 @@ index 93fced7..7d898fc 100644
          }
      }
  
-+    /// Takes the waves still under way in `epoch`, or in any epoch if `epoch` is `None`, dropping
-+    /// those whose epoch has settled.
++    /// Takes the waves under way in `epoch`, or in any epoch if `epoch` is `None`, that were not
++    /// taken before, dropping those whose epoch has settled.
 +    pub(crate) fn take_waves(&mut self, epoch: Option<EpochId>) -> Vec<Wave> {
 +        if self.waves.is_empty() {
 +            return Vec::new();
 +        }
 +        self.waves.retain(|wave: &Wave| wave.under_way().is_some());
-+        let (taken, kept): (Vec<Wave>, Vec<Wave>) = std::mem::take(&mut self.waves)
-+            .into_iter()
-+            .partition(|wave: &Wave| epoch.is_none_or(|id: EpochId| wave.id == id));
-+        self.waves = kept;
++        let mut taken: Vec<Wave> = Vec::new();
++        for wave in &mut self.waves {
++            if !wave.reframed && epoch.is_none_or(|id: EpochId| wave.id == id) {
++                // Taken once; still listed until its epoch settles, so `settled` waits for the write
++                // while it is framed again (spec §7.2, Framing).
++                wave.reframed = true;
++                taken.push(Wave { epoch: wave.epoch.clone(), id: wave.id, stamp: wave.stamp, reframed: true });
++            }
++        }
 +        taken
 +    }
 +
      /// Whether this node, as `child`'s creator, may still replace it or keep it: an entry it has not
      /// decided, a run it will start or restart, or a run under way that has not reclaimed `child`.
      pub(crate) fn decides(&self, child: &Header) -> bool {
-@@ -155,6 +193,10 @@ impl Sched {
+@@ -155,6 +200,10 @@ impl Sched {
  
      /// Releases the generation: unkeyed nodes into `out`, keyed ones into the holdover.
      pub(crate) fn take_generation(&mut self, out: &mut Vec<NodeRef>) {
@@ -1494,7 +1565,7 @@ index 93fced7..7d898fc 100644
          // Undecided until the release lands: a run of theirs must not start in between.
          for node in &self.generation {
              node.header().keyed.undecided.store(true, Ordering::SeqCst);
-@@ -209,12 +251,6 @@ impl Sched {
+@@ -209,12 +258,6 @@ impl Sched {
          self.subscribers.live()
      }
  
@@ -1507,7 +1578,7 @@ index 93fced7..7d898fc 100644
      /// Whether any run work is pending or in flight.
      pub(crate) fn busy(&self) -> bool {
          self.run.is_some() || self.queued || !self.handover.is_empty() || self.releasing
-@@ -237,15 +273,55 @@ impl Sched {
+@@ -237,15 +280,55 @@ impl Sched {
          !self.subscribers.is_empty()
      }
  
@@ -1567,7 +1638,7 @@ index 93fced7..7d898fc 100644
      }
  
      /// No run in flight and an entry ready to run: a run that is owed already.
-@@ -365,6 +441,8 @@ pub(crate) struct Entry {
+@@ -365,6 +448,8 @@ pub(crate) struct Entry {
      pub(crate) due: Due,
      /// The written node at the head of the chain, for cut diagnostics.
      pub(crate) origin: Option<&'static Site>,
@@ -1576,7 +1647,7 @@ index 93fced7..7d898fc 100644
  }
  
  bitflags::bitflags! {
-@@ -394,6 +472,7 @@ impl Entry {
+@@ -394,6 +479,7 @@ impl Entry {
              carry: Stamp::NONE,
              due: Due::empty(),
              origin: None,
@@ -1584,7 +1655,7 @@ index 93fced7..7d898fc 100644
          }
      }
  
-@@ -418,6 +497,8 @@ pub(crate) struct Served {
+@@ -418,6 +504,8 @@ pub(crate) struct Served {
      pub(crate) released: bool,
      /// Change stamp to hand on to the children at release.
      pub(crate) carry: Stamp,
@@ -1593,7 +1664,7 @@ index 93fced7..7d898fc 100644
  }
  
  /// The run in flight on a node.
-@@ -443,6 +524,7 @@ pub(crate) fn merge_served(list: &mut ServedList, incoming: Served) {
+@@ -443,6 +531,7 @@ pub(crate) fn merge_served(list: &mut ServedList, incoming: Served) {
              existing.released = existing.released && incoming.released;
              existing.writers.union(&incoming.writers);
              existing.carry = existing.carry.max(incoming.carry);
@@ -1617,7 +1688,7 @@ index 4bfadf2..8e69e94 100644
          displaced.release(header.runtime.as_ref());
          if let Some(stamp) = stamp {
 diff --git a/crates/lithia/src/protocol/deliver.rs b/crates/lithia/src/protocol/deliver.rs
-index c896954..28d4a60 100644
+index c896954..6763ed1 100644
 --- a/crates/lithia/src/protocol/deliver.rs
 +++ b/crates/lithia/src/protocol/deliver.rs
 @@ -42,6 +42,30 @@ pub(super) fn upgrade_nodes(list: Vec<crate::graph::node::WeakNodeRef>) -> Vec<N
@@ -1643,7 +1714,7 @@ index c896954..28d4a60 100644
 +    if unframed {
 +        // Waves of earlier writes whose epochs have settled go; few are ever under way at once.
 +        guard.waves.retain(|wave: &Wave| wave.under_way().is_some());
-+        guard.waves.push(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp });
++        guard.waves.push(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp, reframed: false });
 +    }
 +    (guard.children(), unframed)
 +}
@@ -3313,6 +3384,38 @@ index e501204..1b97325 100644
  /// Declares thread-locals with `const` initializers through std, or through loom, whose model
  /// threads share one OS thread and whose macro takes the initializer as a plain expression.
  macro_rules! thread_local_shim {
+diff --git a/crates/lithia/src/testing/settled.rs b/crates/lithia/src/testing/settled.rs
+index ec4df22..e49170d 100644
+--- a/crates/lithia/src/testing/settled.rs
++++ b/crates/lithia/src/testing/settled.rs
+@@ -17,8 +17,8 @@ use crate::graph::ids::NodeId;
+ use crate::graph::node::{Header, NodeRef, WeakNodeRef};
+ use crate::testing::progress::{self, SettleSeq};
+ 
+-/// Delivers the pending batch, then waits until every run in the node's subtree, which follows
+-/// its runs' creations and writes, has ended. Unstable. `lithia::test::settled(&user).await;`
++/// Delivers the pending batch, then waits until no write is on its way to the node's subtree and every
++/// run in it, following creations and writes, has ended. Unstable. `lithia::test::settled(&user).await;`
+ pub async fn settled<N: Readable>(node: &N) {
+     if let Some((batch, target)) = crate::protocol::take_pending() {
+         crate::protocol::deliver(&target, batch);
+@@ -64,8 +64,8 @@ pub async fn live_nodes() -> usize {
+     scope.live.load(Ordering::SeqCst)
+ }
+ 
+-/// Whether `root`, its descendants and the nodes their runs created or wrote have no work left,
+-/// checked parents first so an idle parent has already delivered to its children.
++/// Whether `root`, its descendants and the nodes their runs created or wrote have no work left and
++/// no unframed write on its way, checked parents first so an idle parent has delivered (spec §7.2).
+ fn subtree_quiet(root: &NodeRef) -> bool {
+     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
+     let mut stack: Vec<NodeRef> = vec![root.clone()];
+@@ -81,4 +81,5 @@ fn subtree_quiet(root: &NodeRef) -> bool {
+         closure.insert(header.id, node);
+     }
+     closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
++        && !closure.values().any(crate::graph::header::wave_under_way)
+ }
 diff --git a/crates/test/tests/cut_short.rs b/crates/test/tests/cut_short.rs
 new file mode 100644
 index 0000000..511f084
@@ -3388,10 +3491,10 @@ index 0000000..511f084
 +    }
 +}
 diff --git a/crates/test/tests/edge/propagation.rs b/crates/test/tests/edge/propagation.rs
-index 665cdde..778eec1 100644
+index 665cdde..8a9a37d 100644
 --- a/crates/test/tests/edge/propagation.rs
 +++ b/crates/test/tests/edge/propagation.rs
-@@ -720,6 +720,62 @@ async fn a_superseded_run_publishes_nothing() {
+@@ -720,6 +720,81 @@ async fn a_superseded_run_publishes_nothing() {
      assert_eq!(*slow.get(), 20);
  }
  
@@ -3417,6 +3520,25 @@ index 665cdde..778eec1 100644
 +    n.set(3);
 +    lithia::test::settled(&slow).await;
 +    assert_eq!(*slow.get(), 30);
++}
++
++#[lithia::test(flavor = "current_thread")]
++async fn settled_waits_for_an_unframed_write_still_above_the_node() {
++    // A write to a solo chain goes unframed, so `c` has no entry until the runs above it reach it;
++    // `settled` delivers the write and waits for it all the same (spec §7.2, Framing).
++    let s: SourceNode<u32> = node!(0);
++    let a: DerivedNode<u32> = node!(|s| *s.get() + 1);
++    let b: DerivedNode<u32> = node!(|a| *a.get() + 1);
++    let c: DerivedNode<u32> = node!(|b| *b.get() + 1);
++    lithia::flush().await;
++    s.set(1);
++    lithia::test::settled(&c).await;
++    assert_eq!(*c.get(), 4, "settled before the write reached it");
++    // Delivered by a plain thread, before the call, it is waited for too.
++    let writer: SourceNode<u32> = s.clone();
++    std::thread::spawn(move || writer.set(2)).join().expect("the writing thread panicked");
++    lithia::test::settled(&c).await;
++    assert_eq!(*c.get(), 5, "settled before the detached write reached it");
 +}
 +
 +#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3455,10 +3577,10 @@ index 665cdde..778eec1 100644
  async fn a_function_a_body_defers_counts_in_the_scope_of_the_write_it_serves() {
      let x: SourceNode<u32> = node!(0);
 diff --git a/crates/test/tests/edge/runtime.rs b/crates/test/tests/edge/runtime.rs
-index 14997b6..56952d8 100644
+index 14997b6..6aab646 100644
 --- a/crates/test/tests/edge/runtime.rs
 +++ b/crates/test/tests/edge/runtime.rs
-@@ -241,6 +241,231 @@ async fn a_body_blocking_on_flush_does_not_wait_for_its_own_poll_to_end() {
+@@ -241,6 +241,229 @@ async fn a_body_blocking_on_flush_does_not_wait_for_its_own_poll_to_end() {
      assert_eq!(*doubled.get(), 10);
  }
  
@@ -3651,9 +3773,7 @@ index 14997b6..56952d8 100644
 +    let mut dropped: Flush = Box::pin(lithia::flush());
 +    assert!(poll_once(&mut dropped).await.is_pending());
 +    drop(dropped);
-+    // The write's epoch, not `tail`'s subtree: a write to a solo chain goes unframed, so `tail` has
-+    // no entry until the runs handed on reach it (spec §7.2, Framing).
-+    lithia::flush().await;
++    lithia::test::settled(&tail).await;
 +    assert_eq!(*tail.get(), 302);
 +}
 +
@@ -3724,7 +3844,7 @@ index fe14ce3..f7839a3 100644
 +    assert_eq!((*again, *double.get()), (10, 18));
 +}
 diff --git a/crates/test/tests/loom/cases.rs b/crates/test/tests/loom/cases.rs
-index c05282e..34fc5fe 100644
+index c05282e..944cd3f 100644
 --- a/crates/test/tests/loom/cases.rs
 +++ b/crates/test/tests/loom/cases.rs
 @@ -126,13 +126,13 @@ fn case_m_clamp_through_memo() {
@@ -3743,7 +3863,7 @@ index c05282e..34fc5fe 100644
              let (holder, m_runs, _slow, _maker): (
                  SourceNode<Option<DerivedNode<i32>>>,
                  SourceNode<u32>,
-@@ -140,27 +140,58 @@ fn case_n_created_mid_propagation() {
+@@ -140,27 +140,98 @@ fn case_n_created_mid_propagation() {
                  DerivedNode<()>,
              ) = scope.batch(|| {
                  let a: SourceNode<i32> = node!(1);
@@ -3807,6 +3927,46 @@ index c05282e..34fc5fe 100644
 +            scope.flush();
 +            let runs: Vec<(i32, i32)> = seen.lock().unwrap().clone();
 +            assert_eq!(runs, vec![(11, 12)], "the join waits for both parents in the write's epoch");
++            holder.set(None);
++        });
++    });
++}
++
++/// `settled`'s promise under an unframed write: a node the write has yet to reach is not quiet, also
++/// while a run that ended at its first poll still carries the release on, or a link frames the
++/// write again (spec §7.2, Framing; §11.4 step 6).
++#[test]
++fn a_node_an_unframed_write_has_yet_to_reach_is_not_quiet() {
++    check(|| {
++        with_worker(|| {
++            let scope: ModelScope = ModelScope::new();
++            let (s, c, holder, _maker): (
++                SourceNode<i32>,
++                DerivedNode<i32>,
++                SourceNode<Option<DerivedNode<i32>>>,
++                DerivedNode<()>,
++            ) = scope.batch(|| {
++                // Every node below `s` has one parent, so a write of `s` alone goes unframed.
++                let s: SourceNode<i32> = node!(0);
++                let a: DerivedNode<i32> = node!(|s| *s.get() + 1);
++                let b: DerivedNode<i32> = node!(|a| *a.get() + 1);
++                let c: DerivedNode<i32> = node!(|b| *b.get() + 1);
++                let holder: SourceNode<Option<DerivedNode<i32>>> = node!(None);
++                // A run the write releases links a node under `a`, which frames the write again.
++                let maker: DerivedNode<()> = node!(|s| {
++                    if *s.get() > 0 {
++                        holder.set(Some(node!(|a| *a.get())));
++                    }
++                });
++                (s, c, holder, maker)
++            });
++            scope.flush();
++            scope.batch(|| s.set(10));
++            while !model::quiet(&c) {
++                loom::thread::yield_now();
++            }
++            assert_eq!(*c.get(), 13, "`c` was quiet before the write reached it");
++            scope.flush();
              holder.set(None);
          });
      });
