@@ -13,6 +13,8 @@ use std::task::{Context, Poll};
 
 use crate::graph::epoch::Tokens;
 use crate::graph::node::{NodeRef, WeakNodeRef};
+use crate::protocol::Spawns;
+use crate::run::RunControl;
 
 /// Ready synchronous runs grouped by runtime, to pack into runner tasks.
 type Packs = Vec<(RuntimeKey, Vec<NodeRef>)>;
@@ -82,9 +84,14 @@ pub(crate) fn open(runtime: RuntimeKey) -> Option<Open> {
 }
 
 impl Open {
-    /// Runs the runs handed to this thread, then those in `queue`, back to back within the budget,
-    /// and hands the rest on. Each is its own run, polled here: a loop, never recursion.
-    pub(crate) fn run(&self, cx: &mut Context<'_>, queue: &mut VecDeque<WeakNodeRef>) {
+    /// Runs the runs handed to this thread, then those in `queue`, back to back in a loop within the
+    /// budget, and hands the rest on; each takes the control the run before it left, the first `kept`.
+    pub(crate) fn run(
+        &self,
+        cx: &mut Context<'_>,
+        queue: &mut VecDeque<WeakNodeRef>,
+        mut kept: Option<Arc<RunControl>>,
+    ) {
         // The clock is read once something runs here, then every `CLOCK_EVERY` runs.
         #[cfg(not(lithia_loom))]
         let mut start: Option<std::time::Instant> = None;
@@ -112,8 +119,9 @@ impl Open {
             }
             ran += 1;
             // The run takes the queue's weak reference over and borrows this strong one, held
-            // until after its poll, for that poll (spec §10.1). Boxed only when it does not finish.
-            if let Some(task) = node.run_here(&node, weak, cx) {
+            // until after its poll, for that poll (spec §10.1), and the control the run before it
+            // left. Boxed only when it does not finish.
+            if let Some(task) = node.run_here(&node, weak, cx, &mut kept) {
                 spawn_task(node.header().runtime.as_ref(), task);
             }
             drop(node);
@@ -193,7 +201,7 @@ pub(crate) fn close_later(closes: Tokens) {
 
 /// Hands a step's ready runs on: synchronous ones run here or in runner tasks of their runtime,
 /// any other run in a task of its own (spec §11.4, step 4).
-pub(crate) fn dispatch(mut spawns: Vec<NodeRef>) {
+pub(crate) fn dispatch(mut spawns: Spawns) {
     if spawns.len() == 1 {
         let node: NodeRef = spawns.remove(0);
         if !(node.header().sync_body && keep(std::slice::from_ref(&node))) {
@@ -204,7 +212,7 @@ pub(crate) fn dispatch(mut spawns: Vec<NodeRef>) {
     // The common case: every run synchronous, on one runtime, packed as they come.
     let first: RuntimeKey = runtime_of(&spawns[0]);
     if spawns.iter().all(|node: &NodeRef| node.header().sync_body && runtime_of(node) == first) {
-        return pack(spawns);
+        return pack(spawns.into_vec());
     }
     let mut packs: Packs = Vec::new();
     for node in spawns {
@@ -316,7 +324,7 @@ impl Future for Runner {
         // Its runs' deferred drops are queued together when the poll ends (spec §10.3).
         let _drops: crate::lifetime::drops::DropBatch = crate::lifetime::drops::gather();
         match open(this.runtime) {
-            Some(open) => open.run(cx, &mut this.queue),
+            Some(open) => open.run(cx, &mut this.queue, None),
             None => {
                 for weak in this.queue.drain(..) {
                     if let Some(node) = weak.upgrade() {

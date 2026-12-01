@@ -720,6 +720,30 @@ async fn a_superseded_run_publishes_nothing() {
     assert_eq!(*slow.get(), 20);
 }
 
+#[lithia::test(flavor = "current_thread")]
+async fn the_run_after_a_superseded_one_publishes() {
+    // The superseded run's control serves its successor on the same thread; its cancel flag must not
+    // come with it (spec §7.3 item 4).
+    let n: SourceNode<u32> = node!(0);
+    let writer: SourceNode<u32> = n.clone();
+    let slow: DerivedNode<u32> = node!(|n| {
+        let value: u32 = *n.get();
+        if value == 1 {
+            // A write from a plain thread is detached work, so it supersedes this run under way.
+            let writer: SourceNode<u32> = writer.clone();
+            std::thread::spawn(move || writer.set(2)).join().expect("the writing thread panicked");
+        }
+        value * 10
+    });
+    lithia::flush().await;
+    n.set(1);
+    lithia::test::settled(&slow).await;
+    assert_eq!(*slow.get(), 20);
+    n.set(3);
+    lithia::test::settled(&slow).await;
+    assert_eq!(*slow.get(), 30);
+}
+
 #[lithia::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends() {
     // The reflow's entry waits for the run in flight, whose end at its first poll queues the next

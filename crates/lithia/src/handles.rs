@@ -174,7 +174,9 @@ impl<K: NodeValue> Node<K> {
             } else {
                 compute(&current)
             };
-            self.commit(&current, next, Commit::Write, &mut displaced)
+            // Let go of, so the commit may reuse the value's allocation.
+            drop(current);
+            self.commit(next, Commit::Write, &mut displaced)
         };
         displaced.release(header.runtime.as_ref());
         if let Some(stamp) = stamp {

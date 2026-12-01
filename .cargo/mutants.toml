@@ -165,4 +165,8 @@ exclude_re = [
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ end_first_poll\\ \\->\\ Option<Tokens>\\ with\\ None$",
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ .*\\ with\\ false\\ in\\ end_first_poll$",
     "protocol/lifecycle\\.rs:\\d+:46: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ end_first_poll$",
+    # An ended run's control serves the next run on its thread only if `reset` proves it serves no other; refusing
+    # always, or never handing it on, gives every run a new control, as runs that create or wait get anyway.
+    "run/control\\.rs:\\d+:\\d+: replace\\ RunControl::reset\\ \\->\\ bool\\ with\\ false$",
+    "run/future\\.rs:\\d+:\\d+: replace\\ RunFuture<K>::ended_control\\ \\->\\ Option<Arc<RunControl>>\\ with\\ None$",
 ]
