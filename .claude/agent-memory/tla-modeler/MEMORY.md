@@ -29,10 +29,15 @@
   nodes with forced runs (created, keyed, reflowed, survivors) carry nothing; each of those gave false
   positives (MCReflowSync). It found W19 (uncounted release dropped though the child's version is
   newer) and W20 (`entry_carry`).
-- Open, not modelled: `commit` (graph/node.rs) replaces a value before taking its stamp, so a run can
-  read a change and publish with a stamp older than it; then no stamp test can tell it absorbed the
-  change. Loom shows it; the spec writes atomically. Needs a stamp taken before the value is visible
-  without breaking "stamped <= ran_at => visible" (two stamps per change, or similar).
+- 2026-12-01: `commit` replaced a value before taking its stamp, so a run could read a change and
+  publish under an older stamp (loom `a_change_read_as_it_lands_reaches_the_end_of_the_chain`, W21).
+  Fixed by stamping under the value cell's write lock (`ArcCell::replace_unique_then`/`swap_then`);
+  a pre-stamp (two stamps per change) was rejected as more state for the same guarantee. TLA+:
+  `Landing` splits outside writes and body items into land/stamp steps (`W_Stamp`, `T_Stamp`),
+  `readAt` says from when a value may have been read, `ReadsStamped` is the engine's rule; `Carried`
+  uses `ReadFrom`, `LaterWrite` counts landed writes. MCLanding 51 752 states, 85 s; with
+  `ReadsStamped == FALSE` it fails on loom's exact trace (58 732 states, 92 s). Body writes to targets
+  and reflows stay one step.
 
 ## Loom models
 - A node body that waits on a flag deadlocks the initial `scope.flush()` unless the flag is armed
@@ -41,10 +46,17 @@
   delivery blows loom's branch limit. Block inside the batch closure instead; a nested
   `ModelScope::new().batch(..)` inside that closure delivers a third writer without a third thread.
 - Three loom threads with spinning bodies ran > 25 min; two threads take seconds.
+- A window inside one engine operation (between two lock sections) needs no flags: a body that spins
+  on `while *s.get() != 2 { yield_now() }` lets loom preempt the writer inside it (1 485 interleavings).
+- `LITHIA_LOOM_FAST_PATH=off` is read at build time: the first run with it rebuilds (~10 min here).
 - Edge tests that rely on a worker running a successor are masked since rc.2's flush runs readied
   runs itself (fast path): W6's edge test stopped catching; use loom for such orderings.
 
 ## Practice
+- Cost of an engine change: `git archive BASE` and a copy of the tree into the scratchpad, a bench file
+  added to each copy's crates/bench (`[[bench]] harness = false`), each built in its own target dir;
+  callgrind `count CASE N` at two N for instructions, interleaved `time` runs for wall clock. A closure
+  passed into a generic helper cost +16 instructions per commit until the helper was `#[inline(always)]`.
 - The scratchpad is shared with other agents' runs: keep files in a subfolder of your own.
 - Mutating Scheduling.tla in place for TLC: never edit the spec while such a run holds it.
 - ChangesSeen makes TLC ~2x slower per state (MCCutChain 50 769 states in 85 s on one worker).

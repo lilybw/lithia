@@ -56,7 +56,8 @@ CONSTANTS
     Slots,      \* run tasks per node alive at once
     MaxHooks,   \* cut reruns available; running out is flagged
     CutOff,     \* TRUE: a batch of writes alone leaves a solo region unframed (protocol/deliver.rs)
-    OneEnd      \* TRUE: a first poll that ended with nothing to deliver ends its run in one lock section
+    OneEnd,     \* TRUE: a first poll that ended with nothing to deliver ends its run in one lock section
+    Landing     \* TRUE: a commit puts its value in the cell a step before it takes its stamp (graph/node.rs)
 
 Node == 1..N
 Derived == Node \ Sources
@@ -103,10 +104,11 @@ NewEntry(w, wr, fo) ==
 InitLoc(p) == [n |-> IF p[1] \in {"T", "D", "C"} THEN p[2] ELSE 0, todo |-> IF p[1] = "W" THEN Batches[p[2]] ELSE {},
                ws |-> {}, own |-> 0, out |-> "end", polls |-> 0, first |-> TRUE, live |-> FALSE, held |-> FALSE,
                snap |-> {}, rel |-> {}, cx |-> FALSE, done |-> FALSE, prot |-> FALSE, fl |-> FALSE,
-               e |-> 0, par |-> 0, wr |-> {}, dl |-> {}, rr |-> {}, cs |-> {}, blk |-> FALSE, tk |-> {}]
+               e |-> 0, par |-> 0, wr |-> {}, dl |-> {}, rr |-> {}, cs |-> {}, blk |-> FALSE, tk |-> {},
+               lw |-> 0, lp |-> FALSE]
 
 VARIABLES
-    clock, version, ranAt, relAt,
+    clock, version, ranAt, relAt, readAt,
     ent, run, inh, queued, wdef, failed, byPar, gated, spawned, suppIn,
     epOn, epPar, own, sub, settled, wlog, hooks, scope, nextE,
     undelivered,
@@ -115,7 +117,7 @@ VARIABLES
     ghost, retired, reflowAt, dueAt, broken,
     made, unseeded, linkAt, started, undecided, refreshDue, killed, spent, down, shut, dwait
 
-timeV == <<clock, version, ranAt, relAt>>
+timeV == <<clock, version, ranAt, relAt, readAt>>
 nodeX == <<wdef, failed, byPar, gated>>
 nodeV == <<ent, run, inh, queued, nodeX>>
 epV == <<epOn, epPar, own, sub, settled, wlog, hooks, scope, nextE>>
@@ -555,18 +557,20 @@ DeferProc(j) == <<"W", j>>
 \* node whose value was published after its parent's change, and so may have read it, that value's
 \* version (0: none). A body reads its parents while it runs, after its run's start. Nodes that may run
 \* with no change reaching them, created, keyed, reflowed or rerun as survivors, carry nothing: such a
-\* run's new value is not the write's.
+\* run's new value is not the write's. With Landing, a value may be read from readAt on, before its stamp.
+ReadFrom(r, t) == IF Landing /\ version[r] = t THEN IF readAt[r] < t THEN readAt[r] ELSE t ELSE t
 Carried(s, t) ==
     LET C[q \in Node] ==
             IF q = s THEN t
             ELSE IF q \in Async \cup Creations \cup Keyed \/ reflowAt[q] # 0 \/ dueAt[q] # 0 THEN 0
             ELSE IF q \notin made \/ q \in ghost \cup shut \/ Cardinality(Parents[q]) # 1 THEN 0
             ELSE LET r == CHOOSE x \in Parents[q] : TRUE
-                 IN IF C[r] > 0 /\ version[q] > C[r] THEN version[q] ELSE 0
+                 IN IF C[r] > 0 /\ version[q] > ReadFrom(r, C[r]) THEN version[q] ELSE 0
     IN C
-\* An outside write not yet delivered, or delivered in a root epoch after e: its change may reach a
-\* node of e's chains later, a reflow even with an older stamp.
+\* An outside write not yet delivered, landed and not yet stamped, or delivered in a root epoch after e:
+\* its change may reach a node of e's chains later, a reflow even with an older stamp.
 LaterWrite(e) == \/ undelivered # {}
+                 \/ \E p \in Procs : loc[p].lw # 0
                  \/ \E x \in epOn : x > e /\ \E y \in wlog[x] : Len(y) = 3
 \* Every node in `cs` a change of the outside write y reached has released a run started after it: the
 \* write's own children, and, until a later outside write is made (after one, a newer value may be
@@ -650,25 +654,52 @@ CloseEnd(p) ==
 (* batch that defers functions takes a scope token for each, attached to   *)
 (* its epoch (api.rs defer, protocol/defer.rs).                            *)
 
+\* commit (graph/node.rs) takes a change's stamp before it releases the value cell's lock, so a reader
+\* sees a new value only once its stamp is taken: a run that reads it publishes under a newer stamp.
+ReadsStamped == TRUE
+\* The clock after which a run may have read s's value: from where it lands, or where it is stamped.
+Landed(s) == IF ReadsStamped THEN readAt ELSE [readAt EXCEPT ![s] = clock]
+Stamped(s) == IF ReadsStamped THEN [readAt EXCEPT ![s] = clock] ELSE readAt
+
+\* handles.rs write: the write's commit stamps the new value, or with Landing puts it in the cell first
+\* and stamps it in W_Stamp; a derived node's reflow only takes a stamp (api.rs reflow).
+WStamp(s) ==
+    /\ clock' = clock + 1
+    /\ version' = [version EXCEPT ![s] = clock + 1]
+    /\ undelivered' = undelivered \cup {<<s, clock + 1>>}
+    /\ reflowAt' = IF s \in Derived \ Blocks THEN [reflowAt EXCEPT ![s] = clock + 1] ELSE reflowAt
+    /\ killed' = IF s \in Blocks THEN killed \cup {s} ELSE killed
+    /\ run' = IF s \in Blocks /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run
+
 W_Write(p) ==
-    /\ pc[p] = "w_apply"
+    /\ pc[p] = "w_apply" /\ loc[p].lw = 0
     /\ \E s \in loc[p].todo :
         /\ s \in made
         /\ IF s \in ghost
            THEN /\ loc' = [loc EXCEPT ![p].todo = @ \ {s}]
+                /\ UNCHANGED <<clock, version, readAt, undelivered, reflowAt, run, killed>>
+           ELSE IF Landing /\ s \in Sources \cup Blocks
+           THEN /\ readAt' = Landed(s)
+                /\ loc' = [loc EXCEPT ![p].todo = @ \ {s}, ![p].lw = s]
                 /\ UNCHANGED <<clock, version, undelivered, reflowAt, run, killed>>
-           ELSE /\ clock' = clock + 1
-                /\ version' = [version EXCEPT ![s] = clock + 1]
-                /\ undelivered' = undelivered \cup {<<s, clock + 1>>}
-                /\ reflowAt' = IF s \in Derived \ Blocks THEN [reflowAt EXCEPT ![s] = clock + 1] ELSE reflowAt
-                /\ killed' = IF s \in Blocks THEN killed \cup {s} ELSE killed
-                /\ run' = IF s \in Blocks /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run
+           ELSE /\ WStamp(s)
                 /\ loc' = [loc EXCEPT ![p].todo = @ \ {s}, ![p].ws = @ \cup {<<s, clock + 1>>}]
+                /\ UNCHANGED readAt
+    /\ UNCHANGED <<ranAt, relAt, ent, inh, queued, nodeX, epV, workV, spawned, suppIn, hookFree, anomaly, glitch, uw>>
+    /\ UNCHANGED <<ghost, retired, dueAt, broken, madeV, spent, down, shut, dwait, pc>>
+
+\* With Landing, the landed write takes its stamp.
+W_Stamp(p) ==
+    /\ pc[p] = "w_apply" /\ loc[p].lw # 0
+    /\ LET s == loc[p].lw IN
+       /\ WStamp(s)
+       /\ readAt' = Stamped(s)
+       /\ loc' = [loc EXCEPT ![p].lw = 0, ![p].ws = @ \cup {<<s, clock + 1>>}]
     /\ UNCHANGED <<ranAt, relAt, ent, inh, queued, nodeX, epV, workV, spawned, suppIn, hookFree, anomaly, glitch, uw>>
     /\ UNCHANGED <<ghost, retired, dueAt, broken, madeV, spent, down, shut, dwait, pc>>
 
 W_Deliver(p) ==
-    /\ pc[p] = "w_apply" /\ loc[p].todo = {}
+    /\ pc[p] = "w_apply" /\ loc[p].todo = {} /\ loc[p].lw = 0
     /\ LET e == nextE  ws == loc[p].ws  tg == {<<e, {}>>}  ds == Defers(p[2]) IN
        IF ws = {} /\ ds = {}
        THEN /\ pc' = [pc EXCEPT ![p] = "done"]
@@ -836,7 +867,7 @@ T_Start(p) ==
              ELSE /\ pc' = [pc EXCEPT ![p] = IF wake THEN "t_fdrain" ELSE "idle"]
                   /\ UNCHANGED <<ent, inh, run, suppIn, ranAt, failed, byPar, wdef, glitch, uw, broken, rl, cl, loc>>
                   /\ UNCHANGED <<started, undecided, refreshDue, spent>>
-    /\ UNCHANGED <<clock, version, relAt, epV, fr, plan, sp, hk, cd, sd, ev, spawned, undelivered, hookFree, anomaly, uw>>
+    /\ UNCHANGED <<clock, version, relAt, readAt, epV, fr, plan, sp, hk, cd, sd, ev, spawned, undelivered, hookFree, anomaly, uw>>
     /\ UNCHANGED <<ghost, retired, reflowAt, dueAt, made, unseeded, linkAt, killed, down, shut, dwait>>
 
 \* One poll of the body: it may write or reflow its targets and, when it ends (a generator: when it
@@ -865,18 +896,21 @@ T_Poll(p) ==
        \E chg \in BOOLEAN, wr \in SUBSET ((Targets[n] \cap made) \ (r.sup \cup ghost)), out \in Outs(n, loc[p].polls),
           chd \in SUBSET re :
          LET pub == chg /\ r.on /\ ~r.cx /\ n \notin ghost
+             \* With Landing, the item lands here and T_Stamp stamps it.
+             lands == Landing /\ pub
              k == Cardinality(wr) + (IF pub THEN 1 ELSE 0)
              St(t) == clock + Cardinality({u \in wr : u <= t})
-             mine == IF pub THEN clock + k ELSE 0
+             mine == IF pub /\ ~lands THEN clock + k ELSE 0
              res == {x \in re : Resumes(x)}
          IN /\ chg => /\ out = IF n \in Generators THEN "yield" ELSE "end"
                       /\ Children(n) # {} /\ n \in Changing
             /\ idle => ~chg /\ wr = {} /\ out = "end"
             /\ k = 0 \/ clock + k <= MaxClock
-            /\ clock' = clock + k
-            /\ version' = [x \in Node |-> IF x \in wr THEN St(x) ELSE IF x = n /\ pub THEN mine ELSE version[x]]
+            /\ clock' = clock + k - (IF lands THEN 1 ELSE 0)
+            /\ version' = [x \in Node |-> IF x \in wr THEN St(x) ELSE IF x = n /\ mine > 0 THEN mine ELSE version[x]]
+            /\ readAt' = IF lands THEN Landed(n) ELSE readAt
             /\ undelivered' = undelivered \cup {<<t, St(t)>> : t \in wr}
-                                \cup (IF pub /\ ~loc[p].first THEN {<<n, mine>>} ELSE {})
+                                \cup (IF mine > 0 /\ ~loc[p].first THEN {<<n, mine>>} ELSE {})
             /\ reflowAt' = [x \in Node |-> IF x \in wr /\ x \in Derived \ Blocks THEN St(x) ELSE reflowAt[x]]
             /\ killed' = killed \cup (wr \cap Blocks)
             /\ run' = [x \in Node |-> IF x \in wr /\ x \in Blocks /\ run[x].on THEN [run[x] EXCEPT !.cx = TRUE] ELSE run[x]]
@@ -889,7 +923,7 @@ T_Poll(p) ==
             /\ refreshDue' = refreshDue \cup chd
             /\ queued' = [x \in Node |-> queued[x] \/ x \in res]
             /\ spawned' = [x \in Node |-> spawned[x] \/ x \in res]
-            /\ loc' = [loc EXCEPT ![p].ws = {<<t, St(t)>> : t \in wr}, ![p].own = mine,
+            /\ loc' = [loc EXCEPT ![p].ws = {<<t, St(t)>> : t \in wr}, ![p].own = mine, ![p].lp = lands,
                                   ![p].out = out, ![p].polls = @ + 1, ![p].held = @ /\ out = "yield",
                                   ![p].cs = {<<x, "first">> : x \in newN} \cup {<<x, "refresh">> : x \in {y \in chd : ~OwesRun(y)}}]
             \* Waves under way at the new nodes' parents' roots are framed again, in the poll (reframe).
@@ -908,6 +942,18 @@ T_Fail(p) ==
     /\ pc' = [pc EXCEPT ![p] = "t_snap"]
     /\ UNCHANGED <<timeV, ent, run, inh, queued, wdef, byPar, gated, epV, workV, miscV, lifeV, newV>>
 
+\* With Landing, the item T_Poll landed takes its stamp (run/future.rs publish, graph/node.rs commit),
+\* after any link frames of the poll, which do not read it.
+T_Stamp(p) ==
+    /\ pc[p] = "t_snap" /\ loc[p].lp
+    /\ LET n == loc[p].n IN
+       /\ clock' = clock + 1
+       /\ version' = [version EXCEPT ![n] = clock + 1]
+       /\ readAt' = Stamped(n)
+       /\ undelivered' = IF loc[p].first THEN undelivered ELSE undelivered \cup {<<n, clock + 1>>}
+       /\ loc' = [loc EXCEPT ![p].lp = FALSE, ![p].own = clock + 1]
+    /\ UNCHANGED <<ranAt, relAt, nodeV, epV, workV, spawned, suppIn, hookFree, anomaly, glitch, uw, lifeV, newV, pc>>
+
 \* With OneEnd, end_first_poll (protocol/lifecycle.rs) takes a first poll that ended with nothing to
 \* deliver, by the run in flight, neither superseded nor cancelled, whose item need not reach epochs
 \* released already; the engine always does, so T_Snap does not.
@@ -921,7 +967,7 @@ OneEndCase(p) ==
 \* releases or folds its records and closes its tokens) and T_Fin (no successor) do, in that order;
 \* the drain then carries out the mark's releases with the end's spawns and resumes.
 T_End(p) ==
-    /\ pc[p] = "t_snap" /\ OneEndCase(p)
+    /\ pc[p] = "t_snap" /\ ~loc[p].lp /\ OneEndCase(p)
     /\ LET n == loc[p].n  s == NS(n)  sv == s.run.sv  it == loc[p].own
            Mk(e) == ~sv[e].rel
            sv2 == [e \in DOMAIN sv |-> [sv[e] EXCEPT !.rel = TRUE, !.ca = IF Mk(e) THEN Max(@, it) ELSE @, !.tok = 0]]
@@ -945,12 +991,12 @@ T_End(p) ==
                                 ![p].rel = {<<e, sv[e].wr>> : e \in {x \in DOMAIN sv : sv[x].rel}},
                                 ![p].cx = FALSE, ![p].done = FALSE, ![p].prot = FALSE, ![p].live = FALSE]
           /\ pc' = [pc EXCEPT ![p] = "t_fdrain"]
-    /\ UNCHANGED <<clock, version, ranAt, inh, wdef, failed, byPar, epV, fr, plan, hk, cd, sd, ev, miscV, lifeV, newV>>
+    /\ UNCHANGED <<clock, version, ranAt, readAt, inh, wdef, failed, byPar, epV, fr, plan, hk, cd, sd, ev, miscV, lifeV, newV>>
 
 \* after_poll's snapshot of the run under its node's lock. A run disposal tore down has nothing to
 \* deliver into: its writes go out as a batch of their own, which the model leaves to bodies without targets.
 T_Snap(p) ==
-    /\ pc[p] = "t_snap" /\ ~OneEndCase(p)
+    /\ pc[p] = "t_snap" /\ ~loc[p].lp /\ ~OneEndCase(p)
     /\ LET n == loc[p].n  r == run[n] IN
        IF r.on
        THEN /\ loc' = [loc EXCEPT ![p].snap = {<<e, r.sv[e].wr>> : e \in DOMAIN r.sv},
@@ -1066,7 +1112,7 @@ T_Mark(p) ==
                /\ cl' = [cl EXCEPT ![p] = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv /\ ~yld THEN sv[e].tok ELSE 0)]]
                /\ relAt' = IF first /\ s.run.on THEN [relAt EXCEPT ![n] = ranAt[n]] ELSE relAt
                /\ pc' = [pc EXCEPT ![p] = "t_mdrain"]
-               /\ UNCHANGED <<clock, version, ranAt, inh, queued, nodeX, epV, fr, plan, sp, hk, cd, sd, ev, rs>>
+               /\ UNCHANGED <<clock, version, ranAt, readAt, inh, queued, nodeX, epV, fr, plan, sp, hk, cd, sd, ev, rs>>
                /\ UNCHANGED <<miscV, lifeV, newV, loc>>
 
 \* poll_run after after_poll: an ended or failed run finalizes; a suspended or yielded one finalizes if
@@ -1258,7 +1304,7 @@ D_Rerun(p) ==
             /\ ev' = [ev EXCEPT ![p] = {<<c, e>> : c \in rr}]
             /\ pc' = [pc EXCEPT ![p] = "d_frame"]
             /\ UNCHANGED anomaly
-    /\ UNCHANGED <<version, ranAt, relAt, nodeV, epPar, settled, wlog, hooks, fr, plan, rl, sp, hk, cl, rs>>
+    /\ UNCHANGED <<version, ranAt, relAt, readAt, nodeV, epPar, settled, wlog, hooks, fr, plan, rl, sp, hk, cl, rs>>
     /\ UNCHANGED <<spawned, suppIn, undelivered, hookFree, glitch, uw, ghost, retired, reflowAt, broken, newV, loc>>
 
 -----------------------------------------------------------------------------
@@ -1266,14 +1312,15 @@ D_Rerun(p) ==
 ProcNext(p) ==
     \/ FrameStep(p) \/ SeedStep(p) \/ FrameEnd(p) \/ ReleaseStep(p) \/ ResumeStep(p) \/ DrainEnd(p)
     \/ CloseStep(p) \/ CloseEnd(p)
-    \/ W_Write(p) \/ W_Deliver(p) \/ C_Link(p) \/ C_Deliver(p) \/ S_Down(p)
-    \/ T_Pick(p) \/ T_Start(p) \/ T_Poll(p) \/ T_Fail(p) \/ T_Snap(p) \/ T_End(p) \/ T_Rec(p) \/ T_Child(p) \/ T_Mark(p)
+    \/ W_Write(p) \/ W_Stamp(p) \/ W_Deliver(p) \/ C_Link(p) \/ C_Deliver(p) \/ S_Down(p)
+    \/ T_Pick(p) \/ T_Start(p) \/ T_Poll(p) \/ T_Stamp(p) \/ T_Fail(p) \/ T_Snap(p) \/ T_End(p) \/ T_Rec(p) \/ T_Child(p) \/ T_Mark(p)
     \/ T_AfterMark(p) \/ T_Fin(p) \/ T_Resume(p) \/ T_Shut(p) \/ T_Drop(p) \/ T_Abandon(p)
     \/ H_Supp(p) \/ H_Seed(p) \/ H_Eval(p)
     \/ D_Start(p) \/ D_Mark(p) \/ D_Retire(p) \/ D_Rerun(p)
 
 Init ==
     /\ clock = 0 /\ version = [n \in Node |-> 0] /\ ranAt = [n \in Node |-> 0] /\ relAt = [n \in Node |-> 0]
+    /\ readAt = [n \in Node |-> 0]
     /\ ent = [n \in Node |-> EmptyF] /\ run = [n \in Node |-> NoRun] /\ inh = [n \in Node |-> EmptyF]
     /\ queued = [n \in Node |-> FALSE] /\ wdef = [n \in Node |-> 0] /\ failed = [n \in Node |-> FALSE]
     /\ byPar = [n \in Node |-> FALSE] /\ gated = [n \in Node |-> {}]
