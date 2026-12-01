@@ -192,6 +192,11 @@ Settle(n, e, s, w) ==
               ELSE [w0 EXCEPT !.rl = @ \cup RelToC(n, e, en.ca, en.wr, en.fm)]
     IN <<s2, [w1 EXCEPT !.cl[e] = @ + 1]>>
 
+\* entry_carry (protocol/propagate.rs): what a run taking or joined by an entry releases it with: its
+\* carry, raised to the node's version if that was published after the entry's change, by a run that
+\* may have read it, since a body reads its parents after its run's start.
+EntCa(n, en) == IF en.nw > 0 /\ version[n] > en.nw THEN Max(en.ca, version[n]) ELSE en.ca
+
 \* join_run (protocol/propagate.rs): the entry's epoch joins the run in flight, or the handover a
 \* superseded one left, whose successor releases it with its first item or when it ends; the entry's
 \* token goes with it.
@@ -201,8 +206,8 @@ Join(n, e, s, w) ==
                         !.wd = IF DOMAIN s.ent = {e} THEN 0 ELSE @]
         sv == IF s.run.on THEN s.run.sv ELSE s.inh
         rec == IF e \in DOMAIN sv
-               THEN [sv[e] EXCEPT !.tok = @ + 1, !.rel = FALSE, !.wr = @ \cup en.wr, !.ca = Max(@, en.ca), !.fm = @ \/ en.fm]
-               ELSE [tok |-> 1, rel |-> FALSE, wr |-> en.wr, ca |-> en.ca, fm |-> en.fm]
+               THEN [sv[e] EXCEPT !.tok = @ + 1, !.rel = FALSE, !.wr = @ \cup en.wr, !.ca = Max(@, EntCa(n, en)), !.fm = @ \/ en.fm]
+               ELSE [tok |-> 1, rel |-> FALSE, wr |-> en.wr, ca |-> EntCa(n, en), fm |-> en.fm]
         s2 == IF s.run.on THEN [s1 EXCEPT !.run.sv = Put(@, e, rec)] ELSE [s1 EXCEPT !.inh = Put(@, e, rec)]
         due == WholeDue(n, s2)
     IN <<IF due THEN [s2 EXCEPT !.q = TRUE] ELSE s2, [w EXCEPT !.rs = @ \cup s.gt, !.sp = IF due THEN @ \cup {n} ELSE @]>>
@@ -465,9 +470,12 @@ FrameEnd(p) ==
 
 \* release_children (protocol/propagate.rs), one child under its lock; or evaluate, for a seeded node.
 \* An uncounted release takes no wait: it merges into an entry the child has in e, or opens one if it
-\* carries a change newer than the child's last run start, any change while a run or handover of the
-\* child still owes an epoch, or the child's resilience sees its parents' failures; else it is dropped.
-Opens(c, m) == c \notin ghost /\ (m.ca > ranAt[c] \/ (m.ca > 0 /\ Unreleased(NS(c))) \/ c \in FailAny \cup FailAll)
+\* carries a change newer than the child's last run start, a change older than it while a run or
+\* handover of the child still owes an epoch or the child's version is newer than the change (its last
+\* run absorbed it: Decide joins that run, or settles with the version), or the child's resilience sees
+\* its parents' failures; else it is dropped.
+Opens(c, m) == c \notin ghost /\ (m.ca > ranAt[c] \/ (m.ca > 0 /\ (Unreleased(NS(c)) \/ version[c] > m.ca))
+                                  \/ c \in FailAny \cup FailAll)
 ReleaseStep(p) ==
     /\ pc[p] \in DrainPC
     /\ \E m \in rl[p] :
@@ -543,10 +551,35 @@ Pending(p, e) ==
 
 \* A function writer i's batch deferred, waiting for epoch e to settle.
 DeferProc(j) == <<"W", j>>
-\* The children of the nodes an outside batch wrote in e have released a run started after the write:
-\* what a deferred function waits for.
+\* The changes a write of s at t carries down s's chains of single parents: t at s, and at a synchronous
+\* node whose value was published after its parent's change, and so may have read it, that value's
+\* version (0: none). A body reads its parents while it runs, after its run's start. Nodes that may run
+\* with no change reaching them, created, keyed, reflowed or rerun as survivors, carry nothing: such a
+\* run's new value is not the write's.
+Carried(s, t) ==
+    LET C[q \in Node] ==
+            IF q = s THEN t
+            ELSE IF q \in Async \cup Creations \cup Keyed \/ reflowAt[q] # 0 \/ dueAt[q] # 0 THEN 0
+            ELSE IF q \notin made \/ q \in ghost \cup shut \/ Cardinality(Parents[q]) # 1 THEN 0
+            ELSE LET r == CHOOSE x \in Parents[q] : TRUE
+                 IN IF C[r] > 0 /\ version[q] > C[r] THEN version[q] ELSE 0
+    IN C
+\* An outside write not yet delivered, or delivered in a root epoch after e: its change may reach a
+\* node of e's chains later, a reflow even with an older stamp.
+LaterWrite(e) == \/ undelivered # {}
+                 \/ \E x \in epOn : x > e /\ \E y \in wlog[x] : Len(y) = 3
+\* Every node in `cs` a change of the outside write y reached has released a run started after it: the
+\* write's own children, and, until a later outside write is made (after one, a newer value may be
+\* that write's alone), the children of each node on its chains that carries it, all the way down.
+ChangesSeen(e, y, cs) ==
+    LET C == Carried(y[2], y[3]) IN
+    \A c \in cs : linkAt[c] < y[3] =>
+        /\ y[2] \in Parents[c] => relAt[c] >= y[3]
+        /\ ~LaterWrite(e) => \A q \in Parents[c] : C[q] > 0 => relAt[c] >= C[q]
+\* The nodes downstream of the nodes an outside batch wrote in e have released runs that saw the
+\* write's change: what a deferred function waits for.
 DeferSeen(e) ==
-    \A y \in wlog[e] : Len(y) = 3 => \A c \in (Derived \cap made) \ ghost : y[2] \in Parents[c] => relAt[c] >= y[3]
+    \A y \in wlog[e] : Len(y) = 3 => ChangesSeen(e, y, (Derived \cap made) \ ghost)
 
 \* close_tokens (graph/epoch.rs): the last open entry settles the epoch, which starts its cut reruns,
 \* each in a new child epoch, and fires its deferred functions, before the epoch's own count leaves the tree.
@@ -753,9 +786,9 @@ T_Start(p) ==
            take == {e \in DOMAIN s.ent : s.ent[e].rn /\ Ready(s.ent[e].w)}
            Rec(e) == IF e \in DOMAIN s.inh /\ e \in take
                      THEN [tok |-> s.inh[e].tok + 1, rel |-> FALSE, wr |-> s.inh[e].wr \cup s.ent[e].wr,
-                           ca |-> Max(s.inh[e].ca, s.ent[e].ca), fm |-> s.inh[e].fm \/ s.ent[e].fm]
+                           ca |-> Max(s.inh[e].ca, EntCa(n, s.ent[e])), fm |-> s.inh[e].fm \/ s.ent[e].fm]
                      ELSE IF e \in take
-                     THEN [tok |-> 1, rel |-> FALSE, wr |-> s.ent[e].wr, ca |-> s.ent[e].ca, fm |-> s.ent[e].fm]
+                     THEN [tok |-> 1, rel |-> FALSE, wr |-> s.ent[e].wr, ca |-> EntCa(n, s.ent[e]), fm |-> s.ent[e].fm]
                      ELSE s.inh[e]
            served == [e \in DOMAIN s.inh \cup take |-> Rec(e)]
            try == ~s.run.on /\ ~WholeWait(n, s) /\ st # "gated" /\ DOMAIN served # {}
@@ -1314,13 +1347,12 @@ ScopeConsistent ==
         version[q] <= ranAt[c] \/ <<q, version[q]>> \in undelivered
 
 \* flush in a writer's scope returns once its root epoch has no open work in its subtree; by then
-\* every child of a node it wrote or reflowed, linked before the write, has released a run started
-\* after it. Cut writers rerun later by design, so this holds without writes from bodies; a node its
-\* parents fail does not run.
+\* every node downstream of a node it wrote or reflowed, linked before the write, that the change
+\* reached has released a run started after it (ChangesSeen). Cut writers rerun later by design, so
+\* this holds without writes from bodies; a node its parents fail does not run.
 AbsorbedReleased == NoBodyWrites /\ Resilient =>
     \A e \in epOn : epPar[e] = 0 /\ sub[e] = 0 =>
-        \A y \in wlog[e] : Len(y) = 3 => \A c \in (Derived \cap made) \ (ghost \cup shut) :
-            y[2] \in Parents[c] /\ linkAt[c] < y[3] => relAt[c] >= y[3]
+        \A y \in wlog[e] : Len(y) = 3 => ChangesSeen(e, y, (Derived \cap made) \ (ghost \cup shut))
 
 \* Without writes from bodies, no glitch: by obligations without CutOff, by values under it (GlitchAt,
 \* Stale); a ghost's value no longer changes, and disposal reruns its survivors.

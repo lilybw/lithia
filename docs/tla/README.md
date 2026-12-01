@@ -59,8 +59,9 @@ error was found by then.
 - the walk cut-off (constant `CutOff`): an outside batch of writes alone leaves each written source
   whose region is solo (`Solo`: no node linked below it has two parents or `batches = WHOLE`)
   unframed, records its wave, and releases its children uncounted; an uncounted release opens an
-  entry only for a change the child has not seen (or a run still owing an epoch, or a resilience that
-  sees failures); framing upgrades the uncounted entries and records it meets; and a link under a
+  entry only for a change the child has not seen, a change its last run absorbed (while a run or
+  handover still owes an epoch, or once the child's version is newer than the change), or a
+  resilience that sees failures; framing upgrades the uncounted entries and records it meets; and a link under a
   source with a wave under way, or a seed in its region and epoch, frames the wave again from the
   source (Case N). Entries and records carry `fm` and releases `cn`, always `TRUE` without it.
 
@@ -87,7 +88,7 @@ the edge tests cover those.
 | `NoStuckWait`, `WaitsCounted` | A child waits on a parent only for releases that parent still owes it or has under way. |
 | `ObligationsHeld` | An unreleased obligation holds a token, so its epoch cannot settle before the release. |
 | `ScopeConsistent` | When the scope's count is zero (`flush` returns), every node's last run started after its parents' last changes, except changes not yet delivered, ghosts and nodes their parents fail. |
-| `AbsorbedReleased` | Without writes from bodies or resilience, once a root epoch's subtree has no open work (its writer's `flush` returns), every child of a node it wrote or reflowed has released a run that started after it. |
+| `AbsorbedReleased` | Without writes from bodies or resilience, once a root epoch's subtree has no open work (its writer's `flush` returns), every child of a node it wrote or reflowed has released a run that started after it; and until another outside write is made or delivered, so is every node further down: below each node on the written node's chains of single synchronous parents whose value was published after its parent's change, which it may have read, each child has released a run started after that value (`ChangesSeen`); a node that may run with no change reaching it (created, keyed, reflowed, a survivor) carries nothing. |
 | `NoGlitch` | Without writes from bodies, no run serving an epoch publishes its first item after a run of one of its children took that epoch: judged by values, as `CutOff` needs, since a wave framed again releases stamps already published. With `CutOff` off, the earlier form: no run starts on an entry while a parent still owes the epoch. |
 | `ResilienceConsistent` | When the scope's count is zero and no failure is still to be delivered, a node is failed through its parents exactly when its resilience gives way to their failures. |
 | `WholeTogether` | A `batches = WHOLE` node's run, started below the bound, leaves no entry of it waiting. |
@@ -100,7 +101,7 @@ the edge tests cover those.
 | `FirstRuns` | When the scope's count is zero, every created node whose creation is delivered has run, unless its parents fail it or a write stopped it, as a block, before it started. |
 | `RefreshRan` | When the scope's count is zero, every keyed node reclaimed with new captures has run since. |
 | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
-| `DeferAfterChanges` | A deferred function fires only once every child of a node its batch wrote has released a run started after the write. |
+| `DeferAfterChanges` | A deferred function fires only once every node its batch's writes reached, as `AbsorbedReleased` counts them, has released a run started after the change. |
 | `DefersRan` | When the scope's count is zero, every deferred function has run and delivered its writes. |
 | `Terminates` | Under weak fairness, every behaviour reaches a state with no work left. |
 
@@ -109,35 +110,36 @@ the edge tests cover those.
 | Model | Graph and load | States |
 | --- | --- | --: |
 | `MCDiamond` | A diamond under two outside writes: glitch freedom, supersession and handover. One side never changes its value. | `extended.yml` |
-| `MCSupersede` | A chain of synchronous nodes under two outside writes. | 36 801 |
-| `MCAsyncChain` | The same with an async middle node that polls twice: child epochs and protected runs. | ASYNC |
+| `MCSupersede` | A chain of synchronous nodes under two outside writes. | 50 769 |
+| `MCAsyncChain` | The same with an async middle node that polls twice: child epochs and protected runs. | 775 839 |
 | `MCSharedTarget` | Two runs serving one epoch write the same source, whose region is a chain. | `extended.yml` |
 | `MCWriteBack` | A body writes its own parent beside a join (Case P): cuts and cut reruns. | 1 277 |
 | `MCBinding` | A two-way binding of two sources: a write cycle through two writers. | 1 051 |
-| `MCAbsorb` | Two writers, each writing one parent of a join: a run started for one write reads the other before that write's epoch reaches it. | 52 417 |
-| `MCRecover` | An async node whose value changes and that may panic at any poll, under two writes: its child (`resilience = NONE`) fails while it is failed, and reruns once it recovers with a new value. | 382 377 |
+| `MCAbsorb` | Two writers, each writing one parent of a join: a run started for one write reads the other before that write's epoch reaches it. | 53 761 |
+| `MCRecover` | An async node whose value changes and that may panic at any poll, under two writes: its child (`resilience = NONE`) fails while it is failed, and reruns once it recovers with a new value. | 538 407 |
 | `MCResilience` | The same with a grandchild under `resilience = PARTIAL` on both, and values that never change, so a recovered child is restored without a run. | 116 805 |
 | `MCWhole` | A `batches = WHOLE` join of a source and an async node on it, under two writes: an epoch that becomes ready while the other still waits is deferred, and the run takes both. | 4 278 523 |
-| `MCGenerator` | A generator on a source, under two writes: an item keeps the run's epochs open until it ends, and a yield ends a replacement run's protection. | 189 285 |
+| `MCGenerator` | A generator on a source, under two writes: an item keeps the run's epochs open until it ends, and a yield ends a replacement run's protection. | 264 669 |
 | `MCCreator` | A source read by a creator and by the node its run created, under two writes: the created node waits while its creator may still replace it. | 377 877 |
 | `MCCreatorFramed` | The same with the created node under `batches = WHOLE`, so the writes are framed: the creator's one-step end wakes the node it gated. | 404 647 |
-| `MCReflow` | A write to a source and a reflow of the async node below it: the node reruns, a run already under way is waited for, and the child sees the reflow as a change. | REFLOW |
-| `MCReflowSync` | The same with a synchronous middle node: a reflow reaching it while its run is in flight waits for that run, which ends at its first poll in one step and must start a follow-up run. | 42 141 |
+| `MCReflow` | A write to a source and a reflow of the async node below it: the node reruns, a run already under way is waited for, and the child sees the reflow as a change. | 1 101 432 |
+| `MCReflowSync` | The same with a synchronous middle node: a reflow reaching it while its run is in flight waits for that run, which ends at its first poll in one step and must start a follow-up run. | 60 906 |
 | `MCReflowBack` | A child whose body reflows its parent (Case P with a reflow): the parent reruns on the child's chain, and the child, cut, reruns once the epoch settles. | 685 |
-| `MCDispose` | Disposing of a node a write reaches: its run is torn down, the child it fails (`disposed = FAIL`, `resilience = NONE`) fails, and the other survivor reruns. | DISPOSE |
-| `MCCreate` | A node created from outside below an async node a write reaches (Case N): its entries in the epochs its parent still owes wait for its seed, and it runs its first run. | 142 665 |
+| `MCDispose` | Disposing of a node a write reaches: its run is torn down, the child it fails (`disposed = FAIL`, `resilience = NONE`) fails, and the other survivor reruns. | 179 979 |
+| `MCCreate` | A node created from outside below an async node a write reaches (Case N): its entries in the epochs its parent still owes wait for its seed, and it runs its first run. | 262 058 |
 | `MCCreateFramed` | The same with its parent under `batches = WHOLE`, so the source's region is not solo and the write is framed: the new node's entries wait on the counted obligations its parent still owes. | 88 344 |
-| `MCCreateRun` | A node its creator's run creates, reading the creator, under two writes: it is seeded in the epochs the run serves, waits on the creator there, and starts once decided. | 134 991 |
+| `MCCreateRun` | A node its creator's run creates, reading the creator, under two writes: it is seeded in the epochs the run serves, waits on the creator there, and starts once decided. | 136 773 |
 | `MCKeyedRerun` | A keyed node without parents that its creator's runs reclaim, under two writes: it waits until reclaimed, and a reclaim with new captures reruns it, also while a run of its is under way. | 81 225 |
 | `MCBlock` | An async source block, created from outside, and its child, under a write: the write stops the block, before it starts or while it runs, and its late items are discarded. | 30 034 |
 | `MCDefer` | A writer of a source an async node reads defers a function that writes the source again: the function runs once the writer's epoch has settled, and `flush` waits for it. | 821 |
 | `MCShutdown` | An async node and its child (`resilience = NONE`) under a write while the runtime shuts down: dropped tasks give their nodes up, which fail, their children fail with them, and `flush` returns. | 1 033 |
-| `MCCutChain` | A source over a reader and its child under two writes: each write goes unframed, its wave opening entries as it goes, and a reader keeping its value stops it. | 36 801 |
+| `MCCutChain` | A source over a reader and its child under two writes: each write goes unframed, its wave opening entries as it goes, and a reader keeping its value stops it. | 50 769 |
 | `MCCutJoin` | Case N: a run an unframed write released creates a join of its node and that node's child while the wave is on its way to the child; the link frames the wave again. | 1 328 |
 | `MCCutChild` | Case N with one parent: the created node's parent is still to be reached by the wave, and its seed lands in the wave's epoch. | 1 295 |
 | `MCCutKeyed` | A keyed node in the region, reclaimed with new captures by the run of a second write: its refresh seed frames the wave again. | `extended.yml` |
 | `MCCutWriteBack` | A body in the region writes the region's source again, framing the epoch over the wave's uncounted work. | 947 |
-| `MCCutReflow` | A body reflows a node of the region in the wave's epoch. | 52 237 |
+| `MCCutReflow` | A body reflows a node of the region in the wave's epoch. | 59 764 |
+| `MCCutAbsorb` | A source and its reader under three writes: a run for the first reads the second and the third supersedes it, so the second's uncounted release finds its change in the handover. | `extended.yml` |
 | `MCCutFail` | A node that may panic over a child under `resilience = NONE` and a grandchild under `PARTIAL`, under two writes: an uncounted release still tells them. | 13 533 |
 | `MCCutJoinBeside`, `MCCutChildBeside` | `MCCutJoin` and `MCCutChild` with the creator beside the region, not in its chain. | `extended.yml` |
 | `MCCutOutside` | A join in the region created from outside while the wave is on its way. | `extended.yml` |
@@ -287,6 +289,44 @@ two shared cores, where TLC's time is given; the states are those explored when 
 | A run start closes a stopped block's epochs | `BlocksStop` | `MCBlock` | 116, 1 s |
 | A deferred function fires once its epoch has settled | `DeferAfterChanges` | `MCDefer` | 7, 1 s |
 | A deferred function holds a scope token until its writes are delivered | `TreeCounts`, and `DefersRan` without it | `MCDefer` | 35, 1 s |
+
+A review of rc.2 (2026-12-01) found that `AbsorbedReleased` and `DeferAfterChanges` checked only the
+written node's children, and `ScopeConsistent` one count for every scope at once, so no property saw a
+change that reached a node but not the nodes below it before its writer's `flush` returned. Both now
+follow the change down the written node's chains of single synchronous parents (`ChangesSeen`), and
+found two faults in rc.2's engine, each fixed in both with a loom model that fails without the fix:
+
+1. An uncounted release whose change the child's last run had absorbed was dropped once that run had
+   released, though its item had gone out only in another writer's epoch: the second writer's
+   `flush` returned before the node below had run on a value that includes its write.
+   `AbsorbedReleased` fails on `MCCutChain` (2 018 states, 3 s). Such a release now opens the child's
+   entry while the child's version is newer than the change, and `Decide` settles it with that
+   version, as it does a framed one; a child whose value is older than the change still stops it.
+   Loom model `a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain`, kept mutation W19.
+2. A body reads its parents after its run starts, so a run can read a change stamped after its
+   start. The change's own entry then reruns the node, whose equal value released nothing, while the
+   value that includes the change had gone out only in the first run's epoch: framed or not, `flush`
+   returned early. With carried changes judged by when a value was published, not when its run
+   started, `AbsorbedReleased` fails on `MCCutChain` (26 013 states, depth 27, 56 s). An entry a run
+   takes or joins now releases with at least the node's version when that version is newer than the
+   entry's change (`entry_carry`, `EntCa`). Loom model
+   `a_change_read_after_its_run_started_reaches_the_end_of_the_chain`, kept mutation W20.
+
+The edge test of W6 no longer caught its mutation at rc.2: its `flush` now runs the successor itself
+on the fast path before it returns, so settling beside the handover went unseen. The loom model
+`a_change_absorbed_by_a_superseded_run_waits_for_its_successor` catches it, framed; `MCCutAbsorb`
+checks the handover under the cut-off.
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| An uncounted release opens an entry while the child's version is newer than its change (1) | `AbsorbedReleased` | `MCCutChain`, `MCSupersede` | 2 018, 3 s |
+| An entry a run takes or joins releases with a newer version (2) | `AbsorbedReleased` | `MCCutChain`, `MCSupersede` | 26 013, 56 s |
+| An uncounted release opens an entry while a run or handover of the child owes an epoch | `AbsorbedReleased` | `MCCutChain` | 917, 2 s |
+| An absorbed change joins a handover, unframed | `AbsorbedReleased` | `MCCutAbsorb` | 343 635, 11 min |
+| An absorbed change joins the run in flight (finding 4, rerun) | `AbsorbedReleased` | `MCAbsorb` | 3 319, 6 s |
+
+The rows of the H16 table above for links, resilience and seeds fail as before (`MCCutJoin` 26 and
+526, `MCCutFail` 4 682, `MCCutReflow` 1 432 states).
 
 Two rules guard framed regions only, and stop failing models whose sources are now solo, so each
 has a twin of its old model whose source is not: linking opens entries only for counted obligations,

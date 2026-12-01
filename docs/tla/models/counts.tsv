@@ -1,20 +1,20 @@
 # Distinct states and depth of each model's complete search, which .github/scripts/tlc.py checks.
 # A model or spec change that moves them is recorded with `tlc.py MODEL --record` in the same commit.
 # A model too large to finish is `bounded` with the minutes TLC explores it for.
-MCAbsorb	52417	49
-MCAsyncChain	578391	87
+MCAbsorb	53761	49
+MCAsyncChain	775839	88
 MCBinding	1051	57
 MCBlock	30034	58
-MCCreate	142665	63
+MCCreate	262058	68
 MCCreateFramed	88344	60
-MCCreateRun	134991	75
+MCCreateRun	136773	75
 MCCreator	377877	61
 MCCreatorFramed	404647	65
-MCCutChain	36801	45
+MCCutChain	50769	45
 MCCutChild	1295	49
 MCCutFail	13533	45
 MCCutJoin	1328	51
-MCCutReflow	52237	61
+MCCutReflow	59764	61
 MCCutWriteBack	947	58
 MCDefer	821	49
 MCDiamond	bounded	270
@@ -24,16 +24,16 @@ MCDispose	179979	69
 MCFastRise	1211	15
 MCGeneration	78358	24
 MCGenerationFast	101780	24
-MCGenerator	189285	65
+MCGenerator	264669	66
 MCKeyed	53870	24
 MCKeyedFast	87730	24
 MCKeyedRerun	81225	66
 MCLateChild	13842	19
 MCLateChildFast	12695	17
-MCRecover	382377	89
-MCReflow	706974	79
+MCRecover	538407	90
+MCReflow	1101432	80
 MCReflowBack	685	58
-MCReflowSync	42141	47
+MCReflowSync	60906	47
 MCResilience	116805	101
 MCReturn	23240	19
 MCReturnFast	36236	21
@@ -41,7 +41,7 @@ MCScoped	77166	23
 MCScopedFast	117418	24
 MCShutdown	1033	43
 MCSkip	2840	16
-MCSupersede	36801	45
+MCSupersede	50769	45
 MCWriteBack	1277	63
 MCWriter	66731	26
 MCWriterFast	91167	25
