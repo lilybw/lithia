@@ -1,0 +1,40 @@
+{
+  "base": "876162faeaea5cf61f42d6bd5764e990df8d03d9",
+  "commit": "add53acfcf7c5ebf3918ebeb69a8a929617dd5d3",
+  "step": "7",
+  "machine": "claude-cloud",
+  "cpus": 1,
+  "method": "callgrind Ir, (110 - 10 fixed iterations) / 100, every thread; the table printed by instructions.py --no-write, rounded to whole instructions",
+  "instructions_per_iteration": {
+    "deep": {
+      "base": 802442.0,
+      "branch": 419212.0,
+      "ratio": 0.5224203119976273
+    },
+    "broad": {
+      "base": 9502304.0,
+      "branch": 4106295.0,
+      "ratio": 0.4321367744075542
+    },
+    "diamonds": {
+      "base": 259265.0,
+      "branch": 152958.0,
+      "ratio": 0.5899677935702853
+    },
+    "tree": {
+      "base": 74502.0,
+      "branch": 44286.0,
+      "ratio": 0.5944269952484497
+    },
+    "avoidable": {
+      "base": 161873.0,
+      "branch": 9917.0,
+      "ratio": 0.06126407739400641
+    },
+    "create": {
+      "base": 50362922.0,
+      "branch": 46988720.0,
+      "ratio": 0.9330022590825846
+    }
+  }
+}

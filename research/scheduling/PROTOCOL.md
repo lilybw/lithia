@@ -43,6 +43,8 @@ research/scheduling/
   ADOPTION.md                   what the adoption pull request (1.0.0-rc.2) must carry
   survey/                       phase 1's reports: profile, literature, code review
   run_all.py                    every experiment × core count × repeat, on one machine
+  marketing.py                  the README's comparison set on one machine, every library on mimalloc
+  marketing/<machine>/          that set, measured on an engine branch (research data until published)
   instructions.py               instructions per iteration under callgrind, branch against BASE
   ab_time.py                    two harness binaries timed against each other, interleaved
   charts.py                     comparisons/<host>/ from the results
@@ -190,3 +192,4 @@ They are typed Python, checked with
 | `settle-loop` | done (wave 2, on H4) | adopt as a small local gain; H8 as stated disproved | H8: a direct loop for unchanged releases |
 | `h1h2-combined` | done (attempt 4) | adopt attempt 4 in place of H1 alone | H1 and H2 together |
 | `walk-cutoff` | done (on H4) | adopt once the extended TLC run passes (run 46546263737) | H16: no framing walk below a node whose downstream has no diamond |
+| `rc2` | done; measured on minas-tirith, 1 to 32 CPUs | 1.0.0-rc.2's engine (ADOPTION.md, Measured) | H4–H7, H1 and H2 (attempt 4) and H16 combined |

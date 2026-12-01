@@ -313,3 +313,24 @@ A textual check (2026-11-30): each engine diff was applied three-way onto H4+H5 
 
 - Spec §15 says 10 allocations per run; `docs/BENCHMARKS.md` says 3.2. Bring §15 up to date with
   whatever the adopted changes measure.
+
+## Measured
+
+On minas-tirith (Ryzen 9 7950X3D, 16 cores, 32 threads, Windows 11; `run_all.py --only baseline,rc2`,
+3 interleaved repeats, system allocator; `comparisons/minas-tirith/`), rc.2 (d5f4709) against rc.1:
+
+- Every synchronous case is faster at every core count, and rc.2's times no longer grow with cores:
+  deep 2.2–2.7×, diamonds 2–4×, tree 2.8–5.7×, avoidable 18–33×, broad 1.5–1.9×; create 4–12% faster.
+- Fan-outs of heavy nodes are slower at 4 to 16 CPUs: 30–300 nodes of 20 000 rounds +4–17%, 64 nodes of
+  10 000–20 000 rounds +3–18%, the `parallel` case +15% at 8 CPUs (just beyond noise). The writer runs a
+  step's runs itself until it has measured one as heavy or spent its slice. Follow-up: remember a node's
+  measured weight across writes.
+- A run on N CPUs is pinned to the first N logical processors; Windows numbers a core's two threads next
+  to each other, so 2 CPUs are most likely one core's two threads.
+
+`marketing/minas-tirith/` is the comparison set on mimalloc from the same engine. On mimalloc, Dioxus
+is level with rc.2 on deep (32.3 against 32.9 µs) and tree, and ahead on diamonds; the system heap had
+made rc.2 look ahead. The set reads `lithia-core` 1.0.0-rc.1, the version `research/scheduling/rc2`
+declares, so it is not published: the set for `docs/comparative/<machine>` is measured again with
+`marketing.py --engine` on the final rc.2 branch once it carries the comparison harness (after #5 or
+with it) and the commit-stamp fix.
