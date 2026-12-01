@@ -65,9 +65,18 @@ then.
   handover still owes an epoch, or once the child's version is newer than the change), or a
   resilience that sees failures; framing upgrades the uncounted entries and records it meets; and a link under a
   source with a wave under way, or a seed in its region and epoch, frames the wave again from the
-  source (Case N). Entries and records carry `fm` and releases `cn`, always `TRUE` without it.
+  source (Case N). Entries and records carry `fm` and releases `cn`, always `TRUE` without it;
+- a commit's two halves (constant `Landing`): an outside write of a source or block, and a body's
+  item, put the value in the node's cell in one step and take its stamp in the next (`W_Stamp`,
+  `T_Stamp`). `readAt` holds the clock reading from which a run may have read a node's value, which
+  `ChangesSeen` judges carriers by; `ReadsStamped`, the engine's rule, makes it the stamp's own step,
+  since `commit` holds the value cell's lock across the swap and the stamp. A body's writes to its
+  targets and reflows stay one step.
 
 The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
+`Landing` is off in every model but `MCLanding`: under `ReadsStamped` the step that lands a value
+changes nothing another step reads, so it only adds interleavings (51 752 states against `MCCutChain`'s
+50 769).
 With both `FALSE` the spec is the one before them, next-state relation and all: `counts.tsv` at
 1.0.0-rc.1 holds those models' counts, which the combined spec reproduces.
 
@@ -90,7 +99,7 @@ the edge tests cover those.
 | `NoStuckWait`, `WaitsCounted` | A child waits on a parent only for releases that parent still owes it or has under way. |
 | `ObligationsHeld` | An unreleased obligation holds a token, so its epoch cannot settle before the release. |
 | `ScopeConsistent` | When the scope's count is zero (`flush` returns), every node's last run started after its parents' last changes, except changes not yet delivered, ghosts and nodes their parents fail. |
-| `AbsorbedReleased` | Without writes from bodies or resilience, once a root epoch's subtree has no open work (its writer's `flush` returns), every child of a node it wrote or reflowed has released a run that started after it; and until another outside write is made or delivered, so is every node further down: below each node on the written node's chains of single synchronous parents whose value was published after its parent's change, which it may have read, each child has released a run started after that value (`ChangesSeen`); a node that may run with no change reaching it (created, keyed, reflowed, a survivor) carries nothing. |
+| `AbsorbedReleased` | Without writes from bodies or resilience, once a root epoch's subtree has no open work (its writer's `flush` returns), every child of a node it wrote or reflowed has released a run that started after it; and until another outside write is made or delivered, so is every node further down: below each node on the written node's chains of single synchronous parents whose value was published after its parent's change, which it may have read, each child has released a run started after that value (`ChangesSeen`); a node that may run with no change reaching it (created, keyed, reflowed, a survivor) carries nothing. With `Landing`, a value published after its parent's value became readable carries it, and a write landed but not stamped counts as a later write. |
 | `NoGlitch` | Without writes from bodies, no run serving an epoch publishes its first item after a run of one of its children took that epoch: judged by values, as `CutOff` needs, since a wave framed again releases stamps already published. With `CutOff` off, the earlier form: no run starts on an entry while a parent still owes the epoch. |
 | `ResilienceConsistent` | When the scope's count is zero and no failure is still to be delivered, a node is failed through its parents exactly when its resilience gives way to their failures. |
 | `WholeTogether` | A `batches = WHOLE` node's run, started below the bound, leaves no entry of it waiting. |
@@ -142,6 +151,7 @@ the edge tests cover those.
 | `MCCutWriteBack` | A body in the region writes the region's source again, framing the epoch over the wave's uncounted work. | 947 |
 | `MCCutReflow` | A body reflows a node of the region in the wave's epoch. | 59 764 |
 | `MCCutAbsorb` | A source and its reader under three writes: a run for the first reads the second and the third supersedes it, so the second's uncounted release finds its change in the handover. | `extended.yml` |
+| `MCLanding` | `MCCutChain` with `Landing` on: a run of the reader may read the second write while it lands, before its stamp. | 51 752 |
 | `MCCutFail` | A node that may panic over a child under `resilience = NONE` and a grandchild under `PARTIAL`, under two writes: an uncounted release still tells them. | 13 533 |
 | `MCCutJoinBeside`, `MCCutChildBeside` | `MCCutJoin` and `MCCutChild` with the creator beside the region, not in its chain. | `extended.yml` |
 | `MCCutOutside` | A join in the region created from outside while the wave is on its way. | `extended.yml` |
@@ -313,6 +323,15 @@ found two faults in rc.2's engine, each fixed in both with a loom model that fai
    takes or joins now releases with at least the node's version when that version is newer than the
    entry's change (`entry_carry`, `EntCa`). Loom model
    `a_change_read_after_its_run_started_reaches_the_end_of_the_chain`, kept mutation W20.
+3. Found by loom in the same review, not by TLC, as `Scheduling.tla` committed in one step: `commit`
+   put a value in the cell before it took its stamp, so a run could read the value first and publish
+   under an older stamp than the change's. Then no stamp showed that the run had absorbed the change,
+   and the writer's `flush` returned before the nodes below had run on that run's value (loom model
+   `a_change_read_as_it_lands_reaches_the_end_of_the_chain`). `Landing` splits a commit into the
+   step that lands the value and the step that stamps it; with the value readable from where it
+   lands (`ReadsStamped` false), `AbsorbedReleased` fails on `MCLanding` (58 732 states, depth 30, 92 s), on loom's trace.
+   `commit` now takes its stamp and stores its version before it releases the value cell's lock;
+   kept mutation W21.
 
 The edge test of W6 no longer caught its mutation at rc.2: its `flush` now runs the successor itself
 on the fast path before it returns, so settling beside the handover went unseen. The loom model
@@ -326,6 +345,7 @@ checks the handover under the cut-off.
 | An uncounted release opens an entry while a run or handover of the child owes an epoch | `AbsorbedReleased` | `MCCutChain` | 917, 2 s |
 | An absorbed change joins a handover, unframed | `AbsorbedReleased` | `MCCutAbsorb` | 343 635, 11 min |
 | An absorbed change joins the run in flight (finding 4, rerun) | `AbsorbedReleased` | `MCAbsorb` | 3 319, 6 s |
+| A value is readable only once its stamp is taken (3, `ReadsStamped`) | `AbsorbedReleased` | `MCLanding` | 58 732, 92 s |
 
 The rows of the H16 table above for links, resilience and seeds fail as before (`MCCutJoin` 26 and
 526, `MCCutFail` 4 682, `MCCutReflow` 1 432 states).
@@ -516,7 +536,7 @@ place of `Terminates`, `NotStuck`, which fails on any state that is neither quie
 Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S35, L1–L9), which `extended.yml` runs against their own models; `tla_mutations.py --tier quick`
+(S1–S36, L1–L9), which `extended.yml` runs against their own models; `tla_mutations.py --tier quick`
 runs each against the quick tier. On 2026-12-01 it caught 40 of the 44, all four that fail only
 `Terminates` among them, through `NotStuck`. It missed S5 and S35, an absorbed change that joins a
 handover, which `MCWhole` and `MCCutAbsorb` reach only after 775 477 and 343 635 states, and L2 and L4,

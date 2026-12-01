@@ -281,6 +281,12 @@ MUTATIONS: list[SpecMutation] = [
         r"THEN IF en0.nw > 0 /\ Unreleased(sx)", r"THEN IF en0.nw > 0 /\ Unreleased(sx) /\ sx.run.on",
         "MCCutAbsorb", "AbsorbedReleased",
     ),
+    # The commit-stamp fix (rc.2): a value lands a step before its stamp under Landing.
+    SpecMutation(
+        "S36", "A value is readable only once its stamp is taken (3, `ReadsStamped`)", "Scheduling.tla",
+        "ReadsStamped == TRUE", "ReadsStamped == FALSE",
+        "MCLanding", "AbsorbedReleased",
+    ),
     SpecMutation(
         "L1", "Creation holds no ghost", "Lifetimes.tla",
         r"IF Supportable(n) /\ n \notin ghost THEN", r"IF Supportable(n) THEN",

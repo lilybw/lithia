@@ -253,3 +253,49 @@ fn a_change_absorbed_by_a_superseded_run_waits_for_its_successor() {
         other.join().unwrap();
     });
 }
+
+/// A run of the middle node of a chain reads a write as soon as its value is in the cell; the
+/// write's commit takes its stamp only then, under the cell's lock, so the run publishes under a
+/// newer stamp and the write's own run of that node, equal, releases the end of the chain with it
+/// (spec §6.4, §7.2 Settling unchanged).
+#[test]
+fn a_change_read_as_it_lands_reaches_the_end_of_the_chain() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        // Set until the first runs are done, so they do not wait.
+        let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
+        let (s, d): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
+            let s: SourceNode<i32> = node!(0);
+            let started: Arc<AtomicBool> = started.clone();
+            let c: DerivedNode<i32> = node!(|s| {
+                // The run for `s = 1`, the first since the mark was cleared, waits to read `s = 2`.
+                if !started.swap(true, Ordering::SeqCst) {
+                    while *s.get() != 2 {
+                        loom::thread::yield_now();
+                    }
+                }
+                *s.get() * 2
+            });
+            let d: DerivedNode<i32> = node!(|c| *c.get() + 1);
+            (s, d)
+        });
+        scope.flush();
+        // Cleared for the run the first write starts.
+        started.store(false, Ordering::SeqCst);
+        let other: loom::thread::JoinHandle<()> = {
+            let (s, d, started): (SourceNode<i32>, DerivedNode<i32>, Arc<AtomicBool>) =
+                (s.clone(), d.clone(), started.clone());
+            loom::thread::spawn(move || {
+                // Written once that run has started.
+                ModelScope::new().flush_batch(|| {
+                    wait_for(&started);
+                    s.set(2);
+                });
+                assert_eq!(*d.get(), 5, "flush returned before the chain's end saw the run that read s = 2");
+            })
+        };
+        scope.flush_batch(|| s.set(1));
+        other.join().unwrap();
+        assert_eq!(*d.get(), 5);
+    });
+}

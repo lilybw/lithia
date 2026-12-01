@@ -235,12 +235,27 @@ impl<T> ArcCell<T> {
     }
 
     /// Puts `value` in place of the current value and returns that, if this cell holds the only
-    /// reference to it; otherwise returns `value`, the cell unchanged.
-    pub(crate) fn replace_unique(&self, value: T) -> Result<T, T> {
+    /// reference to it, with what `then` returns, called before the lock is released; else `value`.
+    #[inline]
+    pub(crate) fn replace_unique_then<R>(&self, value: T, then: impl FnOnce() -> R) -> Result<(T, R), T> {
         #[cfg(not(lithia_loom))]
-        return replace_in(&mut self.0.write(), value);
+        let mut slot: parking_lot::RecursiveRwLockWriteGuard<'_, Slot<T>> = self.0.write();
         #[cfg(lithia_loom)]
-        return replace_in(&mut self.0.lock(), value);
+        let mut slot: MutexGuard<'_, Slot<T>> = self.0.lock();
+        let old: T = replace_in(&mut slot, value)?;
+        Ok((old, then()))
+    }
+
+    /// Replaces the value, returning the previous one with what `then` returns, called before the
+    /// lock is released.
+    #[inline]
+    pub(crate) fn swap_then<R>(&self, value: Slot<T>, then: impl FnOnce() -> R) -> (Slot<T>, R) {
+        #[cfg(not(lithia_loom))]
+        let mut slot: parking_lot::RecursiveRwLockWriteGuard<'_, Slot<T>> = self.0.write();
+        #[cfg(lithia_loom)]
+        let mut slot: MutexGuard<'_, Slot<T>> = self.0.lock();
+        let previous: Slot<T> = std::mem::replace(&mut *slot, value);
+        (previous, then())
     }
 
     /// Replaces the value; the previous one drops here.
@@ -249,7 +264,7 @@ impl<T> ArcCell<T> {
     }
 }
 
-/// `ArcCell::replace_unique` on the locked slot: `get_mut` proves no other `Arc` or `Weak` is left.
+/// `ArcCell::replace_unique_then` on the locked slot: `get_mut` proves no other `Arc` or `Weak` is left.
 fn replace_in<T>(slot: &mut Slot<T>, value: T) -> Result<T, T> {
     match slot.as_mut().and_then(std::sync::Arc::get_mut) {
         Some(current) => Ok(std::mem::replace(current, value)),
