@@ -65,3 +65,4 @@ Plain-node overhead counts as a difference only beyond ±0.5%, what a case moves
 | `parent-filter` | done (attempt 1 of PH1, before the hub) | reject: +1.2–3% on plain nodes | PH1 with the filter in the parent's release |
 | `versions` | done (`1e37724`) | adopt | PH1: one value, a version per port, the filter on the child's side |
 | `reserved` | done but for TLA+ (stacked on `versions`, `de1e638`) | adopt once the TLA+ gate passes | PH4: status and failure as reserved ports |
+| `access` | done (stacked on `reserved`, `e288810`) | adopt, with `reserved` | PH7: lithion's access module, named for its surface's hash; ports as types |

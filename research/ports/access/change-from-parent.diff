@@ -1,0 +1,1016 @@
+diff --git a/.claude/tools/outline.py b/.claude/tools/outline.py
+index aeff132..844c248 100755
+--- a/.claude/tools/outline.py
++++ b/.claude/tools/outline.py
+@@ -172,6 +172,7 @@ class Rust:
+     toks: list[Token]
+     public: bool
+     stub: bool = False  # Rust-like: `;` after signatures, braces around bodies, `// L<n>` for lines
++    values: bool = False  # keeps the values of constants and statics
+     out: list[str] = field(default_factory=list)
+ 
+     def group_end(self, i: int) -> int:
+@@ -322,11 +323,14 @@ class Rust:
+                 h = self.scan(j, end, "{;", angles=True, braces=False)
+             head: str = self.flat(start, h)
+             after: int = h + 1
++            kept: bool = self.values and kw in ("const", "static")
+             opens: bool = h < end and self.toks[h].text == "{"
+             if opens:
+                 after = self.group_end(h)
+             elif h < end and self.toks[h].text == "=":
+                 after = self.scan(h, end, ";", angles=False, braces=True) + 1
++                if kept:
++                    head = f"{head} = {self.flat(h + 1, after - 1)}"
+             if kw == "use" and not public:
+                 return after
+             if kw == "impl":
+@@ -357,7 +361,7 @@ class Rust:
+                             self.emit(depth + 1, n, member, item=False)
+                     self.emit(depth, last, "}", item=False)
+             else:
+-                self.emit(depth, line, head if len(head) <= 200 else head[:197] + "...", end=";")
++                self.emit(depth, line, head if len(head) <= 200 or kept else head[:197] + "...", end=";")
+             return after
+         if kw == "macro_rules" and j + 3 < end:
+             k: int = self.group_end(j + 3)
+@@ -396,9 +400,9 @@ class Rust:
+             self.emit(depth, attrs[0][0], " ".join(a for _, a in attrs), item=False)
+ 
+ 
+-def outline_rust(src: str, public: bool, stub: bool = False) -> list[str]:
++def outline_rust(src: str, public: bool, stub: bool = False, values: bool = False) -> list[str]:
+     """The outline of a Rust file: numbered lines, or with `stub` a Rust-like skeleton."""
+-    rust: Rust = Rust(src.splitlines(), lex_rust(src), public, stub)
++    rust: Rust = Rust(src.splitlines(), lex_rust(src), public, stub, values)
+     rust.items(0, len(rust.toks), 0, False)
+     return rust.out
+ 
+diff --git a/.claude/tools/test_outline.py b/.claude/tools/test_outline.py
+index 5cea788..7e7fe97 100644
+--- a/.claude/tools/test_outline.py
++++ b/.claude/tools/test_outline.py
+@@ -111,6 +111,15 @@ class RustOutline(unittest.TestCase):
+         for absent in ("LIMIT", "tricky", "fn private", "macro_rules", "fn works"):
+             self.assertNotIn(absent, out)
+ 
++    def test_values_of_constants(self) -> None:
++        src: str = "pub struct P(u8);\nimpl P {\n    pub const MAX: u8 = 62;\n    pub fn get(self) -> u8 { self.0 }\n}\npub static NAME: &str = \"p\";\n"
++        self.assertEqual(
++            outline_rust(src, True, values=True),
++            ["    1 pub struct P(u8)", "    2 impl P", "    3   pub const MAX: u8 = 62",
++             "    4   pub fn get(self) -> u8", '    6 pub static NAME: &str = "p"'],
++        )
++        self.assertIn("    3   pub const MAX: u8", outline_rust(src, True))
++
+ 
+ class PythonOutline(unittest.TestCase):
+     def test_functions_classes_and_annotations(self) -> None:
+diff --git a/.github/scripts/access.py b/.github/scripts/access.py
+new file mode 100755
+index 0000000..c71bcb6
+--- /dev/null
++++ b/.github/scripts/access.py
+@@ -0,0 +1,133 @@
++#!/usr/bin/env python3
++# SPDX-FileCopyrightText: 2026 lithia Authors
++# SPDX-License-Identifier: MPL-2.0
++
++"""Names each crate's access module for a hash of its surface's outline (research/ports, PH7).
++
++  access.py           rewrites crates/lithia/src/access/generated.rs, and the old hash where crates name it
++  access.py --check   fails if generated.rs does not name the current hashes
++  access.py --hash    prints each surface's hash
++
++A surface's hash covers its public items, their doc comments and the values of its constants, in the
++outline outline.py makes of them; line numbers, bodies and private items leave it unchanged.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import re
++import sys
++from pathlib import Path
++
++ROOT: Path = Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(ROOT / ".claude/tools"))
++from outline import outline_rust  # noqa: E402
++
++ACCESS: Path = ROOT / "crates/lithia/src/access"
++GENERATED: Path = ACCESS / "generated.rs"
++# Each crate built on lithia, with the files that make up its surface; `access/<crate>.rs` comes first.
++SURFACES: dict[str, list[str]] = {"lithion": ["lithion.rs", "ports.rs"]}
++NAMED: re.Pattern[str] = re.compile(r"pub mod __(\w+)_access_([0-9a-f]{8})")
++
++
++def outline(name: str) -> str:
++    """The surface's outline as hashed: public items with doc comments and constant values, unnumbered."""
++    lines: list[str] = []
++    for file in SURFACES[name]:
++        src: str = (ACCESS / file).read_text(encoding="utf-8")
++        lines += [line[6:] for line in outline_rust(src, public=True, values=True)]
++    return "\n".join(lines) + "\n"
++
++
++def surface_hash(name: str) -> str:
++    return hashlib.sha256(outline(name).encode("utf-8")).hexdigest()[:8]
++
++
++def render(hashes: dict[str, str]) -> str:
++    parts: list[str] = [
++        "// SPDX-FileCopyrightText: 2026 lithia Authors\n"
++        "// SPDX-License-Identifier: MPL-2.0\n"
++        "\n"
++        "// Written by .github/scripts/access.py from the outlines of the surfaces in this folder; do not edit.\n"
++        "// Included at the crate root, so that `$crate::__<crate>_access_<hash>` names each module.\n"
++    ]
++    for name, digest in hashes.items():
++        module: str = f"__{name}_access_{digest}"
++        parts.append(f'''
++/// What {name} reaches of lithia, named for a hash of its surface (research/ports, PH7).
++#[cfg(feature = "{name}-access")]
++#[doc(hidden)]
++pub mod {module} {{
++    pub use crate::access::{name}::*;
++}}
++
++/// Imports {name}'s access module as `lithia_access` if `$hash` names its current surface; else fails to compile.
++/// `lithia::__{name}_access!("{digest}");`
++#[cfg(feature = "{name}-access")]
++#[doc(hidden)]
++#[macro_export]
++macro_rules! __{name}_access {{
++    ("{digest}") => {{
++        use $crate::{module} as lithia_access;
++    }};
++    ($other:literal) => {{
++        compile_error!(concat!(
++            "lithia's {name} access is now \\"{digest}\\", not ",
++            stringify!($other),
++            ": review what changed in lithia's src/access, then name the new hash"
++        ));
++    }};
++}}
++''')
++    return "".join(parts)
++
++
++def named() -> dict[str, str]:
++    """The hashes generated.rs names now."""
++    if not GENERATED.exists():
++        return {}
++    return dict(NAMED.findall(GENERATED.read_text(encoding="utf-8")))
++
++
++def rename(old: str, new: str) -> list[Path]:
++    """Replaces `old` with `new` in the crates' sources and expected compiler output; returns the files changed."""
++    changed: list[Path] = []
++    for path in sorted((ROOT / "crates").rglob("*")):
++        if path.suffix not in (".rs", ".stderr") or path == GENERATED or "target" in path.parts:
++            continue
++        text: str = path.read_text(encoding="utf-8")
++        if old in text:
++            path.write_text(text.replace(old, new), encoding="utf-8")
++            changed.append(path)
++    return changed
++
++
++def main(argv: list[str]) -> int:
++    hashes: dict[str, str] = {name: surface_hash(name) for name in SURFACES}
++    if argv == ["--hash"]:
++        for name, digest in hashes.items():
++            print(f"{name} {digest}")
++        return 0
++    current: str = render(hashes)
++    if argv == ["--check"]:
++        if GENERATED.exists() and GENERATED.read_text(encoding="utf-8") == current:
++            return 0
++        stale: list[str] = [f"{n} {named().get(n, 'none')} -> {d}" for n, d in hashes.items() if named().get(n) != d]
++        print(f"{GENERATED.relative_to(ROOT)} is stale ({', '.join(stale) or 'layout'}): run access.py", file=sys.stderr)
++        return 1
++    if argv:
++        print(__doc__, file=sys.stderr)
++        return 2
++    old: dict[str, str] = named()
++    GENERATED.write_text(current, encoding="utf-8")
++    for name, digest in hashes.items():
++        if old.get(name) not in (None, digest):
++            files: list[Path] = rename(old[name], digest)
++            print(f"{name}: {old[name]} -> {digest}; renamed in {len(files)} file(s)")
++        else:
++            print(f"{name}: {digest}")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+diff --git a/.github/scripts/check.py b/.github/scripts/check.py
+index 69beda0..3e1f88a 100755
+--- a/.github/scripts/check.py
++++ b/.github/scripts/check.py
+@@ -6,12 +6,12 @@
+ 
+   check.py [quick|full] [--only STEP,...]
+ 
+-`quick` (the default): fmt, clippy, rustdoc, the workspace tests, the harness tools and the spec
+-citations.
++`quick` (the default): fmt, clippy, rustdoc, the workspace tests, the harness tools, the spec
++citations and the access modules' names (access.py).
+ `full`: also clippy under `--cfg lithia_loom`, the loom models with and without the fast path, and
+ clippy on lithia built with each sweep lock the lock benchmark compares.
+ Steps: fmt, clippy, clippy-scaling, clippy-loom, clippy-locks, doc, test, loom, loom-slow, tools,
+-spec-refs. Exits 1 if any fails.
++spec-refs, access. Exits 1 if any fails.
+ """
+ 
+ from __future__ import annotations
+@@ -57,8 +57,9 @@ STEPS: list[Step] = [
+          {**LOOM, "LITHIA_LOOM_FAST_PATH": "off"}),
+     Step("tools", [sys.executable, "-m", "unittest", "discover", "-s", ".claude/tools", "-q"]),
+     Step("spec-refs", [sys.executable, ".github/scripts/spec_refs.py", "--check"]),
++    Step("access", [sys.executable, ".github/scripts/access.py", "--check"]),
+ ]
+-QUICK: list[str] = ["fmt", "clippy", "clippy-scaling", "doc", "test", "tools", "spec-refs"]
++QUICK: list[str] = ["fmt", "clippy", "clippy-scaling", "doc", "test", "tools", "spec-refs", "access"]
+ 
+ 
+ def summary(step: Step, output: str) -> str:
+diff --git a/.github/scripts/mutations.py b/.github/scripts/mutations.py
+index 8e8cfa5..ccfa08d 100755
+--- a/.github/scripts/mutations.py
++++ b/.github/scripts/mutations.py
+@@ -347,8 +347,8 @@ MUTATIONS: list[Mutation] = [
+     Mutation(
+         "P5", "A node with ports never stamping its reserved ports, so no status or failure reaches their readers",
+         "crates/lithia/src/graph/ports.rs",
+-        "        if changed == 0 {\n            return Stamp::NONE;\n        }\n",
+-        "        if changed == 0 || changed != 0 {\n            return Stamp::NONE;\n        }\n",
++        "        if changed.is_empty() {\n            return Stamp::NONE;\n        }\n",
++        "        if changed.is_empty() || !changed.is_empty() {\n            return Stamp::NONE;\n        }\n",
+         "edge", "readers_of_the_reserved_ports_run_when_status_or_failure_changes",
+     ),
+     Mutation(
+diff --git a/crates/lithia/Cargo.toml b/crates/lithia/Cargo.toml
+index a4888e8..5f5ebb7 100644
+--- a/crates/lithia/Cargo.toml
++++ b/crates/lithia/Cargo.toml
+@@ -20,6 +20,8 @@ name = "lithia"
+ [features]
+ # Lets `#[lithia::main]` and `#[lithia::test]` take `start_paused`, through tokio's clock control.
+ test-util = ["tokio/test-util"]
++# lithion's access module and the `__lithion_access!` macro that names it; for lithion only (research/ports).
++lithion-access = []
+ 
+ [dependencies]
+ lithia-macro = { workspace = true }
+diff --git a/crates/lithia/src/access/generated.rs b/crates/lithia/src/access/generated.rs
+new file mode 100644
+index 0000000..1af9e81
+--- /dev/null
++++ b/crates/lithia/src/access/generated.rs
+@@ -0,0 +1,30 @@
++// SPDX-FileCopyrightText: 2026 lithia Authors
++// SPDX-License-Identifier: MPL-2.0
++
++// Written by .github/scripts/access.py from the outlines of the surfaces in this folder; do not edit.
++// Included at the crate root, so that `$crate::__<crate>_access_<hash>` names each module.
++
++/// What lithion reaches of lithia, named for a hash of its surface (research/ports, PH7).
++#[cfg(feature = "lithion-access")]
++#[doc(hidden)]
++pub mod __lithion_access_6e42f2a8 {
++    pub use crate::access::lithion::*;
++}
++
++/// Imports lithion's access module as `lithia_access` if `$hash` names its current surface; else fails to compile.
++/// `lithia::__lithion_access!("6e42f2a8");`
++#[cfg(feature = "lithion-access")]
++#[doc(hidden)]
++#[macro_export]
++macro_rules! __lithion_access {
++    ("6e42f2a8") => {
++        use $crate::__lithion_access_6e42f2a8 as lithia_access;
++    };
++    ($other:literal) => {
++        compile_error!(concat!(
++            "lithia's lithion access is now \"6e42f2a8\", not ",
++            stringify!($other),
++            ": review what changed in lithia's src/access, then name the new hash"
++        ));
++    };
++}
+diff --git a/crates/lithia/src/access/lithion.rs b/crates/lithia/src/access/lithion.rs
+new file mode 100644
+index 0000000..1ea9997
+--- /dev/null
++++ b/crates/lithia/src/access/lithion.rs
+@@ -0,0 +1,25 @@
++// SPDX-FileCopyrightText: 2026 lithia Authors
++// SPDX-License-Identifier: MPL-2.0
++
++//! What lithion reaches of lithia: ports on a node's options, applied through `node!`'s hidden
++//! `__layer` option (research/ports, PH7). Not lithia's API: renamed whenever this surface changes.
++
++pub use crate::access::ports::{Port, PortSet};
++pub use crate::options::Options;
++
++/// What tells a node's ports apart: the ports in which a new value differs from the old.
++pub type Diff<K> = fn(&K, &K) -> PortSet;
++
++/// Gives a node `count` value ports, told apart by `diff`, which takes the place of its comparator.
++/// `node!((0, 0), __layer = |o: Options<(u32, u32)>| lithia_access::ports(o, 2, pair_diff))`
++#[inline]
++pub fn ports<K: 'static>(options: Options<K>, count: u8, diff: Diff<K>) -> Options<K> {
++    options.ports(count, diff)
++}
++
++/// Reads only `reads[i]` of the `i`-th dependency, ignored for one without ports; the reserved ports read its status.
++/// `node!(|pair| pair.get().0, __layer = |o: Options<u32>| lithia_access::reads(o, &[Port::value(0).into()]))`
++#[inline]
++pub fn reads<K>(options: Options<K>, reads: &[PortSet]) -> Options<K> {
++    options.reads(reads)
++}
+diff --git a/crates/lithia/src/access/mod.rs b/crates/lithia/src/access/mod.rs
+new file mode 100644
+index 0000000..5d2bc79
+--- /dev/null
++++ b/crates/lithia/src/access/mod.rs
+@@ -0,0 +1,11 @@
++// SPDX-FileCopyrightText: 2026 lithia Authors
++// SPDX-License-Identifier: MPL-2.0
++
++//! What crates built on lithia reach of it, one module each, renamed whenever its surface changes
++//! (research/ports, PH7); `generated.rs` holds the names, which `.github/scripts/access.py` writes.
++
++// Without a consumer's feature, the parts only it reaches go unused; lints here keep the surface unhashed.
++#[cfg_attr(not(feature = "lithion-access"), allow(dead_code, unused_imports))]
++pub(crate) mod lithion;
++#[cfg_attr(not(feature = "lithion-access"), allow(dead_code))]
++pub(crate) mod ports;
+diff --git a/crates/lithia/src/access/ports.rs b/crates/lithia/src/access/ports.rs
+new file mode 100644
+index 0000000..d158a78
+--- /dev/null
++++ b/crates/lithia/src/access/ports.rs
+@@ -0,0 +1,108 @@
++// SPDX-FileCopyrightText: 2026 lithia Authors
++// SPDX-License-Identifier: MPL-2.0
++
++//! Ports as crates built on lithia name them: one port of a node, and a set of them (research/ports).
++//! Part of each access module's surface: a change here renames every one that uses it.
++
++/// One port of a node: a value port by its index, or one of the two reserved ports.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++pub struct Port(u8);
++
++impl Port {
++    /// How many value ports a node may have at most; the indices above them are reserved.
++    pub const VALUES: u8 = 62;
++
++    /// The status a node's children were last told: ready, pending, failed or ghost.
++    pub const STATUS: Port = Port(62);
++
++    /// The failure a node's children were last told: on failing, on failing anew, on recovering.
++    pub const FAILURE: Port = Port(63);
++
++    /// The value port at `index`, which must be below `VALUES`.
++    /// `const SUM: Port = Port::value(0);`
++    pub const fn value(index: u8) -> Port {
++        assert!(index < Port::VALUES, "lithia: a value port's index is below Port::VALUES");
++        Port(index)
++    }
++
++    /// Its index: a value port's own, or the reserved ports' 62 and 63.
++    pub const fn index(self) -> u8 {
++        self.0
++    }
++
++    /// Whether it is one of the reserved ports.
++    pub const fn is_reserved(self) -> bool {
++        self.0 >= Port::VALUES
++    }
++}
++
++/// A set of ports: those a node reads of a parent, or those in which a new value differs from the old.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
++pub struct PortSet(u64);
++
++impl PortSet {
++    /// No port.
++    pub const EMPTY: PortSet = PortSet(0);
++
++    /// Every value port, of a node with any number of them: what a dependency reads unless told otherwise.
++    pub const VALUES: PortSet = PortSet::values(Port::VALUES);
++
++    /// Both reserved ports.
++    pub const RESERVED: PortSet = PortSet::EMPTY.with(Port::STATUS).with(Port::FAILURE);
++
++    /// The value ports `0..count`, every value port of a node with `count` of them.
++    /// `const ALL: PortSet = PortSet::values(3);`
++    pub const fn values(count: u8) -> PortSet {
++        assert!(count <= Port::VALUES, "lithia: a node has at most Port::VALUES value ports");
++        PortSet(if count == 0 { 0 } else { u64::MAX >> (64 - count as u32) })
++    }
++
++    /// This set with `port` too.
++    /// `const SUM_AND_STATUS: PortSet = PortSet::EMPTY.with(Port::value(0)).with(Port::STATUS);`
++    pub const fn with(self, port: Port) -> PortSet {
++        PortSet(self.0 | 1 << port.0)
++    }
++
++    /// The ports in either set.
++    pub const fn union(self, other: PortSet) -> PortSet {
++        PortSet(self.0 | other.0)
++    }
++
++    /// Whether `port` is in the set.
++    pub const fn contains(self, port: Port) -> bool {
++        self.0 & 1 << port.0 != 0
++    }
++
++    /// Whether the set has no port.
++    pub const fn is_empty(self) -> bool {
++        self.0 == 0
++    }
++}
++
++impl From<Port> for PortSet {
++    fn from(port: Port) -> PortSet {
++        PortSet::EMPTY.with(port)
++    }
++}
++
++impl PortSet {
++    /// Every value and reserved port: what a comparator without ports reports for a changed value.
++    pub(crate) const ALL: PortSet = PortSet(u64::MAX);
++
++    /// The ports in both sets.
++    pub(crate) const fn intersection(self, other: PortSet) -> PortSet {
++        PortSet(self.0 & other.0)
++    }
++
++    /// Its ports, lowest index first, in time linear in their number.
++    pub(crate) fn iter(self) -> impl Iterator<Item = Port> {
++        let mut bits: u64 = self.0;
++        std::iter::from_fn(move || -> Option<Port> {
++            (bits != 0).then(|| {
++                let index: u32 = bits.trailing_zeros();
++                bits &= bits - 1;
++                Port(index as u8)
++            })
++        })
++    }
++}
+diff --git a/crates/lithia/src/expand/create.rs b/crates/lithia/src/expand/create.rs
+index dab3b1b..a611490 100644
+--- a/crates/lithia/src/expand/create.rs
++++ b/crates/lithia/src/expand/create.rs
+@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
+ use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicUsize, Mutex, MutexGuard};
+ use tokio::runtime::Handle;
+ 
++use crate::access::ports::PortSet;
+ use crate::context;
+ use crate::diag::DiagState;
+ use crate::expand::capture::{Captured, SharedLease};
+@@ -21,7 +22,7 @@ use crate::graph::node::{
+     Body, BodySlot, BoxFut, ChainRoot, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched, SchedGuard,
+     TypedNodeRef, WeakNodeRef, phase,
+ };
+-use crate::graph::ports::{PortMask, PortVersions, Ports, RESERVED, Read};
++use crate::graph::ports::{PortVersions, Ports, Read};
+ use crate::handles::{DerivedNode, NodeHandle, SourceNode};
+ use crate::options::{Equals, Implicit, Options};
+ use crate::run::{RunControl, Yielder};
+@@ -208,23 +209,26 @@ fn new_node<K: NodeValue>(
+             .collect(),
+         Some(masks) => {
+             assert_eq!(masks.len(), deps.len(), "lithia: one port mask per dependency");
+-            let mut merged: Vec<PortMask> = vec![0; parent_ids.len()];
++            let mut merged: Vec<PortSet> = vec![PortSet::EMPTY; parent_ids.len()];
+             for (dep, mask) in deps.iter().zip(masks) {
+                 if let Ok(index) = parent_ids.binary_search(&dep.0.header().id) {
+-                    merged[index] |= mask;
++                    merged[index] = merged[index].union(*mask);
+                 }
+             }
+             parents
+                 .iter()
+                 .zip(merged)
+-                .map(|(parent, mask): (&NodeRef, PortMask)| -> Option<Read> {
++                .map(|(parent, mask): (&NodeRef, PortSet)| -> Option<Read> {
+                     let versions: &Arc<PortVersions> = parent.header().ports.as_deref()?.versions.as_ref()?;
+-                    Some(Read { mask: mask & (versions.all() | RESERVED), versions: versions.clone() })
++                    Some(Read {
++                        mask: mask.intersection(versions.all().union(PortSet::RESERVED)),
++                        versions: versions.clone(),
++                    })
+                 })
+                 .collect()
+         }
+     };
+-    let versions: Option<Arc<PortVersions>> = options.ports.map(|count: usize| Arc::new(PortVersions::new(count)));
++    let versions: Option<Arc<PortVersions>> = options.ports.map(|count: u8| Arc::new(PortVersions::new(count)));
+     let ports: Option<Box<Ports>> = Ports::boxed(versions, reads, kind != Kind::Source);
+     let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
+     let run: Option<Arc<RunControl>> = context::creating_run();
+diff --git a/crates/lithia/src/graph/node.rs b/crates/lithia/src/graph/node.rs
+index a19ca9f..3117154 100644
+--- a/crates/lithia/src/graph/node.rs
++++ b/crates/lithia/src/graph/node.rs
+@@ -14,10 +14,10 @@ use tokio::runtime::Handle;
+ use tokio::sync::watch;
+ 
+ use crate::NodeValue;
++use crate::access::ports::PortSet;
+ use crate::context::ClosureGuard;
+ use crate::graph::epoch::Tokens;
+ use crate::graph::ids::Stamp;
+-use crate::graph::ports::PortMask;
+ use crate::lifetime::teardown::{Detached, detach};
+ use crate::options::Equals;
+ use crate::run::Yielder;
+@@ -220,19 +220,19 @@ impl<K: NodeValue> Node<K> {
+         // Compared on a clone, as the value cell's lock is held only for a clone or a swap (spec
+         // §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
+         // A node with ports learns which changed, and a value is equal when none did (research/ports).
+-        let (equal, shared, changed): (bool, bool, PortMask) = match self.comparator() {
++        let (equal, shared, changed): (bool, bool, PortSet) = match self.comparator() {
+             Some(equals) => match held.or_else(|| self.value.load_full()) {
+                 Some(current) => {
+                     let _guard: ClosureGuard = ClosureGuard::enter();
+-                    let changed: PortMask = equals.changed(&current, &next);
++                    let changed: PortSet = equals.changed(&current, &next);
+                     // Held by the cell and this clone, unless a reader shares it.
+-                    (changed == 0, Arc::strong_count(&current) > 2, changed)
++                    (changed.is_empty(), Arc::strong_count(&current) > 2, changed)
+                 }
+-                None => (false, true, PortMask::MAX),
++                None => (false, true, PortSet::ALL),
+             },
+             None => {
+                 drop(held);
+-                (false, false, PortMask::MAX)
++                (false, false, PortSet::ALL)
+             }
+         };
+         if let Commit::Item(_) = commit {
+@@ -252,7 +252,7 @@ impl<K: NodeValue> Node<K> {
+         debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
+         // A port's stamp lands before the node's, which releases read after it (research/ports).
+         if let Some(versions) = header.port_versions() {
+-            versions.set(changed & versions.all(), stamp);
++            versions.set(changed.intersection(versions.all()), stamp);
+         }
+         // Readers load it with at least acquire ordering.
+         header.version.store(stamp, Ordering::Release);
+diff --git a/crates/lithia/src/graph/ports.rs b/crates/lithia/src/graph/ports.rs
+index 4d16a23..2a5091f 100644
+--- a/crates/lithia/src/graph/ports.rs
++++ b/crates/lithia/src/graph/ports.rs
+@@ -3,30 +3,13 @@
+ 
+ //! Ports: named parts of one node's value, each with the stamp of its own last change (research/ports).
+ 
++use crate::access::ports::{Port, PortSet};
+ use crate::graph::ids::{Atomic, Stamp};
+ use crate::status::Failure;
+ use crate::sync::Mutex;
+ use std::sync::Arc;
+ use std::sync::atomic::Ordering;
+ 
+-/// The ports a child reads of one parent, one bit per port; a node's ports are bits `0..count`.
+-pub(crate) type PortMask = u64;
+-
+-/// Most value ports one node may have; the two bits above them are reserved.
+-pub(crate) const MAX_PORTS: usize = 62;
+-
+-/// The status its children were last told, as a port: ready, pending, failed or ghost (research/ports).
+-pub(crate) const STATUS: PortMask = 1 << 62;
+-
+-/// The failure its children were last told, as a port: one failing, recovering, failing anew.
+-pub(crate) const FAILURE: PortMask = 1 << 63;
+-
+-/// Both reserved ports.
+-pub(crate) const RESERVED: PortMask = STATUS | FAILURE;
+-
+-/// What tells a node's ports apart: compares an old and a new value and returns the ports that differ.
+-pub(crate) type Diff<K> = fn(&K, &K) -> PortMask;
+-
+ /// A node's port versions and those it reads of its parents, boxed apart from its header so a node
+ /// with neither pays one pointer there.
+ pub(crate) struct Ports {
+@@ -51,18 +34,19 @@ impl Told {
+     pub(crate) const GHOST: u8 = 3;
+ 
+     /// The reserved ports in which `now` differs from this, compared as `Arc`s for the failure.
+-    pub(crate) fn changed(&self, now: &Told) -> PortMask {
++    pub(crate) fn changed(&self, now: &Told) -> PortSet {
+         let failure: bool = match (&self.failure, &now.failure) {
+             (Some(was), Some(is)) => !Arc::ptr_eq(was, is),
+             (was, is) => was.is_some() != is.is_some(),
+         };
+-        (if self.kind != now.kind { STATUS } else { 0 }) | if failure { FAILURE } else { 0 }
++        let status: PortSet = if self.kind != now.kind { Port::STATUS.into() } else { PortSet::EMPTY };
++        if failure { status.with(Port::FAILURE) } else { status }
+     }
+ }
+ 
+ /// The ports a child reads of one parent, and that parent's versions.
+ pub(crate) struct Read {
+-    pub(crate) mask: PortMask,
++    pub(crate) mask: PortSet,
+     pub(crate) versions: Arc<PortVersions>,
+ }
+ 
+@@ -87,8 +71,8 @@ impl Ports {
+             return Stamp::NONE;
+         };
+         let mut told: crate::sync::MutexGuard<'_, Told> = told.lock();
+-        let changed: PortMask = told.changed(&now);
+-        if changed == 0 {
++        let changed: PortSet = told.changed(&now);
++        if changed.is_empty() {
+             return Stamp::NONE;
+         }
+         let stamp: Stamp = crate::graph::ids::stamp();
+@@ -117,42 +101,46 @@ impl Ports {
+ pub(crate) struct PortVersions(Box<[Atomic<Stamp>]>);
+ 
+ impl PortVersions {
+-    pub(crate) fn new(count: usize) -> PortVersions {
+-        assert!((1..=MAX_PORTS).contains(&count), "lithia: a node has 1 to {MAX_PORTS} ports, not {count}");
+-        PortVersions((0..count + 2).map(|_: usize| Atomic::new(Stamp::NONE)).collect())
++    pub(crate) fn new(count: u8) -> PortVersions {
++        assert!(
++            (1..=Port::VALUES).contains(&count),
++            "lithia: a node has 1 to {} value ports, not {count}",
++            Port::VALUES
++        );
++        PortVersions((0..usize::from(count) + 2).map(|_: usize| Atomic::new(Stamp::NONE)).collect())
+     }
+ 
+     /// Every value port's bit.
+-    pub(crate) fn all(&self) -> PortMask {
+-        PortMask::MAX >> (64 - (self.0.len() - 2))
++    pub(crate) fn all(&self) -> PortSet {
++        PortSet::values((self.0.len() - 2) as u8)
+     }
+ 
+     /// The slot of `port`'s stamp: a value port's own, the reserved ones' after them.
+-    fn slot(&self, port: u32) -> usize {
+-        if port >= 62 { self.0.len() - 2 + (port - 62) as usize } else { port as usize }
++    fn slot(&self, port: Port) -> usize {
++        if port.is_reserved() {
++            self.0.len() - 2 + usize::from(port.index() - Port::VALUES)
++        } else {
++            usize::from(port.index())
++        }
+     }
+ 
+-    /// The value and reserved ports among `mask`.
+-    fn known(&self, mask: PortMask) -> PortMask {
+-        mask & (self.all() | RESERVED)
++    /// The value and reserved ports among `ports` that this node has.
++    fn known(&self, ports: PortSet) -> PortSet {
++        ports.intersection(self.all().union(PortSet::RESERVED))
+     }
+ 
+     /// Records `stamp` as the last change of every port in `changed`, in time linear in their number.
+-    pub(crate) fn set(&self, changed: PortMask, stamp: Stamp) {
+-        let mut ports: PortMask = self.known(changed);
+-        while ports != 0 {
+-            self.0[self.slot(ports.trailing_zeros())].store(stamp, Ordering::Release);
+-            ports &= ports - 1;
++    pub(crate) fn set(&self, changed: PortSet, stamp: Stamp) {
++        for port in self.known(changed).iter() {
++            self.0[self.slot(port)].store(stamp, Ordering::Release);
+         }
+     }
+ 
+     /// The newest change among the ports in `reads`, or `Stamp::NONE`, in time linear in their number.
+-    pub(crate) fn newest(&self, reads: PortMask) -> Stamp {
++    pub(crate) fn newest(&self, reads: PortSet) -> Stamp {
+         let mut newest: Stamp = Stamp::NONE;
+-        let mut ports: PortMask = self.known(reads);
+-        while ports != 0 {
+-            newest = newest.max(self.0[self.slot(ports.trailing_zeros())].load(Ordering::Acquire));
+-            ports &= ports - 1;
++        for port in self.known(reads).iter() {
++            newest = newest.max(self.0[self.slot(port)].load(Ordering::Acquire));
+         }
+         newest
+     }
+@@ -172,18 +160,18 @@ mod tests {
+     #[test]
+     fn a_release_hands_a_reader_only_changes_of_its_ports() {
+         let versions: Arc<PortVersions> = Arc::new(PortVersions::new(2));
+-        let read: Read = Read { mask: 0b10, versions: versions.clone() };
++        let read: Read = Read { mask: Port::value(1).into(), versions: versions.clone() };
+         let ports: Ports = Ports { versions: None, reads: Box::new([Some(read)]), told: None };
+         let (one, two, three): (Stamp, Stamp, Stamp) =
+             (crate::graph::ids::stamp(), crate::graph::ids::stamp(), crate::graph::ids::stamp());
+-        versions.set(0b10, one);
+-        versions.set(0b01, two);
++        versions.set(Port::value(1).into(), one);
++        versions.set(Port::value(0).into(), two);
+         // The second port's change at `one`, not yet seen: handed over, though the release carries `two`.
+         assert_eq!(ports.stamp_for(0, two, Stamp::NONE), one);
+         // Seen, and older than the release's change: nothing.
+         assert_eq!(ports.stamp_for(0, two, one), Stamp::NONE);
+         // A later change of the port read is capped at the release's own.
+-        versions.set(0b10, three);
++        versions.set(Port::value(1).into(), three);
+         assert_eq!(ports.stamp_for(0, two, three), two);
+         // A release carrying nothing hands nothing.
+         assert_eq!(ports.stamp_for(0, Stamp::NONE, Stamp::NONE), Stamp::NONE);
+diff --git a/crates/lithia/src/lib.rs b/crates/lithia/src/lib.rs
+index 7889a13..95b8aa8 100644
+--- a/crates/lithia/src/lib.rs
++++ b/crates/lithia/src/lib.rs
+@@ -8,6 +8,8 @@
+ #![deny(unsafe_code)]
+ #![warn(missing_docs)]
+ 
++mod access;
++include!("access/generated.rs");
+ mod api;
+ mod changes;
+ mod context;
+@@ -59,8 +61,7 @@ pub mod __private {
+     pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny};
+     pub use crate::handles::NodeHandle;
+     pub use crate::options::{
+-        EqualsByDefault, FAILURE_PORT, Implicit, ImplicitViaEq, ImplicitViaNone, Options, STATUS_PORT, Shape, layer,
+-        no_implicit,
++        EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, layer, no_implicit,
+     };
+     pub use crate::run::{TaskFuture, YieldItem, Yielder};
+     pub use crate::site::{SiteCounter, fn_path};
+diff --git a/crates/lithia/src/options.rs b/crates/lithia/src/options.rs
+index 1d53c01..3ae3a08 100644
+--- a/crates/lithia/src/options.rs
++++ b/crates/lithia/src/options.rs
+@@ -3,6 +3,7 @@
+ 
+ //! Option values for `node!`: each option's constants live in a module of its name (spec §3.2).
+ 
++use crate::access::ports::PortSet;
+ use std::any::TypeId;
+ use std::marker::PhantomData;
+ use std::sync::Arc;
+@@ -105,7 +106,7 @@ enum Compare<K> {
+     Plain(fn(&K, &K) -> bool),
+     /// The closure, and whether dropping it may run user code.
+     Shared(Closure<K>, bool),
+-    Ports(crate::graph::ports::Diff<K>),
++    Ports(crate::access::lithion::Diff<K>),
+ }
+ 
+ impl<K> Clone for Equals<K> {
+@@ -130,13 +131,13 @@ impl<K: 'static> Equals<K> {
+     }
+ 
+     /// A node's port diff as its comparator: values are equal when no port differs (research/ports).
+-    pub(crate) fn ports(diff: crate::graph::ports::Diff<K>) -> Self {
++    pub(crate) fn ports(diff: crate::access::lithion::Diff<K>) -> Self {
+         Equals(Compare::Ports(diff))
+     }
+ 
+     /// The ports in which `new` differs from `old`: every bit for a node without ports, none if equal.
+-    pub(crate) fn changed(&self, old: &K, new: &K) -> crate::graph::ports::PortMask {
+-        let differ = |equal: bool| -> crate::graph::ports::PortMask { if equal { 0 } else { u64::MAX } };
++    pub(crate) fn changed(&self, old: &K, new: &K) -> PortSet {
++        let differ = |equal: bool| -> PortSet { if equal { PortSet::EMPTY } else { PortSet::ALL } };
+         match &self.0 {
+             Compare::Plain(f) => differ(f(old, new)),
+             Compare::Shared(f, _) => differ(f(old, new)),
+@@ -212,10 +213,10 @@ pub struct Options<K> {
+     pub(crate) equals: Option<Equals<K>>,
+     pub(crate) shape: Shape,
+     pub(crate) keyed: Option<Keyed>,
+-    /// The node's port count; its comparator tells them apart (research/ports).
+-    pub(crate) ports: Option<usize>,
++    /// The node's value port count; its comparator tells them apart (research/ports).
++    pub(crate) ports: Option<u8>,
+     /// The ports read of each dependency, in the order the dependencies are given (research/ports).
+-    pub(crate) reads: Option<Vec<u64>>,
++    pub(crate) reads: Option<Vec<PortSet>>,
+ }
+ 
+ impl<K> Options<K> {
+@@ -224,8 +225,8 @@ impl<K> Options<K> {
+         Options { equals: None, shape, keyed: None, ports: None, reads: None }
+     }
+ 
+-    /// Gives the node `count` ports, told apart by `diff` (research/ports; not for `node!`'s users).
+-    pub fn ports(mut self, count: usize, diff: fn(&K, &K) -> u64) -> Self
++    /// Gives the node `count` value ports, told apart by `diff` (research/ports; `access::lithion::ports`).
++    pub(crate) fn ports(mut self, count: u8, diff: crate::access::lithion::Diff<K>) -> Self
+     where
+         K: 'static,
+     {
+@@ -234,8 +235,8 @@ impl<K> Options<K> {
+         self
+     }
+ 
+-    /// Reads only the ports in `reads[i]` of the `i`-th dependency (research/ports; not for `node!`'s users).
+-    pub fn reads(mut self, reads: &[u64]) -> Self {
++    /// Reads only the ports in `reads[i]` of the `i`-th dependency (research/ports; `access::lithion::reads`).
++    pub(crate) fn reads(mut self, reads: &[PortSet]) -> Self {
+         self.reads = Some(reads.to_vec());
+         self
+     }
+@@ -268,14 +269,6 @@ impl<K> Options<K> {
+     }
+ }
+ 
+-/// The reserved port of a node's status, which `Options::reads` may name (research/ports).
+-#[doc(hidden)]
+-pub const STATUS_PORT: u64 = crate::graph::ports::STATUS;
+-
+-/// The reserved port of a node's failure, which `Options::reads` may name (research/ports).
+-#[doc(hidden)]
+-pub const FAILURE_PORT: u64 = crate::graph::ports::FAILURE;
+-
+ /// Applies a layer's settings to a creation's options (research/ports; the `__layer` option).
+ #[doc(hidden)]
+ pub fn layer<K>(options: Options<K>, apply: impl FnOnce(Options<K>) -> Options<K>) -> Options<K> {
+@@ -337,7 +330,7 @@ mod tests {
+         // A closure would cost every node an allocation, and every freed node a deferred drop.
+         let picked: Option<Equals<u64>> = (&&Implicit::<u64>(PhantomData)).__lithia_implicit();
+         assert!(matches!(picked, Some(Equals(Compare::Plain(_)))));
+-        assert!(picked.is_some_and(|eq: Equals<u64>| eq.changed(&1, &1) == 0 && eq.changed(&1, &2) != 0));
++        assert!(picked.is_some_and(|eq: Equals<u64>| eq.changed(&1, &1).is_empty() && !eq.changed(&1, &2).is_empty()));
+     }
+ 
+     #[test]
+diff --git a/crates/test/Cargo.toml b/crates/test/Cargo.toml
+index e56bcc1..0ba1864 100644
+--- a/crates/test/Cargo.toml
++++ b/crates/test/Cargo.toml
+@@ -11,7 +11,7 @@ homepage = "https://lilybw.com/lithia/"
+ documentation = "https://lilybw.com/lithia/api/lithia/"
+ 
+ [dependencies]
+-lithia = { workspace = true, features = ["test-util"] }
++lithia = { workspace = true, features = ["test-util", "lithion-access"] }
+ tokio = { workspace = true }
+ tracing = { workspace = true }
+ tracing-subscriber = { workspace = true }
+diff --git a/crates/test/tests/access.rs b/crates/test/tests/access.rs
+new file mode 100644
+index 0000000..3c43c92
+--- /dev/null
++++ b/crates/test/tests/access.rs
+@@ -0,0 +1,11 @@
++// SPDX-FileCopyrightText: 2026 lithia Authors
++// SPDX-License-Identifier: MPL-2.0
++
++//! lithion's access module, named for a hash of its surface's outline (research/ports, PH7).
++
++/// A crate naming a hash other than the current one fails to compile, with both hashes in the error.
++#[test]
++fn a_stale_hash_fails_to_compile() {
++    let cases: trybuild::TestCases = trybuild::TestCases::new();
++    cases.compile_fail("tests/access/*.rs");
++}
+diff --git a/crates/test/tests/access/stale.rs b/crates/test/tests/access/stale.rs
+new file mode 100644
+index 0000000..693f45a
+--- /dev/null
++++ b/crates/test/tests/access/stale.rs
+@@ -0,0 +1,7 @@
++// SPDX-FileCopyrightText: 2026 lithia Authors
++// SPDX-License-Identifier: MPL-2.0
++
++// Written against a surface that has since changed.
++lithia::__lithion_access!("00000000");
++
++fn main() {}
+diff --git a/crates/test/tests/access/stale.stderr b/crates/test/tests/access/stale.stderr
+new file mode 100644
+index 0000000..fafc1b4
+--- /dev/null
++++ b/crates/test/tests/access/stale.stderr
+@@ -0,0 +1,7 @@
++error: lithia's lithion access is now "6e42f2a8", not "00000000": review what changed in lithia's src/access, then name the new hash
++ --> tests/access/stale.rs:5:1
++  |
++5 | lithia::__lithion_access!("00000000");
++  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
++  |
++  = note: this error originates in the macro `lithia::__lithion_access` (in Nightly builds, run with -Z macro-backtrace for more info)
+diff --git a/crates/test/tests/edge/ports.rs b/crates/test/tests/edge/ports.rs
+index 36a2f8a..ee52e78 100644
+--- a/crates/test/tests/edge/ports.rs
++++ b/crates/test/tests/edge/ports.rs
+@@ -7,24 +7,30 @@ use std::sync::Arc;
+ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+ use std::time::Duration;
+ 
+-use lithia::__private::Options;
+ use lithia::{DerivedNode, SourceNode, node};
+ 
+-/// Two ports of a pair: bit 0 for `.0`, bit 1 for `.1`.
+-fn pair_diff(old: &(u32, u32), new: &(u32, u32)) -> u64 {
+-    u64::from(old.0 != new.0) | u64::from(old.1 != new.1) << 1
++lithia::__lithion_access!("6e42f2a8");
++use lithia_access::{Options, Port, PortSet};
++
++const FIRST: Port = Port::value(0);
++const SECOND: Port = Port::value(1);
++
++/// Two ports of a pair: `FIRST` for `.0`, `SECOND` for `.1`.
++fn pair_diff(old: &(u32, u32), new: &(u32, u32)) -> PortSet {
++    let first: PortSet = if old.0 != new.0 { FIRST.into() } else { PortSet::EMPTY };
++    if old.1 != new.1 { first.with(SECOND) } else { first }
+ }
+ 
+ fn two_ports(options: Options<(u32, u32)>) -> Options<(u32, u32)> {
+-    options.ports(2, pair_diff)
++    lithia_access::ports(options, 2, pair_diff)
+ }
+ 
+ fn first_port<K>(options: Options<K>) -> Options<K> {
+-    options.reads(&[0b01])
++    lithia_access::reads(options, &[FIRST.into()])
+ }
+ 
+ fn second_port<K>(options: Options<K>) -> Options<K> {
+-    options.reads(&[0b10])
++    lithia_access::reads(options, &[SECOND.into()])
+ }
+ 
+ fn count(runs: &AtomicU32) -> u32 {
+@@ -167,7 +173,7 @@ async fn a_recovered_child_ignores_changes_to_ports_it_does_not_read() {
+             *inv.get() + pair.get().0 as i32
+         },
+         resilience = NONE,
+-        __layer = |o: Options<i32>| o.reads(&[u64::MAX, 0b01])
++        __layer = |o: Options<i32>| lithia_access::reads(o, &[PortSet::VALUES, FIRST.into()])
+     );
+     lithia::flush().await;
+     n.set(0); // `inv` fails, and `strict` with it
+@@ -240,11 +246,11 @@ fn kind(status: lithia::Status) -> u32 {
+ }
+ 
+ fn status_port<K>(options: Options<K>) -> Options<K> {
+-    options.reads(&[lithia::__private::STATUS_PORT])
++    lithia_access::reads(options, &[Port::STATUS.into()])
+ }
+ 
+ fn failure_port<K>(options: Options<K>) -> Options<K> {
+-    options.reads(&[lithia::__private::FAILURE_PORT])
++    lithia_access::reads(options, &[Port::FAILURE.into()])
+ }
+ 
+ #[lithia::test]
+diff --git a/crates/test/tests/loom/ports.rs b/crates/test/tests/loom/ports.rs
+index 68c1245..398fe69 100644
+--- a/crates/test/tests/loom/ports.rs
++++ b/crates/test/tests/loom/ports.rs
+@@ -4,10 +4,12 @@
+ //! Ports: writes to different ports of one node, racing, rerun each port's readers once (research/ports).
+ 
+ use super::*;
+-use lithia::__private::Options;
++lithia::__lithion_access!("6e42f2a8");
++use lithia_access::{Options, Port, PortSet};
+ 
+-fn pair_diff(old: &(i32, i32), new: &(i32, i32)) -> u64 {
+-    u64::from(old.0 != new.0) | u64::from(old.1 != new.1) << 1
++fn pair_diff(old: &(i32, i32), new: &(i32, i32)) -> PortSet {
++    let first: PortSet = if old.0 != new.0 { Port::value(0).into() } else { PortSet::EMPTY };
++    if old.1 != new.1 { first.with(Port::value(1)) } else { first }
+ }
+ 
+ /// Two writers in two scopes change one port each of a pair: whichever commits or releases first,
+@@ -18,14 +20,15 @@ fn racing_writes_to_two_ports_run_each_reader_once() {
+         let scope: ModelScope = ModelScope::new();
+         let runs: Arc<(loom::sync::atomic::AtomicUsize, loom::sync::atomic::AtomicUsize)> = Default::default();
+         let (pair, first, second): (SourceNode<(i32, i32)>, DerivedNode<i32>, DerivedNode<i32>) = scope.batch(|| {
+-            let pair: SourceNode<(i32, i32)> = node!((0, 0), __layer = |o: Options<(i32, i32)>| o.ports(2, pair_diff));
++            let pair: SourceNode<(i32, i32)> =
++                node!((0, 0), __layer = |o: Options<(i32, i32)>| lithia_access::ports(o, 2, pair_diff));
+             let counts: Arc<(loom::sync::atomic::AtomicUsize, loom::sync::atomic::AtomicUsize)> = runs.clone();
+             let first: DerivedNode<i32> = node!(
+                 |pair| {
+                     counts.0.fetch_add(1, Ordering::SeqCst);
+                     pair.get().0
+                 },
+-                __layer = |o: Options<i32>| o.reads(&[0b01])
++                __layer = |o: Options<i32>| lithia_access::reads(o, &[Port::value(0).into()])
+             );
+             let counts: Arc<(loom::sync::atomic::AtomicUsize, loom::sync::atomic::AtomicUsize)> = runs.clone();
+             let second: DerivedNode<i32> = node!(
+@@ -33,7 +36,7 @@ fn racing_writes_to_two_ports_run_each_reader_once() {
+                     counts.1.fetch_add(1, Ordering::SeqCst);
+                     pair.get().1
+                 },
+-                __layer = |o: Options<i32>| o.reads(&[0b10])
++                __layer = |o: Options<i32>| lithia_access::reads(o, &[Port::value(1).into()])
+             );
+             (pair, first, second)
+         });

@@ -53,5 +53,8 @@ call. Options and the recommendation are in [`ADOPTION.md`](ADOPTION.md). **Deci
 maintainer, 2026-12-01): each crate built on lithia gets an access module of its own, named for
 the crate, not for ports (`__lithion_access_<hash>`, later perhaps `__lita_access_<hash>`), whose name
 changes with its surface, so any crate naming it, lithion included, breaks loudly; the hash is of
-the module's outline rather than lithia's version, so it moves when the surface does. How the hash is
-made and checked, the feature gate and the consumer's macro are open.
+the module's outline rather than lithia's version, so it moves when the surface does and only then.
+A script writes the module and a `__lithion_access!("<hash>")` macro that imports it or fails naming
+both hashes, `check.py` fails when they are stale, a `lithion-access` feature compiles both, and ports
+are named by types (`Port`, `PortSet`), not `u64`. Built in [`access`](access/README.md). Open: an
+exact pin of lithia in lithion (D) and expansions through lithion's own module (E).

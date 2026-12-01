@@ -12,6 +12,7 @@ carries what the experiments judged *adopt*, combined from `nightly`, with:
 - `docs/tla`: the port constants and models, on whatever `docs/tla` rc.2 ends with, every old count
   kept, and the racing `MCPorts` run in `extended.yml`;
 - the edge tests, the loom model and kept mutations P1–P8;
+- `access.py` with its `check.py` step, `outline.py`'s values mode, and the stale-hash trybuild case;
 - `check.py full`, the extended run, and `measure.py overhead` against `nightly` within ±0.5%;
 - the API decided below.
 
@@ -32,7 +33,13 @@ makes direct use impossible; what can be had is that direct use is never acciden
 | F. `--cfg lithia_cells`, as `tokio_unstable` | absent | absent unless the final build sets it | every lithion user sets a rustc flag | rejected: puts the cost on lithion's users |
 | G. The cell kernel inside `lithia-core`, behind feature B, ports `pub(crate)`; lithion the macros and docs on top | absent | only lithion's public cell API | lithion's runtime core moves into lithia's repository | the only true guarantee |
 
-**Recommendation:** B + C + D + E. The port API exists only when lithion turns on `cells`; it lives
+**Decided** (the maintainer, 2026-12-01): B, and C with a hash of the surface's outline for the
+version, per crate on top: `lithion-access` compiles `__lithion_access_<hash>` and the
+`__lithion_access!` macro that names it, so the module moves exactly when its surface does, not at
+every release. Built in [`access`](access/README.md). D and E remain recommendations; with the hash,
+D's ABI constant is redundant, and an exact pin is what remains of it.
+
+The recommendation before that decision: B + C + D + E. The port API exists only when lithion turns on `cells`; it lives
 in a module whose name changes with every lithia release, so nothing outside the lockstep pair
 compiles against it for long; lithion pins lithia exactly and asserts the ABI constant; and lithion's
 macros call lithion, which calls lithia, so a user never sees the path in an expansion. It is
