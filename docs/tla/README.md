@@ -206,7 +206,9 @@ Extending the model to generators, `batches = WHOLE`, creator order, resilience,
    and `flush` could return before any value that includes the write. `AbsorbedReleased` fails on
    `MCWhole`. The entry now joins the handover, and the successor releases it. A whole node whose run
    waits behind an epoch also starts it once that epoch joins, or settles with only a handover left; it
-   could otherwise wait forever. Edge test: `flush_waits_for_the_successor_of_the_run_that_absorbed_its_write`.
+   could otherwise wait forever. Loom model: `a_change_absorbed_by_a_superseded_run_waits_for_its_successor`
+   (the edge test that staged it with sleeps stopped reaching the handover once `flush` ran the
+   successor itself).
 3. A node disposed of while a write's framing walk was on its way below it released its surviving
    children when it was retired, before the walk reached them; the walk then made them wait on the
    ghost, which never released again, so the epoch never settled. `NoStuckWait` fails on `MCDispose` in
