@@ -36,8 +36,8 @@ off the walk below a solo source, without losing coverage (ADOPTION.md, decision
 
 ## Verdict
 
-None recorded on the hub, and PROTOCOL.md's index has no row for it. It is the TLA+ half that
-[rc2](rc2.md) left to another branch. D3 asked for a twin of every model before the originals went;
+Adopt: its `docs/tla` went into `verify/rc2` beside the [rc2](rc2.md) engine (8f645c9 there), where
+the later fixes changed the spec further; PROTOCOL.md's index has no row for it. D3 asked for a twin of every model before the originals went;
 this branch instead turned both constants on in the originals.
 
 ## Found on the way

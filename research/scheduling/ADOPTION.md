@@ -8,6 +8,9 @@ fresh from `nightly`, with full verification (PROTOCOL, phase 5). That pull requ
 candidate **1.0.0-rc.2** (Lily, 2026-11-30). This file lists what it must carry, so nothing is lost
 between rounds.
 
+The experiment folders this refers to ("its README", "its folder") are condensed in
+[experiments](experiments/README.md); the originals stay in this branch's history at `25fa4ad`.
+
 ## Adopted
 
 ### H1 `writer-runs`: `flush` runs what its write readies

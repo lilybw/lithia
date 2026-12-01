@@ -5,7 +5,7 @@
 
 These files record round 1 of the scheduling research ([PROTOCOL.md](../PROTOCOL.md)), one per
 experiment, condensed from the folders that held each experiment's README, diffs and raw results.
-The experiment branches may be deleted: the adopted work is in `nightly` through 1.0.0-rc.2, the
+The experiment branches may be deleted: the adopted work reaches `nightly` with 1.0.0-rc.2, the
 folders stay in this branch's history at `25fa4ad`, and the core sweep on minas-tirith stays in
 [comparisons](../comparisons/minas-tirith/README.md).
 
@@ -21,6 +21,6 @@ folders stay in this branch's history at `25fa4ad`, and the core sweep on minas-
 | [run-reuse](run-reuse.md) | H7 | adopt | 0.3 allocations per chain run instead of 3.2; in rc.2 |
 | [settle-loop](settle-loop.md) | H8 | adopt, later a candidate | `avoidable` −8.9% in instructions, H8 as stated disproved; not in rc.2 |
 | [h1h2-combined](h1h2-combined.md) | H1 + H2 | adopt attempt 4 | `diamonds` at 2 CPUs 96.7 → 29.5 µs under a new §11 rule; in rc.2 in place of H1 |
-| [walk-cutoff](walk-cutoff.md) | H16 | adopt once CI passes | a write cut short by `equals` costs a constant; in rc.2 |
+| [walk-cutoff](walk-cutoff.md) | H16 | adopt | a write cut short by `equals` costs a constant; in rc.2 |
 | [rc2](rc2.md) | H4–H7, H1 + H2, H16 | adopt: rc.2's engine | about half rc.1's time at 1 CPU; `avoidable` 22.7 → 1.2 µs |
-| [rc2-tla](rc2-tla.md) | H5 + H16, TLA+ | none recorded | `OneEnd` and `CutOff` on in every model, the `…End` twins deleted |
+| [rc2-tla](rc2-tla.md) | H5 + H16, TLA+ | adopt | `OneEnd` and `CutOff` on in every model, the `…End` twins deleted |

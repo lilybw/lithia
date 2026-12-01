@@ -33,9 +33,12 @@ claude-cloud, against H4:
 
 ## Verdict
 
-Adopt once extended run 46546263737 passes (README and index; ADOPTION.md: pending CI). GitHub
-shows that run cancelled at its 5-hour limit before printing a result; the hub records no later
-one. rc.2 took the engine change; [rc2-tla](rc2-tla.md) combined its models.
+Adopt once the extended TLC run passes (README and index), which it did. Run 46546263737 put 18
+models in one job and hit the 5-hour limit without output; rerun as ten parallel runs, every old
+model kept its count, the new ones gave MCCutOutside 2 098 476, MCCutMixed 1 036 869,
+MCCutJoinBeside 856 267 and MCCutChildBeside 582 043 states, MCDiamond found no error in 270
+minutes (13.46 million states), and MCCutKeyed was cancelled at 300. rc.2 took the engine change;
+[rc2-tla](rc2-tla.md) combined its models.
 
 ## Found on the way
 
