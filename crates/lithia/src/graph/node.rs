@@ -101,9 +101,16 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     fn header(&self) -> &Header;
     /// Spawns a run task on the node's runtime.
     fn spawn_run(self: Arc<Self>);
-    /// Polls the node's next run once on this thread; the run, boxed, if it did not finish
-    /// (spec §11.4, step 4).
-    fn run_here(self: Arc<Self>, cx: &mut std::task::Context<'_>) -> Option<crate::exec::fast_path::RunTask>;
+    /// Polls the node's next run once here, which takes `weak` over and borrows `node`, this node,
+    /// for the poll; the run, boxed, if it did not finish (spec §10.1, §11.4 step 4).
+    fn run_here(
+        &self,
+        node: &NodeRef,
+        weak: WeakNodeRef,
+        cx: &mut std::task::Context<'_>,
+    ) -> Option<crate::exec::fast_path::RunTask>;
+    /// The node as `Any`, borrowed, to reach its value type.
+    fn as_any(&self) -> &(dyn std::any::Any + Send + Sync);
     /// Drops the value where the `disposed` option says so, and the body.
     fn release_payload(&self);
     /// The node as `Any`, to recover its value type.
@@ -119,18 +126,28 @@ impl<K: NodeValue> AnyNode for Node<K> {
         self
     }
 
+    fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
+        self
+    }
+
     fn spawn_run(self: Arc<Self>) {
         let runtime: Option<Handle> = self.header.runtime.clone();
-        let future: crate::run::RunFuture<K> = crate::run::RunFuture::new(&self);
+        let typed: WeakTypedNodeRef<K> = Arc::downgrade(&self);
+        let weak: WeakNodeRef = typed;
+        let future: crate::run::RunFuture<K> = crate::run::RunFuture::new(weak, &self.header);
         drop(self);
         crate::exec::spawn::spawn(runtime.as_ref(), future, crate::exec::spawn::Orphan::Drop);
     }
 
-    fn run_here(self: Arc<Self>, cx: &mut std::task::Context<'_>) -> Option<crate::exec::fast_path::RunTask> {
-        let mut future: crate::run::RunFuture<K> = crate::run::RunFuture::new(&self);
-        drop(self);
+    fn run_here(
+        &self,
+        node: &NodeRef,
+        weak: WeakNodeRef,
+        cx: &mut std::task::Context<'_>,
+    ) -> Option<crate::exec::fast_path::RunTask> {
+        let mut future: crate::run::RunFuture<K> = crate::run::RunFuture::new(weak, &self.header);
         // `RunFuture` is `Unpin`, so it may move into a box after this poll.
-        match Pin::new(&mut future).poll(cx) {
+        match future.poll_with(cx, Some(node)) {
             std::task::Poll::Ready(()) => None,
             std::task::Poll::Pending => Some(Box::pin(future)),
         }

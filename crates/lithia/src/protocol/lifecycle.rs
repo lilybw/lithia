@@ -317,7 +317,11 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         if !work.released.is_empty() {
             sched.releasing = true;
         }
-        header.clear_bits(phase::PENDING);
+        // As in `finalize`: `commit` cleared it already unless the run published nothing, and only a
+        // run start, under this lock, sets it (spec §7.3).
+        if header.phase() & phase::PENDING != 0 {
+            header.clear_bits(phase::PENDING);
+        }
         let follow_up: bool =
             !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
         if follow_up && !sched.queued && !header.is_ghost() {
@@ -429,7 +433,11 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
                 }
             }
             address_releases(sched, &mut work, released);
-            header.clear_bits(phase::PENDING);
+            // `commit` cleared it already unless the run published nothing; only a run start, under
+            // this lock, sets it, so it is tested first (spec §7.3).
+            if header.phase() & phase::PENDING != 0 {
+                header.clear_bits(phase::PENDING);
+            }
             let follow_up: bool =
                 !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
             if end == End::Finished && follow_up && !sched.queued && !header.is_ghost() {

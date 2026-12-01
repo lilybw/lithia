@@ -19,8 +19,7 @@ use crate::graph::epoch::{Scope, Tokens};
 use crate::graph::ids::{Atomic, NodeId, RunId, Stamp};
 use crate::graph::lineage::Lineage;
 use crate::graph::node::{
-    AsyncFn, Body, BodySlot, BoxFut, Commit, Displaced, GenFn, Header, Node, NodeRef, SyncFn, TypedNodeRef,
-    WeakNodeRef, WeakTypedNodeRef,
+    AsyncFn, Body, BodySlot, BoxFut, Commit, Displaced, GenFn, Header, Node, NodeRef, SyncFn, WeakNodeRef,
 };
 use crate::protocol::{self, End, Outcome};
 use crate::site::SiteKey;

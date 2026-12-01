@@ -10,10 +10,13 @@ pub(super) type Wakes = Vec<Arc<RunControl>>;
 
 /// A parent telling its waiting children that it settled an epoch.
 pub(crate) struct Release {
-    pub(super) from: NodeRef,
+    pub(super) from: NodeId,
+    /// The parent, held until the release is carried out unless the step's caller holds it (spec §10.1).
+    pub(super) hold: Option<NodeRef>,
     /// The parent's subscribers when the release was gathered: those its obligation counted.
     pub(super) children: Children,
-    pub(super) epoch: Arc<Epoch>,
+    /// The epoch released; the entries the release reaches hold it.
+    pub(super) epoch: EpochId,
     /// Change stamp to compare against each child's last run, or 0.
     pub(super) carry: Stamp,
     pub(super) writers: WriterSet,
@@ -21,12 +24,14 @@ pub(crate) struct Release {
 }
 
 impl Release {
-    /// A run's record released as it stands; `address_releases` fills in the children.
+    /// A run's record released as it stands; `address_releases` fills in the children. The step
+    /// that gathers it is its node's own, whose caller holds the node until the step is drained.
     pub(super) fn unaddressed(from: &NodeRef, record: &Served) -> Release {
         Release {
-            from: from.clone(),
+            from: from.header().id,
+            hold: None,
             children: Children::new(),
-            epoch: record.epoch.clone(),
+            epoch: record.epoch.id,
             carry: record.carry,
             writers: record.writers.clone(),
             origin: None,
@@ -184,9 +189,11 @@ pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
         let mut batch: Vec<Release> = Vec::new();
         while !work.releases.is_empty() {
             std::mem::swap(&mut batch, &mut work.releases);
-            for Release { from, children, epoch, carry, writers, origin } in batch.drain(..) {
-                release_children(&from, children, &epoch, carry, &writers, origin, &mut work);
-                work.keep(from);
+            for Release { from, hold, children, epoch, carry, writers, origin } in batch.drain(..) {
+                release_children(from, children, epoch, carry, &writers, origin, &mut work);
+                if let Some(node) = hold {
+                    work.keep(node);
+                }
             }
         }
         keep_spare(batch);
@@ -315,12 +322,14 @@ mod tests {
             self.node.node.clone()
         }
 
-        /// A release from the node to no child.
+        /// A release from the node, which it holds, to no child.
         fn release(&self) -> Release {
+            let node: NodeRef = self.node();
             Release {
-                from: self.node(),
+                from: node.header().id,
+                hold: Some(node),
                 children: Children::new(),
-                epoch: self.epochs[0].clone(),
+                epoch: self.epochs[0].id,
                 carry: Stamp::NONE,
                 writers: WriterSet::default(),
                 origin: None,

@@ -20,41 +20,40 @@ pub(super) struct CutRerun {
 /// its obligation captured, so each wait counted here is one its parent's release will meet.
 pub(crate) fn frame(root: &Header, children: &[NodeRef], epoch: &Arc<Epoch>, work: &mut Work) {
     let mut stack: Vec<(NodeRef, Children)> = Vec::new();
-    frame_level(root, children, epoch, &mut stack);
+    for child in children {
+        if let Some(grandchildren) = frame_child(root, child, epoch) {
+            stack.push((child.clone(), grandchildren));
+        }
+    }
+    // Below the first level each node is held once, taken from its parent's subscriber list: on
+    // the stack while its children are framed, then in `keep` until the step's drain, after every
+    // lock is released (spec §11.4, step 4).
     while let Some((parent, children)) = stack.pop() {
-        frame_level(parent.header(), &children, epoch, &mut stack);
+        for child in children {
+            match frame_child(parent.header(), &child, epoch) {
+                Some(grandchildren) => stack.push((child, grandchildren)),
+                None => work.keep.push(child),
+            }
+        }
         work.keep.push(parent);
-        work.keep.extend(children);
     }
 }
 
-/// Frames `children` of `parent` in `epoch` unless either is a ghost; those it opens an entry on go
-/// on `stack` with their subscribers, unless a run of theirs still owes the epoch.
-pub(super) fn frame_level(
-    parent: &Header,
-    children: &[NodeRef],
-    epoch: &Arc<Epoch>,
-    stack: &mut Vec<(NodeRef, Children)>,
-) {
-    for child in children {
-        let recurse: Option<Children> = {
-            let header: &Header = child.header();
-            let mut guard: SchedGuard<'_> = header.lock_sched();
-            let sched: &mut Sched = &mut guard;
-            match header.parent_index(parent.id) {
-                None => None,
-                // A ghost parent's release may have gone by already; disposal reruns its survivors.
-                Some(_) if header.is_ghost() || parent.is_ghost() => None,
-                Some(index) => {
-                    let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
-                    entry.waiting.add(index);
-                    entry.due.remove(Due::RUNNABLE);
-                    framed
-                }
-            }
-        };
-        if let Some(grandchildren) = recurse {
-            stack.push((child.clone(), grandchildren));
+/// Frames `child` of `parent` in `epoch` unless either is a ghost; the child's subscribers, to frame
+/// next, if this opened its entry and no run of its own still owes the epoch.
+pub(super) fn frame_child(parent: &Header, child: &NodeRef, epoch: &Arc<Epoch>) -> Option<Children> {
+    let header: &Header = child.header();
+    let mut guard: SchedGuard<'_> = header.lock_sched();
+    let sched: &mut Sched = &mut guard;
+    match header.parent_index(parent.id) {
+        None => None,
+        // A ghost parent's release may have gone by already; disposal reruns its survivors.
+        Some(_) if header.is_ghost() || parent.is_ghost() => None,
+        Some(index) => {
+            let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
+            entry.waiting.add(index);
+            entry.due.remove(Due::RUNNABLE);
+            framed
         }
     }
 }
@@ -82,21 +81,20 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
 
 /// Releases each of `children` that waits on `from` in `epoch`, once.
 pub(super) fn release_children(
-    from: &NodeRef,
+    from: NodeId,
     children: Children,
-    epoch: &Arc<Epoch>,
+    epoch: EpochId,
     carry: Stamp,
     writers: &WriterSet,
     origin: Option<&'static Site>,
     work: &mut Work,
 ) {
-    let from_id: NodeId = from.header().id;
     for child in children {
-        {
+        let queued: bool = {
             let header: &Header = child.header();
             let mut guard: SchedGuard<'_> = header.lock_sched();
             let sched: &mut Sched = &mut guard;
-            if let (Some(index), Some(entry)) = (header.parent_index(from_id), sched.entries.get_mut(&epoch.id))
+            if let (Some(index), Some(entry)) = (header.parent_index(from), sched.entries.get_mut(&epoch))
                 && entry.waiting.take(index)
             {
                 entry.writers.union(writers);
@@ -107,12 +105,18 @@ pub(super) fn release_children(
                 if entry.writers.contains(header.writer) {
                     entry.due.insert(Due::CUT);
                 }
-                if entry.waiting.is_empty() {
-                    decide(&child, sched, epoch.id, work);
-                }
+                entry.waiting.is_empty() && decide(&child, sched, epoch, work)
+            } else {
+                false
             }
+        };
+        // Taken from a subscriber list and dropped with no lock held: a queued child goes to the
+        // step's spawns as it is, any other to `keep`, which holds a last reference (spec §11.4, step 4).
+        if queued {
+            work.spawns.push(child);
+        } else {
+            work.keep(child);
         }
-        work.keep(child);
     }
 }
 
@@ -172,18 +176,20 @@ pub(super) fn fail_by_parents(header: &Header, sched: &mut Sched, causes: Causes
     work.diags.push(Diag::ParentsFailed { site: header.site, parent });
 }
 
-/// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2).
-pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) {
+/// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2). True if
+/// it queued a run of `node`, which the caller then hands to `work.spawns`.
+#[must_use]
+pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) -> bool {
     let header: &Header = node.header();
     if header.is_ghost() {
         settle(node, sched, epoch, work);
-        return;
+        return false;
     }
     if sched.unseeded {
-        return;
+        return false;
     }
     let Some(entry) = sched.entries.get(&epoch) else {
-        return;
+        return false;
     };
     if entry.due.contains(Due::CUT) {
         work.diags.push(Diag::Cut { writer: header.site, is_unit: header.is_unit, written: entry.origin });
@@ -193,7 +199,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             writers: entry.writers.clone(),
         });
         settle(node, sched, epoch, work);
-        return;
+        return false;
     }
     let mut force: bool = false;
     match parent_failures(node, header.shape.resilience) {
@@ -208,7 +214,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
                 work.wakes.push(slot.shared.clone());
             }
             settle(node, sched, epoch, work);
-            return;
+            return false;
         }
         // Recovered: a status change, which reruns the node only if it never ran or a parent
         // changed since its last run; otherwise it is restored as it was (spec §9.2).
@@ -225,7 +231,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
     }
     let ran_at: Stamp = sched.ran_at;
     let Some(entry) = sched.entries.get_mut(&epoch) else {
-        return;
+        return false;
     };
     entry.due.set(Due::FORCE, force || entry.due.contains(Due::FORCE));
     let changed: bool = entry.newest > ran_at;
@@ -233,7 +239,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
         if entry.newest.is_some() {
             // A run started after this change absorbed it: the epoch waits for its item, or its successor's.
             if join_run(node, sched, epoch, work) {
-                return;
+                return false;
             }
             // That run has released, or ended: the children test the node's current version.
             if let Some(entry) = sched.entries.get_mut(&epoch) {
@@ -241,7 +247,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             }
         }
         settle(node, sched, epoch, work);
-        return;
+        return false;
     }
     entry.due.insert(Due::RUNNABLE);
     let waits_for_run: bool = entry.reflow_only(ran_at);
@@ -256,13 +262,12 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
     }
     match sched.run.as_mut() {
         // Under `batches = WHOLE`, the last epoch to become ready starts the run (or `settle` does).
-        None if whole_wait => {}
+        None if whole_wait => false,
         None => {
             sched.take_generation(&mut work.released);
-            if !sched.queued {
-                sched.queued = true;
-                work.spawns.push(node.clone());
-            }
+            let queue: bool = !sched.queued;
+            sched.queued = true;
+            queue
         }
         Some(slot) => {
             // A run that protected another is not protected before its first item: the entry waits,
@@ -271,6 +276,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
                 slot.supersede(header.site, work);
                 work.wakes.push(slot.shared.clone());
             }
+            false
         }
     }
 }
@@ -334,9 +340,11 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             served.writers.union(&entry.writers);
         }
         None => work.release(Release {
-            from: node.clone(),
+            from: node.header().id,
+            // The walk's reference may be the last; the release holds the node until it is carried out.
+            hold: Some(node.clone()),
             children: sched.children(),
-            epoch: entry.epoch.clone(),
+            epoch: entry.epoch.id,
             carry: entry.carry,
             writers: entry.writers,
             origin: entry.origin,
@@ -357,8 +365,8 @@ pub(super) fn evaluate(node: &NodeRef, work: &mut Work) {
         .map(|(id, _): (&EpochId, &Entry)| *id)
         .collect();
     for epoch in ready {
-        if sched.entries.contains_key(&epoch) {
-            decide(node, sched, epoch, work);
+        if sched.entries.contains_key(&epoch) && decide(node, sched, epoch, work) {
+            work.spawns.push(node.clone());
         }
     }
 }
