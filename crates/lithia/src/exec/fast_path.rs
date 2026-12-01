@@ -107,12 +107,13 @@ impl Open {
             #[cfg(lithia_loom)]
             let heavy: bool = false;
             if heavy || ran >= RUNS {
-                hand_on(node, queue, heavy);
+                hand_on(node, weak, queue, heavy);
                 break;
             }
             ran += 1;
-            // Boxed only when it does not finish in this poll.
-            if let Some(task) = node.clone().run_here(cx) {
+            // The run takes the queue's weak reference over and borrows this strong one, held
+            // until after its poll, for that poll (spec §10.1). Boxed only when it does not finish.
+            if let Some(task) = node.run_here(&node, weak, cx) {
                 spawn_task(node.header().runtime.as_ref(), task);
             }
             drop(node);
@@ -277,13 +278,14 @@ fn pack(mut nodes: Vec<NodeRef>) {
     }
 }
 
-/// Hands on the runs left once the budget is spent: after heavy runs, each gets a task of its own;
-/// after many cheap ones, they go on together in one runner task.
-fn hand_on(node: NodeRef, queue: &mut VecDeque<WeakNodeRef>, heavy: bool) {
+/// Hands on the runs left, `node` (whose weak reference is `weak`) first, once the budget is spent:
+/// after heavy runs, each gets a task of its own; after many cheap ones, one runner task.
+fn hand_on(node: NodeRef, weak: WeakNodeRef, queue: &mut VecDeque<WeakNodeRef>, heavy: bool) {
     let runtime: Option<tokio::runtime::Handle> = node.header().runtime.clone();
     let key: RuntimeKey = runtime_of(&node);
     let mut left: VecDeque<WeakNodeRef> = VecDeque::with_capacity(queue.len() + 2);
-    left.push_back(Arc::downgrade(&node));
+    // `weak` is `node`'s own, so it goes on as it is.
+    left.push_back(weak);
     drop(node);
     while let Some(weak) = take_next() {
         left.push_back(weak);

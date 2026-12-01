@@ -139,10 +139,6 @@ impl<T: Bits> Atomic<T> {
         self.0.store(value.to_bits(), order);
     }
 
-    pub(crate) fn swap(&self, value: T, order: Ordering) -> T {
-        T::from_bits(self.0.swap(value.to_bits(), order))
-    }
-
     /// Raises the value to `value` if it is larger; returns the previous value.
     pub(crate) fn fetch_max(&self, value: T, order: Ordering) -> T {
         T::from_bits(self.0.fetch_max(value.to_bits(), order))

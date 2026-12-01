@@ -8,8 +8,9 @@ use super::*;
 /// Publishes a generator body's items; `yield x` lowers to `yielder.item(x).await` (spec §16).
 #[doc(hidden)]
 pub struct Yielder<K: NodeValue> {
+    /// The run's control, through whose weak reference the items reach the node (spec §10.1).
     pub(super) shared: Arc<RunControl>,
-    pub(super) node: WeakTypedNodeRef<K>,
+    pub(super) item: std::marker::PhantomData<fn(K)>,
 }
 
 impl<K: NodeValue> Yielder<K> {
@@ -35,7 +36,8 @@ impl<K: NodeValue> Future for YieldItem<'_, K> {
         let this: &mut YieldItem<'_, K> = self.get_mut();
         match this.value.take() {
             Some(value) => {
-                match this.yielder.node.upgrade() {
+                let node: Option<NodeRef> = this.yielder.shared.node.upgrade();
+                match node.as_ref().and_then(typed::<K>) {
                     Some(node) => node.publish(&this.yielder.shared, value),
                     None => crate::lifetime::drops::drop_owned(value, None),
                 }

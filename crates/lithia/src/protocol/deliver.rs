@@ -112,17 +112,25 @@ pub(crate) fn deliver_into(
         let chain: WriterSet = base.with(writer);
         for (node, stamp) in &writes {
             let children: Children = counted.next().unwrap_or_default();
-            release_children(node, children, epoch, *stamp, &chain, Some(node.header().site), &mut work);
+            release_children(node.header().id, children, epoch.id, *stamp, &chain, Some(node.header().site), &mut work);
         }
         for (node, stamp) in &reflows {
             if node.header().kind != Kind::Derived {
                 let children: Children = counted.next().unwrap_or_default();
-                release_children(node, children, epoch, *stamp, &chain, Some(node.header().site), &mut work);
+                release_children(
+                    node.header().id,
+                    children,
+                    epoch.id,
+                    *stamp,
+                    &chain,
+                    Some(node.header().site),
+                    &mut work,
+                );
             }
         }
         if let Some(item) = &own {
             let children: Children = counted.next().unwrap_or_default();
-            release_children(item.node, children, epoch, item.stamp, base, None, &mut work);
+            release_children(item.node.header().id, children, epoch.id, item.stamp, base, None, &mut work);
         }
     }
     for node in creations.iter().chain(reruns.iter()).chain(refreshes.iter()) {
