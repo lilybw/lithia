@@ -46,7 +46,7 @@ On crates.io the package is `lithia-core`, since another project has the name `l
 it `lithia`. To follow development instead, pin a `nightly` commit:
 `lithia-core = { git = "https://github.com/lilybw/lithia", rev = "<commit>" }`.
 
-It needs Rust 1.95 or newer and runs on tokio: start with `#[lithia::main]` and `#[lithia::test]`, or use
+It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithia::main]` and `#[lithia::test]`, or use
 it from inside any tokio runtime.
 
 lithia follows semantic versioning, except for `lithia::__private`, which only the macros' expansions

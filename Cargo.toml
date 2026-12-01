@@ -23,7 +23,7 @@ lithia = { package = "lithia-core", path = "crates/lithia", version = "1.0.0-rc.
 # Exact: the macro expands to `lithia::__private`, which only the same version of lithia provides.
 lithia-macro = { path = "crates/macro", version = "=1.0.0-rc.2" }
 lithia-test = { path = "crates/test" }
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
+tokio = { version = "1.47", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 futures-core = "0.3"
 parking_lot = "0.13"
