@@ -65,6 +65,8 @@ pub(crate) struct Sched {
     pub(crate) solo: bool,
     /// On a chain root: writes delivered unframed whose epochs may still be under way.
     pub(crate) waves: Vec<Wave>,
+    /// Length of `waves` after its last prune; it is pruned whole again once twice as long.
+    waves_floor: usize,
 }
 
 /// A write delivered without framing: its epoch and the stamp its release carried (spec §7.2).
@@ -79,6 +81,8 @@ pub(crate) struct Wave {
 impl Wave {
     /// Its epoch, while it has not settled.
     pub(crate) fn under_way(&self) -> Option<Arc<Epoch>> {
+        #[cfg(test)]
+        tests::CHECKS.with(|checks: &std::cell::Cell<usize>| checks.set(checks.get() + 1));
         if self.epoch.strong_count() == 0 {
             return None;
         }
@@ -164,19 +168,40 @@ impl Sched {
             rate: crate::diag::RateWindow::new(),
             solo: true,
             waves: Vec::new(),
+            waves_floor: 0,
+        }
+    }
+
+    /// Lists the wave of a write delivered unframed (spec §7.2, Framing).
+    pub(crate) fn add_wave(&mut self, wave: Wave) {
+        self.prune_waves();
+        self.waves.push(wave);
+    }
+
+    /// Drops settled waves from the front, and from the whole list once it has doubled since its
+    /// last prune, so a burst of writes no run has caught up with checks each wave a few times.
+    fn prune_waves(&mut self) {
+        // Epochs mostly settle in the order they were written in.
+        let settled: usize = self.waves.iter().take_while(|wave: &&Wave| wave.under_way().is_none()).count();
+        self.waves.drain(..settled);
+        if self.waves.len() >= 2 * self.waves_floor.max(4) {
+            self.waves.retain(|wave: &Wave| wave.under_way().is_some());
+            self.waves_floor = self.waves.len();
+        } else {
+            self.waves_floor = self.waves_floor.min(self.waves.len());
         }
     }
 
     /// Takes the waves under way in `epoch`, or in any epoch if `epoch` is `None`, that were not
-    /// taken before, dropping those whose epoch has settled.
+    /// taken before.
     pub(crate) fn take_waves(&mut self, epoch: Option<EpochId>) -> Vec<Wave> {
         if self.waves.is_empty() {
             return Vec::new();
         }
-        self.waves.retain(|wave: &Wave| wave.under_way().is_some());
+        self.prune_waves();
         let mut taken: Vec<Wave> = Vec::new();
         for wave in &mut self.waves {
-            if !wave.reframed && epoch.is_none_or(|id: EpochId| wave.id == id) {
+            if !wave.reframed && epoch.is_none_or(|id: EpochId| wave.id == id) && wave.under_way().is_some() {
                 // Taken once; still listed until its epoch settles, so `settled` waits for the write
                 // while it is framed again (spec §7.2, Framing).
                 wave.reframed = true;
@@ -616,7 +641,68 @@ impl Subscribers {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+    use crate::graph::epoch::Scope;
+
+    std::thread_local! {
+        /// Checks of a wave's epoch on this thread.
+        pub(super) static CHECKS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn checks() -> usize {
+        CHECKS.with(Cell::get)
+    }
+
+    /// Lists the waves of `count` writes whose epochs stay under way until the caller closes them.
+    fn written(sched: &mut Sched, scope: &Arc<Scope>, count: usize) -> Vec<Arc<Epoch>> {
+        let epochs: Vec<Arc<Epoch>> = (0..count).map(|_: usize| Epoch::root(scope)).collect();
+        for epoch in &epochs {
+            sched.add_wave(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp: Stamp::NONE, reframed: false });
+        }
+        epochs
+    }
+
+    #[test]
+    fn a_burst_of_unframed_writes_checks_each_wave_a_few_times() {
+        const WRITES: usize = 2_000;
+        let scope: Arc<Scope> = Scope::new();
+        let mut sched: Sched = Sched::new(false);
+        // No run has caught up: every epoch is under way.
+        let before: usize = checks();
+        let epochs: Vec<Arc<Epoch>> = written(&mut sched, &scope, WRITES);
+        let spent: usize = checks() - before;
+        assert!(spent <= 4 * WRITES, "{spent} checks for {WRITES} writes");
+        assert_eq!(sched.waves.len(), WRITES, "a wave under way went");
+        // A seed takes its epoch's wave, a link every other one; each once, and listed while under way.
+        assert_eq!(sched.take_waves(Some(epochs[WRITES / 2].id)).len(), 1);
+        assert_eq!(sched.take_waves(None).len(), WRITES - 1);
+        assert!(sched.take_waves(None).is_empty());
+        assert_eq!(sched.waves.len(), WRITES, "a wave taken went while under way");
+        // Settled, they go at the next write.
+        for epoch in &epochs {
+            epoch.close_token();
+        }
+        let last: Vec<Arc<Epoch>> = written(&mut sched, &scope, 1);
+        assert_eq!(sched.waves.len(), 1);
+        last[0].close_token();
+        assert!(scope.is_settled());
+    }
+
+    #[test]
+    fn settled_waves_behind_one_under_way_go() {
+        let scope: Arc<Scope> = Scope::new();
+        let mut sched: Sched = Sched::new(false);
+        let stuck: Vec<Arc<Epoch>> = written(&mut sched, &scope, 1);
+        for _ in 0..1_000 {
+            written(&mut sched, &scope, 1)[0].close_token();
+        }
+        assert!(sched.waves.len() <= 8, "{} waves listed", sched.waves.len());
+        assert!(sched.waves[0].under_way().is_some_and(|epoch: Arc<Epoch>| Arc::ptr_eq(&epoch, &stuck[0])));
+        stuck[0].close_token();
+        assert!(scope.is_settled());
+    }
 
     fn dangling() -> WeakNodeRef {
         let weak: std::sync::Weak<crate::graph::node::Node<u32>> = std::sync::Weak::new();
