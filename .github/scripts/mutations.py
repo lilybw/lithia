@@ -330,6 +330,13 @@ MUTATIONS: list[Mutation] = [
         "    if false && version > entry.newest { entry.carry.max(version) } else { entry.carry }\n",
         "loom", "a_change_read_after_its_run_started_reaches_the_end_of_the_chain",
     ),
+    Mutation(
+        "W21", "A commit taking its stamp after the cell's lock is released, so a run reads the value before it",
+        "crates/lithia/src/graph/node.rs",
+        "        let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header));\n",
+        "        let stamp: Stamp = { self.replace(next, shared, displaced, || Stamp::NONE); stamp_version(header) };\n",
+        "loom", "a_change_read_as_it_lands_reaches_the_end_of_the_chain",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

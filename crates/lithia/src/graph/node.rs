@@ -205,6 +205,17 @@ impl<K: NodeValue> Displaced<K> {
 /// Largest value replaced inside its `Arc`, so the write lock is held about as long as a pointer swap.
 const IN_PLACE_LIMIT: usize = 32;
 
+/// Takes a change's stamp and makes it the node's version; called with the value cell's lock held,
+/// so no reader sees the new value before its stamp exists (spec §11.4 step 5).
+#[inline]
+fn stamp_version(header: &Header) -> Stamp {
+    let stamp: Stamp = crate::graph::ids::stamp();
+    debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
+    // Readers load it with at least acquire ordering.
+    header.version.store(stamp, Ordering::Release);
+    stamp
+}
+
 impl<K: NodeValue> Node<K> {
     /// Lands `next` over the current value, `held` if the caller loaded it, under the node's write
     /// lock, unless the comparator finds them equal; returns the change's stamp (spec §6.1, §6.4).
@@ -216,8 +227,8 @@ impl<K: NodeValue> Node<K> {
         displaced: &mut Displaced<K>,
     ) -> Option<Stamp> {
         let header: &Header = &self.header;
-        // Compared on a clone, as the value cell's lock is held only for a clone or a swap (spec
-        // §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
+        // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
+        // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
         let (equal, shared): (bool, bool) = match self.comparator() {
             Some(equals) => match held.or_else(|| self.value.load_full()) {
                 Some(current) => {
@@ -244,11 +255,7 @@ impl<K: NodeValue> Node<K> {
             header.runs.advance(Ordering::SeqCst);
             header.clear_pending_failed();
         }
-        self.replace(next, shared, displaced);
-        let stamp: Stamp = crate::graph::ids::stamp();
-        debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
-        // Readers load it with at least acquire ordering.
-        header.version.store(stamp, Ordering::Release);
+        let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header));
         if let Commit::Item(run) = commit {
             run.note_stamp(stamp);
         }
@@ -256,22 +263,27 @@ impl<K: NodeValue> Node<K> {
         Some(stamp)
     }
 
-    /// Stores `next` as the value: inside the current `Arc` when no reader holds it and the old
-    /// value drops inline, so nothing is allocated or freed (spec §10.3); else in a new `Arc`.
-    fn replace(&self, next: K, shared: bool, displaced: &mut Displaced<K>) {
+    /// Stores `next` as the value, in place when no reader holds the current `Arc` and the old value
+    /// drops inline (spec §10.3), and calls `stamp` before the cell's lock is released (§11.4 step 5).
+    // Inlined into `commit`, its one caller, so the stamp's closure costs no call.
+    #[inline(always)]
+    fn replace(&self, next: K, shared: bool, displaced: &mut Displaced<K>, stamp: impl Fn() -> Stamp) -> Stamp {
         let next: K =
             if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && crate::lifetime::drops::drops_inline::<K>() {
-                match self.value.replace_unique(next) {
-                    Ok(old) => {
+                match self.value.replace_unique_then(next, &stamp) {
+                    Ok((old, taken)) => {
                         displaced.discarded = Some(old);
-                        return;
+                        return taken;
                     }
                     Err(next) => next,
                 }
             } else {
                 next
             };
-        displaced.previous = self.value.swap(Some(Arc::new(next)));
+        // Allocated before the lock is taken; the old value drops after it is released.
+        let (previous, taken): (Option<Arc<K>>, Stamp) = self.value.swap_then(Some(Arc::new(next)), &stamp);
+        displaced.previous = previous;
+        taken
     }
 
     pub(crate) fn is_unit() -> bool {
