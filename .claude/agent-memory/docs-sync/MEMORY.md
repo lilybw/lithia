@@ -18,5 +18,17 @@
   `release.py` and CONTRIBUTING are examples of the form, not the current version.
 - The scheduling research's proposed spec text and conclusions are in
   `lithia-research/research/scheduling/*/README.md` and `ADOPTION.md`; the numbers in §15 and
-  `docs/BENCHMARKS.md` (3.2 allocations per chain run is the recorded figure; §15's 10 is older) wait
-  for a measured build.
+  `docs/BENCHMARKS.md` were brought up to rc.2 on 2026-12-01 (A/B in `/home/claude/bench-results-rc2final`).
+- The benchmark A/B method: detached worktrees of `origin/nightly` and the rc.2 commit in the scratchpad,
+  `cargo bench -p lithia-bench --no-run` each, six runs alternating, `--bench allocs` once each, under
+  `cpu.lock`. Rows print `| name | result | informs |`, the number before its label; a parser
+  (`summarize.py` beside that A/B's output) gives medians. "Within noise" is overlapping ranges or under 5%.
+  Mesh run counts depend on scheduling (n=8 gave 15 to 25 across runs): never read as a change.
+- §15's "about 4 µs as a task of its own" is the v0.4.0 figure; no bench measures it any more.
+- Counts to re-check each release: loom models (`grep -rc '#\[test\]' crates/test/tests/loom`, 65), kept
+  mutations (ids in `mutations.py`, W1-W21 and the others), TLA+ models (counts.tsv rows without `/`, 53).
+  `docs/VERIFICATION.md` states the loom count and the mutation ids; no doc states the workspace test count.
+- Doc comments in test files are checked by hand for the two-line rule: a block of `///` or `//!` lines
+  longer than two; rationale goes in a plain `//` comment under it.
+- A spec fix to a regression that never shipped in a release (a comparator under the cell lock, wave
+  pruning) needs no CHANGELOG row: the rows are against the last release.

@@ -44,9 +44,10 @@ fn a_writer_runs_beside_a_worker() {
     });
 }
 
-/// The writer keeps both siblings its write readies, across its yield, while a worker runs them for
-/// an earlier write of the same scope: one run of each at a time, each ending on the last write
+/// A writer keeps both siblings its write readies beside a worker, each ending on the last write
 /// (spec §7.3, §11.4 step 4).
+// The writer holds them across its yield while a worker runs them for an earlier write of the same
+// scope: one run of each at a time.
 #[test]
 fn a_writer_keeps_both_siblings_beside_a_worker() {
     check(|| {
@@ -99,10 +100,10 @@ fn two_writers_run_one_join() {
     });
 }
 
-/// Two writers in two scopes write the source of a chain: the second write's run of the middle node
-/// starts after the first write, whose own release reaches that node only once that run has read
-/// it, and maybe released and ended. The first writer's `flush` still waits for the end of the
-/// chain to run on the middle node's new value (spec §7.2, Releasing).
+/// The first of two writers' `flush` waits for the end of a chain to run on the second write's value
+/// (spec §7.2, Releasing).
+// The second write's run of the middle node starts after the first write, whose own release reaches
+// that node only once that run has read it, and maybe released and ended.
 #[test]
 fn a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain() {
     check(|| {
@@ -146,9 +147,10 @@ fn a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain() {
     });
 }
 
-/// A run of the middle node of a chain starts before a write and reads it; the write's own run of
-/// that node then computes an equal value, and still releases the end of the chain with the
-/// node's version, which the end has not run on yet (spec §7.2, Settling unchanged).
+/// An equal rerun still releases the end of a chain a run read before it started (spec §7.2, Settling
+/// unchanged).
+// The run of the middle node starts before the write and reads it; the write's own run then computes
+// an equal value, and releases the end with the node's version, which the end has not run on yet.
 #[test]
 fn a_change_read_after_its_run_started_reaches_the_end_of_the_chain() {
     check(|| {
@@ -206,9 +208,10 @@ fn a_change_read_after_its_run_started_reaches_the_end_of_the_chain() {
     });
 }
 
-/// A run of a join reads a write still pending in another scope and is superseded by a third
-/// write; the pending write's entry, framed, joins the handover the run left, so its `flush` waits
-/// for the successor (spec §7.2, Settling unchanged).
+/// A framed entry whose change a superseded run read joins the handover, so its `flush` waits (spec
+/// §7.2, Settling unchanged).
+// A run of a join reads a write still pending in another scope and a third write supersedes it; the
+// entry joins the handover the run left, and the successor releases it.
 #[test]
 fn a_change_absorbed_by_a_superseded_run_waits_for_its_successor() {
     check(|| {
@@ -254,10 +257,9 @@ fn a_change_absorbed_by_a_superseded_run_waits_for_its_successor() {
     });
 }
 
-/// A run of the middle node of a chain reads a write as soon as its value is in the cell; the
-/// write's commit takes its stamp only then, under the cell's lock, so the run publishes under a
-/// newer stamp and the write's own run of that node, equal, releases the end of the chain with it
-/// (spec §6.4, §7.2 Settling unchanged).
+/// A run that reads a write as its value lands publishes under a newer stamp, and the equal rerun
+/// still releases the end of the chain (spec §6.4, §7.2 Settling unchanged).
+// The write's commit takes its stamp only after the value is in the cell, under the cell's lock.
 #[test]
 fn a_change_read_as_it_lands_reaches_the_end_of_the_chain() {
     check(|| {

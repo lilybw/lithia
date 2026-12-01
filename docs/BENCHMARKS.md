@@ -57,40 +57,66 @@ fastest to the slowest as a band, and the lock's hold and wait under `--stats`.
 
 ## Current figures
 
-Measured on v0.5.0 after the code review's tuning (2026-11-24), as medians of 14 runs alternated with a
-build from before the review; the last column gives the change. Run-to-run noise on this container is
-about ±5%.
+Measured on 1.0.0-rc.2 (`verify/rc2`, 7d9be9a, the final engine) against 1.0.0-rc.1 (`origin/nightly`,
+bae97ab), in separate worktrees, as medians of three `cargo bench -p lithia-bench` runs alternated between
+the builds (2026-12-01); the last column gives rc.2's change. The container has two shared cores, so run-to-run
+noise is about ±5%: a change under that, or between ranges that overlap, is "within noise". `--bench allocs`
+ran once per build, and its counts are deterministic. `crates/bench` is the same in both builds.
 
 | Benchmark | What it measures | Result | Change |
 | --- | --- | --- | --- |
-| Run along a chain | A synchronous node run on the fast path | 1.0 µs per run | −14% |
-| Protocol overhead | A node run in a 100-node diamond mesh | 1.0 µs per run | −21% |
-| Framing | A write into a 1 000-wide fan-out | 1.0 ms per write | −9% |
-| Batching | 100 writes, batched in a lithia task against one batch per write | 28 µs against 103 µs | −26%; −9% |
-| Fan-in contention | 12 800 writes into a 64-parent join | 3.3 µs per write | −11% |
-| Clock contention | Writes from 1, 2 and 4 parallel writers | 0.50, 0.31 and 0.33 µs per write | −14%; −44%; −42% |
-| Writer sets in meshes | Runs for an 8-way binding mesh, against the bound n² = 64 | 15–24 runs, depending on scheduling | |
-| Drop churn | 100 per-item effects recreated on each rerun | 381 µs per rerun | −24% |
-| Rebuilding children | A rerun that creates 100 children and releases the last run's 100 | 310 µs per rerun | −22% |
-| Keyed rows | 100 rows per list rerun: rebuilt; keyed, every row changed; keyed, few changed | 367–409 µs; 409 µs; 68–74 µs | −20 to −31%; −15%; within noise |
-| Wide creation | 10 000 children created per run | 29 ms per rerun | −25% |
-| Sweep over a hub | Letting go of and freeing 10 000 handleless watchers | 111 ms | −9% |
-| Rerun rates | One node driven as fast as `flush` allows | about 143 000 runs/s | |
-| Discarded values | A run whose value `equals` keeps; an equal write; a `String` write | 6.8 µs; 55 ns; 124 ns | −8%; −4%; −55% |
-| Handles | Clone and drop of a handle, against 11 ns for a bare `Arc`; a read | about 20 ns; 19 ns | within noise; −17% |
-| Creation | A bound effect; one held by support | 0.85 µs; 1.1 µs | within noise |
-| Last-handle drops | The `helper(&x.accessor())` idiom on a supported node, one thread; two | 533 ns; 2.7 µs | −4%; −10% |
-| Allocations | Per run on a chain; per child run on a fan-out; per outside write; per node created | 3.2; 2.9; 11; 11.6 | from 10.2; 7.9; 17; 16.6 |
-| Reader threads | A chain run after 0, 16 and 64 threads have each read every node once | 1.0 µs at each | was 1.4, 1.7 and 2.1 µs |
+| Spawn overhead | A synchronous node run on the fast path, against 1 ns for a body inline | 0.58 µs per run | −46% |
+| Protocol overhead | A node run in a 100-node diamond mesh | 0.62 µs per run | −40% |
+| Framing | A write into a 1 000-wide fan-out | 0.68 ms per write | −40% |
+| Batching | 100 writes, batched in a lithia task against one batch per write | 14 µs against 99 µs | −51%; −9% |
+| Fan-in contention | 12 800 writes into a 64-parent join | 2.95 µs per write | −14% |
+| Clock contention | Writes from 1, 2 and 4 parallel writers | 0.49, 0.27 and 0.29 µs per write | within noise; −23%; −17% |
+| Writer sets in meshes | Runs for an 8-way binding mesh, against the bound n² = 64 | 23–25 runs (rc.1: 15–19), depending on scheduling | |
+| Drop churn | 100 per-item effects recreated on each rerun | 348 µs per rerun | −19% |
+| Rebuilding children | A rerun that creates 100 children and releases the last run's 100 | 282 µs per rerun | −11% |
+| Keyed rows | 100 rows per list rerun: rebuilt, one changed, reversed, all changed; keyed, every row changed; keyed, one changed or reversed | 331–345 µs; 421 µs; 69–72 µs | −12 to −19% (one changed: within noise); within noise; −12% and within noise |
+| Wide creation | 10 000 children created per run | 30 ms per rerun | within noise |
+| Sweep over a hub | Letting go of and freeing 10 000 handleless watchers | 25 ms (15–55 ms over three runs) | within noise |
+| Rerun rates | One node driven as fast as `flush` allows | about 777 000 runs/s | ×5.5 (rc.1: 140 000) |
+| Discarded values | A run whose value `equals` keeps; an equal write; a `String` write | 1.2 µs; 56 ns; 110 ns | −82%; within noise; −11% |
+| Handles | Clone and drop of a handle, against 11 ns for a bare `Arc`; a read | 21 ns; 19 ns | within noise |
+| Creation | A bound effect; one held by support | 0.92 µs; 0.95 µs | within noise |
+| Last-handle drops | The `helper(&x.accessor())` idiom on a supported node, one thread; two | 0.42 µs; 0.42 µs | within noise; −66% |
+| Allocations | Per run on a chain; per child run on a fan-out; per outside write; per node created | 0.1; 0.1; 7.0; 9.2 | from 3.2; 2.5; 11.0; 10.6 |
 
-- 100 writes batched in one lithia task cost under a third of what 100 separate batches cost.
-- Clock contention stays mild at this scale: four parallel writers cost no more per write than one.
-- Lifetimes are cheap where it matters. The anchoring count adds about 8 ns to a handle's clone and
+- Every row that moved beyond noise moved in rc.2's favour, except the mesh's run count below. Two earlier regressions of the rc.2 work are
+  gone: 100 writes with one batch each cost 99 µs against rc.1's 108 µs, and an equal write 56 ns in both
+  builds.
+- The mesh's run count depends on scheduling: three runs gave 23, 24 and 25 against 15, 17 and 19, where
+  the previous measurement of the same engine gave 15 to 19. It stays far below n² = 64.
+- The hub sweep and the scoped-watcher sweep spread several times over between runs (15–55 ms for the
+  hub in rc.2), and rows near 5 µs, such as unchanged keyed rows, are mostly noise; no change is claimed
+  for them.
+- 100 writes batched in one lithia task cost about a seventh of what 100 separate batches cost.
+- Clock contention stays mild at this scale: two and four parallel writers cost no more per write than one.
+- Lifetimes are cheap where it matters. The anchoring count adds about 10 ns to a handle's clone and
   drop, and a last-handle drop stays within its 1 µs budget. Concurrent drops contend on the one sweep
   lock, which two cores cannot measure.
-- Keys pay off when few rows change: a reclaim with equal captures costs under 1 µs, against about
-  27 µs to rebuild a row. When every row changes, refreshing in place is still a little cheaper.
-- Mesh run counts vary with scheduling and stay far below n².
+- Keys pay off when few rows change: with one row changed, a keyed rerun costs about a fifth of rebuilding
+  the rows (72 against 345 µs). When every row changes, refreshing in place costs about a quarter more than
+  rebuilding (421 against 331 µs).
+- The reader-thread row (a chain run after 64 threads have read each node) was not run again.
+
+### Cores, rc.1 against rc.2 (16-core desktop)
+
+On a Ryzen 9 7950X3D (16 cores, 32 threads, Windows 11) with the system allocator, rc.2's research build
+(`research/scheduling/rc2`, d5f4709) against rc.1 over 1 to 32 CPUs, as three interleaved repeats of
+`run_all.py --only baseline,rc2`. The data and charts are in `research/scheduling/comparisons/minas-tirith`
+on the `research/scheduling/main` branch.
+
+- Every synchronous case is faster at every core count, and rc.2's times no longer grow with cores: deep
+  2.2–2.7 times as fast, diamonds 2–4, tree 2.8–5.7, avoidable 18–33, broad 1.5–1.9; creating nodes 4–12%
+  faster.
+- Fan-outs of heavy nodes are slower at 4 to 16 CPUs: 30–300 nodes of 20 000 rounds by 4–17%, 64 nodes of
+  10 000–20 000 rounds by 3–18%, and the `parallel` case by 15% at 8 CPUs, just beyond noise. The writer
+  runs a step's runs itself until it has measured one as heavy or spent its slice.
+- A run on N CPUs is pinned to the first N logical processors. Windows numbers a core's two threads next
+  to each other, so 2 CPUs are most likely one core's two threads.
 
 ## History
 
@@ -327,6 +353,41 @@ review's safety nets had first added 6%, mostly the checked token lists, and the
 - Smaller items: the change-stream lock only once a stream exists, a run's scope set once without a lock,
   release stores for single-writer run fields, async bodies and leased blocks boxed once, runners spawned
   unboxed, and a per-site atomic for the support pile-up warning instead of a process-wide map.
+
+The figures after the tuning, as medians of 14 runs alternated with the build from before the review
+(the last column is the change); noise on this container was about ±5%:
+
+| Benchmark | What it measures | Result | Change |
+| --- | --- | --- | --- |
+| Run along a chain | A synchronous node run on the fast path | 1.0 µs per run | −14% |
+| Protocol overhead | A node run in a 100-node diamond mesh | 1.0 µs per run | −21% |
+| Framing | A write into a 1 000-wide fan-out | 1.0 ms per write | −9% |
+| Batching | 100 writes, batched in a lithia task against one batch per write | 28 µs against 103 µs | −26%; −9% |
+| Fan-in contention | 12 800 writes into a 64-parent join | 3.3 µs per write | −11% |
+| Clock contention | Writes from 1, 2 and 4 parallel writers | 0.50, 0.31 and 0.33 µs per write | −14%; −44%; −42% |
+| Writer sets in meshes | Runs for an 8-way binding mesh, against the bound n² = 64 | 15–24 runs, depending on scheduling | |
+| Drop churn | 100 per-item effects recreated on each rerun | 381 µs per rerun | −24% |
+| Rebuilding children | A rerun that creates 100 children and releases the last run's 100 | 310 µs per rerun | −22% |
+| Keyed rows | 100 rows per list rerun: rebuilt; keyed, every row changed; keyed, few changed | 367–409 µs; 409 µs; 68–74 µs | −20 to −31%; −15%; within noise |
+| Wide creation | 10 000 children created per run | 29 ms per rerun | −25% |
+| Sweep over a hub | Letting go of and freeing 10 000 handleless watchers | 111 ms | −9% |
+| Rerun rates | One node driven as fast as `flush` allows | about 143 000 runs/s | |
+| Discarded values | A run whose value `equals` keeps; an equal write; a `String` write | 6.8 µs; 55 ns; 124 ns | −8%; −4%; −55% |
+| Handles | Clone and drop of a handle, against 11 ns for a bare `Arc`; a read | about 20 ns; 19 ns | within noise; −17% |
+| Creation | A bound effect; one held by support | 0.85 µs; 1.1 µs | within noise |
+| Last-handle drops | The `helper(&x.accessor())` idiom on a supported node, one thread; two | 533 ns; 2.7 µs | −4%; −10% |
+| Allocations | Per run on a chain; per child run on a fan-out; per outside write; per node created | 3.2; 2.9; 11; 11.6 | from 10.2; 7.9; 17; 16.6 |
+| Reader threads | A chain run after 0, 16 and 64 threads have each read every node once | 1.0 µs at each | was 1.4, 1.7 and 2.1 µs |
+
+- 100 writes batched in one lithia task cost under a third of what 100 separate batches cost.
+- Clock contention stays mild at this scale: four parallel writers cost no more per write than one.
+- Lifetimes are cheap where it matters. The anchoring count adds about 8 ns to a handle's clone and
+  drop, and a last-handle drop stays within its 1 µs budget. Concurrent drops contend on the one sweep
+  lock, which two cores cannot measure.
+- Keys pay off when few rows change: a reclaim with equal captures costs under 1 µs, against about
+  27 µs to rebuild a row. When every row changes, refreshing in place is still a little cheaper.
+- Mesh run counts vary with scheduling and stay far below n².
+
 
 
 Each section compares one version with the one before, alternated in the same container. Containers

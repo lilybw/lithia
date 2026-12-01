@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Times writes a reader keeps its value against, over 100, 1 000 and 10 000 nodes below it, to see
-//! how a write's cost grows with the region `equals` cuts off; run on request, in release:
-//! `cargo test -p lithia-test --release --test cut_short -- --ignored --nocapture`.
+//! Times writes that `equals` cuts off at a reader, over 100 to 10 000 nodes below it.
+//! Run on request: `cargo test -p lithia-test --release --test cut_short -- --ignored --nocapture`.
 
 use std::time::{Duration, Instant};
 

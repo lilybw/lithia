@@ -44,7 +44,7 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 60, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 65, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
@@ -156,8 +156,9 @@ These make nothing fail, and are harmless:
 ## Mutations
 
 `.github/scripts/mutations.py` keeps each mutation as code, applies it to a copy of the workspace and
-runs the test named for it, which must fail; `--list` names them. W1–W15 cover the protocol, W9 and
-W11–W15 of them the walk cut-off and W10 the one-step end; F1–F5 and F7 the fast path and the runs a
+runs the test named for it, which must fail; `--list` names them. W1–W21 cover the protocol, W9 and
+W11–W15 of them the walk cut-off, W10 the one-step end, W16–W18 the pruning of an unframed write's
+waves, W19–W20 the changes a run absorbed and W21 a commit's stamp; F1–F5 and F7 the fast path and the runs a
 `flush` keeps, C1 a reused run control, B1–B2 tokens held inline, S1–S3 support's walks, M1 a sweep's marks, R1–R4 rises and falls without the sweep lock,
 K1–K3 the wakes that end a stopped, retired or freed run, Q1–Q3 the comparator a node takes by
 default, and D1–D2 the drop threads and the runtime drops run in. Two survive, both equivalent to
