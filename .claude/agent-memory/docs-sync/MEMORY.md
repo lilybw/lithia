@@ -32,3 +32,8 @@
   longer than two; rationale goes in a plain `//` comment under it.
 - A spec fix to a regression that never shipped in a release (a comparator under the cell lock, wave
   pruning) needs no CHANGELOG row: the rows are against the last release.
+- A wording pass over a release: the code's doc and `//` comments and the `.tla` comments were already in
+  the house voice at rc.2 (no `///` block over two lines; `/tmp/.../blocks.py`-style check: group `///`
+  lines, test against the diff's added line numbers). The slop was in the spec's long single-line
+  paragraphs, the CHANGELOG rows and `docs/tla/README.md` ("now", semicolon chains). Check those first.
+- `spec_pdf.py` waits on the shared CPU lock behind TLC runs of other sessions and can take 20 minutes.
