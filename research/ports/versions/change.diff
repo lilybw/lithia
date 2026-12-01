@@ -1,0 +1,3610 @@
+diff --git a/.github/scripts/mutations.py b/.github/scripts/mutations.py
+index f7db8e5..eb5d6ab 100755
+--- a/.github/scripts/mutations.py
++++ b/.github/scripts/mutations.py
+@@ -316,6 +316,34 @@ MUTATIONS: list[Mutation] = [
+         "        let _: usize = settled;\n",
+         "lib", "a_burst_of_unframed_writes_checks_each_wave_a_few_times",
+     ),
++    Mutation(
++        "P1", "A release to a port reader carrying the parent's change whatever ports it changed (research/ports)",
++        "crates/lithia/src/graph/ports.rs",
++        "                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }\n",
++        "                if newest < carry && newest <= ran_at { carry } else { carry }\n",
++        "edge", "a_child_of_one_port_reruns_only_when_that_port_changes",
++    ),
++    Mutation(
++        "P2", "Racing writes to two ports, the same: each port's reader runs again for the other's write",
++        "crates/lithia/src/graph/ports.rs",
++        "                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }\n",
++        "                if newest < carry && newest <= ran_at { carry } else { carry }\n",
++        "loom", "racing_writes_to_two_ports_run_each_reader_once",
++    ),
++    Mutation(
++        "P3", "A port reader recovering from its parents' failure rerunning for a change of a port it does not read",
++        "crates/lithia/src/protocol/propagate.rs",
++        "            ports.map_or(version, |ports: &Ports| ports.stamp_for(index, version, ran_at)) > ran_at\n",
++        "            ports.map_or(version, |_: &Ports| version) > ran_at\n",
++        "edge", "a_recovered_child_ignores_changes_to_ports_it_does_not_read",
++    ),
++    Mutation(
++        "P4", "A release that changed no port a reader reads handing it the older change it saw, so its epoch joins the reader's run",
++        "crates/lithia/src/graph/ports.rs",
++        "                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }\n",
++        "                newest.min(carry)\n",
++        "edge", "a_write_to_one_port_does_not_wait_for_a_reader_of_another",
++    ),
+ ]
+ 
+ SUITES: dict[str, list[str]] = {
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 8529901..b40c5ac 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -163,6 +163,11 @@ jobs:
+           - MCBlock
+           - MCDefer
+           - MCShutdown
++          - MCPorts
++          - MCPortsAsync
++          - MCPortsCut
++          - MCPortsDerived
++          - MCPortsRecover
+           - MCReturn
+           - MCWriter
+           - MCGeneration
+diff --git a/crates/lithia/src/api.rs b/crates/lithia/src/api.rs
+index c5a0377..f590ff2 100644
+--- a/crates/lithia/src/api.rs
++++ b/crates/lithia/src/api.rs
+@@ -68,6 +68,10 @@ pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), Ghosted> {
+         }
+         let stamp: Stamp = ids::stamp();
+         debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
++        // A reflow changes every port, so each child reruns whichever it reads (research/ports).
++        if let Some(versions) = header.port_versions() {
++            versions.set(u64::MAX, stamp);
++        }
+         header.version.store(stamp, Ordering::Release);
+         stamp
+     };
+diff --git a/crates/lithia/src/expand/create.rs b/crates/lithia/src/expand/create.rs
+index 548f288..8755a0a 100644
+--- a/crates/lithia/src/expand/create.rs
++++ b/crates/lithia/src/expand/create.rs
+@@ -21,6 +21,7 @@ use crate::graph::node::{
+     Body, BodySlot, BoxFut, ChainRoot, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched, SchedGuard,
+     TypedNodeRef, WeakNodeRef, phase,
+ };
++use crate::graph::ports::{PortMask, PortVersions, Ports, Read};
+ use crate::handles::{DerivedNode, NodeHandle, SourceNode};
+ use crate::options::{Equals, Implicit, Options};
+ use crate::run::{RunControl, Yielder};
+@@ -191,6 +192,31 @@ fn new_node<K: NodeValue>(
+     }
+     parents.sort_by_key(|p: &NodeRef| p.header().id);
+     let parent_ids: Box<[NodeId]> = parents.iter().map(|p: &NodeRef| p.header().id).collect();
++    // The ports read of each parent: dependencies on ports of one parent merge into it (research/ports).
++    // A child keeps the versions of each parent it reads some ports of, so a release filters on the
++    // child's side and a parent's release is the same with ports or without.
++    let reads: Box<[Option<Read>]> = match options.reads.as_ref() {
++        None => Box::new([]),
++        Some(masks) => {
++            assert_eq!(masks.len(), deps.len(), "lithia: one port mask per dependency");
++            let mut merged: Vec<PortMask> = vec![0; parent_ids.len()];
++            for (dep, mask) in deps.iter().zip(masks) {
++                if let Ok(index) = parent_ids.binary_search(&dep.0.header().id) {
++                    merged[index] |= mask;
++                }
++            }
++            parents
++                .iter()
++                .zip(merged)
++                .map(|(parent, mask): (&NodeRef, PortMask)| -> Option<Read> {
++                    let versions: &Arc<PortVersions> = parent.header().ports.as_deref()?.versions.as_ref()?;
++                    (mask & versions.all() != versions.all()).then(|| Read { mask, versions: versions.clone() })
++                })
++                .collect()
++        }
++    };
++    let versions: Option<Arc<PortVersions>> = options.ports.map(|count: usize| Arc::new(PortVersions::new(count)));
++    let ports: Option<Box<Ports>> = Ports::boxed(versions, reads);
+     let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
+     let run: Option<Arc<RunControl>> = context::creating_run();
+     let scope: Arc<Scope> = context::current_scope();
+@@ -235,6 +261,7 @@ fn new_node<K: NodeValue>(
+             value_type: std::any::TypeId::of::<K>(),
+             shape: options.shape,
+             version: Atomic::new(Stamp::NONE),
++            ports,
+             phase: AtomicU32::new(if pending { phase::PENDING } else { 0 }),
+             failure: ArcCell::new(None),
+             runs: Atomic::new(if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE }),
+diff --git a/crates/lithia/src/graph/header.rs b/crates/lithia/src/graph/header.rs
+index 4998b5e..c0c91b8 100644
+--- a/crates/lithia/src/graph/header.rs
++++ b/crates/lithia/src/graph/header.rs
+@@ -69,6 +69,9 @@ pub(crate) struct Header {
+     pub(crate) parents: Mutex<Option<Parents>>,
+     /// Parent ids, sorted; a parent's index is its position here.
+     pub(crate) parent_ids: Box<[NodeId]>,
++    /// Its ports and the ports it reads of its parents, if it has or reads fewer than all of any;
++    /// `version` is the newest of its ports' (research/ports).
++    pub(crate) ports: Option<Box<crate::graph::ports::Ports>>,
+     /// Nodes this node's body may write.
+     pub(crate) targets: Box<[WeakNodeRef]>,
+     /// The identity it writes under in writer sets: its id, or for a node created in a run, its
+@@ -255,6 +258,11 @@ impl Header {
+         self.transition(phase::FAILED, phase::PENDING);
+     }
+ 
++    /// Its port versions, for a node with ports (research/ports).
++    pub(crate) fn port_versions(&self) -> Option<&crate::graph::ports::PortVersions> {
++        self.ports.as_deref().and_then(|ports: &crate::graph::ports::Ports| ports.versions.as_deref())
++    }
++
+     /// Index of `parent` in this node's parent list.
+     pub(crate) fn parent_index(&self, parent: NodeId) -> Option<usize> {
+         self.parent_ids.binary_search(&parent).ok()
+diff --git a/crates/lithia/src/graph/mod.rs b/crates/lithia/src/graph/mod.rs
+index a550aee..5871522 100644
+--- a/crates/lithia/src/graph/mod.rs
++++ b/crates/lithia/src/graph/mod.rs
+@@ -8,5 +8,6 @@ pub(crate) mod header;
+ pub(crate) mod ids;
+ pub(crate) mod lineage;
+ pub(crate) mod node;
++pub(crate) mod ports;
+ pub(crate) mod sched;
+ pub(crate) mod sets;
+diff --git a/crates/lithia/src/graph/node.rs b/crates/lithia/src/graph/node.rs
+index 583845b..43a1695 100644
+--- a/crates/lithia/src/graph/node.rs
++++ b/crates/lithia/src/graph/node.rs
+@@ -17,6 +17,7 @@ use crate::NodeValue;
+ use crate::context::ClosureGuard;
+ use crate::graph::epoch::Tokens;
+ use crate::graph::ids::Stamp;
++use crate::graph::ports::PortMask;
+ use crate::lifetime::teardown::{Detached, detach};
+ use crate::options::Equals;
+ use crate::run::Yielder;
+@@ -218,18 +219,20 @@ impl<K: NodeValue> Node<K> {
+         let header: &Header = &self.header;
+         // Compared on a clone, as the value cell's lock is held only for a clone or a swap (spec
+         // §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
+-        let (equal, shared): (bool, bool) = match self.comparator() {
++        // A node with ports learns which changed, and a value is equal when none did (research/ports).
++        let (equal, shared, changed): (bool, bool, PortMask) = match self.comparator() {
+             Some(equals) => match held.or_else(|| self.value.load_full()) {
+                 Some(current) => {
+                     let _guard: ClosureGuard = ClosureGuard::enter();
++                    let changed: PortMask = equals.changed(&current, &next);
+                     // Held by the cell and this clone, unless a reader shares it.
+-                    (equals.equal(&current, &next), Arc::strong_count(&current) > 2)
++                    (changed == 0, Arc::strong_count(&current) > 2, changed)
+                 }
+-                None => (false, true),
++                None => (false, true, PortMask::MAX),
+             },
+             None => {
+                 drop(held);
+-                (false, false)
++                (false, false, PortMask::MAX)
+             }
+         };
+         if let Commit::Item(_) = commit {
+@@ -247,6 +250,10 @@ impl<K: NodeValue> Node<K> {
+         self.replace(next, shared, displaced);
+         let stamp: Stamp = crate::graph::ids::stamp();
+         debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
++        // A port's stamp lands before the node's, which releases read after it (research/ports).
++        if let Some(versions) = header.port_versions() {
++            versions.set(changed, stamp);
++        }
+         // Readers load it with at least acquire ordering.
+         header.version.store(stamp, Ordering::Release);
+         if let Commit::Item(run) = commit {
+diff --git a/crates/lithia/src/graph/ports.rs b/crates/lithia/src/graph/ports.rs
+new file mode 100644
+index 0000000..c811847
+--- /dev/null
++++ b/crates/lithia/src/graph/ports.rs
+@@ -0,0 +1,120 @@
++// SPDX-FileCopyrightText: 2026 lithia Authors
++// SPDX-License-Identifier: MPL-2.0
++
++//! Ports: named parts of one node's value, each with the stamp of its own last change (research/ports).
++
++use crate::graph::ids::{Atomic, Stamp};
++use std::sync::Arc;
++use std::sync::atomic::Ordering;
++
++/// The ports a child reads of one parent, one bit per port; a node's ports are bits `0..count`.
++pub(crate) type PortMask = u64;
++
++/// Most ports one node may have.
++pub(crate) const MAX_PORTS: usize = 64;
++
++/// What tells a node's ports apart: compares an old and a new value and returns the ports that differ.
++pub(crate) type Diff<K> = fn(&K, &K) -> PortMask;
++
++/// A node's port versions and those it reads of its parents, boxed apart from its header so a node
++/// with neither pays one pointer there.
++pub(crate) struct Ports {
++    /// Each port's last change, for a node with ports; children reading some of them share it.
++    pub(crate) versions: Option<Arc<PortVersions>>,
++    /// By parent index: the ports read of a parent with ports, unless all of them are.
++    pub(crate) reads: Box<[Option<Read>]>,
++}
++
++/// The ports a child reads of one parent, and that parent's versions.
++pub(crate) struct Read {
++    pub(crate) mask: PortMask,
++    pub(crate) versions: Arc<PortVersions>,
++}
++
++impl Ports {
++    /// The box for a node with `versions` or `reads`, or none when it has neither.
++    pub(crate) fn boxed(versions: Option<Arc<PortVersions>>, reads: Box<[Option<Read>]>) -> Option<Box<Ports>> {
++        (versions.is_some() || reads.iter().any(Option::is_some)).then(|| Box::new(Ports { versions, reads }))
++    }
++
++    /// The change a release carrying `carry` from the parent at `index` hands this node, last run at
++    /// `ran_at`: the newest change of the ports it reads there, capped at `carry`, or none if it saw it.
++    #[inline(never)]
++    pub(crate) fn stamp_for(&self, index: usize, carry: Stamp, ran_at: Stamp) -> Stamp {
++        match self.reads.get(index).and_then(Option::as_ref) {
++            Some(read) if carry.is_some() => {
++                let newest: Stamp = read.versions.newest(read.mask);
++                // Older than the release's change and seen: none of its ports changed for this node.
++                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }
++            }
++            _ => carry,
++        }
++    }
++}
++
++/// The stamp of each port's last change; a port never changed holds `Stamp::NONE`.
++pub(crate) struct PortVersions(Box<[Atomic<Stamp>]>);
++
++impl PortVersions {
++    pub(crate) fn new(count: usize) -> PortVersions {
++        assert!((1..=MAX_PORTS).contains(&count), "lithia: a node has 1 to {MAX_PORTS} ports, not {count}");
++        PortVersions((0..count).map(|_: usize| Atomic::new(Stamp::NONE)).collect())
++    }
++
++    /// Every port's bit.
++    pub(crate) fn all(&self) -> PortMask {
++        PortMask::MAX >> (MAX_PORTS - self.0.len())
++    }
++
++    /// Records `stamp` as the last change of every port in `changed`, in time linear in their number.
++    pub(crate) fn set(&self, changed: PortMask, stamp: Stamp) {
++        let mut ports: PortMask = changed & self.all();
++        while ports != 0 {
++            self.0[ports.trailing_zeros() as usize].store(stamp, Ordering::Release);
++            ports &= ports - 1;
++        }
++    }
++
++    /// The newest change among the ports in `reads`, or `Stamp::NONE`, in time linear in their number.
++    pub(crate) fn newest(&self, reads: PortMask) -> Stamp {
++        let mut newest: Stamp = Stamp::NONE;
++        let mut ports: PortMask = reads & self.all();
++        while ports != 0 {
++            newest = newest.max(self.0[ports.trailing_zeros() as usize].load(Ordering::Acquire));
++            ports &= ports - 1;
++        }
++        newest
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_node_without_ports_pays_one_pointer() {
++        // The header's field is one pointer; a parent read partially, two words in its child.
++        assert_eq!(std::mem::size_of::<Option<Box<Ports>>>(), std::mem::size_of::<usize>());
++        assert_eq!(std::mem::size_of::<Option<Read>>(), 2 * std::mem::size_of::<usize>());
++    }
++
++    #[test]
++    fn a_release_hands_a_reader_only_changes_of_its_ports() {
++        let versions: Arc<PortVersions> = Arc::new(PortVersions::new(2));
++        let ports: Ports =
++            Ports { versions: None, reads: Box::new([Some(Read { mask: 0b10, versions: versions.clone() })]) };
++        let (one, two, three): (Stamp, Stamp, Stamp) =
++            (crate::graph::ids::stamp(), crate::graph::ids::stamp(), crate::graph::ids::stamp());
++        versions.set(0b10, one);
++        versions.set(0b01, two);
++        // The second port's change at `one`, not yet seen: handed over, though the release carries `two`.
++        assert_eq!(ports.stamp_for(0, two, Stamp::NONE), one);
++        // Seen, and older than the release's change: nothing.
++        assert_eq!(ports.stamp_for(0, two, one), Stamp::NONE);
++        // A later change of the port read is capped at the release's own.
++        versions.set(0b10, three);
++        assert_eq!(ports.stamp_for(0, two, three), two);
++        // A release carrying nothing hands nothing.
++        assert_eq!(ports.stamp_for(0, Stamp::NONE, Stamp::NONE), Stamp::NONE);
++    }
++}
+diff --git a/crates/lithia/src/lib.rs b/crates/lithia/src/lib.rs
+index 3e278be..e2a3ff1 100644
+--- a/crates/lithia/src/lib.rs
++++ b/crates/lithia/src/lib.rs
+@@ -58,7 +58,9 @@ pub mod __private {
+     };
+     pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny};
+     pub use crate::handles::NodeHandle;
+-    pub use crate::options::{EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, no_implicit};
++    pub use crate::options::{
++        EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, layer, no_implicit,
++    };
+     pub use crate::run::{TaskFuture, YieldItem, Yielder};
+     pub use crate::site::{SiteCounter, fn_path};
+     pub use tokio;
+diff --git a/crates/lithia/src/options.rs b/crates/lithia/src/options.rs
+index 40a71fb..d14e8ed 100644
+--- a/crates/lithia/src/options.rs
++++ b/crates/lithia/src/options.rs
+@@ -99,11 +99,13 @@ pub struct Equals<K>(Compare<K>);
+ /// A comparator closure, shared by a node and its comparisons.
+ type Closure<K> = Arc<dyn Fn(&K, &K) -> bool + Send + Sync>;
+ 
+-/// A comparator: `PartialEq` through a plain function, or a closure that may own data.
++/// A comparator: `PartialEq` through a plain function, a closure that may own data, or the diff of a
++/// node with ports, which names the ports that differ (research/ports).
+ enum Compare<K> {
+     Plain(fn(&K, &K) -> bool),
+     /// The closure, and whether dropping it may run user code.
+     Shared(Closure<K>, bool),
++    Ports(crate::graph::ports::Diff<K>),
+ }
+ 
+ impl<K> Clone for Equals<K> {
+@@ -111,6 +113,7 @@ impl<K> Clone for Equals<K> {
+         Equals(match &self.0 {
+             Compare::Plain(f) => Compare::Plain(*f),
+             Compare::Shared(f, glue) => Compare::Shared(Arc::clone(f), *glue),
++            Compare::Ports(f) => Compare::Ports(*f),
+         })
+     }
+ }
+@@ -126,11 +129,18 @@ impl<K: 'static> Equals<K> {
+         Equals(Compare::Shared(Arc::new(compare), std::mem::needs_drop::<F>()))
+     }
+ 
+-    /// Whether `old` and `new` count as equal.
+-    pub(crate) fn equal(&self, old: &K, new: &K) -> bool {
++    /// A node's port diff as its comparator: values are equal when no port differs (research/ports).
++    pub(crate) fn ports(diff: crate::graph::ports::Diff<K>) -> Self {
++        Equals(Compare::Ports(diff))
++    }
++
++    /// The ports in which `new` differs from `old`: every bit for a node without ports, none if equal.
++    pub(crate) fn changed(&self, old: &K, new: &K) -> crate::graph::ports::PortMask {
++        let differ = |equal: bool| -> crate::graph::ports::PortMask { if equal { 0 } else { u64::MAX } };
+         match &self.0 {
+-            Compare::Plain(f) => f(old, new),
+-            Compare::Shared(f, _) => f(old, new),
++            Compare::Plain(f) => differ(f(old, new)),
++            Compare::Shared(f, _) => differ(f(old, new)),
++            Compare::Ports(f) => f(old, new),
+         }
+     }
+ 
+@@ -202,12 +212,32 @@ pub struct Options<K> {
+     pub(crate) equals: Option<Equals<K>>,
+     pub(crate) shape: Shape,
+     pub(crate) keyed: Option<Keyed>,
++    /// The node's port count; its comparator tells them apart (research/ports).
++    pub(crate) ports: Option<usize>,
++    /// The ports read of each dependency, in the order the dependencies are given (research/ports).
++    pub(crate) reads: Option<Vec<u64>>,
+ }
+ 
+ impl<K> Options<K> {
+     /// Starts from `shape`, with no comparator and no key.
+     pub fn new(shape: Shape) -> Self {
+-        Options { equals: None, shape, keyed: None }
++        Options { equals: None, shape, keyed: None, ports: None, reads: None }
++    }
++
++    /// Gives the node `count` ports, told apart by `diff` (research/ports; not for `node!`'s users).
++    pub fn ports(mut self, count: usize, diff: fn(&K, &K) -> u64) -> Self
++    where
++        K: 'static,
++    {
++        self.ports = Some(count);
++        self.equals = Some(Equals::ports(diff));
++        self
++    }
++
++    /// Reads only the ports in `reads[i]` of the `i`-th dependency (research/ports; not for `node!`'s users).
++    pub fn reads(mut self, reads: &[u64]) -> Self {
++        self.reads = Some(reads.to_vec());
++        self
+     }
+ 
+     /// Sets the comparator; `true` means equal.
+@@ -238,6 +268,12 @@ impl<K> Options<K> {
+     }
+ }
+ 
++/// Applies a layer's settings to a creation's options (research/ports; the `__layer` option).
++#[doc(hidden)]
++pub fn layer<K>(options: Options<K>, apply: impl FnOnce(Options<K>) -> Options<K>) -> Options<K> {
++    apply(options)
++}
++
+ /// What `node!` probes, once the value type is known, for the comparator a node takes by default (spec §6.4).
+ #[doc(hidden)]
+ pub struct Implicit<K>(PhantomData<fn() -> K>);
+@@ -293,7 +329,7 @@ mod tests {
+         // A closure would cost every node an allocation, and every freed node a deferred drop.
+         let picked: Option<Equals<u64>> = (&&Implicit::<u64>(PhantomData)).__lithia_implicit();
+         assert!(matches!(picked, Some(Equals(Compare::Plain(_)))));
+-        assert!(picked.is_some_and(|eq: Equals<u64>| eq.equal(&1, &1) && !eq.equal(&1, &2)));
++        assert!(picked.is_some_and(|eq: Equals<u64>| eq.changed(&1, &1) == 0 && eq.changed(&1, &2) != 0));
+     }
+ 
+     #[test]
+diff --git a/crates/lithia/src/protocol/propagate.rs b/crates/lithia/src/protocol/propagate.rs
+index 485432f..633e474 100644
+--- a/crates/lithia/src/protocol/propagate.rs
++++ b/crates/lithia/src/protocol/propagate.rs
+@@ -4,6 +4,7 @@
+ //! Framing, releases and deciding an entry: run, settle, join a run, or cut (spec §7.1–§7.4).
+ 
+ use super::*;
++use crate::graph::ports::Ports;
+ 
+ /// Failures of a node's parents that fail it in turn.
+ pub(super) type Causes = Vec<Arc<Failure>>;
+@@ -41,6 +42,7 @@ pub(crate) fn frame(root: &Header, children: &[NodeRef], epoch: &Arc<Epoch>, wor
+ 
+ /// Frames `child` of `parent` in `epoch` unless either is a ghost; the child's subscribers, to frame
+ /// next, if this opened its entry and no run of its own still owes the epoch.
++#[inline(always)]
+ pub(super) fn frame_child(parent: &Header, child: &NodeRef, epoch: &Arc<Epoch>) -> Option<Children> {
+     let header: &Header = child.header();
+     let mut guard: SchedGuard<'_> = header.lock_sched();
+@@ -105,7 +107,13 @@ pub(super) fn release_children(
+             let header: &Header = child.header();
+             let mut guard: SchedGuard<'_> = header.lock_sched();
+             let sched: &mut Sched = &mut guard;
+-            let entry: Option<&mut Entry> = match (header.parent_index(from), carry.uncounted) {
++            let index: Option<usize> = header.parent_index(from);
++            // A child that reads only some of a parent's ports takes only their change (research/ports).
++            let stamp: Stamp = match (header.ports.as_deref(), index) {
++                (Some(ports), Some(index)) => ports.stamp_for(index, carry.stamp, sched.ran_at),
++                _ => carry.stamp,
++            };
++            let entry: Option<&mut Entry> = match (index, carry.uncounted) {
+                 (None, _) => None,
+                 (Some(index), None) => sched
+                     .entries
+@@ -118,8 +126,8 @@ pub(super) fn release_children(
+                 // §9.2); a ghost, which framing skips too, is left to disposal.
+                 (Some(_), Some(opens))
+                     if !header.is_ghost()
+-                        && (carry.stamp > sched.ran_at
+-                            || (carry.stamp.is_some() && sched.owes_any())
++                        && (stamp > sched.ran_at
++                            || (stamp.is_some() && sched.owes_any())
+                             || !matches!(header.shape.resilience.0, Fails::Never)) =>
+                 {
+                     Some(sched.open_unframed(opens))
+@@ -128,7 +136,7 @@ pub(super) fn release_children(
+             };
+             if let Some(entry) = entry {
+                 entry.writers.union(writers);
+-                entry.newest = entry.newest.max(carry.stamp);
++                entry.newest = entry.newest.max(stamp);
+                 if origin.is_some() {
+                     entry.origin = origin;
+                 }
+@@ -180,11 +188,16 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
+     holds.then_some(causes)
+ }
+ 
+-/// Whether a parent's version is newer than `ran_at`, the start of the node's last run.
++/// Whether a parent's version, or that of the ports read of it, is newer than `ran_at`, the start of
++/// the node's last run.
+ pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
+     let parents: MutexGuard<'_, Option<Parents>> = node.header().parents.lock();
++    let ports: Option<&Ports> = node.header().ports.as_deref();
+     parents.as_ref().is_some_and(|list: &Parents| {
+-        list.iter().any(|parent: &NodeRef| parent.header().version.load(Ordering::SeqCst) > ran_at)
++        list.iter().enumerate().any(|(index, parent): (usize, &NodeRef)| {
++            let version: Stamp = parent.header().version.load(Ordering::SeqCst);
++            ports.map_or(version, |ports: &Ports| ports.stamp_for(index, version, ran_at)) > ran_at
++        })
+     })
+ }
+ 
+diff --git a/crates/macro/src/node/options.rs b/crates/macro/src/node/options.rs
+index 51f420c..55f66d1 100644
+--- a/crates/macro/src/node/options.rs
++++ b/crates/macro/src/node/options.rs
+@@ -7,6 +7,9 @@ use super::*;
+ 
+ pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
+ 
++/// Options for crates built on lithia, left out of the documented list.
++const HIDDEN: &[&str] = &["__layer"];
++
+ /// Validated options, as token streams ready for the expansion.
+ pub(super) struct Resolved {
+     pub(super) init: Option<Expr>,
+@@ -17,6 +20,8 @@ pub(super) struct Resolved {
+     /// What picks the comparator by type when neither `equals` nor `no_equals` is given (spec §6.4).
+     pub(super) implicit: TokenStream,
+     pub(super) key: Option<KeyArg>,
++    /// A layer's settings, applied to the options (research/ports; not for `node!`'s users).
++    pub(super) layer: Option<Expr>,
+ }
+ 
+ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result<Resolved> {
+@@ -25,6 +30,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
+     let mut shape: TokenStream = quote!(::lithia::__private::Shape::new());
+     let mut equals: TokenStream = TokenStream::new();
+     let mut key: Option<KeyArg> = None;
++    let mut layer: Option<Expr> = None;
+     let mut implicit: TokenStream = quote!(|__lithia_p: ::lithia::__private::Implicit<_>| {
+         #[allow(unused_imports)]
+         use ::lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
+@@ -33,7 +39,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
+     let mut errors: Option<syn::Error> = None;
+     for option in &input.options {
+         let name: String = option.name.to_string();
+-        if !OPTIONS.contains(&name.as_str()) {
++        if !OPTIONS.contains(&name.as_str()) && !HIDDEN.contains(&name.as_str()) {
+             combine(
+                 &mut errors,
+                 syn::Error::new_spanned(
+@@ -114,6 +120,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
+                     #value
+                 }));
+             }
++            "__layer" => layer = Some(value.clone()),
+             "key" => match KeyArg::parse(value) {
+                 Ok(parsed) => key = Some(parsed),
+                 Err(error) => combine(&mut errors, error),
+@@ -123,7 +130,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
+     }
+     match errors {
+         Some(errors) => Err(errors),
+-        None => Ok(Resolved { init, shape, equals, implicit, key }),
++        None => Ok(Resolved { init, shape, equals, implicit, key, layer }),
+     }
+ }
+ 
+@@ -137,16 +144,25 @@ pub(super) struct Chains {
+ 
+ impl Chains {
+     pub(super) fn of(resolved: &Resolved) -> Chains {
+-        let Resolved { shape, equals, implicit, key, .. }: &Resolved = resolved;
++        let Resolved { shape, equals, implicit, key, layer, .. }: &Resolved = resolved;
++        let wrap = |options: TokenStream| -> TokenStream {
++            match layer {
++                Some(layer) => quote!(::lithia::__private::layer(#options, #layer)),
++                None => options,
++            }
++        };
+         // Each chain ends a constructor's arguments: the options, then the comparator picked by type.
+         match key {
+             None => Chains {
+                 bind: TokenStream::new(),
+-                create: quote!(::lithia::__private::Options::new(#shape) #equals, #implicit),
++                create: {
++                    let options: TokenStream = wrap(quote!(::lithia::__private::Options::new(#shape) #equals));
++                    quote!(#options, #implicit)
++                },
+                 same: TokenStream::new(),
+             },
+             Some(_) => {
+-                let options: TokenStream = quote!(::lithia::__private::Options::new(__lithia_shape) #equals);
++                let options: TokenStream = wrap(quote!(::lithia::__private::Options::new(__lithia_shape) #equals));
+                 Chains {
+                     bind: quote!(let __lithia_shape: ::lithia::__private::Shape = #shape;),
+                     create: quote!(#options.keyed(__lithia_reclaim, __lithia_key, __lithia_inputs), #implicit),
+diff --git a/crates/test/tests/edge/main.rs b/crates/test/tests/edge/main.rs
+index b23a357..9455ce2 100644
+--- a/crates/test/tests/edge/main.rs
++++ b/crates/test/tests/edge/main.rs
+@@ -8,6 +8,7 @@ mod capture;
+ mod diagnostics;
+ mod keyed;
+ mod lifetime;
++mod ports;
+ mod propagation;
+ mod random;
+ mod runtime;
+diff --git a/crates/test/tests/edge/ports.rs b/crates/test/tests/edge/ports.rs
+new file mode 100644
+index 0000000..6b3ad50
+--- /dev/null
++++ b/crates/test/tests/edge/ports.rs
+@@ -0,0 +1,230 @@
++// SPDX-FileCopyrightText: 2026 lithia Authors
++// SPDX-License-Identifier: MPL-2.0
++
++//! Ports: a child reads some of a parent's ports and reruns only when one of them changes (research/ports).
++
++use std::sync::Arc;
++use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
++use std::time::Duration;
++
++use lithia::__private::Options;
++use lithia::{DerivedNode, SourceNode, node};
++
++/// Two ports of a pair: bit 0 for `.0`, bit 1 for `.1`.
++fn pair_diff(old: &(u32, u32), new: &(u32, u32)) -> u64 {
++    u64::from(old.0 != new.0) | u64::from(old.1 != new.1) << 1
++}
++
++fn two_ports(options: Options<(u32, u32)>) -> Options<(u32, u32)> {
++    options.ports(2, pair_diff)
++}
++
++fn first_port<K>(options: Options<K>) -> Options<K> {
++    options.reads(&[0b01])
++}
++
++fn second_port<K>(options: Options<K>) -> Options<K> {
++    options.reads(&[0b10])
++}
++
++fn count(runs: &AtomicU32) -> u32 {
++    runs.load(Ordering::SeqCst)
++}
++
++#[lithia::test]
++async fn a_child_of_one_port_reruns_only_when_that_port_changes() {
++    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_ports);
++    let (a, b, both): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
++    let first: DerivedNode<u32> = node!(
++        |pair| {
++            a.fetch_add(1, Ordering::SeqCst);
++            pair.get().0
++        },
++        __layer = first_port
++    );
++    let second: DerivedNode<u32> = node!(
++        |pair| {
++            b.fetch_add(1, Ordering::SeqCst);
++            pair.get().1
++        },
++        __layer = second_port
++    );
++    let sum: DerivedNode<u32> = node!(|pair| {
++        both.fetch_add(1, Ordering::SeqCst);
++        pair.get().0 + pair.get().1
++    });
++    lithia::flush().await;
++    assert_eq!((count(&a), count(&b), count(&both)), (1, 1, 1), "first runs");
++    pair.set((0, 7));
++    lithia::flush().await;
++    assert_eq!((*first.get(), *second.get(), *sum.get()), (0, 7, 7));
++    assert_eq!((count(&a), count(&b), count(&both)), (1, 2, 2), "only the second port changed");
++    pair.set((3, 7));
++    lithia::flush().await;
++    assert_eq!((count(&a), count(&b), count(&both)), (2, 2, 3), "only the first port changed");
++    pair.set((3, 7));
++    lithia::flush().await;
++    assert_eq!((count(&a), count(&b), count(&both)), (2, 2, 3), "no port changed");
++}
++
++#[lithia::test]
++async fn ports_filter_framed_releases_below_a_join() {
++    // A join below the pair makes its region framed, not solo (spec §7.2, Framing).
++    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_ports);
++    let other: SourceNode<u32> = node!(100);
++    let (a, j): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
++    let first: DerivedNode<u32> = node!(
++        |pair| {
++            a.fetch_add(1, Ordering::SeqCst);
++            pair.get().0
++        },
++        __layer = first_port
++    );
++    let join: DerivedNode<u32> = node!(|first, other| {
++        j.fetch_add(1, Ordering::SeqCst);
++        *first.get() + *other.get()
++    });
++    lithia::flush().await;
++    pair.set((0, 5));
++    lithia::flush().await;
++    assert_eq!((count(&a), count(&j)), (1, 1), "the second port's change stops at the first child");
++    pair.set((4, 5));
++    lithia::flush().await;
++    assert_eq!((*join.get(), count(&a), count(&j)), (104, 2, 2));
++}
++
++#[lithia::test]
++async fn a_derived_node_with_ports_releases_only_changed_ports() {
++    let source: SourceNode<u32> = node!(0);
++    // Port 0 is the value halved, port 1 its parity: most writes change only one.
++    let split: DerivedNode<(u32, u32)> = node!(|source| (*source.get() / 2, *source.get() % 2), __layer = two_ports);
++    let (half, parity, join): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
++    let h: DerivedNode<u32> = node!(
++        |split| {
++            half.fetch_add(1, Ordering::SeqCst);
++            split.get().0
++        },
++        __layer = first_port
++    );
++    let p: DerivedNode<u32> = node!(
++        |split| {
++            parity.fetch_add(1, Ordering::SeqCst);
++            split.get().1
++        },
++        __layer = second_port
++    );
++    // A diamond through both ports' readers joins consistent values.
++    let both: DerivedNode<u32> = node!(|h, p| {
++        join.fetch_add(1, Ordering::SeqCst);
++        *h.get() * 2 + *p.get()
++    });
++    lithia::flush().await;
++    assert_eq!((count(&half), count(&parity), count(&join)), (1, 1, 1));
++    source.set(1); // half 0 -> 0, parity 0 -> 1
++    lithia::flush().await;
++    assert_eq!((*both.get(), count(&half), count(&parity), count(&join)), (1, 1, 2, 2));
++    source.set(3); // half 0 -> 1, parity 1 -> 1
++    lithia::flush().await;
++    assert_eq!((*both.get(), count(&half), count(&parity), count(&join)), (3, 2, 2, 3));
++    source.set(2); // half 1 -> 1, parity 1 -> 0
++    lithia::flush().await;
++    assert_eq!((*both.get(), count(&half), count(&parity), count(&join)), (2, 2, 3, 4));
++}
++
++#[lithia::test]
++async fn a_reflow_reruns_the_readers_of_every_port() {
++    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_ports);
++    let (a, b): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
++    let _first: DerivedNode<u32> = node!(
++        |pair| {
++            a.fetch_add(1, Ordering::SeqCst);
++            pair.get().0
++        },
++        __layer = first_port
++    );
++    let _second: DerivedNode<u32> = node!(
++        |pair| {
++            b.fetch_add(1, Ordering::SeqCst);
++            pair.get().1
++        },
++        __layer = second_port
++    );
++    lithia::flush().await;
++    lithia::reflow(&pair);
++    lithia::flush().await;
++    assert_eq!((count(&a), count(&b)), (2, 2));
++}
++
++#[lithia::test]
++async fn a_recovered_child_ignores_changes_to_ports_it_does_not_read() {
++    let n: SourceNode<i32> = node!(1);
++    let inv: DerivedNode<i32> = node!(|n| 100 / *n.get(), equals = lithia::eq);
++    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_ports);
++    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
++    let strict: DerivedNode<i32> = node!(
++        |inv, pair| {
++            runs.fetch_add(1, Ordering::SeqCst);
++            *inv.get() + pair.get().0 as i32
++        },
++        resilience = NONE,
++        __layer = |o: Options<i32>| o.reads(&[u64::MAX, 0b01])
++    );
++    lithia::flush().await;
++    n.set(0); // `inv` fails, and `strict` with it
++    lithia::flush().await;
++    pair.set((0, 9)); // a port `strict` does not read
++    lithia::flush().await;
++    n.set(1); // `inv` recovers to an equal value (spec §9.2)
++    lithia::flush().await;
++    assert!(matches!(lithia::status(&strict), lithia::Status::Ready));
++    assert_eq!((*strict.get(), count(&runs)), (100, 1), "restored without running");
++}
++
++/// A gate a body blocks on until the test opens it.
++type Gate = Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
++
++fn wait(gate: &Gate) {
++    let (open, opened): &(std::sync::Mutex<bool>, std::sync::Condvar) = gate;
++    let mut guard: std::sync::MutexGuard<'_, bool> = open.lock().unwrap();
++    while !*guard {
++        guard = opened.wait(guard).unwrap();
++    }
++}
++
++fn open(gate: &Gate) {
++    *gate.0.lock().unwrap() = true;
++    gate.1.notify_all();
++}
++
++#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
++async fn a_write_to_one_port_does_not_wait_for_a_reader_of_another() {
++    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_ports);
++    let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
++    let gate: Gate = Default::default();
++    // A reader of the second port whose run blocks on the test once that port is set.
++    let slow: DerivedNode<u32> = node!(
++        |pair| {
++            let value: u32 = pair.get().1;
++            if value > 0 {
++                started.store(true, Ordering::SeqCst);
++                tokio::task::block_in_place(|| wait(gate));
++            }
++            value
++        },
++        __layer = second_port
++    );
++    lithia::flush().await;
++    pair.update(|(a, _): &(u32, u32)| (*a, 1));
++    lithia_test::until(|| started.load(Ordering::SeqCst)).await;
++    // Another scope writes the first port: its flush owes nothing to the reader's run (spec §11.3).
++    let other: SourceNode<(u32, u32)> = pair.clone();
++    let written: tokio::task::JoinHandle<()> = tokio::spawn(async move {
++        other.update(|(_, b): &(u32, u32)| (5, *b));
++        lithia::flush().await;
++    });
++    let flushed: bool = tokio::time::timeout(Duration::from_secs(5), written).await.is_ok();
++    open(&gate);
++    lithia::flush().await;
++    assert!(flushed, "the first port's write waited for the second port's reader");
++    assert_eq!((*pair.get(), *slow.get()), ((5, 1), 1));
++}
+diff --git a/crates/test/tests/loom/main.rs b/crates/test/tests/loom/main.rs
+index 938bb23..d73af57 100644
+--- a/crates/test/tests/loom/main.rs
++++ b/crates/test/tests/loom/main.rs
+@@ -11,6 +11,7 @@ mod cases;
+ mod creation;
+ mod keyed;
+ mod lifetime;
++mod ports;
+ mod propagation;
+ mod wakes;
+ mod writer;
+diff --git a/crates/test/tests/loom/ports.rs b/crates/test/tests/loom/ports.rs
+new file mode 100644
+index 0000000..68c1245
+--- /dev/null
++++ b/crates/test/tests/loom/ports.rs
+@@ -0,0 +1,60 @@
++// SPDX-FileCopyrightText: 2026 lithia Authors
++// SPDX-License-Identifier: MPL-2.0
++
++//! Ports: writes to different ports of one node, racing, rerun each port's readers once (research/ports).
++
++use super::*;
++use lithia::__private::Options;
++
++fn pair_diff(old: &(i32, i32), new: &(i32, i32)) -> u64 {
++    u64::from(old.0 != new.0) | u64::from(old.1 != new.1) << 1
++}
++
++/// Two writers in two scopes change one port each of a pair: whichever commits or releases first,
++/// each port's reader runs once, on the latest value of its port (spec §7.2, research/ports).
++#[test]
++fn racing_writes_to_two_ports_run_each_reader_once() {
++    check(|| {
++        let scope: ModelScope = ModelScope::new();
++        let runs: Arc<(loom::sync::atomic::AtomicUsize, loom::sync::atomic::AtomicUsize)> = Default::default();
++        let (pair, first, second): (SourceNode<(i32, i32)>, DerivedNode<i32>, DerivedNode<i32>) = scope.batch(|| {
++            let pair: SourceNode<(i32, i32)> = node!((0, 0), __layer = |o: Options<(i32, i32)>| o.ports(2, pair_diff));
++            let counts: Arc<(loom::sync::atomic::AtomicUsize, loom::sync::atomic::AtomicUsize)> = runs.clone();
++            let first: DerivedNode<i32> = node!(
++                |pair| {
++                    counts.0.fetch_add(1, Ordering::SeqCst);
++                    pair.get().0
++                },
++                __layer = |o: Options<i32>| o.reads(&[0b01])
++            );
++            let counts: Arc<(loom::sync::atomic::AtomicUsize, loom::sync::atomic::AtomicUsize)> = runs.clone();
++            let second: DerivedNode<i32> = node!(
++                |pair| {
++                    counts.1.fetch_add(1, Ordering::SeqCst);
++                    pair.get().1
++                },
++                __layer = |o: Options<i32>| o.reads(&[0b10])
++            );
++            (pair, first, second)
++        });
++        scope.flush();
++        let other: loom::thread::JoinHandle<()> = {
++            let pair: SourceNode<(i32, i32)> = pair.clone();
++            loom::thread::spawn(move || {
++                let scope: ModelScope = ModelScope::new();
++                scope.flush_batch(|| pair.update(|(a, b): &(i32, i32)| (*a, b + 1)));
++            })
++        };
++        scope.flush_batch(|| pair.update(|(a, b): &(i32, i32)| (a + 1, *b)));
++        other.join().unwrap();
++        scope.flush();
++        while !(model::quiet(&first) && model::quiet(&second)) {
++            if !model::run_one() {
++                loom::thread::yield_now();
++            }
++        }
++        assert_eq!((*first.get(), *second.get()), (1, 1));
++        let counted: (usize, usize) = (runs.0.load(Ordering::SeqCst), runs.1.load(Ordering::SeqCst));
++        assert_eq!(counted, (2, 2), "a first run each, then one run per change of its port");
++    });
++}
+diff --git a/docs/tla/README.md b/docs/tla/README.md
+index 79d6dd7..e87308a 100644
+--- a/docs/tla/README.md
++++ b/docs/tla/README.md
+@@ -11,10 +11,12 @@ Two TLA+ specifications of the engine, checked by TLC on the small graphs in [`m
+   (§10.1–10.5).
+ 
+ Each step is one lock section or one atomic operation of the engine. `ci.yml` checks the models on
+-each push and pull request. The three largest, `MCSharedTarget`, `MCWhole` and `MCDiamond`, run in
+-`extended.yml`, which a release candidate must pass, so a failing model blocks a release. `MCDiamond` needs about four
+-hours: it finished once in CI with 26 147 949 states at depth 109 and no error. Since runners differ in
+-speed, `extended.yml` stops it after 270 minutes and passes it if no error was found by then.
++each push and pull request. The largest, `MCSharedTarget`, `MCWhole`, `MCDiamond`, `MCCutKeyed`,
++`MCCutJoinBeside`, `MCCutChildBeside`, `MCCutOutside` and `MCCutMixed`, run in `extended.yml`, which a
++release candidate must pass, so a failing model blocks a release. `MCDiamond` needed about four hours
++before the constants of rc.2: it finished once in CI with 26 147 949 states at depth 109 and no
++error. Since runners differ in speed, `extended.yml` stops it after 270 minutes and passes it if no
++error was found by then.
+ 
+ ## Scheduling
+ 
+@@ -48,7 +50,32 @@ speed, `extended.yml` stops it after 270 minutes and passes it if no error was f
+   as a writer of its own, and returns the token once its writes are delivered;
+ - runtime shutdown: from then on no task is polled again; a dropped task's run finalizes without a
+   successor, and its node settles its runnable entries, closes its handover, fails, and tells the
+-  children of the epochs the run served.
++  children of the epochs the run served;
++- a run whose first poll ended with nothing to deliver, neither superseded nor cancelled, ends in one
++  lock section (`end_first_poll`, step `T_End`, constant `OneEnd`): what the snapshot, the delivery
++  with nothing in it, the release and `finalize` do, in that order, with the release's drain carried
++  out after the end instead of before it, so another thread can see the node idle while that release
++  is on its way;
++- the walk cut-off (constant `CutOff`): an outside batch of writes alone leaves each written source
++  whose region is solo (`Solo`: no node linked below it has two parents or `batches = WHOLE`)
++  unframed, records its wave, and releases its children uncounted; an uncounted release opens an
++  entry only for a change the child has not seen (or a run still owing an epoch, or a resilience that
++  sees failures); framing upgrades the uncounted entries and records it meets; and a link under a
++  source with a wave under way, or a seed in its region and epoch, frames the wave again from the
++  source (Case N). Entries and records carry `fm` and releases `cn`, always `TRUE` without it.
++
++- ports (constants `Ports` and `Reads`, research/ports, `docs/design/ports.md`): a node with ports
++  changes some of them with each change of its value (any but none for a write or a published value,
++  all for a reflow or a body's write), each port keeping the stamp of its last change (`pver`); a
++  child reading only some ports of a parent takes, from each release of that parent, the newest
++  change of those ports capped at the release's carry, where it records the entry's newest change and
++  where an uncounted release decides whether to open an entry; the recovery test compares the same.
++  Both constants are `{}` in every model but the `MCPorts…` ones, which explore exactly the states
++  they did without them.
++
++The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
++With both `FALSE` the spec is the one before them, next-state relation and all: `counts.tsv` at
++1.0.0-rc.1 holds those models' counts, which the combined spec reproduces.
+ 
+ A process's pending frame visits, seeds, releases and resumes are sets, handled in every order: a
+ superset of the engine's. Bodies are abstract: a run writes any subset of its targets, freely while the
+@@ -68,9 +95,9 @@ the edge tests cover those.
+ | `TreeCounts` | Each epoch's `sub` is its own count plus its child epochs with open work; the scope counts root epochs with open work. |
+ | `NoStuckWait`, `WaitsCounted` | A child waits on a parent only for releases that parent still owes it or has under way. |
+ | `ObligationsHeld` | An unreleased obligation holds a token, so its epoch cannot settle before the release. |
+-| `ScopeConsistent` | When the scope's count is zero (`flush` returns), every node's last run started after its parents' last changes, except changes not yet delivered, ghosts and nodes their parents fail. |
+-| `AbsorbedReleased` | Without writes from bodies or resilience, once a root epoch's subtree has no open work (its writer's `flush` returns), every child of a node it wrote or reflowed has released a run that started after it. |
+-| `NoGlitch` | Without writes from bodies, no run starts on an entry while a parent still owes the epoch. |
++| `ScopeConsistent` | When the scope's count is zero (`flush` returns), every node's last run started after its parents' last changes (of the ports it reads, for a node reading some), except changes not yet delivered, ghosts and nodes their parents fail. |
++| `AbsorbedReleased` | Without writes from bodies or resilience, once a root epoch's subtree has no open work (its writer's `flush` returns), every child of a node it wrote or reflowed has released a run that started after it, unless the child reads only ports the write left unchanged. |
++| `NoGlitch` | Without writes from bodies, no run serving an epoch publishes its first item after a run of one of its children took that epoch: judged by values, as `CutOff` needs, since a wave framed again releases stamps already published. With `CutOff` off, the earlier form: no run starts on an entry while a parent still owes the epoch. |
+ | `ResilienceConsistent` | When the scope's count is zero and no failure is still to be delivered, a node is failed through its parents exactly when its resilience gives way to their failures. |
+ | `WholeTogether` | A `batches = WHOLE` node's run, started below the bound, leaves no entry of it waiting. |
+ | `CreatorFirst` | A created node's run never starts while its creator may still replace or keep it. |
+@@ -79,6 +106,7 @@ the edge tests cover those.
+ | `GhostsRetired` | A retired ghost never has an entry, a handover, a run or a queued run again. |
+ | `SurvivorsRerun` | When the scope's count is zero, every survivor of a disposal has run since. |
+ | `SeededFirst` | A created node never starts a run before its creation is delivered. |
++| `PortsPrecise` | A node reading only some ports of a parent never starts a run unless a port it reads, or a parent read whole, changed since its last run started, or it runs for another reason (its first run, a reflow, a disposal's or cut's rerun, a reclaim with new captures). |
+ | `FirstRuns` | When the scope's count is zero, every created node whose creation is delivered has run, unless its parents fail it or a write stopped it, as a block, before it started. |
+ | `RefreshRan` | When the scope's count is zero, every keyed node reclaimed with new captures has run since. |
+ | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
+@@ -91,29 +119,50 @@ the edge tests cover those.
+ | Model | Graph and load | States |
+ | --- | --- | --: |
+ | `MCDiamond` | A diamond under two outside writes: glitch freedom, supersession and handover. One side never changes its value. | `extended.yml` |
+-| `MCSupersede` | A chain of synchronous nodes under two outside writes. | 265 525 |
+-| `MCAsyncChain` | The same with an async middle node that polls twice: child epochs and protected runs. | 1 351 417 |
++| `MCSupersede` | A chain of synchronous nodes under two outside writes. | 36 801 |
++| `MCAsyncChain` | The same with an async middle node that polls twice: child epochs and protected runs. | ASYNC |
+ | `MCSharedTarget` | Two runs serving one epoch write the same source, whose region is a chain. | `extended.yml` |
+-| `MCWriteBack` | A body writes its own parent beside a join (Case P): cuts and cut reruns. | 2 645 |
+-| `MCBinding` | A two-way binding of two sources: a write cycle through two writers. | 1 145 |
+-| `MCAbsorb` | Two writers, each writing one parent of a join: a run started for one write reads the other before that write's epoch reaches it. | 265 525 |
+-| `MCRecover` | An async node whose value changes and that may panic at any poll, under two writes: its child (`resilience = NONE`) fails while it is failed, and reruns once it recovers with a new value. | 784 405 |
+-| `MCResilience` | The same with a grandchild under `resilience = PARTIAL` on both, and values that never change, so a recovered child is restored without a run. | 101 481 |
++| `MCWriteBack` | A body writes its own parent beside a join (Case P): cuts and cut reruns. | 1 277 |
++| `MCBinding` | A two-way binding of two sources: a write cycle through two writers. | 1 051 |
++| `MCAbsorb` | Two writers, each writing one parent of a join: a run started for one write reads the other before that write's epoch reaches it. | 52 417 |
++| `MCRecover` | An async node whose value changes and that may panic at any poll, under two writes: its child (`resilience = NONE`) fails while it is failed, and reruns once it recovers with a new value. | 382 377 |
++| `MCResilience` | The same with a grandchild under `resilience = PARTIAL` on both, and values that never change, so a recovered child is restored without a run. | 116 805 |
+ | `MCWhole` | A `batches = WHOLE` join of a source and an async node on it, under two writes: an epoch that becomes ready while the other still waits is deferred, and the run takes both. | 4 278 523 |
+-| `MCGenerator` | A generator on a source, under two writes: an item keeps the run's epochs open until it ends, and a yield ends a replacement run's protection. | 361 921 |
+-| `MCCreator` | A source read by a creator and by the node its run created, under two writes: the created node waits while its creator may still replace it. | 673 071 |
+-| `MCReflow` | A write to a source and a reflow of the async node below it: the node reruns, a run already under way is waited for, and the child sees the reflow as a change. | 1 657 084 |
+-| `MCReflowBack` | A child whose body reflows its parent (Case P with a reflow): the parent reruns on the child's chain, and the child, cut, reruns once the epoch settles. | 1 278 |
+-| `MCDispose` | Disposing of a node a write reaches: its run is torn down, the child it fails (`disposed = FAIL`, `resilience = NONE`) fails, and the other survivor reruns. | 933 498 |
+-| `MCCreate` | A node created from outside below an async node a write reaches (Case N): its entries in the epochs its parent still owes wait for its seed, and it runs its first run. | 183 924 |
+-| `MCCreateRun` | A node its creator's run creates, reading the creator, under two writes: it is seeded in the epochs the run serves, waits on the creator there, and starts once decided. | 226 219 |
+-| `MCKeyedRerun` | A keyed node without parents that its creator's runs reclaim, under two writes: it waits until reclaimed, and a reclaim with new captures reruns it, also while a run of its is under way. | 139 861 |
+-| `MCBlock` | An async source block, created from outside, and its child, under a write: the write stops the block, before it starts or while it runs, and its late items are discarded. | 54 156 |
+-| `MCDefer` | A writer of a source an async node reads defers a function that writes the source again: the function runs once the writer's epoch has settled, and `flush` waits for it. | 935 |
+-| `MCShutdown` | An async node and its child (`resilience = NONE`) under a write while the runtime shuts down: dropped tasks give their nodes up, which fail, their children fail with them, and `flush` returns. | 1 718 |
+-
+-States are the distinct states TLC finds once it has explored every behaviour. `MCDiamond` and
+-`MCSharedTarget` are too large to explore outside `extended.yml`.
++| `MCGenerator` | A generator on a source, under two writes: an item keeps the run's epochs open until it ends, and a yield ends a replacement run's protection. | 189 285 |
++| `MCCreator` | A source read by a creator and by the node its run created, under two writes: the created node waits while its creator may still replace it. | 377 877 |
++| `MCCreatorFramed` | The same with the created node under `batches = WHOLE`, so the writes are framed: the creator's one-step end wakes the node it gated. | 404 647 |
++| `MCReflow` | A write to a source and a reflow of the async node below it: the node reruns, a run already under way is waited for, and the child sees the reflow as a change. | REFLOW |
++| `MCReflowSync` | The same with a synchronous middle node: a reflow reaching it while its run is in flight waits for that run, which ends at its first poll in one step and must start a follow-up run. | 42 141 |
++| `MCReflowBack` | A child whose body reflows its parent (Case P with a reflow): the parent reruns on the child's chain, and the child, cut, reruns once the epoch settles. | 685 |
++| `MCDispose` | Disposing of a node a write reaches: its run is torn down, the child it fails (`disposed = FAIL`, `resilience = NONE`) fails, and the other survivor reruns. | DISPOSE |
++| `MCCreate` | A node created from outside below an async node a write reaches (Case N): its entries in the epochs its parent still owes wait for its seed, and it runs its first run. | 142 665 |
++| `MCCreateFramed` | The same with its parent under `batches = WHOLE`, so the source's region is not solo and the write is framed: the new node's entries wait on the counted obligations its parent still owes. | 88 344 |
++| `MCCreateRun` | A node its creator's run creates, reading the creator, under two writes: it is seeded in the epochs the run serves, waits on the creator there, and starts once decided. | 134 991 |
++| `MCKeyedRerun` | A keyed node without parents that its creator's runs reclaim, under two writes: it waits until reclaimed, and a reclaim with new captures reruns it, also while a run of its is under way. | 81 225 |
++| `MCBlock` | An async source block, created from outside, and its child, under a write: the write stops the block, before it starts or while it runs, and its late items are discarded. | 30 034 |
++| `MCDefer` | A writer of a source an async node reads defers a function that writes the source again: the function runs once the writer's epoch has settled, and `flush` waits for it. | 821 |
++| `MCShutdown` | An async node and its child (`resilience = NONE`) under a write while the runtime shuts down: dropped tasks give their nodes up, which fail, their children fail with them, and `flush` returns. | 1 033 |
++| `MCCutChain` | A source over a reader and its child under two writes: each write goes unframed, its wave opening entries as it goes, and a reader keeping its value stops it. | 36 801 |
++| `MCCutJoin` | Case N: a run an unframed write released creates a join of its node and that node's child while the wave is on its way to the child; the link frames the wave again. | 1 328 |
++| `MCCutChild` | Case N with one parent: the created node's parent is still to be reached by the wave, and its seed lands in the wave's epoch. | 1 295 |
++| `MCCutKeyed` | A keyed node in the region, reclaimed with new captures by the run of a second write: its refresh seed frames the wave again. | `extended.yml` |
++| `MCCutWriteBack` | A body in the region writes the region's source again, framing the epoch over the wave's uncounted work. | 947 |
++| `MCCutReflow` | A body reflows a node of the region in the wave's epoch. | 52 237 |
++| `MCCutFail` | A node that may panic over a child under `resilience = NONE` and a grandchild under `PARTIAL`, under two writes: an uncounted release still tells them. | 13 533 |
++| `MCCutJoinBeside`, `MCCutChildBeside` | `MCCutJoin` and `MCCutChild` with the creator beside the region, not in its chain. | `extended.yml` |
++| `MCCutOutside` | A join in the region created from outside while the wave is on its way. | `extended.yml` |
++| `MCCutMixed` | One batch writes a solo source and a source over a diamond. | `extended.yml` |
++| `MCPorts` | A source with two ports, a reader of each and their join, under a write and one its batch defers: each write changes some ports, the join frames the writes. | 81 718 |
++| `MCPortsCut` | A source with two ports and a reader of each, a solo region, under two racing writes: uncounted releases open a reader's entry only for a change of its port. | 479 857 |
++| `MCPortsAsync` | An async reader of one port of a source with two, under two racing writes: a change of the other port while its run is in flight neither supersedes it nor starts another. | 85 321 |
++| `MCPortsDerived` | A derived node with two ports over a source, a reader of each and their join, under a write and one its batch defers: a run changes some of its ports. | 12 944 |
++| `MCPortsRecover` | A child (`resilience = NONE`) of a node that may panic and of one port of a source, under a write and one its batch defers: once the failing parent recovers unchanged, the child reruns only if its port changed. | 5 971 |
++
++States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
++`CutOff` on. `MCDiamond`, `MCSharedTarget`, `MCWhole` and the `MCCut…` models so marked are too large
++to explore outside `extended.yml`. The `MCCut…` models name the cut-off's cases, whose sources are
++solo; the others' writes are cut off too wherever their sources are solo: `MCSupersede` and
++`MCCutChain` now explore the same number of states.
+ 
+ ### Findings
+ 
+@@ -202,6 +251,109 @@ Undoing each new rule fails the model:
+ | A deferred function fires once its epoch has settled | `DeferAfterChanges` | `MCDefer` | 2 s |
+ | A deferred function holds a scope token until its writes are delivered | `DefersRan` | `MCDefer` | 3 s |
+ 
++Modelling a run's end in one lock section (`OneEnd`, 2026-11-30, scheduling research H5) and the walk
++cut-off (`CutOff`, 2026-11-30, research H16) found one fault, in H16's own design before adoption: a
++seed upgraded a runnable entry that then ran before its children were framed (`NoStuckWait` on
++`MCCutReflow`); the seed now decides such an entry again once its children are framed. Undoing their
++rules, on the models as they are now (both constants on):
++
++| Undone | Fails | Model | States, time |
++| --- | --- | --- | --- |
++| The one-step end wakes the nodes the run gated | `Terminates` | `MCCreatorFramed` | 181 188, 5 min |
++| The one-step end queues a follow-up run (D2) | `Terminates` | `MCReflowSync` | 38 673, 2 min |
++| A link frames the waves under way at its parents' roots again (Case N) | `NoGlitch` | `MCCutJoin` | 526, 1 s |
++| Both re-framings, on a link and on a seed: the wave is only forgotten | `NoGlitch` | `MCCutChild` | 390, 1 s |
++| A seed frames the wave of its node's root again | `NoGlitch` | `MCCutKeyed` | 58 602, 30 s |
++| Framing upgrades the uncounted entries and records it meets | `ScopeConsistent` | `MCCutJoin`, `MCCutWriteBack` | 637, 415; 1 s |
++| A link counts only counted obligations | `WaitsCounted` | `MCCutJoin` | 14, 1 s |
++| An uncounted release opens an entry for a child whose resilience sees failures | `ResilienceConsistent` | `MCCutFail` | 4 682, 3 s |
++| A seed that upgrades a runnable entry decides it again after framing | `NoStuckWait` | `MCCutReflow` | 1 410, 2 s |
++
++H16 found, with `OneEnd` off, that removing the seed's re-framing alone fails neither `MCCutChild`
++nor `MCCutReflow` (the link frames the wave already in the first, and the second writes from bodies,
++so it checks no glitch), and removing the link's for single-parent nodes fails nothing in
++`MCCutChild` (the seed's catches it): each covers the other there, and only `MCCutKeyed`, a node
++seeded in the wave's epoch with no link before, needs the seed's alone.
++
++Every rule undone in the tables above still fails a model with both constants on (2026-12-01, on
++two shared cores, where TLC's time is given; the states are those explored when it stopped):
++
++| Undone | Fails | Model | States, time |
++| --- | --- | --- | --- |
++| Waits count each release a parent owes (finding 1) | `NoStuckWait` | `MCSharedTarget` | 12 189, 7 s |
++| A successor releases with its predecessor's stamp (finding 2) | `ScopeConsistent` | `MCSupersede` | 25 372, 14 s |
++| An absorbed change joins the run in flight (finding 4) | `AbsorbedReleased` | `MCAbsorb` | 3 269, 3 s |
++| A late failure tells the children | `ResilienceConsistent` | `MCRecover` | 19 117, 10 s |
++| An absorbed change joins a handover | `AbsorbedReleased` | `MCWhole` | 775 477, 6.5 min |
++| A walk skips a ghost parent | `NoStuckWait` | `MCDispose` | 144, 1 s |
++| Survivors rerun | `ResilienceConsistent` | `MCDispose` | 148, 1 s |
++| A whole node's run waits while an entry of it does | `WholeTogether` | `MCWhole` | 5 006, 4 s |
++| A yield keeps the run's tokens | `YieldsHeld` | `MCGenerator` | 5 813, 3 s |
++| A gated node does not start | `CreatorFirst` | `MCCreator` | 113, 1 s |
++| Settling, joining and finishing wake gated nodes | `Terminates` | `MCCreator` | 303 813, 9 min |
++| A reflow makes its node run | `ReflowRan` | `MCReflowBack` | 435, 1 s |
++| A shutdown tells the children of the dropped run's epochs | `ResilienceConsistent` | `MCShutdown` | 370, 1 s |
++| A node decides nothing before its seed | `SeededFirst` | `MCCreate` | 1 243, 1 s |
++| Linking opens entries in the epochs a parent still owes | `ScopeConsistent` | `MCCreateFramed` | 16 122, 9 s |
++| A poll's creations are delivered with its batch | `Terminates` | `MCCreateRun` | 14 661, 20 s |
++| A keyed node waits until its creator's run reclaims it | `CreatorFirst` | `MCKeyedRerun` | 18 817, 9 s |
++| A reclaim with new captures reruns its node | `RefreshRan` | `MCKeyedRerun` | 588, 1 s |
++| A write cancels the block's run | `BlocksStop` | `MCBlock` | 119, 1 s |
++| A run start closes a stopped block's epochs | `BlocksStop` | `MCBlock` | 116, 1 s |
++| A deferred function fires once its epoch has settled | `DeferAfterChanges` | `MCDefer` | 7, 1 s |
++| A deferred function holds a scope token until its writes are delivered | `TreeCounts`, and `DefersRan` without it | `MCDefer` | 35, 1 s |
++
++Two rules guard framed regions only, and stop failing models whose sources are now solo, so each
++has a twin of its old model whose source is not: linking opens entries only for counted obligations,
++so in `MCCreate`, whose write is cut off, the link frames the wave again instead; and the one-step
++end's wake fails nothing in `MCCreator`, `MCCreateRun` or `MCKeyedRerun`, whose writes are cut off.
++`MCCreateFramed` and `MCCreatorFramed` put a node under `batches = WHOLE`, which makes the source's
++region not solo, and fail again.
++
++Ports (2026-12-01, research/ports, `docs/design/ports.md`) found no fault. Undoing their rules, on
++two shared cores:
++
++| Undone | Fails | Model | States, time |
++| --- | --- | --- | --- |
++| A release to a port reader carries the change of the ports it reads | `PortsPrecise` | `MCPortsCut`, `MCPorts`, `MCPortsDerived`, `MCPortsAsync` | 650, 63, 145, 539; 2-3 s |
++| The same, but no change at all reaches a port reader | `ScopeConsistent` | `MCPortsCut`, `MCPortsDerived` | 364, 1 614; 3-6 s |
++| The same | `AbsorbedReleased` | `MCPorts` | 65, 2 s |
++| Recovery compares the versions of the ports read | `PortsPrecise` | `MCPortsRecover` | 3 533, 8 s |
++| A release hands none only if the read ports' change is older than its own, as well as seen | `AbsorbedReleased` | `MCPortsAsync`, `MCPortsCut` | 4 628, 19 066; 8-26 s |
++
++Two rules fail no property here. Handing none for a seen, older change (instead of that change)
++spares a writer's scope from waiting on an unrelated port reader's run: the edge test
++`a_write_to_one_port_does_not_wait_for_a_reader_of_another` and kept mutation P4 check it, and it
++shrinks `MCPortsCut` from 530 977 states to 479 857 and `MCPortsAsync` from 90 217 to 85 321.
++Capping the change a release hands a port reader at the release's carry: without it (and before the
++first rule) `MCPortsCut` explores 546 247 states and `MCPortsAsync` 90 609, and every property
++holds. The cap is kept so a port reader takes from each write exactly what a plain child would,
++minus writes that change none of its ports. `MCPorts` with its writes racing instead of deferred ran
++28 minutes without finishing or failing; it is a candidate for `extended.yml`.
++
++**`NoGlitch`'s two forms.** Under `CutOff` a wave framed again releases stamps already published, so
++the obligation form (no run starts on an entry while a parent still owes the epoch) flags runs that
++are right; the value form takes its place there: a run that publishes its first item for an epoch it
++still owes is a glitch if a run of one of its children took that epoch already. Both were run side by
++side on the models before the constants (both off, with the epochs each slot took recorded in every
++model, 2026-12-01):
++
++- Unmutated, the value form flags nothing in `MCAbsorb` (347 149 states) or `MCCreate` (202 032).
++- The obligation form fails under none of the rules above tried against it (finding 2's and 4's
++  undone on `MCAbsorb`, linking's and seeding's on `MCCreate`), nor under three of four glitch
++  mutations written for this check (a run starts on an entry that is not ready; a link waits on no
++  parent; a frame stops at the first node) on `MCAbsorb` or `MCCreate`. The fourth, a frame that
++  meets an entry already open adds no wait, fails it on `MCDiamond` (19 595 states).
++- That one the value form does not flag in `MCDiamond` (6 083 421 states in 30 minutes): its other
++  side never changes, so the join that started before that side released computed the right value.
++  With both sides changing (`MCDiamond` with `Changing = {2, 3}`) it flags it at 110 821 states, in
++  25 seconds, and on the final `MCDiamond` the mutation fails `ScopeConsistent` (131 383 states):
++  the side's release, arriving after the join ran, finds no wait and is dropped.
++
++So the value form catches every glitch the obligation form catches that publishes a wrong value, and
++what it lets pass, a run started early on values that happen to be current, the other invariants
++catch when it matters. Both forms stay in the spec, chosen by `CutOff`.
++
+ ## Lifetimes
+ 
+ ### What it models
+diff --git a/docs/tla/Scheduling.tla b/docs/tla/Scheduling.tla
+index 3a6b6b5..45f3940 100644
+--- a/docs/tla/Scheduling.tla
++++ b/docs/tla/Scheduling.tla
+@@ -54,7 +54,11 @@ CONSTANTS
+     MaxEpochs,  \* epoch ids available; running out is flagged
+     MaxPolls,   \* polls per run, at most
+     Slots,      \* run tasks per node alive at once
+-    MaxHooks    \* cut reruns available; running out is flagged
++    MaxHooks,   \* cut reruns available; running out is flagged
++    CutOff,     \* TRUE: a batch of writes alone leaves a solo region unframed (protocol/deliver.rs)
++    OneEnd,     \* TRUE: a first poll that ended with nothing to deliver ends its run in one lock section
++    Ports,      \* {<<node, port>>}: the ports of nodes with ports (research/ports); {} without
++    Reads       \* {<<child, parent, port>>}: the ports a child reads of a parent, where it reads only some
+ 
+ Node == 1..N
+ Derived == Node \ Sources
+@@ -79,6 +83,7 @@ ASSUME /\ Creations \subseteq Derived /\ Blocks \subseteq Creations \cap Async /
+        /\ \A x \in DeferredBy : x[1] # x[2] /\ x[2] \notin {y[1] : y \in DeferredBy}
+ 
+ Max(a, b) == IF a >= b THEN a ELSE b
++Min(a, b) == IF a <= b THEN a ELSE b
+ Least(S) == CHOOSE x \in S : \A y \in S : x <= y
+ EmptyF == [x \in {} |-> 0]
+ Put(f, k, v) == [x \in DOMAIN f \cup {k} |-> IF x = k THEN v ELSE f[x]]
+@@ -94,11 +99,14 @@ NoRun == [on |-> FALSE, sv |-> EmptyF, restart |-> FALSE, replaced |-> FALSE, cx
+ \* a reflow, cut, runnable. A parent framed again in an epoch before its earlier release arrived owes two.
+ NoWait == [x \in Node |-> 0]
+ Ready(w) == \A x \in Node : w[x] = 0
+-NewEntry(w, wr, fo) == [w |-> w, wr |-> wr, nw |-> 0, ca |-> 0, fo |-> fo, rf |-> FALSE, cut |-> FALSE, rn |-> FALSE]
++\* fm: the children were counted for its release (framing, a seed or a link opened it); always
++\* TRUE without CutOff.
++NewEntry(w, wr, fo) ==
++    [w |-> w, wr |-> wr, nw |-> 0, ca |-> 0, fo |-> fo, rf |-> FALSE, cut |-> FALSE, rn |-> FALSE, fm |-> TRUE]
+ InitLoc(p) == [n |-> IF p[1] \in {"T", "D", "C"} THEN p[2] ELSE 0, todo |-> IF p[1] = "W" THEN Batches[p[2]] ELSE {},
+                ws |-> {}, own |-> 0, out |-> "end", polls |-> 0, first |-> TRUE, live |-> FALSE, held |-> FALSE,
+                snap |-> {}, rel |-> {}, cx |-> FALSE, done |-> FALSE, prot |-> FALSE, fl |-> FALSE,
+-               e |-> 0, par |-> 0, wr |-> {}, dl |-> {}, rr |-> {}, cs |-> {}, blk |-> FALSE]
++               e |-> 0, par |-> 0, wr |-> {}, dl |-> {}, rr |-> {}, cs |-> {}, blk |-> FALSE, tk |-> {}]
+ 
+ VARIABLES
+     clock, version, ranAt, relAt,
+@@ -106,16 +114,20 @@ VARIABLES
+     epOn, epPar, own, sub, settled, wlog, hooks, scope, nextE,
+     undelivered,
+     pc, fr, plan, rl, sp, hk, cl, cd, sd, ev, rs, loc,
+-    hookFree, anomaly, glitch,
++    hookFree, anomaly, glitch, uw,
+     ghost, retired, reflowAt, dueAt, broken,
+-    made, unseeded, linkAt, started, undecided, refreshDue, killed, spent, down, shut, dwait
++    made, unseeded, linkAt, started, undecided, refreshDue, killed, spent, down, shut, dwait,
++    pver, pchg
+ 
+-timeV == <<clock, version, ranAt, relAt>>
++\* Ports (research/ports): each port's last change (pver), and the ports each change changed (pchg,
++\* <<node, stamp, ports>>, a history for the checks). Both stay empty without Ports.
++portV == <<pver, pchg>>
++timeV == <<clock, version, ranAt, relAt, portV>>
+ nodeX == <<wdef, failed, byPar, gated>>
+ nodeV == <<ent, run, inh, queued, nodeX>>
+ epV == <<epOn, epPar, own, sub, settled, wlog, hooks, scope, nextE>>
+ workV == <<fr, plan, rl, sp, hk, cl, cd, sd, ev, rs>>
+-miscV == <<spawned, suppIn, undelivered, hookFree, anomaly, glitch>>
++miscV == <<spawned, suppIn, undelivered, hookFree, anomaly, glitch, uw>>
+ lifeV == <<ghost, retired, reflowAt, dueAt, broken>>
+ madeV == <<made, unseeded, linkAt, started, undecided, refreshDue>>
+ srcV == <<killed, spent, down, shut, dwait>>
+@@ -124,8 +136,50 @@ vars == <<timeV, nodeV, epV, workV, miscV, lifeV, newV, pc, loc>>
+ 
+ \* Children are the nodes linked so far that list n as a parent.
+ Children(n) == {c \in made : n \in Parents[c]}
++
++\* Ports (graph/ports.rs). A child reading only some ports of a parent with ports keeps its versions
++\* and takes, from each release of that parent, the newest change of those ports, capped at the
++\* release's carry, or none when that change is older than the carry and its last run has seen it
++\* (Ports::stamp_for); a release carrying no change carries none.
++PortsOf(n) == {x[2] : x \in {y \in Ports : y[1] = n}}
++ReadsOf(c, q) == {x[3] : x \in {y \in Reads : y[1] = c /\ y[2] = q}}
++Filtered(c, q) == ReadsOf(c, q) # {} /\ ReadsOf(c, q) # PortsOf(q)
++PortReaders == {x[1] : x \in Reads}
++RECURSIVE MaxOf(_)
++MaxOf(S) == IF S = {} THEN 0 ELSE LET x == CHOOSE y \in S : TRUE IN Max(x, MaxOf(S \ {x}))
++Newest(q, ps) == MaxOf({pver[<<q, x>>] : x \in ps})
++Seen(c, q, ca) == IF Filtered(c, q) /\ ca > 0
++                  THEN LET nw == Newest(q, ReadsOf(c, q)) IN IF nw < ca /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)
++                  ELSE ca
++\* The version of q that c sees: that of the ports it reads.
++SeenVer(c, q) == IF Filtered(c, q) THEN Newest(q, ReadsOf(c, q)) ELSE version[q]
++\* The ports a change of n with stamp t may change: any but none, for a node with ports.
++PortChanges(n) == IF PortsOf(n) = {} THEN {{}} ELSE (SUBSET PortsOf(n)) \ {{}}
++\* pver and pchg after changes `cs`, <<node, stamp, ports>> triples.
++PverAfter(cs) == [x \in Ports |-> IF \E y \in cs : y[1] = x[1] /\ x[2] \in y[3]
++                                  THEN (CHOOSE y \in cs : y[1] = x[1] /\ x[2] \in y[3])[2] ELSE pver[x]]
++PchgAfter(cs) == pchg \cup {y \in cs : y[3] # {}}
++\* A change of q at stamp t that c sees: one to a port it reads, or any for a child reading all.
++SeesChange(c, q, t) == ~Filtered(c, q) \/ \E y \in pchg : y[1] = q /\ y[2] = t /\ y[3] \cap ReadsOf(c, q) # {}
++\* A run of a node reading ports starts for a change of a port it reads since its last run started, or
++\* for a reason other than a parent's change: its first run, a reflow, a disposal's or a cut's rerun,
++\* or a reclaim with new captures.
++Justified(n) == \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]
++                \/ n \in Creations /\ n \notin started
++                \/ reflowAt[n] > ranAt[n] \/ dueAt[n] > ranAt[n] \/ n \in refreshDue \/ ~NoBodyWrites
+ RECURSIVE Desc(_)
+ Desc(n) == Children(n) \cup UNION {Desc(c) : c \in Children(n)}
++RECURSIVE Anc(_)
++Anc(n) == Parents[n] \cup UNION {Anc(q) : q \in Parents[n]}
++\* ChainRoot (graph/header.rs): the parentless node n's chain of single parents begins at, or 0 for a
++\* join or a whole node and everything below one.
++RECURSIVE Root(_)
++Root(n) == IF Parents[n] = {} THEN n
++           ELSE IF Cardinality(Parents[n]) = 1 /\ n \notin Whole THEN Root(CHOOSE q \in Parents[n] : TRUE)
++           ELSE 0
++\* Sched.solo of a root: no node linked below it has two parents or batches = WHOLE, so its region is
++\* the nodes whose chain begins at it, reachable only through it.
++Solo(s) == \A c \in Desc(s) : Root(c) = s
+ 
+ -----------------------------------------------------------------------------
+ (* Node and work records, so Decide and Settle can be composed in one step. *)
+@@ -142,9 +196,13 @@ SetWK(p, w) ==
+     /\ rl' = [rl EXCEPT ![p] = w.rl] /\ sp' = [sp EXCEPT ![p] = w.sp]
+     /\ hk' = [hk EXCEPT ![p] = w.hk] /\ cl' = [cl EXCEPT ![p] = w.cl] /\ rs' = [rs EXCEPT ![p] = w.rs]
+ 
+-RelTo(n, e, ca, wr) == {[f |-> n, t |-> c, e |-> e, ca |-> ca, wr |-> wr] : c \in Children(n)}
++\* A release to each child linked so far; cn: the children were counted for it, always TRUE without CutOff.
++RelToC(n, e, ca, wr, cn) == {[f |-> n, t |-> c, e |-> e, ca |-> ca, wr |-> wr, cn |-> cn] : c \in Children(n)}
++RelTo(n, e, ca, wr) == RelToC(n, e, ca, wr, TRUE)
+ RunOwes(s, e) == s.run.on /\ e \in DOMAIN s.run.sv /\ ~s.run.sv[e].rel
+ InhOwes(s, e) == e \in DOMAIN s.inh /\ ~s.inh[e].rel
++\* Whether the run or handover owing e counted its children; FALSE if none owes it.
++OwedFm(s, e) == IF RunOwes(s, e) THEN s.run.sv[e].fm ELSE IF InhOwes(s, e) THEN s.inh[e].fm ELSE FALSE
+ 
+ \* whole_epochs_wait (protocol/propagate.rs): a whole node waits while an epoch that reached it is not ready.
+ WholeWait(n, s) == n \in Whole /\ s.wd < WholeBound /\ \E x \in DOMAIN s.ent : ~Ready(s.ent[x].w)
+@@ -159,7 +217,7 @@ WholeDue(n, s) == /\ n \in Whole /\ ~s.run.on /\ ~s.q /\ ~WholeWait(n, s)
+ \* a whole node's run the same way.
+ Settle(n, e, s, w) ==
+     LET en == s.ent[e]
+-        Merge(r) == [r EXCEPT !.ca = Max(@, en.ca), !.wr = @ \cup en.wr]
++        Merge(r) == [r EXCEPT !.ca = Max(@, en.ca), !.wr = @ \cup en.wr, !.fm = @ \/ en.fm]
+         s0 == [s EXCEPT !.ent = [x \in DOMAIN s.ent \ {e} |-> s.ent[x]], !.gt = {},
+                         !.wd = IF DOMAIN s.ent = {e} THEN 0 ELSE @]
+         due == WholeDue(n, s0)
+@@ -169,7 +227,7 @@ Settle(n, e, s, w) ==
+               ELSE s1
+         w0 == [w EXCEPT !.rs = @ \cup s.gt, !.sp = IF due THEN @ \cup {n} ELSE @]
+         w1 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN w0
+-              ELSE [w0 EXCEPT !.rl = @ \cup RelTo(n, e, en.ca, en.wr)]
++              ELSE [w0 EXCEPT !.rl = @ \cup RelToC(n, e, en.ca, en.wr, en.fm)]
+     IN <<s2, [w1 EXCEPT !.cl[e] = @ + 1]>>
+ 
+ \* join_run (protocol/propagate.rs): the entry's epoch joins the run in flight, or the handover a
+@@ -181,8 +239,8 @@ Join(n, e, s, w) ==
+                         !.wd = IF DOMAIN s.ent = {e} THEN 0 ELSE @]
+         sv == IF s.run.on THEN s.run.sv ELSE s.inh
+         rec == IF e \in DOMAIN sv
+-               THEN [sv[e] EXCEPT !.tok = @ + 1, !.rel = FALSE, !.wr = @ \cup en.wr, !.ca = Max(@, en.ca)]
+-               ELSE [tok |-> 1, rel |-> FALSE, wr |-> en.wr, ca |-> en.ca]
++               THEN [sv[e] EXCEPT !.tok = @ + 1, !.rel = FALSE, !.wr = @ \cup en.wr, !.ca = Max(@, en.ca), !.fm = @ \/ en.fm]
++               ELSE [tok |-> 1, rel |-> FALSE, wr |-> en.wr, ca |-> en.ca, fm |-> en.fm]
+         s2 == IF s.run.on THEN [s1 EXCEPT !.run.sv = Put(@, e, rec)] ELSE [s1 EXCEPT !.inh = Put(@, e, rec)]
+         due == WholeDue(n, s2)
+     IN <<IF due THEN [s2 EXCEPT !.q = TRUE] ELSE s2, [w EXCEPT !.rs = @ \cup s.gt, !.sp = IF due THEN @ \cup {n} ELSE @]>>
+@@ -213,7 +271,7 @@ Decide(n, e, s, w) ==
+     THEN Settle(n, e, s, [w EXCEPT !.hk = @ \cup {[n |-> n, e |-> e, wr |-> en.wr]}])
+     ELSE IF GivesWay(n)
+     THEN Settle(n, e, [s EXCEPT !.fd = TRUE, !.bp = TRUE, !.run = Supersede(@)], w)
+-    ELSE LET force == s.bp /\ \E q \in Parents[n] : version[q] > ranAt[n]
++    ELSE LET force == s.bp /\ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]
+              s0 == IF s.bp /\ ~force THEN [s EXCEPT !.fd = FALSE, !.bp = FALSE] ELSE s
+              en0 == [en EXCEPT !.fo = @ \/ force]
+              sx == [s0 EXCEPT !.ent[e] = en0]
+@@ -247,7 +305,7 @@ SettleAll(n, es, s, w) ==
+ 
+ \* close_served (protocol/lifecycle.rs): unreleased records release their children unchanged; tokens close.
+ CloseServed(n, sv, w) ==
+-    [w EXCEPT !.rl = @ \cup UNION {RelTo(n, e, sv[e].ca, sv[e].wr) : e \in {x \in DOMAIN sv : ~sv[x].rel}},
++    [w EXCEPT !.rl = @ \cup UNION {RelToC(n, e, sv[e].ca, sv[e].wr, sv[e].fm) : e \in {x \in DOMAIN sv : ~sv[x].rel}},
+               !.cl = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv THEN sv[e].tok ELSE 0)]]
+ 
+ \* retire (protocol/lifecycle.rs): a ghost's entries settle, its handover and run close, the run is cancelled.
+@@ -317,106 +375,168 @@ DelivCrEv(cs, tg) == {<<x[1], y[1]>> : x \in cs, y \in tg}
+ 
+ \* link (protocol/link.rs): a new node opens an entry, with one token, in each epoch a parent still owes
+ \* a release in; it waits on each parent that owes it there, once.
+-OwesEpoch(q, e) == e \in DOMAIN ent[q] \/ RunOwes(NS(q), e) \/ InhOwes(NS(q), e)
++OwesEpoch(q, e) == \/ e \in DOMAIN ent[q] /\ ent[q][e].fm
++                   \/ (RunOwes(NS(q), e) \/ InhOwes(NS(q), e)) /\ OwedFm(NS(q), e)
+ LinkEps(c) == {e \in Epoch : \E q \in Parents[c] : OwesEpoch(q, e)}
+ LinkEnt(c) ==
+     [e \in LinkEps(c) |-> NewEntry([x \in Node |-> IF x \in Parents[c] /\ OwesEpoch(x, e) THEN 1 ELSE 0], {}, FALSE)]
+-LinkAll(NewN) ==
++\* link (protocol/link.rs) under CutOff: the unframed waves at the chain roots of the new nodes' parents
++\* are taken; those whose epoch has not settled are framed again from their root, through its children
++\* after the link, holding one token of the epoch until the drain is done (reframe).
++LinkWaves(NewN) == IF CutOff THEN {w \in uw : \E c \in NewN : \E q \in Parents[c] : Root(q) = w.s} ELSE {}
++Reframed(NewN) == {w \in LinkWaves(NewN) : own[w.e] > 0}
++LinkAll(NewN, p) ==
+     LET L == UNION {{<<c, e>> : e \in LinkEps(c)} : c \in NewN}
++        RL == Reframed(NewN)
+         S == SetToSeq(L)
+-        si == SubIncAll(sub, scope, [i \in 1..Len(S) |-> S[i][2]], epPar)
++        T == SetToSeq(RL)
++        si == SubIncAll(sub, scope, [i \in 1..Len(S) |-> S[i][2]] \o [i \in 1..Len(T) |-> T[i].e], epPar)
++        Held(e) == Cardinality({w \in RL : w.e = e})
+     IN /\ ent' = [x \in Node |-> IF x \in NewN THEN LinkEnt(x) ELSE ent[x]]
+-       /\ own' = [e \in Epoch |-> own[e] + Cardinality({y \in L : y[2] = e})]
++       /\ own' = [e \in Epoch |-> own[e] + Cardinality({y \in L : y[2] = e}) + Held(e)]
+        /\ sub' = si[1] /\ scope' = si[2]
++       /\ uw' = uw \ LinkWaves(NewN)
++       /\ fr' = [fr EXCEPT ![p] = @ \cup UNION {{<<w.s, c, w.e>> : c \in {x \in made \cup NewN : w.s \in Parents[x]}} : w \in RL}]
++       /\ plan' = [plan EXCEPT ![p] = @ \cup {[f |-> w.s, e |-> w.e, ca |-> w.ca, wr |-> {}] : w \in RL}]
++       /\ cd' = [cd EXCEPT ![p] = [e \in Epoch |-> @[e] + Held(e)]]
+ 
+ -----------------------------------------------------------------------------
+ (* Generic steps: framing, seeding, releasing, resuming, the end of a      *)
+ (* drain, closing tokens.                                                  *)
+ 
+-FramePC == {"w_frame", "t_frame", "h_frame", "d_frame", "t_shframe"}
++FramePC == {"w_frame", "t_frame", "h_frame", "d_frame", "t_shframe", "t_lframe", "c_lframe"}
+ DrainPC == {"w_drain", "t_drain", "t_mdrain", "t_fdrain", "t_sdrain", "h_drain", "d_rdrain", "d_drain",
+-            "t_shdrain", "t_shdrain2"}
+-ClosePC == {"w_close", "t_close", "t_end", "h_close", "d_rclose", "d_close", "t_shclose"}
++            "t_shdrain", "t_shdrain2", "t_ldrain", "c_ldrain"}
++ClosePC == {"w_close", "t_close", "t_end", "h_close", "d_rclose", "d_close", "t_shclose", "t_lclose", "c_lclose"}
+ 
+ \* frame (protocol/propagate.rs), one child under its lock; a ghost child or parent is skipped, since
+-\* a ghost's retire may have released the child already.
++\* a ghost's retire may have released the child already. Under CutOff, an entry an uncounted release
++\* opened, or a run or handover owing e through an uncounted record, is upgraded: marked framed, and
++\* its children framed too (Sched::open_entry).
++Upgrade(c, e, s) ==
++    /\ run' = IF RunOwes(s, e) THEN [run EXCEPT ![c].sv[e].fm = TRUE] ELSE run
++    /\ inh' = IF InhOwes(s, e) /\ ~RunOwes(s, e) THEN [inh EXCEPT ![c][e].fm = TRUE] ELSE inh
+ FrameStep(p) ==
+     /\ pc[p] \in FramePC
+     /\ \E x \in fr[p] :
+-        LET a == x[1]  c == x[2]  e == x[3] IN
++        LET a == x[1]  c == x[2]  e == x[3]  s == NS(c)
++            counted == (RunOwes(s, e) \/ InhOwes(s, e)) /\ OwedFm(s, e)
++            kids == {<<c, g, e>> : g \in Children(c)}
++        IN
+         IF c \in ghost \/ a \in ghost
+         THEN /\ fr' = [fr EXCEPT ![p] = @ \ {x}]
+-             /\ UNCHANGED <<ent, own, sub, scope>>
+-        ELSE IF e \in DOMAIN ent[c]
++             /\ UNCHANGED <<ent, run, inh, own, sub, scope>>
++        ELSE IF e \in DOMAIN ent[c] /\ ent[c][e].fm
+         THEN /\ ent' = [ent EXCEPT ![c][e].w[a] = @ + 1, ![c][e].rn = FALSE]
+              /\ fr' = [fr EXCEPT ![p] = @ \ {x}]
++             /\ UNCHANGED <<run, inh, own, sub, scope>>
++        ELSE IF e \in DOMAIN ent[c]
++        THEN /\ ent' = [ent EXCEPT ![c][e].w[a] = @ + 1, ![c][e].rn = FALSE, ![c][e].fm = TRUE]
++             /\ Upgrade(c, e, s)
++             /\ fr' = [fr EXCEPT ![p] = (@ \ {x}) \cup (IF counted THEN {} ELSE kids)]
+              /\ UNCHANGED <<own, sub, scope>>
+-        ELSE LET owes == RunOwes(NS(c), e) \/ InhOwes(NS(c), e)
+-                 si == SubInc(sub, scope, e, epPar)
++        ELSE LET si == SubInc(sub, scope, e, epPar)
+              IN /\ ent' = [ent EXCEPT ![c] = Put(@, e, NewEntry([NoWait EXCEPT ![a] = 1], {}, FALSE))]
++                /\ Upgrade(c, e, s)
+                 /\ own' = [own EXCEPT ![e] = @ + 1]
+                 /\ sub' = si[1] /\ scope' = si[2]
+-                /\ fr' = [fr EXCEPT ![p] = (@ \ {x}) \cup (IF owes THEN {} ELSE {<<c, g, e>> : g \in Children(c)})]
+-    /\ UNCHANGED <<timeV, run, inh, queued, nodeX, epOn, epPar, settled, wlog, hooks, nextE>>
++                /\ fr' = [fr EXCEPT ![p] = (@ \ {x}) \cup (IF counted THEN {} ELSE kids)]
++    /\ UNCHANGED <<timeV, queued, nodeX, epOn, epPar, settled, wlog, hooks, nextE>>
+     /\ UNCHANGED <<plan, rl, sp, hk, cl, cd, sd, ev, rs, miscV, lifeV, newV, pc, loc>>
+ 
+ \* seed, seed_reflow (protocol/propagate.rs): a survivor's forced rerun, a derived node's reflow, a new
+ \* node's first run (which ends its wait for its seed) or a reclaimed node's rerun, cut if its writer is
+-\* on the chain; a new entry frames the node's children.
++\* on the chain; a new entry frames the node's children, and an uncounted one is upgraded as in
++\* FrameStep. Under CutOff, an unframed wave of the node's chain root in e is framed again in this
++\* delivery (reframe_for_seed).
+ SeedStep(p) ==
+     /\ pc[p] \in FramePC
+     /\ \E x \in sd[p] :
+         LET n == x.n  e == x.e  s == NS(n)
+             Mod(en) == [en EXCEPT !.fo = @ \/ x.k # "reflow", !.rf = @ \/ x.k = "reflow", !.ca = Max(@, x.ca),
+-                                  !.wr = @ \cup x.wr, !.cut = @ \/ n \in x.wr]
++                                  !.wr = @ \cup x.wr, !.cut = @ \/ n \in x.wr, !.fm = TRUE]
++            counted == (RunOwes(s, e) \/ InhOwes(s, e)) /\ OwedFm(s, e)
++            kids == {<<n, c, e>> : c \in Children(n)}
++            RS == IF CutOff /\ n \notin ghost THEN {w \in uw : w.e = e /\ w.s = Root(n)} ELSE {}
+         IN /\ sd' = [sd EXCEPT ![p] = @ \ {x}]
+-           /\ IF n \in ghost
+-              THEN UNCHANGED <<ent, own, sub, scope, fr, unseeded>>
++           /\ uw' = uw \ RS
++           /\ plan' = [plan EXCEPT ![p] = @ \cup {[f |-> w.s, e |-> e, ca |-> w.ca, wr |-> {}] : w \in RS}]
++           /\ LET again == UNION {{<<w.s, c, e>> : c \in Children(w.s)} : w \in RS} IN
++              IF n \in ghost
++              THEN UNCHANGED <<ent, run, inh, own, sub, scope, fr, unseeded>>
+               ELSE /\ unseeded' = IF x.k = "first" THEN unseeded \ {n} ELSE unseeded
+-                   /\ IF e \in DOMAIN s.ent
++                   /\ IF e \in DOMAIN s.ent /\ s.ent[e].fm
+                       THEN /\ ent' = [ent EXCEPT ![n][e] = Mod(@)]
+-                           /\ UNCHANGED <<own, sub, scope, fr>>
+-                      ELSE LET owes == RunOwes(s, e) \/ InhOwes(s, e)
+-                               si == SubInc(sub, scope, e, epPar)
++                           /\ fr' = [fr EXCEPT ![p] = @ \cup again]
++                           /\ UNCHANGED <<run, inh, own, sub, scope>>
++                      ELSE IF e \in DOMAIN s.ent
++                      \* Decided again once its children are framed, so no run releases them before.
++                      THEN /\ ent' = [ent EXCEPT ![n][e] = [Mod(@) EXCEPT !.rn = FALSE]]
++                           /\ Upgrade(n, e, s)
++                           /\ fr' = [fr EXCEPT ![p] = @ \cup again \cup (IF counted THEN {} ELSE kids)]
++                           /\ UNCHANGED <<own, sub, scope>>
++                      ELSE LET si == SubInc(sub, scope, e, epPar)
+                            IN /\ ent' = [ent EXCEPT ![n] = Put(@, e, Mod(NewEntry(NoWait, {}, FALSE)))]
++                              /\ Upgrade(n, e, s)
+                               /\ own' = [own EXCEPT ![e] = @ + 1]
+                               /\ sub' = si[1] /\ scope' = si[2]
+-                              /\ fr' = [fr EXCEPT ![p] = @ \cup (IF owes THEN {} ELSE {<<n, c, e>> : c \in Children(n)})]
+-    /\ UNCHANGED <<timeV, run, inh, queued, nodeX, epOn, epPar, settled, wlog, hooks, nextE>>
+-    /\ UNCHANGED <<plan, rl, sp, hk, cl, cd, ev, rs, miscV, lifeV, made, linkAt, started, undecided, refreshDue>>
+-    /\ UNCHANGED <<srcV, pc, loc>>
++                              /\ fr' = [fr EXCEPT ![p] = @ \cup again \cup (IF counted THEN {} ELSE kids)]
++    /\ UNCHANGED <<timeV, queued, nodeX, epOn, epPar, settled, wlog, hooks, nextE>>
++    /\ UNCHANGED <<rl, sp, hk, cl, cd, ev, rs, spawned, suppIn, undelivered, hookFree, anomaly, glitch>>
++    /\ UNCHANGED <<lifeV, made, linkAt, started, undecided, refreshDue, srcV, pc, loc>>
+ 
+ \* The whole region is framed and seeded: the delivery's own releases and evaluations start.
+ FrameEnd(p) ==
+     /\ pc[p] \in FramePC /\ fr[p] = {} /\ sd[p] = {}
+     /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelTo(x.f, x.e, x.ca, x.wr) : x \in plan[p]})
+-                                 \cup {[f |-> 0, t |-> y[1], e |-> y[2], ca |-> 0, wr |-> {}] : y \in ev[p]}]
++                                 \cup {[f |-> 0, t |-> y[1], e |-> y[2], ca |-> 0, wr |-> {}, cn |-> TRUE] : y \in ev[p]}]
+     /\ plan' = [plan EXCEPT ![p] = {}]
+     /\ ev' = [ev EXCEPT ![p] = {}]
+     /\ pc' = [pc EXCEPT ![p] = CASE pc[p] = "w_frame" -> "w_drain"
+                                  [] pc[p] = "t_frame" -> "t_drain"
+                                  [] pc[p] = "d_frame" -> "d_drain"
+                                  [] pc[p] = "t_shframe" -> "t_shdrain2"
++                                 [] pc[p] = "t_lframe" -> "t_ldrain"
++                                 [] pc[p] = "c_lframe" -> "c_ldrain"
+                                  [] OTHER -> "h_eval"]
+     /\ UNCHANGED <<timeV, nodeV, epV, fr, sp, hk, cl, cd, sd, rs, miscV, lifeV, newV, loc>>
+ 
+ \* release_children (protocol/propagate.rs), one child under its lock; or evaluate, for a seeded node.
++\* An uncounted release takes no wait: it merges into an entry the child has in e, or opens one if it
++\* carries a change newer than the child's last run start, any change while a run or handover of the
++\* child still owes an epoch, or the child's resilience sees its parents' failures; else it is dropped.
++Opens(c, m) == LET ca == Seen(c, m.f, m.ca) IN
++    c \notin ghost /\ (ca > ranAt[c] \/ (ca > 0 /\ Unreleased(NS(c))) \/ c \in FailAny \cup FailAll)
+ ReleaseStep(p) ==
+     /\ pc[p] \in DrainPC
+     /\ \E m \in rl[p] :
+         LET c == m.t  e == m.e  w0 == [WK(p) EXCEPT !.rl = @ \ {m}] IN
+         IF m.f = 0
+-        THEN LET r == DecideAll(c, SetToSeq(DOMAIN ent[c]), NS(c), w0) IN SetNS(c, r[1]) /\ SetWK(p, r[2])
+-        ELSE IF e \in DOMAIN ent[c] /\ ent[c][e].w[m.f] > 0
++        THEN LET r == DecideAll(c, SetToSeq(DOMAIN ent[c]), NS(c), w0) IN
++             SetNS(c, r[1]) /\ SetWK(p, r[2]) /\ UNCHANGED <<own, sub, scope>>
++        ELSE IF m.cn /\ e \in DOMAIN ent[c] /\ ent[c][e].w[m.f] > 0
+         THEN LET en == ent[c][e]
+                  wr2 == en.wr \cup m.wr
+-                 en2 == [en EXCEPT !.w[m.f] = @ - 1, !.wr = wr2, !.nw = Max(@, m.ca), !.cut = @ \/ c \in wr2]
++                 en2 == [en EXCEPT !.w[m.f] = @ - 1, !.wr = wr2, !.nw = Max(@, Seen(c, m.f, m.ca)), !.cut = @ \/ c \in wr2]
+                  s2 == [NS(c) EXCEPT !.ent[e] = en2]
+                  r == IF Ready(en2.w) THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>
+-             IN SetNS(c, r[1]) /\ SetWK(p, r[2])
++             IN SetNS(c, r[1]) /\ SetWK(p, r[2]) /\ UNCHANGED <<own, sub, scope>>
++        ELSE IF ~m.cn /\ (e \in DOMAIN ent[c] \/ Opens(c, m))
++        THEN LET new == e \notin DOMAIN ent[c]
++                 s0 == NS(c)
++                 en == IF new THEN [NewEntry(NoWait, {}, FALSE) EXCEPT !.fm = OwedFm(s0, e)] ELSE ent[c][e]
++                 wr2 == en.wr \cup m.wr
++                 en2 == [en EXCEPT !.wr = wr2, !.nw = Max(@, Seen(c, m.f, m.ca)), !.cut = @ \/ c \in wr2]
++                 s2 == [s0 EXCEPT !.ent = Put(@, e, en2)]
++                 r == IF Ready(en2.w) /\ ~en2.rn THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>
++                 si == SubInc(sub, scope, e, epPar)
++             IN /\ SetNS(c, r[1]) /\ SetWK(p, r[2])
++                /\ own' = IF new THEN [own EXCEPT ![e] = @ + 1] ELSE own
++                /\ sub' = IF new THEN si[1] ELSE sub
++                /\ scope' = IF new THEN si[2] ELSE scope
+         ELSE /\ rl' = [rl EXCEPT ![p] = @ \ {m}]
+-             /\ UNCHANGED <<nodeV, sp, hk, cl, rs>>
+-    /\ UNCHANGED <<timeV, epV, fr, plan, cd, sd, ev, miscV, lifeV, newV, pc, loc>>
++             /\ UNCHANGED <<nodeV, sp, hk, cl, rs, own, sub, scope>>
++    /\ UNCHANGED <<timeV, epOn, epPar, settled, wlog, hooks, nextE, fr, plan, cd, sd, ev, miscV, lifeV, newV, pc, loc>>
+ 
+ \* drain's resumes (protocol/work.rs queue_if_runnable): a gated node with work left is queued again.
+ ResumeStep(p) ==
+@@ -446,9 +566,11 @@ DrainEnd(p) ==
+                                  [] pc[p] = "d_drain" -> "d_close"
+                                  [] pc[p] = "t_shdrain" -> "t_shab"
+                                  [] pc[p] = "t_shdrain2" -> "t_shclose"
++                                 [] pc[p] = "t_ldrain" -> "t_lclose"
++                                 [] pc[p] = "c_ldrain" -> "c_lclose"
+                                  [] OTHER -> "h_close"]
+     /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, wlog, scope, nextE>>
+-    /\ UNCHANGED <<fr, plan, rl, cl, cd, sd, ev, rs, suppIn, undelivered, hookFree, glitch, lifeV, newV, loc>>
++    /\ UNCHANGED <<fr, plan, rl, cl, cd, sd, ev, rs, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV, loc>>
+ 
+ \* Tokens a close step may close: a writer, a cut rerun and a disposal's reruns close their drain's
+ \* tokens before their guard; deliver_into closes its drain's at once; a run task closes the rest at its
+@@ -463,7 +585,8 @@ DeferProc(j) == <<"W", j>>
+ \* The children of the nodes an outside batch wrote in e have released a run started after the write:
+ \* what a deferred function waits for.
+ DeferSeen(e) ==
+-    \A y \in wlog[e] : Len(y) = 3 => \A c \in (Derived \cap made) \ ghost : y[2] \in Parents[c] => relAt[c] >= y[3]
++    \A y \in wlog[e] : Len(y) = 3 => \A c \in (Derived \cap made) \ ghost :
++        y[2] \in Parents[c] /\ SeesChange(c, y[2], y[3]) => relAt[c] >= y[3]
+ 
+ \* close_tokens (graph/epoch.rs): the last open entry settles the epoch, which starts its cut reruns,
+ \* each in a new child epoch, and fires its deferred functions, before the epoch's own count leaves the tree.
+@@ -485,13 +608,14 @@ CloseStep(p) ==
+             par2 == [x \in Epoch |-> IF New(x) THEN e ELSE epPar[x]]
+             sub2 == [x \in Epoch |-> IF New(x) THEN 1 ELSE IF x = e THEN sub[e] + cnt ELSE sub[x]]
+             sd2 == SubDec(sub2, scope, e, k, par2)
+-            ClearCl(q) == pc[p] \in {"t_close", "t_end", "d_rclose", "t_shclose"}
++            ClearCl(q) == pc[p] \in {"t_close", "t_end", "d_rclose", "t_shclose", "t_lclose", "c_lclose"}
+                             \/ (pc[p] \in {"w_close", "h_close", "d_close"} /\ cl[p] # Zero)
+-            ClearCd(q) == pc[p] \in {"t_end", "t_shclose"} \/ (pc[p] \in {"w_close", "h_close", "d_close"} /\ cl[p] = Zero)
++            ClearCd(q) == pc[p] \in {"t_end", "t_shclose", "t_lclose", "c_lclose"} \/ (pc[p] \in {"w_close", "h_close", "d_close"} /\ cl[p] = Zero)
+         IN /\ k > 0
+            /\ own' = [x \in Epoch |-> IF x = e THEN o ELSE IF New(x) THEN 1 ELSE own[x]]
+            /\ sub' = sd2[1] /\ scope' = sd2[2]
+            /\ settled' = IF o = 0 THEN [settled EXCEPT ![e] = TRUE] ELSE settled
++           /\ uw' = IF o = 0 THEN {w \in uw : w.e # e} ELSE uw
+            /\ hooks' = IF o = 0 /\ ok THEN [hooks EXCEPT ![e] = {}] ELSE hooks
+            /\ epOn' = epOn \cup {x \in Epoch : New(x)}
+            /\ epPar' = par2
+@@ -518,6 +642,8 @@ CloseEnd(p) ==
+     /\ pc' = [pc EXCEPT ![p] = CASE pc[p] = "t_close" -> "t_mark"
+                                  [] pc[p] = "t_end" -> IF loc[p].live THEN "t_susp" ELSE "idle"
+                                  [] pc[p] = "t_shclose" -> "idle"
++                                 [] pc[p] = "t_lclose" -> IF loc[p].out = "panic" THEN "t_fail" ELSE "t_snap"
++                                 [] pc[p] = "c_lclose" -> "c_deliver"
+                                  [] pc[p] = "d_rclose" -> "d_retire"
+                                  [] OTHER -> "done"]
+     /\ scope' = IF p[1] = "W" /\ p[2] \in DeferJ /\ pc[p] = "w_close" THEN scope - 1 ELSE scope
+@@ -533,19 +659,22 @@ CloseEnd(p) ==
+ 
+ W_Write(p) ==
+     /\ pc[p] = "w_apply"
+-    /\ \E s \in loc[p].todo :
++    /\ \E s \in loc[p].todo : \E ch \in PortChanges(s) :
+         /\ s \in made
++        /\ s \in Derived \ Blocks => ch = PortsOf(s)
+         /\ IF s \in ghost
+            THEN /\ loc' = [loc EXCEPT ![p].todo = @ \ {s}]
+-                /\ UNCHANGED <<clock, version, undelivered, reflowAt, run, killed>>
++                /\ UNCHANGED <<clock, version, undelivered, reflowAt, run, killed, portV>>
+            ELSE /\ clock' = clock + 1
+                 /\ version' = [version EXCEPT ![s] = clock + 1]
++                /\ pver' = PverAfter({<<s, clock + 1, ch>>})
++                /\ pchg' = PchgAfter({<<s, clock + 1, ch>>})
+                 /\ undelivered' = undelivered \cup {<<s, clock + 1>>}
+                 /\ reflowAt' = IF s \in Derived \ Blocks THEN [reflowAt EXCEPT ![s] = clock + 1] ELSE reflowAt
+                 /\ killed' = IF s \in Blocks THEN killed \cup {s} ELSE killed
+                 /\ run' = IF s \in Blocks /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run
+                 /\ loc' = [loc EXCEPT ![p].todo = @ \ {s}, ![p].ws = @ \cup {<<s, clock + 1>>}]
+-    /\ UNCHANGED <<ranAt, relAt, ent, inh, queued, nodeX, epV, workV, spawned, suppIn, hookFree, anomaly, glitch>>
++    /\ UNCHANGED <<ranAt, relAt, ent, inh, queued, nodeX, epV, workV, spawned, suppIn, hookFree, anomaly, glitch, uw>>
+     /\ UNCHANGED <<ghost, retired, dueAt, broken, madeV, spent, down, shut, dwait, pc>>
+ 
+ W_Deliver(p) ==
+@@ -558,7 +687,7 @@ W_Deliver(p) ==
+             /\ UNCHANGED <<newV, loc>>
+        ELSE IF e > MaxEpochs
+        THEN /\ anomaly' = anomaly \cup {"out of epochs or cut-rerun slots"}
+-            /\ UNCHANGED <<timeV, nodeV, epV, workV, spawned, suppIn, undelivered, hookFree, glitch, lifeV>>
++            /\ UNCHANGED <<timeV, nodeV, epV, workV, spawned, suppIn, undelivered, hookFree, glitch, uw, lifeV>>
+             /\ UNCHANGED <<newV, pc, loc>>
+        ELSE /\ nextE' = e + 1
+             /\ epOn' = epOn \cup {e}
+@@ -568,13 +697,19 @@ W_Deliver(p) ==
+             /\ dwait' = [j \in DeferJ |-> IF j \in ds THEN e ELSE dwait[j]]
+             /\ cd' = [cd EXCEPT ![p][e] = 1]
+             /\ wlog' = [wlog EXCEPT ![e] = {<<0, x[1], x[2]>> : x \in ws}]
+-            /\ fr' = [fr EXCEPT ![p] = DelivFr(ws, tg)]
++            \* A batch of writes alone leaves each solo written root unframed: its wave is recorded and
++            \* its release, uncounted, addressed at once to the children it has now (written_children).
++            /\ LET U == IF CutOff /\ ws = Wrote(ws) THEN {x \in ws : Solo(x[1])} ELSE {}
++                   F == ws \ U
++               IN /\ fr' = [fr EXCEPT ![p] = DelivFr(F, tg)]
++                  /\ plan' = [plan EXCEPT ![p] = DelivPlan(F, tg, {})]
++                  /\ rl' = [rl EXCEPT ![p] = @ \cup UNION {RelToC(x[1], e, x[2], {}, FALSE) : x \in U}]
++                  /\ uw' = uw \cup {[s |-> x[1], e |-> e, ca |-> x[2]] : x \in U}
+             /\ sd' = [sd EXCEPT ![p] = DelivSd(ws, tg, {})]
+-            /\ plan' = [plan EXCEPT ![p] = DelivPlan(ws, tg, {})]
+             /\ ev' = [ev EXCEPT ![p] = DelivEv(ws, tg)]
+             /\ undelivered' = undelivered \ ws
+             /\ pc' = [pc EXCEPT ![p] = "w_frame"]
+-            /\ UNCHANGED <<timeV, nodeV, epPar, settled, hooks, rl, sp, hk, cl, rs>>
++            /\ UNCHANGED <<timeV, nodeV, epPar, settled, hooks, sp, hk, cl, rs>>
+             /\ UNCHANGED <<spawned, suppIn, hookFree, anomaly, glitch, lifeV, madeV, killed, spent, down, shut, loc>>
+ 
+ -----------------------------------------------------------------------------
+@@ -588,9 +723,11 @@ C_Link(p) ==
+        /\ made' = made \cup {n}
+        /\ unseeded' = unseeded \cup {n}
+        /\ linkAt' = [linkAt EXCEPT ![n] = clock]
+-       /\ LinkAll({n})
+-    /\ pc' = [pc EXCEPT ![p] = "c_deliver"]
+-    /\ UNCHANGED <<timeV, run, inh, queued, nodeX, epOn, epPar, settled, wlog, hooks, nextE, workV, miscV, lifeV>>
++       /\ LinkAll({n}, p)
++       \* Waves under way at its parents' roots are framed again before the creation is delivered.
++       /\ pc' = [pc EXCEPT ![p] = IF Reframed({n}) # {} THEN "c_lframe" ELSE "c_deliver"]
++    /\ UNCHANGED <<timeV, run, inh, queued, nodeX, epOn, epPar, settled, wlog, hooks, nextE, rl, sp, hk, cl, sd, ev, rs>>
++    /\ UNCHANGED <<spawned, suppIn, undelivered, hookFree, anomaly, glitch, lifeV>>
+     /\ UNCHANGED <<started, undecided, refreshDue, srcV, loc>>
+ 
+ C_Deliver(p) ==
+@@ -609,7 +746,7 @@ C_Deliver(p) ==
+             /\ ev' = [ev EXCEPT ![p] = {<<n, e>>}]
+             /\ pc' = [pc EXCEPT ![p] = "w_frame"]
+             /\ UNCHANGED <<epPar, settled, wlog, hooks, anomaly>>
+-    /\ UNCHANGED <<timeV, nodeV, fr, plan, rl, sp, hk, cl, rs, spawned, suppIn, undelivered, hookFree, glitch>>
++    /\ UNCHANGED <<timeV, nodeV, fr, plan, rl, sp, hk, cl, rs, spawned, suppIn, undelivered, hookFree, glitch, uw>>
+     /\ UNCHANGED <<lifeV, newV, loc>>
+ 
+ -----------------------------------------------------------------------------
+@@ -631,12 +768,18 @@ S_Down(p) ==
+ OwesTo(q, c, e) ==
+     \/ e \in DOMAIN ent[q] \/ RunOwes(NS(q), e) \/ InhOwes(NS(q), e)
+     \/ \E p \in Procs : (\E m \in rl[p] : m.f = q /\ m.t = c /\ m.e = e) \/ (\E x \in plan[p] : x.f = q /\ x.e = e)
++\* Without CutOff, a run of n taking e starts while a parent still owes n a release in e. Under it, a
++\* re-framed wave releases again, with stamps already published, to nodes that may have started on
++\* them, so glitches are judged by values instead: T_Poll flags a first item published by a run that
++\* still owes an epoch a run of one of its children took already (tk).
++GlitchAt(n, e) == ~CutOff /\ \E q \in Parents[n] \ ghost : OwesTo(q, n, e)
++Stale(n, es) == \E c \in Children(n) \ ghost : \E k \in 1..Slots : loc[<<"T", c, k>>].tk \cap es # {}
+ 
+ T_Pick(p) ==
+     /\ pc[p] = "idle" /\ spawned[loc[p].n] /\ ~down
+     /\ spawned' = [spawned EXCEPT ![loc[p].n] = FALSE]
+     /\ pc' = [pc EXCEPT ![p] = "t_start"]
+-    /\ UNCHANGED <<timeV, nodeV, epV, workV, suppIn, undelivered, hookFree, anomaly, glitch, lifeV, newV, loc>>
++    /\ UNCHANGED <<timeV, nodeV, epV, workV, suppIn, undelivered, hookFree, anomaly, glitch, uw, lifeV, newV, loc>>
+ 
+ \* start_run: a node its creator may still replace or keep waits, registered with the creator; a whole
+ \* node waits while an epoch that reached it is not ready. Otherwise it takes over the handover and its
+@@ -653,8 +796,9 @@ T_Start(p) ==
+            take == {e \in DOMAIN s.ent : s.ent[e].rn /\ Ready(s.ent[e].w)}
+            Rec(e) == IF e \in DOMAIN s.inh /\ e \in take
+                      THEN [tok |-> s.inh[e].tok + 1, rel |-> FALSE, wr |-> s.inh[e].wr \cup s.ent[e].wr,
+-                           ca |-> Max(s.inh[e].ca, s.ent[e].ca)]
+-                     ELSE IF e \in take THEN [tok |-> 1, rel |-> FALSE, wr |-> s.ent[e].wr, ca |-> s.ent[e].ca]
++                           ca |-> Max(s.inh[e].ca, s.ent[e].ca), fm |-> s.inh[e].fm \/ s.ent[e].fm]
++                     ELSE IF e \in take
++                     THEN [tok |-> 1, rel |-> FALSE, wr |-> s.ent[e].wr, ca |-> s.ent[e].ca, fm |-> s.ent[e].fm]
+                      ELSE s.inh[e]
+            served == [e \in DOMAIN s.inh \cup take |-> Rec(e)]
+            try == ~s.run.on /\ ~WholeWait(n, s) /\ st # "gated" /\ DOMAIN served # {}
+@@ -676,18 +820,20 @@ T_Start(p) ==
+                   /\ failed' = [failed EXCEPT ![n] = FALSE]
+                   /\ byPar' = [byPar EXCEPT ![n] = FALSE]
+                   /\ wdef' = [wdef EXCEPT ![n] = 0]
+-                  /\ glitch' = (glitch \/ \E e \in take, q \in Parents[n] \ ghost : OwesTo(q, n, e))
++                  /\ glitch' = (glitch \/ \E e \in take : GlitchAt(n, e))
+                   /\ broken' = broken
+                         \cup (IF n \in Whole /\ s.wd < WholeBound /\ \E e \in DOMAIN s.ent \ take : ~Ready(s.ent[e].w)
+                               THEN {"whole"} ELSE {})
+                         \cup (IF cr # 0 /\ cr \notin ghost /\ DecidesFor(cr, n) THEN {"creator"} ELSE {})
+                         \cup (IF n \in unseeded THEN {"seed"} ELSE {})
++                        \cup (IF n \in PortReaders /\ ~Justified(n) THEN {"ports"} ELSE {})
+                   /\ started' = IF n \in Creations THEN started \cup {n} ELSE started
+                   /\ undecided' = undecided \cup {k \in KeyedOf(n) : k \in made}
+                   /\ refreshDue' = refreshDue \ {n}
+                   /\ spent' = IF n \in Blocks THEN spent \cup {n} ELSE spent
+                   /\ loc' = [loc EXCEPT ![p].first = TRUE, ![p].polls = 0, ![p].live = TRUE, ![p].held = TRUE,
+-                                        ![p].blk = n \in Blocks /\ n \notin spent]
++                                        ![p].blk = n \in Blocks /\ n \notin spent,
++                                        ![p].tk = IF CutOff THEN @ \cup DOMAIN served ELSE @]
+                   /\ pc' = [pc EXCEPT ![p] = IF wake THEN "t_sdrain" ELSE "t_poll"]
+                   /\ UNCHANGED <<rl, cl>>
+              ELSE IF try
+@@ -697,11 +843,11 @@ T_Start(p) ==
+                   /\ byPar' = IF fails THEN [byPar EXCEPT ![n] = TRUE] ELSE byPar
+                   /\ LET w == CloseServed(n, served, WK(p)) IN rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl]
+                   /\ pc' = [pc EXCEPT ![p] = "t_fdrain"]
+-                  /\ UNCHANGED <<run, suppIn, ranAt, wdef, glitch, broken, started, undecided, refreshDue, spent, loc>>
++                  /\ UNCHANGED <<run, suppIn, ranAt, wdef, glitch, uw, broken, started, undecided, refreshDue, spent, loc>>
+              ELSE /\ pc' = [pc EXCEPT ![p] = IF wake THEN "t_fdrain" ELSE "idle"]
+-                  /\ UNCHANGED <<ent, inh, run, suppIn, ranAt, failed, byPar, wdef, glitch, broken, rl, cl, loc>>
++                  /\ UNCHANGED <<ent, inh, run, suppIn, ranAt, failed, byPar, wdef, glitch, uw, broken, rl, cl, loc>>
+                   /\ UNCHANGED <<started, undecided, refreshDue, spent>>
+-    /\ UNCHANGED <<clock, version, relAt, epV, fr, plan, sp, hk, cd, sd, ev, spawned, undelivered, hookFree, anomaly>>
++    /\ UNCHANGED <<clock, version, relAt, portV, epV, fr, plan, sp, hk, cd, sd, ev, spawned, undelivered, hookFree, anomaly, uw>>
+     /\ UNCHANGED <<ghost, retired, reflowAt, dueAt, made, unseeded, linkAt, killed, down, shut, dwait>>
+ 
+ \* One poll of the body: it may write or reflow its targets and, when it ends (a generator: when it
+@@ -728,7 +874,7 @@ T_Poll(p) ==
+            idle == n \in Blocks /\ ~loc[p].blk
+        IN
+        \E chg \in BOOLEAN, wr \in SUBSET ((Targets[n] \cap made) \ (r.sup \cup ghost)), out \in Outs(n, loc[p].polls),
+-          chd \in SUBSET re :
++          chd \in SUBSET re, pch \in PortChanges(n) :
+          LET pub == chg /\ r.on /\ ~r.cx /\ n \notin ghost
+              k == Cardinality(wr) + (IF pub THEN 1 ELSE 0)
+              St(t) == clock + Cardinality({u \in wr : u <= t})
+@@ -740,6 +886,9 @@ T_Poll(p) ==
+             /\ k = 0 \/ clock + k <= MaxClock
+             /\ clock' = clock + k
+             /\ version' = [x \in Node |-> IF x \in wr THEN St(x) ELSE IF x = n /\ pub THEN mine ELSE version[x]]
++            /\ LET cs == {<<t, St(t), PortsOf(t)>> : t \in wr} \cup (IF pub THEN {<<n, mine, pch>>} ELSE {})
++               IN pver' = PverAfter(cs) /\ pchg' = PchgAfter(cs)
++            /\ ~pub => pch = CHOOSE x \in PortChanges(n) : TRUE
+             /\ undelivered' = undelivered \cup {<<t, St(t)>> : t \in wr}
+                                 \cup (IF pub /\ ~loc[p].first THEN {<<n, mine>>} ELSE {})
+             /\ reflowAt' = [x \in Node |-> IF x \in wr /\ x \in Derived \ Blocks THEN St(x) ELSE reflowAt[x]]
+@@ -748,7 +897,8 @@ T_Poll(p) ==
+             /\ made' = made \cup newN
+             /\ unseeded' = unseeded \cup newN
+             /\ linkAt' = [x \in Node |-> IF x \in newN THEN clock ELSE linkAt[x]]
+-            /\ LinkAll(newN)
++            /\ LinkAll(newN, p)
++            /\ glitch' = (glitch \/ (CutOff /\ pub /\ loc[p].first /\ Stale(n, {e \in DOMAIN r.sv : ~r.sv[e].rel})))
+             /\ undecided' = undecided \ re
+             /\ refreshDue' = refreshDue \cup chd
+             /\ queued' = [x \in Node |-> queued[x] \/ x \in res]
+@@ -756,9 +906,11 @@ T_Poll(p) ==
+             /\ loc' = [loc EXCEPT ![p].ws = {<<t, St(t)>> : t \in wr}, ![p].own = mine,
+                                   ![p].out = out, ![p].polls = @ + 1, ![p].held = @ /\ out = "yield",
+                                   ![p].cs = {<<x, "first">> : x \in newN} \cup {<<x, "refresh">> : x \in {y \in chd : ~OwesRun(y)}}]
+-            /\ pc' = [pc EXCEPT ![p] = IF out = "panic" THEN "t_fail" ELSE "t_snap"]
+-    /\ UNCHANGED <<ranAt, relAt, inh, nodeX, epOn, epPar, settled, wlog, hooks, nextE, workV>>
+-    /\ UNCHANGED <<suppIn, hookFree, anomaly, glitch, ghost, retired, dueAt, broken, started, spent, down, shut, dwait>>
++            \* Waves under way at the new nodes' parents' roots are framed again, in the poll (reframe).
++            /\ pc' = [pc EXCEPT ![p] = IF Reframed(newN) # {} THEN "t_lframe"
++                                       ELSE IF out = "panic" THEN "t_fail" ELSE "t_snap"]
++    /\ UNCHANGED <<ranAt, relAt, inh, nodeX, epOn, epPar, settled, wlog, hooks, nextE, rl, sp, hk, cl, sd, ev, rs>>
++    /\ UNCHANGED <<suppIn, hookFree, anomaly, ghost, retired, dueAt, broken, started, spent, down, shut, dwait>>
+ 
+ \* after_poll on a panic: only the current run fails its node. A run that fails after it released
+ \* its epochs has its children told, as with an item that changed nothing.
+@@ -770,10 +922,49 @@ T_Fail(p) ==
+     /\ pc' = [pc EXCEPT ![p] = "t_snap"]
+     /\ UNCHANGED <<timeV, ent, run, inh, queued, wdef, byPar, gated, epV, workV, miscV, lifeV, newV>>
+ 
++\* With OneEnd, end_first_poll (protocol/lifecycle.rs) takes a first poll that ended with nothing to
++\* deliver, by the run in flight, neither superseded nor cancelled, whose item need not reach epochs
++\* released already; the engine always does, so T_Snap does not.
++OneEndCase(p) ==
++    LET n == loc[p].n  r == run[n] IN
++    /\ OneEnd /\ loc[p].first /\ loc[p].out = "end" /\ loc[p].ws = {} /\ loc[p].cs = {}
++    /\ r.on /\ ~r.restart /\ ~r.cx
++    /\ ~(loc[p].own > 0 /\ \E e \in DOMAIN r.sv : r.sv[e].rel)
++
++\* end_first_poll: in one section, what T_Snap, T_Rec (nothing to deliver), T_Mark (the first poll
++\* releases or folds its records and closes its tokens) and T_Fin (no successor) do, in that order;
++\* the drain then carries out the mark's releases with the end's spawns and resumes.
++T_End(p) ==
++    /\ pc[p] = "t_snap" /\ OneEndCase(p)
++    /\ LET n == loc[p].n  s == NS(n)  sv == s.run.sv  it == loc[p].own
++           Mk(e) == ~sv[e].rel
++           sv2 == [e \in DOMAIN sv |-> [sv[e] EXCEPT !.rel = TRUE, !.ca = IF Mk(e) THEN Max(@, it) ELSE @, !.tok = 0]]
++           toEnt == {e \in DOMAIN sv : Mk(e) /\ e \in DOMAIN s.ent}
++           toRel == {e \in DOMAIN sv : Mk(e) /\ e \notin DOMAIN s.ent}
++           ent2 == [e \in DOMAIN s.ent |->
++                      IF e \in toEnt THEN [s.ent[e] EXCEPT !.ca = Max(@, sv2[e].ca), !.wr = @ \cup sv[e].wr, !.fm = @ \/ sv[e].fm]
++                      ELSE s.ent[e]]
++           follow == /\ ~WholeWait(n, [s EXCEPT !.ent = ent2]) /\ n \notin ghost
++                     /\ \E e \in DOMAIN ent2 : ent2[e].rn /\ Ready(ent2[e].w)
++       IN /\ ent' = [ent EXCEPT ![n] = ent2]
++          /\ run' = [run EXCEPT ![n] = NoRun]
++          /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelToC(n, e, sv2[e].ca, sv[e].wr, sv[e].fm) : e \in toRel})]
++          /\ cl' = [cl EXCEPT ![p] = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv THEN sv[e].tok ELSE 0)]]
++          /\ relAt' = [relAt EXCEPT ![n] = ranAt[n]]
++          /\ gated' = [gated EXCEPT ![n] = {}]
++          /\ rs' = [rs EXCEPT ![p] = @ \cup s.gt]
++          /\ queued' = [queued EXCEPT ![n] = s.q \/ follow]
++          /\ sp' = [sp EXCEPT ![p] = IF follow /\ ~s.q THEN @ \cup {n} ELSE @]
++          /\ loc' = [loc EXCEPT ![p].snap = {<<e, sv[e].wr>> : e \in DOMAIN sv},
++                                ![p].rel = {<<e, sv[e].wr>> : e \in {x \in DOMAIN sv : sv[x].rel}},
++                                ![p].cx = FALSE, ![p].done = FALSE, ![p].prot = FALSE, ![p].live = FALSE]
++          /\ pc' = [pc EXCEPT ![p] = "t_fdrain"]
++    /\ UNCHANGED <<clock, version, ranAt, portV, inh, wdef, failed, byPar, epV, fr, plan, hk, cd, sd, ev, miscV, lifeV, newV>>
++
+ \* after_poll's snapshot of the run under its node's lock. A run disposal tore down has nothing to
+ \* deliver into: its writes go out as a batch of their own, which the model leaves to bodies without targets.
+ T_Snap(p) ==
+-    /\ pc[p] = "t_snap"
++    /\ pc[p] = "t_snap" /\ ~OneEndCase(p)
+     /\ LET n == loc[p].n  r == run[n] IN
+        IF r.on
+        THEN /\ loc' = [loc EXCEPT ![p].snap = {<<e, r.sv[e].wr>> : e \in DOMAIN r.sv},
+@@ -785,7 +976,7 @@ T_Snap(p) ==
+                           ELSE anomaly \cup {"poll without a run"}
+             /\ loc' = [loc EXCEPT ![p].live = FALSE]
+             /\ pc' = [pc EXCEPT ![p] = "t_end"]
+-    /\ UNCHANGED <<timeV, nodeV, epV, workV, spawned, suppIn, undelivered, hookFree, glitch, lifeV, newV>>
++    /\ UNCHANGED <<timeV, nodeV, epV, workV, spawned, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV>>
+ 
+ \* deliver_into for the first poll: writes, reflows, creations and refreshes go to the served epochs,
+ \* the writes and reflows routed with the writer added.
+@@ -803,7 +994,7 @@ T_Rec(p) ==
+             /\ undelivered' = undelivered \ ws
+             /\ pc' = [pc EXCEPT ![p] = "t_frame"]
+     /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, hooks, scope, nextE>>
+-    /\ UNCHANGED <<rl, sp, hk, cl, cd, rs, spawned, suppIn, hookFree, anomaly, glitch, lifeV, newV, loc>>
++    /\ UNCHANGED <<rl, sp, hk, cl, cd, rs, spawned, suppIn, hookFree, anomaly, glitch, uw, lifeV, newV, loc>>
+ 
+ \* deliver_children: one child epoch per epoch in `es` (<<epoch, writers>> pairs), carrying the writes
+ \* and reflows `ws`, the creations and refreshes `cs` and, with a stamp or a failure (st), the node's own
+@@ -848,7 +1039,7 @@ T_Child(p) ==
+     /\ pc[p] = "t_child"
+     /\ undelivered' = undelivered \ (loc[p].ws \cup {<<loc[p].n, loc[p].own>>})
+     /\ ChildDel(p, loc[p].snap, loc[p].ws, loc[p].cs, loc[p].own, loc[p].fl)
+-    /\ UNCHANGED <<timeV, nodeV, rl, sp, hk, cl, rs, spawned, suppIn, hookFree, glitch, lifeV, newV, loc>>
++    /\ UNCHANGED <<timeV, nodeV, rl, sp, hk, cl, rs, spawned, suppIn, hookFree, glitch, uw, lifeV, newV, loc>>
+ 
+ \* after_poll once the batch is delivered: a first item reaches the epochs released already through
+ \* child epochs; a yield ends a replacement run's protection, so input that waited for its first item
+@@ -862,7 +1053,7 @@ T_Mark(p) ==
+        IF first /\ it > 0 /\ loc[p].rel # {} /\ ~loc[p].done
+        THEN /\ ChildDel(p, loc[p].rel, {}, {}, it, FALSE)
+             /\ loc' = [loc EXCEPT ![p].done = TRUE]
+-            /\ UNCHANGED <<timeV, nodeV, rl, sp, hk, cl, rs, spawned, suppIn, undelivered, hookFree, glitch, lifeV, newV>>
++            /\ UNCHANGED <<timeV, nodeV, rl, sp, hk, cl, rs, spawned, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV>>
+        ELSE IF yld /\ ~loc[p].cx /\ ~loc[p].prot
+        THEN LET waiting == \E e \in DOMAIN s.ent : s.ent[e].rn /\ Ready(s.ent[e].w) /\ ~ReflowOnly(s.ent[e], n)
+             IN /\ run' = IF s.run.on /\ s.run.replaced
+@@ -881,14 +1072,15 @@ T_Mark(p) ==
+                 toEnt == {e \in DOMAIN sv : Mk(e) /\ e \in DOMAIN s.ent}
+                 toRel == {e \in DOMAIN sv : Mk(e) /\ e \notin DOMAIN s.ent}
+             IN /\ ent' = [ent EXCEPT ![n] = [e \in DOMAIN s.ent |->
+-                              IF e \in toEnt THEN [s.ent[e] EXCEPT !.ca = Max(@, sv2[e].ca), !.wr = @ \cup sv[e].wr]
++                              IF e \in toEnt
++                              THEN [s.ent[e] EXCEPT !.ca = Max(@, sv2[e].ca), !.wr = @ \cup sv[e].wr, !.fm = @ \/ sv[e].fm]
+                               ELSE s.ent[e]]]
+                /\ run' = [run EXCEPT ![n].sv = sv2]
+-               /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelTo(n, e, sv2[e].ca, sv[e].wr) : e \in toRel})]
++               /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelToC(n, e, sv2[e].ca, sv[e].wr, sv[e].fm) : e \in toRel})]
+                /\ cl' = [cl EXCEPT ![p] = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv /\ ~yld THEN sv[e].tok ELSE 0)]]
+                /\ relAt' = IF first /\ s.run.on THEN [relAt EXCEPT ![n] = ranAt[n]] ELSE relAt
+                /\ pc' = [pc EXCEPT ![p] = "t_mdrain"]
+-               /\ UNCHANGED <<clock, version, ranAt, inh, queued, nodeX, epV, fr, plan, sp, hk, cd, sd, ev, rs>>
++               /\ UNCHANGED <<clock, version, ranAt, portV, inh, queued, nodeX, epV, fr, plan, sp, hk, cd, sd, ev, rs>>
+                /\ UNCHANGED <<miscV, lifeV, newV, loc>>
+ 
+ \* poll_run after after_poll: an ended or failed run finalizes; a suspended or yielded one finalizes if
+@@ -916,12 +1108,13 @@ Fin(n, p, sh) ==
+                  /\ UNCHANGED <<ent, rl, cl>>
+             ELSE LET unrel == {e \in DOMAIN r.sv : ~r.sv[e].rel}
+                      ent2 == [e \in DOMAIN s.ent |->
+-                                IF e \in unrel THEN [s.ent[e] EXCEPT !.ca = Max(@, r.sv[e].ca), !.wr = @ \cup r.sv[e].wr]
++                                IF e \in unrel
++                                THEN [s.ent[e] EXCEPT !.ca = Max(@, r.sv[e].ca), !.wr = @ \cup r.sv[e].wr, !.fm = @ \/ r.sv[e].fm]
+                                 ELSE s.ent[e]]
+                      follow == /\ ~sh /\ ~WholeWait(n, [s EXCEPT !.ent = ent2]) /\ n \notin ghost
+                                /\ \E e \in DOMAIN ent2 : ent2[e].rn /\ Ready(ent2[e].w)
+                  IN /\ ent' = [ent EXCEPT ![n] = ent2]
+-                    /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelTo(n, e, r.sv[e].ca, r.sv[e].wr) : e \in unrel \ DOMAIN s.ent})]
++                    /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelToC(n, e, r.sv[e].ca, r.sv[e].wr, r.sv[e].fm) : e \in unrel \ DOMAIN s.ent})]
+                     /\ cl' = [cl EXCEPT ![p] = [e \in Epoch |-> @[e] + (IF e \in DOMAIN r.sv THEN r.sv[e].tok ELSE 0)]]
+                     /\ queued' = [queued EXCEPT ![n] = s.q \/ follow]
+                     /\ sp' = [sp EXCEPT ![p] = IF follow /\ ~s.q THEN @ \cup {n} ELSE @]
+@@ -958,7 +1151,7 @@ T_Drop(p) ==
+     /\ spawned' = [spawned EXCEPT ![loc[p].n] = FALSE]
+     /\ loc' = [loc EXCEPT ![p].snap = {}]
+     /\ pc' = [pc EXCEPT ![p] = "t_shab"]
+-    /\ UNCHANGED <<timeV, nodeV, epV, workV, suppIn, undelivered, hookFree, anomaly, glitch, lifeV, newV>>
++    /\ UNCHANGED <<timeV, nodeV, epV, workV, suppIn, undelivered, hookFree, anomaly, glitch, uw, lifeV, newV>>
+ 
+ \* abandon once its run has finalized: no run in flight, the node settles its runnable entries, closes
+ \* its handover, and fails with "runtime shut down"; the children of the epochs its run served are told
+@@ -976,7 +1169,7 @@ T_Abandon(p) ==
+                /\ SetWK(p, w1)
+                /\ shut' = IF n \in ghost THEN shut ELSE shut \cup {n}
+                /\ ChildDelTo(p, IF n \in ghost THEN {} ELSE loc[p].snap, {}, {}, 0, TRUE, "t_shframe", "t_shdrain2")
+-    /\ UNCHANGED <<timeV, spawned, suppIn, undelivered, hookFree, glitch, lifeV, madeV, killed, spent, down, dwait, loc>>
++    /\ UNCHANGED <<timeV, spawned, suppIn, undelivered, hookFree, glitch, uw, lifeV, madeV, killed, spent, down, dwait, loc>>
+ 
+ -----------------------------------------------------------------------------
+ (* Cut reruns (protocol/propagate.rs rerun_cut), when their epoch settles. *)
+@@ -985,7 +1178,7 @@ H_Supp(p) ==
+     /\ pc[p] = "h_supp"
+     /\ suppIn' = IF loc[p].n \in ghost THEN suppIn ELSE [suppIn EXCEPT ![loc[p].n] = @ \cup {loc[p].par}]
+     /\ pc' = [pc EXCEPT ![p] = "h_seed"]
+-    /\ UNCHANGED <<timeV, nodeV, epV, workV, spawned, undelivered, hookFree, anomaly, glitch, lifeV, newV, loc>>
++    /\ UNCHANGED <<timeV, nodeV, epV, workV, spawned, undelivered, hookFree, anomaly, glitch, uw, lifeV, newV, loc>>
+ 
+ \* seed as a forced rerun on the chain without the writer itself; a ghost is not rerun.
+ H_Seed(p) ==
+@@ -1079,8 +1272,8 @@ D_Rerun(p) ==
+             /\ ev' = [ev EXCEPT ![p] = {<<c, e>> : c \in rr}]
+             /\ pc' = [pc EXCEPT ![p] = "d_frame"]
+             /\ UNCHANGED anomaly
+-    /\ UNCHANGED <<version, ranAt, relAt, nodeV, epPar, settled, wlog, hooks, fr, plan, rl, sp, hk, cl, rs>>
+-    /\ UNCHANGED <<spawned, suppIn, undelivered, hookFree, glitch, ghost, retired, reflowAt, broken, newV, loc>>
++    /\ UNCHANGED <<version, ranAt, relAt, portV, nodeV, epPar, settled, wlog, hooks, fr, plan, rl, sp, hk, cl, rs>>
++    /\ UNCHANGED <<spawned, suppIn, undelivered, hookFree, glitch, uw, ghost, retired, reflowAt, broken, newV, loc>>
+ 
+ -----------------------------------------------------------------------------
+ 
+@@ -1088,7 +1281,7 @@ ProcNext(p) ==
+     \/ FrameStep(p) \/ SeedStep(p) \/ FrameEnd(p) \/ ReleaseStep(p) \/ ResumeStep(p) \/ DrainEnd(p)
+     \/ CloseStep(p) \/ CloseEnd(p)
+     \/ W_Write(p) \/ W_Deliver(p) \/ C_Link(p) \/ C_Deliver(p) \/ S_Down(p)
+-    \/ T_Pick(p) \/ T_Start(p) \/ T_Poll(p) \/ T_Fail(p) \/ T_Snap(p) \/ T_Rec(p) \/ T_Child(p) \/ T_Mark(p)
++    \/ T_Pick(p) \/ T_Start(p) \/ T_Poll(p) \/ T_Fail(p) \/ T_Snap(p) \/ T_End(p) \/ T_Rec(p) \/ T_Child(p) \/ T_Mark(p)
+     \/ T_AfterMark(p) \/ T_Fin(p) \/ T_Resume(p) \/ T_Shut(p) \/ T_Drop(p) \/ T_Abandon(p)
+     \/ H_Supp(p) \/ H_Seed(p) \/ H_Eval(p)
+     \/ D_Start(p) \/ D_Mark(p) \/ D_Retire(p) \/ D_Rerun(p)
+@@ -1111,11 +1304,12 @@ Init ==
+     /\ cl = [p \in Procs |-> Zero] /\ cd = [p \in Procs |-> Zero]
+     /\ sd = [p \in Procs |-> {}] /\ ev = [p \in Procs |-> {}] /\ rs = [p \in Procs |-> {}]
+     /\ loc = [p \in Procs |-> InitLoc(p)]
+-    /\ hookFree = 1..MaxHooks /\ anomaly = {} /\ glitch = FALSE
++    /\ hookFree = 1..MaxHooks /\ anomaly = {} /\ glitch = FALSE /\ uw = {}
+     /\ ghost = {} /\ retired = {} /\ reflowAt = [n \in Node |-> 0] /\ dueAt = [n \in Node |-> 0] /\ broken = {}
+     /\ made = Node \ Creations /\ unseeded = {} /\ linkAt = [n \in Node |-> 0] /\ started = {}
+     /\ undecided = {} /\ refreshDue = {} /\ killed = {} /\ spent = {} /\ down = FALSE /\ shut = {}
+     /\ dwait = [j \in DeferJ |-> 0]
++    /\ pver = [x \in Ports |-> 0] /\ pchg = {}
+ 
+ Next == \E p \in Procs : ProcNext(p)
+ Spec == Init /\ [][Next]_vars /\ \A p \in Procs : WF_vars(ProcNext(p))
+@@ -1144,9 +1338,9 @@ TreeCounts ==
+ \* are under way or owed: an obligation still open releases once, each gathered release once.
+ NoStuckWait == \A c \in Node : \A e \in DOMAIN ent[c] : \A q \in Node : ent[c][e].w[q] > 0 => OwesTo(q, c, e)
+ Owed(q, c, e) ==
+-    SumP(Procs, [p \in Procs |-> Cardinality({m \in rl[p] : m.f = q /\ m.t = c /\ m.e = e})
++    SumP(Procs, [p \in Procs |-> Cardinality({m \in rl[p] : m.f = q /\ m.t = c /\ m.e = e /\ m.cn})
+                                   + (IF \E x \in plan[p] : x.f = q /\ x.e = e THEN 1 ELSE 0)])
+-    + (IF e \in DOMAIN ent[q] \/ RunOwes(NS(q), e) \/ InhOwes(NS(q), e) THEN 1 ELSE 0)
++    + (IF OwesEpoch(q, e) THEN 1 ELSE 0)
+ WaitsCounted == \A c \in Node : \A e \in DOMAIN ent[c] : \A q \in Node : ent[c][e].w[q] <= Owed(q, c, e)
+ 
+ \* An unreleased obligation holds a token, so its epoch cannot settle before the release. A task is
+@@ -1165,7 +1359,7 @@ Live == (made \ (unseeded \cup ghost \cup shut))
+ \* last changes, except changes not yet delivered, ghosts and nodes their parents fail.
+ ScopeConsistent ==
+     scope = 0 => \A c \in Derived \cap Live : ~byPar[c] => \A q \in Parents[c] :
+-        version[q] <= ranAt[c] \/ <<q, version[q]>> \in undelivered
++        SeenVer(c, q) <= ranAt[c] \/ <<q, SeenVer(c, q)>> \in undelivered
+ 
+ \* flush in a writer's scope returns once its root epoch has no open work in its subtree; by then
+ \* every child of a node it wrote or reflowed, linked before the write, has released a run started
+@@ -1174,10 +1368,10 @@ ScopeConsistent ==
+ AbsorbedReleased == NoBodyWrites /\ Resilient =>
+     \A e \in epOn : epPar[e] = 0 /\ sub[e] = 0 =>
+         \A y \in wlog[e] : Len(y) = 3 => \A c \in (Derived \cap made) \ (ghost \cup shut) :
+-            y[2] \in Parents[c] /\ linkAt[c] < y[3] => relAt[c] >= y[3]
++            y[2] \in Parents[c] /\ linkAt[c] < y[3] /\ SeesChange(c, y[2], y[3]) => relAt[c] >= y[3]
+ 
+-\* Without writes from bodies, a run never starts on an entry while a parent still owes the epoch; a
+-\* ghost's value no longer changes, and disposal reruns its survivors.
++\* Without writes from bodies, no glitch: by obligations without CutOff, by values under it (GlitchAt,
++\* Stale); a ghost's value no longer changes, and disposal reruns its survivors.
+ NoGlitch == NoBodyWrites => ~glitch
+ 
+ \* A whole node's run, started below the bound, leaves no entry of it waiting behind.
+@@ -1189,7 +1383,7 @@ CreatorFirst == "creator" \notin broken
+ \* A run failed, or a disposal made ghosts, and has not yet opened the epochs that tell the children.
+ FailUndelivered ==
+     \E p \in Procs :
+-        \/ p[1] = "T" /\ loc[p].out = "panic" /\ pc[p] \in {"t_fail", "t_snap", "t_child"}
++        \/ p[1] = "T" /\ loc[p].out = "panic" /\ pc[p] \in {"t_fail", "t_snap", "t_child", "t_lframe", "t_ldrain", "t_lclose"}
+         \/ p[1] = "D" /\ pc[p] \in {"d_mark", "d_retire", "d_rdrain", "d_rclose", "d_rerun"}
+ 
+ \* When the scope's count is zero, a node is failed through its parents exactly when its resilience
+@@ -1213,6 +1407,10 @@ SurvivorsRerun == scope = 0 => \A c \in Derived \cap Live : ~byPar[c] => dueAt[c
+ \* A created node never starts a run before its creation is delivered.
+ SeededFirst == "seed" \notin broken
+ 
++\* A node reading only some ports of a parent never runs unless a port it reads changed since its last
++\* run started, or for a reason that is not a parent's change (Justified).
++PortsPrecise == "ports" \notin broken
++
+ \* When the scope's count is zero, every created node whose creation is delivered has run, unless its
+ \* parents fail it or it is a block a write stopped before it started.
+ FirstRuns == scope = 0 => \A n \in (Creations \cap Live) \ killed : ~byPar[n] => n \in started
+diff --git a/docs/tla/models/MCAbsorb.cfg b/docs/tla/models/MCAbsorb.cfg
+index d73a3dd..090248c 100644
+--- a/docs/tla/models/MCAbsorb.cfg
++++ b/docs/tla/models/MCAbsorb.cfg
+@@ -15,6 +15,10 @@ CONSTANTS
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Generators = {}
+     Panics = {}
+     FailAny = {}
+diff --git a/docs/tla/models/MCAsyncChain.cfg b/docs/tla/models/MCAsyncChain.cfg
+index d36f99d..cc933a8 100644
+--- a/docs/tla/models/MCAsyncChain.cfg
++++ b/docs/tla/models/MCAsyncChain.cfg
+@@ -15,6 +15,10 @@ CONSTANTS
+     MaxPolls = 2
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Generators = {}
+     Panics = {}
+     FailAny = {}
+diff --git a/docs/tla/models/MCBinding.cfg b/docs/tla/models/MCBinding.cfg
+index 62fb3a8..de37d54 100644
+--- a/docs/tla/models/MCBinding.cfg
++++ b/docs/tla/models/MCBinding.cfg
+@@ -15,6 +15,10 @@ CONSTANTS
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 3
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Generators = {}
+     Panics = {}
+     FailAny = {}
+diff --git a/docs/tla/models/MCBlock.cfg b/docs/tla/models/MCBlock.cfg
+index de2beba..2445a4a 100644
+--- a/docs/tla/models/MCBlock.cfg
++++ b/docs/tla/models/MCBlock.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 2
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCCreate.cfg b/docs/tla/models/MCCreate.cfg
+index 8730d98..3a5daaf 100644
+--- a/docs/tla/models/MCCreate.cfg
++++ b/docs/tla/models/MCCreate.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 2
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCCreateFramed.cfg b/docs/tla/models/MCCreateFramed.cfg
+new file mode 100644
+index 0000000..1b1c6a5
+--- /dev/null
++++ b/docs/tla/models/MCCreateFramed.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 3
++    Sources = {1}
++    Async = {2}
++    Generators = {}
++    Changing = {2}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {2}
++    WholeBound = 2
++    CreatedBy = {}
++    Disposed = {}
++    GhostFails = {}
++    Creations = {3}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 3
++    MaxEpochs = 6
++    MaxPolls = 2
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch WholeTogether SeededFirst FirstRuns
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCreateFramed.tla b/docs/tla/models/MCCreateFramed.tla
+new file mode 100644
+index 0000000..d20bc40
+--- /dev/null
++++ b/docs/tla/models/MCCreateFramed.tla
+@@ -0,0 +1,10 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCreateFramed ----
++\* MCCreate with the async node under batches = WHOLE, so its source's region is not solo and the write
++\* is framed: the created node's entries wait on the counted obligations its parent still owes.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}>>
++MCTargets == <<{}, {}, {}>>
++MCBatches == <<{1}>>
++====
+diff --git a/docs/tla/models/MCCreateRun.cfg b/docs/tla/models/MCCreateRun.cfg
+index 34d064c..a73df8a 100644
+--- a/docs/tla/models/MCCreateRun.cfg
++++ b/docs/tla/models/MCCreateRun.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCCreator.cfg b/docs/tla/models/MCCreator.cfg
+index db2bcc7..0dbfca2 100644
+--- a/docs/tla/models/MCCreator.cfg
++++ b/docs/tla/models/MCCreator.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 2
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCCreatorFramed.cfg b/docs/tla/models/MCCreatorFramed.cfg
+new file mode 100644
+index 0000000..5fe05b7
+--- /dev/null
++++ b/docs/tla/models/MCCreatorFramed.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 3
++    Sources = {1}
++    Async = {2}
++    Generators = {}
++    Changing = {}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {3}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 3
++    MaxEpochs = 6
++    MaxPolls = 2
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch CreatorFirst WholeTogether
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCreatorFramed.tla b/docs/tla/models/MCCreatorFramed.tla
+new file mode 100644
+index 0000000..791666e
+--- /dev/null
++++ b/docs/tla/models/MCCreatorFramed.tla
+@@ -0,0 +1,11 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCreatorFramed ----
++\* MCCreator with the created node under batches = WHOLE, so the source's region is not solo and its
++\* writes are framed: the created node waits, gated, while a framed entry of its creator is pending.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {1}>>
++MCTargets == <<{}, {}, {}>>
++MCBatches == <<{1}, {1}>>
++MCCreatedBy == {<<2, 3>>}
++====
+diff --git a/docs/tla/models/MCCutChain.cfg b/docs/tla/models/MCCutChain.cfg
+new file mode 100644
+index 0000000..3715d5e
+--- /dev/null
++++ b/docs/tla/models/MCCutChain.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 3
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {2}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 4
++    MaxEpochs = 4
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCutChain.tla b/docs/tla/models/MCCutChain.tla
+new file mode 100644
+index 0000000..8213daa
+--- /dev/null
++++ b/docs/tla/models/MCCutChain.tla
+@@ -0,0 +1,11 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCutChain ----
++\* A source over a reader and its child under two writes, with the cut-off on: each write goes unframed, its
++\* wave opening entries as it goes, and a reader keeping its value stops it at once.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}>>
++MCTargets == <<{}, {}, {}>>
++MCBatches == <<{1}, {1}>>
++MCCreatedBy == {}
++====
+diff --git a/docs/tla/models/MCCutChild.cfg b/docs/tla/models/MCCutChild.cfg
+new file mode 100644
+index 0000000..b520a9f
+--- /dev/null
++++ b/docs/tla/models/MCCutChild.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 4
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {2, 3}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {4}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 3
++    MaxEpochs = 4
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch CreatorFirst SeededFirst FirstRuns
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCutChild.tla b/docs/tla/models/MCCutChild.tla
+new file mode 100644
+index 0000000..1deac66
+--- /dev/null
++++ b/docs/tla/models/MCCutChild.tla
+@@ -0,0 +1,11 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCutChild ----
++\* Case N under the cut-off with one parent: the run of node 2 that an unframed write released
++\* creates a child of node 3, seeded into the write's epoch while the wave is on its way to node 3.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}, {3}>>
++MCTargets == <<{}, {}, {}, {}>>
++MCBatches == <<{1}>>
++MCCreatedBy == {<<2, 4>>}
++====
+diff --git a/docs/tla/models/MCCutChildBeside.cfg b/docs/tla/models/MCCutChildBeside.cfg
+new file mode 100644
+index 0000000..a342e2a
+--- /dev/null
++++ b/docs/tla/models/MCCutChildBeside.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 5
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {2, 3}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {5}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 3
++    MaxEpochs = 4
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch CreatorFirst SeededFirst FirstRuns
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCutChildBeside.tla b/docs/tla/models/MCCutChildBeside.tla
+new file mode 100644
+index 0000000..159e810
+--- /dev/null
++++ b/docs/tla/models/MCCutChildBeside.tla
+@@ -0,0 +1,11 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCutChildBeside ----
++\* Case N under the cut-off with one parent: a run released by an unframed write creates a
++\* child of node 3, seeded into the write's epoch while the wave is on its way to node 3.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}, {1}, {3}>>
++MCTargets == <<{}, {}, {}, {}, {}>>
++MCBatches == <<{1}>>
++MCCreatedBy == {<<4, 5>>}
++====
+diff --git a/docs/tla/models/MCCutFail.cfg b/docs/tla/models/MCCutFail.cfg
+new file mode 100644
+index 0000000..a53b26d
+--- /dev/null
++++ b/docs/tla/models/MCCutFail.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 4
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {}
++    Panics = {2}
++    FailAny = {3}
++    FailAll = {4}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 2
++    MaxEpochs = 6
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch ResilienceConsistent
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCutFail.tla b/docs/tla/models/MCCutFail.tla
+new file mode 100644
+index 0000000..b957f03
+--- /dev/null
++++ b/docs/tla/models/MCCutFail.tla
+@@ -0,0 +1,11 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCutFail ----
++\* Under the cut-off, a node that may panic, under two writes, over a child under resilience =
++\* NONE and a grandchild under PARTIAL: an uncounted release still tells them of a failure or recovery.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}, {3}>>
++MCTargets == <<{}, {}, {}, {}>>
++MCBatches == <<{1}, {1}>>
++MCCreatedBy == {}
++====
+diff --git a/docs/tla/models/MCCutJoin.cfg b/docs/tla/models/MCCutJoin.cfg
+new file mode 100644
+index 0000000..b520a9f
+--- /dev/null
++++ b/docs/tla/models/MCCutJoin.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 4
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {2, 3}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {4}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 3
++    MaxEpochs = 4
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch CreatorFirst SeededFirst FirstRuns
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCutJoin.tla b/docs/tla/models/MCCutJoin.tla
+new file mode 100644
+index 0000000..ec58409
+--- /dev/null
++++ b/docs/tla/models/MCCutJoin.tla
+@@ -0,0 +1,11 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCutJoin ----
++\* Case N under the cut-off: the run of node 2 that an unframed write released creates a join of
++\* node 2 and its child 3 while the write's wave is on its way to 3; the link frames the wave again.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}, {2, 3}>>
++MCTargets == <<{}, {}, {}, {}>>
++MCBatches == <<{1}>>
++MCCreatedBy == {<<2, 4>>}
++====
+diff --git a/docs/tla/models/MCCutJoinBeside.cfg b/docs/tla/models/MCCutJoinBeside.cfg
+new file mode 100644
+index 0000000..a342e2a
+--- /dev/null
++++ b/docs/tla/models/MCCutJoinBeside.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 5
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {2, 3}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {5}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 3
++    MaxEpochs = 4
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch CreatorFirst SeededFirst FirstRuns
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCutJoinBeside.tla b/docs/tla/models/MCCutJoinBeside.tla
+new file mode 100644
+index 0000000..2e1f94f
+--- /dev/null
++++ b/docs/tla/models/MCCutJoinBeside.tla
+@@ -0,0 +1,11 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCutJoinBeside ----
++\* Case N under the cut-off: a run of node 4, released by an unframed write, creates a join of
++\* nodes 2 and 3 while the write's wave is on its way to them; the link frames the wave again.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}, {1}, {2, 3}>>
++MCTargets == <<{}, {}, {}, {}, {}>>
++MCBatches == <<{1}>>
++MCCreatedBy == {<<4, 5>>}
++====
+diff --git a/docs/tla/models/MCCutKeyed.cfg b/docs/tla/models/MCCutKeyed.cfg
+new file mode 100644
+index 0000000..4c43348
+--- /dev/null
++++ b/docs/tla/models/MCCutKeyed.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 4
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {2, 3}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {4}
++    Blocks = {}
++    Keyed = {4}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 4
++    MaxEpochs = 4
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch CreatorFirst SeededFirst FirstRuns RefreshRan
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCutKeyed.tla b/docs/tla/models/MCCutKeyed.tla
+new file mode 100644
+index 0000000..2fec727
+--- /dev/null
++++ b/docs/tla/models/MCCutKeyed.tla
+@@ -0,0 +1,12 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCutKeyed ----
++\* Under the cut-off, a keyed node below the region's chain, which the run of node 2 created, is
++\* reclaimed with new captures by the run of a second unframed write: its refresh seed frames the
++\* wave again, so it waits for node 3 in that epoch.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}, {3}>>
++MCTargets == <<{}, {}, {}, {}>>
++MCBatches == <<{1}, {1}>>
++MCCreatedBy == {<<2, 4>>}
++====
+diff --git a/docs/tla/models/MCCutMixed.cfg b/docs/tla/models/MCCutMixed.cfg
+new file mode 100644
+index 0000000..3bde0c0
+--- /dev/null
++++ b/docs/tla/models/MCCutMixed.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 6
++    Sources = {1, 2}
++    Async = {}
++    Generators = {}
++    Changing = {3, 4, 5}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 4
++    MaxEpochs = 3
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCutMixed.tla b/docs/tla/models/MCCutMixed.tla
+new file mode 100644
+index 0000000..1817368
+--- /dev/null
++++ b/docs/tla/models/MCCutMixed.tla
+@@ -0,0 +1,11 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCutMixed ----
++\* Under the cut-off, one batch writes a solo source and a source over a diamond: the first goes
++\* unframed, the second is framed as before.
++EXTENDS Scheduling
++MCParents == <<{}, {}, {1}, {2}, {2}, {4, 5}>>
++MCTargets == <<{}, {}, {}, {}, {}, {}>>
++MCBatches == <<{1, 2}>>
++MCCreatedBy == {}
++====
+diff --git a/docs/tla/models/MCCutOutside.cfg b/docs/tla/models/MCCutOutside.cfg
+new file mode 100644
+index 0000000..a9b7e38
+--- /dev/null
++++ b/docs/tla/models/MCCutOutside.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 4
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {2, 3}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {4}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 3
++    MaxEpochs = 4
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch SeededFirst FirstRuns
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCutOutside.tla b/docs/tla/models/MCCutOutside.tla
+new file mode 100644
+index 0000000..a1cb749
+--- /dev/null
++++ b/docs/tla/models/MCCutOutside.tla
+@@ -0,0 +1,11 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCutOutside ----
++\* Case N under the cut-off from outside: a join of nodes 2 and 3 is created and linked while an
++\* unframed write's wave is on its way to them, and its creation is delivered in an epoch of its own.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}, {2, 3}>>
++MCTargets == <<{}, {}, {}, {}>>
++MCBatches == <<{1}>>
++MCCreatedBy == {}
++====
+diff --git a/docs/tla/models/MCCutReflow.cfg b/docs/tla/models/MCCutReflow.cfg
+new file mode 100644
+index 0000000..9723ffb
+--- /dev/null
++++ b/docs/tla/models/MCCutReflow.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 4
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {2, 3}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 4
++    MaxEpochs = 4
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch ReflowRan
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCutReflow.tla b/docs/tla/models/MCCutReflow.tla
+new file mode 100644
+index 0000000..33d1489
+--- /dev/null
++++ b/docs/tla/models/MCCutReflow.tla
+@@ -0,0 +1,11 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCutReflow ----
++\* Under the cut-off, a body reflows a node of the unframed region in the write's epoch: the seed
++\* frames the wave again from its root before the reflowed node is decided.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}, {1}>>
++MCTargets == <<{}, {}, {}, {2}>>
++MCBatches == <<{1}>>
++MCCreatedBy == {}
++====
+diff --git a/docs/tla/models/MCCutWriteBack.cfg b/docs/tla/models/MCCutWriteBack.cfg
+new file mode 100644
+index 0000000..e3b5271
+--- /dev/null
++++ b/docs/tla/models/MCCutWriteBack.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 3
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {2, 3}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 5
++    MaxEpochs = 5
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCCutWriteBack.tla b/docs/tla/models/MCCutWriteBack.tla
+new file mode 100644
+index 0000000..ef20325
+--- /dev/null
++++ b/docs/tla/models/MCCutWriteBack.tla
+@@ -0,0 +1,11 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCCutWriteBack ----
++\* Under the cut-off, a body in the unframed region writes the region's root again: its run's
++\* delivery frames the epoch, upgrading the entries and runs the wave left uncounted, and the writer is cut.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}>>
++MCTargets == <<{}, {1}, {}>>
++MCBatches == <<{1}>>
++MCCreatedBy == {}
++====
+diff --git a/docs/tla/models/MCDefer.cfg b/docs/tla/models/MCDefer.cfg
+index 0fbd75c..d8bcb08 100644
+--- a/docs/tla/models/MCDefer.cfg
++++ b/docs/tla/models/MCDefer.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 2
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCDiamond.cfg b/docs/tla/models/MCDiamond.cfg
+index 1614101..bfbe383 100644
+--- a/docs/tla/models/MCDiamond.cfg
++++ b/docs/tla/models/MCDiamond.cfg
+@@ -15,6 +15,10 @@ CONSTANTS
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Generators = {}
+     Panics = {}
+     FailAny = {}
+diff --git a/docs/tla/models/MCDispose.cfg b/docs/tla/models/MCDispose.cfg
+index 42b7126..1ec2814 100644
+--- a/docs/tla/models/MCDispose.cfg
++++ b/docs/tla/models/MCDispose.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCGenerator.cfg b/docs/tla/models/MCGenerator.cfg
+index cc33e71..f153bb6 100644
+--- a/docs/tla/models/MCGenerator.cfg
++++ b/docs/tla/models/MCGenerator.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 2
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCKeyedRerun.cfg b/docs/tla/models/MCKeyedRerun.cfg
+index ca80495..5c1b7df 100644
+--- a/docs/tla/models/MCKeyedRerun.cfg
++++ b/docs/tla/models/MCKeyedRerun.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCPorts.cfg b/docs/tla/models/MCPorts.cfg
+new file mode 100644
+index 0000000..08fe7f4
+--- /dev/null
++++ b/docs/tla/models/MCPorts.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 4
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {2, 3}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy <- MCDeferredBy
++    Shutdown = FALSE
++    MaxClock = 4
++    MaxEpochs = 4
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports <- MCPortSet
++    Reads <- MCReads
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch PortsPrecise
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCPorts.tla b/docs/tla/models/MCPorts.tla
+new file mode 100644
+index 0000000..36d6450
+--- /dev/null
++++ b/docs/tla/models/MCPorts.tla
+@@ -0,0 +1,15 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCPorts ----
++\* A source with two ports, a reader of each and their join, under a write and a second one its batch
++\* defers: each write changes some of the ports, a reader reruns only when its port changed, and the
++\* join, which frames the writes, sees consistent values.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {1}, {2, 3}>>
++MCTargets == <<{}, {}, {}, {}>>
++MCBatches == <<{1}, {1}>>
++MCCreatedBy == {}
++MCDeferredBy == {<<1, 2>>}
++MCPortSet == {<<1, 1>>, <<1, 2>>}
++MCReads == {<<2, 1, 1>>, <<3, 1, 2>>}
++====
+diff --git a/docs/tla/models/MCPortsAsync.cfg b/docs/tla/models/MCPortsAsync.cfg
+new file mode 100644
+index 0000000..cb0e88b
+--- /dev/null
++++ b/docs/tla/models/MCPortsAsync.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 2
++    Sources = {1}
++    Async = {2}
++    Generators = {}
++    Changing = {}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 4
++    MaxEpochs = 6
++    MaxPolls = 2
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports <- MCPortSet
++    Reads <- MCReads
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch PortsPrecise
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCPortsAsync.tla b/docs/tla/models/MCPortsAsync.tla
+new file mode 100644
+index 0000000..5feb913
+--- /dev/null
++++ b/docs/tla/models/MCPortsAsync.tla
+@@ -0,0 +1,13 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCPortsAsync ----
++\* An async reader of one port of a source with two, under two racing writes: a write of the other
++\* port while the reader's run is in flight neither supersedes it nor starts another.
++EXTENDS Scheduling
++MCParents == <<{}, {1}>>
++MCTargets == <<{}, {}>>
++MCBatches == <<{1}, {1}>>
++MCCreatedBy == {}
++MCPortSet == {<<1, 1>>, <<1, 2>>}
++MCReads == {<<2, 1, 1>>}
++====
+diff --git a/docs/tla/models/MCPortsCut.cfg b/docs/tla/models/MCPortsCut.cfg
+new file mode 100644
+index 0000000..c9c6108
+--- /dev/null
++++ b/docs/tla/models/MCPortsCut.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 3
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 4
++    MaxEpochs = 4
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports <- MCPortSet
++    Reads <- MCReads
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch PortsPrecise
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCPortsCut.tla b/docs/tla/models/MCPortsCut.tla
+new file mode 100644
+index 0000000..58756c3
+--- /dev/null
++++ b/docs/tla/models/MCPortsCut.tla
+@@ -0,0 +1,13 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCPortsCut ----
++\* A source with two ports and a reader of each, a solo region: the writes go unframed, and an
++\* uncounted release opens a reader's entry only for a change of its port.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {1}>>
++MCTargets == <<{}, {}, {}>>
++MCBatches == <<{1}, {1}>>
++MCCreatedBy == {}
++MCPortSet == {<<1, 1>>, <<1, 2>>}
++MCReads == {<<2, 1, 1>>, <<3, 1, 2>>}
++====
+diff --git a/docs/tla/models/MCPortsDerived.cfg b/docs/tla/models/MCPortsDerived.cfg
+new file mode 100644
+index 0000000..dd56dba
+--- /dev/null
++++ b/docs/tla/models/MCPortsDerived.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 5
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {2}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy <- MCDeferredBy
++    Shutdown = FALSE
++    MaxClock = 4
++    MaxEpochs = 4
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports <- MCPortSet
++    Reads <- MCReads
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch PortsPrecise
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCPortsDerived.tla b/docs/tla/models/MCPortsDerived.tla
+new file mode 100644
+index 0000000..743ceab
+--- /dev/null
++++ b/docs/tla/models/MCPortsDerived.tla
+@@ -0,0 +1,14 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCPortsDerived ----
++\* A derived node with two ports over a source, a reader of each and their join, under a write and a
++\* second one its batch defers: a run changes some of its ports, and each reader takes only its own.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}, {2}, {3, 4}>>
++MCTargets == <<{}, {}, {}, {}, {}>>
++MCBatches == <<{1}, {1}>>
++MCCreatedBy == {}
++MCDeferredBy == {<<1, 2>>}
++MCPortSet == {<<2, 1>>, <<2, 2>>}
++MCReads == {<<3, 2, 1>>, <<4, 2, 2>>}
++====
+diff --git a/docs/tla/models/MCPortsRecover.cfg b/docs/tla/models/MCPortsRecover.cfg
+new file mode 100644
+index 0000000..e88bf30
+--- /dev/null
++++ b/docs/tla/models/MCPortsRecover.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 3
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {}
++    Panics = {2}
++    FailAny = {3}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy <- MCCreatedBy
++    Disposed = {}
++    GhostFails = {}
++    Creations = {}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy <- MCDeferredBy
++    Shutdown = FALSE
++    MaxClock = 2
++    MaxEpochs = 6
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports <- MCPortSet
++    Reads <- MCReads
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch PortsPrecise ResilienceConsistent
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCPortsRecover.tla b/docs/tla/models/MCPortsRecover.tla
+new file mode 100644
+index 0000000..ca15ebb
+--- /dev/null
++++ b/docs/tla/models/MCPortsRecover.tla
+@@ -0,0 +1,15 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCPortsRecover ----
++\* A child (resilience = NONE) of a node that may panic and of one port of a source with two, under a
++\* write and a second one its batch defers: once the failing parent recovers unchanged, the child
++\* reruns only if its port changed meanwhile, and is otherwise restored.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {1, 2}>>
++MCTargets == <<{}, {}, {}>>
++MCBatches == <<{1}, {1}>>
++MCCreatedBy == {}
++MCDeferredBy == {<<1, 2>>}
++MCPortSet == {<<1, 1>>, <<1, 2>>}
++MCReads == {<<3, 1, 1>>}
++====
+diff --git a/docs/tla/models/MCRecover.cfg b/docs/tla/models/MCRecover.cfg
+index 315b3bf..9ccb8f4 100644
+--- a/docs/tla/models/MCRecover.cfg
++++ b/docs/tla/models/MCRecover.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 2
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCReflow.cfg b/docs/tla/models/MCReflow.cfg
+index a014a69..e384f21 100644
+--- a/docs/tla/models/MCReflow.cfg
++++ b/docs/tla/models/MCReflow.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 2
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCReflowBack.cfg b/docs/tla/models/MCReflowBack.cfg
+index 0804c91..26857f5 100644
+--- a/docs/tla/models/MCReflowBack.cfg
++++ b/docs/tla/models/MCReflowBack.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCReflowSync.cfg b/docs/tla/models/MCReflowSync.cfg
+new file mode 100644
+index 0000000..26857f5
+--- /dev/null
++++ b/docs/tla/models/MCReflowSync.cfg
+@@ -0,0 +1,37 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++CONSTANTS
++    N = 3
++    Sources = {1}
++    Async = {}
++    Generators = {}
++    Changing = {2}
++    Panics = {}
++    FailAny = {}
++    FailAll = {}
++    Whole = {}
++    WholeBound = 2
++    CreatedBy = {}
++    Disposed = {}
++    GhostFails = {}
++    Creations = {}
++    Blocks = {}
++    Keyed = {}
++    DeferredBy = {}
++    Shutdown = FALSE
++    MaxClock = 3
++    MaxEpochs = 6
++    MaxPolls = 1
++    Slots = 1
++    MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
++    Parents <- MCParents
++    Targets <- MCTargets
++    Batches <- MCBatches
++SPECIFICATION Spec
++INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch ReflowRan
++PROPERTIES Terminates
++CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCReflowSync.tla b/docs/tla/models/MCReflowSync.tla
+new file mode 100644
+index 0000000..6f4bbbb
+--- /dev/null
++++ b/docs/tla/models/MCReflowSync.tla
+@@ -0,0 +1,10 @@
++\* SPDX-FileCopyrightText: 2026 lithia Authors
++\* SPDX-License-Identifier: MPL-2.0
++---- MODULE MCReflowSync ----
++\* MCReflow with a synchronous middle node: a reflow reaching it while its run is in flight waits for
++\* that run, which ends at its first poll in one step and must start the follow-up run.
++EXTENDS Scheduling
++MCParents == <<{}, {1}, {2}>>
++MCTargets == <<{}, {}, {}>>
++MCBatches == <<{1}, {2}>>
++====
+diff --git a/docs/tla/models/MCResilience.cfg b/docs/tla/models/MCResilience.cfg
+index cc1a517..dc3b895 100644
+--- a/docs/tla/models/MCResilience.cfg
++++ b/docs/tla/models/MCResilience.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 2
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCSharedTarget.cfg b/docs/tla/models/MCSharedTarget.cfg
+index e6ee1f0..b02337b 100644
+--- a/docs/tla/models/MCSharedTarget.cfg
++++ b/docs/tla/models/MCSharedTarget.cfg
+@@ -15,6 +15,10 @@ CONSTANTS
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 2
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Generators = {}
+     Panics = {}
+     FailAny = {}
+diff --git a/docs/tla/models/MCShutdown.cfg b/docs/tla/models/MCShutdown.cfg
+index c5c7c46..4da542f 100644
+--- a/docs/tla/models/MCShutdown.cfg
++++ b/docs/tla/models/MCShutdown.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 2
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCSupersede.cfg b/docs/tla/models/MCSupersede.cfg
+index 03dcee1..40ff72a 100644
+--- a/docs/tla/models/MCSupersede.cfg
++++ b/docs/tla/models/MCSupersede.cfg
+@@ -15,6 +15,10 @@ CONSTANTS
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Generators = {}
+     Panics = {}
+     FailAny = {}
+diff --git a/docs/tla/models/MCWhole.cfg b/docs/tla/models/MCWhole.cfg
+index 2f6ee34..d0b015f 100644
+--- a/docs/tla/models/MCWhole.cfg
++++ b/docs/tla/models/MCWhole.cfg
+@@ -24,6 +24,10 @@ CONSTANTS
+     MaxPolls = 2
+     Slots = 1
+     MaxHooks = 1
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Parents <- MCParents
+     Targets <- MCTargets
+     Batches <- MCBatches
+diff --git a/docs/tla/models/MCWriteBack.cfg b/docs/tla/models/MCWriteBack.cfg
+index 4ad1ef7..574dda7 100644
+--- a/docs/tla/models/MCWriteBack.cfg
++++ b/docs/tla/models/MCWriteBack.cfg
+@@ -15,6 +15,10 @@ CONSTANTS
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 3
++    CutOff = TRUE
++    OneEnd = TRUE
++    Ports = {}
++    Reads = {}
+     Generators = {}
+     Panics = {}
+     FailAny = {}
+diff --git a/docs/tla/models/counts.tsv b/docs/tla/models/counts.tsv
+index c0432f9..d05109c 100644
+--- a/docs/tla/models/counts.tsv
++++ b/docs/tla/models/counts.tsv
+@@ -1,40 +1,52 @@
+ # Distinct states and depth of each model's complete search, which .github/scripts/tlc.py checks.
+ # A model or spec change that moves them is recorded with `tlc.py MODEL --record` in the same commit.
+ # A model too large to finish is `bounded` with the minutes TLC explores it for.
+-MCAbsorb	265525	77
+-MCAsyncChain	1351417	101
+-MCBinding	1145	63
+-MCBlock	54156	69
+-MCCreate	183924	70
+-MCCreateRun	226219	81
+-MCCreator	673071	77
+-MCDefer	935	51
++MCAbsorb	52417	49
++MCAsyncChain	578391	87
++MCBinding	1051	57
++MCBlock	30034	58
++MCCreate	142665	63
++MCCreateFramed	88344	60
++MCCreateRun	134991	75
++MCCreator	377877	61
++MCCreatorFramed	404647	65
++MCCutChain	36801	45
++MCCutChild	1295	49
++MCCutFail	13533	45
++MCCutJoin	1328	51
++MCCutReflow	52237	61
++MCCutWriteBack	947	58
++MCDefer	821	49
+ MCDiamond	bounded	270
+ MCDisposal	71693	24
+ MCDisposalFast	93074	24
+-MCDispose	933498	84
++MCDispose	179979	69
+ MCFastRise	1211	15
+ MCGeneration	78358	24
+ MCGenerationFast	101780	24
+-MCGenerator	361921	74
++MCGenerator	189285	65
+ MCKeyed	53870	24
+ MCKeyedFast	87730	24
+-MCKeyedRerun	139861	75
++MCKeyedRerun	81225	66
+ MCLateChild	13842	19
+ MCLateChildFast	12695	17
+-MCRecover	784405	93
+-MCReflow	1657084	91
+-MCReflowBack	1278	73
+-MCResilience	101481	101
++MCPorts	81718	71
++MCPortsAsync	85321	42
++MCPortsCut	479857	45
++MCPortsDerived	12944	75
++MCPortsRecover	5971	53
++MCRecover	382377	89
++MCReflow	706974	79
++MCReflowBack	685	58
++MCReflowSync	42141	47
++MCResilience	116805	101
+ MCReturn	23240	19
+ MCReturnFast	36236	21
+ MCScoped	77166	23
+ MCScopedFast	117418	24
+-MCSharedTarget	8708689	85
+-MCShutdown	1718	50
++MCShutdown	1033	43
+ MCSkip	2840	16
+-MCSupersede	265525	77
+-MCWhole	4278523	107
+-MCWriteBack	2645	78
++MCSupersede	36801	45
++MCWriteBack	1277	63
+ MCWriter	66731	26
+ MCWriterFast	91167	25
