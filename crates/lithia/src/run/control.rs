@@ -83,21 +83,34 @@ impl RunControl {
     /// Readies an ended run's control for another run, which its exclusive borrow shows nothing else
     /// can see; false, and left as it is, if the run created, suppressed or waited (spec §7.3 item 4).
     pub(crate) fn reset(&mut self) -> bool {
-        let creations: &mut Creations = self.creations.get_mut();
-        if creations.lineage.is_some()
-            || !creations.counts.is_empty()
-            || self.suppress.get().is_some()
-            || self.waker.get_mut().is_some()
-        {
+        // Every field is named, so a field added later does not compile until it is weighed here.
+        let RunControl {
+            // The next run's own, which `renew` sets.
+            node: _,
+            node_id: _,
+            home: _,
+            expected: _,
+            scope,
+            id,
+            cancelled,
+            waker,
+            first_done,
+            yielded,
+            stamp,
+            creations,
+            suppress,
+        }: &mut RunControl = self;
+        let Creations { counts, lineage }: &mut Creations = creations.get_mut();
+        if lineage.is_some() || !counts.is_empty() || suppress.get().is_some() || waker.get_mut().is_some() {
             return false;
         }
-        drop(self.scope.take());
+        drop(scope.take());
         // Published to the next run's other threads by the scheduling lock its start takes.
-        self.id.store(RunId::NONE, Ordering::Relaxed);
-        self.cancelled.store(false, Ordering::Relaxed);
-        self.first_done.store(false, Ordering::Relaxed);
-        self.yielded.store(false, Ordering::Relaxed);
-        self.stamp.store(Stamp::NONE, Ordering::Relaxed);
+        id.store(RunId::NONE, Ordering::Relaxed);
+        cancelled.store(false, Ordering::Relaxed);
+        first_done.store(false, Ordering::Relaxed);
+        yielded.store(false, Ordering::Relaxed);
+        stamp.store(Stamp::NONE, Ordering::Relaxed);
         true
     }
 
