@@ -18,7 +18,7 @@ mask it read of that parent.
 Instructions per iteration under callgrind against `fa569be`, one run each (the JSON was overwritten
 by later runs; the figures are from the session's log):
 
-| case | `4571c84` | with a `ported` flag in `Release` (not committed) |
+| case | `4571c84` | with a `ported` flag in `Release`, reads built only when given (not committed) |
 | --- | --: | --: |
 | deep | +2.47% | +1.20% |
 | broad | +2.05% | +1.19% |
