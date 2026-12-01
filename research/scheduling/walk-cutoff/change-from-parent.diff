@@ -1,0 +1,847 @@
+diff --git a/crates/lithia/src/expand/create.rs b/crates/lithia/src/expand/create.rs
+index 7b647b1..bb20fa6 100644
+--- a/crates/lithia/src/expand/create.rs
++++ b/crates/lithia/src/expand/create.rs
+@@ -18,7 +18,7 @@ use crate::graph::epoch::Scope;
+ use crate::graph::ids::{self, Atomic, NodeId, RunId, Stamp, WriterId};
+ use crate::graph::lineage::Lineage;
+ use crate::graph::node::{
+-    Body, BodySlot, BoxFut, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched, SchedGuard,
++    Body, BodySlot, BoxFut, ChainRoot, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched, SchedGuard,
+     TypedNodeRef, WeakNodeRef, phase,
+ };
+ use crate::handles::{DerivedNode, NodeHandle, SourceNode};
+@@ -191,6 +191,7 @@ fn new_node<K: NodeValue>(
+     }
+     parents.sort_by_key(|p: &NodeRef| p.header().id);
+     let parent_ids: Box<[NodeId]> = parents.iter().map(|p: &NodeRef| p.header().id).collect();
++    let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
+     let run: Option<Arc<RunControl>> = context::creating_run();
+     let scope: Arc<Scope> = context::current_scope();
+     let creator: Option<NodeId> = run.as_ref().and_then(|r: &Arc<RunControl>| r.node_id);
+@@ -265,6 +266,7 @@ fn new_node<K: NodeValue>(
+             },
+             keyed: KeyedState { key, inputs: Mutex::new(inputs), undecided: AtomicBool::new(false) },
+             diag: DiagState::new(warn_first_run),
++            chain_root,
+         },
+         value: ArcCell::new(Some(Arc::new(value))),
+         body: Mutex::new(body),
+diff --git a/crates/lithia/src/graph/epoch.rs b/crates/lithia/src/graph/epoch.rs
+index c337a46..b177ab0 100644
+--- a/crates/lithia/src/graph/epoch.rs
++++ b/crates/lithia/src/graph/epoch.rs
+@@ -262,6 +262,27 @@ impl Epoch {
+         self.sub_inc();
+     }
+ 
++    /// Counts one more open entry unless the epoch has settled; true if it did.
++    pub(crate) fn try_open_token(&self) -> bool {
++        let mut seen: usize = self.own.load(Ordering::SeqCst);
++        loop {
++            if seen == 0 {
++                return false;
++            }
++            match self.own.compare_exchange(seen, seen + 1, Ordering::SeqCst, Ordering::SeqCst) {
++                Ok(_) => break,
++                Err(now) => seen = now,
++            }
++        }
++        self.sub_inc();
++        true
++    }
++
++    /// Whether every open entry has closed; a settled epoch never opens one again.
++    pub(crate) fn has_settled(&self) -> bool {
++        self.own.load(Ordering::SeqCst) == 0
++    }
++
+     /// Closes one open entry; the last one settles the epoch.
+     pub(crate) fn close_token(&self) {
+         self.close_tokens(1);
+diff --git a/crates/lithia/src/graph/header.rs b/crates/lithia/src/graph/header.rs
+index ed9b627..8792d2f 100644
+--- a/crates/lithia/src/graph/header.rs
++++ b/crates/lithia/src/graph/header.rs
+@@ -90,6 +90,42 @@ pub(crate) struct Header {
+     pub(crate) keyed: KeyedState,
+     /// What its diagnostics track (spec §12).
+     pub(crate) diag: crate::diag::DiagState,
++    /// Where its chain of single parents begins; fixed, as its parents are.
++    pub(crate) chain_root: ChainRoot,
++}
++
++/// Where a node's chain of single parents begins: a write there may go unframed (spec §7.2, Framing).
++pub(crate) enum ChainRoot {
++    /// It has no parents.
++    Own,
++    /// Its one parent's chain begins at this node.
++    Of(WeakNodeRef),
++    /// It has two parents or `batches = WHOLE`: no unframed write reaches it.
++    Joined,
++}
++
++impl ChainRoot {
++    /// The chain root of a node with `parents`, sorted and distinct.
++    pub(crate) fn of(parents: &[NodeRef], whole: bool) -> ChainRoot {
++        match parents {
++            [] => ChainRoot::Own,
++            [parent] if !whole => match &parent.header().chain_root {
++                ChainRoot::Own => ChainRoot::Of(Arc::downgrade(parent)),
++                ChainRoot::Of(root) => ChainRoot::Of(root.clone()),
++                ChainRoot::Joined => ChainRoot::Joined,
++            },
++            _ => ChainRoot::Joined,
++        }
++    }
++}
++
++/// The node `node`'s chain begins at, if one does and it is alive.
++pub(crate) fn chain_root(node: &NodeRef) -> Option<NodeRef> {
++    match &node.header().chain_root {
++        ChainRoot::Own => Some(node.clone()),
++        ChainRoot::Of(root) => root.upgrade(),
++        ChainRoot::Joined => None,
++    }
+ }
+ 
+ /// What decides how long a node lives (spec §10.1).
+diff --git a/crates/lithia/src/graph/sched.rs b/crates/lithia/src/graph/sched.rs
+index 43c4ee9..7d898fc 100644
+--- a/crates/lithia/src/graph/sched.rs
++++ b/crates/lithia/src/graph/sched.rs
+@@ -60,6 +60,28 @@ pub(crate) struct Sched {
+     pub(crate) whole_deferred: u32,
+     /// Run starts in the current window, for the rerun-rate warning (spec §12).
+     pub(crate) rate: crate::diag::RateWindow,
++    /// On a chain root: no node below has two parents or `batches = WHOLE`, so a write may go
++    /// unframed (spec §7.2, Framing).
++    pub(crate) solo: bool,
++    /// On a chain root: writes delivered unframed whose epochs may still be under way.
++    pub(crate) waves: Vec<Wave>,
++}
++
++/// A write delivered without framing: its epoch and the stamp its release carried (spec §7.2).
++pub(crate) struct Wave {
++    pub(crate) epoch: std::sync::Weak<Epoch>,
++    pub(crate) id: EpochId,
++    pub(crate) stamp: Stamp,
++}
++
++impl Wave {
++    /// Its epoch, while it has not settled.
++    pub(crate) fn under_way(&self) -> Option<Arc<Epoch>> {
++        if self.epoch.strong_count() == 0 {
++            return None;
++        }
++        self.epoch.upgrade().filter(|epoch: &Arc<Epoch>| !epoch.has_settled())
++    }
+ }
+ 
+ /// A node's scheduling lock, held; debug builds check the lock's invariants (spec §11.4) as it
+@@ -138,9 +160,25 @@ impl Sched {
+             suppress_in: Vec::new(),
+             whole_deferred: 0,
+             rate: crate::diag::RateWindow::new(),
++            solo: true,
++            waves: Vec::new(),
+         }
+     }
+ 
++    /// Takes the waves still under way in `epoch`, or in any epoch if `epoch` is `None`, dropping
++    /// those whose epoch has settled.
++    pub(crate) fn take_waves(&mut self, epoch: Option<EpochId>) -> Vec<Wave> {
++        if self.waves.is_empty() {
++            return Vec::new();
++        }
++        self.waves.retain(|wave: &Wave| wave.under_way().is_some());
++        let (taken, kept): (Vec<Wave>, Vec<Wave>) = std::mem::take(&mut self.waves)
++            .into_iter()
++            .partition(|wave: &Wave| epoch.is_none_or(|id: EpochId| wave.id == id));
++        self.waves = kept;
++        taken
++    }
++
+     /// Whether this node, as `child`'s creator, may still replace it or keep it: an entry it has not
+     /// decided, a run it will start or restart, or a run under way that has not reclaimed `child`.
+     pub(crate) fn decides(&self, child: &Header) -> bool {
+@@ -213,12 +251,6 @@ impl Sched {
+         self.subscribers.live()
+     }
+ 
+-    /// Whether the node still owes its children a release for `epoch` through a run.
+-    pub(crate) fn owes(&self, epoch: EpochId) -> bool {
+-        let owed = |s: &Served| s.epoch.id == epoch && !s.released;
+-        self.run.as_ref().is_some_and(|slot: &RunSlot| slot.served.iter().any(owed)) || self.handover.iter().any(owed)
+-    }
+-
+     /// Whether any run work is pending or in flight.
+     pub(crate) fn busy(&self) -> bool {
+         self.run.is_some() || self.queued || !self.handover.is_empty() || self.releasing
+@@ -241,15 +273,55 @@ impl Sched {
+         !self.subscribers.is_empty()
+     }
+ 
+-    /// The entry for `epoch`, opened with one of its tokens if there is none; with the children to frame
+-    /// in it when this opened it and no run still owes them the epoch.
++    /// The entry for `epoch`, framed, opened with one of its tokens if there is none; with the children
++    /// to frame in it unless an entry or a run owing the epoch counted them already (spec §7.2).
+     pub(crate) fn open_entry(&mut self, epoch: &Arc<Epoch>) -> (&mut Entry, Option<Children>) {
+         let opened: bool = !self.entries.contains_key(&epoch.id);
+-        let framed: Option<Children> = (opened && !self.owes(epoch.id)).then(|| self.children());
+         if opened {
+             epoch.open_token();
+         }
+-        (self.entries.get_or_insert_with(epoch.id, || Entry::new(epoch.clone())), framed)
++        // An entry an uncounted release opened, and a run owing the epoch through one, counted no
++        // child: framing marks them framed and goes on below (spec §7.2, Framing).
++        let upgrade: bool = self.entries.get(&epoch.id).is_none_or(|entry: &Entry| !entry.framed);
++        let framed: Option<Children> = if upgrade {
++            let counted: Option<bool> = self.owed_mut(epoch.id).map(|record: &mut Served| {
++                let was: bool = record.framed;
++                record.framed = true;
++                was
++            });
++            (counted != Some(true)).then(|| self.children())
++        } else {
++            None
++        };
++        let entry: &mut Entry = self.entries.get_or_insert_with(epoch.id, || Entry::new(epoch.clone()));
++        if upgrade && !opened {
++            // Decided again once its children are framed, so no run releases them before.
++            entry.due.remove(Due::RUNNABLE);
++        }
++        entry.framed = true;
++        (entry, framed)
++    }
++
++    /// The entry for `epoch`, opened by an uncounted release with one of its tokens if there is none;
++    /// framed only if a run owing the epoch counted its children (spec §7.2, Releasing).
++    pub(crate) fn open_unframed(&mut self, epoch: &Arc<Epoch>) -> &mut Entry {
++        if !self.entries.contains_key(&epoch.id) {
++            epoch.open_token();
++            let framed: bool = self.owed_mut(epoch.id).is_some_and(|record: &mut Served| record.framed);
++            let mut entry: Entry = Entry::new(epoch.clone());
++            entry.framed = framed;
++            return self.entries.get_or_insert_with(epoch.id, || entry);
++        }
++        self.entries.get_or_insert_with(epoch.id, || Entry::new(epoch.clone()))
++    }
++
++    /// Whether a run in flight, or the handover a superseded one left, still owes any epoch.
++    pub(crate) fn owes_any(&self) -> bool {
++        let owed: &ServedList = match self.run.as_ref() {
++            Some(slot) => &slot.served,
++            None => &self.handover,
++        };
++        owed.iter().any(|served: &Served| !served.released)
+     }
+ 
+     /// No run in flight and an entry ready to run: a run that is owed already.
+@@ -369,6 +441,8 @@ pub(crate) struct Entry {
+     pub(crate) due: Due,
+     /// The written node at the head of the chain, for cut diagnostics.
+     pub(crate) origin: Option<&'static Site>,
++    /// Its children were counted for its release: framing, a seed or a link opened it.
++    pub(crate) framed: bool,
+ }
+ 
+ bitflags::bitflags! {
+@@ -398,6 +472,7 @@ impl Entry {
+             carry: Stamp::NONE,
+             due: Due::empty(),
+             origin: None,
++            framed: true,
+         }
+     }
+ 
+@@ -422,6 +497,8 @@ pub(crate) struct Served {
+     pub(crate) released: bool,
+     /// Change stamp to hand on to the children at release.
+     pub(crate) carry: Stamp,
++    /// The children were counted for this release, as for an entry's.
++    pub(crate) framed: bool,
+ }
+ 
+ /// The run in flight on a node.
+@@ -447,6 +524,7 @@ pub(crate) fn merge_served(list: &mut ServedList, incoming: Served) {
+             existing.released = existing.released && incoming.released;
+             existing.writers.union(&incoming.writers);
+             existing.carry = existing.carry.max(incoming.carry);
++            existing.framed |= incoming.framed;
+         }
+         None => list.push(incoming),
+     }
+diff --git a/crates/lithia/src/protocol/deliver.rs b/crates/lithia/src/protocol/deliver.rs
+index c896954..00668ff 100644
+--- a/crates/lithia/src/protocol/deliver.rs
++++ b/crates/lithia/src/protocol/deliver.rs
+@@ -42,6 +42,30 @@ pub(super) fn upgrade_nodes(list: Vec<crate::graph::node::WeakNodeRef>) -> Vec<N
+     out
+ }
+ 
++/// How a delivery frames its writes, by the epochs it delivers into.
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum Framing {
++    /// Epochs under way: every write is framed, and a seed frames again the unframed writes it lands under.
++    Served,
++    /// New epochs: every write is framed.
++    Fresh,
++    /// A new root epoch of writes alone: a write to a root whose region is solo goes unframed.
++    CutOff,
++}
++
++/// The children of a written node, and whether its write goes unframed: a root of a solo region,
++/// written in a new root epoch, registers the wave in the same lock section (spec §7.2, Framing).
++fn written_children(node: &NodeRef, epoch: &Arc<Epoch>, stamp: Stamp, framing: Framing) -> (Children, bool) {
++    let mut guard: SchedGuard<'_> = node.header().lock_sched();
++    let unframed: bool = framing == Framing::CutOff && guard.solo;
++    if unframed {
++        // Waves of earlier writes whose epochs have settled go; few are ever under way at once.
++        guard.waves.retain(|wave: &Wave| wave.under_way().is_some());
++        guard.waves.push(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp });
++    }
++    (guard.children(), unframed)
++}
++
+ /// Delivers a batch into `targets`, each an epoch with its base writer set (spec §7.1, §7.4);
+ /// `writer`'s writes route against the base set plus itself, its creations seed with it removed.
+ pub(crate) fn deliver_into(
+@@ -49,11 +73,25 @@ pub(crate) fn deliver_into(
+     targets: &[(Arc<Epoch>, WriterSet)],
+     writer: Option<WriterId>,
+     own: Option<OwnItem<'_>>,
++) {
++    deliver_framed(batch, targets, writer, own, Framing::Served);
++}
++
++/// Like `deliver_into`, framing as `framing` says.
++fn deliver_framed(
++    batch: Batch,
++    targets: &[(Arc<Epoch>, WriterSet)],
++    writer: Option<WriterId>,
++    own: Option<OwnItem<'_>>,
++    framing: Framing,
+ ) {
+     if batch.is_empty() && own.is_none() {
+         return;
+     }
+     let Batch { writes, reflows, creations, reruns, refreshes, defers } = batch;
++    // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
++    let seeds: bool = !(reflows.is_empty() && creations.is_empty() && reruns.is_empty() && refreshes.is_empty());
++    let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
+     let writes: Vec<(NodeRef, Stamp)> = upgrade_sorted(writes);
+     let reflows: Vec<(NodeRef, Stamp)> = upgrade_sorted(reflows);
+     let creations: Vec<NodeRef> = upgrade_nodes(creations);
+@@ -68,63 +106,90 @@ pub(crate) fn deliver_into(
+         }
+     }
+ 
+-    // Framing: the whole downstream region opens its entries before anything is released. Each
+-    // written node's release reaches the subscribers its framing counted, in the same order.
+-    let mut counted: Vec<Children> = Vec::new();
++    // Framing: the whole downstream region opens its entries before anything is released, unless a
++    // write goes unframed. Each written node's release reaches the subscribers its framing counted,
++    // or that it read as it registered its wave, in the same order (spec §7.2, §11.4 step 4).
++    let mut counted: Vec<(Children, bool)> = Vec::new();
++    let mut reframed: Vec<(NodeRef, Children, Stamp, Arc<Epoch>)> = Vec::new();
+     for (epoch, base) in targets {
+         let chain: WriterSet = base.with(writer);
+         let seed_writers: WriterSet = base.without(writer);
++        let mut seeded = |node: &NodeRef, work: &mut Work| {
++            // A seed under an unframed write waits for it as framing would have made it (Case N).
++            if framing == Framing::Served {
++                for (root, children, stamp) in reframe_for_seed(node, epoch, work) {
++                    reframed.push((root, children, stamp, epoch.clone()));
++                }
++            }
++        };
+         for node in &creations {
+             seed(node, epoch, &seed_writers, Seed::First, &mut work);
++            seeded(node, &mut work);
+         }
+         for node in &reruns {
+             // Disposal is no write: survivors rerun unattributed, so nothing can cut them.
+             seed(node, epoch, &WriterSet::new(), Seed::Rerun, &mut work);
++            seeded(node, &mut work);
+         }
+         for node in &refreshes {
+             // A reclaimed node reruns on new captures, seeded like a creation.
+             seed(node, epoch, &seed_writers, Seed::Rerun, &mut work);
++            seeded(node, &mut work);
+         }
+-        for (node, _) in &writes {
+-            let children: Children = node.header().subscribers();
+-            frame(node.header(), &children, epoch, &mut work);
+-            counted.push(children);
++        for (node, stamp) in &writes {
++            let (children, unframed): (Children, bool) = written_children(node, epoch, *stamp, framing);
++            if !unframed {
++                frame(node.header(), &children, epoch, &mut work);
++            }
++            counted.push((children, !unframed));
+         }
+         for (node, stamp) in &reflows {
+             if node.header().kind == Kind::Derived {
+                 seed_reflow(node, epoch, &chain, *stamp, &mut work);
++                seeded(node, &mut work);
+             } else {
+                 let children: Children = node.header().subscribers();
+                 frame(node.header(), &children, epoch, &mut work);
+-                counted.push(children);
++                counted.push((children, true));
+             }
+         }
+         if let Some(item) = &own {
+             let children: Children = item.node.header().subscribers();
+             frame(item.node.header(), &children, epoch, &mut work);
+-            counted.push(children);
++            counted.push((children, true));
+         }
+     }
+ 
+     // Releases.
+-    let mut counted: std::vec::IntoIter<Children> = counted.into_iter();
++    let mut counted: std::vec::IntoIter<(Children, bool)> = counted.into_iter();
+     for (epoch, base) in targets {
+         let chain: WriterSet = base.with(writer);
+         for (node, stamp) in &writes {
+-            let children: Children = counted.next().unwrap_or_default();
+-            release_children(node, children, epoch, *stamp, &chain, Some(node.header().site), &mut work);
++            let (children, framed): (Children, bool) = counted.next().unwrap_or_default();
++            let carry: Carry = Carry { stamp: *stamp, counted: framed };
++            release_children(node, children, epoch, carry, &chain, Some(node.header().site), &mut work);
+         }
+         for (node, stamp) in &reflows {
+             if node.header().kind != Kind::Derived {
+-                let children: Children = counted.next().unwrap_or_default();
+-                release_children(node, children, epoch, *stamp, &chain, Some(node.header().site), &mut work);
++                let (children, _): (Children, bool) = counted.next().unwrap_or_default();
++                let carry: Carry = Carry { stamp: *stamp, counted: true };
++                release_children(node, children, epoch, carry, &chain, Some(node.header().site), &mut work);
+             }
+         }
+         if let Some(item) = &own {
+-            let children: Children = counted.next().unwrap_or_default();
+-            release_children(item.node, children, epoch, item.stamp, base, None, &mut work);
++            let (children, _): (Children, bool) = counted.next().unwrap_or_default();
++            let carry: Carry = Carry { stamp: item.stamp, counted: true };
++            release_children(item.node, children, epoch, carry, base, None, &mut work);
+         }
+     }
++    // The root of an unframed write a seed landed under releases again, counted, with its stamp; an
++    // outside batch's writer set is empty.
++    for (root, children, stamp, epoch) in reframed {
++        let carry: Carry = Carry { stamp, counted: true };
++        let origin: Option<&'static Site> = Some(root.header().site);
++        release_children(&root, children, &epoch, carry, &WriterSet::new(), origin, &mut work);
++        work.keep.push(root);
++    }
+     for node in creations.iter().chain(reruns.iter()).chain(refreshes.iter()) {
+         evaluate(node, &mut work);
+     }
+@@ -158,7 +223,7 @@ pub(crate) fn deliver_outside_deferred(batch: Batch, scope: &Arc<Scope>) -> Toke
+     }
+     let epoch: Arc<Epoch> = Epoch::root(scope);
+     scope.set_last(&epoch);
+-    deliver_into(batch, &[(epoch.clone(), WriterSet::new())], None, None);
++    deliver_framed(batch, &[(epoch.clone(), WriterSet::new())], None, None, Framing::CutOff);
+     tokens.push(epoch);
+     tokens
+ }
+@@ -182,7 +247,7 @@ pub(crate) fn deliver_children(
+         .collect();
+     // A failure reaches the children as an item that changed nothing: each checks its resilience.
+     let own: Option<OwnItem<'_>> = (own_stamp.is_some() || failed).then_some(OwnItem { node, stamp: own_stamp });
+-    deliver_into(batch, &children, Some(node.header().writer), own);
++    deliver_framed(batch, &children, Some(node.header().writer), own, Framing::Fresh);
+     for (epoch, _) in children {
+         tokens.push(epoch);
+     }
+diff --git a/crates/lithia/src/protocol/lifecycle.rs b/crates/lithia/src/protocol/lifecycle.rs
+index d63d1a4..2bcba38 100644
+--- a/crates/lithia/src/protocol/lifecycle.rs
++++ b/crates/lithia/src/protocol/lifecycle.rs
+@@ -43,6 +43,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
+                         tokens: 1,
+                         released: false,
+                         carry: entry.carry,
++                        framed: entry.framed,
+                     };
+                     merge_served(&mut served, record);
+                 },
+diff --git a/crates/lithia/src/protocol/link.rs b/crates/lithia/src/protocol/link.rs
+index 93a24ee..ad662a7 100644
+--- a/crates/lithia/src/protocol/link.rs
++++ b/crates/lithia/src/protocol/link.rs
+@@ -5,9 +5,72 @@
+ 
+ use super::*;
+ 
+-/// Links a new node to its parents and opens entries for every epoch a parent still owes
+-/// a release in (spec §11.4 step 7). Returns whether every parent had been torn down as a ghost.
++/// Links a new node to its parents and frames again the unframed writes under way at their chain
++/// roots (spec §7.2, §11.4 step 7). Returns whether every parent had been torn down as a ghost.
+ pub(crate) fn link(node: &NodeRef, parents: &[NodeRef]) -> bool {
++    let all_closed: bool = link_entries(node, parents);
++    // A join or a `batches = WHOLE` node ends its roots' cut-off; a write already under way there is
++    // framed again, so this node waits for its parents in it as framing would have made it (Case N).
++    let header: &Header = node.header();
++    let joins: bool = header.parent_ids.len() > 1 || header.shape.whole_batches();
++    for parent in parents {
++        let Some(root) = chain_root(parent) else {
++            continue;
++        };
++        let (waves, children): (Vec<Wave>, Children) = {
++            let mut guard: SchedGuard<'_> = root.header().lock_sched();
++            if joins {
++                guard.solo = false;
++            }
++            let waves: Vec<Wave> = guard.take_waves(None);
++            let children: Children = if waves.is_empty() { Children::new() } else { guard.children() };
++            (waves, children)
++        };
++        for wave in waves {
++            reframe(&root, &children, wave);
++        }
++    }
++    all_closed
++}
++
++/// Frames `wave` of `root` again, through `children`, and releases them counted with its stamp.
++pub(super) fn reframe(root: &NodeRef, children: &Children, wave: Wave) {
++    // Settled already: nothing of the write is under way any more.
++    let Some(epoch) = wave.under_way().filter(|epoch: &Arc<Epoch>| epoch.try_open_token()) else {
++        return;
++    };
++    let stamp: Stamp = wave.stamp;
++    let mut work: Work = Work::default();
++    frame(root.header(), children, &epoch, &mut work);
++    let carry: Carry = Carry { stamp, counted: true };
++    let origin: Option<&'static Site> = Some(root.header().site);
++    release_children(root, children.clone(), &epoch, carry, &WriterSet::new(), origin, &mut work);
++    drain(work);
++    epoch.close_token();
++}
++
++/// Frames again the unframed writes of `node`'s chain root under way in `epoch`, which a seed on
++/// `node` lands in; returns them, to release counted with the delivery's own releases.
++pub(super) fn reframe_for_seed(node: &NodeRef, epoch: &Arc<Epoch>, work: &mut Work) -> Vec<(NodeRef, Children, Stamp)> {
++    let Some(root) = chain_root(node) else {
++        return Vec::new();
++    };
++    let (waves, children): (Vec<Wave>, Children) = {
++        let mut guard: SchedGuard<'_> = root.header().lock_sched();
++        let waves: Vec<Wave> = guard.take_waves(Some(epoch.id));
++        let children: Children = if waves.is_empty() { Children::new() } else { guard.children() };
++        (waves, children)
++    };
++    let mut out: Vec<(NodeRef, Children, Stamp)> = Vec::new();
++    for wave in waves {
++        frame(root.header(), &children, epoch, work);
++        out.push((root.clone(), children.clone(), wave.stamp));
++    }
++    out
++}
++
++/// Subscribes `node` to `parents` and opens its entries; true if every parent was closed.
++fn link_entries(node: &NodeRef, parents: &[NodeRef]) -> bool {
+     let header: &Header = node.header();
+     let weak: crate::graph::node::WeakNodeRef = Arc::downgrade(node);
+     let mut all_closed: bool = true;
+@@ -19,13 +82,18 @@ pub(crate) fn link(node: &NodeRef, parents: &[NodeRef]) -> bool {
+             let parent_sched: &mut Sched = &mut parent_guard;
+             all_closed &= parent_sched.closed;
+             parent_sched.subscribers.insert(header.id, weak.clone());
+-            let mut list: Epochs = parent_sched.entries.values().map(|entry: &Entry| entry.epoch.clone()).collect();
++            // An uncounted obligation releases this node anyway; the write's wave is framed again.
++            let mut list: Epochs = parent_sched
++                .entries
++                .values()
++                .filter(|entry: &&Entry| entry.framed)
++                .map(|entry: &Entry| entry.epoch.clone())
++                .collect();
++            let owed = |s: &&Served| !s.released && s.framed;
+             if let Some(slot) = &parent_sched.run {
+-                list.extend(slot.served.iter().filter(|s: &&Served| !s.released).map(|s: &Served| s.epoch.clone()));
++                list.extend(slot.served.iter().filter(owed).map(|s: &Served| s.epoch.clone()));
+             }
+-            list.extend(
+-                parent_sched.handover.iter().filter(|s: &&Served| !s.released).map(|s: &Served| s.epoch.clone()),
+-            );
++            list.extend(parent_sched.handover.iter().filter(owed).map(|s: &Served| s.epoch.clone()));
+             list
+         };
+         let Some(index) = header.parent_index(parent_header.id) else {
+diff --git a/crates/lithia/src/protocol/mod.rs b/crates/lithia/src/protocol/mod.rs
+index 081ddf2..a088fc6 100644
+--- a/crates/lithia/src/protocol/mod.rs
++++ b/crates/lithia/src/protocol/mod.rs
+@@ -17,7 +17,7 @@ use crate::graph::ids::{self, EpochId, NodeId, RunId, Stamp, WriterId};
+ use crate::graph::lineage::{Lineage, Places};
+ use crate::graph::node::{
+     Children, Due, Entries, Entry, Header, Kind, NodeRef, Parents, RunSlot, Sched, SchedGuard, Served, ServedList,
+-    merge_served, phase,
++    Wave, chain_root, merge_served, phase,
+ };
+ use crate::graph::sets::WriterSet;
+ use crate::options::resilience::{Fails, Resilience};
+diff --git a/crates/lithia/src/protocol/propagate.rs b/crates/lithia/src/protocol/propagate.rs
+index e28cc0c..77b7bd5 100644
+--- a/crates/lithia/src/protocol/propagate.rs
++++ b/crates/lithia/src/protocol/propagate.rs
+@@ -80,12 +80,22 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
+     epoch.close_token();
+ }
+ 
+-/// Releases each of `children` that waits on `from` in `epoch`, once.
++/// The change a release carries, and whether its children were counted for it (spec §7.2).
++#[derive(Clone, Copy)]
++pub(super) struct Carry {
++    /// Change stamp to compare against each child's last run, or 0.
++    pub(super) stamp: Stamp,
++    /// Each child waits on it; an uncounted release opens entries only for a change.
++    pub(super) counted: bool,
++}
++
++/// Releases each of `children` that waits on `from` in `epoch`, once; an uncounted release reaches
++/// every child it carries a change to, or that still owes an epoch through a run (spec §7.2, Releasing).
+ pub(super) fn release_children(
+     from: &NodeRef,
+     children: Children,
+     epoch: &Arc<Epoch>,
+-    carry: Stamp,
++    carry: Carry,
+     writers: &WriterSet,
+     origin: Option<&'static Site>,
+     work: &mut Work,
+@@ -96,18 +106,37 @@ pub(super) fn release_children(
+             let header: &Header = child.header();
+             let mut guard: SchedGuard<'_> = header.lock_sched();
+             let sched: &mut Sched = &mut guard;
+-            if let (Some(index), Some(entry)) = (header.parent_index(from_id), sched.entries.get_mut(&epoch.id))
+-                && entry.waiting.take(index)
+-            {
++            let entry: Option<&mut Entry> = match header.parent_index(from_id) {
++                None => None,
++                Some(index) if carry.counted => sched
++                    .entries
++                    .get_mut(&epoch.id)
++                    .and_then(|entry: &mut Entry| -> Option<&mut Entry> { entry.waiting.take(index).then_some(entry) }),
++                // Uncounted: an entry framing opened takes the change but keeps its counted waits.
++                Some(_) if sched.entries.contains_key(&epoch.id) => sched.entries.get_mut(&epoch.id),
++                // A change it has not seen, one a run still owing an epoch absorbed, or a parent's
++                // failure or recovery, which a child under `resilience = PARTIAL` or `NONE` sees (spec
++                // §9.2); a ghost, which framing skips too, is left to disposal.
++                Some(_)
++                    if !header.is_ghost()
++                        && (carry.stamp > sched.ran_at
++                            || (carry.stamp.is_some() && sched.owes_any())
++                            || !matches!(header.shape.resilience.0, Fails::Never)) =>
++                {
++                    Some(sched.open_unframed(epoch))
++                }
++                Some(_) => None,
++            };
++            if let Some(entry) = entry {
+                 entry.writers.union(writers);
+-                entry.newest = entry.newest.max(carry);
++                entry.newest = entry.newest.max(carry.stamp);
+                 if origin.is_some() {
+                     entry.origin = origin;
+                 }
+                 if entry.writers.contains(header.writer) {
+                     entry.due.insert(Due::CUT);
+                 }
+-                if entry.waiting.is_empty() {
++                if entry.waiting.is_empty() && !entry.due.contains(Due::RUNNABLE) {
+                     decide(&child, sched, epoch.id, work);
+                 }
+             }
+@@ -308,8 +337,8 @@ pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work:
+         sched.whole_deferred = 0;
+     }
+     wake_gated(sched, work);
+-    let Entry { epoch, writers, carry, .. } = entry;
+-    let record: Served = Served { epoch, writers, tokens: 1, released: false, carry };
++    let Entry { epoch, writers, carry, framed, .. } = entry;
++    let record: Served = Served { epoch, writers, tokens: 1, released: false, carry, framed };
+     match sched.run.as_mut() {
+         Some(slot) => merge_served(&mut slot.served, record),
+         None => merge_served(&mut sched.handover, record),
+@@ -332,6 +361,7 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+         Some(served) => {
+             served.carry = served.carry.max(entry.carry);
+             served.writers.union(&entry.writers);
++            served.framed |= entry.framed;
+         }
+         None => work.release(Release {
+             from: node.clone(),
+@@ -340,6 +370,7 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
+             carry: entry.carry,
+             writers: entry.writers,
+             origin: entry.origin,
++            counted: entry.framed,
+         }),
+     }
+     work.closes.push(entry.epoch);
+diff --git a/crates/lithia/src/protocol/work.rs b/crates/lithia/src/protocol/work.rs
+index cb9017e..1ba2046 100644
+--- a/crates/lithia/src/protocol/work.rs
++++ b/crates/lithia/src/protocol/work.rs
+@@ -18,6 +18,8 @@ pub(crate) struct Release {
+     pub(super) carry: Stamp,
+     pub(super) writers: WriterSet,
+     pub(super) origin: Option<&'static Site>,
++    /// The children were counted for it; an uncounted one opens entries only for a change (spec §7.2).
++    pub(super) counted: bool,
+ }
+ 
+ impl Release {
+@@ -30,6 +32,7 @@ impl Release {
+             carry: record.carry,
+             writers: record.writers.clone(),
+             origin: None,
++            counted: record.framed,
+         }
+     }
+ }
+@@ -41,6 +44,7 @@ pub(super) fn release_or_fold(entries: &mut Entries, from: &NodeRef, record: &Se
+         Some(entry) => {
+             entry.carry = entry.carry.max(record.carry);
+             entry.writers.union(&record.writers);
++            entry.framed |= record.framed;
+             false
+         }
+         None => {
+@@ -180,7 +184,8 @@ pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
+         let mut batch: Vec<Release> = Vec::new();
+         while !work.releases.is_empty() {
+             std::mem::swap(&mut batch, &mut work.releases);
+-            for Release { from, children, epoch, carry, writers, origin } in batch.drain(..) {
++            for Release { from, children, epoch, carry, writers, origin, counted } in batch.drain(..) {
++                let carry: Carry = Carry { stamp: carry, counted };
+                 release_children(&from, children, &epoch, carry, &writers, origin, &mut work);
+                 work.keep(from);
+             }
+diff --git a/crates/test/tests/cut_short.rs b/crates/test/tests/cut_short.rs
+new file mode 100644
+index 0000000..511f084
+--- /dev/null
++++ b/crates/test/tests/cut_short.rs
+@@ -0,0 +1,68 @@
++// SPDX-FileCopyrightText: 2026 lithia Authors
++// SPDX-License-Identifier: MPL-2.0
++
++//! Times writes a reader keeps its value against, over 100, 1 000 and 10 000 nodes below it, to see
++//! how a write's cost grows with the region `equals` cuts off; run on request, in release:
++//! `cargo test -p lithia-test --release --test cut_short -- --ignored --nocapture`.
++
++use std::time::{Duration, Instant};
++
++use lithia::{DerivedNode, SourceNode, node};
++
++/// Nodes in the chain below the reader.
++const SIZES: [u64; 3] = [100, 1_000, 10_000];
++/// Rounds timed per size; the median is reported.
++const ROUNDS: usize = 7;
++/// Least time one round of writes takes.
++const ROUND: Duration = Duration::from_millis(100);
++
++#[lithia::test]
++#[ignore = "a timing: run on request, in release"]
++async fn a_write_cut_short_by_equals_costs_the_same_over_any_region() {
++    for size in SIZES {
++        let source: SourceNode<u64> = node!(0);
++        // No written value reaches the threshold, so the reader keeps 0 and nothing below it runs.
++        let reader: DerivedNode<u64> = node!(|source| u64::from(*source.get() > u64::MAX / 2));
++        let mut tail: DerivedNode<u64> = reader.clone();
++        for _ in 0..size {
++            let previous: DerivedNode<u64> = tail.clone();
++            tail = node!(|previous| *previous.get() + 1);
++        }
++        lithia::flush().await;
++        let mut value: u64 = 0;
++        // Writes per round: doubled until a batch takes a quarter of a round, then scaled to one.
++        let mut writes: u32 = 1;
++        loop {
++            let start: Instant = Instant::now();
++            for _ in 0..writes {
++                value += 1;
++                source.set(value);
++                lithia::flush().await;
++            }
++            if start.elapsed() >= ROUND / 4 {
++                writes *= 4;
++                break;
++            }
++            writes *= 2;
++        }
++        let mut rounds: Vec<f64> = Vec::with_capacity(ROUNDS);
++        for _ in 0..ROUNDS {
++            let start: Instant = Instant::now();
++            for _ in 0..writes {
++                value += 1;
++                source.set(value);
++                lithia::flush().await;
++            }
++            rounds.push(start.elapsed().as_secs_f64() * 1e9 / f64::from(writes));
++        }
++        assert_eq!(*tail.get(), size, "the reader kept its value");
++        let mut sorted: Vec<f64> = rounds.clone();
++        sorted.sort_by(f64::total_cmp);
++        let listed: Vec<String> = rounds.iter().map(|ns: &f64| format!("{ns:.0}")).collect();
++        println!(
++            "{{\"size\": {size}, \"writes_per_round\": {writes}, \"ns_per_write_median\": {:.0}, \"rounds_ns\": [{}]}}",
++            sorted[ROUNDS / 2],
++            listed.join(", ")
++        );
++    }
++}
+diff --git a/crates/test/tests/loom/cases.rs b/crates/test/tests/loom/cases.rs
+index c05282e..79918b5 100644
+--- a/crates/test/tests/loom/cases.rs
++++ b/crates/test/tests/loom/cases.rs
+@@ -166,6 +166,42 @@ fn case_n_created_mid_propagation() {
+     });
+ }
+ 
++/// Case N under an unframed write: a run the write released creates a join of two nodes its wave
++/// has yet to reach; the link frames the wave again, so the join runs once, on both new values.
++#[test]
++fn case_n_a_join_created_under_an_unframed_write() {
++    check(|| {
++        with_worker(|| {
++            let scope: ModelScope = ModelScope::new();
++            let seen: std::sync::Arc<std::sync::Mutex<Vec<(i32, i32)>>> = Default::default();
++            let (s, holder, _maker): (SourceNode<i32>, SourceNode<Option<DerivedNode<()>>>, DerivedNode<()>) = scope
++                .batch(|| {
++                    // Every node below `s` has one parent, so a write of `s` alone goes unframed.
++                    let s: SourceNode<i32> = node!(0);
++                    let a: DerivedNode<i32> = node!(|s| *s.get() + 1);
++                    let b: DerivedNode<i32> = node!(|a| *a.get() + 1);
++                    let holder: SourceNode<Option<DerivedNode<()>>> = node!(None);
++                    let maker: DerivedNode<()> = node!(|s| {
++                        if *s.get() > 0 {
++                            holder.set(Some(node!(|a, b| {
++                                // Read before locking: a std lock held across a loom switch would block the model.
++                                let pair: (i32, i32) = (*a.get(), *b.get());
++                                seen.lock().unwrap().push(pair);
++                            })));
++                        }
++                    });
++                    (s, holder, maker)
++                });
++            scope.flush();
++            scope.batch(|| s.set(10));
++            scope.flush();
++            let runs: Vec<(i32, i32)> = seen.lock().unwrap().clone();
++            assert_eq!(runs, vec![(11, 12)], "the join waits for both parents in the write's epoch");
++            holder.set(None);
++        });
++    });
++}
++
+ #[test]
+ fn case_p_unconditional_writeback() {
+     check(|| {

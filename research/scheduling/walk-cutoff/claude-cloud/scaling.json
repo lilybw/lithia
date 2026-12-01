@@ -1,0 +1,189 @@
+{
+  "machine": "claude-cloud",
+  "branch_commit": "e26de61f2881ac9aa9cdaef28766d558701c2f8a",
+  "parent": "e756ba1",
+  "test": "crates/test/tests/cut_short.rs, release, the system allocator; CPUs by affinity (taskset); each tree built in its own target directory",
+  "method": "a source, a reader that keeps its value, a chain of `size` nodes below it; writes then flush, rounds of at least 100 ms, median of 7 rounds, ns per write",
+  "results": {
+    "branch": {
+      "cpus-1": [
+        {
+          "size": 100,
+          "writes_per_round": 32768,
+          "ns_per_write_median": 3265,
+          "rounds_ns": [
+            3268,
+            3275,
+            3262,
+            3264,
+            3266,
+            3264,
+            3265
+          ]
+        },
+        {
+          "size": 1000,
+          "writes_per_round": 32768,
+          "ns_per_write_median": 3256,
+          "rounds_ns": [
+            3268,
+            3258,
+            3262,
+            3256,
+            3255,
+            3248,
+            3244
+          ]
+        },
+        {
+          "size": 10000,
+          "writes_per_round": 32768,
+          "ns_per_write_median": 3303,
+          "rounds_ns": [
+            3314,
+            3308,
+            3299,
+            3303,
+            3337,
+            3296,
+            3296
+          ]
+        }
+      ],
+      "cpus-2": [
+        {
+          "size": 100,
+          "writes_per_round": 8192,
+          "ns_per_write_median": 21546,
+          "rounds_ns": [
+            22267,
+            22971,
+            22667,
+            21546,
+            21161,
+            21398,
+            21434
+          ]
+        },
+        {
+          "size": 1000,
+          "writes_per_round": 8192,
+          "ns_per_write_median": 32048,
+          "rounds_ns": [
+            31418,
+            31579,
+            32295,
+            31944,
+            32048,
+            32395,
+            32734
+          ]
+        },
+        {
+          "size": 10000,
+          "writes_per_round": 4096,
+          "ns_per_write_median": 32561,
+          "rounds_ns": [
+            32099,
+            31847,
+            35002,
+            32893,
+            15431,
+            32561,
+            32846
+          ]
+        }
+      ]
+    },
+    "parent": {
+      "cpus-1": [
+        {
+          "size": 100,
+          "writes_per_round": 8192,
+          "ns_per_write_median": 21425,
+          "rounds_ns": [
+            21437,
+            21425,
+            21413,
+            21433,
+            21436,
+            21416,
+            21405
+          ]
+        },
+        {
+          "size": 1000,
+          "writes_per_round": 1024,
+          "ns_per_write_median": 182414,
+          "rounds_ns": [
+            182513,
+            182414,
+            184083,
+            181893,
+            182030,
+            183877,
+            181980
+          ]
+        },
+        {
+          "size": 10000,
+          "writes_per_round": 64,
+          "ns_per_write_median": 2288772,
+          "rounds_ns": [
+            2288868,
+            2288772,
+            2290314,
+            2288588,
+            2293471,
+            2284026,
+            2281982
+          ]
+        }
+      ],
+      "cpus-2": [
+        {
+          "size": 100,
+          "writes_per_round": 2048,
+          "ns_per_write_median": 75062,
+          "rounds_ns": [
+            76344,
+            75539,
+            74958,
+            75245,
+            75062,
+            74711,
+            74293
+          ]
+        },
+        {
+          "size": 1000,
+          "writes_per_round": 512,
+          "ns_per_write_median": 353289,
+          "rounds_ns": [
+            356174,
+            351098,
+            354114,
+            348504,
+            353289,
+            348356,
+            353431
+          ]
+        },
+        {
+          "size": 10000,
+          "writes_per_round": 64,
+          "ns_per_write_median": 2822978,
+          "rounds_ns": [
+            2517337,
+            2572228,
+            2641083,
+            3151162,
+            2840459,
+            2822978,
+            2843492
+          ]
+        }
+      ]
+    }
+  }
+}

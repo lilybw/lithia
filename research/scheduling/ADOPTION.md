@@ -215,6 +215,60 @@ A textual check (2026-11-30): each engine diff was applied three-way onto H4+H5 
   - Whether to replace them with counts or per-node history is open (Lily's concern: noise and
     inconsistency).
 
+## Pending CI
+
+### H16 `walk-cutoff`: no framing walk below a source whose region is solo
+
+- **Source:** branch `research/scheduling/walk-cutoff` at 1f79d81, engine and TLA+ commit e26de61,
+  stacked on H4.
+- **What:**
+  - **Solo sources.** A source is *solo* when no node below it has two parents or
+    `batches = WHOLE`. An outside write to it is not framed: it records a wave on the source. Its
+    releases are uncounted: one opens a child's entry only for a change the child has not seen.
+    So an equal value stops the walk at the first node, and a framing walk that meets uncounted
+    work upgrades it.
+  - **C4's original flag was unsound.** "No diamond below" fails because a join with a parent
+    outside the region can be reached by a second seed in the same epoch. That is why the region
+    must have no join at all.
+- **Results:**
+  - `avoidable` goes from 152 268 to 13 107 instructions per write against H4, which beats H3's
+    `unordered` ceiling.
+  - Its time is 21.6 → 3.4 µs at 1 CPU and 92.6 → 29.3 at 2.
+  - `deep` is −7.1% in instructions. The other cases are within noise.
+  - The cost below an unchanged reader is now constant:
+
+    | below the reader | H4, 1 CPU | H16, 1 CPU |
+    |---|---|---|
+    | 100 nodes | 21.4 µs | 3.27 µs |
+    | 1 000 nodes | 182 µs | 3.26 µs |
+    | 10 000 nodes | 2.29 ms | 3.30 µs |
+
+    This was measured by the ignored test `cut_short.rs`.
+- **Case N:** frame on link, plus a seed rule, are sound. A link under a source with a wave under
+  way, or a seed landing in its region and epoch, frames the wave again from the source. Each rule
+  was shown needed by removing it in TLA+ (`MCCutJoin`, `MCCutChild`, `MCCutKeyed`), and the loom
+  model `case_n_a_join_created_under_an_unframed_write` fails without the link's re-framing (kept
+  mutation W9).
+  - Clearing the flag alone (option 3) is unsound.
+  - Delaying the new node (option 1) was not built: a `flush` inside the creator's body would return
+    before the new node's first run.
+- **TLA+:**
+  - `CutOff` is a new constant, off in every old model. Eight old models rerun kept their counts.
+  - Six new models are recorded; the rest are in CI.
+  - TLC found a real race in the design, now fixed in both: a seed upgraded a runnable entry
+    that then ran before its children were framed.
+- **Gate:** `check.py full` passes, with 289 tests and 55 loom models both ways.
+- **Before adoption:**
+  - **CI.** Extended run 46546263737 runs the large new models (`MCCutJoinBeside`,
+    `MCCutChildBeside`, `MCCutOutside`, `MCCutKeyed`, `MCCutMixed`), `MCDiamond`, `MCSharedTarget`,
+    `MCWhole` and the old models not rerun here. It must pass, and its counts must be recorded.
+  - **Review the glitch property.** Under `CutOff`, `NoGlitch` is judged by values rather than by
+    obligations: a run that publishes its first item for an epoch it still owes is a glitch if a
+    child already took that epoch. With `CutOff` off, the old definition is unchanged. To trust the
+    new form, check that it catches every glitch mutation in `docs/tla/README.md`, by running it
+    beside the old one on the old models.
+  - **Spec.** §7.2 and §11.4 steps 2, 4 and 7 need the wording its README's conclusion gives.
+
 ## Candidates
 
 ### H8 `settle-loop`: a direct loop below an unchanged release

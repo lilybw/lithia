@@ -189,4 +189,4 @@ They are typed Python, checked with
 | `run-reuse` | done (wave 2, on H4) | adopt; combine with H5 | H7: no allocation per synchronous run, a lighter publish |
 | `settle-loop` | done (wave 2, on H4) | adopt as a small local gain; H8 as stated disproved | H8: a direct loop for unchanged releases |
 | `h1h2-combined` | done (attempt 4) | adopt attempt 4 in place of H1 alone | H1 and H2 together |
-| `walk-cutoff` | active (on H4) | — | H16: no framing walk below a node whose downstream has no diamond |
+| `walk-cutoff` | done (on H4) | adopt once the extended TLC run passes (run 46546263737) | H16: no framing walk below a node whose downstream has no diamond |
