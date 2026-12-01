@@ -237,7 +237,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "C1", "A reused run control keeping its cancel flag, so the run after a superseded one publishes nothing",
         "crates/lithia/src/run/control.rs",
-        "        self.cancelled.store(false, Ordering::Relaxed);\n",
+        "        cancelled.store(false, Ordering::Relaxed);\n",
         "",
         "edge", "the_run_after_a_superseded_one_publishes",
     ),
