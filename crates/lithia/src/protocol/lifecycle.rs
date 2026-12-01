@@ -270,6 +270,74 @@ pub(crate) fn after_poll(
     pending
 }
 
+/// Ends, in one section, a run whose first poll returned with nothing to deliver, as `after_poll` and
+/// `finalize` would (spec §7.3 items 1–2); `None`, changing nothing, where `after_poll` must instead.
+pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp: Stamp) -> Option<Tokens> {
+    let header: &Header = node.header();
+    debug_assert!(
+        shared.id() <= header.runs.load(Ordering::Relaxed),
+        "lithia: a run's id is ahead of its node's count"
+    );
+    let mut work: Work = Work::default();
+    let let_go: Option<Places>;
+    {
+        let mut guard: SchedGuard<'_> = header.lock_sched();
+        let sched: &mut Sched = &mut guard;
+        // A superseded, cancelled or torn-down run, or an item owed to epochs an earlier run released
+        // (delivered through child epochs), goes through `after_poll`.
+        let slot: RunSlot = match sched.run.take() {
+            Some(slot)
+                if slot.id == shared.id()
+                    && !slot.restart
+                    && !shared.is_cancelled()
+                    && !(own_stamp.is_some() && slot.served.iter().any(|record: &Served| record.released)) =>
+            {
+                slot
+            }
+            other => {
+                sched.run = other;
+                return None;
+            }
+        };
+        shared.set_first_done();
+        // As `after_poll` at a first item: each record not yet released is released with the item's
+        // stamp, or folded into an entry opened meanwhile, and its tokens close (spec §7.3 item 2).
+        let mut released: usize = 0;
+        for mut record in slot.served {
+            if !record.released {
+                record.carry = record.carry.max(own_stamp);
+                released += usize::from(release_or_fold(&mut sched.entries, node, &record, &mut work));
+            }
+            work.closes.add(record.epoch, record.tokens);
+        }
+        address_releases(sched, &mut work, released);
+        // As `finalize` for a run that ended without a successor (spec §7.4).
+        sched.holdover.drain_into(&mut work.released);
+        let_go = header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
+        if !work.released.is_empty() {
+            sched.releasing = true;
+        }
+        header.clear_bits(phase::PENDING);
+        let follow_up: bool =
+            !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
+        if follow_up && !sched.queued && !header.is_ghost() {
+            sched.queued = true;
+            work.spawns.push(node.clone());
+        }
+        wake_gated(sched, &mut work);
+        header.diag.under_way.store(true, Ordering::Release);
+    }
+    drop(let_go);
+    // The children are released before the tokens close, which the caller does (spec §11.4 step 6).
+    let releasing: bool = !work.released.is_empty();
+    let closes: Tokens = drain_deferred(work);
+    if releasing {
+        header.lock_sched().releasing = false;
+        crate::testing::progress::bump();
+    }
+    Some(closes)
+}
+
 /// A superseded run published its first item: the run that takes its epochs over releases them
 /// with the item's stamp, so the children see the change even if the new run's item is equal.
 pub(super) fn carry_published(node: &NodeRef, shared: &Arc<RunControl>, stamp: Stamp) {
