@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The fast path (spec §11.4, step 4): a run task, or a writer waiting in `flush` on its own write,
-//! runs the next ready synchronous run of its own runtime itself, in a loop; it spreads the runs it
-//! holds across workers once their measured work is worth a beat.
+//! runs the ready synchronous runs of its runtime itself, spreading them once their measured work is worth it.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -522,10 +521,10 @@ fn held_next() -> usize {
     INLINE.try_with(|cell: &RefCell<Inline>| cell.borrow().next.len()).unwrap_or(0)
 }
 
-/// Puts synchronous runs of one runtime in one task: this one, if its fast path is open for that
-/// runtime, else a runner task; the fast path spreads them once they prove worth it. A few runs,
-/// one known to be heavy, are spread at once; more are worth a beat after their first run anyway.
+/// Puts synchronous runs of one runtime in one task, this one if its fast path is open for that
+/// runtime or else a runner task, whose fast path spreads them once they prove worth it.
 fn pack(nodes: Vec<NodeRef>) {
+    // A few runs, one known to be heavy, are spread at once; more are worth a beat after their first run anyway.
     if nodes.len() <= PACK && nodes.iter().any(|node: &NodeRef| node.header().heavy.get()) {
         return spread_now(nodes);
     }
@@ -546,9 +545,9 @@ fn pack(nodes: Vec<NodeRef>) {
 }
 
 /// Spreads synchronous runs of one runtime at once into runner tasks, about one per worker and at
-/// most `PACK` each, keeping the first share here when this task's fast path is open for that
-/// runtime; in runners, never tasks of their own, so each is timed again.
+/// most `PACK` each, keeping the first share here if this task's fast path is open for that runtime.
 fn spread_now(mut nodes: Vec<NodeRef>) {
+    // In runners, never tasks of their own, so each run is timed again.
     let size: usize = nodes.len().div_ceil(workers(&nodes[0])).clamp(1, PACK);
     let share: usize = size.min(nodes.len());
     if keep(&nodes[..share]) {
@@ -579,9 +578,9 @@ fn spread_now(mut nodes: Vec<NodeRef>) {
 }
 
 /// Hands on the runs left once the task stops, `node` (whose weak reference is `weak`) first, split
-/// evenly into `shares` runner tasks; spawned from a worker, all but the last can be stolen at once.
-/// A single run gets a task of its own.
+/// evenly into `shares` runner tasks, or a task of its own for a single run.
 fn hand_on(node: NodeRef, weak: WeakNodeRef, shares: usize) {
+    // Spawned from a worker, all runners but the last can be stolen at once.
     let runtime: Option<tokio::runtime::Handle> = node.header().runtime.clone();
     let key: RuntimeKey = runtime_of(&node);
     // Moved, not copied, since a wide step hands on most of itself at every slice.
