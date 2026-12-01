@@ -32,8 +32,10 @@ LIBRARIES: set[str] = {"lithia", "leptos", "dioxus", "sycamore"}
 
 
 def git(*args: str, cwd: Path = ROOT) -> str:
-    done: subprocess.CompletedProcess[str] = subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, encoding="utf-8", check=True)
+    """git's output; exits with its message if it fails."""
+    done: subprocess.CompletedProcess[str] = subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8")
+    if done.returncode != 0:
+        sys.exit(f"git {' '.join(args)} failed: {done.stderr.strip()}")
     return done.stdout.strip()
 
 
@@ -94,6 +96,10 @@ def main(argv: list[str]) -> int:
     if commit and git("branch", "--show-current") != "research/scheduling/main":
         sys.exit("run this on a checkout of research/scheduling/main, or pass --no-commit")
     run(["git", "fetch", "origin"])
+    known: subprocess.CompletedProcess[str] = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"origin/{engine}"], cwd=ROOT, capture_output=True, encoding="utf-8")
+    if known.returncode != 0:
+        sys.exit(f"origin has no branch {engine}: it is not pushed yet, or name another with --engine")
     tree: Path = WORK / "engine"
     if tree.exists():
         git("checkout", "--detach", "--force", f"origin/{engine}", cwd=tree)
