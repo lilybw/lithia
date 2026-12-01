@@ -126,13 +126,13 @@ fn case_m_clamp_through_memo() {
     });
 }
 
+/// `maker` creates `m` while `slow`, a sibling in the same epoch, has an open entry or a run in
+/// flight, in whichever order the model picks; the bodies wait on nothing (spec §11).
 #[test]
 fn case_n_created_mid_propagation() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-            let go: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
             let (holder, m_runs, _slow, _maker): (
                 SourceNode<Option<DerivedNode<i32>>>,
                 SourceNode<u32>,
@@ -140,27 +140,22 @@ fn case_n_created_mid_propagation() {
                 DerivedNode<()>,
             ) = scope.batch(|| {
                 let a: SourceNode<i32> = node!(1);
-                let slow: DerivedNode<i32> = node!(|a| {
-                    started.store(true, Ordering::SeqCst);
-                    wait_for(go); // still running while `m` is created
-                    *a.get()
-                });
+                let slow: DerivedNode<i32> = node!(|a| *a.get());
                 let holder: SourceNode<Option<DerivedNode<i32>>> = node!(None);
                 let m_runs: SourceNode<u32> = node!(0);
                 let maker: DerivedNode<()> = node!(|a| {
-                    wait_for(started);
+                    let _ = a.get();
                     holder.set(Some(node!(|slow| {
                         m_runs.update(|n: &u32| n + 1);
                         *slow.get() + 1
                     })));
-                    go.store(true, Ordering::SeqCst);
                 });
                 (holder, m_runs, slow, maker)
             });
             scope.flush();
             let m: DerivedNode<i32> = (*holder.get()).clone().expect("set by maker");
             assert_eq!(*m.get(), 2);
-            assert_eq!(*m_runs.get(), 1, "m's entry waited on slow's in-flight run, so m ran once");
+            assert_eq!(*m_runs.get(), 1, "m's entry waited on slow's open entry or in-flight run, so m ran once");
             holder.set(None);
         });
     });

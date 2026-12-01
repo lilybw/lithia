@@ -241,6 +241,229 @@ async fn a_body_blocking_on_flush_does_not_wait_for_its_own_poll_to_end() {
     assert_eq!(*doubled.get(), 10);
 }
 
+/// Records the thread each run of a node runs on.
+type Threads = std::sync::Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>>;
+
+#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flush_runs_the_synchronous_runs_its_write_readies_on_its_own_thread() {
+    let threads: Threads = Threads::default();
+    let a: SourceNode<u32> = node!(0);
+    let (seen_b, seen_c): (Threads, Threads) = (threads.clone(), threads.clone());
+    let b: DerivedNode<u32> = node!(|a| {
+        seen_b.lock().unwrap().push(std::thread::current().id());
+        *a.get() + 1
+    });
+    let c: DerivedNode<u32> = node!(|b| {
+        seen_c.lock().unwrap().push(std::thread::current().id());
+        *b.get() * 10
+    });
+    lithia::flush().await;
+    threads.lock().unwrap().clear();
+    a.set(1);
+    lithia::flush().await;
+    assert_eq!(*c.get(), 20);
+    let here: std::thread::ThreadId = std::thread::current().id();
+    let ran: Vec<std::thread::ThreadId> = threads.lock().unwrap().clone();
+    assert_eq!(ran, vec![here, here], "the writer runs what its write readies (spec §11.4, step 4)");
+}
+
+/// How long a body or the gate's thread waits before it gives up and counts a miss.
+const GATE: Duration = Duration::from_secs(5);
+
+/// Writes each test of a body blocked outside the graph makes.
+const ROUNDS: u32 = 2;
+
+/// Something outside the graph that bodies block on: a thread of the test's opens it for each
+/// round once a body has arrived for it, whatever the other bodies do (spec §11).
+#[derive(Default)]
+struct Gate {
+    /// The last round a body arrived for, and the last round opened.
+    rounds: std::sync::Mutex<(u32, u32)>,
+    changed: std::sync::Condvar,
+    missed: std::sync::atomic::AtomicU32,
+}
+
+impl Gate {
+    /// Arrives for `round` and blocks, through `block_in_place`, until the gate opens for it.
+    fn pass(&self, round: u32) {
+        tokio::task::block_in_place(|| {
+            let mut rounds: std::sync::MutexGuard<'_, (u32, u32)> = self.rounds.lock().unwrap();
+            rounds.0 = rounds.0.max(round);
+            self.changed.notify_all();
+            let (_rounds, waited): (std::sync::MutexGuard<'_, (u32, u32)>, std::sync::WaitTimeoutResult) =
+                self.changed.wait_timeout_while(rounds, GATE, |rounds: &mut (u32, u32)| rounds.1 < round).unwrap();
+            if waited.timed_out() {
+                self.missed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+    }
+
+    /// Opens each round, on a thread outside the runtime, once a body has arrived for it.
+    fn open_each_round(gate: std::sync::Arc<Gate>) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            for round in 1..=ROUNDS {
+                let rounds: std::sync::MutexGuard<'_, (u32, u32)> = gate.rounds.lock().unwrap();
+                let (mut rounds, waited): (std::sync::MutexGuard<'_, (u32, u32)>, std::sync::WaitTimeoutResult) =
+                    gate.changed.wait_timeout_while(rounds, GATE, |rounds: &mut (u32, u32)| rounds.0 < round).unwrap();
+                if waited.timed_out() {
+                    gate.missed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                rounds.1 = round;
+                gate.changed.notify_all();
+            }
+        })
+    }
+}
+
+/// How a test's write reaches the siblings that block at the gate.
+#[derive(Clone, Copy)]
+enum Write {
+    /// The caller writes and awaits `flush`, whose writer runs what the write readies.
+    Flush,
+    /// A task writes and ends without `flush`: its poll's end readies the siblings into one runner
+    /// task.
+    Ended,
+}
+
+/// Three siblings block at the gate on every write: the first to run blocks with the others held
+/// behind it, and once the gate opens it returns and they run (spec §11, §11.4 step 4).
+async fn held_behind_a_blocked_body(write: Write) {
+    let gate: std::sync::Arc<Gate> = std::sync::Arc::default();
+    let a: SourceNode<u32> = node!(0);
+    let siblings: Vec<DerivedNode<u32>> = (0..3)
+        .map(|_: u32| -> DerivedNode<u32> {
+            let gate: std::sync::Arc<Gate> = gate.clone();
+            node!(|a| {
+                let round: u32 = *a.get();
+                if round > 0 {
+                    gate.pass(round);
+                }
+                round
+            })
+        })
+        .collect();
+    lithia::flush().await;
+    let opener: std::thread::JoinHandle<()> = Gate::open_each_round(gate.clone());
+    for round in 1..=ROUNDS {
+        match write {
+            Write::Flush => {
+                a.set(round);
+                lithia::flush().await;
+            }
+            Write::Ended => {
+                let input: SourceNode<u32> = a.clone();
+                lithia::spawn(async move {
+                    input.set(round);
+                })
+                .await
+                .unwrap();
+                for sibling in &siblings {
+                    lithia::test::settled(sibling).await;
+                }
+            }
+        }
+        let values: Vec<u32> = siblings.iter().map(|sibling: &DerivedNode<u32>| *sibling.get()).collect();
+        assert_eq!(values, [round; 3], "every sibling runs once the blocked body returns");
+    }
+    opener.join().unwrap();
+    assert_eq!(gate.missed.load(std::sync::atomic::Ordering::Relaxed), 0, "a wait at the gate timed out");
+}
+
+#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+async fn runs_a_writer_holds_behind_a_blocked_body_run_once_it_returns() {
+    held_behind_a_blocked_body(Write::Flush).await;
+}
+
+#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
+async fn runs_a_writer_holds_behind_a_blocked_body_run_once_it_returns_on_one_worker() {
+    held_behind_a_blocked_body(Write::Flush).await;
+}
+
+#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
+async fn runs_a_writer_on_the_only_worker_holds_behind_a_blocked_body_run_once_it_returns() {
+    lithia::spawn(held_behind_a_blocked_body(Write::Flush)).await.unwrap();
+}
+
+#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+async fn runs_a_runner_task_holds_behind_a_blocked_body_run_once_it_returns() {
+    held_behind_a_blocked_body(Write::Ended).await;
+}
+
+#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
+async fn runs_a_runner_task_holds_behind_a_blocked_body_run_once_it_returns_on_one_worker() {
+    held_behind_a_blocked_body(Write::Ended).await;
+}
+
+/// A `flush` polled by hand.
+type Flush = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+/// Polls `flush` once, as a `select!` would.
+async fn poll_once(flush: &mut Flush) -> std::task::Poll<()> {
+    std::future::poll_fn(|cx: &mut std::task::Context<'_>| std::task::Poll::Ready(flush.as_mut().poll(cx))).await
+}
+
+#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs() {
+    let threads: Threads = Threads::default();
+    let a: SourceNode<u32> = node!(0);
+    let first: DerivedNode<u32> = node!(|a| *a.get());
+    let tail: DerivedNode<u32> = (0..300).fold(first, |prev: DerivedNode<u32>, _: u32| -> DerivedNode<u32> {
+        let seen: Threads = threads.clone();
+        node!(|prev| {
+            seen.lock().unwrap().push(std::thread::current().id());
+            *prev.get() + 1
+        })
+    });
+    lithia::flush().await;
+    threads.lock().unwrap().clear();
+    // tokio's budget of 128 a poll runs out partway down the chain (spec §11.4, step 4).
+    a.set(1);
+    let mut flush: Flush = Box::pin(lithia::flush());
+    assert!(poll_once(&mut flush).await.is_pending());
+    flush.await;
+    assert_eq!(*tail.get(), 301);
+    let here: std::thread::ThreadId = std::thread::current().id();
+    let ran: Vec<std::thread::ThreadId> = threads.lock().unwrap().clone();
+    assert_eq!(ran, vec![here; 300], "the writer goes on with the runs it keeps across a yield");
+    // Dropped while it holds a run, it hands the run on.
+    a.set(2);
+    let mut dropped: Flush = Box::pin(lithia::flush());
+    assert!(poll_once(&mut dropped).await.is_pending());
+    drop(dropped);
+    lithia::test::settled(&tail).await;
+    assert_eq!(*tail.get(), 302);
+}
+
+#[lithia::main]
+async fn writer_held_under_main() {
+    held_behind_a_blocked_body(Write::Flush).await;
+}
+
+#[lithia::main(worker_threads = 1)]
+async fn writer_held_under_main_on_one_worker() {
+    held_behind_a_blocked_body(Write::Flush).await;
+}
+
+#[lithia::main]
+async fn runner_held_under_main() {
+    held_behind_a_blocked_body(Write::Ended).await;
+}
+
+#[test]
+fn runs_a_writer_under_main_holds_behind_a_blocked_body_run_once_it_returns() {
+    writer_held_under_main();
+}
+
+#[test]
+fn runs_a_writer_under_main_holds_behind_a_blocked_body_run_once_it_returns_on_one_worker() {
+    writer_held_under_main_on_one_worker();
+}
+
+#[test]
+fn runs_a_runner_task_under_main_holds_behind_a_blocked_body_run_once_it_returns() {
+    runner_held_under_main();
+}
+
 #[lithia::test]
 async fn a_test_may_return_a_result() -> Result<(), String> {
     let n: SourceNode<u32> = node!(1);
