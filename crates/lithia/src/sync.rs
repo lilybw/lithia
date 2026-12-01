@@ -234,14 +234,6 @@ impl<T> ArcCell<T> {
         return f(self.0.lock().as_deref());
     }
 
-    /// Calls `f` with the current value's `Arc`, borrowed, so no reference count changes.
-    pub(crate) fn with_arc<R>(&self, f: impl FnOnce(Option<&std::sync::Arc<T>>) -> R) -> R {
-        #[cfg(not(lithia_loom))]
-        return f(self.0.read().as_ref());
-        #[cfg(lithia_loom)]
-        return f(self.0.lock().as_ref());
-    }
-
     /// Puts `value` in place of the current value and returns that, if this cell holds the only
     /// reference to it; otherwise returns `value`, the cell unchanged.
     pub(crate) fn replace_unique(&self, value: T) -> Result<T, T> {
