@@ -50,6 +50,7 @@ A reader of some ports allocates twice at creation (its box and its reads); +7.5
 
 Rust has no visibility between two crates short of public; whatever lithion calls, a user crate can
 call. Options and the recommendation are in [`ADOPTION.md`](ADOPTION.md). **Decided in part** (the
-maintainer, 2026-12-01): the port API lives in a module whose name carries lithia's version, so any
-crate naming it, lithion included, breaks loudly at every release. How the name is generated, the
-feature gate and the consumer's macro are open.
+maintainer, 2026-12-01): the port API lives in a module whose name changes with it, so any crate
+naming it, lithion included, breaks loudly; the name is a hash of the API's outline rather than
+lithia's version, so it moves when the surface does. How the hash is made and checked, the feature
+gate and the consumer's macro are open.
