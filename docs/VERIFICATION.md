@@ -12,7 +12,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 | Compile errors (spec §4.6), one case per row; `node!`'s expansions, one snapshot per body form | `crates/validation/tests/ui`; `crates/macro/snapshots` | `ci.yml` |
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
 | Loom models of the real engine, one module per area | `crates/test/tests/loom` | `ci.yml` at bound 3, `extended.yml` at bound 4 |
-| TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`; the three largest in `extended.yml`, `MCDiamond` for 270 minutes |
+| TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`; the eight largest in `extended.yml`, `MCDiamond` for 270 minutes |
 | Kept mutations, cargo-mutants | `.github/scripts/mutations.py`, `.github/scripts/mutants.py` | `extended.yml`; cargo-mutants weekly, or on given files by a manual run |
 | Stress runs of every test binary | `.github/scripts/stress.sh` | `extended.yml`, on Linux x86-64 and ARM and macOS |
 | Miri | `extended.yml` | unit tests, validation cases and edge-case tests |
@@ -41,7 +41,7 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 54, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 60, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
@@ -153,8 +153,9 @@ These make nothing fail, and are harmless:
 ## Mutations
 
 `.github/scripts/mutations.py` keeps each mutation as code, applies it to a copy of the workspace and
-runs the test named for it, which must fail; `--list` names them. W1–W8 cover the protocol, F1–F5 the
-fast path, S1–S3 support's walks, M1 a sweep's marks, R1–R4 rises and falls without the sweep lock,
+runs the test named for it, which must fail; `--list` names them. W1–W15 cover the protocol, W9 and
+W11–W15 of them the walk cut-off and W10 the one-step end; F1–F5 and F7 the fast path and the runs a
+`flush` keeps, C1 a reused run control, B1–B2 tokens held inline, S1–S3 support's walks, M1 a sweep's marks, R1–R4 rises and falls without the sweep lock,
 K1–K3 the wakes that end a stopped, retired or freed run, Q1–Q3 the comparator a node takes by
 default, and D1–D2 the drop threads and the runtime drops run in. Two survive, both equivalent to
 the original: W3 releases a write to a child linked after the write's framing, which waits on the

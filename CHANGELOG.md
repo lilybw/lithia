@@ -83,6 +83,8 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 | 7.1, 7.2, 11.4 | A node linked under a source whose unframed write is under way, or a seed landing in its region in that epoch, frames the write again from the source first, so Case N still runs once with its parents settled. Clearing the flag alone is unsound. | scheduling research H16, TLA+, loom |
 | 7.3, 11.4 | A run that ends at its first poll ends in one lock section, before the drain that releases its children, so another thread may see its node idle while the release is on the way; its tokens still close after the drain. A model step `T_End` is added to the scheduling model. | scheduling research H5 (`run-sections`) |
 | 7.3 | A run's control is passed on to the run that follows it only once nothing else refers to it, and its cancel flag is reset first, so a superseded run's cancel flag never reaches its successor. Removing the reset fails `the_run_after_a_superseded_one_publishes`. | scheduling research H7 (`run-reuse`) |
+| 3, 7.1, 7.2, 11.3 | `lithia::test::settled` also waits while an unframed write may still reach the node's subtree, as it waited for a framed one, and a wave framed again stays recorded at its source until its epoch settles. Without it, `settled` on a node two levels below a solo source returned before the write reached it. | edge tests; loom |
+| 11.4 | TLA+: every scheduling model now models the one-step end and the walk cut-off, as the engine always takes them; new models `MCReflowSync`, `MCCreateFramed`, `MCCreatorFramed` and the `MCCut` models. Every mutation in the models' tables still fails a model. | TLA+ |
 
 ## 0.4.0
 
