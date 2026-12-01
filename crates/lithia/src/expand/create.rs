@@ -18,7 +18,7 @@ use crate::graph::epoch::Scope;
 use crate::graph::ids::{self, Atomic, NodeId, RunId, Stamp, WriterId};
 use crate::graph::lineage::Lineage;
 use crate::graph::node::{
-    Body, BodySlot, BoxFut, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched, SchedGuard,
+    Body, BodySlot, BoxFut, ChainRoot, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched, SchedGuard,
     TypedNodeRef, WeakNodeRef, phase,
 };
 use crate::handles::{DerivedNode, NodeHandle, SourceNode};
@@ -191,6 +191,7 @@ fn new_node<K: NodeValue>(
     }
     parents.sort_by_key(|p: &NodeRef| p.header().id);
     let parent_ids: Box<[NodeId]> = parents.iter().map(|p: &NodeRef| p.header().id).collect();
+    let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
     let run: Option<Arc<RunControl>> = context::creating_run();
     let scope: Arc<Scope> = context::current_scope();
     let creator: Option<NodeId> = run.as_ref().and_then(|r: &Arc<RunControl>| r.node_id);
@@ -266,6 +267,7 @@ fn new_node<K: NodeValue>(
             },
             keyed: KeyedState { key, inputs: Mutex::new(inputs), undecided: AtomicBool::new(false) },
             diag: DiagState::new(warn_first_run),
+            chain_root,
         },
         value: ArcCell::new(Some(Arc::new(value))),
         body: Mutex::new(body),

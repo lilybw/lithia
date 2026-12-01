@@ -320,6 +320,27 @@ impl Epoch {
         self.sub_inc();
     }
 
+    /// Counts one more open entry unless the epoch has settled; true if it did.
+    pub(crate) fn try_open_token(&self) -> bool {
+        let mut seen: usize = self.own.load(Ordering::SeqCst);
+        loop {
+            if seen == 0 {
+                return false;
+            }
+            match self.own.compare_exchange(seen, seen + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => break,
+                Err(now) => seen = now,
+            }
+        }
+        self.sub_inc();
+        true
+    }
+
+    /// Whether every open entry has closed; a settled epoch never opens one again.
+    pub(crate) fn has_settled(&self) -> bool {
+        self.own.load(Ordering::SeqCst) == 0
+    }
+
     /// Closes one open entry; the last one settles the epoch.
     pub(crate) fn close_token(&self) {
         self.close_tokens(1);

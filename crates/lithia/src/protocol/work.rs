@@ -18,12 +18,15 @@ pub(crate) struct Release {
     pub(super) hold: Option<NodeRef>,
     /// The parent's subscribers when the release was gathered: those its obligation counted.
     pub(super) children: Children,
-    /// The epoch released; the entries the release reaches hold it.
+    /// The epoch released; the entries a counted release reaches hold it.
     pub(super) epoch: EpochId,
     /// Change stamp to compare against each child's last run, or 0.
     pub(super) carry: Stamp,
     pub(super) writers: WriterSet,
     pub(super) origin: Option<&'static Site>,
+    /// `None` if the children were counted for it; else its epoch, held, as an uncounted release
+    /// opens the entries a change needs there (spec §7.2, Releasing).
+    pub(super) uncounted: Option<Arc<Epoch>>,
 }
 
 impl Release {
@@ -38,6 +41,7 @@ impl Release {
             carry: record.carry,
             writers: record.writers.clone(),
             origin: None,
+            uncounted: (!record.framed).then(|| record.epoch.clone()),
         }
     }
 }
@@ -49,6 +53,7 @@ pub(super) fn release_or_fold(entries: &mut Entries, from: &NodeRef, record: &Se
         Some(entry) => {
             entry.carry = entry.carry.max(record.carry);
             entry.writers.union(&record.writers);
+            entry.framed |= record.framed;
             false
         }
         None => {
@@ -194,7 +199,8 @@ pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
         let mut batch: Vec<Release> = Vec::new();
         while !work.releases.is_empty() {
             std::mem::swap(&mut batch, &mut work.releases);
-            for Release { from, hold, children, epoch, carry, writers, origin } in batch.drain(..) {
+            for Release { from, hold, children, epoch, carry, writers, origin, uncounted } in batch.drain(..) {
+                let carry: Carry<'_> = Carry { stamp: carry, uncounted: uncounted.as_ref() };
                 release_children(from, children, epoch, carry, &writers, origin, &mut work);
                 if let Some(node) = hold {
                     work.keep(node);
@@ -338,6 +344,7 @@ mod tests {
                 carry: Stamp::NONE,
                 writers: WriterSet::default(),
                 origin: None,
+                uncounted: None,
             }
         }
 
