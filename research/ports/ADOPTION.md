@@ -11,7 +11,7 @@ carries what the experiments judged *adopt*, combined from `nightly`, with:
   hands a reader, and the reserved ports; a CHANGELOG row; the PDF;
 - `docs/tla`: the port constants and models, on whatever `docs/tla` rc.2 ends with, every old count
   kept, and the racing `MCPorts` run in `extended.yml`;
-- the edge tests, the loom model and kept mutations P1–P4 and those of `reserved`;
+- the edge tests, the loom model and kept mutations P1–P8;
 - `check.py full`, the extended run, and `measure.py overhead` against `nightly` within ±0.5%;
 - the API decided below.
 

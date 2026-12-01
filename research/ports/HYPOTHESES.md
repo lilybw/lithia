@@ -31,8 +31,9 @@ lithion's fallback.
 A node's status (ready, pending, failed, ghost) and its failure each a port of their own, reserved
 past the value ports, which lithia keeps but does not expose as ports: lithion reads them as a cell's
 `status` and `failure`. A reader of one runs when it changes and only then. At risk: what a failure's
-release carries (spec §9.2), children reading a whole cell. **Go** (the maintainer, 2026-12-01;
-experiment `reserved`).
+release carries (spec §9.2), children reading a whole cell. **Go** (the maintainer, 2026-12-01:
+"status as a reserved port, and a failure port too", kept by lithia without exposing them as
+ports; experiment `reserved`).
 
 ## PH5: framing only readers of changed ports
 
