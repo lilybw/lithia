@@ -295,6 +295,27 @@ MUTATIONS: list[Mutation] = [
         "                            || false) =>\n",
         "edge", "a_node_failing_through_its_parent_again_stays_failed",
     ),
+    Mutation(
+        "W16", "Every unframed write pruning its root's whole wave list, so a burst checks waves a quadratic number of times",
+        "crates/lithia/src/graph/sched.rs",
+        "        self.prune_waves();\n        self.waves.push(wave);\n",
+        "        self.waves.retain(|wave: &Wave| wave.under_way().is_some());\n        self.waves.push(wave);\n",
+        "lib", "a_burst_of_unframed_writes_checks_each_wave_a_few_times",
+    ),
+    Mutation(
+        "W17", "Settled waves left listed behind one still under way",
+        "crates/lithia/src/graph/sched.rs",
+        "        if self.waves.len() >= 2 * self.waves_floor.max(4) {\n",
+        "        if false && self.waves.len() >= 2 * self.waves_floor.max(4) {\n",
+        "lib", "settled_waves_behind_one_under_way_go",
+    ),
+    Mutation(
+        "W18", "Settled waves left listed until the list doubles, so a burst's waves outlive it",
+        "crates/lithia/src/graph/sched.rs",
+        "        self.waves.drain(..settled);\n",
+        "        let _: usize = settled;\n",
+        "lib", "a_burst_of_unframed_writes_checks_each_wave_a_few_times",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

@@ -59,9 +59,7 @@ fn written_children(node: &NodeRef, epoch: &Arc<Epoch>, stamp: Stamp, framing: F
     let mut guard: SchedGuard<'_> = node.header().lock_sched();
     let unframed: bool = framing == Framing::CutOff && guard.solo;
     if unframed {
-        // Waves of earlier writes whose epochs have settled go; few are ever under way at once.
-        guard.waves.retain(|wave: &Wave| wave.under_way().is_some());
-        guard.waves.push(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp, reframed: false });
+        guard.add_wave(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp, reframed: false });
     }
     (guard.children(), unframed)
 }
