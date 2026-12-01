@@ -17,8 +17,8 @@ use crate::graph::ids::NodeId;
 use crate::graph::node::{Header, NodeRef, WeakNodeRef};
 use crate::testing::progress::{self, SettleSeq};
 
-/// Delivers the pending batch, then waits until every run in the node's subtree, which follows
-/// its runs' creations and writes, has ended. Unstable. `lithia::test::settled(&user).await;`
+/// Delivers the pending batch, then waits until no write is on its way to the node's subtree and every
+/// run in it, following creations and writes, has ended. Unstable. `lithia::test::settled(&user).await;`
 pub async fn settled<N: Readable>(node: &N) {
     if let Some((batch, target)) = crate::protocol::take_pending() {
         crate::protocol::deliver(&target, batch);
@@ -64,8 +64,8 @@ pub async fn live_nodes() -> usize {
     scope.live.load(Ordering::SeqCst)
 }
 
-/// Whether `root`, its descendants and the nodes their runs created or wrote have no work left,
-/// checked parents first so an idle parent has already delivered to its children.
+/// Whether `root`, its descendants and the nodes their runs created or wrote have no work left and
+/// no unframed write on its way, checked parents first so an idle parent has delivered (spec §7.2).
 fn subtree_quiet(root: &NodeRef) -> bool {
     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
     let mut stack: Vec<NodeRef> = vec![root.clone()];
@@ -81,4 +81,5 @@ fn subtree_quiet(root: &NodeRef) -> bool {
         closure.insert(header.id, node);
     }
     closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
+        && !closure.values().any(crate::graph::header::wave_under_way)
 }

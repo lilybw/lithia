@@ -231,8 +231,8 @@ pub fn work_until(stop: &loom::sync::atomic::AtomicBool) {
     }
 }
 
-/// Whether `node` and its descendants hold no open entry and no run, queued or in flight;
-/// checked parents first, so an idle parent has already delivered to its children.
+/// Whether `node` and its descendants hold no open entry, no run, queued or in flight, and no unframed
+/// write on its way; checked parents first, so an idle parent has delivered to its children.
 pub fn quiet<N: Readable>(node: &N) -> bool {
     let root: NodeRef = node.__lithia_node().0;
     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
@@ -246,6 +246,7 @@ pub fn quiet<N: Readable>(node: &N) -> bool {
         closure.insert(id, node);
     }
     closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
+        && !closure.values().any(crate::graph::header::wave_under_way)
 }
 
 impl ModelScope {

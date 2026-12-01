@@ -61,7 +61,7 @@ fn written_children(node: &NodeRef, epoch: &Arc<Epoch>, stamp: Stamp, framing: F
     if unframed {
         // Waves of earlier writes whose epochs have settled go; few are ever under way at once.
         guard.waves.retain(|wave: &Wave| wave.under_way().is_some());
-        guard.waves.push(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp });
+        guard.waves.push(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp, reframed: false });
     }
     (guard.children(), unframed)
 }

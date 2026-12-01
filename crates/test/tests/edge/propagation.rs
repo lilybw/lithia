@@ -744,6 +744,25 @@ async fn the_run_after_a_superseded_one_publishes() {
     assert_eq!(*slow.get(), 30);
 }
 
+#[lithia::test(flavor = "current_thread")]
+async fn settled_waits_for_an_unframed_write_still_above_the_node() {
+    // A write to a solo chain goes unframed, so `c` has no entry until the runs above it reach it;
+    // `settled` delivers the write and waits for it all the same (spec §7.2, Framing).
+    let s: SourceNode<u32> = node!(0);
+    let a: DerivedNode<u32> = node!(|s| *s.get() + 1);
+    let b: DerivedNode<u32> = node!(|a| *a.get() + 1);
+    let c: DerivedNode<u32> = node!(|b| *b.get() + 1);
+    lithia::flush().await;
+    s.set(1);
+    lithia::test::settled(&c).await;
+    assert_eq!(*c.get(), 4, "settled before the write reached it");
+    // Delivered by a plain thread, before the call, it is waited for too.
+    let writer: SourceNode<u32> = s.clone();
+    std::thread::spawn(move || writer.set(2)).join().expect("the writing thread panicked");
+    lithia::test::settled(&c).await;
+    assert_eq!(*c.get(), 5, "settled before the detached write reached it");
+}
+
 #[lithia::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends() {
     // The reflow's entry waits for the run in flight, whose end at its first poll queues the next

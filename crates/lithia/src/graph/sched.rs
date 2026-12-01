@@ -72,6 +72,8 @@ pub(crate) struct Wave {
     pub(crate) epoch: std::sync::Weak<Epoch>,
     pub(crate) id: EpochId,
     pub(crate) stamp: Stamp,
+    /// A link or a seed framed it again: never again, though it stays listed while under way.
+    pub(crate) reframed: bool,
 }
 
 impl Wave {
@@ -165,17 +167,22 @@ impl Sched {
         }
     }
 
-    /// Takes the waves still under way in `epoch`, or in any epoch if `epoch` is `None`, dropping
-    /// those whose epoch has settled.
+    /// Takes the waves under way in `epoch`, or in any epoch if `epoch` is `None`, that were not
+    /// taken before, dropping those whose epoch has settled.
     pub(crate) fn take_waves(&mut self, epoch: Option<EpochId>) -> Vec<Wave> {
         if self.waves.is_empty() {
             return Vec::new();
         }
         self.waves.retain(|wave: &Wave| wave.under_way().is_some());
-        let (taken, kept): (Vec<Wave>, Vec<Wave>) = std::mem::take(&mut self.waves)
-            .into_iter()
-            .partition(|wave: &Wave| epoch.is_none_or(|id: EpochId| wave.id == id));
-        self.waves = kept;
+        let mut taken: Vec<Wave> = Vec::new();
+        for wave in &mut self.waves {
+            if !wave.reframed && epoch.is_none_or(|id: EpochId| wave.id == id) {
+                // Taken once; still listed until its epoch settles, so `settled` waits for the write
+                // while it is framed again (spec §7.2, Framing).
+                wave.reframed = true;
+                taken.push(Wave { epoch: wave.epoch.clone(), id: wave.id, stamp: wave.stamp, reframed: true });
+            }
+        }
         taken
     }
 
