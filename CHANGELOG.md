@@ -25,7 +25,7 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 | 10.1 | A new writer registers under the sweep lock and, when supported, holds again what support let go of downstream of its targets; that node was freed once its other holder went, while the writer still wrote its input. | TLA+; edge tests |
 | 10.1 | Walks run only while support has let go of a node that still lives, so a rise or a new writer costs a lock and no walk in the common case. | design |
 | 8, 12 | A `batches = WHOLE` node waits for at most 64 epochs: once that many have become ready while it waits, it runs on them as under `batches = PARTIAL`, and warns once per site. | review |
-| 12 | The rerun-rate warning's default is 50 000 runs a second; a healthy node reruns 40 000–140 000 times a second. | benchmarks |
+| 12 | The rerun-rate warning's default is 50 000 runs a second; one node driven as fast as `flush` allows reruns about 780 000 times a second. | benchmarks |
 | 11.4 | A TLA+ model of node lifetimes beside the scheduling model, both checked with TLC in CI; TLC gates a release. A random differential test, 65 loom models, three more kept mutations. | review |
 | 1 | lithia is licensed under the Mozilla Public License 2.0; up to v0.4.0 it was GPL-2.0-or-later. | review |
 | 6.3 | A deferred function that panics is caught and logged, and returns its scope's token however it ends; `flush` waited forever after one. | review |
