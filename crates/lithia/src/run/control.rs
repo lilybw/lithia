@@ -63,6 +63,56 @@ impl RunControl {
         }
     }
 
+    /// A control for a new run of the node `node` refers to, which takes `node` over: `kept`, which
+    /// an ended run left, or a new one.
+    pub(crate) fn for_run(
+        kept: Option<Arc<RunControl>>,
+        node: WeakNodeRef,
+        header: &Header,
+        expected: RunId,
+    ) -> Arc<RunControl> {
+        if let Some(mut kept) = kept
+            && let Some(control) = Arc::get_mut(&mut kept)
+        {
+            control.renew(node, header, expected);
+            return kept;
+        }
+        Arc::new(RunControl::new(node, Some(header.id), header.scope.clone(), expected))
+    }
+
+    /// Readies an ended run's control for another run, which its exclusive borrow shows nothing else
+    /// can see; false, and left as it is, if the run created, suppressed or waited (spec §7.3 item 4).
+    pub(crate) fn reset(&mut self) -> bool {
+        let creations: &mut Creations = self.creations.get_mut();
+        if creations.lineage.is_some()
+            || !creations.counts.is_empty()
+            || self.suppress.get().is_some()
+            || self.waker.get_mut().is_some()
+        {
+            return false;
+        }
+        drop(self.scope.take());
+        // Published to the next run's other threads by the scheduling lock its start takes.
+        self.id.store(RunId::NONE, Ordering::Relaxed);
+        self.cancelled.store(false, Ordering::Relaxed);
+        self.first_done.store(false, Ordering::Relaxed);
+        self.yielded.store(false, Ordering::Relaxed);
+        self.stamp.store(Stamp::NONE, Ordering::Relaxed);
+        true
+    }
+
+    /// Gives a reset control to a run of the node `node` refers to, keeping the scope it shares with
+    /// the last run; the run's only reference to its node is `node`, which it takes over.
+    pub(crate) fn renew(&mut self, node: WeakNodeRef, header: &Header, expected: RunId) {
+        self.node = node;
+        self.node_id = Some(header.id);
+        // The node's own scope, unless it is the one kept (spec §11.3).
+        if !Arc::ptr_eq(&self.home, &header.scope) {
+            self.home = header.scope.clone();
+        }
+        self.expected = expected;
+    }
+
     /// Sets, once, the nodes this run leaves alone.
     pub(crate) fn set_suppress(&self, nodes: Vec<NodeId>) {
         let _ = self.suppress.set(nodes);

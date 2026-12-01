@@ -39,8 +39,9 @@ pub(super) enum RunState<K: NodeValue> {
 pub(crate) struct RunFuture<K: NodeValue> {
     /// The runtime its task runs on, for the fast path.
     pub(super) runtime: crate::exec::fast_path::RuntimeKey,
-    /// Entered around every poll, so no poll clones the run's control; its target holds it.
-    pub(super) frame: Frame,
+    /// Entered around every poll, so no poll clones the run's control; its target holds it. None
+    /// once the run has ended and left its control to the next run.
+    pub(super) frame: Option<Frame>,
     pub(super) state: RunState<K>,
     pub(super) polls: u32,
 }
@@ -94,20 +95,32 @@ fn prepare<K: NodeValue>(node: &Node<K>, shared: &Arc<RunControl>) -> RunState<K
 }
 
 impl<K: NodeValue> RunFuture<K> {
-    /// A run of the node `node` refers to, made with that node's header; the run takes `node` over.
-    pub(crate) fn new(node: WeakNodeRef, header: &Header) -> RunFuture<K> {
+    /// A run of the node `node` refers to, made with that node's header and the control `kept` an
+    /// ended run left, if any; the run takes `node` over.
+    pub(crate) fn new(node: WeakNodeRef, header: &Header, kept: Option<Arc<RunControl>>) -> RunFuture<K> {
         let expected: RunId = if header.kind == crate::graph::node::Kind::AsyncSource {
             header.block_run.load(Ordering::SeqCst)
         } else {
             RunId::NONE
         };
-        let shared: Arc<RunControl> = Arc::new(RunControl::new(node, Some(header.id), header.scope.clone(), expected));
+        let shared: Arc<RunControl> = RunControl::for_run(kept, node, header, expected);
         RunFuture {
             runtime: crate::exec::fast_path::runtime_key(header),
-            frame: Frame::new(Target::Run(shared)),
+            frame: Some(Frame::new(Target::Run(shared))),
             state: RunState::Init,
             polls: 0,
         }
+    }
+
+    /// The control of the ended run, reset for the next one, if nothing else holds it (spec §7.3 item 4).
+    pub(crate) fn ended_control(&mut self) -> Option<Arc<RunControl>> {
+        if !matches!(self.state, RunState::Done) {
+            return None;
+        }
+        let mut shared: Arc<RunControl> = self.frame.take()?.into_run()?;
+        // Otherwise it drops here, as it would with the run, since it serves no other.
+        let reusable: bool = Arc::get_mut(&mut shared).is_some_and(RunControl::reset);
+        reusable.then_some(shared)
     }
 
     /// Polls the run once; `held`, a strong reference to its node that the caller holds across the
@@ -127,7 +140,9 @@ impl<K: NodeValue> RunFuture<K> {
         match &open {
             Some(open) => {
                 closes.close();
-                open.run(cx, &mut std::collections::VecDeque::new());
+                // An ended run's control serves the first run polled after it here.
+                let kept: Option<Arc<RunControl>> = self.ended_control();
+                open.run(cx, &mut std::collections::VecDeque::new(), kept);
             }
             None => crate::exec::fast_path::close_later(closes),
         }
@@ -146,10 +161,11 @@ impl<K: NodeValue> Future for RunFuture<K> {
 impl<K: NodeValue> RunFuture<K> {
     fn poll_run(&mut self, cx: &mut Context<'_>, held: Option<&NodeRef>) -> (Poll<()>, Tokens) {
         let RunFuture { frame, state, polls, .. } = self;
-        let shared: &Arc<RunControl> = control(frame);
-        if matches!(state, RunState::Done) {
+        // A run that left its control to the next one has ended too.
+        let (false, Some(frame)) = (matches!(state, RunState::Done), frame.as_ref()) else {
             return (Poll::Ready(()), Tokens::new());
-        }
+        };
+        let shared: &Arc<RunControl> = control(frame);
         // Only a run that can suspend is woken: a synchronous body ends within its first poll.
         if matches!(state, RunState::Item(_) | RunState::Items(_)) {
             shared.set_waker(cx.waker());
@@ -268,9 +284,10 @@ impl<K: NodeValue> Drop for RunFuture<K> {
         }
         // Dropped before finishing: the runtime shut down (spec §11.3).
         let state: RunState<K> = std::mem::replace(&mut self.state, RunState::Done);
-        let shared: &Arc<RunControl> = control(&self.frame);
-        let closes: Tokens = match shared.node.upgrade() {
-            Some(node) => protocol::abandon(&node, shared),
+        // A run not done still holds its frame: only an ended run leaves it.
+        let shared: Option<&Arc<RunControl>> = self.frame.as_ref().map(control);
+        let closes: Tokens = match shared.and_then(|shared: &Arc<RunControl>| Some((shared.node.upgrade()?, shared))) {
+            Some((node, shared)) => protocol::abandon(&node, shared),
             None => Tokens::new(),
         };
         crate::lifetime::drops::drop_later(state, None);
@@ -285,14 +302,11 @@ impl<K: NodeValue> Node<K> {
         let mut displaced: Displaced<K> = Displaced::default();
         {
             let _write: MutexGuard<'_, ()> = header.write.lock();
-            let current: Option<Arc<K>> = self.value.load_full();
-            match current {
-                Some(current)
-                    if !run.is_cancelled() && header.runs.load(Ordering::SeqCst) == run.id() && !header.is_ghost() =>
-                {
-                    let _ = self.commit(&current, value, Commit::Item(run), &mut displaced);
-                }
-                _ => displaced.discarded = Some(value),
+            // A node with no value is a ghost, which the check below finds first (spec §10.5).
+            if !run.is_cancelled() && header.runs.load(Ordering::SeqCst) == run.id() && !header.is_ghost() {
+                let _ = self.commit(value, Commit::Item(run), &mut displaced);
+            } else {
+                displaced.discarded = Some(value);
             }
         }
         displaced.release(header.runtime.as_ref());

@@ -101,13 +101,15 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     fn header(&self) -> &Header;
     /// Spawns a run task on the node's runtime.
     fn spawn_run(self: Arc<Self>);
-    /// Polls the node's next run once here, which takes `weak` over and borrows `node`, this node,
-    /// for the poll; the run, boxed, if it did not finish (spec §10.1, §11.4 step 4).
+    /// Polls the node's next run once here, which takes `weak` over, borrows `node`, this node, for
+    /// the poll, and takes the control `kept` an ended run left, leaving its own in turn; the run,
+    /// boxed, if it did not finish (spec §10.1, §11.4 step 4).
     fn run_here(
         &self,
         node: &NodeRef,
         weak: WeakNodeRef,
         cx: &mut std::task::Context<'_>,
+        kept: &mut Option<Arc<crate::run::RunControl>>,
     ) -> Option<crate::exec::fast_path::RunTask>;
     /// The node as `Any`, borrowed, to reach its value type.
     fn as_any(&self) -> &(dyn std::any::Any + Send + Sync);
@@ -134,7 +136,7 @@ impl<K: NodeValue> AnyNode for Node<K> {
         let runtime: Option<Handle> = self.header.runtime.clone();
         let typed: WeakTypedNodeRef<K> = Arc::downgrade(&self);
         let weak: WeakNodeRef = typed;
-        let future: crate::run::RunFuture<K> = crate::run::RunFuture::new(weak, &self.header);
+        let future: crate::run::RunFuture<K> = crate::run::RunFuture::new(weak, &self.header, None);
         drop(self);
         crate::exec::spawn::spawn(runtime.as_ref(), future, crate::exec::spawn::Orphan::Drop);
     }
@@ -144,11 +146,15 @@ impl<K: NodeValue> AnyNode for Node<K> {
         node: &NodeRef,
         weak: WeakNodeRef,
         cx: &mut std::task::Context<'_>,
+        kept: &mut Option<Arc<crate::run::RunControl>>,
     ) -> Option<crate::exec::fast_path::RunTask> {
-        let mut future: crate::run::RunFuture<K> = crate::run::RunFuture::new(weak, &self.header);
+        let mut future: crate::run::RunFuture<K> = crate::run::RunFuture::new(weak, &self.header, kept.take());
         // `RunFuture` is `Unpin`, so it may move into a box after this poll.
         match future.poll_with(cx, Some(node)) {
-            std::task::Poll::Ready(()) => None,
+            std::task::Poll::Ready(()) => {
+                *kept = future.ended_control();
+                None
+            }
             std::task::Poll::Pending => Some(Box::pin(future)),
         }
     }
@@ -174,6 +180,7 @@ pub(crate) enum Commit<'a> {
 
 /// Values a commit displaced, dropped once the write lock is released.
 pub(crate) struct Displaced<K> {
+    /// A value `equals` or a superseded run discarded, or the old value a commit replaced in place.
     pub(crate) discarded: Option<K>,
     pub(crate) previous: Option<Arc<K>>,
 }
@@ -196,23 +203,24 @@ impl<K: NodeValue> Displaced<K> {
     }
 }
 
+/// Largest value replaced inside its `Arc`, so the write lock is held about as long as a pointer swap.
+const IN_PLACE_LIMIT: usize = 32;
+
 impl<K: NodeValue> Node<K> {
-    /// Lands `next` over `current` under the node's write lock, unless the comparator finds them
-    /// equal; returns the change's stamp (spec §6.1, §6.4).
-    pub(crate) fn commit(
-        &self,
-        current: &Arc<K>,
-        next: K,
-        commit: Commit<'_>,
-        displaced: &mut Displaced<K>,
-    ) -> Option<Stamp> {
+    /// Lands `next` over the current value under the node's write lock, unless the comparator finds
+    /// them equal; returns the change's stamp (spec §6.1, §6.4).
+    pub(crate) fn commit(&self, next: K, commit: Commit<'_>, displaced: &mut Displaced<K>) -> Option<Stamp> {
         let header: &Header = &self.header;
-        let equal: bool = match self.comparator() {
-            Some(equals) => {
-                let _guard: ClosureGuard = ClosureGuard::enter();
-                equals.equal(current, &next)
-            }
-            None => false,
+        // Compared in place; whether a reader shares the value decides how it is replaced below.
+        let (equal, shared): (bool, bool) = match self.comparator() {
+            Some(equals) => self.value.with_arc(|current: Option<&Arc<K>>| match current {
+                Some(current) => {
+                    let _guard: ClosureGuard = ClosureGuard::enter();
+                    (equals.equal(current, &next), Arc::strong_count(current) > 1)
+                }
+                None => (false, true),
+            }),
+            None => (false, false),
         };
         if let Commit::Item(_) = commit {
             header.clear_bits(phase::PENDING);
@@ -226,7 +234,7 @@ impl<K: NodeValue> Node<K> {
             header.runs.advance(Ordering::SeqCst);
             header.clear_pending_failed();
         }
-        displaced.previous = self.value.swap(Some(Arc::new(next)));
+        self.replace(next, shared, displaced);
         let stamp: Stamp = crate::graph::ids::stamp();
         debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
         // Readers load it with at least acquire ordering.
@@ -236,6 +244,24 @@ impl<K: NodeValue> Node<K> {
         }
         header.notify_changes();
         Some(stamp)
+    }
+
+    /// Stores `next` as the value: inside the current `Arc` when no reader holds it and the old
+    /// value drops inline, so nothing is allocated or freed (spec §10.3); else in a new `Arc`.
+    fn replace(&self, next: K, shared: bool, displaced: &mut Displaced<K>) {
+        let next: K =
+            if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && crate::lifetime::drops::drops_inline::<K>() {
+                match self.value.replace_unique(next) {
+                    Ok(old) => {
+                        displaced.discarded = Some(old);
+                        return;
+                    }
+                    Err(next) => next,
+                }
+            } else {
+                next
+            };
+        displaced.previous = self.value.swap(Some(Arc::new(next)));
     }
 
     pub(crate) fn is_unit() -> bool {

@@ -8,6 +8,9 @@ use super::*;
 /// Runs to wake once a step's locks are released.
 pub(super) type Wakes = Vec<Arc<RunControl>>;
 
+/// Runs a step readies; most ready one, held inline, so they allocate nothing.
+pub(crate) type Spawns = smallvec::SmallVec<[NodeRef; 1]>;
+
 /// A parent telling its waiting children that it settled an epoch.
 pub(crate) struct Release {
     pub(super) from: NodeId,
@@ -67,7 +70,7 @@ impl RunSlot {
 /// Actions gathered under locks and carried out after unlocking.
 pub(crate) struct Work {
     pub(super) releases: Vec<Release>,
-    pub(super) spawns: Vec<NodeRef>,
+    pub(super) spawns: Spawns,
     pub(super) wakes: Wakes,
     pub(super) closes: Tokens,
     pub(super) diags: Vec<Diag>,
@@ -104,7 +107,7 @@ impl Default for Work {
     fn default() -> Work {
         Work {
             releases: Vec::new(),
-            spawns: Vec::new(),
+            spawns: Spawns::new(),
             wakes: Vec::new(),
             closes: Tokens::new(),
             diags: Vec::new(),
@@ -137,7 +140,9 @@ impl Work {
         // Every part is named, so a part added later does not compile until it is weighed here.
         let Work { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns }: &Work = self;
         releases.capacity() == 0
-            && spawns.capacity() == 0
+            // Held inline, a run readied would be forgotten with it, as tokens would.
+            && spawns.is_empty()
+            && !spawns.spilled()
             && wakes.capacity() == 0
             && closes.owns_nothing()
             && diags.capacity() == 0
@@ -218,7 +223,7 @@ pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
         crate::lifetime::support::release_generation(std::mem::take(&mut work.released));
     }
     if !(work.spawns.is_empty() && work.resumes.is_empty()) {
-        let mut spawns: Vec<NodeRef> = std::mem::take(&mut work.spawns);
+        let mut spawns: Spawns = std::mem::take(&mut work.spawns);
         for weak in std::mem::take(&mut work.resumes) {
             if let Some(node) = weak.upgrade()
                 && queue_if_runnable(&node)
@@ -401,10 +406,16 @@ mod tests {
         work.closes.push(counted.epochs[0].clone());
         assert!(!work.allocates_nothing());
         drain(work);
+        // One run readied is held inline, and forgetting it would leak the node.
+        let mut work: Work = Work::default();
+        work.spawns.push(counted.node());
+        assert!(!work.allocates_nothing());
+        work.spawns.clear();
+        drop(work);
         // A part that has held something keeps its buffer, which forgetting the step would leak.
         let parts: [fn(&mut Work, &Counted); 8] = [
             |work: &mut Work, counted: &Counted| work.release(counted.release()),
-            |work: &mut Work, counted: &Counted| work.spawns.push(counted.node()),
+            |work: &mut Work, counted: &Counted| work.spawns.extend([counted.node(), counted.node()]),
             |work: &mut Work, counted: &Counted| work.wakes.push(counted.controls[0].clone()),
             |work: &mut Work, _: &Counted| work.diags.push(Diag::Superseded { site: &SITE, run: RunId::NONE }),
             |work: &mut Work, counted: &Counted| work.keep.push(counted.node()),
