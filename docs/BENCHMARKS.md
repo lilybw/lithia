@@ -57,11 +57,12 @@ fastest to the slowest as a band, and the lock's hold and wait under `--stats`.
 
 ## Current figures
 
-Measured on 1.0.0-rc.2 (`verify/rc2`, 7d9be9a, the final engine) against 1.0.0-rc.1 (`origin/nightly`,
+Measured on 1.0.0-rc.2 (`verify/rc2` at 7d9be9a) against 1.0.0-rc.1 (`origin/nightly`,
 bae97ab), in separate worktrees, as medians of three `cargo bench -p lithia-bench` runs alternated between
-the builds (2026-12-01); the last column gives rc.2's change. The container has two shared cores, so run-to-run
-noise is about ±5%: a change under that, or between ranges that overlap, is "within noise". `--bench allocs`
-ran once per build, and its counts are deterministic. `crates/bench` is the same in both builds.
+the builds (2026-12-01); the last column gives rc.2's change. The container has two shared cores, so
+run-to-run noise is about ±5%: a change under that, or between ranges that overlap, is "within noise".
+`--bench allocs` ran once per build, and its counts are deterministic. `crates/bench` is the same in both
+builds.
 
 | Benchmark | What it measures | Result | Change |
 | --- | --- | --- | --- |
@@ -84,30 +85,29 @@ ran once per build, and its counts are deterministic. `crates/bench` is the same
 | Last-handle drops | The `helper(&x.accessor())` idiom on a supported node, one thread; two | 0.42 µs; 0.42 µs | within noise; −66% |
 | Allocations | Per run on a chain; per child run on a fan-out; per outside write; per node created | 0.1; 0.1; 7.0; 9.2 | from 3.2; 2.5; 11.0; 10.6 |
 
-- Every row that moved beyond noise moved in rc.2's favour, except the mesh's run count below. Two earlier regressions of the rc.2 work are
-  gone: 100 writes with one batch each cost 99 µs against rc.1's 108 µs, and an equal write 56 ns in both
-  builds.
-- The mesh's run count depends on scheduling: three runs gave 23, 24 and 25 against 15, 17 and 19, where
-  the previous measurement of the same engine gave 15 to 19. It stays far below n² = 64.
-- The hub sweep and the scoped-watcher sweep spread several times over between runs (15–55 ms for the
-  hub in rc.2), and rows near 5 µs, such as unchanged keyed rows, are mostly noise; no change is claimed
-  for them.
+- Every row that moved beyond noise moved in rc.2's favour, except the mesh's run count below.
+- The mesh's run count depends on scheduling: rc.2 gave 23, 24 and 25 runs against rc.1's 15, 17 and 19 in
+  these runs, where this row's earlier figures spread from 15 to 24. rc.2 may rerun the mesh a little
+  more; it stays far below n² = 64.
+- The hub sweep and the scoped-watcher sweep spread several times over between runs (15–55 ms for the hub
+  in rc.2), and rows near 5 µs, such as unchanged keyed rows, are mostly noise; no change is claimed for
+  them.
 - 100 writes batched in one lithia task cost about a seventh of what 100 separate batches cost.
-- Clock contention stays mild at this scale: two and four parallel writers cost no more per write than one.
-- Lifetimes are cheap where it matters. The anchoring count adds about 10 ns to a handle's clone and
-  drop, and a last-handle drop stays within its 1 µs budget. Concurrent drops contend on the one sweep
-  lock, which two cores cannot measure.
+- Clock contention stays mild at this scale: two and four parallel writers cost no more per write than
+  one.
+- The anchoring count adds about 10 ns to a handle's clone and drop, and a last-handle drop stays within
+  its 1 µs budget. Concurrent drops contend on the one sweep lock, which two cores cannot measure.
 - Keys pay off when few rows change: with one row changed, a keyed rerun costs about a fifth of rebuilding
-  the rows (72 against 345 µs). When every row changes, refreshing in place costs about a quarter more than
-  rebuilding (421 against 331 µs).
+  the rows (72 against 345 µs). When every row changes, refreshing in place costs about a quarter more
+  than rebuilding (421 against 331 µs).
 - The reader-thread row (a chain run after 64 threads have read each node) was not run again.
 
 ### Cores, rc.1 against rc.2 (16-core desktop)
 
 On a Ryzen 9 7950X3D (16 cores, 32 threads, Windows 11) with the system allocator, rc.2's research build
 (`research/scheduling/rc2`, d5f4709) against rc.1 over 1 to 32 CPUs, as three interleaved repeats of
-`run_all.py --only baseline,rc2`. The data and charts are in `research/scheduling/comparisons/minas-tirith`
-on the `research/scheduling/main` branch.
+`run_all.py --only baseline,rc2`. The data and charts are in
+`research/scheduling/comparisons/minas-tirith` on the `research/scheduling/main` branch.
 
 - Every synchronous case is faster at every core count, and rc.2's times no longer grow with cores: deep
   2.2–2.7 times as fast, diamonds 2–4, tree 2.8–5.7, avoidable 18–33, broad 1.5–1.9; creating nodes 4–12%
