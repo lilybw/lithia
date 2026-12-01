@@ -274,6 +274,27 @@ MUTATIONS: list[Mutation] = [
         "        self.waves.retain(|wave: &Wave| !wave.reframed);\n        taken\n    }\n",
         "loom", "a_node_an_unframed_write_has_yet_to_reach_is_not_quiet",
     ),
+    Mutation(
+        "W13", "Framing that meets an entry an uncounted release opened stopping there instead of upgrading it",
+        "crates/lithia/src/graph/sched.rs",
+        "        let upgrade: bool = self.entries.get(&epoch.id).is_none_or(|entry: &Entry| !entry.framed);\n",
+        "        let upgrade: bool = self.entries.get(&epoch.id).is_none();\n",
+        "loom", "case_n_a_join_created_under_an_unframed_write",
+    ),
+    Mutation(
+        "W14", "A link counting a new node against a parent's uncounted entry, which no counted release meets",
+        "crates/lithia/src/protocol/link.rs",
+        "                .filter(|entry: &&Entry| entry.framed)\n",
+        "",
+        "loom", "case_n_a_join_created_under_an_unframed_write",
+    ),
+    Mutation(
+        "W15", "An uncounted release that carries no change not opening the entry a non-resilient child needs",
+        "crates/lithia/src/protocol/propagate.rs",
+        "                            || !matches!(header.shape.resilience.0, Fails::Never)) =>\n",
+        "                            || false) =>\n",
+        "edge", "a_node_failing_through_its_parent_again_stays_failed",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
