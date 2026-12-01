@@ -304,7 +304,7 @@ impl<K: NodeValue> Node<K> {
             let _write: MutexGuard<'_, ()> = header.write.lock();
             // A node with no value is a ghost, which the check below finds first (spec §10.5).
             if !run.is_cancelled() && header.runs.load(Ordering::SeqCst) == run.id() && !header.is_ghost() {
-                let _ = self.commit(value, Commit::Item(run), &mut displaced);
+                let _ = self.commit(None, value, Commit::Item(run), &mut displaced);
             } else {
                 displaced.discarded = Some(value);
             }

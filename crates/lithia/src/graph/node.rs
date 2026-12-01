@@ -207,20 +207,31 @@ impl<K: NodeValue> Displaced<K> {
 const IN_PLACE_LIMIT: usize = 32;
 
 impl<K: NodeValue> Node<K> {
-    /// Lands `next` over the current value under the node's write lock, unless the comparator finds
-    /// them equal; returns the change's stamp (spec §6.1, §6.4).
-    pub(crate) fn commit(&self, next: K, commit: Commit<'_>, displaced: &mut Displaced<K>) -> Option<Stamp> {
+    /// Lands `next` over the current value, `held` if the caller loaded it, under the node's write
+    /// lock, unless the comparator finds them equal; returns the change's stamp (spec §6.1, §6.4).
+    pub(crate) fn commit(
+        &self,
+        held: Option<Arc<K>>,
+        next: K,
+        commit: Commit<'_>,
+        displaced: &mut Displaced<K>,
+    ) -> Option<Stamp> {
         let header: &Header = &self.header;
-        // Compared in place; whether a reader shares the value decides how it is replaced below.
+        // Compared on a clone, as the value cell's lock is held only for a clone or a swap (spec
+        // §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
         let (equal, shared): (bool, bool) = match self.comparator() {
-            Some(equals) => self.value.with_arc(|current: Option<&Arc<K>>| match current {
+            Some(equals) => match held.or_else(|| self.value.load_full()) {
                 Some(current) => {
                     let _guard: ClosureGuard = ClosureGuard::enter();
-                    (equals.equal(current, &next), Arc::strong_count(current) > 1)
+                    // Held by the cell and this clone, unless a reader shares it.
+                    (equals.equal(&current, &next), Arc::strong_count(&current) > 2)
                 }
                 None => (false, true),
-            }),
-            None => (false, false),
+            },
+            None => {
+                drop(held);
+                (false, false)
+            }
         };
         if let Commit::Item(_) = commit {
             header.clear_bits(phase::PENDING);
