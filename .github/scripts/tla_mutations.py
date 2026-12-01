@@ -14,7 +14,8 @@ reports how many the tier catches; `--minutes` stops TLC after M. Exits
 target/tla2tools.jar, fetched if missing; TLC runs with one worker.
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
-it), S23-S31 the OneEnd and CutOff table, L1-L9 the three tables of Lifetimes.
+it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the ports
+tables, L1-L9 the three tables of Lifetimes.
 """
 
 from __future__ import annotations
@@ -261,7 +262,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "S32", "An uncounted release opens an entry while the child's version is newer than its change (1)",
         "Scheduling.tla",
-        r"(m.ca > 0 /\ (Unreleased(NS(c)) \/ version[c] > m.ca))", r"(m.ca > 0 /\ Unreleased(NS(c)))",
+        r"(ca > 0 /\ (Unreleased(NS(c)) \/ version[c] > ca))", r"(ca > 0 /\ Unreleased(NS(c)))",
         "MCCutChain", "AbsorbedReleased",
     ),
     SpecMutation(
@@ -273,7 +274,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "S34", "An uncounted release opens an entry while a run or handover of the child owes an epoch",
         "Scheduling.tla",
-        r"(m.ca > 0 /\ (Unreleased(NS(c)) \/ version[c] > m.ca))", r"(m.ca > 0 /\ version[c] > m.ca)",
+        r"(ca > 0 /\ (Unreleased(NS(c)) \/ version[c] > ca))", r"(ca > 0 /\ version[c] > ca)",
         "MCCutChain", "AbsorbedReleased",
     ),
     SpecMutation(
@@ -286,6 +287,54 @@ MUTATIONS: list[SpecMutation] = [
         "S36", "A value is readable only once its stamp is taken (3, `ReadsStamped`)", "Scheduling.tla",
         "ReadsStamped == TRUE", "ReadsStamped == FALSE",
         "MCLanding", "AbsorbedReleased",
+    ),
+    # Ports (spec 7.6): the table of research/ports' versions, then that of its reserved ports.
+    SpecMutation(
+        "S37", "A release to a port reader carries the change of the ports it reads", "Scheduling.tla",
+        r"Seen(c, q, ca) == IF Filtered(c, q) /\ ca > 0", r"Seen(c, q, ca) == IF FALSE /\ ca > 0",
+        "MCPortsDerived", "PortsPrecise",
+    ),
+    SpecMutation(
+        "S38", "The same, but no change at all reaches a port reader", "Scheduling.tla",
+        r"IF nw < ca /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
+        "MCPortsDerived", "ScopeConsistent",
+    ),
+    SpecMutation(
+        "S39", "The same", "Scheduling.tla",
+        r"IF nw < ca /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
+        "MCPorts", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "S40", "Recovery compares the versions of the ports read", "Scheduling.tla",
+        r"force == s.bp /\ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]",
+        r"force == s.bp /\ \E q \in Parents[n] : version[q] > ranAt[n]",
+        "MCPortsRecover", "PortsPrecise",
+    ),
+    SpecMutation(
+        "S41", "A release hands none only if the read ports' change is older than its own, as well as seen",
+        "Scheduling.tla",
+        r"IF nw < ca /\ nw <= ranAt[c] THEN 0", r"IF nw <= ranAt[c] THEN 0",
+        "MCPortsAsync", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "S42", "A tell raises the carry of the release it rides on", "Scheduling.tla",
+        r"Raise(r) == [r EXCEPT !.ca = Max(@, t)]", r"Raise(r) == [r EXCEPT !.ca = @]",
+        "MCPortsTold", "ScopeConsistent",
+    ),
+    SpecMutation(
+        "S43", "Every child of a node that tells is filtered", "Scheduling.tla",
+        r"Filtered(c, q) == q \in Tells \/ (", r"Filtered(c, q) == FALSE \/ (",
+        "MCPortsTold", "PortsPrecise",
+    ),
+    SpecMutation(
+        "S44", "A child naming no ports of a node that tells reads its value ports", "Scheduling.tla",
+        r"THEN LET nw == Newest(q, EffReads(c, q)) IN", r"THEN LET nw == Newest(q, ReadsOf(c, q)) IN",
+        "MCPortsTold", "ScopeConsistent",
+    ),
+    SpecMutation(
+        "S45", "The same", "Scheduling.tla",
+        r"THEN LET nw == Newest(q, EffReads(c, q)) IN", r"THEN LET nw == Newest(q, ReadsOf(c, q)) IN",
+        "MCPortsToldSource", "AbsorbedReleased",
     ),
     SpecMutation(
         "L1", "Creation holds no ghost", "Lifetimes.tla",

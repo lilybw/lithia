@@ -14,6 +14,7 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 use crate::NodeValue;
+use crate::access::ports::PortSet;
 use crate::context::ClosureGuard;
 use crate::graph::epoch::Tokens;
 use crate::graph::ids::Stamp;
@@ -205,12 +206,16 @@ impl<K: NodeValue> Displaced<K> {
 /// Largest value replaced inside its `Arc`, so the write lock is held about as long as a pointer swap.
 const IN_PLACE_LIMIT: usize = 32;
 
-/// Takes a change's stamp and makes it the node's version; called with the value cell's lock held,
-/// so no reader sees the new value before its stamp exists (spec §11.4 step 5).
+/// Takes a change's stamp and makes it the version of the node and of its `changed` ports; called
+/// with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
 #[inline]
-fn stamp_version(header: &Header) -> Stamp {
+fn stamp_version(header: &Header, changed: PortSet) -> Stamp {
     let stamp: Stamp = crate::graph::ids::stamp();
     debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
+    // A port's stamp lands before the node's, which releases read after it (spec §7.6).
+    if let Some(versions) = header.port_versions() {
+        versions.set(changed.intersection(versions.all()), stamp);
+    }
     // Readers load it with at least acquire ordering.
     header.version.store(stamp, Ordering::Release);
     stamp
@@ -229,18 +234,20 @@ impl<K: NodeValue> Node<K> {
         let header: &Header = &self.header;
         // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
         // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
-        let (equal, shared): (bool, bool) = match self.comparator() {
+        // A node with ports learns which changed, and a value is equal when none did (spec §7.6).
+        let (equal, shared, changed): (bool, bool, PortSet) = match self.comparator() {
             Some(equals) => match held.or_else(|| self.value.load_full()) {
                 Some(current) => {
                     let _guard: ClosureGuard = ClosureGuard::enter();
+                    let changed: PortSet = equals.changed(&current, &next);
                     // Held by the cell and this clone, unless a reader shares it.
-                    (equals.equal(&current, &next), Arc::strong_count(&current) > 2)
+                    (changed.is_empty(), Arc::strong_count(&current) > 2, changed)
                 }
-                None => (false, true),
+                None => (false, true, PortSet::ALL),
             },
             None => {
                 drop(held);
-                (false, false)
+                (false, false, PortSet::ALL)
             }
         };
         if let Commit::Item(_) = commit {
@@ -255,7 +262,7 @@ impl<K: NodeValue> Node<K> {
             header.runs.advance(Ordering::SeqCst);
             header.clear_pending_failed();
         }
-        let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header));
+        let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, changed));
         if let Commit::Item(run) = commit {
             run.note_stamp(stamp);
         }

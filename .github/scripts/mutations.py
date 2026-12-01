@@ -147,8 +147,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W5", "A run failing after its release telling no child", "crates/lithia/src/protocol/lifecycle.rs",
-        "    let tells: bool = failed && !first;\n",
-        "    let tells: bool = false;\n",
+        "    let tells: bool = (failed || told.is_some()) && !first;\n",
+        "    let tells: bool = told.is_some() && !first;\n",
         "edge", "a_failure_after_the_first_suspension_reaches_strict_children",
     ),
     Mutation(
@@ -319,7 +319,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W19", "An uncounted release dropped at a child whose last run absorbed its change and has released",
         "crates/lithia/src/protocol/propagate.rs",
-        "                                && (sched.owes_any() || header.version.load(Ordering::SeqCst) > carry.stamp))\n",
+        "                                && (sched.owes_any() || header.version.load(Ordering::SeqCst) > stamp))\n",
         "                                && sched.owes_any())\n",
         "loom", "a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain",
     ),
@@ -333,9 +333,65 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W21", "A commit taking its stamp after the cell's lock is released, so a run reads the value before it",
         "crates/lithia/src/graph/node.rs",
-        "        let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header));\n",
-        "        let stamp: Stamp = { self.replace(next, shared, displaced, || Stamp::NONE); stamp_version(header) };\n",
+        "        let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, changed));\n",
+        "        let stamp: Stamp = { self.replace(next, shared, displaced, || Stamp::NONE); stamp_version(header, changed) };\n",
         "loom", "a_change_read_as_it_lands_reaches_the_end_of_the_chain",
+    ),
+    Mutation(
+        "P1", "A release to a port reader carrying the parent's change whatever ports it changed (spec §7.6)",
+        "crates/lithia/src/graph/ports.rs",
+        "                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }\n",
+        "                if newest < carry && newest <= ran_at { carry } else { carry }\n",
+        "edge", "a_child_of_one_port_reruns_only_when_that_port_changes",
+    ),
+    Mutation(
+        "P2", "Racing writes to two ports, the same: each port's reader runs again for the other's write",
+        "crates/lithia/src/graph/ports.rs",
+        "                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }\n",
+        "                if newest < carry && newest <= ran_at { carry } else { carry }\n",
+        "loom", "racing_writes_to_two_ports_run_each_reader_once",
+    ),
+    Mutation(
+        "P3", "A port reader recovering from its parents' failure rerunning for a change of a port it does not read",
+        "crates/lithia/src/protocol/propagate.rs",
+        "            ports.map_or(version, |ports: &Ports| ports.stamp_for(index, version, ran_at)) > ran_at\n",
+        "            ports.map_or(version, |_: &Ports| version) > ran_at\n",
+        "edge", "a_recovered_child_ignores_changes_to_ports_it_does_not_read",
+    ),
+    Mutation(
+        "P4", "A release that changed no port a reader reads handing it the older change it saw, so its epoch joins the reader's run",
+        "crates/lithia/src/graph/ports.rs",
+        "                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }\n",
+        "                newest.min(carry)\n",
+        "edge", "a_write_to_one_port_does_not_wait_for_a_reader_of_another",
+    ),
+    Mutation(
+        "P5", "A node with ports never stamping its reserved ports, so no status or failure reaches their readers",
+        "crates/lithia/src/graph/ports.rs",
+        "        if changed.is_empty() {\n            return Stamp::NONE;\n        }\n",
+        "        if changed.is_empty() || !changed.is_empty() {\n            return Stamp::NONE;\n        }\n",
+        "edge", "readers_of_the_reserved_ports_run_when_status_or_failure_changes",
+    ),
+    Mutation(
+        "P6", "A plain reader of a node with ports reading it unfiltered, so a told status reruns it",
+        "crates/lithia/src/expand/create.rs",
+        "                Some(Read { mask: versions.all(), versions: versions.clone() })\n",
+        "                let _ = versions;\n                None\n",
+        "edge", "readers_of_the_reserved_ports_run_when_status_or_failure_changes",
+    ),
+    Mutation(
+        "P7", "A first poll's release not raised to the status it tells, so a failure reaches no status reader",
+        "crates/lithia/src/protocol/lifecycle.rs",
+        "                    record.carry = record.carry.max(own_stamp).max(told);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
+        "                    record.carry = record.carry.max(own_stamp);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
+        "edge", "readers_of_the_reserved_ports_run_when_status_or_failure_changes",
+    ),
+    Mutation(
+        "P8", "A suspended async run's pending not told, so a status reader never sees an async cell pending",
+        "crates/lithia/src/protocol/lifecycle.rs",
+        "    let told: Stamp = header.tell(|| !matches!(outcome, Outcome::Ended | Outcome::Panicked(_)));\n",
+        "    let told: Stamp = header.tell(|| false);\n",
+        "edge", "a_reader_of_status_sees_an_async_cell_pending_then_ready",
     ),
 ]
 

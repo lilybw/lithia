@@ -20,6 +20,8 @@ name = "lithia"
 [features]
 # Lets `#[lithia::main]` and `#[lithia::test]` take `start_paused`, through tokio's clock control.
 test-util = ["tokio/test-util"]
+# lithion's access module and the `__lithion_access!` macro that names it; for lithion only (spec §7.6).
+lithion-access = []
 
 [dependencies]
 lithia-macro = { workspace = true }

@@ -73,6 +73,22 @@ then.
   since `commit` holds the value cell's lock across the swap and the stamp. A body's writes to its
   targets and reflows stay one step.
 
+- ports (constants `Ports` and `Reads`, spec 7.6): a node with ports
+  changes some of them with each change of its value (any but none for a write or a published value,
+  all for a reflow or a body's write), each port keeping the stamp of its last change (`pver`); a
+  child reading only some ports of a parent takes, from each release of that parent, the newest
+  change of those ports capped at the release's carry, where it records the entry's newest change and
+  where an uncounted release decides whether to open an entry; the recovery test compares the same.
+  Both constants are `{}` in every model but the `MCPorts…` ones, which explore exactly the states
+  they did without them.
+- reserved ports (constant `Tells`, spec 7.6, Reserved ports): a node that tells has a status and a failure port
+  (`StatusPort`, `FailurePort`) besides its value ports, and every child of it reads only some ports,
+  its value ports unless it names others. `Tell` stamps both reserved ports with a new stamp and raises
+  the carry of any open obligation of the node (a run's or handover's unreleased record, an entry, a
+  write's plan), and a solo write's uncounted release may carry a told stamp too: a superset of
+  where the engine tells (`Header::tell` at each release), with any change of status told at any of
+  them, bounded by `MaxClock`. `Tells` is `{}` in every model but the `MCPortsTold…` ones.
+
 The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
 `Landing` is off in every model but `MCLanding`: under `ReadsStamped` the step that lands a value
 changes nothing another step reads, so it only adds interleavings (51 752 states against `MCCutChain`'s
@@ -98,8 +114,8 @@ the edge tests cover those.
 | `TreeCounts` | Each epoch's `sub` is its own count plus its child epochs with open work; the scope counts root epochs with open work. |
 | `NoStuckWait`, `WaitsCounted` | A child waits on a parent only for releases that parent still owes it or has under way. |
 | `ObligationsHeld` | An unreleased obligation holds a token, so its epoch cannot settle before the release. |
-| `ScopeConsistent` | When the scope's count is zero (`flush` returns), every node's last run started after its parents' last changes, except changes not yet delivered, ghosts and nodes their parents fail. |
-| `AbsorbedReleased` | Without writes from bodies or resilience, once a root epoch's subtree has no open work (its writer's `flush` returns), every child of a node it wrote or reflowed has released a run that started after it; and until another outside write is made or delivered, so is every node further down: below each node on the written node's chains of single synchronous parents whose value was published after its parent's change, which it may have read, each child has released a run started after that value (`ChangesSeen`); a node that may run with no change reaching it (created, keyed, reflowed, a survivor) carries nothing. With `Landing`, a value published after its parent's value became readable carries it, and a write landed but not stamped counts as a later write. |
+| `ScopeConsistent` | When the scope's count is zero (`flush` returns), every node's last run started after its parents' last changes (of the ports it reads, for a node reading some), except changes not yet delivered, ghosts and nodes their parents fail. |
+| `AbsorbedReleased` | Without writes from bodies or resilience, once a root epoch's subtree has no open work (its writer's `flush` returns), every child of a node it wrote or reflowed has released a run that started after it; and until another outside write is made or delivered, so is every node further down: below each node on the written node's chains of single synchronous parents whose value was published after its parent's change, which it may have read, each child has released a run started after that value (`ChangesSeen`); a node that may run with no change reaching it (created, keyed, reflowed, a survivor) carries nothing. A node reading only some ports of a parent is reached only by a change of a port it reads. With `Landing`, a value published after its parent's value became readable carries it, and a write landed but not stamped counts as a later write. |
 | `NoGlitch` | Without writes from bodies, no run serving an epoch publishes its first item after a run of one of its children took that epoch: judged by values, as `CutOff` needs, since a wave framed again releases stamps already published. With `CutOff` off, the earlier form: no run starts on an entry while a parent still owes the epoch. |
 | `ResilienceConsistent` | When the scope's count is zero and no failure is still to be delivered, a node is failed through its parents exactly when its resilience gives way to their failures. |
 | `WholeTogether` | A `batches = WHOLE` node's run, started below the bound, leaves no entry of it waiting. |
@@ -109,6 +125,7 @@ the edge tests cover those.
 | `GhostsRetired` | A retired ghost never has an entry, a handover, a run or a queued run again. |
 | `SurvivorsRerun` | When the scope's count is zero, every survivor of a disposal has run since. |
 | `SeededFirst` | A created node never starts a run before its creation is delivered. |
+| `PortsPrecise` | A node reading only some ports of a parent, or any child of a node that tells, never starts a run unless a port it reads, or a parent read whole, changed since its last run started, or it runs for another reason (its first run, a reflow, a disposal's or cut's rerun, a reclaim with new captures). A told change thus reruns only readers of a reserved port. |
 | `FirstRuns` | When the scope's count is zero, every created node whose creation is delivered has run, unless its parents fail it or a write stopped it, as a block, before it started. |
 | `RefreshRan` | When the scope's count is zero, every keyed node reclaimed with new captures has run since. |
 | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
@@ -156,6 +173,15 @@ the edge tests cover those.
 | `MCCutJoinBeside`, `MCCutChildBeside` | `MCCutJoin` and `MCCutChild` with the creator beside the region, not in its chain. | `extended.yml` |
 | `MCCutOutside` | A join in the region created from outside while the wave is on its way. | `extended.yml` |
 | `MCCutMixed` | One batch writes a solo source and a source over a diamond. | `extended.yml` |
+| `MCPorts` | A source with two ports, a reader of each and their join, under a write and one its batch defers: each write changes some ports, the join frames the writes. | 81 718 |
+| `MCPortsCut` | A source with two ports and a reader of each, a solo region, under two racing writes: uncounted releases open a reader's entry only for a change of its port. | 479 857 |
+| `MCPortsAsync` | An async reader of one port of a source with two, under two racing writes: a change of the other port while its run is in flight neither supersedes it nor starts another. | 85 321 |
+| `MCPortsDerived` | A derived node with two ports over a source, a reader of each and their join, under a write and one its batch defers: a run changes some of its ports. | 12 944 |
+| `MCPortsRecover` | A child (`resilience = NONE`) of a node that may panic and of one port of a source, under a write and one its batch defers: once the failing parent recovers unchanged, the child reruns only if its port changed. | 5 971 |
+| `MCPortsTold` | A derived node with two ports that tells, under a write: a reader of its status port and a child reading its value ports by default. | 17 087 |
+| `MCPortsToldFail` | `MCPortsTold` with a node that may panic, so failures are delivered beside told changes. | 18 641 |
+| `MCPortsToldSource` | A source with two ports that tells, its status reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 11 590 |
+| `MCPortsToldAsync` | An async node with a port that tells, whose runs suspend: a reader of its status port and a reader of its value port and status port. | 459 593 |
 
 States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
 `CutOff` on. `MCDiamond`, `MCSharedTarget`, `MCWhole` and the `MCCut…` models so marked are too large
@@ -359,6 +385,41 @@ end's wake fails nothing in `MCCreator`, `MCCreateRun` or `MCKeyedRerun`, whose 
 `MCCreateFramed` and `MCCreatorFramed` put a node under `batches = WHOLE`, which makes the source's
 region not solo, and fail again.
 
+Ports (2026-12-01, spec 7.6; research/ports) found no fault. Undoing their rules, on
+two shared cores:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A release to a port reader carries the change of the ports it reads | `PortsPrecise` | `MCPortsCut`, `MCPorts`, `MCPortsDerived`, `MCPortsAsync` | 650, 63, 145, 539; 2-3 s |
+| The same, but no change at all reaches a port reader | `ScopeConsistent` | `MCPortsCut`, `MCPortsDerived` | 364, 1 614; 3-6 s |
+| The same | `AbsorbedReleased` | `MCPorts` | 65, 2 s |
+| Recovery compares the versions of the ports read | `PortsPrecise` | `MCPortsRecover` | 3 533, 8 s |
+| A release hands none only if the read ports' change is older than its own, as well as seen | `AbsorbedReleased` | `MCPortsAsync`, `MCPortsCut` | 4 628, 19 066; 8-26 s |
+
+Reserved ports (2026-12-01, spec 7.6; research/ports) found no fault. Undoing their rules:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCPortsTold`, `MCPortsToldFail` | 784, 859; 3-4 s |
+| Every child of a node that tells is filtered | `PortsPrecise` | `MCPortsTold` | 895, 3 s |
+| A child naming no ports of a node that tells reads its value ports | `ScopeConsistent` | `MCPortsTold` | 694, 3 s |
+| The same | `AbsorbedReleased` | `MCPortsToldSource` | 23, 1 s |
+
+In `MCPortsToldSource` undoing the first two fails nothing: a write is always a change of some value
+port, so the status reader runs for it whether or not its release carries the told stamp, and a child
+read unfiltered runs for it rightly. The model checks that told stamps on writes, framed or not,
+break nothing; the derived models check that they reach their readers and no one else.
+
+Two rules fail no property here. Handing none for a seen, older change (instead of that change)
+spares a writer's scope from waiting on an unrelated port reader's run: the edge test
+`a_write_to_one_port_does_not_wait_for_a_reader_of_another` and kept mutation P4 check it, and it
+shrinks `MCPortsCut` from 530 977 states to 479 857 and `MCPortsAsync` from 90 217 to 85 321.
+Capping the change a release hands a port reader at the release's carry: without it (and before the
+first rule) `MCPortsCut` explores 546 247 states and `MCPortsAsync` 90 609, and every property
+holds. The cap is kept so a port reader takes from each write exactly what a plain child would,
+minus writes that change none of its ports. `MCPorts` with its writes racing instead of deferred ran
+28 minutes without finishing or failing; it is a candidate for `extended.yml`.
+
 **`NoGlitch`'s two forms.** Under `CutOff` a wave framed again releases stamps already published, so
 the obligation form (no run starts on an entry while a parent still owes the epoch) flags runs that
 are right; the value form takes its place there: a run that publishes its first item for an epoch it
@@ -538,7 +599,7 @@ place of `Terminates`, `NotStuck`, which fails on any state that is neither quie
 Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S36, L1–L9), which `extended.yml` runs against their own models; `tla_mutations.py --tier quick`
+(S1–S45, L1–L9), which `extended.yml` runs against their own models; `tla_mutations.py --tier quick`
 runs each against the quick tier. On 2026-12-01 it caught 40 of the 44, all four that fail only
 `Terminates` among them, through `NotStuck`. It missed S5 and S35, an absorbed change that joins a
 handover, which `MCWhole` and `MCCutAbsorb` reach only after 775 477 and 343 635 states, and L2 and L4,

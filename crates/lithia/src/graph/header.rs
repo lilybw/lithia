@@ -69,6 +69,9 @@ pub(crate) struct Header {
     pub(crate) parents: Mutex<Option<Parents>>,
     /// Parent ids, sorted; a parent's index is its position here.
     pub(crate) parent_ids: Box<[NodeId]>,
+    /// Its ports and the ports it reads of its parents, if it has or reads fewer than all of any;
+    /// `version` is the newest of its ports' (spec §7.6).
+    pub(crate) ports: Option<Box<crate::graph::ports::Ports>>,
     /// Nodes this node's body may write.
     pub(crate) targets: Box<[WeakNodeRef]>,
     /// The identity it writes under in writer sets: its id, or for a node created in a run, its
@@ -253,6 +256,47 @@ impl Header {
     pub(crate) fn fail(&self, failure: Failure) {
         self.failure.store(Some(Arc::new(failure)));
         self.transition(phase::FAILED, phase::PENDING);
+    }
+
+    /// Its port versions, for a node with ports (spec §7.6).
+    pub(crate) fn port_versions(&self) -> Option<&crate::graph::ports::PortVersions> {
+        self.ports.as_deref().and_then(|ports: &crate::graph::ports::Ports| ports.versions.as_deref())
+    }
+
+    /// For a node with ports, about to release its children: stamps the reserved ports where its status
+    /// or failure changed since it last told them; the stamp, to raise the release's carry to, or none.
+    #[inline(always)]
+    pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
+        match self.ports.as_deref() {
+            Some(ports) if ports.told.is_some() => self.tell_ports(ports, pending()),
+            _ => Stamp::NONE,
+        }
+    }
+
+    #[inline(never)]
+    fn tell_ports(&self, ports: &crate::graph::ports::Ports, pending: bool) -> Stamp {
+        ports.tell(self.told(pending))
+    }
+
+    /// Its status as its children are told it; `pending` if a `PENDING` bit is not a run's passing one.
+    fn told(&self, pending: bool) -> crate::graph::ports::Told {
+        use crate::graph::ports::Told;
+        let bits: u32 = self.phase();
+        let (kind, failure): (u8, Option<Arc<Failure>>) = if bits & phase::GHOST != 0 {
+            let kind: u8 = match self.shape.disposed.0 {
+                Ghost::Fail => Told::GHOST,
+                Ghost::Mask => Told::READY,
+                Ghost::Pend => Told::PENDING,
+            };
+            (kind, None)
+        } else if bits & phase::FAILED != 0 {
+            (Told::FAILED, self.failure.load_full())
+        } else if pending && bits & phase::PENDING != 0 {
+            (Told::PENDING, None)
+        } else {
+            (Told::READY, None)
+        };
+        Told { kind, failure }
     }
 
     /// Index of `parent` in this node's parent list.

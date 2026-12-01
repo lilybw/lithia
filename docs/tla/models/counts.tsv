@@ -69,6 +69,15 @@ MCLateChild	13842	19	ci
 MCLateChild/8	7999	8	quick
 MCLateChildFast	12695	17	ci
 MCLateChildFast/8	7152	8	quick
+MCPorts	81718	71	ci
+MCPortsAsync	85321	42	ci
+MCPortsCut	479857	45	ci
+MCPortsDerived	12944	75	quick
+MCPortsRecover	5971	53	quick
+MCPortsTold	17087	33	quick
+MCPortsToldAsync	459593	68	ci
+MCPortsToldFail	18641	33	quick
+MCPortsToldSource	11590	45	quick
 MCRecover	538407	90	ci
 MCRecover/25	33983	25	quick
 MCReflow	1101432	80	ci

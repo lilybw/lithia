@@ -172,6 +172,7 @@ class Rust:
     toks: list[Token]
     public: bool
     stub: bool = False  # Rust-like: `;` after signatures, braces around bodies, `// L<n>` for lines
+    values: bool = False  # keeps the values of constants and statics
     out: list[str] = field(default_factory=list)
 
     def group_end(self, i: int) -> int:
@@ -322,11 +323,14 @@ class Rust:
                 h = self.scan(j, end, "{;", angles=True, braces=False)
             head: str = self.flat(start, h)
             after: int = h + 1
+            kept: bool = self.values and kw in ("const", "static")
             opens: bool = h < end and self.toks[h].text == "{"
             if opens:
                 after = self.group_end(h)
             elif h < end and self.toks[h].text == "=":
                 after = self.scan(h, end, ";", angles=False, braces=True) + 1
+                if kept:
+                    head = f"{head} = {self.flat(h + 1, after - 1)}"
             if kw == "use" and not public:
                 return after
             if kw == "impl":
@@ -357,7 +361,7 @@ class Rust:
                             self.emit(depth + 1, n, member, item=False)
                     self.emit(depth, last, "}", item=False)
             else:
-                self.emit(depth, line, head if len(head) <= 200 else head[:197] + "...", end=";")
+                self.emit(depth, line, head if len(head) <= 200 or kept else head[:197] + "...", end=";")
             return after
         if kw == "macro_rules" and j + 3 < end:
             k: int = self.group_end(j + 3)
@@ -396,9 +400,9 @@ class Rust:
             self.emit(depth, attrs[0][0], " ".join(a for _, a in attrs), item=False)
 
 
-def outline_rust(src: str, public: bool, stub: bool = False) -> list[str]:
+def outline_rust(src: str, public: bool, stub: bool = False, values: bool = False) -> list[str]:
     """The outline of a Rust file: numbered lines, or with `stub` a Rust-like skeleton."""
-    rust: Rust = Rust(src.splitlines(), lex_rust(src), public, stub)
+    rust: Rust = Rust(src.splitlines(), lex_rust(src), public, stub, values)
     rust.items(0, len(rust.toks), 0, False)
     return rust.out
 
