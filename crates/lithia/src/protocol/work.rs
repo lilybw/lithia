@@ -127,28 +127,32 @@ impl Work {
         }
     }
 
-    /// Whether no part has a buffer, so that once its tokens are taken, dropping it frees nothing.
+    /// Whether no part holds anything or has a buffer, so that forgetting it frees nothing.
     fn allocates_nothing(&self) -> bool {
-        self.releases.capacity() == 0
-            && self.spawns.capacity() == 0
-            && self.wakes.capacity() == 0
-            && self.diags.capacity() == 0
-            && self.keep.capacity() == 0
-            && self.released.capacity() == 0
-            && self.resumes.capacity() == 0
-            && self.cut_reruns.capacity() == 0
+        // Every part is named, so a part added later does not compile until it is weighed here.
+        let Work { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns }: &Work = self;
+        releases.capacity() == 0
+            && spawns.capacity() == 0
+            && wakes.capacity() == 0
+            && closes.owns_nothing()
+            && diags.capacity() == 0
+            && keep.capacity() == 0
+            && released.capacity() == 0
+            && resumes.capacity() == 0
+            && cut_reruns.capacity() == 0
     }
 
     fn is_drained(&self) -> bool {
-        self.releases.is_empty()
-            && self.spawns.is_empty()
-            && self.wakes.is_empty()
-            && self.closes.is_empty()
-            && self.diags.is_empty()
-            && self.keep.is_empty()
-            && self.released.is_empty()
-            && self.resumes.is_empty()
-            && self.cut_reruns.is_empty()
+        let Work { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns }: &Work = self;
+        releases.is_empty()
+            && spawns.is_empty()
+            && wakes.is_empty()
+            && closes.is_empty()
+            && diags.is_empty()
+            && keep.is_empty()
+            && released.is_empty()
+            && resumes.is_empty()
+            && cut_reruns.is_empty()
     }
 }
 
@@ -264,4 +268,159 @@ pub(super) fn wake_gated(sched: &mut Sched, work: &mut Work) {
         return;
     }
     work.resumes.extend(sched.gated.drain(..).map(|(_, weak): (NodeId, crate::graph::node::WeakNodeRef)| weak));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph::node::{Node, WeakNodeRef};
+    use crate::handles::SourceNode;
+    use crate::options::{Implicit, Options, Shape};
+    use crate::site::SiteCounter;
+
+    fn here() -> &'static str {
+        "tests"
+    }
+
+    static HELD: SiteCounter = SiteCounter::new();
+    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", &HELD);
+
+    /// A source node, which needs no runtime, whose references the tests count.
+    fn source() -> SourceNode<u32> {
+        crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None)
+    }
+
+    /// A run's control for no node, whose references the tests count.
+    fn control() -> Arc<RunControl> {
+        let node: WeakNodeRef = std::sync::Weak::<Node<u32>>::new();
+        Arc::new(RunControl::new(node, None, Scope::new(), RunId::NONE))
+    }
+
+    /// What a step holds references to: a node, two run controls and three epochs of one scope.
+    struct Counted {
+        node: SourceNode<u32>,
+        controls: [Arc<RunControl>; 2],
+        scope: Arc<Scope>,
+        epochs: [Arc<Epoch>; 3],
+    }
+
+    impl Counted {
+        fn new() -> Counted {
+            let scope: Arc<Scope> = Scope::new();
+            let epochs: [Arc<Epoch>; 3] = std::array::from_fn(|_: usize| Epoch::root(&scope));
+            Counted { node: source(), controls: [control(), control()], scope, epochs }
+        }
+
+        fn node(&self) -> NodeRef {
+            self.node.node.clone()
+        }
+
+        /// A release from the node to no child.
+        fn release(&self) -> Release {
+            Release {
+                from: self.node(),
+                children: Children::new(),
+                epoch: self.epochs[0].clone(),
+                carry: Stamp::NONE,
+                writers: WriterSet::default(),
+                origin: None,
+            }
+        }
+
+        /// Fills `work`'s parts with references, its tokens spilled if `spill`, else inline.
+        fn fill(&self, work: &mut Work, spill: bool) {
+            let held: &[Arc<Epoch>] = if spill { &self.epochs } else { &self.epochs[..1] };
+            for epoch in held {
+                epoch.open_token();
+                epoch.open_token();
+                work.closes.add(epoch.clone(), 2);
+            }
+            work.release(self.release());
+            work.wakes.extend(self.controls.iter().cloned());
+            work.keep.push(self.node());
+            work.resumes.push(Arc::downgrade(&self.node()));
+        }
+
+        /// Asserts that every reference the step held is back and every token it held closed.
+        fn returned(self) {
+            assert_eq!(Arc::strong_count(&self.node.node), 1, "the node is still referred to");
+            assert_eq!(Arc::weak_count(&self.node.node), 0, "the node is still referred to weakly");
+            for control in &self.controls {
+                assert_eq!(Arc::strong_count(control), 1, "a run's control is still referred to");
+            }
+            for epoch in &self.epochs {
+                assert_eq!(Arc::strong_count(epoch), 1, "epoch {} is still referred to", epoch.id);
+                epoch.close_token();
+            }
+            assert!(self.scope.is_settled(), "a token the step held was left open");
+        }
+    }
+
+    #[test]
+    fn a_drained_step_returns_every_reference() {
+        for spill in [false, true] {
+            let counted: Counted = Counted::new();
+            let mut work: Work = Work::default();
+            counted.fill(&mut work, spill);
+            assert!(!work.allocates_nothing());
+            drain(work);
+            counted.returned();
+        }
+    }
+
+    #[test]
+    fn a_step_dropped_while_unwinding_returns_every_reference() {
+        for spill in [false, true] {
+            let counted: Counted = Counted::new();
+            let filled: std::thread::Result<()> = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                let mut work: Work = Work::default();
+                counted.fill(&mut work, spill);
+                panic!("unwinding through a step");
+            }));
+            assert!(filled.is_err());
+            counted.returned();
+        }
+    }
+
+    #[test]
+    fn only_a_step_that_holds_nothing_allocates_nothing() {
+        let counted: Counted = Counted::new();
+        assert!(Work::default().allocates_nothing());
+        // Tokens held inline allocate nothing, but forgetting them would leave them open.
+        let mut work: Work = Work::default();
+        counted.epochs[0].open_token();
+        work.closes.push(counted.epochs[0].clone());
+        assert!(!work.allocates_nothing());
+        drain(work);
+        // A part that has held something keeps its buffer, which forgetting the step would leak.
+        let parts: [fn(&mut Work, &Counted); 8] = [
+            |work: &mut Work, counted: &Counted| work.release(counted.release()),
+            |work: &mut Work, counted: &Counted| work.spawns.push(counted.node()),
+            |work: &mut Work, counted: &Counted| work.wakes.push(counted.controls[0].clone()),
+            |work: &mut Work, _: &Counted| work.diags.push(Diag::Superseded { site: &SITE, run: RunId::NONE }),
+            |work: &mut Work, counted: &Counted| work.keep.push(counted.node()),
+            |work: &mut Work, counted: &Counted| work.released.push(counted.node()),
+            |work: &mut Work, counted: &Counted| work.resumes.push(Arc::downgrade(&counted.node())),
+            |work: &mut Work, counted: &Counted| {
+                let (node, epoch): (WeakNodeRef, std::sync::Weak<Epoch>) =
+                    (Arc::downgrade(&counted.node()), Arc::downgrade(&counted.epochs[0]));
+                work.cut_reruns.push(CutRerun { node, epoch, writers: WriterSet::default() });
+            },
+        ];
+        for part in parts {
+            let mut work: Work = Work::default();
+            part(&mut work, &counted);
+            assert!(!work.allocates_nothing());
+            work.releases.clear();
+            work.spawns.clear();
+            work.wakes.clear();
+            work.diags.clear();
+            work.keep.clear();
+            work.released.clear();
+            work.resumes.clear();
+            work.cut_reruns.clear();
+            assert!(!work.allocates_nothing(), "an emptied part keeps its buffer");
+        }
+        counted.returned();
+    }
 }

@@ -221,6 +221,18 @@ MUTATIONS: list[Mutation] = [
         "        if false {\n",
         "edge", "units_no_equals_and_generic_code_propagate_every_value",
     ),
+    Mutation(
+        "B1", "A drained step forgotten though its tokens, held inline, were never taken", "crates/lithia/src/protocol/work.rs",
+        "            && closes.owns_nothing()\n",
+        "            && { let _ = closes; true }\n",
+        "lib", "only_a_step_that_holds_nothing_allocates_nothing",
+    ),
+    Mutation(
+        "B2", "Tokens held inline left undropped, so a list dropped unclosed leaks its epochs", "crates/lithia/src/graph/epoch.rs",
+        "            self.0.is_empty() && !self.0.spilled()\n",
+        "            self.0.is_empty() || !self.0.spilled()\n",
+        "lib", "dropped_tokens_return_every_reference",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
