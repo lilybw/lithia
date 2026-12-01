@@ -3,6 +3,7 @@
 
 //! Scopes and the epoch tree with its progress accounting (spec §7.1, §11.3, §11.4 step 6).
 
+use std::mem::ManuallyDrop;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
@@ -100,16 +101,17 @@ pub(crate) type SettleHook = Box<dyn FnOnce() + Send>;
 /// node reference (spec §10.1); dropping them unclosed is a bug, caught in debug builds.
 #[must_use = "epoch tokens must be closed with `Tokens::close`"]
 #[derive(Default)]
-pub(crate) struct Tokens(TokenList);
+pub(crate) struct Tokens(ManuallyDrop<TokenList>);
 
-/// Tokens by epoch; most steps hold one or two epochs' worth, inline.
+/// Tokens by epoch; most steps hold one or two epochs' worth, inline. `Tokens` drops it by hand,
+/// so an empty one costs a test.
 type TokenList = smallvec::SmallVec<TokenSlots>;
 /// The inline part of a `TokenList`.
 type TokenSlots = [(Arc<Epoch>, u32); 2];
 
 impl Tokens {
     pub(crate) const fn new() -> Tokens {
-        Tokens(TokenList::new_const())
+        Tokens(ManuallyDrop::new(TokenList::new_const()))
     }
 
     /// Adds one token of `epoch`.
@@ -130,6 +132,9 @@ impl Tokens {
 
     /// Takes over `other`'s tokens.
     pub(crate) fn append(&mut self, mut other: Tokens) {
+        if other.0.is_empty() {
+            return;
+        }
         if self.0.is_empty() {
             std::mem::swap(&mut self.0, &mut other.0);
         } else {
@@ -149,7 +154,7 @@ impl Tokens {
     /// Closes every token; the tokens of one epoch close in one step, so fewer writes hit its
     /// shared counters, in id order, so loom models stay deterministic.
     pub(crate) fn close(mut self) {
-        let mut list: TokenList = std::mem::take(&mut self.0);
+        let mut list: TokenList = std::mem::take(&mut *self.0);
         if list.is_empty() {
             return;
         }
@@ -167,10 +172,15 @@ impl Tokens {
 
 impl Drop for Tokens {
     fn drop(&mut self) {
-        if !self.0.is_empty() && !std::thread::panicking() {
+        // Most lists are empty and inline, and so own nothing: they are left as they are.
+        if self.0.is_empty() && !self.0.spilled() {
+            return;
+        }
+        let list: TokenList = std::mem::take(&mut *self.0);
+        if !list.is_empty() && !std::thread::panicking() {
             debug_assert!(false, "lithia: epoch tokens dropped unclosed");
             // A release build closes them late rather than leave the scope unsettled for good.
-            Tokens(std::mem::take(&mut self.0)).close();
+            Tokens(ManuallyDrop::new(list)).close();
         }
     }
 }

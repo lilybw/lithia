@@ -155,6 +155,10 @@ impl Sched {
 
     /// Releases the generation: unkeyed nodes into `out`, keyed ones into the holdover.
     pub(crate) fn take_generation(&mut self, out: &mut Vec<NodeRef>) {
+        // Most runs create nothing: no member to mark undecided, nothing to move (spec §10.1).
+        if self.generation.is_empty() && self.keyed.is_empty() {
+            return;
+        }
         // Undecided until the release lands: a run of theirs must not start in between.
         for node in &self.generation {
             node.header().keyed.undecided.store(true, Ordering::SeqCst);

@@ -127,6 +127,18 @@ impl Work {
         }
     }
 
+    /// Whether no part has a buffer, so that once its tokens are taken, dropping it frees nothing.
+    fn allocates_nothing(&self) -> bool {
+        self.releases.capacity() == 0
+            && self.spawns.capacity() == 0
+            && self.wakes.capacity() == 0
+            && self.diags.capacity() == 0
+            && self.keep.capacity() == 0
+            && self.released.capacity() == 0
+            && self.resumes.capacity() == 0
+            && self.cut_reruns.capacity() == 0
+    }
+
     fn is_drained(&self) -> bool {
         self.releases.is_empty()
             && self.spawns.is_empty()
@@ -161,23 +173,30 @@ pub(crate) fn drain(work: Work) {
 
 /// Like `drain`, but hands the token closes back to the caller.
 pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
-    // In the order gathered: the releases a batch adds form the next batch.
-    let mut batch: Vec<Release> = Vec::new();
-    while !work.releases.is_empty() {
-        std::mem::swap(&mut batch, &mut work.releases);
-        for Release { from, children, epoch, carry, writers, origin } in batch.drain(..) {
-            release_children(&from, children, &epoch, carry, &writers, origin, &mut work);
-            work.keep(from);
+    // Most steps leave most parts empty; each runs only if it holds something, in the order below
+    // (spec §11.4, step 1), so an empty step costs a few tests.
+    if !work.releases.is_empty() {
+        // In the order gathered: the releases a batch adds form the next batch.
+        let mut batch: Vec<Release> = Vec::new();
+        while !work.releases.is_empty() {
+            std::mem::swap(&mut batch, &mut work.releases);
+            for Release { from, children, epoch, carry, writers, origin } in batch.drain(..) {
+                release_children(&from, children, &epoch, carry, &writers, origin, &mut work);
+                work.keep(from);
+            }
+        }
+        keep_spare(batch);
+    }
+    if !work.diags.is_empty() {
+        for diag in std::mem::take(&mut work.diags) {
+            diag.emit();
         }
     }
-    keep_spare(batch);
-    // Most steps leave most of these empty; each part is skipped then, so an empty step costs little.
-    for diag in std::mem::take(&mut work.diags) {
-        diag.emit();
-    }
-    for rerun in std::mem::take(&mut work.cut_reruns) {
-        if let Some(epoch) = rerun.epoch.upgrade() {
-            epoch.on_settle(Box::new(move || rerun_cut(rerun)));
+    if !work.cut_reruns.is_empty() {
+        for rerun in std::mem::take(&mut work.cut_reruns) {
+            if let Some(epoch) = rerun.epoch.upgrade() {
+                epoch.on_settle(Box::new(move || rerun_cut(rerun)));
+            }
         }
     }
     if !(work.keep.is_empty() && work.released.is_empty()) {
@@ -187,27 +206,35 @@ pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
         drop(std::mem::take(&mut work.keep));
         crate::lifetime::support::release_generation(std::mem::take(&mut work.released));
     }
-    let mut spawns: Vec<NodeRef> = std::mem::take(&mut work.spawns);
-    for weak in std::mem::take(&mut work.resumes) {
-        if let Some(node) = weak.upgrade()
-            && queue_if_runnable(&node)
-        {
-            spawns.push(node);
+    if !(work.spawns.is_empty() && work.resumes.is_empty()) {
+        let mut spawns: Vec<NodeRef> = std::mem::take(&mut work.spawns);
+        for weak in std::mem::take(&mut work.resumes) {
+            if let Some(node) = weak.upgrade()
+                && queue_if_runnable(&node)
+            {
+                spawns.push(node);
+            }
+        }
+        if spawns.len() > 1 {
+            spawns.sort_by_key(|node: &NodeRef| node.header().id);
+            spawns.dedup_by_key(|node: &mut NodeRef| node.header().id);
+        }
+        if !spawns.is_empty() {
+            crate::exec::fast_path::dispatch(spawns);
         }
     }
-    if spawns.len() > 1 {
-        spawns.sort_by_key(|node: &NodeRef| node.header().id);
-        spawns.dedup_by_key(|node: &mut NodeRef| node.header().id);
-    }
-    if !spawns.is_empty() {
-        crate::exec::fast_path::dispatch(spawns);
-    }
-    for run in std::mem::take(&mut work.wakes) {
-        run.wake();
+    if !work.wakes.is_empty() {
+        for run in std::mem::take(&mut work.wakes) {
+            run.wake();
+        }
     }
     let closes: Tokens = std::mem::take(&mut work.closes);
-    drop(work);
     progress::bump();
+    if work.allocates_nothing() {
+        // Drained, its tokens taken and no buffer made: dropping it would only test empty parts.
+        std::mem::forget(work);
+    }
+    // Otherwise it drops in place, which moving it into `drop` would copy first.
     closes
 }
 
@@ -233,5 +260,8 @@ pub(crate) fn resume(node: &NodeRef) {
 
 /// Hands the nodes this creator gated to `work`, to start again; they gate again if it still decides them.
 pub(super) fn wake_gated(sched: &mut Sched, work: &mut Work) {
+    if sched.gated.is_empty() {
+        return;
+    }
     work.resumes.extend(sched.gated.drain(..).map(|(_, weak): (NodeId, crate::graph::node::WeakNodeRef)| weak));
 }

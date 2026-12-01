@@ -80,7 +80,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
                     header.runs.advance(Ordering::SeqCst)
                 };
                 shared.set_id(id);
-                shared.set_scope(served[0].epoch.scope.clone());
+                shared.set_scope(&served[0].epoch.scope);
                 if !sched.suppress_in.is_empty() {
                     // What the lineage wrote there by now: a run cut by a write from its own task
                     // may record its earlier writes only after the cut (spec §7.4, Case AA).
@@ -122,7 +122,9 @@ pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList
             released += 1;
             work.release(Release::unaddressed(node, &record));
         }
-        work.closes.add(record.epoch.clone(), record.tokens);
+        if record.tokens > 0 {
+            work.closes.add(record.epoch.clone(), record.tokens);
+        }
     }
     address_releases(sched, work, released);
 }
@@ -253,7 +255,7 @@ pub(crate) fn after_poll(
                     record.carry = record.carry.max(own_stamp);
                     released += usize::from(release_or_fold(entries, node, record, &mut work));
                 }
-                if closes_tokens {
+                if closes_tokens && record.tokens > 0 {
                     work.closes.add(record.epoch.clone(), record.tokens);
                     record.tokens = 0;
                 }
@@ -353,7 +355,10 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
                 if !record.released {
                     released += usize::from(release_or_fold(&mut sched.entries, node, &record, &mut work));
                 }
-                work.closes.add(record.epoch.clone(), record.tokens);
+                // A poll that did not yield has closed its tokens already.
+                if record.tokens > 0 {
+                    work.closes.add(record.epoch.clone(), record.tokens);
+                }
             }
             address_releases(sched, &mut work, released);
             header.clear_bits(phase::PENDING);

@@ -3,7 +3,7 @@
 
 //! Where lithia is running on this thread: frames, batches and scopes (spec §6.2, §11.3).
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, RefCell, RefMut};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, Weak};
@@ -60,16 +60,22 @@ pub(crate) enum Target {
 /// One batch being collected.
 pub(crate) struct Frame {
     pub(crate) target: Target,
-    pub(crate) batch: RefCell<Batch>,
+    /// Made at the first record: most frames record nothing, and then build and drop no batch.
+    batch: RefCell<Option<Batch>>,
 }
 
 impl Frame {
     pub(crate) fn new(target: Target) -> Frame {
-        Frame { target, batch: RefCell::new(Batch::default()) }
+        Frame { target, batch: RefCell::new(None) }
     }
 
     pub(crate) fn take_batch(&self) -> Batch {
-        std::mem::take(&mut *self.batch.borrow_mut())
+        self.batch.borrow_mut().take().unwrap_or_default()
+    }
+
+    /// The batch being collected, made if nothing was recorded yet.
+    fn batch_mut(&self) -> RefMut<'_, Batch> {
+        RefMut::map(self.batch.borrow_mut(), |batch: &mut Option<Batch>| batch.get_or_insert_with(Batch::default))
     }
 
     pub(crate) fn scope(&self) -> Arc<Scope> {
@@ -323,7 +329,7 @@ pub(crate) fn record_reruns(nodes: Vec<WeakNodeRef>) {
 pub(crate) fn record_defer(deferred: Deferred) {
     let pending: Option<Deferred> = with_frame(move |frame: Option<&Frame>| match frame {
         Some(frame) => {
-            frame.batch.borrow_mut().defers.push(deferred);
+            frame.batch_mut().defers.push(deferred);
             None
         }
         None => Some(deferred),
@@ -340,7 +346,7 @@ pub(crate) fn record_defer(deferred: Deferred) {
 fn record(push: impl FnOnce(&mut Batch)) {
     let detached: Option<Batch> = with_frame(move |frame: Option<&Frame>| match frame {
         Some(frame) => {
-            push(&mut frame.batch.borrow_mut());
+            push(&mut frame.batch_mut());
             None
         }
         None => {
