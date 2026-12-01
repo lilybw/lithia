@@ -154,4 +154,9 @@ exclude_re = [
     "context\\.rs:\\d+:\\d+: replace\\ >=\\ with\\ <\\ in\\ task_scope$",
     "context\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ task_scope$",
     "context\\.rs:\\d+:\\d+: replace\\ Batch::is_empty\\ \\->\\ bool\\ with\\ false$",
+    # A served record's tokens are added to a step's closes only if it holds some: always adding them adds
+    # nothing, as `Tokens::add` returns at a count of 0 (a guard that only saves the epoch's clone).
+    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ close_served$",
+    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ after_poll$",
+    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ finalize$",
 ]

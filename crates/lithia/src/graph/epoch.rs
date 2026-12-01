@@ -3,7 +3,6 @@
 
 //! Scopes and the epoch tree with its progress accounting (spec §7.1, §11.3, §11.4 step 6).
 
-use std::mem::ManuallyDrop;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
@@ -101,17 +100,69 @@ pub(crate) type SettleHook = Box<dyn FnOnce() + Send>;
 /// node reference (spec §10.1); dropping them unclosed is a bug, caught in debug builds.
 #[must_use = "epoch tokens must be closed with `Tokens::close`"]
 #[derive(Default)]
-pub(crate) struct Tokens(ManuallyDrop<TokenList>);
+pub(crate) struct Tokens(held::Held);
 
-/// Tokens by epoch; most steps hold one or two epochs' worth, inline. `Tokens` drops it by hand,
-/// so an empty one costs a test.
+/// Tokens by epoch; most steps hold one or two epochs' worth, inline.
 type TokenList = smallvec::SmallVec<TokenSlots>;
 /// The inline part of a `TokenList`.
 type TokenSlots = [(Arc<Epoch>, u32); 2];
 
+mod held {
+    use std::mem::ManuallyDrop;
+
+    use super::{Arc, Epoch, TokenList};
+
+    /// A `TokenList` that `Tokens` drops by hand, so an empty one costs a test. It is taken,
+    /// swapped, read and added to, never assigned over, which would leak the list it held.
+    pub(super) struct Held(ManuallyDrop<TokenList>);
+
+    impl Held {
+        pub(super) const fn new() -> Held {
+            Held(ManuallyDrop::new(TokenList::new_const()))
+        }
+
+        /// Takes the list, leaving an empty inline one, which owns nothing.
+        pub(super) fn take(&mut self) -> TokenList {
+            std::mem::take(&mut *self.0)
+        }
+
+        pub(super) fn swap(&mut self, other: &mut Held) {
+            std::mem::swap(&mut self.0, &mut other.0);
+        }
+
+        pub(super) fn list(&self) -> &TokenList {
+            &self.0
+        }
+
+        /// Whether the list is empty and inline, so that leaving it undropped frees nothing.
+        pub(super) fn owns_nothing(&self) -> bool {
+            self.0.is_empty() && !self.0.spilled()
+        }
+
+        /// Adds `count` tokens of `epoch`, to the last entry if it is `epoch`'s.
+        pub(super) fn add(&mut self, epoch: Arc<Epoch>, count: u32) {
+            match self.0.last_mut() {
+                Some((last, held)) if Arc::ptr_eq(last, &epoch) => *held += count,
+                _ => self.0.push((epoch, count)),
+            }
+        }
+
+        /// Moves every entry of `other` to the end of this list.
+        pub(super) fn append(&mut self, other: &mut Held) {
+            self.0.append(&mut other.0);
+        }
+    }
+
+    impl Default for Held {
+        fn default() -> Held {
+            Held::new()
+        }
+    }
+}
+
 impl Tokens {
     pub(crate) const fn new() -> Tokens {
-        Tokens(ManuallyDrop::new(TokenList::new_const()))
+        Tokens(held::Held::new())
     }
 
     /// Adds one token of `epoch`.
@@ -124,66 +175,73 @@ impl Tokens {
         if count == 0 {
             return;
         }
-        match self.0.last_mut() {
-            Some((last, held)) if Arc::ptr_eq(last, &epoch) => *held += count,
-            _ => self.0.push((epoch, count)),
-        }
+        self.0.add(epoch, count);
     }
 
     /// Takes over `other`'s tokens.
     pub(crate) fn append(&mut self, mut other: Tokens) {
-        if other.0.is_empty() {
+        if other.is_empty() {
             return;
         }
-        if self.0.is_empty() {
-            std::mem::swap(&mut self.0, &mut other.0);
+        if self.is_empty() {
+            self.0.swap(&mut other.0);
         } else {
             self.0.append(&mut other.0);
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.0.list().is_empty()
+    }
+
+    /// Whether these are no tokens and hold no buffer, so that forgetting them frees nothing.
+    pub(crate) fn owns_nothing(&self) -> bool {
+        self.0.owns_nothing()
     }
 
     /// The epochs these tokens are held in, to wait on once they are closed.
     pub(crate) fn epochs(&self) -> Epochs {
-        self.0.iter().map(|(epoch, _): &(Arc<Epoch>, u32)| epoch.clone()).collect()
+        self.0.list().iter().map(|(epoch, _): &(Arc<Epoch>, u32)| epoch.clone()).collect()
     }
 
     /// Closes every token; the tokens of one epoch close in one step, so fewer writes hit its
     /// shared counters, in id order, so loom models stay deterministic.
     pub(crate) fn close(mut self) {
-        let mut list: TokenList = std::mem::take(&mut *self.0);
-        if list.is_empty() {
-            return;
-        }
-        list.sort_by_key(|(epoch, _): &(Arc<Epoch>, u32)| epoch.id);
-        let mut list: std::iter::Peekable<smallvec::IntoIter<TokenSlots>> = list.into_iter().peekable();
-        while let Some((epoch, mut count)) = list.next() {
-            while let Some((_, more)) = list.next_if(|(next, _): &(Arc<Epoch>, u32)| Arc::ptr_eq(next, &epoch)) {
-                count += more;
-            }
-            epoch.close_tokens(count as usize);
-        }
-        crate::testing::progress::bump();
+        close_list(self.0.take());
     }
+}
+
+/// Closes the tokens of `list`, as `Tokens::close` does.
+fn close_list(mut list: TokenList) {
+    if list.is_empty() {
+        return;
+    }
+    list.sort_by_key(|(epoch, _): &(Arc<Epoch>, u32)| epoch.id);
+    let mut list: std::iter::Peekable<smallvec::IntoIter<TokenSlots>> = list.into_iter().peekable();
+    while let Some((epoch, mut count)) = list.next() {
+        while let Some((_, more)) = list.next_if(|(next, _): &(Arc<Epoch>, u32)| Arc::ptr_eq(next, &epoch)) {
+            count += more;
+        }
+        epoch.close_tokens(count as usize);
+    }
+    crate::testing::progress::bump();
 }
 
 impl Drop for Tokens {
     fn drop(&mut self) {
         // Most lists are empty and inline, and so own nothing: they are left as they are.
-        if self.0.is_empty() && !self.0.spilled() {
+        if self.owns_nothing() {
             return;
         }
-        let list: TokenList = std::mem::take(&mut *self.0);
+        let list: TokenList = self.0.take();
         if !list.is_empty() && !std::thread::panicking() {
             debug_assert!(false, "lithia: epoch tokens dropped unclosed");
             // A release build closes them late rather than leave the scope unsettled for good.
-            Tokens(ManuallyDrop::new(list)).close();
+            close_list(list);
         }
     }
 }
+
 /// Epochs referred to without holding a token.
 pub(crate) type Epochs = Vec<Arc<Epoch>>;
 
@@ -339,6 +397,106 @@ impl Epoch {
                 return;
             }
             notified.await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A root epoch with `open` tokens opened beyond its guard.
+    fn epoch(open: u32) -> Arc<Epoch> {
+        let epoch: Arc<Epoch> = Epoch::root(&Scope::new());
+        for _ in 0..open {
+            epoch.open_token();
+        }
+        epoch
+    }
+
+    /// Asserts that `epochs` are referred to only by the caller and hold only their guard token.
+    fn returned(epochs: &[Arc<Epoch>]) {
+        for epoch in epochs {
+            assert_eq!(Arc::strong_count(epoch), 1, "epoch {} still referred to", epoch.id);
+            assert_eq!(epoch.own.load(Ordering::SeqCst), 1, "epoch {} has tokens open", epoch.id);
+        }
+    }
+
+    #[test]
+    fn inline_and_spilled_tokens_close_every_count() {
+        let epochs: Vec<Arc<Epoch>> = (0..4).map(|_: usize| epoch(3)).collect();
+        let mut inline: Tokens = Tokens::new();
+        inline.push(epochs[0].clone());
+        inline.add(epochs[0].clone(), 2);
+        inline.add(epochs[1].clone(), 0);
+        assert!(!inline.owns_nothing() && inline.0.list().len() == 1);
+        let mut spilled: Tokens = Tokens::new();
+        for epoch in &epochs[1..] {
+            spilled.add(epoch.clone(), 3);
+        }
+        assert!(spilled.0.list().spilled());
+        inline.close();
+        spilled.close();
+        returned(&epochs);
+    }
+
+    #[test]
+    fn appended_tokens_close_every_count() {
+        let epochs: Vec<Arc<Epoch>> = (0..6).map(|_: usize| epoch(1)).collect();
+        // Into an empty list, which takes the other's over; then from an empty one.
+        let mut tokens: Tokens = Tokens::new();
+        let mut inline: Tokens = Tokens::new();
+        inline.push(epochs[0].clone());
+        tokens.append(inline);
+        tokens.append(Tokens::new());
+        // A spilled list into one that holds tokens, and inline into spilled, then spilled into empty.
+        let mut spilled: Tokens = Tokens::new();
+        for epoch in &epochs[1..4] {
+            spilled.push(epoch.clone());
+        }
+        tokens.append(spilled);
+        assert!(tokens.0.list().spilled() && tokens.0.list().len() == 4);
+        let mut more: Tokens = Tokens::new();
+        more.push(epochs[4].clone());
+        tokens.append(more);
+        let mut last: Tokens = Tokens::new();
+        last.append(tokens);
+        last.push(epochs[5].clone());
+        assert_eq!(last.epochs().len(), 6);
+        last.close();
+        returned(&epochs);
+    }
+
+    #[test]
+    fn dropped_tokens_return_every_reference() {
+        let epochs: Vec<Arc<Epoch>> = (0..3).map(|_: usize| epoch(1)).collect();
+        epochs[0].open_token();
+        drop(Tokens::new());
+        // Spilled, then emptied: its buffer is freed, though it holds no token.
+        let mut spilled: Tokens = Tokens::new();
+        for epoch in &epochs {
+            spilled.push(epoch.clone());
+        }
+        let mut holder: Tokens = Tokens::new();
+        holder.push(epochs[0].clone());
+        let mut emptied: Tokens = Tokens::new();
+        emptied.0.swap(&mut spilled.0);
+        holder.0.append(&mut emptied.0);
+        assert!(emptied.0.list().is_empty() && emptied.0.list().spilled() && !emptied.owns_nothing());
+        drop(emptied);
+        drop(spilled);
+        // Dropped unclosed: a debug build reports it and lets go of the epochs, a release build closes them.
+        let dropped: std::thread::Result<()> =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(holder)));
+        assert_eq!(dropped.is_err(), cfg!(debug_assertions));
+        for epoch in &epochs {
+            assert_eq!(Arc::strong_count(epoch), 1, "epoch {} still referred to", epoch.id);
+        }
+        if cfg!(debug_assertions) {
+            // The four tokens the dropped list held were never closed.
+            assert_eq!(epochs.iter().map(|epoch: &Arc<Epoch>| epoch.own.load(Ordering::SeqCst)).sum::<usize>(), 3 + 4);
+        } else {
+            returned(&epochs);
         }
     }
 }
