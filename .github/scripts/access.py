@@ -83,7 +83,7 @@ macro_rules! __{name}_access {{
 
 
 def named() -> dict[str, str]:
-    """The hashes generated.rs names now."""
+    """The hashes generated.rs names."""
     if not GENERATED.exists():
         return {}
     return dict(NAMED.findall(GENERATED.read_text(encoding="utf-8")))
