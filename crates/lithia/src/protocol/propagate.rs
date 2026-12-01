@@ -121,11 +121,12 @@ pub(super) fn release_children(
                     .and_then(|entry: &mut Entry| -> Option<&mut Entry> { entry.waiting.take(index).then_some(entry) }),
                 // Uncounted: an entry framing opened takes the change but keeps its counted waits.
                 (Some(_), Some(_)) if sched.entries.contains_key(&epoch) => sched.entries.get_mut(&epoch),
-                // A change it has not seen; one its last run absorbed, which `decide` joins to a run
-                // still owing an epoch or, once that run has released, settles with the child's newer
-                // version, so its own children test it (spec §7.2, Settling unchanged); or a parent's
-                // failure or recovery, which a child under `resilience = PARTIAL` or `NONE` sees (spec
-                // §9.2). A ghost, which framing skips too, is left to disposal.
+                // Opens an entry for a change the child has not seen, and for one its last run absorbed:
+                // `decide` joins that to a run still owing an epoch or, once the run has released, settles
+                // it with the child's newer version, so the child's own children test it (spec §7.2,
+                // Settling unchanged). It also opens one for a parent's failure or recovery, which a
+                // child under `resilience = PARTIAL` or `NONE` sees (spec §9.2). A ghost, which framing
+                // skips too, is left to disposal.
                 (Some(_), Some(opens))
                     if !header.is_ghost()
                         && (stamp > sched.ran_at
