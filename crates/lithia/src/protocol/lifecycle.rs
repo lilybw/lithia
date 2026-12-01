@@ -118,9 +118,12 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
 /// Releases unreleased records unchanged and closes their tokens; `sched` is the node's, locked.
 pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList, work: &mut Work) {
     let mut released: usize = 0;
-    for record in served {
+    // A node with ports tells a changed status through the releases (spec §7.6, Reserved ports).
+    let told: Stamp = node.header().tell(|| false);
+    for mut record in served {
         if !record.released {
             released += 1;
+            record.carry = record.carry.max(told);
             work.release(Release::unaddressed(node, &record));
         }
         if record.tokens > 0 {
@@ -186,8 +189,11 @@ pub(crate) fn after_poll(
         }
     }
     let first: bool = !shared.first_done();
+    // A node with ports tells a changed status with its release, or through child epochs after its
+    // first poll; a run's passing `Pending` is no status unless the poll leaves the run suspended.
+    let told: Stamp = header.tell(|| !matches!(outcome, Outcome::Ended | Outcome::Panicked(_)));
     // A run that fails after releasing its epochs tells its children through child epochs (spec §9.2).
-    let tells: bool = failed && !first;
+    let tells: bool = (failed || told.is_some()) && !first;
     // The served epochs are copied only when there is something to deliver into them.
     let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || tells));
     let snapshot: Option<(ServedEpochs, ServedEpochs, bool)> = {
@@ -228,7 +234,7 @@ pub(crate) fn after_poll(
         }
     } else {
         // A published item is delivered even if the run was superseded since it published.
-        pending.append(deliver_children(node, &served, batch, own_stamp, tells));
+        pending.append(deliver_children(node, &served, batch, own_stamp.max(told), tells));
     }
     if matches!(outcome, Outcome::Yielded) && !cancelled {
         protect_ends(node, shared);
@@ -253,7 +259,7 @@ pub(crate) fn after_poll(
             for record in slot.served.iter_mut() {
                 if first && !record.released {
                     record.released = true;
-                    record.carry = record.carry.max(own_stamp);
+                    record.carry = record.carry.max(own_stamp).max(told);
                     released += usize::from(release_or_fold(entries, node, record, &mut work));
                 }
                 if closes_tokens && record.tokens > 0 {
@@ -304,9 +310,10 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         // As `after_poll` at a first item: each record not yet released is released with the item's
         // stamp, or folded into an entry opened meanwhile, and its tokens close (spec §7.3 item 2).
         let mut released: usize = 0;
+        let told: Stamp = header.tell(|| false);
         for mut record in slot.served {
             if !record.released {
-                record.carry = record.carry.max(own_stamp);
+                record.carry = record.carry.max(own_stamp).max(told);
                 released += usize::from(release_or_fold(&mut sched.entries, node, &record, &mut work));
             }
             work.closes.add(record.epoch, record.tokens);
@@ -424,8 +431,10 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
             }
         } else {
             let mut released: usize = 0;
-            for record in slot.served {
+            let told: Stamp = header.tell(|| false);
+            for mut record in slot.served {
                 if !record.released {
+                    record.carry = record.carry.max(told);
                     released += usize::from(release_or_fold(&mut sched.entries, node, &record, &mut work));
                 }
                 // A poll that did not yield has closed its tokens already.
@@ -500,7 +509,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     pending.append(drain_deferred(work));
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
-        pending.append(deliver_children(node, &served, Batch::default(), Stamp::NONE, true));
+        pending.append(deliver_children(node, &served, Batch::default(), header.tell(|| false), true));
     }
     pending
 }

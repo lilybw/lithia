@@ -1,0 +1,7 @@
+error: lithia's lithion access is now "7aab4fe8", not "00000000": review what changed in lithia's src/access, then name the new hash
+ --> tests/access/stale.rs:5:1
+  |
+5 | lithia::__lithion_access!("00000000");
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::__lithion_access` (in Nightly builds, run with -Z macro-backtrace for more info)

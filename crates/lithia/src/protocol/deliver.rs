@@ -90,7 +90,11 @@ fn deliver_framed(
     // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
     let seeds: bool = !(reflows.is_empty() && creations.is_empty() && reruns.is_empty() && refreshes.is_empty());
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
-    let writes: Vec<(NodeRef, Stamp)> = upgrade_sorted(writes);
+    let mut writes: Vec<(NodeRef, Stamp)> = upgrade_sorted(writes);
+    // A written node with ports tells a changed status with its release (spec §7.6, Reserved ports).
+    for (node, stamp) in writes.iter_mut() {
+        *stamp = (*stamp).max(node.header().tell(|| true));
+    }
     let reflows: Vec<(NodeRef, Stamp)> = upgrade_sorted(reflows);
     let creations: Vec<NodeRef> = upgrade_nodes(creations);
     let reruns: Vec<NodeRef> = upgrade_nodes(reruns);

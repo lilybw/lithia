@@ -111,6 +111,15 @@ class RustOutline(unittest.TestCase):
         for absent in ("LIMIT", "tricky", "fn private", "macro_rules", "fn works"):
             self.assertNotIn(absent, out)
 
+    def test_values_of_constants(self) -> None:
+        src: str = "pub struct P(u8);\nimpl P {\n    pub const MAX: u8 = 62;\n    pub fn get(self) -> u8 { self.0 }\n}\npub static NAME: &str = \"p\";\n"
+        self.assertEqual(
+            outline_rust(src, True, values=True),
+            ["    1 pub struct P(u8)", "    2 impl P", "    3   pub const MAX: u8 = 62",
+             "    4   pub fn get(self) -> u8", '    6 pub static NAME: &str = "p"'],
+        )
+        self.assertIn("    3   pub const MAX: u8", outline_rust(src, True))
+
 
 class PythonOutline(unittest.TestCase):
     def test_functions_classes_and_annotations(self) -> None:
