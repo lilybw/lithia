@@ -113,13 +113,16 @@ pub(super) fn release_children(
                     .and_then(|entry: &mut Entry| -> Option<&mut Entry> { entry.waiting.take(index).then_some(entry) }),
                 // Uncounted: an entry framing opened takes the change but keeps its counted waits.
                 (Some(_), Some(_)) if sched.entries.contains_key(&epoch) => sched.entries.get_mut(&epoch),
-                // A change it has not seen, one a run still owing an epoch absorbed, or a parent's
+                // A change it has not seen; one its last run absorbed, which `decide` joins to a run
+                // still owing an epoch or, once that run has released, settles with the child's newer
+                // version, so its own children test it (spec §7.2, Settling unchanged); or a parent's
                 // failure or recovery, which a child under `resilience = PARTIAL` or `NONE` sees (spec
-                // §9.2); a ghost, which framing skips too, is left to disposal.
+                // §9.2). A ghost, which framing skips too, is left to disposal.
                 (Some(_), Some(opens))
                     if !header.is_ghost()
                         && (carry.stamp > sched.ran_at
-                            || (carry.stamp.is_some() && sched.owes_any())
+                            || (carry.stamp.is_some()
+                                && (sched.owes_any() || header.version.load(Ordering::SeqCst) > carry.stamp))
                             || !matches!(header.shape.resilience.0, Fails::Never)) =>
                 {
                     Some(sched.open_unframed(opens))
@@ -344,7 +347,8 @@ pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: 
         sched.whole_deferred = 0;
     }
     wake_gated(sched, work);
-    let Entry { epoch, writers, carry, framed, .. } = entry;
+    let carry: Stamp = entry_carry(node.header(), &entry);
+    let Entry { epoch, writers, framed, .. } = entry;
     let record: Served = Served { epoch, writers, tokens: 1, released: false, carry, framed };
     match sched.run.as_mut() {
         Some(slot) => merge_served(&mut slot.served, record),
@@ -352,6 +356,13 @@ pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: 
     }
     queue_whole(node, sched, work);
     true
+}
+
+/// What a run taking `entry` releases with: its carry, raised to the node's version if a run published
+/// that version after the entry's change, which it may have read (spec §7.2, Settling unchanged).
+pub(super) fn entry_carry(header: &Header, entry: &Entry) -> Stamp {
+    let version: Stamp = header.version.load(Ordering::SeqCst);
+    if entry.newest.is_some() && version > entry.newest { entry.carry.max(version) } else { entry.carry }
 }
 
 /// Closes an entry without running; its children are released unless a run still owes them.

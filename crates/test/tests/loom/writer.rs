@@ -98,3 +98,158 @@ fn two_writers_run_one_join() {
         assert_eq!(*sum.get(), 21);
     });
 }
+
+/// Two writers in two scopes write the source of a chain: the second write's run of the middle node
+/// starts after the first write, whose own release reaches that node only once that run has read
+/// it, and maybe released and ended. The first writer's `flush` still waits for the end of the
+/// chain to run on the middle node's new value (spec §7.2, Releasing).
+#[test]
+fn a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let read: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let (s, d): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
+            let s: SourceNode<i32> = node!(0);
+            let read: Arc<AtomicBool> = read.clone();
+            let c: DerivedNode<i32> = node!(|s| {
+                let value: i32 = *s.get() * 2;
+                if value == 2 {
+                    read.store(true, Ordering::SeqCst);
+                }
+                value
+            });
+            let d: DerivedNode<i32> = node!(|c| *c.get() + 1);
+            (s, d)
+        });
+        scope.flush();
+        let written: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let other: loom::thread::JoinHandle<()> = {
+            let (s, d, written): (SourceNode<i32>, DerivedNode<i32>, Arc<AtomicBool>) =
+                (s.clone(), d.clone(), written.clone());
+            loom::thread::spawn(move || {
+                let scope: ModelScope = ModelScope::new();
+                // Committed at once, delivered only once the run for the later `s = 1` has read it.
+                scope.flush_batch(|| {
+                    s.set(2);
+                    written.store(true, Ordering::SeqCst);
+                    wait_for(&read);
+                });
+                assert_eq!(*d.get(), 3, "flush returned before the chain's end saw the run that absorbed s = 2");
+            })
+        };
+        scope.flush_batch(|| {
+            wait_for(&written);
+            s.set(1);
+        });
+        other.join().unwrap();
+        assert_eq!(*d.get(), 3);
+    });
+}
+
+/// A run of the middle node of a chain starts before a write and reads it; the write's own run of
+/// that node then computes an equal value, and still releases the end of the chain with the
+/// node's version, which the end has not run on yet (spec §7.2, Settling unchanged).
+#[test]
+fn a_change_read_after_its_run_started_reaches_the_end_of_the_chain() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        // Set until the first runs are done, so they do not wait.
+        let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
+        let written: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let read: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let (s, d): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
+            let s: SourceNode<i32> = node!(0);
+            let (started, written, read): (Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) =
+                (started.clone(), written.clone(), read.clone());
+            let c: DerivedNode<i32> = node!(|s| {
+                // The run for `s = 1`, the first since the mark was cleared, reads its source only
+                // once `s = 2` is committed.
+                let first: bool = !started.swap(true, Ordering::SeqCst);
+                if first {
+                    wait_for(written);
+                }
+                let value: i32 = *s.get() * 2;
+                if first {
+                    read.store(true, Ordering::SeqCst);
+                }
+                value
+            });
+            let d: DerivedNode<i32> = node!(|c| *c.get() + 1);
+            (s, d)
+        });
+        scope.flush();
+        // Cleared for the run the first write starts.
+        started.store(false, Ordering::SeqCst);
+        let other: loom::thread::JoinHandle<()> = {
+            let (s, d, started, written, read): (
+                SourceNode<i32>,
+                DerivedNode<i32>,
+                Arc<AtomicBool>,
+                Arc<AtomicBool>,
+                Arc<AtomicBool>,
+            ) = (s.clone(), d.clone(), started.clone(), written.clone(), read.clone());
+            loom::thread::spawn(move || {
+                let scope: ModelScope = ModelScope::new();
+                // Committed once that run has started, delivered once it has read it.
+                scope.flush_batch(|| {
+                    wait_for(&started);
+                    s.set(2);
+                    written.store(true, Ordering::SeqCst);
+                    wait_for(&read);
+                });
+                assert_eq!(*d.get(), 5, "flush returned before the chain's end saw the run that read s = 2");
+            })
+        };
+        scope.flush_batch(|| s.set(1));
+        other.join().unwrap();
+        assert_eq!(*d.get(), 5);
+    });
+}
+
+/// A run of a join reads a write still pending in another scope and is superseded by a third
+/// write; the pending write's entry, framed, joins the handover the run left, so its `flush` waits
+/// for the successor (spec §7.2, Settling unchanged).
+#[test]
+fn a_change_absorbed_by_a_superseded_run_waits_for_its_successor() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let superseded: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let runs: Arc<loom::sync::atomic::AtomicUsize> = Arc::new(loom::sync::atomic::AtomicUsize::new(0));
+        let (x, y, joined): (SourceNode<i32>, SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
+            let x: SourceNode<i32> = node!(1);
+            let y: SourceNode<i32> = node!(0);
+            let (started, superseded): (Arc<AtomicBool>, Arc<AtomicBool>) = (started.clone(), superseded.clone());
+            let joined: DerivedNode<i32> = node!(|x, y| {
+                let value: i32 = *x.get() + *y.get() * 10;
+                // The run for `y = 1` waits, in flight, until `y = 2` has superseded it.
+                if runs.fetch_add(1, Ordering::SeqCst) == 1 {
+                    started.store(true, Ordering::SeqCst);
+                    wait_for(superseded);
+                }
+                value
+            });
+            (x, y, joined)
+        });
+        scope.flush();
+        let written: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let other: loom::thread::JoinHandle<()> = {
+            let (y, written): (SourceNode<i32>, Arc<AtomicBool>) = (y.clone(), written.clone());
+            loom::thread::spawn(move || {
+                wait_for(&written);
+                ModelScope::new().flush_batch(|| y.set(1));
+            })
+        };
+        // `x = 4` is visible to the run for `y = 1`, but its batch is delivered only once `y = 2`,
+        // delivered in a scope of its own, has superseded that run.
+        scope.flush_batch(|| {
+            x.set(4);
+            written.store(true, Ordering::SeqCst);
+            wait_for(&started);
+            ModelScope::new().batch(|| y.set(2));
+            superseded.store(true, Ordering::SeqCst);
+        });
+        assert_eq!(*joined.get() % 10, 4, "flush returned before a value that includes x = 4");
+        other.join().unwrap();
+    });
+}

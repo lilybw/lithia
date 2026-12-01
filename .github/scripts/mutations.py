@@ -155,7 +155,7 @@ MUTATIONS: list[Mutation] = [
         "W6", "An absorbed change settling beside a superseded run's handover", "crates/lithia/src/protocol/propagate.rs",
         "        None => &sched.handover,\n",
         "        None => return false,\n",
-        "edge", "flush_waits_for_the_successor_of_the_run_that_absorbed_its_write",
+        "loom", "a_change_absorbed_by_a_superseded_run_waits_for_its_successor",
     ),
     Mutation(
         "W7", "A framing walk opening entries below a ghost", "crates/lithia/src/protocol/propagate.rs",
@@ -315,6 +315,20 @@ MUTATIONS: list[Mutation] = [
         "        self.waves.drain(..settled);\n",
         "        let _: usize = settled;\n",
         "lib", "a_burst_of_unframed_writes_checks_each_wave_a_few_times",
+    ),
+    Mutation(
+        "W19", "An uncounted release dropped at a child whose last run absorbed its change and has released",
+        "crates/lithia/src/protocol/propagate.rs",
+        "                                && (sched.owes_any() || header.version.load(Ordering::SeqCst) > carry.stamp))\n",
+        "                                && sched.owes_any())\n",
+        "loom", "a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain",
+    ),
+    Mutation(
+        "W20", "A run taking an entry releasing it without the newer version a run that read its change published",
+        "crates/lithia/src/protocol/propagate.rs",
+        "    if entry.newest.is_some() && version > entry.newest { entry.carry.max(version) } else { entry.carry }\n",
+        "    if false && version > entry.newest { entry.carry.max(version) } else { entry.carry }\n",
+        "loom", "a_change_read_after_its_run_started_reaches_the_end_of_the_chain",
     ),
 ]
 

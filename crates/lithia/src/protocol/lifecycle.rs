@@ -38,11 +38,11 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
                 |entry: &Entry| entry.is_ready(),
                 |entry: Entry| {
                     let record: Served = Served {
+                        carry: entry_carry(header, &entry),
                         epoch: entry.epoch,
                         writers: entry.writers,
                         tokens: 1,
                         released: false,
-                        carry: entry.carry,
                         framed: entry.framed,
                     };
                     merge_served(&mut served, record);
