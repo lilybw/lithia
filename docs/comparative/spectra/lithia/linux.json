@@ -1,0 +1,313 @@
+{
+  "api": "SourceNode and DerivedNode from node!",
+  "cases": [
+    {
+      "name": "parallel",
+      "stats": {
+        "iterations_per_sample": 5,
+        "max_ns": 448518.8,
+        "median_ns": 318181.8,
+        "min_ns": 179729.2,
+        "samples": 21
+      },
+      "what": "Write a source, then read the 64 nodes that each do the same fixed CPU work on it (20 000 xorshift rounds). lithia runs them on its worker threads; the others run them on the reading thread."
+    },
+    {
+      "name": "deep",
+      "stats": {
+        "iterations_per_sample": 126,
+        "max_ns": 80115.74603174604,
+        "median_ns": 66701.1507936508,
+        "min_ns": 66321.92857142857,
+        "samples": 21
+      },
+      "what": "Write a source, then read the end of a chain of 100 nodes."
+    },
+    {
+      "name": "broad",
+      "stats": {
+        "iterations_per_sample": 37,
+        "max_ns": 267049.35135135136,
+        "median_ns": 263301.3783783784,
+        "min_ns": 258602.67567567568,
+        "samples": 21
+      },
+      "what": "Write a source, then read the 1 000 nodes that read it."
+    },
+    {
+      "name": "diamonds",
+      "stats": {
+        "iterations_per_sample": 313,
+        "max_ns": 36588.61980830671,
+        "median_ns": 31812.56230031949,
+        "min_ns": 30197.332268370606,
+        "samples": 21
+      },
+      "what": "Write a source, then read the end of 10 diamonds in a row."
+    },
+    {
+      "name": "tree",
+      "stats": {
+        "iterations_per_sample": 746,
+        "max_ns": 14001.304289544236,
+        "median_ns": 12072.915549597856,
+        "min_ns": 11400.58579088472,
+        "samples": 21
+      },
+      "what": "Write one of 256 sources, then read the root of the binary tree that sums them."
+    },
+    {
+      "name": "avoidable",
+      "stats": {
+        "iterations_per_sample": 399,
+        "max_ns": 27360.76441102757,
+        "median_ns": 23030.33834586466,
+        "min_ns": 18985.641604010027,
+        "samples": 21
+      },
+      "what": "Write a source whose reader keeps its value, then read the end of the 100 nodes below that reader."
+    },
+    {
+      "name": "create",
+      "stats": {
+        "iterations_per_sample": 3,
+        "max_ns": 4666214.0,
+        "median_ns": 3603397.3333333335,
+        "min_ns": 3400900.0,
+        "samples": 21
+      },
+      "what": "Create a source and a chain of 1 000 nodes, read its end, and drop it all."
+    }
+  ],
+  "environment": {
+    "allocator": "mimalloc",
+    "arch": "x86_64",
+    "commit": "c6f059fa23fa",
+    "cpu": "AMD Ryzen 7 8845HS w/ Radeon 780M Graphics",
+    "logical_cores": 16,
+    "memory_bytes": 14436216832,
+    "os": "linux",
+    "os_version": "CachyOS",
+    "physical_cores": 8,
+    "profile": "release",
+    "run": null,
+    "runner_image": null,
+    "runner_image_version": null,
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09) (Arch Linux rust 1:1.100.0-1)",
+    "tokio": "1.54.1",
+    "unix_time": 1795964821
+  },
+  "how": "as #[lithia::main] runs it: a lithia scope in block_on on a multi-threaded tokio runtime with a worker per logical core; flush() after each write, then every leaf is read",
+  "library": "lithia",
+  "package": "lithia-core",
+  "schema": 1,
+  "series": [
+    {
+      "axis": "nodes",
+      "name": "width",
+      "points": [
+        {
+          "nodes": 10,
+          "rounds": 20000,
+          "stats": {
+            "iterations_per_sample": 27,
+            "max_ns": 91966.77777777778,
+            "median_ns": 54782.81481481482,
+            "min_ns": 52475.81481481482,
+            "samples": 21
+          },
+          "x": 10
+        },
+        {
+          "nodes": 30,
+          "rounds": 20000,
+          "stats": {
+            "iterations_per_sample": 10,
+            "max_ns": 228902.3,
+            "median_ns": 103054.8,
+            "min_ns": 98081.4,
+            "samples": 21
+          },
+          "x": 30
+        },
+        {
+          "nodes": 100,
+          "rounds": 20000,
+          "stats": {
+            "iterations_per_sample": 4,
+            "max_ns": 582237.0,
+            "median_ns": 494637.5,
+            "min_ns": 383044.25,
+            "samples": 21
+          },
+          "x": 100
+        },
+        {
+          "nodes": 300,
+          "rounds": 20000,
+          "stats": {
+            "iterations_per_sample": 2,
+            "max_ns": 1195022.5,
+            "median_ns": 1103062.0,
+            "min_ns": 901292.0,
+            "samples": 21
+          },
+          "x": 300
+        },
+        {
+          "nodes": 1000,
+          "rounds": 20000,
+          "stats": {
+            "iterations_per_sample": 1,
+            "max_ns": 3292890.0,
+            "median_ns": 2730536.0,
+            "min_ns": 2281539.0,
+            "samples": 21
+          },
+          "x": 1000
+        },
+        {
+          "nodes": 3000,
+          "rounds": 20000,
+          "stats": {
+            "iterations_per_sample": 1,
+            "max_ns": 13869625.0,
+            "median_ns": 8254449.0,
+            "min_ns": 6435103.0,
+            "samples": 21
+          },
+          "x": 3000
+        },
+        {
+          "nodes": 10000,
+          "rounds": 20000,
+          "stats": {
+            "iterations_per_sample": 1,
+            "max_ns": 33046289.0,
+            "median_ns": 27302105.0,
+            "min_ns": 24684655.0,
+            "samples": 21
+          },
+          "x": 10000
+        }
+      ],
+      "what": "Write a source, then read the nodes that each do 20 000 xorshift rounds on it, for more and more nodes."
+    },
+    {
+      "axis": "rounds of work per node",
+      "name": "work",
+      "points": [
+        {
+          "nodes": 64,
+          "rounds": 0,
+          "stats": {
+            "iterations_per_sample": 289,
+            "max_ns": 57022.87543252595,
+            "median_ns": 33057.89273356401,
+            "min_ns": 30982.574394463667,
+            "samples": 21
+          },
+          "x": 0
+        },
+        {
+          "nodes": 64,
+          "rounds": 2500,
+          "stats": {
+            "iterations_per_sample": 33,
+            "max_ns": 76780.33333333333,
+            "median_ns": 58236.393939393936,
+            "min_ns": 56189.454545454544,
+            "samples": 21
+          },
+          "x": 2500
+        },
+        {
+          "nodes": 64,
+          "rounds": 5000,
+          "stats": {
+            "iterations_per_sample": 17,
+            "max_ns": 168934.4705882353,
+            "median_ns": 80232.70588235294,
+            "min_ns": 77206.29411764706,
+            "samples": 21
+          },
+          "x": 5000
+        },
+        {
+          "nodes": 64,
+          "rounds": 7500,
+          "stats": {
+            "iterations_per_sample": 12,
+            "max_ns": 230632.25,
+            "median_ns": 100945.41666666667,
+            "min_ns": 98074.08333333333,
+            "samples": 21
+          },
+          "x": 7500
+        },
+        {
+          "nodes": 64,
+          "rounds": 10000,
+          "stats": {
+            "iterations_per_sample": 9,
+            "max_ns": 255579.22222222222,
+            "median_ns": 118527.44444444444,
+            "min_ns": 113392.22222222222,
+            "samples": 21
+          },
+          "x": 10000
+        },
+        {
+          "nodes": 64,
+          "rounds": 12500,
+          "stats": {
+            "iterations_per_sample": 8,
+            "max_ns": 322223.125,
+            "median_ns": 190473.875,
+            "min_ns": 134101.125,
+            "samples": 21
+          },
+          "x": 12500
+        },
+        {
+          "nodes": 64,
+          "rounds": 15000,
+          "stats": {
+            "iterations_per_sample": 7,
+            "max_ns": 325832.4285714286,
+            "median_ns": 209543.14285714287,
+            "min_ns": 139775.57142857142,
+            "samples": 21
+          },
+          "x": 15000
+        },
+        {
+          "nodes": 64,
+          "rounds": 17500,
+          "stats": {
+            "iterations_per_sample": 6,
+            "max_ns": 379925.6666666667,
+            "median_ns": 270737.1666666667,
+            "min_ns": 209426.83333333334,
+            "samples": 21
+          },
+          "x": 17500
+        },
+        {
+          "nodes": 64,
+          "rounds": 20000,
+          "stats": {
+            "iterations_per_sample": 5,
+            "max_ns": 496943.4,
+            "median_ns": 349880.4,
+            "min_ns": 268565.0,
+            "samples": 21
+          },
+          "x": 20000
+        }
+      ],
+      "what": "Write a source, then read the 64 nodes that each do that many xorshift rounds on it."
+    }
+  ],
+  "version": "1.0.0-rc.1"
+}
