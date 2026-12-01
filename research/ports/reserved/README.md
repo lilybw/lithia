@@ -71,12 +71,15 @@ none, but only to readers that name a reserved bit; spec §7 holds as on the par
   plain `check.py` saw `support::a_new_writer_holds_again_what_support_let_go_of` count one live node
   too many; 36 runs of it alone and six of the whole edge suite since passed. It concerns support
   and sweeps, not ports, and is not in `docs/known_bugs.md`; worth a look on `BASE`.
-- **TLA+: not done.** The models of `versions` stand (this branch does not touch `docs/tla`), but none
-  models the reserved ports yet: telling at every release site of `Scheduling.tla` (settle, a run's
-  first poll, its one-step end, finalize, closing served records, child epochs, shutdown), with a
-  told status and a failure count per node with ports, and properties that every status or failure
-  change reaches its readers once the scope settles and that no value reader runs for one. That is
-  this experiment's open gate.
+- **TLA+: passed**, on `access` (`0850b22`, 2026-12-01). A `Tells` constant gives a node two
+  reserved ports; `Tell` stamps them and raises the carry of any open obligation of the node (a
+  run's or handover's unreleased record, an entry, a write's plan), and a solo write's uncounted
+  release may carry a told stamp: a superset of the engine's release sites, with any change of
+  status told at any of them. Every child of a node that tells reads only some ports. Four models
+  (`MCPortsTold` 17 087 states, `MCPortsToldFail` 18 641, `MCPortsToldSource` 11 590,
+  `MCPortsToldAsync` 459 593) pass `ScopeConsistent`, `PortsPrecise`, `AbsorbedReleased` and the
+  rest; every old model keeps its count. Undoing the raise, the filter of a teller's children or
+  their default reads fails `ScopeConsistent`, `PortsPrecise` or `AbsorbedReleased`.
 
 ## Results
 
@@ -105,7 +108,7 @@ value ports.
 
 ## Conclusion
 
-**Adopt once the TLA+ gate passes.** The engine tells status and failure to the readers that name
+**Adopt** (the TLA+ gate passed on `access`). The engine tells status and failure to the readers that name
 them, through the releases that already go out, at a cost within noise for plain nodes and about 100
 instructions per write for nodes with ports; value readers and plain readers are untouched, as the
 tests and mutations show. Open with it: whether lithion's whole-cell dependency (`adder`) names the
