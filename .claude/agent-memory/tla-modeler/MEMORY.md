@@ -65,7 +65,18 @@
   passed into a generic helper cost +16 instructions per commit until the helper was `#[inline(always)]`.
 - The scratchpad is shared with other agents' runs: keep files in a subfolder of your own.
 - Mutating Scheduling.tla in place for TLC: never edit the spec while such a run holds it.
-- ChangesSeen makes TLC ~2x slower per state (MCCutChain 50 769 states in 85 s on one worker).
+- Where the time goes (MCCutChain, one worker, 2026-12-01): 84 s with Terminates, 56 s with one WF
+  over all processes, 25 s without liveness, 20 s without invariants too. AbsorbedReleased/ChangesSeen
+  costs ~1 s of that, not 2x (the old note timed liveness). MCSupersede and MCCutChain are the same
+  state space (node 3 has no children; clock <= 4, nextE <= 5 hold in MCSupersede).
+- Probes: copy docs/tla to a scratch folder; an MC module EXTENDS the model and the cfg swaps
+  INVARIANTS/PROPERTIES. Count states by condition with TLCSet registers bumped in an invariant,
+  `INIT Init0` (sets them to 0) and `POSTCONDITION Post` (PrintT), one worker. SANY alone needs the
+  models dir's library path, so parse errors are easier to read from a TLC run.
+- `-dump dot` writes ~10-15 KB per state (full labels): dump through a FIFO into a script (Tarjan SCC
+  over `a -> b` lines) above a few thousand states. The 10 small models dumped have no cycles.
+- The CPU lock is not FIFO: a profiling agent's short runs can starve queued probes for an hour.
+  Queue one chain of probes, not several.
 - The README row "Framing upgrades the uncounted entries and records it meets" (MCCutJoin 637,
   MCCutWriteBack 415): undoing FrameStep's unframed-entry branch and `Upgrade` together fails nothing
   on rc.2's spec or later; the row's mutation was something else. Find it before citing the row.
