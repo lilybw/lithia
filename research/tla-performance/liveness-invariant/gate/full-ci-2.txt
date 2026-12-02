@@ -1,0 +1,1 @@
+ok       MCGenerator: 264 669 states, depth 66 (3 min)
