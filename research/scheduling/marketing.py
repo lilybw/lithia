@@ -6,7 +6,7 @@
 
   marketing.py [--engine BRANCH] [--machine NAME] [--no-commit] [--no-push]
 
-Checks out origin's BRANCH (research/scheduling/rc2 unless given) in a worktree of its own and runs
+Checks out origin's BRANCH (nightly unless given) in a worktree of its own and runs
 its compare_local.py there with --mimalloc, for lithia, Leptos, Dioxus and Sycamore alike, into
 research/scheduling/marketing/<machine>: each library's results, the charts and index.html. A result
 not built on mimalloc is refused. The set is committed on the hub and pushed. To make it the README's,
@@ -91,7 +91,7 @@ def main(argv: list[str]) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     check_args(argv)
     host: str = machine_name(argv)
-    engine: str = option(argv, "--engine") or "research/scheduling/rc2"
+    engine: str = option(argv, "--engine") or "nightly"
     commit: bool = "--no-commit" not in argv
     if commit and git("branch", "--show-current") != "research/scheduling/main":
         sys.exit("run this on a checkout of research/scheduling/main, or pass --no-commit")
