@@ -152,7 +152,8 @@ async fn a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long() {
     a.set(64);
     tokio::task::yield_now().await;
     let deadline: tokio::time::Instant = tokio::time::Instant::now() + Duration::from_secs(5);
-    while runs.load(std::sync::atomic::Ordering::SeqCst) == before && tokio::time::Instant::now() < deadline {
+    // The body counts its run before the run publishes, so wait for the value itself.
+    while *join.get() == 0 && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     assert_eq!(*join.get(), 64, "ran on the ready epochs, without `b`'s");
