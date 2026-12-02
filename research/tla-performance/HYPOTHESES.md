@@ -20,8 +20,17 @@ on that instruction; the maintainer culls the branches at the end.
   are only sound without liveness.
 - **The suite repeats itself:** MCSupersede is MCCutChain's state space with unreachable bounds, and
   MCLanding contains both; MCPortsToldFail contains MCPortsTold (M6, M7).
-- **Some work per state is repeated for nothing:** `LET` definitions in actions, `SetToSeq`'s
-  `CHOOSE`, substituted constants, `Torn` inside `Refs` (L7–L9, L11, M8, M11).
+- **TLC re-evaluates `LET` values it means to cache.** Checking a cached value against the growing
+  next state takes 38–45% of CPU on every model; a `LET` used inside `\E` or `[q \in Procs |-> …]`
+  in an action is recomputed at each use. Binding `SweepEnd`'s `Vis` and `CloseStep`'s values with
+  `\E v \in {expr}` made MCReturn 4.6× faster without properties and halved MCCutChain's (profile).
+  Also repeated: `SetToSeq`'s `CHOOSE`, substituted constants, `Torn` inside `Refs`, and the epoch
+  invariants `TokensConserved` and `WaitsCounted` (21–49% of a search without liveness) (L7–L9,
+  L11, M8, M11).
+- **Per-process fairness costs 62–68% of a Scheduling run:** `ENABLED` for every process in every
+  state; the cycle check itself is about free (profile, M1, M2).
+- **A bounded model passes even when TLC stops early:** on PR #7's extended run MCDiamond's TLC
+  ended after 119 of 270 minutes and `tlc.py` printed `ok` (profile). A verification gap.
 - **The jar is not pinned** (`tlc.sh` fetches a rolling release), and TLC's maintainers reported a
   soundness bug in temporal checking with several workers (2024; mitigation: one worker), while CI
   checks `Terminates` with `-workers auto` (L15, literature's notes).
@@ -35,9 +44,10 @@ on that instruction; the maintainer culls the branches at the end.
 | T3 | Merge steps no other process can tell apart (`CloseEnd`, then `DrainEnd`, `FrameEnd` without tells, `T_Pick` without shutdown) | M4, L13 | 33–67% fewer states on the models that have them | an interleaving at the merged boundary; each merge needs a reduction argument | medium | **go** |
 | T4 | Writer symmetry through a view in the invariant-only runs | M5, L1 | 2× on 18 models, up to 6× on MCCutAbsorb | unsound with liveness, so only after T1, and only for invariants | medium | **go**, stacked on T1 |
 | T5 | One model per state space; bounds the model reaches; no idle cut-rerun process where nothing writes from a body | M6, M7, L14 | MCSupersede and MCPortsTold gone; 10–20% per state on over-bounded models | coverage a removed model alone gave: its rules must be caught elsewhere | small | **go** |
-| T6 | Less work per state: `LET` hoisting, `SetToSeq` override, constant caching, constant operators as constant functions, `Torn` once per `Refs`, three invariant rewrites | L7–L9, L11, M8, M11 | 10–30% per state, counts unchanged | nothing: same state space, same predicates | small–medium | **go** |
+| T6 | Less work per state: `LET` values bound once (`SweepEnd`, `CloseStep` first), `SetToSeq` override, constant caching, constant operators as constant functions, `Torn` once per `Refs`, the epoch invariants rewritten | profile, L7–L9, L11, M8, M11 | Lifetimes up to 4.6×, Scheduling safety search up to 2×; counts unchanged | nothing: same state space, same predicates | small–medium | **go** |
 | T7 | TLC and JVM options: a pinned jar, `-noGenerateSpecTE`, `-checkpoint 0`, faster JVM start for the quick tier; one worker for temporal checks | L15, literature's notes | quick tier wall time; reproducible counts; sound liveness | nothing | small | **go** |
 | T8 | Reset data no path reads (an idle run task's stale fields; `settled`) | L12, M9 | up to 40% fewer states where it applies | a read the argument missed; each field needs a proof no path reads it | medium | *later*: after T3, which removes some of the same states |
+| T10 | A bounded run passes only if TLC ran to its bound, and its log keeps TLC's last lines | profile | none: it closes a gap in what CI reports | — | small | **go** |
 | T9 | Rules for the 24 models no mutation covers, starting with the README's MCDiamond rule | M10 | none: it widens the gate the other experiments pass through | — | small | **go**, before the gate is applied to those models |
 | — | `-lncheck final` | L4, M3 | no change on MCCutChain (83 against 84 s) | — | — | *dropped* |
 | — | Apalache, more constraints, state-level caching, `StateDeque` | L3, L10, L15, L17 | — | — | — | *dropped* (literature's reasons) |
@@ -47,7 +57,7 @@ on that instruction; the maintainer culls the branches at the end.
 The machine has two cores and its CPU lock is not first come, first served, so at most three
 experiments run at once.
 
-1. **Wave 1:** T1, T3, T6, then T5 and T9 (small, one agent).
+1. **Wave 1:** T6, T1, T3; then T5, T9 and T10 (small, one agent).
 2. **Wave 2:** T4 on T1; T7; T8 if T3 leaves room; T2 only if T1 fails.
 3. **Combination:** everything adopted, on one branch, measured on the baseline set against `BASE`.
 
@@ -91,6 +101,12 @@ show.
 ### T7: options
 
 - **Show:** wall time of the quick tier and the baseline set; a pinned jar's sha256 in `tlc.sh`.
+
+### T10: bounded runs that stop early
+
+- **Show:** `tlc.py` fails a bounded run whose TLC exits before its time or depth bound without
+  finishing, says why (TLC's last lines in the CI log), and MCDiamond's stop on 2026-12-01 is
+  explained if the logs allow.
 
 ### T9: rules for uncovered models
 

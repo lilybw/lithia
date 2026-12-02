@@ -74,5 +74,9 @@ equivalence gate in place of the engine's correctness gate.
   One worker keeps the counts exact and the times comparable.
 - `BASE` and the branch run alternately, three repeats; a result is the median, with the fastest and
   slowest. A difference counts only where the two ranges do not overlap.
+- About one run in five is 1.3–1.5× slower than the rest, in spells (profile). `measure.py` therefore
+  also prints the ratio of the fastest runs; a verdict quotes both, and an experiment uses five
+  repeats on the rows its claim rests on. The jar is pinned (`--jar`, default the round's pinned
+  `tla2tools-pinned.jar`, sha256 `df7cef5d…2469`).
 - Report distinct states, depth, wall seconds and states per second per model, and the set's total.
 - CI timings compare only with CI timings of the same job type.
