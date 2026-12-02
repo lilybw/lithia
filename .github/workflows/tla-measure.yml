@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 lithia Authors
+# SPDX-License-Identifier: MPL-2.0
+# Times TLC for the TLA+ performance round: every experiment research/tla-performance/ci-measure names
+# against BASE, one job per baseline row, BASE and the branch alternating on one runner.
+# Started by a push of the hub that changes that file; ci_measure.py collect gathers the results.
+name: tla measure
+
+on:
+  push:
+    branches: [research/tla-performance/main]
+    paths: [research/tla-performance/ci-measure]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        run: echo "matrix=$(python3 research/tla-performance/ci_measure.py plan)" >> "$GITHUB_OUTPUT"
+      # One jar for every job of the run, so both sides of every row run the same TLC.
+      - name: TLC jar
+        run: |
+          curl -sSLf --retry 4 --retry-all-errors -o tla2tools.jar \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          sha256sum tla2tools.jar
+          unzip -p tla2tools.jar META-INF/MANIFEST.MF | grep -E "^(Implementation-Version|X-Git-ShortRevision)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tla2tools
+          path: tla2tools.jar
+
+  measure:
+    needs: plan
+    name: measure (${{ matrix.name }}, ${{ matrix.row }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: hub
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.base }}
+          path: base
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: branch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/download-artifact@v4
+        with:
+          name: tla2tools
+      - name: measure
+        env:
+          ROW: ${{ matrix.row }}
+        run: python3 hub/research/tla-performance/ci_measure.py job "$ROW" base branch tla2tools.jar

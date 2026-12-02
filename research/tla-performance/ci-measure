@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 lithia Authors
+# SPDX-License-Identifier: MPL-2.0
+# What .github/workflows/tla-measure.yml times (ci_measure.py): `base SHA`, then `NAME SHA [MODELS]`.
+base 0fdd4c07dc4720acbd83eb30da23f11ba7981b7b
+aa 0fdd4c07dc4720acbd83eb30da23f11ba7981b7b  # BASE against itself: the runners' noise
+let-binding df69bebb677de4a011e505980b15d1ca03180419
+liveness-invariant 7c987b5ed0fc6cc01d26351844560f57014fae07
+merged-steps 7e16bc32d3471702e45403e88f067dbbb30079af
+suite-trim 0fc52cd9b89461e6b685f9c199bcaf61e9e6e64d
