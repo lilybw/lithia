@@ -80,3 +80,10 @@ equivalence gate in place of the engine's correctness gate.
   `tla2tools-pinned.jar`, sha256 `df7cef5d…2469`).
 - Report distinct states, depth, wall seconds and states per second per model, and the set's total.
 - CI timings compare only with CI timings of the same job type.
+- **In CI** (`ci_measure.py`, `tla-measure.yml`): each row runs on its own runner, five repeats, BASE and
+  the branch alternating; every job of a run uses one jar, the rolling release of that day. An A/A row
+  set (BASE against itself) runs with every request. The first ([`ci-results/aa.json`](ci-results/aa.json),
+  run 46979672615) gave row ratios from 0.649 to 1.015, one of them outside the overlap rule
+  (MCCutChain 0.649, its runner slowing within the job), fastest-run ratios from 0.61 to 1.51, and 0.946
+  for the set (0.920 by the fastest). So in CI a row counts only if its median ratio lies outside 0.6–1.6
+  and the ranges do not overlap, and the set only outside 0.9–1.1.
