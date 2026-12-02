@@ -1,0 +1,96 @@
+--- a/docs/tla/Scheduling.tla	2026-12-01 23:09:56.710349232 +0100
++++ b/docs/tla/Scheduling.tla	2026-12-01 23:52:59.167992367 +0100
+@@ -567,6 +567,27 @@
+            /\ sp' = IF go THEN [sp EXCEPT ![p] = @ \cup {n}] ELSE sp
+     /\ UNCHANGED <<timeV, ent, run, inh, nodeX, epV, fr, plan, rl, hk, cl, cd, sd, ev, miscV, lifeV, newV, pc, loc>>
+ 
++\* Pending for a process at pcv with counters clp, cdp; whether its close is done; where it goes then.
++PendingX(pcv, clp, cdp, e) ==
++    CASE pcv \in {"w_close", "h_close", "d_close"} -> IF clp # Zero THEN clp[e] ELSE cdp[e]
++      [] pcv \in {"t_close", "d_rclose"} -> clp[e]
++      [] OTHER -> clp[e] + cdp[e]
++CloseDone(pcv, clp, cdp) ==
++    /\ pcv \in ClosePC /\ \A e \in Epoch : PendingX(pcv, clp, cdp, e) = 0
++    /\ pcv \in {"w_close", "h_close", "d_close"} => cdp = Zero
++CloseTarget(p, pcv) == CASE pcv = "t_close" -> "t_mark"
++                         [] pcv = "t_end" -> IF loc[p].live THEN "t_susp" ELSE "idle"
++                         [] pcv = "t_shclose" -> "idle"
++                         [] pcv = "t_lclose" -> IF loc[p].out = "panic" THEN "t_fail" ELSE "t_snap"
++                         [] pcv = "c_lclose" -> "c_deliver"
++                         [] pcv = "d_rclose" -> "d_retire"
++                         [] OTHER -> "done"
++\* Where a process at pcv goes with counters clp, cdp: past its close's end at once if nothing is pending
++\* (CloseEnd reads and writes only the process's own state, so it commutes with every other step).
++Go(p, pcv, clp, cdp) == IF CloseDone(pcv, clp, cdp) THEN CloseTarget(p, pcv) ELSE pcv
++\* The scope token a deferred function's task returns at its close's end.
++GoScope(p, pcv, clp, cdp) == IF CloseDone(pcv, clp, cdp) /\ p[1] = "W" /\ p[2] \in DeferJ /\ pcv = "w_close" THEN 1 ELSE 0
++
+ \* The end of drain_deferred: cut reruns wait for their epoch, spawned tasks become runnable.
+ DrainEnd(p) ==
+     /\ pc[p] \in DrainPC /\ rl[p] = {} /\ rs[p] = {}
+@@ -575,19 +596,21 @@
+     /\ spawned' = [n \in Node |-> spawned[n] \/ n \in sp[p]]
+     /\ hk' = [hk EXCEPT ![p] = {}]
+     /\ sp' = [sp EXCEPT ![p] = {}]
+-    /\ pc' = [pc EXCEPT ![p] = CASE pc[p] = "w_drain" -> "w_close"
+-                                 [] pc[p] = "t_drain" -> "t_close"
+-                                 [] pc[p] = "t_mdrain" -> "t_aftermark"
+-                                 [] pc[p] = "t_fdrain" -> "t_end"
+-                                 [] pc[p] = "t_sdrain" -> "t_poll"
+-                                 [] pc[p] = "d_rdrain" -> "d_rclose"
+-                                 [] pc[p] = "d_drain" -> "d_close"
+-                                 [] pc[p] = "t_shdrain" -> "t_shab"
+-                                 [] pc[p] = "t_shdrain2" -> "t_shclose"
+-                                 [] pc[p] = "t_ldrain" -> "t_lclose"
+-                                 [] pc[p] = "c_ldrain" -> "c_lclose"
+-                                 [] OTHER -> "h_close"]
+-    /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, wlog, scope, nextE>>
++    /\ LET nx == CASE pc[p] = "w_drain" -> "w_close"
++                    [] pc[p] = "t_drain" -> "t_close"
++                    [] pc[p] = "t_mdrain" -> "t_aftermark"
++                    [] pc[p] = "t_fdrain" -> "t_end"
++                    [] pc[p] = "t_sdrain" -> "t_poll"
++                    [] pc[p] = "d_rdrain" -> "d_rclose"
++                    [] pc[p] = "d_drain" -> "d_close"
++                    [] pc[p] = "t_shdrain" -> "t_shab"
++                    [] pc[p] = "t_shdrain2" -> "t_shclose"
++                    [] pc[p] = "t_ldrain" -> "t_lclose"
++                    [] pc[p] = "c_ldrain" -> "c_lclose"
++                    [] OTHER -> "h_close"
++       IN /\ pc' = [pc EXCEPT ![p] = Go(p, nx, cl[p], cd[p])]
++          /\ scope' = scope - GoScope(p, nx, cl[p], cd[p])
++    /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, wlog, nextE>>
+     /\ UNCHANGED <<fr, plan, rl, cl, cd, sd, ev, rs, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV, loc>>
+ 
+ \* Tokens a close step may close: a writer, a cut rerun and a disposal's reruns close their drain's
+@@ -658,7 +681,7 @@
+             ClearCd(q) == pc[p] \in {"t_end", "t_shclose", "t_lclose", "c_lclose"} \/ (pc[p] \in {"w_close", "h_close", "d_close"} /\ cl[p] = Zero)
+         IN /\ k > 0
+            /\ own' = [x \in Epoch |-> IF x = e THEN o ELSE IF New(x) THEN 1 ELSE own[x]]
+-           /\ sub' = sd2[1] /\ scope' = sd2[2]
++           /\ sub' = sd2[1]
+            /\ settled' = IF o = 0 THEN [settled EXCEPT ![e] = TRUE] ELSE settled
+            /\ uw' = IF o = 0 THEN {w \in uw : w.e # e} ELSE uw
+            /\ hooks' = IF o = 0 /\ ok THEN [hooks EXCEPT ![e] = {}] ELSE hooks
+@@ -671,7 +694,11 @@
+            /\ cl' = [cl EXCEPT ![p][e] = IF ClearCl(p) THEN 0 ELSE @]
+            /\ cd' = [q \in Procs |-> IF q \in HP THEN [Zero EXCEPT ![nextE + Ix(q) - 1] = 1]
+                                      ELSE IF q = p /\ ClearCd(p) THEN [cd[p] EXCEPT ![e] = 0] ELSE cd[q]]
+-           /\ pc' = [q \in Procs |-> IF q \in HP THEN "h_supp" ELSE IF Fire(q) THEN "w_apply" ELSE pc[q]]
++           /\ LET cl2 == IF ClearCl(p) THEN [cl[p] EXCEPT ![e] = 0] ELSE cl[p]
++                  cd2 == IF ClearCd(p) THEN [cd[p] EXCEPT ![e] = 0] ELSE cd[p]
++              IN /\ pc' = [q \in Procs |-> IF q \in HP THEN "h_supp" ELSE IF Fire(q) THEN "w_apply"
++                                          ELSE IF q = p THEN Go(p, pc[p], cl2, cd2) ELSE pc[q]]
++                 /\ scope' = sd2[2] - GoScope(p, pc[p], cl2, cd2)
+            /\ loc' = [q \in Procs |-> IF q \in HP
+                                       THEN [loc[q] EXCEPT !.n = L[Ix(q)].n, !.wr = L[Ix(q)].wr,
+                                                           !.e = nextE + Ix(q) - 1, !.par = e]
+@@ -1189,7 +1216,7 @@
+ T_AfterMark(p) ==
+     /\ pc[p] = "t_aftermark"
+     /\ LET r == run[loc[p].n] IN
+-       pc' = [pc EXCEPT ![p] = IF loc[p].out \in {"end", "panic"} \/ r.cx \/ ~r.on THEN "t_fin" ELSE "t_end"]
++       pc' = [pc EXCEPT ![p] = IF loc[p].out \in {"end", "panic"} \/ r.cx \/ ~r.on THEN "t_fin" ELSE Go(p, "t_end", cl[p], cd[p])]
+     /\ UNCHANGED <<timeV, nodeV, epV, workV, miscV, lifeV, newV, loc>>
+ 
+ \* finalize: a superseded run hands its epochs over; otherwise it releases what it still owes, closes
