@@ -1,0 +1,8 @@
+snap1tree MCCutChain noprops states=50769 depth=45 secs=11.5 
+tla-base MCCutChain noprops states=50769 depth=45 secs=25.7 
+snap1tree MCReturn whole states=23240 depth=19 secs=23.3 
+snap1tree MCBlock noprops states=30034 depth=58 secs=8.6 
+snap1tree MCPortsDerived noprops states=12944 depth=75 secs=5.5 
+snap1tree MCCutChain whole states=50769 depth=45 secs=63.0 
+snap1tree MCLateChild whole states=13842 depth=19 secs=9.3 
+snap1tree MCReturnFast whole states=36236 depth=21 secs=34.9 

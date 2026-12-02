@@ -26,11 +26,11 @@ are the branch's median over BASE's on the baseline set (run 46979672615; PROTOC
 | experiment | verdict | evidence | waiting on |
 |---|---|---|---|
 | T1 [liveness-invariant](liveness-invariant/) | adopt | `Terminates` checked as the invariant `Progress` (quiet, or a fair step `ENABLED <<ProcNext(p)>>_vars`) plus `Acyclic == <>[][UNCHANGED vars]_vars` under `Unfair` (no fairness): together they imply `Terminates`, and fail only where it holds through a fair cycle. 62 `.cfg`s; counts ok on 62 quick rows and 29 full models; 54 of 54 rules caught, S11/S16/S23/S24 now by `Progress` at fewer states; quick tier 50 of 50. Set 0.688; MCCutChain 0.414, MCBlock 0.288, MCPortsDerived 0.415; Lifetimes within noise | 15 full models and 2 bounded ones in CI on one worker (runs 46993195332-46993240741): counts, no cycle, no stuck state |
+| T6 [let-binding](let-binding/) | adopt | `LET` values around primed assignments bound with `\E x \in {e} :` (SweepEnd, CloseStep and 17 more actions), `Torn` once per `Refs`, constant operators as constant functions, `TokensConserved`/`Owed` summed in linear time, `SetToSeq` as a recursion on TLC's least element. Counts ok on 62 quick rows and 33 full models; 53 of 54 rules caught by their recorded property at BASE's state counts; quick tier 50 of 54 (BASE's four misses). Set 0.585; Lifetimes rows 0.27-0.40, quick rows 0.29-0.48; MCCutChain and MCBlock unmoved (fairness's per-transition check dominates them; combine with T1) | 11 full models and 2 bounded ones in CI (runs 46997602419-46997635164); S5 on MCWhole (BASE catches it at 775 597 states; running here) |
 | T9 [uncovered-rules](uncovered-rules/) | adopt | S46-S59 and L10-L20: every model has a rule that fails it at BASE; about 12 min more for the mutations job. After T5, S56 duplicates S42 | — |
 | T10 [bounded-check](bounded-check/) | adopt | `tlc.py` fails a bounded run TLC left early (exit status, memory, TLC's last lines in the log); a SIGKILL after 20 s now fails where BASE printed `ok`. MCDiamond most likely finishes (4 770 513 states twice) | MCDiamond with this `tlc.py` (run 46987119308), then `--record-from` to make it a counted model |
 
-Measured, gate still running: T6 let-binding set 0.585 (Lifetimes 0.27-0.40, quick rows 0.29-0.48);
-T3 merged-steps set 0.667
+Measured, gate still running: T3 merged-steps set 0.667
 (Scheduling full rows 0.16-0.28, fewer states; its depth-bounded rows need new bounds).
 
 ## Rejected
