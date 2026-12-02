@@ -17,14 +17,15 @@ mkdir -p "$out"
 export LITHIA_TEST_TIMEOUT_MS="${LITHIA_TEST_TIMEOUT_MS:-20000}" LITHIA_RERUN_RATE="${LITHIA_RERUN_RATE:-1000}"
 command -v jq > /dev/null || { echo "stress.sh needs jq" >&2; exit 2; }
 
-# The test executables cargo builds, except the compile-fail cases (they need cargo), loom, and the
-# proc-macro crate's (linked to the toolchain's libstd, which only `cargo test` puts on the path).
+# The test executables cargo builds, except the compile-fail cases (`compile` and `access`: trybuild
+# needs cargo), loom, and the proc-macro crate's (linked to the toolchain's libstd, which only
+# `cargo test` puts on the path).
 binaries() {
     cargo test --workspace --locked --no-run "$@" || exit 2
     cargo test --workspace --locked --no-run --message-format=json "$@" 2> /dev/null |
         jq -r 'select(.profile.test == true and .executable != null and (.target.kind | index("proc-macro") | not))
             | "\(.target.name) \(.executable)"' |
-        grep -vE '^(compile|loom) ' | sort -u
+        grep -vE '^(compile|access|loom) ' | sort -u
 }
 
 known="$(grep -v '^#' "$(dirname "$0")/known-flaky.txt" | grep . || true)"
