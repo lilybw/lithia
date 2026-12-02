@@ -1,0 +1,59 @@
+# MCReturn
+SweepEnd: 843674179 evaluations
+     288253166  34.2%  Lifetimes.Refs
+     141419712  16.8%  Lifetimes.Torn
+     124286218  14.7%  Lifetimes.SumF
+      84829071  10.1%  Lifetimes.PP
+      72825774   8.6%  Lifetimes.Captures
+      43865724   5.2%  Lifetimes.Total
+      36961865   4.4%  MCReturn.MCTargets
+# MCReturnFast
+SweepEnd: 1005980451 evaluations
+     344218664  34.2%  Lifetimes.Refs
+     168254380  16.7%  Lifetimes.Torn
+     148745512  14.8%  Lifetimes.SumF
+     100784592  10.0%  Lifetimes.PP
+      86716336   8.6%  Lifetimes.Captures
+      52498416   5.2%  Lifetimes.Total
+      43926350   4.4%  MCReturn.MCTargets
+# MCCutChain
+CloseStep: 172482831 evaluations
+     124804131  72.4%  Scheduling.CloseStep
+      30925198  17.9%  Scheduling.Pending
+      16364630   9.5%  Scheduling.SetToSeq
+        388872   0.2%  Scheduling.SubDec
+# MCBlock
+CloseStep: 90420278 evaluations
+      65788212  72.8%  Scheduling.CloseStep
+      12316185  13.6%  Scheduling.Pending
+      12078365  13.4%  Scheduling.SetToSeq
+        237516   0.3%  Scheduling.SubDec
+# MCPortsDerived
+CloseStep: 30844753 evaluations
+      23702109  76.8%  Scheduling.CloseStep
+       4828168  15.7%  Scheduling.Pending
+       2160140   7.0%  Scheduling.SetToSeq
+         60564   0.2%  Scheduling.SubDec
+         25276   0.1%  Scheduling.Carried
+         17104   0.1%  Scheduling.ReadsOf
+         10920   0.0%  Scheduling.Filtered
+# MCResilience
+CloseStep: 247335396 evaluations
+     170181968  68.8%  Scheduling.CloseStep
+      45264344  18.3%  Scheduling.Pending
+      31368560  12.7%  Scheduling.SetToSeq
+        520524   0.2%  Scheduling.SubDec
+# MCResilience
+TokensConserved: 117960402 evaluations
+      80595450  68.3%  Scheduling.SumP
+      34328022  29.1%  Scheduling.Tokens
+       3036930   2.6%  Scheduling.TokensConserved
+# MCResilience
+WaitsCounted: 117465202 evaluations
+      54896400  46.7%  Scheduling.Owed
+      46347336  39.5%  Scheduling.SumP
+       6851286   5.8%  Scheduling.OwesEpoch
+       6566368   5.6%  Scheduling.WaitsCounted
+       1774284   1.5%  Scheduling.RunOwes
+        936516   0.8%  Scheduling.InhOwes
+         93012   0.1%  Scheduling.OwedFm

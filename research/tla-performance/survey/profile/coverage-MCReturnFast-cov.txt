@@ -1,0 +1,96 @@
+actions (distinct:generated), most generated first:
+       22140      7865  BodyClone
+       14140      3819  SweepEnd
+       11924      3846  RiseEnd
+       11724      1579  KeepDrop
+       11548      4024  LeaseEnd
+       10667      3866  Drop
+       10140      2997  Send
+        9663      3453  SweepBegin
+        8568      3275  Clone
+        4962       745  Free
+        2677        58  LeasedDrop
+        1496       708  BodyDrop
+           1         1  Init
+           0         0  Scope
+           0         0  CreatorRun
+sections (actions, invariants) by summed cost and count of their outermost expression lines:
+         7339133           26  Init
+          508088       180412  SweepEnd
+               0      1986640  Clone
+               0      3957468  Send
+               0      2024594  Drop
+               0      8142332  BodyClone
+               0       154900  RiseEnd
+               0      1944948  LeasedDrop
+               0       658082  LeaseEnd
+               0      2035444  Scope
+               0      2035444  CreatorRun
+               0      8141776  Reclaim
+               0      2035444  RunEnd
+               0      2035444  CreateAlloc
+               0        72472  CreateHold
+sections by evaluations at every depth:
+    1005980451  SweepEnd
+      62344590  Free
+      40349048  SweepBegin
+      31851343  SupportHolds
+      26678824  BodyClone
+      16516846  NoLeak
+       9668938  Send
+       8292048  Reclaim
+       6929333  RiseEnd
+       5748725  LeaseEnd
+       5645250  Drop
+       5454507  Action
+       5000568  CountsExact
+       4796690  Clone
+       4761484  LeasedDrop
+definitions (that hold the expression's line) by evaluations at every depth:
+     402404243  Lifetimes.Refs
+     196502439  Lifetimes.Torn
+     178925034  Lifetimes.SumF
+     116696092  Lifetimes.PP
+     102715912  Lifetimes.Captures
+      63150012  Lifetimes.Total
+      51904995  MCReturn.MCTargets
+      48960030  Lifetimes.Idle
+      16755107  Lifetimes.Vis
+      11670422  Lifetimes.BlockedBy
+       9049317  Lifetimes.SweepEnd
+       8335860  Lifetimes.PredIn
+       8335775  Lifetimes.Outside
+       6546905  MCReturn.MCParents
+       6101354  Lifetimes.FixIn
+expressions by cost:
+         7571019            2  Lifetimes:526      depth 1  Init (in Init)
+         6159085            1  Lifetimes:518      depth 0  Init (in Init)
+         5725459            2  Lifetimes:522      depth 1  Init (in Init)
+         1691532            2  Lifetimes:521      depth 1  Init (in Init)
+         1035805            1  Lifetimes:516      depth 0  Init (in Init)
+          813375        11724  Lifetimes:497      depth 2  KeepDrop (in KeepDrop)
+          418866         2946  Lifetimes:446      depth 3  Free (in Free)
+          413153         5775  Lifetimes:476      depth 0  SweepEnd (in SweepEnd)
+          305050            4  Lifetimes:514      depth 1  Init (in Init)
+          274650       538136  MCReturn:8         depth 17  MCTargets (in Free)
+          271049        14140  Lifetimes:489      depth 2  SweepEnd (in SweepEnd)
+          263486       538136  MCReturn:8         depth 17  MCTargets (in Free)
+          262852        53650  Lifetimes:106      depth 25  Vis (in SweepEnd)
+          262852        53650  Lifetimes:106      depth 25  Vis (in SweepEnd)
+          262852        53650  Lifetimes:106      depth 24  Vis (in SweepEnd)
+expressions by count:
+      2164276               0  Lifetimes:92       depth 19  Torn (in Free)
+      1668864               0  Lifetimes:92       depth 45  Torn (in SweepEnd)
+      1668864               0  Lifetimes:92       depth 41  Torn (in SweepEnd)
+      1668864               0  Lifetimes:92       depth 45  Torn (in SweepEnd)
+      1668864               0  Lifetimes:92       depth 41  Torn (in SweepEnd)
+      1668864               0  Lifetimes:92       depth 44  Torn (in SweepEnd)
+      1668864               0  Lifetimes:92       depth 40  Torn (in SweepEnd)
+      1181692               0  Lifetimes:154      depth 0  Idle (in BodyClone)
+      1166800               0  Lifetimes:92       depth 27  Torn (in SweepBegin)
+      1159552               0  Lifetimes:154      depth 1  Idle (in BodyClone)
+      1159552               0  Lifetimes:154      depth 1  Idle (in BodyClone)
+      1159552               0  Lifetimes:164      depth 0  Outside (in BodyClone)
+      1159552               0  Lifetimes:208      depth 0  BodyClone (in BodyClone)
+      1159552               0  Lifetimes:154      depth 0  Idle (in Reclaim)
+      1159552               0  Lifetimes:164      depth 0  Outside (in Reclaim)

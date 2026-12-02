@@ -1,0 +1,51 @@
+6810 samples
+inclusive:
+   65.6%  liveness (tlc2.tool.liveness.*)
+   39.2%  ENABLED (Tool.enabled*)
+   33.3%  next states (Tool.getNextStates*)
+    7.3%  invariants (Worker.doNextCheckInvariants)
+    0.0%  implied actions (doNextCheckImplied)
+    8.6%  TLCStateFun (ENABLED's partial states)
+    5.0%  Context.lookup
+   43.3%  LET cache check (LazyValue.getCachedValue)
+    6.6%  fingerprint (fingerPrint)
+    0.2%  FPSet
+    0.0%  state queue (tlc2.tool.queue)
+    0.0%  state writer / trace (tlc2.tool.TLCTrace)
+    2.9%  normalize (Value.normalize/deepNormalize)
+    2.4%  set enumeration (SetEnumValue/SetOfFcns/Subset...)
+    0.0%  GC / JVM (no tlc2 frame)
+self, top 20:
+   39.6%  java.util.Objects.equals
+   15.8%  tlc2.tool.impl.Tool.evalApplImpl
+    8.6%  tlc2.tool.TLCStateFun.lookup
+    6.2%  tlc2.tool.impl.FastTool.evalAppl
+    5.0%  tlc2.util.Context.lookup
+    2.7%  tlc2.value.impl.TupleValue.equals
+    2.1%  tlc2.tool.impl.SymbolNodeValueLookupProvider.lookup
+    1.4%  tlc2.tool.impl.Tool.evalImpl
+    1.3%  tlc2.value.impl.RecordValue.normalize
+    1.2%  tlc2.tool.impl.Tool.enabledApplImpl
+    1.2%  tlc2.value.impl.FcnRcdValue.fingerPrint
+    1.2%  tlc2.tool.impl.FastTool.enabled
+    1.0%  tlc2.value.impl.TupleValue.fingerPrint
+    1.0%  tlc2.value.impl.FcnRcdValue.equals
+    0.9%  tlc2.value.impl.SetEnumValue.normalize
+    0.6%  tlc2.value.impl.FcnRcdValue.normalize
+    0.6%  tlc2.value.impl.MethodValue.eval
+    0.6%  tlc2.tool.TLCStateMut.copy
+    0.6%  tlc2.tool.impl.Tool.getNextStatesApplImpl
+    0.5%  tlc2.tool.impl.Spec.getPrimedVar
+liveness samples by the innermost liveness frame and its callee:
+   39.2%  LNStateEnabled.eval -> Tool.enabled
+   22.5%  LNAction.eval -> Tool.eval
+    2.6%  LiveCheck$TableauLiveChecker.addNextState -> TLCStateMut.fingerPrint
+    0.8%  LNAction.eval -> TupleValue.equals
+    0.1%  LNStateAST.eval -> Tool.eval
+    0.1%  TableauNodePtrTable.getNodes -> (self)
+    0.1%  TableauNodePtrTable.setDone -> (self)
+    0.1%  TableauNodePtrTable.put -> (self)
+    0.0%  LNStateAST.eval -> (self)
+    0.0%  LiveWorker.checkComponent -> (self)
+    0.0%  LiveCheck$TableauLiveChecker.addNextState -> (self)
+    0.0%  LiveCheck$TableauLiveChecker.addNextState -> SetOfStates.next

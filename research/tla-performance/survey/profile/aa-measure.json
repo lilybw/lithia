@@ -1,0 +1,686 @@
+{
+ "trees": {
+  "base": {
+   "path": "/home/claude/tla-profile",
+   "commit": "30083b7cec6d"
+  },
+  "branch": {
+   "path": "/home/claude/tla-profile",
+   "commit": "30083b7cec6d"
+  }
+ },
+ "jar": {
+  "path": "/tmp/claude-0/-home-claude/2f651456-48d8-55bd-9132-cde6a4fba1ca/scratchpad/tla2tools-pinned.jar",
+  "sha256": "df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469"
+ },
+ "repeats": 3,
+ "workers": 1,
+ "models": [
+  "MCCutChain",
+  "MCBlock",
+  "MCPortsDerived",
+  "MCReturn",
+  "MCReturnFast",
+  "MCLateChild",
+  "MCAsyncChain/25",
+  "MCDiamond/22",
+  "MCPortsCut/15",
+  "MCWriter/6"
+ ],
+ "results": {
+  "MCCutChain": {
+   "base": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "50769",
+     "45",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 84.30634976299916,
+      "states": 50769,
+      "depth": 45,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 85.41317187899949,
+      "states": 50769,
+      "depth": 45,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 82.86584471300012,
+      "states": 50769,
+      "depth": 45,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "50769",
+     "45",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 85.23331511900142,
+      "states": 50769,
+      "depth": 45,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 84.70371151400104,
+      "states": 50769,
+      "depth": 45,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 83.05788712799949,
+      "states": 50769,
+      "depth": 45,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   }
+  },
+  "MCBlock": {
+   "base": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "30034",
+     "58",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 77.31504242200026,
+      "states": 30034,
+      "depth": 58,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 52.930749303000994,
+      "states": 30034,
+      "depth": 58,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 51.573880959000235,
+      "states": 30034,
+      "depth": 58,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "30034",
+     "58",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 76.77408530699904,
+      "states": 30034,
+      "depth": 58,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 51.08012249800049,
+      "states": 30034,
+      "depth": 58,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 52.14029480499994,
+      "states": 30034,
+      "depth": 58,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   }
+  },
+  "MCPortsDerived": {
+   "base": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "12944",
+     "75",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 29.388321107999218,
+      "states": 12944,
+      "depth": 75,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 42.12347917700026,
+      "states": 12944,
+      "depth": 75,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 29.50753116299893,
+      "states": 12944,
+      "depth": 75,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "12944",
+     "75",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 29.279174200999478,
+      "states": 12944,
+      "depth": 75,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 29.574807483000768,
+      "states": 12944,
+      "depth": 75,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 29.18739054999969,
+      "states": 12944,
+      "depth": 75,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   }
+  },
+  "MCReturn": {
+   "base": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "23240",
+     "19",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 69.30206484800146,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 65.72529538900017,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 90.26788122699872,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "23240",
+     "19",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 66.63419400100065,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 66.93658973099991,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 89.84986973599916,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   }
+  },
+  "MCReturnFast": {
+   "base": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "36236",
+     "21",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 90.35689618400102,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 124.55358516900014,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 92.24549332400056,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "36236",
+     "21",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 123.86817421400156,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 90.01391006800077,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 122.78214651100097,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   }
+  },
+  "MCLateChild": {
+   "base": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "13842",
+     "19",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 22.05749556900082,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 31.585227982001015,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 21.96723003900115,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "13842",
+     "19",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 32.08930783100004,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 21.753399784000067,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 24.59916392699961,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   }
+  },
+  "MCAsyncChain/25": {
+   "base": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "28375",
+     "25",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 22.165846891999536,
+      "states": 28375,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 21.990400715998476,
+      "states": 28375,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 22.57535086899952,
+      "states": 28375,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "28375",
+     "25",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 21.795744847000606,
+      "states": 28375,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 22.040087375999065,
+      "states": 28375,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 21.63855072200022,
+      "states": 28375,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   }
+  },
+  "MCDiamond/22": {
+   "base": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "19037",
+     "22",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 24.015691580001658,
+      "states": 19037,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 23.824363364999954,
+      "states": 19037,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 36.893100682000295,
+      "states": 19037,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "19037",
+     "22",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 24.045378730001175,
+      "states": 19037,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 24.085721982000905,
+      "states": 19037,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 36.891863867998836,
+      "states": 19037,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   }
+  },
+  "MCPortsCut/15": {
+   "base": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "25307",
+     "15",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 24.904870045998905,
+      "states": 25307,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 25.32254008899872,
+      "states": 25307,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 25.123743202000696,
+      "states": 25307,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "25307",
+     "15",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 25.981547526000213,
+      "states": 25307,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 38.17399498600025,
+      "states": 25307,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 24.5812757470012,
+      "states": 25307,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   }
+  },
+  "MCWriter/6": {
+   "base": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "6085",
+     "6",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 19.517878176000522,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 19.542655604000174,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 20.512716519000605,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/claude/tla-profile",
+    "recorded": [
+     "6085",
+     "6",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 19.23473485700015,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 20.14987293000013,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     },
+     {
+      "seconds": 18.952256853001018,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.11.28.004411"
+     }
+    ]
+   }
+  }
+ },
+ "report": [
+  "model                       states depth    BASE s, median [range]  branch s, median [range]  ratio  verdict   states/s BASE\u2192branch",
+  "MCCutChain                   50769    45          84.3 [82.9\u201385.4]          84.7 [83.1\u201385.2]  1.005  overlap  602\u2192599",
+  "MCBlock                      30034    58          52.9 [51.6\u201377.3]          52.1 [51.1\u201376.8]  0.985  overlap  567\u2192576",
+  "MCPortsDerived               12944    75          29.5 [29.4\u201342.1]          29.3 [29.2\u201329.6]  0.992  overlap  439\u2192442",
+  "MCReturn                     23240    19          69.3 [65.7\u201390.3]          66.9 [66.6\u201389.8]  0.966  overlap  335\u2192347",
+  "MCReturnFast                 36236    21         92.2 [90.4\u2013124.6]        122.8 [90.0\u2013123.9]  1.331  overlap  393\u2192295",
+  "MCLateChild                  13842    19          22.1 [22.0\u201331.6]          24.6 [21.8\u201332.1]  1.115  overlap  628\u2192563",
+  "MCAsyncChain/25              28375    25          22.2 [22.0\u201322.6]          21.8 [21.6\u201322.0]  0.983  overlap  1280\u21921302",
+  "MCDiamond/22                 19037    22          24.0 [23.8\u201336.9]          24.1 [24.0\u201336.9]  1.003  overlap  793\u2192790",
+  "MCPortsCut/15                25307    15          25.1 [24.9\u201325.3]          26.0 [24.6\u201338.2]  1.034  overlap  1007\u2192974",
+  "MCWriter/6                    6085     6          19.5 [19.5\u201320.5]          19.2 [19.0\u201320.1]  0.984  overlap  311\u2192316",
+  "total                                          473.5 [463.3\u2013493.0]       503.7 [448.5\u2013504.9]  1.064  overlap"
+ ]
+}

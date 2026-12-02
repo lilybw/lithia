@@ -1,0 +1,53 @@
+--- tla/Lifetimes.tla	2026-12-01 23:13:51.202899823 +0100
++++ var/vis/Lifetimes.tla	2026-12-01 23:33:43.042176636 +0100
+@@ -471,9 +471,8 @@
+ \* start's exact check may give up.
+ SweepEnd(t) ==
+     /\ lock = t
+-    /\ LET V == Vis
+-           An == AnchorsIn(V)
+-       IN \E fell \in SUBSET (snap \ An), gaveUp \in SUBSET taken[t],
++    /\ \E V \in {Vis} : \E An \in {AnchorsIn(V)} :
++          \E fell \in SUBSET (snap \ An), gaveUp \in SUBSET taken[t],
+             rose \in SUBSET (IF FastRise THEN An \cap dipped ELSE {}) :
+          LET A == ((An \ rose) \cup fell) \cap V
+              B == BlockedBy(A)
+--- tla/Scheduling.tla	2026-12-01 23:13:51.202924220 +0100
++++ var/close/Scheduling.tla	2026-12-01 23:38:34.118469344 +0100
+@@ -637,17 +637,15 @@
+ \* each in a new child epoch, and fires its deferred functions, before the epoch's own count leaves the tree.
+ CloseStep(p) ==
+     /\ pc[p] \in ClosePC
+-    /\ \E e \in Epoch :
+-        LET k == Pending(p, e)
+-            o == own[e] - k
+-            L == IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>
+-            slots == SetToSeq(hookFree)
+-            ok == Len(L) <= Len(slots) /\ nextE + Len(L) - 1 <= MaxEpochs
+-            cnt == IF ok THEN Len(L) ELSE 0
+-            New(x) == x >= nextE /\ x < nextE + cnt
+-            Hp(i) == <<"H", slots[i]>>
+-            HP == {Hp(i) : i \in 1..cnt}
+-            Ix(q) == CHOOSE i \in 1..cnt : Hp(i) = q
++    /\ \E e \in Epoch : \E k \in {Pending(p, e)} : k > 0 /\
++        LET o == own[e] - k IN
++        \E L \in {IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>}, slots \in {SetToSeq(hookFree)} :
++        LET ok == Len(L) <= Len(slots) /\ nextE + Len(L) - 1 <= MaxEpochs IN
++        \E cnt \in {IF ok THEN Len(L) ELSE 0} :
++        LET New(x) == x >= nextE /\ x < nextE + cnt
++            Hp(i) == <<"H", slots[i]>> IN
++        \E HP \in {{Hp(i) : i \in 1..cnt}} :
++        LET Ix(q) == CHOOSE i \in 1..cnt : Hp(i) = q
+             Fire(q) == o = 0 /\ \E j \in DeferJ : q = DeferProc(j) /\ dwait[j] = e /\ pc[q] = "f_wait"
+             fires == \E q \in Procs : Fire(q)
+             par2 == [x \in Epoch |-> IF New(x) THEN e ELSE epPar[x]]
+@@ -656,8 +654,7 @@
+             ClearCl(q) == pc[p] \in {"t_close", "t_end", "d_rclose", "t_shclose", "t_lclose", "c_lclose"}
+                             \/ (pc[p] \in {"w_close", "h_close", "d_close"} /\ cl[p] # Zero)
+             ClearCd(q) == pc[p] \in {"t_end", "t_shclose", "t_lclose", "c_lclose"} \/ (pc[p] \in {"w_close", "h_close", "d_close"} /\ cl[p] = Zero)
+-        IN /\ k > 0
+-           /\ own' = [x \in Epoch |-> IF x = e THEN o ELSE IF New(x) THEN 1 ELSE own[x]]
++        IN /\ own' = [x \in Epoch |-> IF x = e THEN o ELSE IF New(x) THEN 1 ELSE own[x]]
+            /\ sub' = sd2[1] /\ scope' = sd2[2]
+            /\ settled' = IF o = 0 THEN [settled EXCEPT ![e] = TRUE] ELSE settled
+            /\ uw' = IF o = 0 THEN {w \in uw : w.e # e} ELSE uw
