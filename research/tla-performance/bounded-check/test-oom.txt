@@ -1,0 +1,14 @@
+== new: E, heap of 16 MB
+FAIL     MCCutChain: Error: Java ran out of memory.  Running Java with a larger memory allocation (1 s; log target/tlc/MCCutChain.log)
+Error: Java ran out of memory.  Running Java with a larger memory allocation
+pool (heap) may fix this.  But it won't help if some state has an enormous
+number of successor states, or if TLC must compute the value of a huge set.
+Finished in 01s at (2026-12-02 17:13:34)
+exit 0
+== base: E, heap of 16 MB
+FAIL     MCCutChain: Error: Java ran out of memory.  Running Java with a larger memory allocation (1 s; log target/tlc/MCCutChain.log)
+Error: Java ran out of memory.  Running Java with a larger memory allocation
+pool (heap) may fix this.  But it won't help if some state has an enormous
+number of successor states, or if TLC must compute the value of a huge set.
+Finished in 01s at (2026-12-02 17:13:35)
+exit 0

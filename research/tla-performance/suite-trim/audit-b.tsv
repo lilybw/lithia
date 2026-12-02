@@ -1,0 +1,10 @@
+model	states	depth	max_nextE	max_clock	hooks_used	seconds
+MCCreate	262058	68	4	2	0	141
+MCGenerator	264669	66	4	3	0	138
+MCCreator	377877	61	3	2	0	210
+MCCutOutside	397728	57	3	3	0	248
+MCCreatorFramed	404647	65	3	2	0	222
+MCPortsToldAsync	459593	68	3	4	0	231
+MCPortsCut	479857	45	3	2	0	248
+MCRecover	538407	90	6	3	0	282
+MCCutAbsorb	608383	43	4	3	0	263

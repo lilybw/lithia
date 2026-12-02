@@ -1,0 +1,62 @@
+== new: A, reaches its 1-min bound
+ok       MCCutChain: no error within 1 min (2,011 distinct states)
+exit 0
+== new: B, finishes inside its bound
+ok       MCCutChild: finished, no error (1295 distinct states)
+exit 0
+== new: C, SIGKILL after 20 s
+killed 21267
+FAIL     MCCutChain: TLC stopped before its 1-min bound without finishing (2,031 distinct states) (exit status 137; 20 s; log target/tlc/MCCutChain.log)
+         memory available 7338 MB, disk free 7171 MB of 258019 MB in /tmp
+Running breadth-first search Model-Checking with fp 89 and seed -3763900617669249682 with 1 worker on 2 cores with 3984MB heap and 64MB offheap memory [pid: 21267] (Linux 6.18.44-fc-v1098 amd64, Ubuntu 21.0.12.1 64bit, MSBDiskFPSet, DiskSta
+--- TLC's last 40 lines:
+Implementation-Version: 2.0 2026-11-28
+TLC2 Version 2026.11.28.004411 (rev: 40a7882)
+Running breadth-first search Model-Checking with fp 89 and seed -3763900617669249682 with 1 worker on 2 cores with 3984MB heap and 64MB offheap memory [pid: 21267] (Linux 6.18.44-fc-v1098 amd64, Ubuntu 21.0.12.1 64bit, MSBDiskFPSet, DiskSta
+Parsing file /tmp/claude-0/-home-claude/2f651456-48d8-55bd-9132-cde6a4fba1ca/scratchpad/t10/new/docs/tla/models/MCCutChain.tla
+Parsing file /tmp/claude-0/-home-claude/2f651456-48d8-55bd-9132-cde6a4fba1ca/scratchpad/t10/new/docs/tla/Scheduling.tla (file:/tmp/claude-0/-home-claude/2f651456-48d8-55bd-9132-cde6a4fba1ca/scratchpad/t10/new/docs/tla/models/../Scheduling.t
+Parsing file /tmp/tlc-3436424259122213166/_TLCTrace.tla (jar:file:/tmp/claude-0/-home-claude/2f651456-48d8-55bd-9132-cde6a4fba1ca/scratchpad/tla2tools-pinned.jar!/tla2sany/StandardModules/_TLCTrace.tla)
+Parsing file /tmp/tlc-3436424259122213166/Naturals.tla (jar:file:/tmp/claude-0/-home-claude/2f651456-48d8-55bd-9132-cde6a4fba1ca/scratchpad/tla2tools-pinned.jar!/tla2sany/StandardModules/Naturals.tla)
+Parsing file /tmp/tlc-3436424259122213166/Sequences.tla (jar:file:/tmp/claude-0/-home-claude/2f651456-48d8-55bd-9132-cde6a4fba1ca/scratchpad/tla2tools-pinned.jar!/tla2sany/StandardModules/Sequences.tla)
+Parsing file /tmp/tlc-3436424259122213166/FiniteSets.tla (jar:file:/tmp/claude-0/-home-claude/2f651456-48d8-55bd-9132-cde6a4fba1ca/scratchpad/tla2tools-pinned.jar!/tla2sany/StandardModules/FiniteSets.tla)
+Parsing file /tmp/tlc-3436424259122213166/TLC.tla (jar:file:/tmp/claude-0/-home-claude/2f651456-48d8-55bd-9132-cde6a4fba1ca/scratchpad/tla2tools-pinned.jar!/tla2sany/StandardModules/TLC.tla)
+Parsing file /tmp/tlc-3436424259122213166/TLCExt.tla (jar:file:/tmp/claude-0/-home-claude/2f651456-48d8-55bd-9132-cde6a4fba1ca/scratchpad/tla2tools-pinned.jar!/tla2sany/StandardModules/TLCExt.tla)
+Parsing file /tmp/tlc-3436424259122213166/Integers.tla (jar:file:/tmp/claude-0/-home-claude/2f651456-48d8-55bd-9132-cde6a4fba1ca/scratchpad/tla2tools-pinned.jar!/tla2sany/StandardModules/Integers.tla)
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Scheduling
+Semantic processing of module Integers
+Semantic processing of module TLCExt
+Semantic processing of module _TLCTrace
+Semantic processing of module MCCutChain
+Linting of module Scheduling
+Linting of module TLCExt
+Linting of module _TLCTrace
+Linting of module MCCutChain
+Starting... (2026-12-02 05:01:51)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 05:01:52.
+Checking temporal properties for the current state space with 2031 total distinct states at (2026-12-02 05:01:55)
+Finished checking temporal properties in 00s at 2026-12-02 05:01:55
+Progress(16) at 2026-12-02 05:01:55: 4,263 states generated (4,263 s/min), 2,031 distinct states found (2,031 ds/min), 654 states left on queue.
+/tmp/claude-0/-home-claude/2f651456-48d8-55bd-9132-cde6a4fba1ca/scratchpad/t10/new/docs/tla/tlc.sh: line 25: 21267 Killed                  java -XX:+UseParallelGC -XX:MaxRAMPercentage=75 -DTLA-Library=.. -cp "$jar" tlc2.TLC -workers auto -m
+exit 1
+== new: D, heap of 48 MB
+ok       MCCutChain: no error within 1 min (376 distinct states)
+exit 0
+== base: A, reaches its 1-min bound
+ok       MCCutChain: no error within 1 min (2,087 distinct states)
+exit 0
+== base: B, finishes inside its bound
+ok       MCCutChild: no error within 1 min (1295 distinct states)
+exit 0
+== base: C, SIGKILL after 20 s
+killed 21431
+ok       MCCutChain: no error within 1 min (1,576 distinct states)
+exit 0
+== base: D, heap of 48 MB
+ok       MCCutChain: no error within 1 min (397 distinct states)
+exit 0

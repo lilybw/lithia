@@ -1,0 +1,154 @@
+diff --git a/.github/scripts/tlc.py b/.github/scripts/tlc.py
+index b58ca41..3b4406a 100755
+--- a/.github/scripts/tlc.py
++++ b/.github/scripts/tlc.py
+@@ -10,9 +10,12 @@
+ 
+ A model whose distinct-state count or depth differs from `docs/tla/models/counts.tsv` fails, so a
+ change to a model or the spec shows up; `--record` writes the new figures instead. A model recorded
+-as `bounded MINUTES` runs that long and passes if TLC finds no error within it. `MODEL/D` is MODEL
+-searched to depth D: its invariants, and a stuck state in place of `Terminates`. `--tier` adds
+-every model of the tiers counts.tsv gives (quick, ci, extended); `--list` prints their names as JSON.
++as `bounded MINUTES` runs that long and passes if TLC finds no error within it and was still running
++when stopped, or finished the search (then its figures are printed for `--record`); a TLC that
++exits before its bound without finishing fails, with its exit status, its last lines and the
++memory and disk left, so a CI log says why. `MODEL/D` is MODEL searched to depth D: its
++invariants, and a stuck state in place of `Terminates`. `--tier` adds every model of the tiers
++counts.tsv gives (quick, ci, extended); `--list` prints their names as JSON.
+ `--jobs N` runs N models at once, each on one worker with a fingerprint set an Nth of TLC's default.
+ `--record-from` records the figures of every finished model in saved output of this script, such as
+ the log of a CI job.
+@@ -26,11 +29,14 @@ import io
+ import json
+ import os
+ import re
++import shutil
+ import signal
+ import subprocess
+ import sys
++import tempfile
+ import time
+ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
++from dataclasses import dataclass
+ from pathlib import Path
+ 
+ ROOT: Path = Path(__file__).resolve().parents[2]
+@@ -40,6 +46,20 @@ LOGS: Path = ROOT / "target/tlc"
+ TIERS: tuple[str, ...] = ("quick", "ci", "extended")
+ NAME: re.Pattern[str] = re.compile(r"(MC\w+?)(?:/(\d+))?")
+ ERRORS: re.Pattern[str] = re.compile(r"^Error:|is violated|Deadlock reached|Temporal properties were violated|^TLC threw")
++# TLC's own lines once it has explored every state the model (or its depth bound) allows.
++FINISHED: re.Pattern[str] = re.compile(r"^Model checking completed|depth of the complete state graph search is", re.MULTILINE)
++# How many of TLC's last lines a run that stopped early prints.
++TAIL: int = 40
++
++
++@dataclass(frozen=True)
++class Ran:
++    output: str
++    seconds: float
++    # TLC's exit status through tlc.sh: 137 is SIGKILL, as the kernel's out-of-memory killer sends.
++    status: int | None
++    # tlc.py's own timeout stopped it: a bounded model reached its bound.
++    stopped: bool
+ 
+ 
+ def read_counts() -> dict[str, list[str]]:
+@@ -87,8 +107,8 @@ def shallow(base: str, depth: str, models: Path = MODELS) -> str:
+     return name
+ 
+ 
+-def run(model: str, workers: str, minutes: int | None, models: Path = MODELS, fpmem: str | None = None) -> tuple[str, float]:
+-    """TLC's whole output for `model`, and the seconds it took; stops it after `minutes` if given."""
++def run(model: str, workers: str, minutes: int | None, models: Path = MODELS, fpmem: str | None = None) -> Ran:
++    """TLC's whole output for `model`, its time and exit status; stops it after `minutes` if given."""
+     LOGS.mkdir(parents=True, exist_ok=True)
+     started: float = time.monotonic()
+     found: re.Match[str] | None = NAME.fullmatch(model)
+@@ -112,9 +132,11 @@ def run(model: str, workers: str, minutes: int | None, models: Path = MODELS, fp
+             errors="replace", start_new_session=True,
+         )
+     output: str
++    stopped: bool = False
+     try:
+         output = tlc.communicate(timeout=minutes * 60 if minutes else None)[0]
+     except subprocess.TimeoutExpired:
++        stopped = True
+         if sys.platform == "win32":
+             subprocess.run(["taskkill", "/F", "/T", "/PID", str(tlc.pid)], capture_output=True)
+         else:
+@@ -126,7 +148,34 @@ def run(model: str, workers: str, minutes: int | None, models: Path = MODELS, fp
+                 (models / f"{module}{suffix}").unlink(missing_ok=True)
+     output = "\n".join(line for line in output.splitlines() if not line.startswith("Picked up JAVA_TOOL_OPTIONS"))
+     (LOGS / f"{model.replace('/', '@')}.log").write_text(output, encoding="utf-8", newline="\n")
+-    return output, time.monotonic() - started
++    return Ran(output, time.monotonic() - started, tlc.returncode, stopped)
++
++
++def left() -> str:
++    """The memory and the temporary directory's disk space left now, where TLC keeps its states."""
++    memory: str = "?"
++    try:
++        info: str = Path("/proc/meminfo").read_text(encoding="utf-8")
++        found: re.Match[str] | None = re.search(r"^MemAvailable:\s+(\d+) kB", info, re.MULTILINE)
++        memory = f"{int(found[1]) // 1024} MB" if found else "?"
++    except OSError:
++        pass
++    where: str = tempfile.gettempdir()
++    free: int = shutil.disk_usage(where).free // 2**20
++    total: int = shutil.disk_usage(where).total // 2**20
++    return f"memory available {memory}, disk free {free} MB of {total} MB in {where}"
++
++
++def early(model: str, ran: Ran, took: str, log: str, why: str) -> str:
++    """The failure of a run that ended without finishing: exit status, resources left, TLC's last lines."""
++    started: list[str] = [line for line in ran.output.splitlines() if line.startswith("Running ")]
++    return "\n".join([
++        f"FAIL     {model}: {why} (exit status {ran.status}; {took}; log {log})",
++        f"         {left()}",
++        *started[:1],
++        f"--- TLC's last {TAIL} lines:",
++        *ran.output.splitlines()[-TAIL:],
++    ])
+ 
+ 
+ def check(
+@@ -134,7 +183,9 @@ def check(
+ ) -> tuple[bool, list[str] | None, str]:
+     """Runs `model`; returns whether it passed, the figures to record and its summary to print."""
+     bounded: int | None = int(recorded[1]) if recorded and recorded[0] == "bounded" else None
+-    output, seconds = run(model, workers, bounded, fpmem=fpmem)
++    ran: Ran = run(model, workers, bounded, fpmem=fpmem)
++    output: str = ran.output
++    seconds: float = ran.seconds
+     log: str = f"target/tlc/{model.replace('/', '@')}.log"
+     errors: list[str] = [line for line in output.splitlines() if ERRORS.search(line)]
+     states: list[str] = re.findall(r"([\d,]+) distinct states found", output)
+@@ -144,13 +195,22 @@ def check(
+         lines: list[str] = output.splitlines()
+         first: int = next(i for i, line in enumerate(lines) if ERRORS.search(line))
+         return False, None, "\n".join([f"FAIL     {model}: {errors[0]} ({took}; log {log})", *lines[first : first + 150]])
++    found: list[str] = [states[-1].replace(",", ""), depth[-1]] if states and depth else []
++    figures: str = f"{int(found[0]):,}".replace(",", " ") + f" states, depth {found[1]}" if found else ""
+     if bounded is not None:
+         reached: str = states[-1] if states else "?"
+-        return True, recorded, f"ok       {model}: no error within {bounded} min ({reached} distinct states)"
+-    if not states or not depth:
+-        return False, None, "\n".join([f"FAIL     {model}: TLC did not finish ({took}; log {log})", *output.splitlines()[-30:]])
+-    found: list[str] = [states[-1].replace(",", ""), depth[-1]]
+-    figures: str = f"{int(found[0]):,}".replace(",", " ") + f" states, depth {found[1]}"
++        if not ran.stopped and not FINISHED.search(output):
++            why: str = f"TLC stopped before its {bounded}-min bound without finishing ({reached} distinct states)"
++            return False, None, early(model, ran, took, log, why)
++        if ran.stopped or not found:
++            return True, recorded, f"ok       {model}: no error within {bounded} min ({reached} distinct states)"
++        # The whole search fit in the bound: its figures, which --record or --record-from keep.
++        if record:
++            return True, found, f"recorded {model}: {figures} ({took}), the whole search within its {bounded}-min bound"
++        return True, recorded, (f"ok       {model}: {figures} ({took}), the whole search within its {bounded}-min"
++                                " bound; --record makes it a counted model")
++    if not found:
++        return False, None, early(model, ran, took, log, "TLC did not finish")
+     if recorded is not None and recorded[:2] == found:
+         return True, found, f"ok       {model}: {figures} ({took})"
+     if record:

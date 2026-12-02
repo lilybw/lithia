@@ -1,0 +1,215 @@
+diff --git a/.github/scripts/tla_mutations.py b/.github/scripts/tla_mutations.py
+index 3f1bec7..0d6b1ff 100644
+--- a/.github/scripts/tla_mutations.py
++++ b/.github/scripts/tla_mutations.py
+@@ -15,7 +15,8 @@ target/tla2tools.jar, fetched if missing; TLC runs with one worker.
+ 
+ IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
+ it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the ports
+-tables, L1-L9 the three tables of Lifetimes.
++tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
++none of those names (2026-12-02).
+ """
+ 
+ from __future__ import annotations
+@@ -385,6 +386,140 @@ MUTATIONS: list[SpecMutation] = [
+         r"PlainlySupported(n) == scoped = {} /\ ", r"PlainlySupported(n) == ",
+         "MCScopedFast", "NoLeak",
+     ),
++    # Rules for the models no row above names (2026-12-02, research/tla-performance T9): a rule each
++    # model exists to check, or an earlier row's rule on a model its table names beside the coded one.
++    SpecMutation(
++        "S46", "A frame that meets an entry already open adds a wait", "Scheduling.tla",
++        lines(r"        ELSE IF e \in DOMAIN ent[c] /\ ent[c][e].fm",
++              r"        THEN /\ ent' = [ent EXCEPT ![c][e].w[a] = @ + 1, ![c][e].rn = FALSE]"),
++        lines(r"        ELSE IF e \in DOMAIN ent[c] /\ ent[c][e].fm", r"        THEN /\ ent' = ent"),
++        "MCDiamond", "ScopeConsistent",
++    ),
++    SpecMutation(
++        "S47", "A reflow makes its node run (S12)", "Scheduling.tla",
++        r"IF ~(en0.fo \/ en0.rf \/ en0.nw > ranAt[n])", r"IF ~(en0.fo \/ en0.nw > ranAt[n])",
++        "MCReflow", "ReflowRan",
++    ),
++    SpecMutation(
++        "S48", "A later poll's item reaches the epochs the run served through child epochs", "Scheduling.tla",
++        r"/\ ChildDel(p, loc[p].snap, loc[p].ws, loc[p].cs, loc[p].own, loc[p].fl)",
++        r"/\ ChildDel(p, loc[p].snap, loc[p].ws, loc[p].cs, 0, loc[p].fl)",
++        "MCAsyncChain", "ScopeConsistent",
++    ),
++    SpecMutation(
++        "S49", "A release to a port reader carries the change of the ports it reads (S37)", "Scheduling.tla",
++        r"Seen(c, q, ca) == IF Filtered(c, q) /\ ca > 0", r"Seen(c, q, ca) == IF FALSE /\ ca > 0",
++        "MCPortsCut", "PortsPrecise",
++    ),
++    SpecMutation(
++        "S50", "A tell raises the carry of the release it rides on (S42)", "Scheduling.tla",
++        r"Raise(r) == [r EXCEPT !.ca = Max(@, t)]", r"Raise(r) == [r EXCEPT !.ca = @]",
++        "MCPortsToldAsync", "ScopeConsistent",
++    ),
++    SpecMutation(
++        "S51", "A link frames the waves under way at its parents' roots again (S25)", "Scheduling.tla",
++        r"Reframed(NewN) == {w \in LinkWaves(NewN) : own[w.e] > 0}", r"Reframed(NewN) == {}",
++        "MCCutOutside", "NoGlitch",
++    ),
++    SpecMutation(
++        "S52", "A link frames the waves under way at its parents' roots again (S25)", "Scheduling.tla",
++        r"Reframed(NewN) == {w \in LinkWaves(NewN) : own[w.e] > 0}", r"Reframed(NewN) == {}",
++        "MCCutJoinBeside", "NoGlitch",
++    ),
++    SpecMutation(
++        "S53", "Both re-framings, on a link and on a seed (S26)", "Scheduling.tla",
++        r"Reframed(NewN) == {w \in LinkWaves(NewN) : own[w.e] > 0}", r"Reframed(NewN) == {}",
++        "MCCutChildBeside", "NoGlitch",
++        more=SEED_REFRAME,
++    ),
++    SpecMutation(
++        "S54", "Only a batch's solo sources go unframed", "Scheduling.tla",
++        r"THEN {x \in ws : Solo(x[1])} ELSE {}", r"THEN ws ELSE {}",
++        "MCCutMixed", "NoGlitch",
++    ),
++    SpecMutation(
++        "S55", "A node its parents no longer fail is restored", "Scheduling.tla",
++        r"s0 == IF s.bp /\ ~force THEN [s EXCEPT !.fd = FALSE, !.bp = FALSE] ELSE s", r"s0 == s",
++        "MCResilience", "ResilienceConsistent",
++    ),
++    SpecMutation(
++        "S56", "A tell raises the carry of the release it rides on (S42)", "Scheduling.tla",
++        r"Raise(r) == [r EXCEPT !.ca = Max(@, t)]", r"Raise(r) == [r EXCEPT !.ca = @]",
++        "MCPortsToldFail", "ScopeConsistent",
++    ),
++    SpecMutation(
++        "S57", "A settled epoch starts its cut reruns", "Scheduling.tla",
++        r"L == IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>", r"L == <<>>",
++        "MCWriteBack", "ScopeConsistent",
++    ),
++    SpecMutation(
++        "S58", "A settled epoch starts its cut reruns", "Scheduling.tla",
++        r"L == IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>", r"L == <<>>",
++        "MCBinding", "ScopeConsistent",
++    ),
++    SpecMutation(
++        "S59", "A settled epoch starts its cut reruns", "Scheduling.tla",
++        r"L == IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>", r"L == <<>>",
++        "MCCutWriteBack", "ScopeConsistent",
++    ),
++    SpecMutation(
++        "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
++        r"re == IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}", r"re == {}",
++        "MCReturn", "SupportHolds",
++    ),
++    SpecMutation(
++        "L11", "A sweep trusts no node support holds inside the region it searches", "Lifetimes.tla",
++        r"sup == FixIn(A \cup ((support \cap V) \ R), Elig, V)", r"sup == FixIn(A \cup (support \cap V), Elig, V)",
++        "MCReturn", "NoLeak",
++    ),
++    SpecMutation(
++        "L12", "A walk continues past the node it starts from", "Lifetimes.tla",
++        r"IN {m \in DownIn({c \in SuccIn(n, V) : c \notin Stop}, Stop, V) \cup ({n} \ Stop) : Supportable(m)}",
++        r"IN {m \in DownIn({n} \ Stop, Stop, V) : Supportable(m)}",
++        "MCScoped", "SupportHolds",
++    ),
++    SpecMutation(
++        "L13", "A new writer holds again what support let go of downstream", "Lifetimes.tla",
++        r"re == IF letGo # {} /\ n \in SupportedBy(Anchors, {}) THEN Rehold(n, Anchors) ELSE {}", r"re == {}",
++        "MCWriter", "SupportHolds",
++    ),
++    SpecMutation(
++        "L14", "A generation holds its members", "Lifetimes.tla",
++        r"    + Cardinality({c \in live : n \in gen[c]})" + "\n", "",
++        "MCGeneration", "RefsHeld",
++    ),
++    SpecMutation(
++        "L15", "A rise walks from its node when support has let go of a node alive (L10)", "Lifetimes.tla",
++        r"re == IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}", r"re == {}",
++        "MCReturnFast", "SupportHolds",
++    ),
++    SpecMutation(
++        "L16", "A new writer holds again what support let go of downstream (L13)", "Lifetimes.tla",
++        r"re == IF letGo # {} /\ n \in SupportedBy(Anchors, {}) THEN Rehold(n, Anchors) ELSE {}", r"re == {}",
++        "MCWriterFast", "SupportHolds",
++    ),
++    SpecMutation(
++        "L17", "A generation holds its members (L14)", "Lifetimes.tla",
++        r"    + Cardinality({c \in live : n \in gen[c]})" + "\n", "",
++        "MCGenerationFast", "RefsHeld",
++    ),
++    SpecMutation(
++        "L18", "A run's end sweeps the holdover it releases (L4)", "Lifetimes.tla",
++        lines(r"       /\ hover' = [hover EXCEPT ![c] = {}]",
++              r"       /\ queue' = [queue EXCEPT ![t] = @ \cup {m \in rel : NeedsSweep(m, live)}]"),
++        lines(r"       /\ hover' = [hover EXCEPT ![c] = {}]", r"       /\ queue' = queue"),
++        "MCKeyedFast", "NoLeak",
++    ),
++    SpecMutation(
++        "L19", "Creation holds no ghost (L1)", "Lifetimes.tla",
++        r"IF Supportable(n) /\ n \notin ghost THEN", r"IF Supportable(n) THEN",
++        "MCDisposalFast", "GhostsReleased",
++    ),
++    SpecMutation(
++        "L20", "A teardown disposes of a late child whose parents are all ghosts (L5)", "Lifetimes.tla",
++        r"O == {c \in late[t] \cap live : c \notin ghost /\ Parents[c] \subseteq ghost}", r"O == {}",
++        "MCLateChildFast", "OrphansDisposed",
++    ),
+ ]
+ 
+ 
+diff --git a/docs/tla/README.md b/docs/tla/README.md
+index b13d4d0..7865651 100644
+--- a/docs/tla/README.md
++++ b/docs/tla/README.md
+@@ -444,6 +444,28 @@ So the value form catches every glitch the obligation form catches that publishe
+ what it lets pass, a run started early on values that happen to be current, the other invariants
+ catch when it matters. Both forms stay in the spec, chosen by `CutOff`.
+ 
++Every model has a rule of its own (2026-12-02). Fourteen models no table above named got one: a rule
++the model exists to check, or a rule above on a model that checks it too, rerun there (`MCPortsCut`
++and `MCPortsToldFail` were named beside the model the code ran). The frame rule is the one the
++`NoGlitch` comparison above found on `MCDiamond`.
++
++| Undone | Fails | Model | States, time |
++| --- | --- | --- | --- |
++| A frame that meets an entry already open adds a wait | `ScopeConsistent` | `MCDiamond` | 132 445, 4 min |
++| A reflow makes its node run | `ReflowRan` | `MCReflow` | 2 361, 5 s |
++| A later poll's item reaches the epochs the run served through child epochs | `ScopeConsistent` | `MCAsyncChain` | 13 964, 30 s |
++| A release to a port reader carries the change of the ports it reads | `PortsPrecise` | `MCPortsCut` | 817, 3 s |
++| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCPortsToldAsync`, `MCPortsToldFail` | 552, 917; 2-3 s |
++| A link frames the waves under way at its parents' roots again | `NoGlitch` | `MCCutOutside`, `MCCutJoinBeside` | 4 939, 1 504; 5-10 s |
++| Both re-framings, on a link and on a seed | `NoGlitch` | `MCCutChildBeside` | 5 015, 10 s |
++| Only a batch's solo sources go unframed | `NoGlitch` | `MCCutMixed` | 5 561, 12 s |
++| A node its parents no longer fail is restored | `ResilienceConsistent` | `MCResilience` | 80 322, 2.3 min |
++| A settled epoch starts its cut reruns | `ScopeConsistent` | `MCWriteBack`, `MCBinding`, `MCCutWriteBack` | 533, 898, 234; 2-3 s |
++
++Two rules first tried did not fail in 12 minutes: a replacement run's first item reaching epochs its
++predecessor released (`MCAsyncChain`, 256 000 states) and filtering every child of a node that tells
++(`MCPortsToldAsync`, 374 776 states).
++
+ ## Lifetimes
+ 
+ ### What it models
+@@ -571,6 +593,26 @@ written. Undoing each part of it fails the model:
+ | Only a parent that anchors lets a fall skip its sweep, not one support holds | `NoLeak` | `MCSkip` | 4 s |
+ | No fall skips its sweep once a node has been scoped | `NoLeak` | `MCScopedFast` | 12 s |
+ 
++Each model with no rule above got one (2026-12-02): the v0.4.0.2 fixes the findings name, as code,
++and each base model's rule on its `…Fast` twin, which exists to show that `FastRise` and
++`SkipSupported` keep what the base model checks.
++
++| Undone | Fails | Model | States, time |
++| --- | --- | --- | --- |
++| A rise walks from its node when support has let go of a node alive | `SupportHolds` | `MCReturn`, `MCReturnFast` | 2 589, 2 213; 4-5 s |
++| A sweep trusts no node support holds inside the region it searches | `NoLeak` | `MCReturn` | 751, 2 s |
++| A walk continues past the node it starts from | `SupportHolds` | `MCScoped` | 28 019, 61 s |
++| A new writer holds again what support let go of downstream | `SupportHolds` | `MCWriter`, `MCWriterFast` | 18 780, 15 037; 50 s |
++| A generation holds its members | `RefsHeld` | `MCGeneration`, `MCGenerationFast` | 309, 299; 2 s |
++| A run's end sweeps the holdover it releases | `NoLeak` | `MCKeyedFast` | 37 575, 67 s |
++| Creation holds no ghost | `GhostsReleased` | `MCDisposalFast` | 9 623, 11 s |
++| A teardown disposes of a late child whose parents are all ghosts | `OrphansDisposed` | `MCLateChildFast` | 725, 2 s |
++
++A creator's next run sweeping the members it releases fails nothing in `MCGeneration` or
++`MCGenerationFast` (68 491 and 90 428 states): the released node's parent is its creator's parent,
++the only anchor there, so a creator that can run is reached through it and the node it releases is
++still reached through the same parent.
++
+ ## Running
+ 
+ [`tlc.sh`](tlc.sh) fetches the TLA+ tools' current release (v1.8.0; v1.7.4 takes hours over

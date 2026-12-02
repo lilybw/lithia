@@ -1,0 +1,25 @@
+S46  MCDiamond        caught ScopeConsistent            132445 states   252.2 s
+S47  MCReflow         caught ReflowRan                    2361 states     5.0 s
+S48  MCAsyncChain     missed -                         256,000 states   720.2 s [timed out]
+S49  MCPortsCut       caught PortsPrecise                  817 states     2.6 s
+S50  MCPortsToldAsync missed -                         374,776 states   720.3 s [timed out]
+S51  MCCutOutside     caught NoGlitch                     4939 states     9.7 s
+S52  MCCutJoinBeside  caught NoGlitch                     1504 states     5.2 s
+S53  MCCutChildBeside caught NoGlitch                     5015 states    10.3 s
+S54  MCCutMixed       caught NoGlitch                     5561 states    11.9 s
+S55  MCResilience     caught ResilienceConsistent        80322 states   138.8 s
+S56  MCPortsToldFail  caught ScopeConsistent               917 states     2.7 s
+S57  MCWriteBack      caught ScopeConsistent               533 states     2.4 s
+S58  MCBinding        caught ScopeConsistent               898 states     3.3 s
+S59  MCCutWriteBack   caught ScopeConsistent               234 states     1.8 s
+L10  MCReturn         caught SupportHolds                 2589 states     5.0 s
+L11  MCReturn         caught NoLeak                        751 states     2.4 s
+L12  MCScoped         caught SupportHolds                28019 states    61.0 s
+L13  MCWriter         caught SupportHolds                18780 states    50.6 s
+L14  MCGeneration     missed -                           68491 states   135.2 s
+L15  MCReturnFast     caught SupportHolds                 2213 states     3.7 s
+L16  MCWriterFast     caught SupportHolds                15037 states    49.3 s
+L17  MCGenerationFast missed -                           90428 states   150.5 s
+L18  MCKeyedFast      caught NoLeak                      37575 states    66.5 s
+L19  MCDisposalFast   caught GhostsReleased               9623 states    11.3 s
+L20  MCLateChildFast  caught OrphansDisposed               725 states     1.5 s

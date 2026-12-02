@@ -1,0 +1,945 @@
+diff --git a/.github/scripts/tla_mutations.py b/.github/scripts/tla_mutations.py
+index 3f1bec7..75f0e33 100644
+--- a/.github/scripts/tla_mutations.py
++++ b/.github/scripts/tla_mutations.py
+@@ -86,7 +86,7 @@ MUTATIONS: list[SpecMutation] = [
+     SpecMutation(
+         "S2", "A successor releases with its predecessor's stamp (finding 2)", "Scheduling.tla",
+         r"IF first /\ it > 0 /\ ~sv[e].rel THEN [sv[e] EXCEPT !.ca = Max(@, it)] ELSE sv[e]]]", "sv[e]]]",
+-        "MCSupersede", "ScopeConsistent",
++        "MCCutChain", "ScopeConsistent",
+     ),
+     SpecMutation(
+         "S3", "An absorbed change joins the run in flight (finding 4)", "Scheduling.tla",
+@@ -319,17 +319,17 @@ MUTATIONS: list[SpecMutation] = [
+     SpecMutation(
+         "S42", "A tell raises the carry of the release it rides on", "Scheduling.tla",
+         r"Raise(r) == [r EXCEPT !.ca = Max(@, t)]", r"Raise(r) == [r EXCEPT !.ca = @]",
+-        "MCPortsTold", "ScopeConsistent",
++        "MCPortsToldFail", "ScopeConsistent",
+     ),
+     SpecMutation(
+         "S43", "Every child of a node that tells is filtered", "Scheduling.tla",
+         r"Filtered(c, q) == q \in Tells \/ (", r"Filtered(c, q) == FALSE \/ (",
+-        "MCPortsTold", "PortsPrecise",
++        "MCPortsToldFail", "PortsPrecise",
+     ),
+     SpecMutation(
+         "S44", "A child naming no ports of a node that tells reads its value ports", "Scheduling.tla",
+         r"THEN LET nw == Newest(q, EffReads(c, q)) IN", r"THEN LET nw == Newest(q, ReadsOf(c, q)) IN",
+-        "MCPortsTold", "ScopeConsistent",
++        "MCPortsToldFail", "ScopeConsistent",
+     ),
+     SpecMutation(
+         "S45", "The same", "Scheduling.tla",
+diff --git a/docs/tla/README.md b/docs/tla/README.md
+index b13d4d0..a8df69b 100644
+--- a/docs/tla/README.md
++++ b/docs/tla/README.md
+@@ -139,8 +139,7 @@ the edge tests cover those.
+ | Model | Graph and load | States |
+ | --- | --- | --: |
+ | `MCDiamond` | A diamond under two outside writes: glitch freedom, supersession and handover. One side never changes its value. | `extended.yml` |
+-| `MCSupersede` | A chain of synchronous nodes under two outside writes. | 50 769 |
+-| `MCAsyncChain` | The same with an async middle node that polls twice: child epochs and protected runs. | 775 839 |
++| `MCAsyncChain` | A chain of three nodes under two outside writes, the middle one async and polling twice: child epochs and protected runs. | 775 839 |
+ | `MCSharedTarget` | Two runs serving one epoch write the same source, whose region is a chain. | `extended.yml` |
+ | `MCWriteBack` | A body writes its own parent beside a join (Case P): cuts and cut reruns. | 1 277 |
+ | `MCBinding` | A two-way binding of two sources: a write cycle through two writers. | 1 051 |
+@@ -179,16 +178,22 @@ the edge tests cover those.
+ | `MCPortsAsync` | An async reader of one port of a source with two, under two racing writes: a change of the other port while its run is in flight neither supersedes it nor starts another. | 85 321 |
+ | `MCPortsDerived` | A derived node with two ports over a source, a reader of each and their join, under a write and one its batch defers: a run changes some of its ports. | 12 944 |
+ | `MCPortsRecover` | A child (`resilience = NONE`) of a node that may panic and of one port of a source, under a write and one its batch defers: once the failing parent recovers unchanged, the child reruns only if its port changed. | 5 971 |
+-| `MCPortsTold` | A derived node with two ports that tells, under a write: a reader of its status port and a child reading its value ports by default. | 17 087 |
+-| `MCPortsToldFail` | `MCPortsTold` with a node that may panic, so failures are delivered beside told changes. | 18 641 |
++| `MCPortsToldFail` | A derived node with two ports that tells and may panic, under a write: a reader of its status port and a child reading its value ports by default; failures are delivered beside told changes. | 18 641 |
+ | `MCPortsToldSource` | A source with two ports that tells, its status reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 11 590 |
+ | `MCPortsToldAsync` | An async node with a port that tells, whose runs suspend: a reader of its status port and a reader of its value port and status port. | 459 593 |
+ 
+ States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
+ `CutOff` on. `MCDiamond`, `MCSharedTarget`, `MCWhole` and the `MCCut…` models so marked are too large
+ to explore outside `extended.yml`. The `MCCut…` models name the cut-off's cases, whose sources are
+-solo; the others' writes are cut off too wherever their sources are solo: `MCSupersede` and
+-`MCCutChain` explore the same number of states.
++solo; the others' writes are cut off too wherever their sources are solo. One model per state space:
++`MCSupersede` (a synchronous chain under two writes) explored exactly `MCCutChain`'s states and
++`MCPortsTold` the behaviours of `MCPortsToldFail` without a panic, so both were removed on 2026-12-02
++and their rules moved to those models (the tables give the states on the new model). Each model's
++`MaxEpochs` is the number of epoch ids its behaviours use, and `MaxHooks` is 0 where no cut rerun is
++ever made: an audit of every reachable state (`research/tla-performance/suite-trim/audit.py`) set
++them on 2026-12-02, leaving every count as it was. `MCWhole`, `MCDiamond` and `MCCutKeyed` keep
++larger bounds. A model whose behaviours change needs its bounds checked again: `NoAnomaly` fails
++when an epoch id or a hook slot runs out.
+ 
+ ### Findings
+ 
+@@ -208,7 +213,7 @@ The fix for the first and third: a child counts the releases each parent owes it
+ reaches exactly the children its framing counted. For the second, the run that takes over a superseded
+ run's epochs releases with the stamp of the item it published. Undoing either fix in the model fails it
+ again: waits that do not count break `NoStuckWait` on `MCSharedTarget`, and dropping the successor's
+-stamp breaks `ScopeConsistent` on `MCSupersede`.
++stamp breaks `ScopeConsistent` on `MCCutChain`.
+ 
+ The architectural review of 2026-11-22 found a fourth, which the model missed because `ScopeConsistent`
+ checks only that runs started: a run started after a write, but before the write's epoch reached its
+@@ -309,7 +314,7 @@ two shared cores, where TLC's time is given; the states are those explored when
+ | Undone | Fails | Model | States, time |
+ | --- | --- | --- | --- |
+ | Waits count each release a parent owes (finding 1) | `NoStuckWait` | `MCSharedTarget` | 12 189, 7 s |
+-| A successor releases with its predecessor's stamp (finding 2) | `ScopeConsistent` | `MCSupersede` | 25 372, 14 s |
++| A successor releases with its predecessor's stamp (finding 2) | `ScopeConsistent` | `MCCutChain` | 38 055, 50 s |
+ | An absorbed change joins the run in flight (finding 4) | `AbsorbedReleased` | `MCAbsorb` | 3 269, 3 s |
+ | A late failure tells the children | `ResilienceConsistent` | `MCRecover` | 19 117, 10 s |
+ | An absorbed change joins a handover | `AbsorbedReleased` | `MCWhole` | 775 477, 6.5 min |
+@@ -369,8 +374,8 @@ checks the handover under the cut-off.
+ 
+ | Undone | Fails | Model | States, time |
+ | --- | --- | --- | --- |
+-| An uncounted release opens an entry while the child's version is newer than its change (1) | `AbsorbedReleased` | `MCCutChain`, `MCSupersede` | 2 018, 3 s |
+-| An entry a run takes or joins releases with a newer version (2) | `AbsorbedReleased` | `MCCutChain`, `MCSupersede` | 26 013, 56 s |
++| An uncounted release opens an entry while the child's version is newer than its change (1) | `AbsorbedReleased` | `MCCutChain` | 2 018, 3 s |
++| An entry a run takes or joins releases with a newer version (2) | `AbsorbedReleased` | `MCCutChain` | 26 013, 56 s |
+ | An uncounted release opens an entry while a run or handover of the child owes an epoch | `AbsorbedReleased` | `MCCutChain` | 917, 2 s |
+ | An absorbed change joins a handover, unframed | `AbsorbedReleased` | `MCCutAbsorb` | 343 635, 11 min |
+ | An absorbed change joins the run in flight (finding 4, rerun) | `AbsorbedReleased` | `MCAbsorb` | 3 319, 6 s |
+@@ -401,9 +406,9 @@ Reserved ports (2026-12-01, spec 7.6; research/ports) found no fault. Undoing th
+ 
+ | Undone | Fails | Model | States, time |
+ | --- | --- | --- | --- |
+-| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCPortsTold`, `MCPortsToldFail` | 784, 859; 3-4 s |
+-| Every child of a node that tells is filtered | `PortsPrecise` | `MCPortsTold` | 895, 3 s |
+-| A child naming no ports of a node that tells reads its value ports | `ScopeConsistent` | `MCPortsTold` | 694, 3 s |
++| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCPortsToldFail` | 917, 2 s |
++| Every child of a node that tells is filtered | `PortsPrecise` | `MCPortsToldFail` | 1 005, 2 s |
++| A child naming no ports of a node that tells reads its value ports | `ScopeConsistent` | `MCPortsToldFail` | 726, 2 s |
+ | The same | `AbsorbedReleased` | `MCPortsToldSource` | 23, 1 s |
+ 
+ In `MCPortsToldSource` undoing the first two fails nothing: a write is always a change of some value
+diff --git a/docs/tla/models/MCAbsorb.cfg b/docs/tla/models/MCAbsorb.cfg
+index ff39110..fd991e9 100644
+--- a/docs/tla/models/MCAbsorb.cfg
++++ b/docs/tla/models/MCAbsorb.cfg
+@@ -11,10 +11,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCAsyncChain.cfg b/docs/tla/models/MCAsyncChain.cfg
+index 544ef84..6d2dced 100644
+--- a/docs/tla/models/MCAsyncChain.cfg
++++ b/docs/tla/models/MCAsyncChain.cfg
+@@ -11,10 +11,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 5
+-    MaxEpochs = 6
++    MaxEpochs = 5
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCBinding.cfg b/docs/tla/models/MCBinding.cfg
+index 48b7c56..6b61a37 100644
+--- a/docs/tla/models/MCBinding.cfg
++++ b/docs/tla/models/MCBinding.cfg
+@@ -11,7 +11,7 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 5
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 3
+diff --git a/docs/tla/models/MCBlock.cfg b/docs/tla/models/MCBlock.cfg
+index cd87cfe..2dcf3ad 100644
+--- a/docs/tla/models/MCBlock.cfg
++++ b/docs/tla/models/MCBlock.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 3
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCreate.cfg b/docs/tla/models/MCCreate.cfg
+index 0dc2b2d..0d5011b 100644
+--- a/docs/tla/models/MCCreate.cfg
++++ b/docs/tla/models/MCCreate.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 3
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCreateFramed.cfg b/docs/tla/models/MCCreateFramed.cfg
+index 756a2c5..80fc236 100644
+--- a/docs/tla/models/MCCreateFramed.cfg
++++ b/docs/tla/models/MCCreateFramed.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 3
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCreateRun.cfg b/docs/tla/models/MCCreateRun.cfg
+index e024d3c..8e9400d 100644
+--- a/docs/tla/models/MCCreateRun.cfg
++++ b/docs/tla/models/MCCreateRun.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 3
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCreator.cfg b/docs/tla/models/MCCreator.cfg
+index 09ba535..f8c156c 100644
+--- a/docs/tla/models/MCCreator.cfg
++++ b/docs/tla/models/MCCreator.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCreatorFramed.cfg b/docs/tla/models/MCCreatorFramed.cfg
+index 90e1e1c..0346025 100644
+--- a/docs/tla/models/MCCreatorFramed.cfg
++++ b/docs/tla/models/MCCreatorFramed.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCutAbsorb.cfg b/docs/tla/models/MCCutAbsorb.cfg
+index 27a8364..e03feac 100644
+--- a/docs/tla/models/MCCutAbsorb.cfg
++++ b/docs/tla/models/MCCutAbsorb.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 4
++    MaxEpochs = 3
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCutChain.cfg b/docs/tla/models/MCCutChain.cfg
+index 446141c..584d1e7 100644
+--- a/docs/tla/models/MCCutChain.cfg
++++ b/docs/tla/models/MCCutChain.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 4
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCutChild.cfg b/docs/tla/models/MCCutChild.cfg
+index 2a03383..8a51fff 100644
+--- a/docs/tla/models/MCCutChild.cfg
++++ b/docs/tla/models/MCCutChild.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 4
++    MaxEpochs = 1
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCutChildBeside.cfg b/docs/tla/models/MCCutChildBeside.cfg
+index 8b38217..1393dd4 100644
+--- a/docs/tla/models/MCCutChildBeside.cfg
++++ b/docs/tla/models/MCCutChildBeside.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 4
++    MaxEpochs = 1
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCutFail.cfg b/docs/tla/models/MCCutFail.cfg
+index 68188e5..ea66a0c 100644
+--- a/docs/tla/models/MCCutFail.cfg
++++ b/docs/tla/models/MCCutFail.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 2
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCutJoin.cfg b/docs/tla/models/MCCutJoin.cfg
+index 2a03383..8a51fff 100644
+--- a/docs/tla/models/MCCutJoin.cfg
++++ b/docs/tla/models/MCCutJoin.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 4
++    MaxEpochs = 1
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCutJoinBeside.cfg b/docs/tla/models/MCCutJoinBeside.cfg
+index 8b38217..1393dd4 100644
+--- a/docs/tla/models/MCCutJoinBeside.cfg
++++ b/docs/tla/models/MCCutJoinBeside.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 4
++    MaxEpochs = 1
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCutMixed.cfg b/docs/tla/models/MCCutMixed.cfg
+index 874206a..480b1ee 100644
+--- a/docs/tla/models/MCCutMixed.cfg
++++ b/docs/tla/models/MCCutMixed.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 3
++    MaxEpochs = 1
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCutOutside.cfg b/docs/tla/models/MCCutOutside.cfg
+index 7d96f41..ed301f6 100644
+--- a/docs/tla/models/MCCutOutside.cfg
++++ b/docs/tla/models/MCCutOutside.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 4
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCutReflow.cfg b/docs/tla/models/MCCutReflow.cfg
+index 084906d..59bea42 100644
+--- a/docs/tla/models/MCCutReflow.cfg
++++ b/docs/tla/models/MCCutReflow.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 4
++    MaxEpochs = 1
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCCutWriteBack.cfg b/docs/tla/models/MCCutWriteBack.cfg
+index 08b47b1..84247d0 100644
+--- a/docs/tla/models/MCCutWriteBack.cfg
++++ b/docs/tla/models/MCCutWriteBack.cfg
+@@ -20,7 +20,7 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 5
+-    MaxEpochs = 5
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 1
+diff --git a/docs/tla/models/MCDefer.cfg b/docs/tla/models/MCDefer.cfg
+index ef905e8..7eee80a 100644
+--- a/docs/tla/models/MCDefer.cfg
++++ b/docs/tla/models/MCDefer.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy <- MCDeferredBy
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCDispose.cfg b/docs/tla/models/MCDispose.cfg
+index adb78b8..fb9d3f2 100644
+--- a/docs/tla/models/MCDispose.cfg
++++ b/docs/tla/models/MCDispose.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCGenerator.cfg b/docs/tla/models/MCGenerator.cfg
+index b2c5e5c..ce6c5e8 100644
+--- a/docs/tla/models/MCGenerator.cfg
++++ b/docs/tla/models/MCGenerator.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 3
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCKeyedRerun.cfg b/docs/tla/models/MCKeyedRerun.cfg
+index e02a52c..ae3c4b0 100644
+--- a/docs/tla/models/MCKeyedRerun.cfg
++++ b/docs/tla/models/MCKeyedRerun.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCLanding.cfg b/docs/tla/models/MCLanding.cfg
+index 04459ad..3926759 100644
+--- a/docs/tla/models/MCLanding.cfg
++++ b/docs/tla/models/MCLanding.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 4
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = TRUE
+diff --git a/docs/tla/models/MCPorts.cfg b/docs/tla/models/MCPorts.cfg
+index bef40b4..20a25c0 100644
+--- a/docs/tla/models/MCPorts.cfg
++++ b/docs/tla/models/MCPorts.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy <- MCDeferredBy
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 4
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCPortsAsync.cfg b/docs/tla/models/MCPortsAsync.cfg
+index c2f380e..1032e6d 100644
+--- a/docs/tla/models/MCPortsAsync.cfg
++++ b/docs/tla/models/MCPortsAsync.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCPortsCut.cfg b/docs/tla/models/MCPortsCut.cfg
+index fad5123..9b684fe 100644
+--- a/docs/tla/models/MCPortsCut.cfg
++++ b/docs/tla/models/MCPortsCut.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 4
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCPortsDerived.cfg b/docs/tla/models/MCPortsDerived.cfg
+index 0032b99..029526d 100644
+--- a/docs/tla/models/MCPortsDerived.cfg
++++ b/docs/tla/models/MCPortsDerived.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy <- MCDeferredBy
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 4
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCPortsRecover.cfg b/docs/tla/models/MCPortsRecover.cfg
+index a95a3ba..e73451f 100644
+--- a/docs/tla/models/MCPortsRecover.cfg
++++ b/docs/tla/models/MCPortsRecover.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy <- MCDeferredBy
+     Shutdown = FALSE
+     MaxClock = 2
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCPortsTold.cfg b/docs/tla/models/MCPortsTold.cfg
+deleted file mode 100644
+index 3a1fdeb..0000000
+--- a/docs/tla/models/MCPortsTold.cfg
++++ /dev/null
+@@ -1,39 +0,0 @@
+-\* SPDX-FileCopyrightText: 2026 lithia Authors
+-\* SPDX-License-Identifier: MPL-2.0
+-CONSTANTS
+-    N = 4
+-    Sources = {1}
+-    Async = {}
+-    Generators = {}
+-    Changing = {2}
+-    Panics = {}
+-    FailAny = {}
+-    FailAll = {}
+-    Whole = {}
+-    WholeBound = 2
+-    CreatedBy <- MCCreatedBy
+-    Disposed = {}
+-    GhostFails = {}
+-    Creations = {}
+-    Blocks = {}
+-    Keyed = {}
+-    DeferredBy <- MCDeferredBy
+-    Shutdown = FALSE
+-    MaxClock = 4
+-    MaxEpochs = 4
+-    MaxPolls = 1
+-    Slots = 1
+-    MaxHooks = 1
+-    CutOff = TRUE
+-    OneEnd = TRUE
+-    Landing = FALSE
+-    Ports <- MCPortSet
+-    Reads <- MCReads
+-    Tells = {2}
+-    Parents <- MCParents
+-    Targets <- MCTargets
+-    Batches <- MCBatches
+-SPECIFICATION Spec
+-INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch PortsPrecise
+-PROPERTIES Terminates
+-CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCPortsTold.tla b/docs/tla/models/MCPortsTold.tla
+deleted file mode 100644
+index 08cf7a5..0000000
+--- a/docs/tla/models/MCPortsTold.tla
++++ /dev/null
+@@ -1,15 +0,0 @@
+-\* SPDX-FileCopyrightText: 2026 lithia Authors
+-\* SPDX-License-Identifier: MPL-2.0
+----- MODULE MCPortsTold ----
+-\* A derived node with two ports that tells its status, under a write: one child reads the status port,
+-\* the other its value ports by default. Told changes raise the carries of its releases at
+-\* any open obligation; only the status reader reruns for them, and it does before flush returns.
+-EXTENDS Scheduling
+-MCParents == <<{}, {1}, {2}, {2}>>
+-MCTargets == <<{}, {}, {}, {}>>
+-MCBatches == <<{1}>>
+-MCCreatedBy == {}
+-MCDeferredBy == {}
+-MCPortSet == {<<2, 1>>, <<2, 2>>}
+-MCReads == {<<3, 2, StatusPort>>}
+-====
+diff --git a/docs/tla/models/MCPortsToldAsync.cfg b/docs/tla/models/MCPortsToldAsync.cfg
+index 3e9491c..a6ae907 100644
+--- a/docs/tla/models/MCPortsToldAsync.cfg
++++ b/docs/tla/models/MCPortsToldAsync.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy <- MCDeferredBy
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 4
++    MaxEpochs = 2
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCPortsToldFail.cfg b/docs/tla/models/MCPortsToldFail.cfg
+index 5629f72..8daf595 100644
+--- a/docs/tla/models/MCPortsToldFail.cfg
++++ b/docs/tla/models/MCPortsToldFail.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy <- MCDeferredBy
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 4
++    MaxEpochs = 1
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCPortsToldSource.cfg b/docs/tla/models/MCPortsToldSource.cfg
+index 1f30fba..00ccc70 100644
+--- a/docs/tla/models/MCPortsToldSource.cfg
++++ b/docs/tla/models/MCPortsToldSource.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy <- MCDeferredBy
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 4
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCRecover.cfg b/docs/tla/models/MCRecover.cfg
+index 157be67..480390b 100644
+--- a/docs/tla/models/MCRecover.cfg
++++ b/docs/tla/models/MCRecover.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 5
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCReflow.cfg b/docs/tla/models/MCReflow.cfg
+index 286711c..cd83974 100644
+--- a/docs/tla/models/MCReflow.cfg
++++ b/docs/tla/models/MCReflow.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 4
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCReflowBack.cfg b/docs/tla/models/MCReflowBack.cfg
+index f81d360..7653ffc 100644
+--- a/docs/tla/models/MCReflowBack.cfg
++++ b/docs/tla/models/MCReflowBack.cfg
+@@ -20,7 +20,7 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 1
+diff --git a/docs/tla/models/MCReflowSync.cfg b/docs/tla/models/MCReflowSync.cfg
+index f81d360..15ad85c 100644
+--- a/docs/tla/models/MCReflowSync.cfg
++++ b/docs/tla/models/MCReflowSync.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCResilience.cfg b/docs/tla/models/MCResilience.cfg
+index 41781bc..5674d50 100644
+--- a/docs/tla/models/MCResilience.cfg
++++ b/docs/tla/models/MCResilience.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 2
+-    MaxEpochs = 6
++    MaxEpochs = 5
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCSharedTarget.cfg b/docs/tla/models/MCSharedTarget.cfg
+index ea65653..6f05d3e 100644
+--- a/docs/tla/models/MCSharedTarget.cfg
++++ b/docs/tla/models/MCSharedTarget.cfg
+@@ -11,10 +11,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 4
+-    MaxEpochs = 4
++    MaxEpochs = 1
+     MaxPolls = 1
+     Slots = 1
+-    MaxHooks = 2
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCShutdown.cfg b/docs/tla/models/MCShutdown.cfg
+index 622fdd7..93608b0 100644
+--- a/docs/tla/models/MCShutdown.cfg
++++ b/docs/tla/models/MCShutdown.cfg
+@@ -20,10 +20,10 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = TRUE
+     MaxClock = 3
+-    MaxEpochs = 6
++    MaxEpochs = 2
+     MaxPolls = 2
+     Slots = 1
+-    MaxHooks = 1
++    MaxHooks = 0
+     CutOff = TRUE
+     OneEnd = TRUE
+     Landing = FALSE
+diff --git a/docs/tla/models/MCSupersede.cfg b/docs/tla/models/MCSupersede.cfg
+deleted file mode 100644
+index f285967..0000000
+--- a/docs/tla/models/MCSupersede.cfg
++++ /dev/null
+@@ -1,39 +0,0 @@
+-\* SPDX-FileCopyrightText: 2026 lithia Authors
+-\* SPDX-License-Identifier: MPL-2.0
+-CONSTANTS
+-    N = 3
+-    Sources = {1}
+-    Async = {}
+-    Changing = {2, 3}
+-    Creations = {}
+-    Blocks = {}
+-    Keyed = {}
+-    DeferredBy = {}
+-    Shutdown = FALSE
+-    MaxClock = 5
+-    MaxEpochs = 6
+-    MaxPolls = 1
+-    Slots = 1
+-    MaxHooks = 1
+-    CutOff = TRUE
+-    OneEnd = TRUE
+-    Landing = FALSE
+-    Ports = {}
+-    Reads = {}
+-    Tells = {}
+-    Generators = {}
+-    Panics = {}
+-    FailAny = {}
+-    FailAll = {}
+-    Whole = {}
+-    WholeBound = 2
+-    CreatedBy = {}
+-    Disposed = {}
+-    GhostFails = {}
+-    Parents <- MCParents
+-    Targets <- MCTargets
+-    Batches <- MCBatches
+-SPECIFICATION Spec
+-INVARIANTS NoAnomaly TokensConserved TreeCounts NoStuckWait WaitsCounted ObligationsHeld ScopeConsistent AbsorbedReleased NoGlitch
+-PROPERTIES Terminates
+-CHECK_DEADLOCK FALSE
+diff --git a/docs/tla/models/MCSupersede.tla b/docs/tla/models/MCSupersede.tla
+deleted file mode 100644
+index a004775..0000000
+--- a/docs/tla/models/MCSupersede.tla
++++ /dev/null
+@@ -1,9 +0,0 @@
+-\* SPDX-FileCopyrightText: 2026 lithia Authors
+-\* SPDX-License-Identifier: MPL-2.0
+----- MODULE MCSupersede ----
+-\* Two outside writes into a chain of synchronous nodes: supersession and handover.
+-EXTENDS Scheduling
+-MCParents == <<{}, {1}, {2}>>
+-MCTargets == <<{}, {}, {}>>
+-MCBatches == <<{1}, {1}>>
+-====
+diff --git a/docs/tla/models/MCWriteBack.cfg b/docs/tla/models/MCWriteBack.cfg
+index fb08988..090dd52 100644
+--- a/docs/tla/models/MCWriteBack.cfg
++++ b/docs/tla/models/MCWriteBack.cfg
+@@ -11,7 +11,7 @@ CONSTANTS
+     DeferredBy = {}
+     Shutdown = FALSE
+     MaxClock = 5
+-    MaxEpochs = 5
++    MaxEpochs = 2
+     MaxPolls = 1
+     Slots = 1
+     MaxHooks = 3
+diff --git a/docs/tla/models/counts.tsv b/docs/tla/models/counts.tsv
+index 13825ca..2ce26ea 100644
+--- a/docs/tla/models/counts.tsv
++++ b/docs/tla/models/counts.tsv
+@@ -77,7 +77,6 @@ MCPortsCut	479857	45	ci
+ MCPortsCut/15	25307	15	quick
+ MCPortsDerived	12944	75	quick
+ MCPortsRecover	5971	53	quick
+-MCPortsTold	17087	33	quick
+ MCPortsToldAsync	459593	68	ci
+ MCPortsToldAsync/30	27445	30	quick
+ MCPortsToldFail	18641	33	quick
+@@ -103,8 +102,6 @@ MCSharedTarget	1159561	68	extended
+ MCSharedTarget/30	23315	30	quick
+ MCShutdown	1033	43	quick
+ MCSkip	2840	16	quick
+-MCSupersede	50769	45	ci
+-MCSupersede/30	37699	30	quick
+ MCWhole	2519575	90	extended
+ MCWhole/25	22789	25	quick
+ MCWriteBack	1277	63	quick

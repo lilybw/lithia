@@ -1,0 +1,10 @@
+model	states	depth	max_nextE	max_clock	hooks_used	seconds
+MCCutChildBeside	104734	59	2	3	0	42
+MCResilience	116805	101	6	2	0	59
+MCCutMixed	129303	45	2	4	0	52
+MCCreateRun	136773	75	4	3	0	54
+MCDispose	179979	69	3	3	0	79
+MCCutJoinBeside	182263	62	2	3	0	71
+MCCreate	262058	68	4	2	0	92
+MCGenerator	264669	66	4	3	0	93
+MCCreator	377877	61	3	2	0	125
