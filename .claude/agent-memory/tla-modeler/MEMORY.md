@@ -9,7 +9,10 @@
 - Local times on two shared cores, one worker, after 2026-12-01: MCReflow 49 min, MCAsyncChain 24 min,
   MCRecover and MCCreator 15 min, MCCreatorFramed 12 min, MCCreate 11 min, the rest under 10 min;
   MCWhole about 1 h 50 min before; MCCutAbsorb (3 writers) > 11 min, so extended.yml. MCSharedTarget
-  (1.15 million states, 17 min on 4 CI workers) belongs on CI; MCDiamond never finishes (26 million in 4 h in CI), bounded.
+  (1.15 million states, 27-48 min on 4 CI workers) belongs on CI; MCDiamond never finishes (13.9 million
+  in 270 min in CI, 2026-11-29), bounded. CI times of one model vary 1.8x between runs.
+- A bounded model passes in tlc.py whenever TLC's output has no error line: on 2026-12-01 MCDiamond's
+  TLC stopped after 119 of 270 min (4.77 million states) and the job said `ok`. Check the states reached.
 - A background command stops after 2 h: run a long TLC sweep as several commands, not one loop.
 
 - Iterate with `tlc.py --tier quick --jobs 2` (counts.tsv's tiers; `MODEL/D` rows are depth-bounded
@@ -44,6 +47,19 @@
   uses `ReadFrom`, `LaterWrite` counts landed writes. MCLanding 51 752 states, 85 s; with
   `ReadsStamped == FALSE` it fails on loom's exact trace (58 732 states, 92 s). Body writes to targets
   and reflows stay one step.
+
+## TLC speed (research/tla-performance/survey/profile.md, 2026-12-02)
+- A LET value used inside a quantifier or `[q \in Procs |-> ...]` in an action is recomputed at each
+  use: TLC's cache check (`LazyValue.getCachedValue` -> `TLCState.isSubset`, ~40 % of all CPU) fails as
+  the partial next state grows. Bind costly values once with `\E v \in {expr} :`; SweepEnd's `V == Vis`
+  so bound made MCReturn 4.6x faster without properties. `-Dtlc2.value.impl.LazyValue.off=true` makes
+  Lifetimes ~1000x slower: never.
+- Scheduling's `\A p \in Procs : WF_vars(ProcNext(p))` is 60-68 % of a whole run (ENABLED per process
+  per state, the action per process per transition); the cycle check is ~0 s, `-lncheck final` no help.
+- Whole runs with Terminates are bimodal (JIT): MCCutChain 83 or 123 s, MCReturn 67 or 90 s; safety-only
+  runs repeat within 4 %. Pin the jar (TLA_TOOLS; the round's is scratchpad/tla2tools-pinned.jar).
+- JFR: `-XX:FlightRecorderOptions=stackdepth=2048 -XX:StartFlightRecording=filename=F,settings=profile`;
+  read deep stacks by streaming `jfr print --events jdk.ExecutionSample` text (its JSON runs out of memory).
 
 ## Loom models
 - A node body that waits on a flag deadlocks the initial `scope.flush()` unless the flag is armed
