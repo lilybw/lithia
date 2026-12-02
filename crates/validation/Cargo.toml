@@ -11,7 +11,7 @@ homepage = "https://lilybw.com/lithia/"
 documentation = "https://lilybw.com/lithia/api/lithia/"
 
 [dependencies]
-lithia = { workspace = true }
+lithia = { workspace = true, features = ["lithion-access"] }
 tokio = { workspace = true }
 
 [dev-dependencies]

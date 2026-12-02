@@ -14,8 +14,9 @@ jar="${TLA_TOOLS:-$root/target/tla2tools.jar}"
 url="https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
 if [[ ! -f "$jar" ]]; then
     mkdir -p "$(dirname "$jar")"
-    curl -sSLf -o "$jar.part" "$url"
-    mv "$jar.part" "$jar"
+    # GitHub's release downloads fail now and then (HTTP 618), so a failed fetch is retried.
+    curl -sSLf --retry 4 --retry-all-errors -o "$jar.part.$$" "$url"
+    mv "$jar.part.$$" "$jar"  # one part file per process, as several may fetch at once
 fi
 unzip -p "$jar" META-INF/MANIFEST.MF | grep -E "^Implementation-Version" || true
 states="$(mktemp -d)"

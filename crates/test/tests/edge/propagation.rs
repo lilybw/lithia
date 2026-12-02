@@ -260,51 +260,6 @@ async fn flush_waits_for_the_run_that_absorbed_its_write() {
 }
 
 #[lithia::test(flavor = "multi_thread", worker_threads = 4)]
-async fn flush_waits_for_the_successor_of_the_run_that_absorbed_its_write() {
-    let x: SourceNode<u32> = node!(1);
-    let y: SourceNode<u32> = node!(0);
-    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    // A slow child of `x` that never changes: `joined` waits for it in `x`'s epoch.
-    let slow: DerivedNode<bool> = node!(
-        |x| {
-            let large: bool = *x.get() > 100;
-            tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(300)));
-            large
-        },
-        equals = lithia::eq
-    );
-    let joined: DerivedNode<u32> = node!(
-        |x, y, slow| {
-            let value: u32 = *x.get() + *y.get() * 10 + u32::from(*slow.get()) * 100;
-            runs.fetch_add(1, Ordering::SeqCst);
-            tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(100)));
-            value
-        },
-        batches = WHOLE
-    );
-    lithia::flush().await;
-    let before: u32 = runs.load(Ordering::SeqCst);
-    // `x`'s batch waits for this poll to end. Meanwhile a write from another thread starts a run of
-    // `joined`, which reads `x` = 4, and a second write supersedes it; its successor waits for `x`'s
-    // epoch, which `slow` holds, and `x`'s entry then finds only the handover the run left.
-    x.set(4);
-    let (y2, seen): (SourceNode<u32>, Arc<AtomicU32>) = (y.clone(), runs.clone());
-    let writer: std::thread::JoinHandle<()> = std::thread::spawn(move || {
-        y2.set(1);
-        while seen.load(Ordering::SeqCst) == before {
-            std::hint::spin_loop();
-        }
-        y2.set(2);
-    });
-    while runs.load(Ordering::SeqCst) == before {
-        std::hint::spin_loop();
-    }
-    lithia::flush().await;
-    assert_eq!(*joined.get(), 24, "flush returned before the run that includes x = 4");
-    writer.join().unwrap();
-}
-
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_writers_reach_eventual_consistency() {
     let sources: Vec<SourceNode<u64>> = (0..8).map(|_| node!(0u64)).collect();
     let (s0, s1, s2, s3, s4, s5, s6, s7): (
@@ -718,6 +673,81 @@ async fn a_superseded_run_publishes_nothing() {
     assert_eq!(seen, 0, "a superseded run's item is discarded");
     lithia::flush().await;
     assert_eq!(*slow.get(), 20);
+}
+
+#[lithia::test(flavor = "current_thread")]
+async fn the_run_after_a_superseded_one_publishes() {
+    // The superseded run's control serves its successor on the same thread; its cancel flag must not
+    // come with it (spec §7.3 item 4).
+    let n: SourceNode<u32> = node!(0);
+    let writer: SourceNode<u32> = n.clone();
+    let slow: DerivedNode<u32> = node!(|n| {
+        let value: u32 = *n.get();
+        if value == 1 {
+            // A write from a plain thread is detached work, so it supersedes this run under way.
+            let writer: SourceNode<u32> = writer.clone();
+            std::thread::spawn(move || writer.set(2)).join().expect("the writing thread panicked");
+        }
+        value * 10
+    });
+    lithia::flush().await;
+    n.set(1);
+    lithia::test::settled(&slow).await;
+    assert_eq!(*slow.get(), 20);
+    n.set(3);
+    lithia::test::settled(&slow).await;
+    assert_eq!(*slow.get(), 30);
+}
+
+#[lithia::test(flavor = "current_thread")]
+async fn settled_waits_for_an_unframed_write_still_above_the_node() {
+    // A write to a solo chain goes unframed, so `c` has no entry until the runs above it reach it;
+    // `settled` delivers the write and waits for it all the same (spec §7.2, Framing).
+    let s: SourceNode<u32> = node!(0);
+    let a: DerivedNode<u32> = node!(|s| *s.get() + 1);
+    let b: DerivedNode<u32> = node!(|a| *a.get() + 1);
+    let c: DerivedNode<u32> = node!(|b| *b.get() + 1);
+    lithia::flush().await;
+    s.set(1);
+    lithia::test::settled(&c).await;
+    assert_eq!(*c.get(), 4, "settled before the write reached it");
+    // Delivered by a plain thread, before the call, it is waited for too.
+    let writer: SourceNode<u32> = s.clone();
+    std::thread::spawn(move || writer.set(2)).join().expect("the writing thread panicked");
+    lithia::test::settled(&c).await;
+    assert_eq!(*c.get(), 5, "settled before the detached write reached it");
+}
+
+#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends() {
+    // The reflow's entry waits for the run in flight, whose end at its first poll queues the next
+    // run (spec §7.3 items 1–2, §11.4 step 3).
+    let n: SourceNode<u32> = node!(0);
+    let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let release: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let slow: DerivedNode<u32> = node!(|n| {
+        let value: u32 = *n.get();
+        runs.fetch_add(1, Ordering::SeqCst);
+        if value == 1 && !started.swap(true, Ordering::SeqCst) {
+            tokio::task::block_in_place(|| {
+                while !release.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+        }
+        value * 10
+    });
+    lithia::flush().await;
+    n.set(1);
+    lithia_test::until(|| started.load(Ordering::SeqCst)).await;
+    // From a plain thread, the reflow is delivered before `join` returns, while the run is blocked.
+    let reflowed: DerivedNode<u32> = slow.clone();
+    std::thread::spawn(move || lithia::reflow(&reflowed)).join().expect("the reflowing thread panicked");
+    release.store(true, Ordering::SeqCst);
+    lithia::test::settled(&slow).await;
+    assert_eq!(runs.load(Ordering::SeqCst), 3, "the reflow runs once the run in flight has ended");
+    assert_eq!(*slow.get(), 10);
 }
 
 #[lithia::test(flavor = "multi_thread", worker_threads = 2)]

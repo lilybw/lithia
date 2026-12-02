@@ -248,3 +248,48 @@ fn a_whole_batches_join_converges_under_concurrent_writes() {
         assert_eq!(last, (*s.get(), *s.get() * 10), "{reads:?}");
     });
 }
+
+/// Where a comparator finds the node it compares for, once the node exists.
+type Own<N> = std::sync::Arc<std::sync::Mutex<Option<N>>>;
+
+/// Comparators read the nodes they compare for, on a write and on a run's item: a value cell's lock
+/// is held only for a clone or a swap, never while user code runs (spec §11.4 step 1).
+#[test]
+fn a_comparator_reads_its_own_node() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let own_s: Own<SourceNode<i32>> = Default::default();
+        let own_d: Own<DerivedNode<i32>> = Default::default();
+        let (s, d): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
+            let slot: Own<SourceNode<i32>> = own_s.clone();
+            let s: SourceNode<i32> = node!(
+                0,
+                equals = move |_: &i32, new: &i32| {
+                    slot.lock().unwrap().as_ref().is_some_and(|s: &SourceNode<i32>| *s.get() == *new)
+                }
+            );
+            let slot: Own<DerivedNode<i32>> = own_d.clone();
+            let d: DerivedNode<i32> = node!(
+                |s| *s.get() / 2,
+                equals = move |_: &i32, new: &i32| {
+                    slot.lock().unwrap().as_ref().is_some_and(|d: &DerivedNode<i32>| *d.get() == *new)
+                }
+            );
+            (s, d)
+        });
+        *own_s.lock().unwrap() = Some(s.clone());
+        *own_d.lock().unwrap() = Some(d.clone());
+        scope.flush();
+        // `d`'s item equals its value; then `s`'s write equals its own.
+        scope.batch(|| s.set(1));
+        scope.flush();
+        scope.batch(|| s.set(1));
+        scope.batch(|| s.set(4));
+        scope.flush();
+        assert_eq!((*s.get(), *d.get()), (4, 2));
+        // The slots hold the nodes whose comparators hold them.
+        own_s.lock().unwrap().take();
+        own_d.lock().unwrap().take();
+        assert!(model::quiet(&d));
+    });
+}

@@ -8,6 +8,8 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+mod access;
+include!("access/generated.rs");
 mod api;
 mod changes;
 mod context;
@@ -58,7 +60,9 @@ pub mod __private {
     };
     pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny};
     pub use crate::handles::NodeHandle;
-    pub use crate::options::{EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, no_implicit};
+    pub use crate::options::{
+        EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, layer, no_implicit,
+    };
     pub use crate::run::{TaskFuture, YieldItem, Yielder};
     pub use crate::site::{SiteCounter, fn_path};
     pub use tokio;

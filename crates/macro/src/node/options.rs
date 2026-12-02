@@ -7,6 +7,9 @@ use super::*;
 
 pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
 
+/// Options for crates built on lithia, left out of the documented list.
+const HIDDEN: &[&str] = &["__layer"];
+
 /// Validated options, as token streams ready for the expansion.
 pub(super) struct Resolved {
     pub(super) init: Option<Expr>,
@@ -17,6 +20,8 @@ pub(super) struct Resolved {
     /// What picks the comparator by type when neither `equals` nor `no_equals` is given (spec §6.4).
     pub(super) implicit: TokenStream,
     pub(super) key: Option<KeyArg>,
+    /// A layer's settings, applied to the options (spec §7.6; not for `node!`'s users).
+    pub(super) layer: Option<Expr>,
 }
 
 pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result<Resolved> {
@@ -25,6 +30,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     let mut shape: TokenStream = quote!(::lithia::__private::Shape::new());
     let mut equals: TokenStream = TokenStream::new();
     let mut key: Option<KeyArg> = None;
+    let mut layer: Option<Expr> = None;
     let mut implicit: TokenStream = quote!(|__lithia_p: ::lithia::__private::Implicit<_>| {
         #[allow(unused_imports)]
         use ::lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
@@ -33,7 +39,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     let mut errors: Option<syn::Error> = None;
     for option in &input.options {
         let name: String = option.name.to_string();
-        if !OPTIONS.contains(&name.as_str()) {
+        if !OPTIONS.contains(&name.as_str()) && !HIDDEN.contains(&name.as_str()) {
             combine(
                 &mut errors,
                 syn::Error::new_spanned(
@@ -114,6 +120,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                     #value
                 }));
             }
+            "__layer" => layer = Some(value.clone()),
             "key" => match KeyArg::parse(value) {
                 Ok(parsed) => key = Some(parsed),
                 Err(error) => combine(&mut errors, error),
@@ -123,7 +130,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     }
     match errors {
         Some(errors) => Err(errors),
-        None => Ok(Resolved { init, shape, equals, implicit, key }),
+        None => Ok(Resolved { init, shape, equals, implicit, key, layer }),
     }
 }
 
@@ -137,16 +144,25 @@ pub(super) struct Chains {
 
 impl Chains {
     pub(super) fn of(resolved: &Resolved) -> Chains {
-        let Resolved { shape, equals, implicit, key, .. }: &Resolved = resolved;
+        let Resolved { shape, equals, implicit, key, layer, .. }: &Resolved = resolved;
+        let wrap = |options: TokenStream| -> TokenStream {
+            match layer {
+                Some(layer) => quote!(::lithia::__private::layer(#options, #layer)),
+                None => options,
+            }
+        };
         // Each chain ends a constructor's arguments: the options, then the comparator picked by type.
         match key {
             None => Chains {
                 bind: TokenStream::new(),
-                create: quote!(::lithia::__private::Options::new(#shape) #equals, #implicit),
+                create: {
+                    let options: TokenStream = wrap(quote!(::lithia::__private::Options::new(#shape) #equals));
+                    quote!(#options, #implicit)
+                },
                 same: TokenStream::new(),
             },
             Some(_) => {
-                let options: TokenStream = quote!(::lithia::__private::Options::new(__lithia_shape) #equals);
+                let options: TokenStream = wrap(quote!(::lithia::__private::Options::new(__lithia_shape) #equals));
                 Chains {
                     bind: quote!(let __lithia_shape: ::lithia::__private::Shape = #shape;),
                     create: quote!(#options.keyed(__lithia_reclaim, __lithia_key, __lithia_inputs), #implicit),

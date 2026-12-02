@@ -42,8 +42,12 @@ publishes a release candidate, which Cargo picks only when asked for it.
 - **Waiving the runs.** `waive-runs` lets the maintainer publish a commit before its `nightly` and
   full `extended` runs have passed; a run that already failed still stops it.
 - **Afterwards.** The job tags `v<version>` and makes a GitHub release with both packages, the docs and
-  the spec PDF, then rebuilds the docs site (not for a pre-release). A run that failed between the two
-  crates can be run again: a crate crates.io has is skipped.
+  the spec PDF, then rebuilds the docs site (not for a pre-release). `compare.yml` then runs
+  `crates/compare` on Linux, macOS and Windows runners and commits the results, their charts and the
+  README's verification badges to the `stats` branch; it never fails the release, and can be run by
+  hand.
+- **Retrying.** A run that failed between the two crates can be run again: a crate crates.io already
+  has is skipped.
 
 ## Layout
 
@@ -54,9 +58,13 @@ publishes a release candidate, which Cargo picks only when asked for it.
 | `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, and the compile-fail cases |
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |
 | `crates/bench` | `lithia-bench` | The spec's benchmarks (§15) |
+| `crates/compare` | `lithia-compare` | lithia beside Leptos, Dioxus and Sycamore in the same cases; a workspace of its own, so other builds never compile those libraries |
 | `docs/spec` | | The design spec, current version |
 | `docs/tla` | | The TLA+ models of the scheduling protocol and of node lifetimes, and their TLC models |
-| `docs/site`, `.github/scripts` | | The docs site's styling, scripts and build |
+| `docs/comparative` | | Each machine's comparison results and charts, and their index |
+| `docs/design` | | Design studies and reviews behind parts of the spec |
+| `docs/site` | | The docs site's styling and fonts |
+| `.github/scripts` | | The checks, the TLC and mutation runners, and the site, PDF, benchmark and comparison tooling |
 
 Inside `crates/lithia/src`:
 
@@ -84,12 +92,14 @@ cargo bench -p lithia-bench --bench scaling # only on request: shared state at 1
 RUSTFLAGS="--cfg lithia_loom" CARGO_TARGET_DIR=target/loom cargo test --release -p lithia-test --test loom
 LITHIA_RANDOM_SEEDS=500 cargo test -p lithia-test --test edge --release -- random  # more random graphs
 python3 .github/scripts/tlc.py MCReturn  # one TLA+ model, against its recorded state count; Java 11+
+python3 .github/scripts/tlc.py --tier quick --jobs 2  # every model in minutes, the larger to a depth bound
 python3 .github/scripts/check.py full    # fmt, clippy, rustdoc, tests and loom, one line per step
 .github/scripts/mutations.py    # each kept mutation must fail the test named for it (docs/VERIFICATION.md)
 .github/scripts/stress.sh 100 50 50  # every test binary 100 times in release, 50 in debug, 50 on one core
 python3 .github/scripts/site.py snapshot --version 0.0.0 --out target/site-snapshot  # needs pandoc and npx
 python3 .github/scripts/mutants.py crates/lithia/src/api.rs  # cargo-mutants in place on a few files
 python3 .github/scripts/spec_pdf.py  # reprints the spec's PDF; needs pandoc and Playwright
+python3 .github/scripts/compare_local.py --mimalloc  # this machine's set in docs/comparative, and the README's charts
 python3 .claude/tools/outline.py show crates/lithia/src --pub  # signatures and docs, no bodies
 ```
 
@@ -105,19 +115,21 @@ every ready run a task of its own; CI runs the models both ways. `.cargo/config.
 to the scheduling protocol or to lifetimes updates its TLA+ model in [`docs/tla`](docs/tla) too.
 
 The compile-fail cases' expected errors depend on the compiler: CI uses the toolchain in
-`rust-toolchain.toml`, and
-`TRYBUILD=overwrite cargo test -p lithia-validation --test compile` updates them on that version. A
-change to `node!`'s expansion shows in `crates/macro/snapshots`: review the diff, then
-`LITHIA_SNAPSHOTS=overwrite cargo test -p lithia-macro` updates them.
+`rust-toolchain.toml`, and `TRYBUILD=overwrite cargo test -p lithia-validation --test compile` updates
+them on that version. A change to `node!`'s expansion shows in `crates/macro/snapshots`: review the
+diff, then `LITHIA_SNAPSHOTS=overwrite cargo test -p lithia-macro` updates them.
 
 ## Conventions
 
-- Every binding and closure parameter has a type annotation.
+- Every binding and closure parameter has a type annotation. Python scripts are typed and pass
+  `mypy --strict`.
 - Doc comments are at most two lines, in the standard library's voice, with an example for generic APIs;
   the reasoning behind a design belongs in the spec.
 - Behaviour changes update the spec and `CHANGELOG.md`, with a validation case that pins the behaviour
   down. Until 1.0 a new spec version replaces the file in `docs/spec`, and git history keeps the old
   ones; from 1.0 each released version keeps its own file.
+- A bug fix comes with a test that fails without it. Tests wait on a condition, never on a sleep, for
+  ordering (`crates/test/src` has the helpers).
 - `cargo fmt`, and clippy without warnings (`-D warnings`), in both the normal and the loom build.
 - New source files start with the two-line SPDX header the others have:
 

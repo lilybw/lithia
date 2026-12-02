@@ -11,8 +11,10 @@ mod cases;
 mod creation;
 mod keyed;
 mod lifetime;
+mod ports;
 mod propagation;
 mod wakes;
+mod writer;
 
 use lithia::__private::model::{self, ModelScope};
 use lithia::{DerivedNode, SourceNode, Status, node};

@@ -42,6 +42,28 @@ pub(super) fn upgrade_nodes(list: Vec<crate::graph::node::WeakNodeRef>) -> Vec<N
     out
 }
 
+/// How a delivery frames its writes, by the epochs it delivers into.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Framing {
+    /// Epochs under way: every write is framed, and a seed frames again the unframed writes it lands under.
+    Served,
+    /// New epochs: every write is framed.
+    Fresh,
+    /// A new root epoch of writes alone: a write to a root whose region is solo goes unframed.
+    CutOff,
+}
+
+/// The children of a written node, and whether its write goes unframed: a root of a solo region,
+/// written in a new root epoch, registers the wave in the same lock section (spec §7.2, Framing).
+fn written_children(node: &NodeRef, epoch: &Arc<Epoch>, stamp: Stamp, framing: Framing) -> (Children, bool) {
+    let mut guard: SchedGuard<'_> = node.header().lock_sched();
+    let unframed: bool = framing == Framing::CutOff && guard.solo;
+    if unframed {
+        guard.add_wave(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp, reframed: false });
+    }
+    (guard.children(), unframed)
+}
+
 /// Delivers a batch into `targets`, each an epoch with its base writer set (spec §7.1, §7.4);
 /// `writer`'s writes route against the base set plus itself, its creations seed with it removed.
 pub(crate) fn deliver_into(
@@ -50,11 +72,29 @@ pub(crate) fn deliver_into(
     writer: Option<WriterId>,
     own: Option<OwnItem<'_>>,
 ) {
+    deliver_framed(batch, targets, writer, own, Framing::Served);
+}
+
+/// Like `deliver_into`, framing as `framing` says.
+fn deliver_framed(
+    batch: Batch,
+    targets: &[(Arc<Epoch>, WriterSet)],
+    writer: Option<WriterId>,
+    own: Option<OwnItem<'_>>,
+    framing: Framing,
+) {
     if batch.is_empty() && own.is_none() {
         return;
     }
     let Batch { writes, reflows, creations, reruns, refreshes, defers } = batch;
-    let writes: Vec<(NodeRef, Stamp)> = upgrade_sorted(writes);
+    // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
+    let seeds: bool = !(reflows.is_empty() && creations.is_empty() && reruns.is_empty() && refreshes.is_empty());
+    let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
+    let mut writes: Vec<(NodeRef, Stamp)> = upgrade_sorted(writes);
+    // A written node with ports tells a changed status with its release (spec §7.6, Reserved ports).
+    for (node, stamp) in writes.iter_mut() {
+        *stamp = (*stamp).max(node.header().tell(|| true));
+    }
     let reflows: Vec<(NodeRef, Stamp)> = upgrade_sorted(reflows);
     let creations: Vec<NodeRef> = upgrade_nodes(creations);
     let reruns: Vec<NodeRef> = upgrade_nodes(reruns);
@@ -68,62 +108,99 @@ pub(crate) fn deliver_into(
         }
     }
 
-    // Framing: the whole downstream region opens its entries before anything is released. Each
-    // written node's release reaches the subscribers its framing counted, in the same order.
-    let mut counted: Vec<Children> = Vec::new();
+    // Framing: the whole downstream region opens its entries before anything is released, unless a
+    // write goes unframed. Each written node's release reaches the subscribers its framing counted,
+    // or that it read as it registered its wave, in the same order (spec §7.2, §11.4 step 4).
+    let mut counted: Vec<(Children, bool)> = Vec::new();
+    let mut reframed: Vec<(NodeRef, Children, Stamp, Arc<Epoch>)> = Vec::new();
     for (epoch, base) in targets {
         let chain: WriterSet = base.with(writer);
         let seed_writers: WriterSet = base.without(writer);
+        let mut seeded = |node: &NodeRef, work: &mut Work| {
+            // A seed under an unframed write waits for it as framing would have made it (Case N).
+            if framing == Framing::Served {
+                for (root, children, stamp) in reframe_for_seed(node, epoch, work) {
+                    reframed.push((root, children, stamp, epoch.clone()));
+                }
+            }
+        };
         for node in &creations {
             seed(node, epoch, &seed_writers, Seed::First, &mut work);
+            seeded(node, &mut work);
         }
         for node in &reruns {
             // Disposal is no write: survivors rerun unattributed, so nothing can cut them.
             seed(node, epoch, &WriterSet::new(), Seed::Rerun, &mut work);
+            seeded(node, &mut work);
         }
         for node in &refreshes {
             // A reclaimed node reruns on new captures, seeded like a creation.
             seed(node, epoch, &seed_writers, Seed::Rerun, &mut work);
+            seeded(node, &mut work);
         }
-        for (node, _) in &writes {
-            let children: Children = node.header().subscribers();
-            frame(node.header(), &children, epoch, &mut work);
-            counted.push(children);
+        for (node, stamp) in &writes {
+            let (children, unframed): (Children, bool) = written_children(node, epoch, *stamp, framing);
+            if !unframed {
+                frame(node.header(), &children, epoch, &mut work);
+            }
+            counted.push((children, !unframed));
         }
         for (node, stamp) in &reflows {
             if node.header().kind == Kind::Derived {
                 seed_reflow(node, epoch, &chain, *stamp, &mut work);
+                seeded(node, &mut work);
             } else {
                 let children: Children = node.header().subscribers();
                 frame(node.header(), &children, epoch, &mut work);
-                counted.push(children);
+                counted.push((children, true));
             }
         }
         if let Some(item) = &own {
             let children: Children = item.node.header().subscribers();
             frame(item.node.header(), &children, epoch, &mut work);
-            counted.push(children);
+            counted.push((children, true));
         }
     }
 
     // Releases.
-    let mut counted: std::vec::IntoIter<Children> = counted.into_iter();
+    let mut counted: std::vec::IntoIter<(Children, bool)> = counted.into_iter();
     for (epoch, base) in targets {
         let chain: WriterSet = base.with(writer);
         for (node, stamp) in &writes {
-            let children: Children = counted.next().unwrap_or_default();
-            release_children(node, children, epoch, *stamp, &chain, Some(node.header().site), &mut work);
+            let (children, framed): (Children, bool) = counted.next().unwrap_or_default();
+            // Unframed, the release holds its epoch, to open the entries its change needs (spec §7.2).
+            let carry: Carry<'_> = Carry { stamp: *stamp, uncounted: (!framed).then_some(epoch) };
+            release_children(node.header().id, children, epoch.id, carry, &chain, Some(node.header().site), &mut work);
         }
         for (node, stamp) in &reflows {
             if node.header().kind != Kind::Derived {
-                let children: Children = counted.next().unwrap_or_default();
-                release_children(node, children, epoch, *stamp, &chain, Some(node.header().site), &mut work);
+                let (children, _): (Children, bool) = counted.next().unwrap_or_default();
+                let carry: Carry<'_> = Carry { stamp: *stamp, uncounted: None };
+                release_children(
+                    node.header().id,
+                    children,
+                    epoch.id,
+                    carry,
+                    &chain,
+                    Some(node.header().site),
+                    &mut work,
+                );
             }
         }
         if let Some(item) = &own {
-            let children: Children = counted.next().unwrap_or_default();
-            release_children(item.node, children, epoch, item.stamp, base, None, &mut work);
+            let (children, _): (Children, bool) = counted.next().unwrap_or_default();
+            let carry: Carry<'_> = Carry { stamp: item.stamp, uncounted: None };
+            release_children(item.node.header().id, children, epoch.id, carry, base, None, &mut work);
         }
+    }
+    // The root of an unframed write a seed landed under releases again, counted, with its stamp; an
+    // outside batch's writer set is empty.
+    for (root, children, stamp, epoch) in reframed {
+        let carry: Carry<'_> = Carry { stamp, uncounted: None };
+        let origin: Option<&'static Site> = Some(root.header().site);
+        // Named by id: `root` is held until the step's drain, in `keep` (spec §10.1).
+        release_children(root.header().id, children, epoch.id, carry, &WriterSet::new(), origin, &mut work);
+        work.keep.push(root);
     }
     for node in creations.iter().chain(reruns.iter()).chain(refreshes.iter()) {
         evaluate(node, &mut work);
@@ -158,7 +235,7 @@ pub(crate) fn deliver_outside_deferred(batch: Batch, scope: &Arc<Scope>) -> Toke
     }
     let epoch: Arc<Epoch> = Epoch::root(scope);
     scope.set_last(&epoch);
-    deliver_into(batch, &[(epoch.clone(), WriterSet::new())], None, None);
+    deliver_framed(batch, &[(epoch.clone(), WriterSet::new())], None, None, Framing::CutOff);
     tokens.push(epoch);
     tokens
 }
@@ -182,7 +259,7 @@ pub(crate) fn deliver_children(
         .collect();
     // A failure reaches the children as an item that changed nothing: each checks its resilience.
     let own: Option<OwnItem<'_>> = (own_stamp.is_some() || failed).then_some(OwnItem { node, stamp: own_stamp });
-    deliver_into(batch, &children, Some(node.header().writer), own);
+    deliver_framed(batch, &children, Some(node.header().writer), own, Framing::Fresh);
     for (epoch, _) in children {
         tokens.push(epoch);
     }

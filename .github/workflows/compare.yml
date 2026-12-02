@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: 2026 lithia Authors
+# SPDX-License-Identifier: MPL-2.0
+
+# Runs crates/compare on GitHub-hosted Linux, macOS and Windows runners against the newest
+# compatible releases of the compared libraries, then commits the results and their charts to
+# docs/comparative/github-runner, and the verification badges, on the `stats` branch, which the
+# README's images and badges read. Run by
+# publish.yml after a release, or by hand. It never fails a run: a job that fails leaves the
+# previous results in place, each still naming the commit and environment it came from.
+name: compare
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compare
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  run:
+    name: compare (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/compare
+          key: compare
+
+      - name: The newest compatible releases of the compared libraries
+        run: cargo update --manifest-path crates/compare/Cargo.toml
+
+      - name: Every case on every library
+        run: cargo run --release --manifest-path crates/compare/Cargo.toml -- --out results
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compare-${{ runner.os }}
+          path: results
+          if-no-files-found: error
+
+  stats:
+    name: charts and badges to the stats branch
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: badges
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: compare-*
+          path: results
+          merge-multiple: true
+
+      - name: The stats branch, or a new one
+        run: |
+          if git ls-remote --exit-code --heads origin stats; then
+            git fetch origin stats
+            git worktree add --detach stats FETCH_HEAD
+          else
+            git worktree add --orphan -b stats stats
+          fi
+
+      - name: Results, charts and badges
+        run: |
+          mkdir -p stats/docs/comparative/github-runner
+          if [ -d results ]; then cp -R results/. stats/docs/comparative/github-runner/; fi
+          python3 .github/scripts/compare_plot.py --data stats/docs/comparative/github-runner
+          python3 .github/scripts/badges.py --out stats/docs/badges
+          printf '%s\n' "# stats" "" \
+            "Written by \`.github/workflows/compare.yml\` on the \`nightly\` branch; edits here are overwritten." \
+            "\`docs/comparative/github-runner\` holds the runners' comparison results and their charts, \`docs/badges\` the README's badges." \
+            > stats/README.md
+
+      - name: Commit and push
+        env:
+          SOURCE: ${{ github.sha }}
+        run: |
+          cd stats
+          git add -A
+          if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Results, charts and badges for ${SOURCE::12}"
+          git push origin HEAD:stats

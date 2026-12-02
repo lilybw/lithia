@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicUsize, Mutex, MutexGuard};
 use tokio::runtime::Handle;
 
+use crate::access::ports::PortSet;
 use crate::context;
 use crate::diag::DiagState;
 use crate::expand::capture::{Captured, SharedLease};
@@ -18,9 +19,10 @@ use crate::graph::epoch::Scope;
 use crate::graph::ids::{self, Atomic, NodeId, RunId, Stamp, WriterId};
 use crate::graph::lineage::Lineage;
 use crate::graph::node::{
-    Body, BodySlot, BoxFut, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched, SchedGuard,
+    Body, BodySlot, BoxFut, ChainRoot, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched, SchedGuard,
     TypedNodeRef, WeakNodeRef, phase,
 };
+use crate::graph::ports::{PortVersions, Ports, Read};
 use crate::handles::{DerivedNode, NodeHandle, SourceNode};
 use crate::options::{Equals, Implicit, Options};
 use crate::run::{RunControl, Yielder};
@@ -191,6 +193,44 @@ fn new_node<K: NodeValue>(
     }
     parents.sort_by_key(|p: &NodeRef| p.header().id);
     let parent_ids: Box<[NodeId]> = parents.iter().map(|p: &NodeRef| p.header().id).collect();
+    // The ports read of each parent: dependencies on ports of one parent merge into it (spec §7.6).
+    // A child keeps the versions of each parent it reads some ports of, so a release filters on the
+    // child's side and a parent's release is the same with ports or without.
+    let reads: Box<[Option<Read>]> = match options.reads.as_ref() {
+        // A plain reader of a node with ports reads its value ports: a status told with a raised carry
+        // is no change to it (spec §7.6, Reserved ports).
+        None if parents.iter().all(|parent: &NodeRef| parent.header().port_versions().is_none()) => Box::new([]),
+        None => parents
+            .iter()
+            .map(|parent: &NodeRef| -> Option<Read> {
+                let versions: &Arc<PortVersions> = parent.header().ports.as_deref()?.versions.as_ref()?;
+                Some(Read { mask: versions.all(), versions: versions.clone() })
+            })
+            .collect(),
+        Some(masks) => {
+            assert_eq!(masks.len(), deps.len(), "lithia: one port mask per dependency");
+            let mut merged: Vec<PortSet> = vec![PortSet::EMPTY; parent_ids.len()];
+            for (dep, mask) in deps.iter().zip(masks) {
+                if let Ok(index) = parent_ids.binary_search(&dep.0.header().id) {
+                    merged[index] = merged[index].union(*mask);
+                }
+            }
+            parents
+                .iter()
+                .zip(merged)
+                .map(|(parent, mask): (&NodeRef, PortSet)| -> Option<Read> {
+                    let versions: &Arc<PortVersions> = parent.header().ports.as_deref()?.versions.as_ref()?;
+                    Some(Read {
+                        mask: mask.intersection(versions.all().union(PortSet::RESERVED)),
+                        versions: versions.clone(),
+                    })
+                })
+                .collect()
+        }
+    };
+    let versions: Option<Arc<PortVersions>> = options.ports.map(|count: u8| Arc::new(PortVersions::new(count)));
+    let ports: Option<Box<Ports>> = Ports::boxed(versions, reads, kind != Kind::Source);
+    let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
     let run: Option<Arc<RunControl>> = context::creating_run();
     let scope: Arc<Scope> = context::current_scope();
     let creator: Option<NodeId> = run.as_ref().and_then(|r: &Arc<RunControl>| r.node_id);
@@ -234,6 +274,7 @@ fn new_node<K: NodeValue>(
             value_type: std::any::TypeId::of::<K>(),
             shape: options.shape,
             version: Atomic::new(Stamp::NONE),
+            ports,
             phase: AtomicU32::new(if pending { phase::PENDING } else { 0 }),
             failure: ArcCell::new(None),
             runs: Atomic::new(if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE }),
@@ -247,6 +288,7 @@ fn new_node<K: NodeValue>(
             lineage,
             runtime,
             sync_body,
+            heavy: Default::default(),
             scope,
             changes: Mutex::new(None),
             streamed: AtomicBool::new(false),
@@ -265,6 +307,7 @@ fn new_node<K: NodeValue>(
             },
             keyed: KeyedState { key, inputs: Mutex::new(inputs), undecided: AtomicBool::new(false) },
             diag: DiagState::new(warn_first_run),
+            chain_root,
         },
         value: ArcCell::new(Some(Arc::new(value))),
         body: Mutex::new(body),

@@ -15,16 +15,20 @@ with `python3 .claude/tools/outline.py show docs/tla` (operators and their comme
    (`outline.py show crates/lithia/src/protocol` and the like give the functions).
 2. Gate it behind new constants that are off by default (`{}` or `FALSE`), and add them to every model's
    `.cfg`, so every existing model explores exactly the states it did. `python3 .github/scripts/tlc.py
-   MODEL...` compares with `docs/tla/models/counts.tsv`; a moved count means the gate leaks.
+   MODEL...` compares with `docs/tla/models/counts.tsv`; a moved count means the gate leaks. While
+   iterating, `tlc.py --tier quick --jobs 2` checks every model in minutes; run the full ones before
+   the report.
 3. State what the feature promises as properties (invariants, or temporal properties under fairness),
    each with a row in the README's table.
-4. Add a model `MCName.tla`/`.cfg` that turns it on, small enough to finish: under about 20 minutes on
-   two workers goes in `ci.yml`'s TLC matrix, longer ones in `extended.yml`. Record it with
-   `tlc.py MCName --record`.
+4. Add a model `MCName.tla`/`.cfg` that turns it on, small enough to finish, and record it with
+   `tlc.py MCName --record`; counts.tsv's last column is its tier: `ci` if it takes under about 20
+   minutes on two workers, else `extended`. Unless it finishes in seconds (then make it `quick`), also
+   record `MCName/D`, the depth D at which it reaches some 10 to 30 thousand states, as `quick`.
 5. Undo each new rule in the spec, one at a time, and confirm a property fails; record the rule, the
    property, the model and the time in the README's mutation table, then put the rule back. A rule
    whose removal fails nothing is either redundant or under-checked: shrink or reshape the model until
-   it fails.
+   it fails. Add each as code to `.github/scripts/tla_mutations.py`; `tla_mutations.py ID --tier quick`
+   says whether the quick tier catches it, and if not, deepen its model's quick row.
 
 ## When TLC finds a violation
 

@@ -21,7 +21,8 @@ pub(crate) struct RunControl {
     pub(crate) node: WeakNodeRef,
     /// The node's id; none once a run is made for a node already freed.
     pub(crate) node_id: Option<NodeId>,
-    /// The scope of the epochs the run serves, set once as it starts; until then, the node's.
+    /// The scope of the epochs the run serves, set once as it starts unless it is the node's;
+    /// unset, the node's.
     #[allow(clippy::disallowed_types)] // set under the scheduling lock before the body first polls
     pub(super) scope: std::sync::OnceLock<Arc<Scope>>,
     pub(super) home: Arc<Scope>,
@@ -60,6 +61,69 @@ impl RunControl {
             creations: Mutex::new(Creations::default()),
             suppress: std::sync::OnceLock::new(),
         }
+    }
+
+    /// A control for a new run of the node `node` refers to, which takes `node` over: `kept`, which
+    /// an ended run left, or a new one.
+    pub(crate) fn for_run(
+        kept: Option<Arc<RunControl>>,
+        node: WeakNodeRef,
+        header: &Header,
+        expected: RunId,
+    ) -> Arc<RunControl> {
+        if let Some(mut kept) = kept
+            && let Some(control) = Arc::get_mut(&mut kept)
+        {
+            control.renew(node, header, expected);
+            return kept;
+        }
+        Arc::new(RunControl::new(node, Some(header.id), header.scope.clone(), expected))
+    }
+
+    /// Readies an ended run's control for another run, which its exclusive borrow shows nothing else
+    /// can see; false, and left as it is, if the run created, suppressed or waited (spec §7.3 item 4).
+    pub(crate) fn reset(&mut self) -> bool {
+        // Every field is named, so a field added later does not compile until it is weighed here.
+        let RunControl {
+            // The next run's own, which `renew` sets.
+            node: _,
+            node_id: _,
+            home: _,
+            expected: _,
+            scope,
+            id,
+            cancelled,
+            waker,
+            first_done,
+            yielded,
+            stamp,
+            creations,
+            suppress,
+        }: &mut RunControl = self;
+        let Creations { counts, lineage }: &mut Creations = creations.get_mut();
+        if lineage.is_some() || !counts.is_empty() || suppress.get().is_some() || waker.get_mut().is_some() {
+            return false;
+        }
+        drop(scope.take());
+        // Published to the next run's other threads by the scheduling lock its start takes.
+        id.store(RunId::NONE, Ordering::Relaxed);
+        cancelled.store(false, Ordering::Relaxed);
+        first_done.store(false, Ordering::Relaxed);
+        yielded.store(false, Ordering::Relaxed);
+        stamp.store(Stamp::NONE, Ordering::Relaxed);
+        true
+    }
+
+    /// Gives a reset control to a run of the node `node` refers to, keeping the scope it shares with
+    /// the last run; the run's only reference to its node is `node`, which it takes over.
+    pub(crate) fn renew(&mut self, node: WeakNodeRef, header: &Header, expected: RunId) {
+        self.node = node;
+        self.node_id = Some(header.id);
+        // The node's own scope, unless it is the one kept (spec §11.3).
+        if !Arc::ptr_eq(&self.home, &header.scope) {
+            self.home = header.scope.clone();
+        }
+        self.expected = expected;
     }
 
     /// Sets, once, the nodes this run leaves alone.
@@ -124,9 +188,13 @@ impl RunControl {
         self.scope.get().unwrap_or(&self.home).clone()
     }
 
-    /// Sets the scope as the run starts; a run starts once.
-    pub(crate) fn set_scope(&self, scope: Arc<Scope>) {
-        let set: Result<(), Arc<Scope>> = self.scope.set(scope);
+    /// Sets the scope as the run starts; a run starts once. The node's own scope is left unset,
+    /// as `scope` returns it then (spec §11.3).
+    pub(crate) fn set_scope(&self, scope: &Arc<Scope>) {
+        if Arc::ptr_eq(scope, &self.home) {
+            return;
+        }
+        let set: Result<(), Arc<Scope>> = self.scope.set(scope.clone());
         debug_assert!(set.is_ok(), "lithia: a run's scope was set twice");
     }
 

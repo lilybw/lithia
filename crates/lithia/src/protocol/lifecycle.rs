@@ -38,11 +38,12 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
                 |entry: &Entry| entry.is_ready(),
                 |entry: Entry| {
                     let record: Served = Served {
+                        carry: entry_carry(header, &entry),
                         epoch: entry.epoch,
                         writers: entry.writers,
                         tokens: 1,
                         released: false,
-                        carry: entry.carry,
+                        framed: entry.framed,
                     };
                     merge_served(&mut served, record);
                 },
@@ -80,7 +81,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
                     header.runs.advance(Ordering::SeqCst)
                 };
                 shared.set_id(id);
-                shared.set_scope(served[0].epoch.scope.clone());
+                shared.set_scope(&served[0].epoch.scope);
                 if !sched.suppress_in.is_empty() {
                     // What the lineage wrote there by now: a run cut by a write from its own task
                     // may record its earlier writes only after the cut (spec §7.4, Case AA).
@@ -117,12 +118,17 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
 /// Releases unreleased records unchanged and closes their tokens; `sched` is the node's, locked.
 pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList, work: &mut Work) {
     let mut released: usize = 0;
-    for record in served {
+    // A node with ports tells a changed status through the releases (spec §7.6, Reserved ports).
+    let told: Stamp = node.header().tell(|| false);
+    for mut record in served {
         if !record.released {
             released += 1;
+            record.carry = record.carry.max(told);
             work.release(Release::unaddressed(node, &record));
         }
-        work.closes.add(record.epoch.clone(), record.tokens);
+        if record.tokens > 0 {
+            work.closes.add(record.epoch.clone(), record.tokens);
+        }
     }
     address_releases(sched, work, released);
 }
@@ -183,8 +189,11 @@ pub(crate) fn after_poll(
         }
     }
     let first: bool = !shared.first_done();
+    // A node with ports tells a changed status with its release, or through child epochs after its
+    // first poll; a run's passing `Pending` is no status unless the poll leaves the run suspended.
+    let told: Stamp = header.tell(|| !matches!(outcome, Outcome::Ended | Outcome::Panicked(_)));
     // A run that fails after releasing its epochs tells its children through child epochs (spec §9.2).
-    let tells: bool = failed && !first;
+    let tells: bool = (failed || told.is_some()) && !first;
     // The served epochs are copied only when there is something to deliver into them.
     let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || tells));
     let snapshot: Option<(ServedEpochs, ServedEpochs, bool)> = {
@@ -225,7 +234,7 @@ pub(crate) fn after_poll(
         }
     } else {
         // A published item is delivered even if the run was superseded since it published.
-        pending.append(deliver_children(node, &served, batch, own_stamp, tells));
+        pending.append(deliver_children(node, &served, batch, own_stamp.max(told), tells));
     }
     if matches!(outcome, Outcome::Yielded) && !cancelled {
         protect_ends(node, shared);
@@ -250,10 +259,10 @@ pub(crate) fn after_poll(
             for record in slot.served.iter_mut() {
                 if first && !record.released {
                     record.released = true;
-                    record.carry = record.carry.max(own_stamp);
+                    record.carry = record.carry.max(own_stamp).max(told);
                     released += usize::from(release_or_fold(entries, node, record, &mut work));
                 }
-                if closes_tokens {
+                if closes_tokens && record.tokens > 0 {
                     work.closes.add(record.epoch.clone(), record.tokens);
                     record.tokens = 0;
                 }
@@ -266,6 +275,79 @@ pub(crate) fn after_poll(
         pending.append(finalize(node, shared, End::Finished));
     }
     pending
+}
+
+/// Ends, in one section, a run whose first poll returned with nothing to deliver, as `after_poll` and
+/// `finalize` would (spec §7.3 items 1–2); `None`, changing nothing, where `after_poll` must instead.
+pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp: Stamp) -> Option<Tokens> {
+    let header: &Header = node.header();
+    debug_assert!(
+        shared.id() <= header.runs.load(Ordering::Relaxed),
+        "lithia: a run's id is ahead of its node's count"
+    );
+    let mut work: Work = Work::default();
+    let let_go: Option<Places>;
+    {
+        let mut guard: SchedGuard<'_> = header.lock_sched();
+        let sched: &mut Sched = &mut guard;
+        // A superseded, cancelled or torn-down run, or an item owed to epochs an earlier run released
+        // (delivered through child epochs), goes through `after_poll`.
+        let slot: RunSlot = match sched.run.take() {
+            Some(slot)
+                if slot.id == shared.id()
+                    && !slot.restart
+                    && !shared.is_cancelled()
+                    && !(own_stamp.is_some() && slot.served.iter().any(|record: &Served| record.released)) =>
+            {
+                slot
+            }
+            other => {
+                sched.run = other;
+                return None;
+            }
+        };
+        shared.set_first_done();
+        // As `after_poll` at a first item: each record not yet released is released with the item's
+        // stamp, or folded into an entry opened meanwhile, and its tokens close (spec §7.3 item 2).
+        let mut released: usize = 0;
+        let told: Stamp = header.tell(|| false);
+        for mut record in slot.served {
+            if !record.released {
+                record.carry = record.carry.max(own_stamp).max(told);
+                released += usize::from(release_or_fold(&mut sched.entries, node, &record, &mut work));
+            }
+            work.closes.add(record.epoch, record.tokens);
+        }
+        address_releases(sched, &mut work, released);
+        // As `finalize` for a run that ended without a successor (spec §7.4).
+        sched.holdover.drain_into(&mut work.released);
+        let_go = header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
+        if !work.released.is_empty() {
+            sched.releasing = true;
+        }
+        // As in `finalize`: `commit` cleared it already unless the run published nothing, and only a
+        // run start, under this lock, sets it (spec §7.3).
+        if header.phase() & phase::PENDING != 0 {
+            header.clear_bits(phase::PENDING);
+        }
+        let follow_up: bool =
+            !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
+        if follow_up && !sched.queued && !header.is_ghost() {
+            sched.queued = true;
+            work.spawns.push(node.clone());
+        }
+        wake_gated(sched, &mut work);
+        header.diag.under_way.store(true, Ordering::Release);
+    }
+    drop(let_go);
+    // The children are released before the tokens close, which the caller does (spec §11.4 step 6).
+    let releasing: bool = !work.released.is_empty();
+    let closes: Tokens = drain_deferred(work);
+    if releasing {
+        header.lock_sched().releasing = false;
+        crate::testing::progress::bump();
+    }
+    Some(closes)
 }
 
 /// A superseded run published its first item: the run that takes its epochs over releases them
@@ -349,14 +431,23 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
             }
         } else {
             let mut released: usize = 0;
-            for record in slot.served {
+            let told: Stamp = header.tell(|| false);
+            for mut record in slot.served {
                 if !record.released {
+                    record.carry = record.carry.max(told);
                     released += usize::from(release_or_fold(&mut sched.entries, node, &record, &mut work));
                 }
-                work.closes.add(record.epoch.clone(), record.tokens);
+                // A poll that did not yield has closed its tokens already.
+                if record.tokens > 0 {
+                    work.closes.add(record.epoch.clone(), record.tokens);
+                }
             }
             address_releases(sched, &mut work, released);
-            header.clear_bits(phase::PENDING);
+            // `commit` cleared it already unless the run published nothing; only a run start, under
+            // this lock, sets it, so it is tested first (spec §7.3).
+            if header.phase() & phase::PENDING != 0 {
+                header.clear_bits(phase::PENDING);
+            }
             let follow_up: bool =
                 !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
             if end == End::Finished && follow_up && !sched.queued && !header.is_ghost() {
@@ -418,7 +509,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     pending.append(drain_deferred(work));
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
-        pending.append(deliver_children(node, &served, Batch::default(), Stamp::NONE, true));
+        pending.append(deliver_children(node, &served, Batch::default(), header.tell(|| false), true));
     }
     pending
 }

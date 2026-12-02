@@ -405,3 +405,28 @@ async fn with_reads_the_value_in_place_and_refuses_writes() {
     assert!(written.is_err(), "a write inside `with` must panic");
     assert_eq!(*other.get(), 0);
 }
+
+#[lithia::test]
+async fn a_held_ref_keeps_its_value_while_the_node_moves_on() {
+    // A value is replaced inside its allocation only while nothing holds it (spec §3.3, §10.3).
+    let source: SourceNode<u64> = node!(1);
+    let double: DerivedNode<u64> = node!(|source| *source.get() * 2);
+    let text: DerivedNode<String> = node!(|source| source.get().to_string());
+    lithia::flush().await;
+    let (held, held_text, held_source): (Ref<u64>, Ref<String>, Ref<u64>) = (double.get(), text.get(), source.get());
+    source.set(2);
+    lithia::flush().await;
+    assert_eq!((*held, held_text.as_str(), *held_source), (2, "1", 1));
+    assert_eq!((*double.get(), text.get().as_str(), *source.get()), (4, "2", 2));
+    assert!(!Ref::ptr_eq(&held, &double.get()));
+    drop((held, held_text, held_source));
+    for round in 3..6 {
+        source.update(|v: &u64| v + 1);
+        lithia::flush().await;
+        assert_eq!((*double.get(), text.get().as_str(), *source.get()), (round * 2, round.to_string().as_str(), round));
+    }
+    let again: Ref<u64> = double.get();
+    source.set(9);
+    lithia::flush().await;
+    assert_eq!((*again, *double.get()), (10, 18));
+}

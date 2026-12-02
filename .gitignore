@@ -1,4 +1,5 @@
 /target
+/crates/compare/target
 **/*.rs.bk
 *.pdb
 .idea/
@@ -8,3 +9,5 @@
 *_TTrace_*.bin
 # Python bytecode from the scripts and harness tools.
 __pycache__/
+# Models tlc.py writes for one depth-bounded run and deletes after it.
+docs/tla/models/Shallow_*

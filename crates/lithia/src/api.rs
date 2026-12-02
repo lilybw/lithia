@@ -25,13 +25,12 @@ pub async fn flush() {
     let pending: Option<(Batch, Target)> = protocol::take_pending();
     let (scope, epochs): (Option<Arc<Scope>>, Epochs) = match pending {
         None => (Some(context::detached_scope()), Epochs::new()),
-        Some((batch, target)) => {
-            let epochs: Epochs = protocol::deliver(&target, batch);
-            match target {
-                Target::Scope(scope) => (Some(scope), epochs),
-                Target::Run(_) => (None, epochs),
-            }
+        Some((batch, Target::Scope(scope))) => {
+            // The writer runs what its write readies while it waits (spec §11.4, step 4).
+            crate::exec::fast_path::Writer::new(batch, scope.clone()).await;
+            (Some(scope), Epochs::new())
         }
+        Some((batch, target)) => (None, protocol::deliver(&target, batch)),
     };
     if let Some(scope) = scope {
         scope.wait_settled().await;
@@ -69,6 +68,10 @@ pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), Ghosted> {
         }
         let stamp: Stamp = ids::stamp();
         debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
+        // A reflow changes every port, so each child reruns whichever it reads (spec §7.6).
+        if let Some(versions) = header.port_versions() {
+            versions.set(versions.all(), stamp);
+        }
         header.version.store(stamp, Ordering::Release);
         stamp
     };

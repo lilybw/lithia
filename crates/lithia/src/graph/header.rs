@@ -69,6 +69,9 @@ pub(crate) struct Header {
     pub(crate) parents: Mutex<Option<Parents>>,
     /// Parent ids, sorted; a parent's index is its position here.
     pub(crate) parent_ids: Box<[NodeId]>,
+    /// Its ports and the ports it reads of its parents, if it has or reads fewer than all of any;
+    /// `version` is the newest of its ports' (spec §7.6).
+    pub(crate) ports: Option<Box<crate::graph::ports::Ports>>,
     /// Nodes this node's body may write.
     pub(crate) targets: Box<[WeakNodeRef]>,
     /// The identity it writes under in writer sets: its id, or for a node created in a run, its
@@ -79,6 +82,8 @@ pub(crate) struct Header {
     pub(crate) runtime: Option<Handle>,
     /// Whether its body is synchronous, so its runs may take the fast path (spec §11.4, step 4).
     pub(crate) sync_body: bool,
+    /// Whether its runs proved heavy on the fast path, so a step spreads them at once (spec §11.4, step 4).
+    pub(crate) heavy: crate::exec::fast_path::Heavy,
     pub(crate) scope: Arc<Scope>,
     /// The `changes()` channel, made by the first stream.
     pub(crate) changes: Mutex<Option<ChangeSender>>,
@@ -90,6 +95,52 @@ pub(crate) struct Header {
     pub(crate) keyed: KeyedState,
     /// What its diagnostics track (spec §12).
     pub(crate) diag: crate::diag::DiagState,
+    /// Where its chain of single parents begins; fixed, as its parents are.
+    pub(crate) chain_root: ChainRoot,
+}
+
+/// Where a node's chain of single parents begins: a write there may go unframed (spec §7.2, Framing).
+pub(crate) enum ChainRoot {
+    /// It has no parents.
+    Own,
+    /// Its one parent's chain begins at this node.
+    Of(WeakNodeRef),
+    /// It has two parents or `batches = WHOLE`: no unframed write reaches it.
+    Joined,
+}
+
+impl ChainRoot {
+    /// The chain root of a node with `parents`, sorted and distinct.
+    pub(crate) fn of(parents: &[NodeRef], whole: bool) -> ChainRoot {
+        match parents {
+            [] => ChainRoot::Own,
+            [parent] if !whole => match &parent.header().chain_root {
+                ChainRoot::Own => ChainRoot::Of(Arc::downgrade(parent)),
+                ChainRoot::Of(root) => ChainRoot::Of(root.clone()),
+                ChainRoot::Joined => ChainRoot::Joined,
+            },
+            _ => ChainRoot::Joined,
+        }
+    }
+}
+
+/// The node `node`'s chain begins at, if one does and it is alive.
+pub(crate) fn chain_root(node: &NodeRef) -> Option<NodeRef> {
+    match &node.header().chain_root {
+        ChainRoot::Own => Some(node.clone()),
+        ChainRoot::Of(root) => root.upgrade(),
+        ChainRoot::Joined => None,
+    }
+}
+
+/// Whether an unframed write may still be on its way to `node`: its chain root holds a wave whose
+/// epoch has not settled. Framed, the write would show as `node`'s entry (spec §7.2, Framing).
+pub(crate) fn wave_under_way(node: &NodeRef) -> bool {
+    // The wave's epoch keeps a token open from the write's delivery until the last release it
+    // causes has opened its child's entry (spec §11.4 step 6), so no part of the write is missed.
+    chain_root(node).is_some_and(|root: NodeRef| {
+        root.header().lock_sched().waves.iter().any(|wave: &super::sched::Wave| wave.under_way().is_some())
+    })
 }
 
 /// What decides how long a node lives (spec §10.1).
@@ -205,6 +256,47 @@ impl Header {
     pub(crate) fn fail(&self, failure: Failure) {
         self.failure.store(Some(Arc::new(failure)));
         self.transition(phase::FAILED, phase::PENDING);
+    }
+
+    /// Its port versions, for a node with ports (spec §7.6).
+    pub(crate) fn port_versions(&self) -> Option<&crate::graph::ports::PortVersions> {
+        self.ports.as_deref().and_then(|ports: &crate::graph::ports::Ports| ports.versions.as_deref())
+    }
+
+    /// For a node with ports, about to release its children: stamps the reserved ports where its status
+    /// or failure changed since it last told them; the stamp, to raise the release's carry to, or none.
+    #[inline(always)]
+    pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
+        match self.ports.as_deref() {
+            Some(ports) if ports.told.is_some() => self.tell_ports(ports, pending()),
+            _ => Stamp::NONE,
+        }
+    }
+
+    #[inline(never)]
+    fn tell_ports(&self, ports: &crate::graph::ports::Ports, pending: bool) -> Stamp {
+        ports.tell(self.told(pending))
+    }
+
+    /// Its status as its children are told it; `pending` if a `PENDING` bit is not a run's passing one.
+    fn told(&self, pending: bool) -> crate::graph::ports::Told {
+        use crate::graph::ports::Told;
+        let bits: u32 = self.phase();
+        let (kind, failure): (u8, Option<Arc<Failure>>) = if bits & phase::GHOST != 0 {
+            let kind: u8 = match self.shape.disposed.0 {
+                Ghost::Fail => Told::GHOST,
+                Ghost::Mask => Told::READY,
+                Ghost::Pend => Told::PENDING,
+            };
+            (kind, None)
+        } else if bits & phase::FAILED != 0 {
+            (Told::FAILED, self.failure.load_full())
+        } else if pending && bits & phase::PENDING != 0 {
+            (Told::PENDING, None)
+        } else {
+            (Told::READY, None)
+        };
+        Told { kind, failure }
     }
 
     /// Index of `parent` in this node's parent list.

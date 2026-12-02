@@ -1,0 +1,348 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Ports: a child reads some of a parent's ports and reruns only when one of them changes (spec §7.6).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
+
+use lithia::{DerivedNode, SourceNode, node};
+
+lithia::__lithion_access!("7aab4fe8");
+use lithia_access::{Options, Port, PortSet};
+
+const FIRST: Port = Port::value(0);
+const SECOND: Port = Port::value(1);
+
+/// Two ports of a pair: `FIRST` for `.0`, `SECOND` for `.1`.
+fn pair_diff(old: &(u32, u32), new: &(u32, u32)) -> PortSet {
+    let first: PortSet = if old.0 != new.0 { FIRST.into() } else { PortSet::EMPTY };
+    if old.1 != new.1 { first.with(SECOND) } else { first }
+}
+
+fn two_ports(options: Options<(u32, u32)>) -> Options<(u32, u32)> {
+    lithia_access::ports(options, 2, pair_diff)
+}
+
+fn first_port<K>(options: Options<K>) -> Options<K> {
+    lithia_access::reads(options, &[FIRST.into()])
+}
+
+fn second_port<K>(options: Options<K>) -> Options<K> {
+    lithia_access::reads(options, &[SECOND.into()])
+}
+
+fn count(runs: &AtomicU32) -> u32 {
+    runs.load(Ordering::SeqCst)
+}
+
+#[lithia::test]
+async fn a_child_of_one_port_reruns_only_when_that_port_changes() {
+    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_ports);
+    let (a, b, both): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
+    let first: DerivedNode<u32> = node!(
+        |pair| {
+            a.fetch_add(1, Ordering::SeqCst);
+            pair.get().0
+        },
+        __layer = first_port
+    );
+    let second: DerivedNode<u32> = node!(
+        |pair| {
+            b.fetch_add(1, Ordering::SeqCst);
+            pair.get().1
+        },
+        __layer = second_port
+    );
+    let sum: DerivedNode<u32> = node!(|pair| {
+        both.fetch_add(1, Ordering::SeqCst);
+        pair.get().0 + pair.get().1
+    });
+    lithia::flush().await;
+    assert_eq!((count(&a), count(&b), count(&both)), (1, 1, 1), "first runs");
+    pair.set((0, 7));
+    lithia::flush().await;
+    assert_eq!((*first.get(), *second.get(), *sum.get()), (0, 7, 7));
+    assert_eq!((count(&a), count(&b), count(&both)), (1, 2, 2), "only the second port changed");
+    pair.set((3, 7));
+    lithia::flush().await;
+    assert_eq!((count(&a), count(&b), count(&both)), (2, 2, 3), "only the first port changed");
+    pair.set((3, 7));
+    lithia::flush().await;
+    assert_eq!((count(&a), count(&b), count(&both)), (2, 2, 3), "no port changed");
+}
+
+#[lithia::test]
+async fn ports_filter_framed_releases_below_a_join() {
+    // A join below the pair makes its region framed, not solo (spec §7.2, Framing).
+    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_ports);
+    let other: SourceNode<u32> = node!(100);
+    let (a, j): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
+    let first: DerivedNode<u32> = node!(
+        |pair| {
+            a.fetch_add(1, Ordering::SeqCst);
+            pair.get().0
+        },
+        __layer = first_port
+    );
+    let join: DerivedNode<u32> = node!(|first, other| {
+        j.fetch_add(1, Ordering::SeqCst);
+        *first.get() + *other.get()
+    });
+    lithia::flush().await;
+    pair.set((0, 5));
+    lithia::flush().await;
+    assert_eq!((count(&a), count(&j)), (1, 1), "the second port's change stops at the first child");
+    pair.set((4, 5));
+    lithia::flush().await;
+    assert_eq!((*join.get(), count(&a), count(&j)), (104, 2, 2));
+}
+
+#[lithia::test]
+async fn a_derived_node_with_ports_releases_only_changed_ports() {
+    let source: SourceNode<u32> = node!(0);
+    // Port 0 is the value halved, port 1 its parity: most writes change only one.
+    let split: DerivedNode<(u32, u32)> = node!(|source| (*source.get() / 2, *source.get() % 2), __layer = two_ports);
+    let (half, parity, join): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
+    let h: DerivedNode<u32> = node!(
+        |split| {
+            half.fetch_add(1, Ordering::SeqCst);
+            split.get().0
+        },
+        __layer = first_port
+    );
+    let p: DerivedNode<u32> = node!(
+        |split| {
+            parity.fetch_add(1, Ordering::SeqCst);
+            split.get().1
+        },
+        __layer = second_port
+    );
+    // A diamond through both ports' readers joins consistent values.
+    let both: DerivedNode<u32> = node!(|h, p| {
+        join.fetch_add(1, Ordering::SeqCst);
+        *h.get() * 2 + *p.get()
+    });
+    lithia::flush().await;
+    assert_eq!((count(&half), count(&parity), count(&join)), (1, 1, 1));
+    source.set(1); // half 0 -> 0, parity 0 -> 1
+    lithia::flush().await;
+    assert_eq!((*both.get(), count(&half), count(&parity), count(&join)), (1, 1, 2, 2));
+    source.set(3); // half 0 -> 1, parity 1 -> 1
+    lithia::flush().await;
+    assert_eq!((*both.get(), count(&half), count(&parity), count(&join)), (3, 2, 2, 3));
+    source.set(2); // half 1 -> 1, parity 1 -> 0
+    lithia::flush().await;
+    assert_eq!((*both.get(), count(&half), count(&parity), count(&join)), (2, 2, 3, 4));
+}
+
+#[lithia::test]
+async fn a_reflow_reruns_the_readers_of_every_port() {
+    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_ports);
+    let (a, b): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
+    let _first: DerivedNode<u32> = node!(
+        |pair| {
+            a.fetch_add(1, Ordering::SeqCst);
+            pair.get().0
+        },
+        __layer = first_port
+    );
+    let _second: DerivedNode<u32> = node!(
+        |pair| {
+            b.fetch_add(1, Ordering::SeqCst);
+            pair.get().1
+        },
+        __layer = second_port
+    );
+    lithia::flush().await;
+    lithia::reflow(&pair);
+    lithia::flush().await;
+    assert_eq!((count(&a), count(&b)), (2, 2));
+}
+
+#[lithia::test]
+async fn a_recovered_child_ignores_changes_to_ports_it_does_not_read() {
+    let n: SourceNode<i32> = node!(1);
+    let inv: DerivedNode<i32> = node!(|n| 100 / *n.get(), equals = lithia::eq);
+    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_ports);
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let strict: DerivedNode<i32> = node!(
+        |inv, pair| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            *inv.get() + pair.get().0 as i32
+        },
+        resilience = NONE,
+        __layer = |o: Options<i32>| lithia_access::reads(o, &[PortSet::VALUES, FIRST.into()])
+    );
+    lithia::flush().await;
+    n.set(0); // `inv` fails, and `strict` with it
+    lithia::flush().await;
+    pair.set((0, 9)); // a port `strict` does not read
+    lithia::flush().await;
+    n.set(1); // `inv` recovers to an equal value (spec §9.2)
+    lithia::flush().await;
+    assert!(matches!(lithia::status(&strict), lithia::Status::Ready));
+    assert_eq!((*strict.get(), count(&runs)), (100, 1), "restored without running");
+}
+
+/// A gate a body blocks on until the test opens it.
+type Gate = Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
+
+fn wait(gate: &Gate) {
+    let (open, opened): &(std::sync::Mutex<bool>, std::sync::Condvar) = gate;
+    let mut guard: std::sync::MutexGuard<'_, bool> = open.lock().unwrap();
+    while !*guard {
+        guard = opened.wait(guard).unwrap();
+    }
+}
+
+fn open(gate: &Gate) {
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+}
+
+#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_to_one_port_does_not_wait_for_a_reader_of_another() {
+    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_ports);
+    let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let gate: Gate = Default::default();
+    // A reader of the second port whose run blocks on the test once that port is set.
+    let slow: DerivedNode<u32> = node!(
+        |pair| {
+            let value: u32 = pair.get().1;
+            if value > 0 {
+                started.store(true, Ordering::SeqCst);
+                tokio::task::block_in_place(|| wait(gate));
+            }
+            value
+        },
+        __layer = second_port
+    );
+    lithia::flush().await;
+    pair.update(|(a, _): &(u32, u32)| (*a, 1));
+    lithia_test::until(|| started.load(Ordering::SeqCst)).await;
+    // Another scope writes the first port: its flush owes nothing to the reader's run (spec §11.3).
+    let other: SourceNode<(u32, u32)> = pair.clone();
+    let written: tokio::task::JoinHandle<()> = tokio::spawn(async move {
+        other.update(|(_, b): &(u32, u32)| (5, *b));
+        lithia::flush().await;
+    });
+    let flushed: bool = tokio::time::timeout(Duration::from_secs(5), written).await.is_ok();
+    open(&gate);
+    lithia::flush().await;
+    assert!(flushed, "the first port's write waited for the second port's reader");
+    assert_eq!((*pair.get(), *slow.get()), ((5, 1), 1));
+}
+
+/// The kind of a status, for comparing what a reader saw.
+fn kind(status: lithia::Status) -> u32 {
+    match status {
+        lithia::Status::Ready => 0,
+        lithia::Status::Pending => 1,
+        lithia::Status::Failed(_) => 2,
+        _ => 3,
+    }
+}
+
+fn status_port<K>(options: Options<K>) -> Options<K> {
+    lithia_access::reads(options, &[Port::STATUS.into()])
+}
+
+fn failure_port<K>(options: Options<K>) -> Options<K> {
+    lithia_access::reads(options, &[Port::FAILURE.into()])
+}
+
+#[lithia::test]
+async fn readers_of_the_reserved_ports_run_when_status_or_failure_changes() {
+    let n: SourceNode<i32> = node!(1);
+    // Two ports: a quotient and the input's parity; it fails while the input is not positive.
+    let cell: DerivedNode<(u32, u32)> = node!(
+        |n| {
+            let input: i32 = *n.get();
+            assert!(input > 0, "not positive");
+            ((100 / input) as u32, (input % 2) as u32)
+        },
+        __layer = two_ports
+    );
+    let (status, failure, value, plain): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) =
+        Default::default();
+    let seen: DerivedNode<u32> = node!(
+        |cell| {
+            status.fetch_add(1, Ordering::SeqCst);
+            kind(lithia::status(&cell))
+        },
+        __layer = status_port
+    );
+    let _failure: DerivedNode<u32> = node!(
+        |cell| {
+            failure.fetch_add(1, Ordering::SeqCst);
+            kind(lithia::status(&cell))
+        },
+        __layer = failure_port
+    );
+    let _value: DerivedNode<u32> = node!(
+        |cell| {
+            value.fetch_add(1, Ordering::SeqCst);
+            cell.get().1
+        },
+        __layer = second_port
+    );
+    let _plain: DerivedNode<u32> = node!(|cell| {
+        plain.fetch_add(1, Ordering::SeqCst);
+        cell.get().1
+    });
+    lithia::flush().await;
+    let runs = || -> (u32, u32, u32, u32) { (count(&status), count(&failure), count(&value), count(&plain)) };
+    assert_eq!(runs(), (1, 1, 1, 1), "first runs");
+    n.set(3); // the quotient changes, the parity does not, the status neither
+    lithia::flush().await;
+    assert_eq!(runs(), (1, 1, 1, 2));
+    n.set(0); // fails: status and failure change, values do not
+    lithia::flush().await;
+    assert_eq!((runs(), *seen.get()), ((2, 2, 1, 2), 2));
+    n.set(-1); // fails again, anew: the failure changes, the status does not
+    lithia::flush().await;
+    assert_eq!(runs(), (2, 3, 1, 2));
+    n.set(4); // recovers with new values on both ports
+    lithia::flush().await;
+    assert_eq!((runs(), *seen.get()), ((3, 4, 2, 3), 0));
+}
+
+#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reader_of_status_sees_an_async_cell_pending_then_ready() {
+    let n: SourceNode<u32> = node!(0);
+    let gate: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let cell: DerivedNode<(u32, u32)> = node!(
+        async |n| {
+            let input: u32 = *n.get();
+            if input > 0 {
+                gate.notified().await;
+            }
+            (input, 0)
+        },
+        init = (0, 0),
+        __layer = two_ports
+    );
+    let (runs, last): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
+    let _seen: DerivedNode<u32> = node!(
+        |cell| {
+            let seen: u32 = kind(lithia::status(&cell));
+            last.store(seen, Ordering::SeqCst);
+            runs.fetch_add(1, Ordering::SeqCst)
+        },
+        __layer = status_port
+    );
+    lithia::test::settled(&cell).await;
+    lithia::flush().await;
+    let before: u32 = count(&runs);
+    n.set(1); // the run suspends: the cell is pending, and its status reader is told so
+    lithia_test::until(|| count(&runs) == before + 1).await;
+    assert_eq!(last.load(Ordering::SeqCst), 1, "pending");
+    gate.notify_one(); // the item: ready again
+    lithia_test::until(|| count(&runs) == before + 2).await;
+    assert_eq!((last.load(Ordering::SeqCst), *cell.get()), (0, (1, 0)), "ready");
+    lithia::test::settled(&cell).await;
+    lithia::flush().await;
+    assert_eq!(count(&runs), before + 2, "no more than the two changes");
+}

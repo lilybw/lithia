@@ -169,6 +169,22 @@ impl ModelScope {
         result
     }
 
+    /// Runs `f` as one poll of a lithia task that then awaits `flush()`: the writer runs what its
+    /// batch readies on this thread, one run a poll (spec §11.4, step 4), then queued work until settled.
+    pub fn flush_batch<R>(&self, f: impl FnOnce() -> R) -> R {
+        busy();
+        let frame: Frame = Frame::new(Target::Scope(self.0.clone()));
+        let result: R = context::entered(&frame, f);
+        let mut cx: Context<'_> = Context::from_waker(Waker::noop());
+        let mut writer: crate::exec::fast_path::Writer =
+            crate::exec::fast_path::Writer::new(frame.take_batch(), self.0.clone());
+        while context::entered(&frame, || Pin::new(&mut writer).poll(&mut cx)).is_pending() {}
+        drop(writer);
+        idle();
+        self.flush();
+        result
+    }
+
     /// Whether every epoch of the scope has settled.
     pub fn settled(&self) -> bool {
         self.0.is_settled()
@@ -215,8 +231,8 @@ pub fn work_until(stop: &loom::sync::atomic::AtomicBool) {
     }
 }
 
-/// Whether `node` and its descendants hold no open entry and no run, queued or in flight;
-/// checked parents first, so an idle parent has already delivered to its children.
+/// Whether `node` and its descendants hold no open entry, no run, queued or in flight, and no unframed
+/// write on its way; checked parents first, so an idle parent has delivered to its children.
 pub fn quiet<N: Readable>(node: &N) -> bool {
     let root: NodeRef = node.__lithia_node().0;
     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
@@ -230,6 +246,7 @@ pub fn quiet<N: Readable>(node: &N) -> bool {
         closure.insert(id, node);
     }
     closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
+        && !closure.values().any(crate::graph::header::wave_under_way)
 }
 
 impl ModelScope {

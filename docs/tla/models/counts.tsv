@@ -1,40 +1,114 @@
-# Distinct states and depth of each model's complete search, which .github/scripts/tlc.py checks.
-# A model or spec change that moves them is recorded with `tlc.py MODEL --record` in the same commit.
-# A model too large to finish is `bounded` with the minutes TLC explores it for.
-MCAbsorb	265525	77
-MCAsyncChain	1351417	101
-MCBinding	1145	63
-MCBlock	54156	69
-MCCreate	183924	70
-MCCreateRun	226219	81
-MCCreator	673071	77
-MCDefer	935	51
-MCDiamond	bounded	270
-MCDisposal	71693	24
-MCDisposalFast	93074	24
-MCDispose	933498	84
-MCFastRise	1211	15
-MCGeneration	78358	24
-MCGenerationFast	101780	24
-MCGenerator	361921	74
-MCKeyed	53870	24
-MCKeyedFast	87730	24
-MCKeyedRerun	139861	75
-MCLateChild	13842	19
-MCLateChildFast	12695	17
-MCRecover	784405	93
-MCReflow	1657084	91
-MCReflowBack	1278	73
-MCResilience	101481	101
-MCReturn	23240	19
-MCReturnFast	36236	21
-MCScoped	77166	23
-MCScopedFast	117418	24
-MCSharedTarget	8708689	85
-MCShutdown	1718	50
-MCSkip	2840	16
-MCSupersede	265525	77
-MCWhole	4278523	107
-MCWriteBack	2645	78
-MCWriter	66731	26
-MCWriterFast	91167	25
+# Distinct states and depth of each model's search, which .github/scripts/tlc.py checks, and the tier
+# that runs it. A model or spec change that moves them is recorded with `tlc.py MODEL --record` in the
+# same commit. A model too large to finish is `bounded` with the minutes TLC explores it for. MODEL/D
+# is MODEL searched to depth D, on one worker, with its invariants but not Terminates.
+# quick: `tlc.py --tier quick`, while iterating and on every push of a verify/ branch. ci: also on pull
+# requests and nightly, in ci.yml. extended: in extended.yml, on pull requests, nightly and weekly.
+MCAbsorb	53761	49	ci
+MCAbsorb/25	12991	25	quick
+MCAsyncChain	775839	88	ci
+MCAsyncChain/25	28375	25	quick
+MCBinding	1051	57	quick
+MCBlock	30034	58	ci
+MCBlock/30	8948	30	quick
+MCCreate	262058	68	ci
+MCCreate/25	16481	25	quick
+MCCreateFramed	88344	60	ci
+MCCreateFramed/30	21181	30	quick
+MCCreateRun	136773	75	ci
+MCCreateRun/30	12351	30	quick
+MCCreator	377877	61	ci
+MCCreator/20	26869	20	quick
+MCCreatorFramed	404647	65	ci
+MCCreatorFramed/30	145143	30	quick
+MCCutAbsorb	608383	43	extended
+MCCutAbsorb/15	27145	15	quick
+MCCutChain	50769	45	ci
+MCCutChain/30	37699	30	quick
+MCCutChild	1295	49	quick
+MCCutChildBeside	104734	59	extended
+MCCutChildBeside/30	11898	30	quick
+MCCutFail	13533	45	quick
+MCCutJoin	1328	51	quick
+MCCutJoinBeside	182263	62	extended
+MCCutJoinBeside/30	19958	30	quick
+MCCutKeyed	bounded	270	extended
+MCCutKeyed/40	78011	40	quick
+MCCutMixed	129303	45	extended
+MCCutMixed/25	9037	25	quick
+MCCutOutside	397728	57	extended
+MCCutOutside/25	13994	25	quick
+MCCutReflow	59764	61	ci
+MCCutReflow/30	13615	30	quick
+MCCutWriteBack	947	58	quick
+MCDefer	821	49	quick
+MCDiamond	bounded	270	extended
+MCDiamond/22	19037	22	quick
+MCDisposal	71693	24	ci
+MCDisposal/6	4769	6	quick
+MCDisposalFast	93074	24	ci
+MCDisposalFast/6	3981	6	quick
+MCDispose	179979	69	ci
+MCDispose/30	15552	30	quick
+MCFastRise	1211	15	quick
+MCGeneration	78358	24	ci
+MCGeneration/8	6455	8	quick
+MCGenerationFast	101780	24	ci
+MCGenerationFast/8	5953	8	quick
+MCGenerator	264669	66	ci
+MCGenerator/25	29247	25	quick
+MCKeyed	53870	24	ci
+MCKeyed/8	6228	8	quick
+MCKeyedFast	87730	24	ci
+MCKeyedFast/8	5996	8	quick
+MCKeyedRerun	81225	66	ci
+MCKeyedRerun/28	21477	28	quick
+MCLanding	51752	49	ci
+MCLanding/30	29488	30	quick
+MCLateChild	13842	19	ci
+MCLateChild/8	7999	8	quick
+MCLateChildFast	12695	17	ci
+MCLateChildFast/8	7152	8	quick
+MCPorts	81718	71	ci
+MCPorts/45	20505	45	quick
+MCPortsAsync	85321	42	ci
+MCPortsAsync/18	27261	18	quick
+MCPortsCut	479857	45	ci
+MCPortsCut/15	25307	15	quick
+MCPortsDerived	12944	75	quick
+MCPortsRecover	5971	53	quick
+MCPortsTold	17087	33	quick
+MCPortsToldAsync	459593	68	ci
+MCPortsToldAsync/30	27445	30	quick
+MCPortsToldFail	18641	33	quick
+MCPortsToldSource	11590	45	quick
+MCRecover	538407	90	ci
+MCRecover/25	33983	25	quick
+MCReflow	1101432	80	ci
+MCReflow/25	27302	25	quick
+MCReflowBack	685	58	quick
+MCReflowSync	60906	47	ci
+MCReflowSync/30	39358	30	quick
+MCResilience	116805	101	ci
+MCResilience/25	11813	25	quick
+MCReturn	23240	19	ci
+MCReturn/6	4903	6	quick
+MCReturnFast	36236	21	ci
+MCReturnFast/6	3864	6	quick
+MCScoped	77166	23	ci
+MCScoped/6	4969	6	quick
+MCScopedFast	117418	24	ci
+MCScopedFast/6	3725	6	quick
+MCSharedTarget	1159561	68	extended
+MCSharedTarget/30	23315	30	quick
+MCShutdown	1033	43	quick
+MCSkip	2840	16	quick
+MCSupersede	50769	45	ci
+MCSupersede/30	37699	30	quick
+MCWhole	2519575	90	extended
+MCWhole/25	22789	25	quick
+MCWriteBack	1277	63	quick
+MCWriter	66731	26	ci
+MCWriter/6	6085	6	quick
+MCWriterFast	91167	25	ci
+MCWriterFast/6	4484	6	quick

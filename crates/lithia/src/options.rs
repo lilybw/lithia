@@ -3,6 +3,7 @@
 
 //! Option values for `node!`: each option's constants live in a module of its name (spec §3.2).
 
+use crate::access::ports::PortSet;
 use std::any::TypeId;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -99,11 +100,13 @@ pub struct Equals<K>(Compare<K>);
 /// A comparator closure, shared by a node and its comparisons.
 type Closure<K> = Arc<dyn Fn(&K, &K) -> bool + Send + Sync>;
 
-/// A comparator: `PartialEq` through a plain function, or a closure that may own data.
+/// A comparator: `PartialEq` through a plain function, a closure that may own data, or the diff of a
+/// node with ports, which names the ports that differ (spec §7.6).
 enum Compare<K> {
     Plain(fn(&K, &K) -> bool),
     /// The closure, and whether dropping it may run user code.
     Shared(Closure<K>, bool),
+    Ports(crate::access::lithion::Diff<K>),
 }
 
 impl<K> Clone for Equals<K> {
@@ -111,6 +114,7 @@ impl<K> Clone for Equals<K> {
         Equals(match &self.0 {
             Compare::Plain(f) => Compare::Plain(*f),
             Compare::Shared(f, glue) => Compare::Shared(Arc::clone(f), *glue),
+            Compare::Ports(f) => Compare::Ports(*f),
         })
     }
 }
@@ -126,11 +130,18 @@ impl<K: 'static> Equals<K> {
         Equals(Compare::Shared(Arc::new(compare), std::mem::needs_drop::<F>()))
     }
 
-    /// Whether `old` and `new` count as equal.
-    pub(crate) fn equal(&self, old: &K, new: &K) -> bool {
+    /// A node's port diff as its comparator: values are equal when no port differs (spec §7.6).
+    pub(crate) fn ports(diff: crate::access::lithion::Diff<K>) -> Self {
+        Equals(Compare::Ports(diff))
+    }
+
+    /// The ports in which `new` differs from `old`: every bit for a node without ports, none if equal.
+    pub(crate) fn changed(&self, old: &K, new: &K) -> PortSet {
+        let differ = |equal: bool| -> PortSet { if equal { PortSet::EMPTY } else { PortSet::ALL } };
         match &self.0 {
-            Compare::Plain(f) => f(old, new),
-            Compare::Shared(f, _) => f(old, new),
+            Compare::Plain(f) => differ(f(old, new)),
+            Compare::Shared(f, _) => differ(f(old, new)),
+            Compare::Ports(f) => f(old, new),
         }
     }
 
@@ -202,12 +213,32 @@ pub struct Options<K> {
     pub(crate) equals: Option<Equals<K>>,
     pub(crate) shape: Shape,
     pub(crate) keyed: Option<Keyed>,
+    /// The node's value port count; its comparator tells them apart (spec §7.6).
+    pub(crate) ports: Option<u8>,
+    /// The ports read of each dependency, in the order the dependencies are given (spec §7.6).
+    pub(crate) reads: Option<Vec<PortSet>>,
 }
 
 impl<K> Options<K> {
     /// Starts from `shape`, with no comparator and no key.
     pub fn new(shape: Shape) -> Self {
-        Options { equals: None, shape, keyed: None }
+        Options { equals: None, shape, keyed: None, ports: None, reads: None }
+    }
+
+    /// Gives the node `count` value ports, told apart by `diff` (spec §7.6; `access::lithion::ports`).
+    pub(crate) fn ports(mut self, count: u8, diff: crate::access::lithion::Diff<K>) -> Self
+    where
+        K: 'static,
+    {
+        self.ports = Some(count);
+        self.equals = Some(Equals::ports(diff));
+        self
+    }
+
+    /// Reads only the ports in `reads[i]` of the `i`-th dependency (spec §7.6; `access::lithion::reads`).
+    pub(crate) fn reads(mut self, reads: &[PortSet]) -> Self {
+        self.reads = Some(reads.to_vec());
+        self
     }
 
     /// Sets the comparator; `true` means equal.
@@ -236,6 +267,12 @@ impl<K> Options<K> {
         }
         self
     }
+}
+
+/// Applies a layer's settings to a creation's options (spec §7.6; the `__layer` option).
+#[doc(hidden)]
+pub fn layer<K>(options: Options<K>, apply: impl FnOnce(Options<K>) -> Options<K>) -> Options<K> {
+    apply(options)
 }
 
 /// What `node!` probes, once the value type is known, for the comparator a node takes by default (spec §6.4).
@@ -293,7 +330,7 @@ mod tests {
         // A closure would cost every node an allocation, and every freed node a deferred drop.
         let picked: Option<Equals<u64>> = (&&Implicit::<u64>(PhantomData)).__lithia_implicit();
         assert!(matches!(picked, Some(Equals(Compare::Plain(_)))));
-        assert!(picked.is_some_and(|eq: Equals<u64>| eq.equal(&1, &1) && !eq.equal(&1, &2)));
+        assert!(picked.is_some_and(|eq: Equals<u64>| eq.changed(&1, &1).is_empty() && !eq.changed(&1, &2).is_empty()));
     }
 
     #[test]

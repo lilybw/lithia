@@ -3,7 +3,8 @@
 
 # Lints, tests, validation cases and compile-fail cases on Linux (x86-64 and ARM), Windows and macOS;
 # the loom models on Linux and Windows, as separate jobs; the tests on the oldest supported rustc; and
-# TLC on the TLA+ models that finish within minutes (the two larger ones run in extended.yml).
+# TLC on the TLA+ models: the quick tier on every push, the ci tier too on pull requests and nightly
+# (the largest models run in extended.yml).
 name: ci
 
 on:
@@ -139,46 +140,33 @@ jobs:
       - name: Tests and validation cases
         run: cargo test --workspace --locked -- --skip compile_errors
 
+  # The models to check, from counts.tsv's tiers: a push of a verify/ branch runs the quick tier as one
+  # job; anything else also runs each model of the ci tier in a job of its own.
+  tlc-models:
+    name: tlc models
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: list
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        # Pushes to nightly come through nightly.yml, which calls this workflow; they run the ci tier too.
+        run: |
+          if [[ "$EVENT" == push && "$REF" != refs/heads/nightly ]]; then models='[]'; else models="$(python3 .github/scripts/tlc.py --list ci)"; fi
+          echo "matrix=$(jq -c '["--tier quick --jobs 4"] + .' <<< "$models")" >> "$GITHUB_OUTPUT"
+
   tlc:
     name: tlc (${{ matrix.model }})
+    needs: tlc-models
     strategy:
       fail-fast: false
       matrix:
-        model:
-          - MCSupersede
-          - MCAsyncChain
-          - MCWriteBack
-          - MCBinding
-          - MCAbsorb
-          - MCRecover
-          - MCResilience
-          - MCGenerator
-          - MCCreator
-          - MCReflow
-          - MCReflowBack
-          - MCDispose
-          - MCCreate
-          - MCCreateRun
-          - MCKeyedRerun
-          - MCBlock
-          - MCDefer
-          - MCShutdown
-          - MCReturn
-          - MCWriter
-          - MCGeneration
-          - MCScoped
-          - MCKeyed
-          - MCDisposal
-          - MCLateChild
-          - MCFastRise
-          - MCSkip
-          - MCReturnFast
-          - MCWriterFast
-          - MCGenerationFast
-          - MCScopedFast
-          - MCKeyedFast
-          - MCDisposalFast
-          - MCLateChildFast
+        model: ${{ fromJSON(needs.tlc-models.outputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -190,4 +178,8 @@ jobs:
           java-version: "21"
 
       - name: TLC, against the model's recorded state count
-        run: python3 .github/scripts/tlc.py ${{ matrix.model }}
+        env:
+          MODELS: ${{ matrix.model }}
+        run: |
+          set -f
+          python3 .github/scripts/tlc.py $MODELS

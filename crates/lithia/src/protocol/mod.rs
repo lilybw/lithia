@@ -17,7 +17,7 @@ use crate::graph::ids::{self, EpochId, NodeId, RunId, Stamp, WriterId};
 use crate::graph::lineage::{Lineage, Places};
 use crate::graph::node::{
     Children, Due, Entries, Entry, Header, Kind, NodeRef, Parents, RunSlot, Sched, SchedGuard, Served, ServedList,
-    merge_served, phase,
+    Wave, chain_root, merge_served, phase,
 };
 use crate::graph::sets::WriterSet;
 use crate::options::resilience::{Fails, Resilience};

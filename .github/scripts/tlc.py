@@ -4,38 +4,51 @@
 
 """Runs TLC on models and checks each against its recorded state count, one summary line per model.
 
-  tlc.py MODEL... [--record] [--workers N]
+  tlc.py [MODEL...] [--tier TIER[,TIER]] [--record] [--workers N | --jobs N]
+  tlc.py --list TIER[,TIER]
+  tlc.py --record-from LOG...
 
 A model whose distinct-state count or depth differs from `docs/tla/models/counts.tsv` fails, so a
 change to a model or the spec shows up; `--record` writes the new figures instead. A model recorded
-as `bounded MINUTES` runs that long and passes if TLC finds no error within it. The full output of
-each run goes to `target/tlc/MODEL.log`; a failure also prints TLC's error and the start of its trace.
+as `bounded MINUTES` runs that long and passes if TLC finds no error within it. `MODEL/D` is MODEL
+searched to depth D: its invariants, and a stuck state in place of `Terminates`. `--tier` adds
+every model of the tiers counts.tsv gives (quick, ci, extended); `--list` prints their names as JSON.
+`--jobs N` runs N models at once, each on one worker with a fingerprint set an Nth of TLC's default.
+`--record-from` records the figures of every finished model in saved output of this script, such as
+the log of a CI job.
+The full output of each run goes to `target/tlc/MODEL.log`; a failure also prints TLC's error and the
+start of its trace.
 """
 
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import signal
 import subprocess
 import sys
 import time
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 MODELS: Path = ROOT / "docs/tla/models"
 COUNTS: Path = MODELS / "counts.tsv"
 LOGS: Path = ROOT / "target/tlc"
+TIERS: tuple[str, ...] = ("quick", "ci", "extended")
+NAME: re.Pattern[str] = re.compile(r"(MC\w+?)(?:/(\d+))?")
 ERRORS: re.Pattern[str] = re.compile(r"^Error:|is violated|Deadlock reached|Temporal properties were violated|^TLC threw")
 
 
 def read_counts() -> dict[str, list[str]]:
+    """Each model's row after its name: states (or `bounded`), depth (or minutes), tier."""
     rows: dict[str, list[str]] = {}
     for line in COUNTS.read_text(encoding="utf-8").splitlines():
         if line.strip() and not line.startswith("#"):
             fields: list[str] = line.split("\t")
-            rows[fields[0]] = fields[1:]
+            rows[fields[0]] = fields[1:4] + ["ci"] * (4 - len(fields))
     return rows
 
 
@@ -45,22 +58,57 @@ def write_counts(rows: dict[str, list[str]]) -> None:
     COUNTS.write_text("\n".join(header + body) + "\n", encoding="utf-8", newline="\n")
 
 
-def run(model: str, workers: str, minutes: int | None) -> tuple[str, float]:
+def quiet(model: str, models: Path = MODELS) -> str:
+    """The name of the state `Terminates` reaches in the spec `model` extends."""
+    names: list[str] = re.findall(r"\w+", re.findall(r"^EXTENDS (.*)$", (models / f"{model}.tla").read_text(encoding="utf-8"), re.M)[0])
+    return "Quiescent" if "Lifetimes" in names else "Quiet" if "Scheduling" in names else quiet(names[0], models)
+
+
+def shallow(base: str, depth: str, models: Path = MODELS) -> str:
+    """Writes the module and configuration that search `base` to `depth`; returns the module's name."""
+    name: str = f"Shallow_{base}_{depth}"
+    # A state neither quiet nor able to step fails Terminates under any fairness: checked in its place.
+    (models / f"{name}.tla").write_text(
+        "\\* SPDX-FileCopyrightText: 2026 lithia Authors\n\\* SPDX-License-Identifier: MPL-2.0\n"
+        f"\\* Written by tlc.py for one run: {base} searched to depth {depth}.\n"
+        f"---- MODULE {name} ----\nEXTENDS {base}, TLC\nShallow == TLCGet(\"level\") <= {depth}\n"
+        f"NotStuck == {quiet(base, models)} \\/ ENABLED Next\n====\n",
+        encoding="utf-8", newline="\n",
+    )
+    config: list[str] = []
+    for line in (models / f"{base}.cfg").read_text(encoding="utf-8").splitlines():
+        # Liveness over a cut-off graph would fail at every state the bound leaves without successors.
+        if line.startswith("PROPERTIES"):
+            line = " ".join(word for word in line.split() if word != "Terminates")
+            if line == "PROPERTIES":
+                continue
+        config.append(line)
+    (models / f"{name}.cfg").write_text("\n".join([*config, "INVARIANT NotStuck", "CONSTRAINT Shallow"]) + "\n", encoding="utf-8", newline="\n")
+    return name
+
+
+def run(model: str, workers: str, minutes: int | None, models: Path = MODELS, fpmem: str | None = None) -> tuple[str, float]:
     """TLC's whole output for `model`, and the seconds it took; stops it after `minutes` if given."""
     LOGS.mkdir(parents=True, exist_ok=True)
     started: float = time.monotonic()
+    found: re.Match[str] | None = NAME.fullmatch(model)
+    assert found is not None
+    module: str = shallow(found[1], found[2], models) if found[2] else model
+    # Workers in parallel may reach a state first by a longer path, which would move the bound's cut.
+    workers = "1" if found[2] else workers
     # Through bash, which Windows has with Git for Windows; tlc.sh fetches the jar and starts Java.
-    command: list[str] = ["bash", (ROOT / "docs/tla/tlc.sh").as_posix(), model, "-workers", workers]
+    command: list[str] = ["bash", (ROOT / "docs/tla/tlc.sh").as_posix(), module, "-workers", workers]
+    command += ["-fpmem", fpmem] if fpmem else []
     tlc: subprocess.Popen[str]
     # A process group of its own, so a timeout stops Java with the script that started it.
     if sys.platform == "win32":
         tlc = subprocess.Popen(
-            command, cwd=MODELS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
+            command, cwd=models, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
             errors="replace", creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
     else:
         tlc = subprocess.Popen(
-            command, cwd=MODELS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
+            command, cwd=models, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
             errors="replace", start_new_session=True,
         )
     output: str
@@ -72,78 +120,121 @@ def run(model: str, workers: str, minutes: int | None) -> tuple[str, float]:
         else:
             os.killpg(tlc.pid, signal.SIGTERM)
         output = tlc.communicate()[0] + f"\n(stopped after {minutes} minutes)\n"
+    finally:
+        if module != model:
+            for suffix in (".tla", ".cfg"):
+                (models / f"{module}{suffix}").unlink(missing_ok=True)
     output = "\n".join(line for line in output.splitlines() if not line.startswith("Picked up JAVA_TOOL_OPTIONS"))
-    (LOGS / f"{model}.log").write_text(output, encoding="utf-8", newline="\n")
+    (LOGS / f"{model.replace('/', '@')}.log").write_text(output, encoding="utf-8", newline="\n")
     return output, time.monotonic() - started
 
 
-def check(model: str, recorded: list[str] | None, record: bool, workers: str) -> tuple[bool, list[str] | None]:
-    """Runs `model`, prints its summary line; returns whether it passed and the figures to record."""
+def check(
+    model: str, recorded: list[str] | None, record: bool, workers: str, fpmem: str | None = None,
+) -> tuple[bool, list[str] | None, str]:
+    """Runs `model`; returns whether it passed, the figures to record and its summary to print."""
     bounded: int | None = int(recorded[1]) if recorded and recorded[0] == "bounded" else None
-    output, seconds = run(model, workers, bounded)
+    output, seconds = run(model, workers, bounded, fpmem=fpmem)
+    log: str = f"target/tlc/{model.replace('/', '@')}.log"
     errors: list[str] = [line for line in output.splitlines() if ERRORS.search(line)]
     states: list[str] = re.findall(r"([\d,]+) distinct states found", output)
     depth: list[str] = re.findall(r"depth of the complete state graph search is (\d+)", output)
     took: str = f"{seconds / 60:.0f} min" if seconds >= 120 else f"{seconds:.0f} s"
     if errors:
-        print(f"FAIL     {model}: {errors[0]} ({took}; log target/tlc/{model}.log)")
         lines: list[str] = output.splitlines()
         first: int = next(i for i, line in enumerate(lines) if ERRORS.search(line))
-        print("\n".join(lines[first : first + 150]))
-        return False, None
+        return False, None, "\n".join([f"FAIL     {model}: {errors[0]} ({took}; log {log})", *lines[first : first + 150]])
     if bounded is not None:
         reached: str = states[-1] if states else "?"
-        print(f"ok       {model}: no error within {bounded} min ({reached} distinct states)")
-        return True, recorded
+        return True, recorded, f"ok       {model}: no error within {bounded} min ({reached} distinct states)"
     if not states or not depth:
-        print(f"FAIL     {model}: TLC did not finish ({took}; log target/tlc/{model}.log)")
-        print("\n".join(output.splitlines()[-30:]))
-        return False, None
+        return False, None, "\n".join([f"FAIL     {model}: TLC did not finish ({took}; log {log})", *output.splitlines()[-30:]])
     found: list[str] = [states[-1].replace(",", ""), depth[-1]]
     figures: str = f"{int(found[0]):,}".replace(",", " ") + f" states, depth {found[1]}"
-    if recorded == found:
-        print(f"ok       {model}: {figures} ({took})")
-        return True, found
+    if recorded is not None and recorded[:2] == found:
+        return True, found, f"ok       {model}: {figures} ({took})"
     if record:
-        print(f"recorded {model}: {figures} ({took})" + (f", was {' / '.join(recorded)}" if recorded else ""))
-        return True, found
+        return True, found, f"recorded {model}: {figures} ({took})" + (f", was {' / '.join(recorded[:2])}" if recorded else "")
     if recorded is None:
-        print(f"new      {model}: {figures} ({took}); not in counts.tsv, add it with --record")
-        return True, None
-    print(f"CHANGED  {model}: {figures}, recorded {recorded[0]} states, depth {recorded[1]} ({took});"
-          " if the model changed on purpose, rerun with --record")
-    return False, None
+        return True, None, f"new      {model}: {figures} ({took}); not in counts.tsv, add it with --record"
+    return False, None, (f"CHANGED  {model}: {figures}, recorded {recorded[0]} states, depth {recorded[1]} ({took});"
+                         " if the model changed on purpose, rerun with --record")
+
+
+def tiers(given: str, rows: dict[str, list[str]]) -> list[str] | None:
+    """The models of the comma-separated tiers, in counts.tsv's order; None if a tier is unknown."""
+    wanted: list[str] = given.split(",")
+    if any(tier not in TIERS for tier in wanted):
+        return None
+    return [model for model, row in rows.items() if row[2] in wanted]
+
+
+def record_from(logs: list[str], rows: dict[str, list[str]]) -> int:
+    """Records the figures of each model's summary line in `logs`, the output of earlier runs."""
+    line: re.Pattern[str] = re.compile(r"(?:ok|new|recorded|CHANGED) +(MC\w+(?:/\d+)?): ([\d ]+) states, depth (\d+)")
+    for log in logs:
+        for found in line.finditer(Path(log).read_text(encoding="utf-8", errors="replace")):
+            model: str = found[1]
+            tier: str = rows[model][2] if model in rows else ("quick" if "/" in model else "ci")
+            rows[model] = [found[2].replace(" ", ""), found[3], tier]
+            print(f"recorded {model}: {found[2]} states, depth {found[3]}")
+    write_counts(rows)
+    return 0
 
 
 def main(argv: list[str]) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to a code page
+    rows: dict[str, list[str]] = read_counts()
+    if argv[:1] == ["--record-from"] and argv[1:]:
+        return record_from(argv[1:], rows)
     record: bool = "--record" in argv
     workers: str = "auto"
+    jobs: int = 1
     models: list[str] = []
     args: list[str] = [a for a in argv if a != "--record"]
     while args:
         arg: str = args.pop(0)
+        named: re.Match[str] | None = NAME.fullmatch(arg)
         if arg == "--workers" and args:
             workers = args.pop(0)
-        elif re.fullmatch(r"MC\w+", arg) and (MODELS / f"{arg}.tla").is_file():
+        elif arg == "--jobs" and args and args[0].isdigit() and int(args[0]) > 0:
+            jobs = int(args.pop(0))
+        elif arg in ("--tier", "--list") and args and (listed := tiers(args.pop(0), rows)) is not None:
+            if arg == "--list":
+                print(json.dumps(listed))
+                return 0
+            models += [m for m in listed if m not in models]
+        elif named and (MODELS / f"{named[1]}.tla").is_file():
             models.append(arg)
         else:
-            print(f"not a model: {arg}\n{__doc__}", file=sys.stderr)
+            print(f"not a model or tier: {arg}\n{__doc__}", file=sys.stderr)
             return 2
     if not models:
         print(__doc__, file=sys.stderr)
         return 2
-    rows: dict[str, list[str]] = read_counts()
-    passed: bool = True
-    for model in models:
-        ok, found = check(model, rows.get(model), record, workers)
-        passed = passed and ok
-        if record and found is not None:
-            rows[model] = found
+    failed: list[str] = []
+    # Several at once share the machine: one worker each, and a fingerprint set a share of TLC's 0.25.
+    fpmem: str | None = f"{0.25 / jobs:.3f}" if jobs > 1 else None
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        runs: dict[Future[tuple[bool, list[str] | None, str]], str] = {
+            pool.submit(check, model, rows.get(model), record, "1" if jobs > 1 else workers, fpmem): model
+            for model in models
+        }
+        for done in as_completed(runs):
+            model: str = runs[done]
+            ok, found, summary = done.result()
+            print(summary, flush=True)
+            if not ok:
+                failed.append(model)
+            if record and found is not None:
+                tier: str = rows[model][2] if model in rows else ("quick" if "/" in model else "ci")
+                rows[model] = [*found, tier]
     if record:
         write_counts(rows)
-    return 0 if passed else 1
+    if len(models) > 1:
+        print(f"{len(models) - len(failed)} of {len(models)} models passed" + (f"; failed: {' '.join(failed)}" if failed else ""))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

@@ -60,6 +60,34 @@ pub(crate) struct Sched {
     pub(crate) whole_deferred: u32,
     /// Run starts in the current window, for the rerun-rate warning (spec §12).
     pub(crate) rate: crate::diag::RateWindow,
+    /// On a chain root: no node below has two parents or `batches = WHOLE`, so a write may go
+    /// unframed (spec §7.2, Framing).
+    pub(crate) solo: bool,
+    /// On a chain root: writes delivered unframed whose epochs may still be under way.
+    pub(crate) waves: Vec<Wave>,
+    /// Length of `waves` after its last prune; it is pruned whole again once twice as long.
+    waves_floor: usize,
+}
+
+/// A write delivered without framing: its epoch and the stamp its release carried (spec §7.2).
+pub(crate) struct Wave {
+    pub(crate) epoch: std::sync::Weak<Epoch>,
+    pub(crate) id: EpochId,
+    pub(crate) stamp: Stamp,
+    /// A link or a seed framed it again: never again, though it stays listed while under way.
+    pub(crate) reframed: bool,
+}
+
+impl Wave {
+    /// Its epoch, while it has not settled.
+    pub(crate) fn under_way(&self) -> Option<Arc<Epoch>> {
+        #[cfg(test)]
+        tests::CHECKS.with(|checks: &std::cell::Cell<usize>| checks.set(checks.get() + 1));
+        if self.epoch.strong_count() == 0 {
+            return None;
+        }
+        self.epoch.upgrade().filter(|epoch: &Arc<Epoch>| !epoch.has_settled())
+    }
 }
 
 /// A node's scheduling lock, held; debug builds check the lock's invariants (spec §11.4) as it
@@ -138,7 +166,49 @@ impl Sched {
             suppress_in: Vec::new(),
             whole_deferred: 0,
             rate: crate::diag::RateWindow::new(),
+            solo: true,
+            waves: Vec::new(),
+            waves_floor: 0,
         }
+    }
+
+    /// Lists the wave of a write delivered unframed (spec §7.2, Framing).
+    pub(crate) fn add_wave(&mut self, wave: Wave) {
+        self.prune_waves();
+        self.waves.push(wave);
+    }
+
+    /// Drops settled waves from the front, and from the whole list once it has doubled since its
+    /// last prune, so a burst of writes no run has caught up with checks each wave a few times.
+    fn prune_waves(&mut self) {
+        // Epochs mostly settle in the order they were written in.
+        let settled: usize = self.waves.iter().take_while(|wave: &&Wave| wave.under_way().is_none()).count();
+        self.waves.drain(..settled);
+        if self.waves.len() >= 2 * self.waves_floor.max(4) {
+            self.waves.retain(|wave: &Wave| wave.under_way().is_some());
+            self.waves_floor = self.waves.len();
+        } else {
+            self.waves_floor = self.waves_floor.min(self.waves.len());
+        }
+    }
+
+    /// Takes the waves under way in `epoch`, or in any epoch if `epoch` is `None`, that were not
+    /// taken before.
+    pub(crate) fn take_waves(&mut self, epoch: Option<EpochId>) -> Vec<Wave> {
+        if self.waves.is_empty() {
+            return Vec::new();
+        }
+        self.prune_waves();
+        let mut taken: Vec<Wave> = Vec::new();
+        for wave in &mut self.waves {
+            if !wave.reframed && epoch.is_none_or(|id: EpochId| wave.id == id) && wave.under_way().is_some() {
+                // Taken once; still listed until its epoch settles, so `settled` waits for the write
+                // while it is framed again (spec §7.2, Framing).
+                wave.reframed = true;
+                taken.push(Wave { epoch: wave.epoch.clone(), id: wave.id, stamp: wave.stamp, reframed: true });
+            }
+        }
+        taken
     }
 
     /// Whether this node, as `child`'s creator, may still replace it or keep it: an entry it has not
@@ -155,6 +225,10 @@ impl Sched {
 
     /// Releases the generation: unkeyed nodes into `out`, keyed ones into the holdover.
     pub(crate) fn take_generation(&mut self, out: &mut Vec<NodeRef>) {
+        // Most runs create nothing: no member to mark undecided, nothing to move (spec §10.1).
+        if self.generation.is_empty() && self.keyed.is_empty() {
+            return;
+        }
         // Undecided until the release lands: a run of theirs must not start in between.
         for node in &self.generation {
             node.header().keyed.undecided.store(true, Ordering::SeqCst);
@@ -209,12 +283,6 @@ impl Sched {
         self.subscribers.live()
     }
 
-    /// Whether the node still owes its children a release for `epoch` through a run.
-    pub(crate) fn owes(&self, epoch: EpochId) -> bool {
-        let owed = |s: &Served| s.epoch.id == epoch && !s.released;
-        self.run.as_ref().is_some_and(|slot: &RunSlot| slot.served.iter().any(owed)) || self.handover.iter().any(owed)
-    }
-
     /// Whether any run work is pending or in flight.
     pub(crate) fn busy(&self) -> bool {
         self.run.is_some() || self.queued || !self.handover.is_empty() || self.releasing
@@ -237,15 +305,55 @@ impl Sched {
         !self.subscribers.is_empty()
     }
 
-    /// The entry for `epoch`, opened with one of its tokens if there is none; with the children to frame
-    /// in it when this opened it and no run still owes them the epoch.
+    /// The entry for `epoch`, framed, opened with one of its tokens if there is none; with the children
+    /// to frame in it unless an entry or a run owing the epoch counted them already (spec §7.2).
     pub(crate) fn open_entry(&mut self, epoch: &Arc<Epoch>) -> (&mut Entry, Option<Children>) {
         let opened: bool = !self.entries.contains_key(&epoch.id);
-        let framed: Option<Children> = (opened && !self.owes(epoch.id)).then(|| self.children());
         if opened {
             epoch.open_token();
         }
-        (self.entries.get_or_insert_with(epoch.id, || Entry::new(epoch.clone())), framed)
+        // An entry an uncounted release opened, and a run owing the epoch through one, counted no
+        // child: framing marks them framed and goes on below (spec §7.2, Framing).
+        let upgrade: bool = self.entries.get(&epoch.id).is_none_or(|entry: &Entry| !entry.framed);
+        let framed: Option<Children> = if upgrade {
+            let counted: Option<bool> = self.owed_mut(epoch.id).map(|record: &mut Served| {
+                let was: bool = record.framed;
+                record.framed = true;
+                was
+            });
+            (counted != Some(true)).then(|| self.children())
+        } else {
+            None
+        };
+        let entry: &mut Entry = self.entries.get_or_insert_with(epoch.id, || Entry::new(epoch.clone()));
+        if upgrade && !opened {
+            // Decided again once its children are framed, so no run releases them before.
+            entry.due.remove(Due::RUNNABLE);
+        }
+        entry.framed = true;
+        (entry, framed)
+    }
+
+    /// The entry for `epoch`, opened by an uncounted release with one of its tokens if there is none;
+    /// framed only if a run owing the epoch counted its children (spec §7.2, Releasing).
+    pub(crate) fn open_unframed(&mut self, epoch: &Arc<Epoch>) -> &mut Entry {
+        if !self.entries.contains_key(&epoch.id) {
+            epoch.open_token();
+            let framed: bool = self.owed_mut(epoch.id).is_some_and(|record: &mut Served| record.framed);
+            let mut entry: Entry = Entry::new(epoch.clone());
+            entry.framed = framed;
+            return self.entries.get_or_insert_with(epoch.id, || entry);
+        }
+        self.entries.get_or_insert_with(epoch.id, || Entry::new(epoch.clone()))
+    }
+
+    /// Whether a run in flight, or the handover a superseded one left, still owes any epoch.
+    pub(crate) fn owes_any(&self) -> bool {
+        let owed: &ServedList = match self.run.as_ref() {
+            Some(slot) => &slot.served,
+            None => &self.handover,
+        };
+        owed.iter().any(|served: &Served| !served.released)
     }
 
     /// No run in flight and an entry ready to run: a run that is owed already.
@@ -365,6 +473,8 @@ pub(crate) struct Entry {
     pub(crate) due: Due,
     /// The written node at the head of the chain, for cut diagnostics.
     pub(crate) origin: Option<&'static Site>,
+    /// Its children were counted for its release: framing, a seed or a link opened it.
+    pub(crate) framed: bool,
 }
 
 bitflags::bitflags! {
@@ -394,6 +504,7 @@ impl Entry {
             carry: Stamp::NONE,
             due: Due::empty(),
             origin: None,
+            framed: true,
         }
     }
 
@@ -418,6 +529,8 @@ pub(crate) struct Served {
     pub(crate) released: bool,
     /// Change stamp to hand on to the children at release.
     pub(crate) carry: Stamp,
+    /// The children were counted for this release, as for an entry's.
+    pub(crate) framed: bool,
 }
 
 /// The run in flight on a node.
@@ -443,6 +556,7 @@ pub(crate) fn merge_served(list: &mut ServedList, incoming: Served) {
             existing.released = existing.released && incoming.released;
             existing.writers.union(&incoming.writers);
             existing.carry = existing.carry.max(incoming.carry);
+            existing.framed |= incoming.framed;
         }
         None => list.push(incoming),
     }
@@ -527,7 +641,68 @@ impl Subscribers {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+    use crate::graph::epoch::Scope;
+
+    std::thread_local! {
+        /// Checks of a wave's epoch on this thread.
+        pub(super) static CHECKS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn checks() -> usize {
+        CHECKS.with(Cell::get)
+    }
+
+    /// Lists the waves of `count` writes whose epochs stay under way until the caller closes them.
+    fn written(sched: &mut Sched, scope: &Arc<Scope>, count: usize) -> Vec<Arc<Epoch>> {
+        let epochs: Vec<Arc<Epoch>> = (0..count).map(|_: usize| Epoch::root(scope)).collect();
+        for epoch in &epochs {
+            sched.add_wave(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp: Stamp::NONE, reframed: false });
+        }
+        epochs
+    }
+
+    #[test]
+    fn a_burst_of_unframed_writes_checks_each_wave_a_few_times() {
+        const WRITES: usize = 2_000;
+        let scope: Arc<Scope> = Scope::new();
+        let mut sched: Sched = Sched::new(false);
+        // No run has caught up: every epoch is under way.
+        let before: usize = checks();
+        let epochs: Vec<Arc<Epoch>> = written(&mut sched, &scope, WRITES);
+        let spent: usize = checks() - before;
+        assert!(spent <= 4 * WRITES, "{spent} checks for {WRITES} writes");
+        assert_eq!(sched.waves.len(), WRITES, "a wave under way went");
+        // A seed takes its epoch's wave, a link every other one; each once, and listed while under way.
+        assert_eq!(sched.take_waves(Some(epochs[WRITES / 2].id)).len(), 1);
+        assert_eq!(sched.take_waves(None).len(), WRITES - 1);
+        assert!(sched.take_waves(None).is_empty());
+        assert_eq!(sched.waves.len(), WRITES, "a wave taken went while under way");
+        // Settled, they go at the next write.
+        for epoch in &epochs {
+            epoch.close_token();
+        }
+        let last: Vec<Arc<Epoch>> = written(&mut sched, &scope, 1);
+        assert_eq!(sched.waves.len(), 1);
+        last[0].close_token();
+        assert!(scope.is_settled());
+    }
+
+    #[test]
+    fn settled_waves_behind_one_under_way_go() {
+        let scope: Arc<Scope> = Scope::new();
+        let mut sched: Sched = Sched::new(false);
+        let stuck: Vec<Arc<Epoch>> = written(&mut sched, &scope, 1);
+        for _ in 0..1_000 {
+            written(&mut sched, &scope, 1)[0].close_token();
+        }
+        assert!(sched.waves.len() <= 8, "{} waves listed", sched.waves.len());
+        assert!(sched.waves[0].under_way().is_some_and(|epoch: Arc<Epoch>| Arc::ptr_eq(&epoch, &stuck[0])));
+        stuck[0].close_token();
+        assert!(scope.is_settled());
+    }
 
     fn dangling() -> WeakNodeRef {
         let weak: std::sync::Weak<crate::graph::node::Node<u32>> = std::sync::Weak::new();

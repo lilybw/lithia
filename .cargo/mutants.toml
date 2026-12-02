@@ -154,4 +154,19 @@ exclude_re = [
     "context\\.rs:\\d+:\\d+: replace\\ >=\\ with\\ <\\ in\\ task_scope$",
     "context\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ task_scope$",
     "context\\.rs:\\d+:\\d+: replace\\ Batch::is_empty\\ \\->\\ bool\\ with\\ false$",
+    # A served record's tokens are added to a step's closes only if it holds some: always adding them adds
+    # nothing, as `Tokens::add` returns at a count of 0 (a guard that only saves the epoch's clone).
+    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ close_served$",
+    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ after_poll$",
+    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ finalize$",
+    # A run's first poll that ended with nothing to deliver ends in one section unless `end_first_poll` declines,
+    # and then `after_poll` and `finalize` end it as they end every other run: declining always, or for every run
+    # that published an item, only costs time.
+    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ end_first_poll\\ \\->\\ Option<Tokens>\\ with\\ None$",
+    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ .*\\ with\\ false\\ in\\ end_first_poll$",
+    "protocol/lifecycle\\.rs:\\d+:46: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ end_first_poll$",
+    # An ended run's control serves the next run on its thread only if `reset` proves it serves no other; refusing
+    # always, or never handing it on, gives every run a new control, as runs that create or wait get anyway.
+    "run/control\\.rs:\\d+:\\d+: replace\\ RunControl::reset\\ \\->\\ bool\\ with\\ false$",
+    "run/future\\.rs:\\d+:\\d+: replace\\ RunFuture<K>::ended_control\\ \\->\\ Option<Arc<RunControl>>\\ with\\ None$",
 ]

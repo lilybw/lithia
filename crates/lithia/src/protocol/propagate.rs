@@ -4,6 +4,7 @@
 //! Framing, releases and deciding an entry: run, settle, join a run, or cut (spec §7.1–§7.4).
 
 use super::*;
+use crate::graph::ports::Ports;
 
 /// Failures of a node's parents that fail it in turn.
 pub(super) type Causes = Vec<Arc<Failure>>;
@@ -20,41 +21,41 @@ pub(super) struct CutRerun {
 /// its obligation captured, so each wait counted here is one its parent's release will meet.
 pub(crate) fn frame(root: &Header, children: &[NodeRef], epoch: &Arc<Epoch>, work: &mut Work) {
     let mut stack: Vec<(NodeRef, Children)> = Vec::new();
-    frame_level(root, children, epoch, &mut stack);
+    for child in children {
+        if let Some(grandchildren) = frame_child(root, child, epoch) {
+            stack.push((child.clone(), grandchildren));
+        }
+    }
+    // Below the first level each node is held once, taken from its parent's subscriber list: on
+    // the stack while its children are framed, then in `keep` until the step's drain, after every
+    // lock is released (spec §11.4, step 4).
     while let Some((parent, children)) = stack.pop() {
-        frame_level(parent.header(), &children, epoch, &mut stack);
+        for child in children {
+            match frame_child(parent.header(), &child, epoch) {
+                Some(grandchildren) => stack.push((child, grandchildren)),
+                None => work.keep.push(child),
+            }
+        }
         work.keep.push(parent);
-        work.keep.extend(children);
     }
 }
 
-/// Frames `children` of `parent` in `epoch` unless either is a ghost; those it opens an entry on go
-/// on `stack` with their subscribers, unless a run of theirs still owes the epoch.
-pub(super) fn frame_level(
-    parent: &Header,
-    children: &[NodeRef],
-    epoch: &Arc<Epoch>,
-    stack: &mut Vec<(NodeRef, Children)>,
-) {
-    for child in children {
-        let recurse: Option<Children> = {
-            let header: &Header = child.header();
-            let mut guard: SchedGuard<'_> = header.lock_sched();
-            let sched: &mut Sched = &mut guard;
-            match header.parent_index(parent.id) {
-                None => None,
-                // A ghost parent's release may have gone by already; disposal reruns its survivors.
-                Some(_) if header.is_ghost() || parent.is_ghost() => None,
-                Some(index) => {
-                    let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
-                    entry.waiting.add(index);
-                    entry.due.remove(Due::RUNNABLE);
-                    framed
-                }
-            }
-        };
-        if let Some(grandchildren) = recurse {
-            stack.push((child.clone(), grandchildren));
+/// Frames `child` of `parent` in `epoch` unless either is a ghost; the child's subscribers, to frame
+/// next, if this opened its entry and no run of its own still owes the epoch.
+#[inline(always)]
+pub(super) fn frame_child(parent: &Header, child: &NodeRef, epoch: &Arc<Epoch>) -> Option<Children> {
+    let header: &Header = child.header();
+    let mut guard: SchedGuard<'_> = header.lock_sched();
+    let sched: &mut Sched = &mut guard;
+    match header.parent_index(parent.id) {
+        None => None,
+        // A ghost parent's release may have gone by already; disposal reruns its survivors.
+        Some(_) if header.is_ghost() || parent.is_ghost() => None,
+        Some(index) => {
+            let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
+            entry.waiting.add(index);
+            entry.due.remove(Due::RUNNABLE);
+            framed
         }
     }
 }
@@ -80,39 +81,84 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
     epoch.close_token();
 }
 
-/// Releases each of `children` that waits on `from` in `epoch`, once.
+/// The change a release carries, and whether its children were counted for it (spec §7.2).
+#[derive(Clone, Copy)]
+pub(super) struct Carry<'a> {
+    /// Change stamp to compare against each child's last run, or 0.
+    pub(super) stamp: Stamp,
+    /// `None` if each child waits on it; else its epoch, in which an uncounted release opens entries
+    /// only for a change, so it holds the epoch where a counted one names it by id.
+    pub(super) uncounted: Option<&'a Arc<Epoch>>,
+}
+
+/// Releases each of `children` that waits on `from` in `epoch`, once; an uncounted release reaches
+/// every child it carries a change to, or that still owes an epoch through a run (spec §7.2, Releasing).
 pub(super) fn release_children(
-    from: &NodeRef,
+    from: NodeId,
     children: Children,
-    epoch: &Arc<Epoch>,
-    carry: Stamp,
+    epoch: EpochId,
+    carry: Carry<'_>,
     writers: &WriterSet,
     origin: Option<&'static Site>,
     work: &mut Work,
 ) {
-    let from_id: NodeId = from.header().id;
     for child in children {
-        {
+        let queued: bool = {
             let header: &Header = child.header();
             let mut guard: SchedGuard<'_> = header.lock_sched();
             let sched: &mut Sched = &mut guard;
-            if let (Some(index), Some(entry)) = (header.parent_index(from_id), sched.entries.get_mut(&epoch.id))
-                && entry.waiting.take(index)
-            {
+            let index: Option<usize> = header.parent_index(from);
+            // A child that reads only some of a parent's ports takes only their change (spec §7.6).
+            let stamp: Stamp = match (header.ports.as_deref(), index) {
+                (Some(ports), Some(index)) => ports.stamp_for(index, carry.stamp, sched.ran_at),
+                _ => carry.stamp,
+            };
+            let entry: Option<&mut Entry> = match (index, carry.uncounted) {
+                (None, _) => None,
+                (Some(index), None) => sched
+                    .entries
+                    .get_mut(&epoch)
+                    .and_then(|entry: &mut Entry| -> Option<&mut Entry> { entry.waiting.take(index).then_some(entry) }),
+                // Uncounted: an entry framing opened takes the change but keeps its counted waits.
+                (Some(_), Some(_)) if sched.entries.contains_key(&epoch) => sched.entries.get_mut(&epoch),
+                // Opens an entry for a change the child has not seen, and for one its last run absorbed:
+                // `decide` joins that to a run still owing an epoch or, once the run has released, settles
+                // it with the child's newer version, so the child's own children test it (spec §7.2,
+                // Settling unchanged). It also opens one for a parent's failure or recovery, which a
+                // child under `resilience = PARTIAL` or `NONE` sees (spec §9.2). A ghost, which framing
+                // skips too, is left to disposal.
+                (Some(_), Some(opens))
+                    if !header.is_ghost()
+                        && (stamp > sched.ran_at
+                            || (stamp.is_some()
+                                && (sched.owes_any() || header.version.load(Ordering::SeqCst) > stamp))
+                            || !matches!(header.shape.resilience.0, Fails::Never)) =>
+                {
+                    Some(sched.open_unframed(opens))
+                }
+                (Some(_), Some(_)) => None,
+            };
+            if let Some(entry) = entry {
                 entry.writers.union(writers);
-                entry.newest = entry.newest.max(carry);
+                entry.newest = entry.newest.max(stamp);
                 if origin.is_some() {
                     entry.origin = origin;
                 }
                 if entry.writers.contains(header.writer) {
                     entry.due.insert(Due::CUT);
                 }
-                if entry.waiting.is_empty() {
-                    decide(&child, sched, epoch.id, work);
-                }
+                entry.waiting.is_empty() && !entry.due.contains(Due::RUNNABLE) && decide(&child, sched, epoch, work)
+            } else {
+                false
             }
+        };
+        // Taken from a subscriber list and dropped with no lock held: a queued child goes to the
+        // step's spawns as it is, any other to `keep`, which holds a last reference (spec §11.4, step 4).
+        if queued {
+            work.spawns.push(child);
+        } else {
+            work.keep(child);
         }
-        work.keep(child);
     }
 }
 
@@ -146,11 +192,16 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
     holds.then_some(causes)
 }
 
-/// Whether a parent's version is newer than `ran_at`, the start of the node's last run.
+/// Whether a parent's version, or that of the ports read of it, is newer than `ran_at`, the start of
+/// the node's last run.
 pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
     let parents: MutexGuard<'_, Option<Parents>> = node.header().parents.lock();
+    let ports: Option<&Ports> = node.header().ports.as_deref();
     parents.as_ref().is_some_and(|list: &Parents| {
-        list.iter().any(|parent: &NodeRef| parent.header().version.load(Ordering::SeqCst) > ran_at)
+        list.iter().enumerate().any(|(index, parent): (usize, &NodeRef)| {
+            let version: Stamp = parent.header().version.load(Ordering::SeqCst);
+            ports.map_or(version, |ports: &Ports| ports.stamp_for(index, version, ran_at)) > ran_at
+        })
     })
 }
 
@@ -172,18 +223,20 @@ pub(super) fn fail_by_parents(header: &Header, sched: &mut Sched, causes: Causes
     work.diags.push(Diag::ParentsFailed { site: header.site, parent });
 }
 
-/// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2).
-pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) {
+/// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2). True if
+/// it queued a run of `node`, which the caller then hands to `work.spawns`.
+#[must_use]
+pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) -> bool {
     let header: &Header = node.header();
     if header.is_ghost() {
         settle(node, sched, epoch, work);
-        return;
+        return false;
     }
     if sched.unseeded {
-        return;
+        return false;
     }
     let Some(entry) = sched.entries.get(&epoch) else {
-        return;
+        return false;
     };
     if entry.due.contains(Due::CUT) {
         work.diags.push(Diag::Cut { writer: header.site, is_unit: header.is_unit, written: entry.origin });
@@ -193,7 +246,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             writers: entry.writers.clone(),
         });
         settle(node, sched, epoch, work);
-        return;
+        return false;
     }
     let mut force: bool = false;
     match parent_failures(node, header.shape.resilience) {
@@ -208,7 +261,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
                 work.wakes.push(slot.shared.clone());
             }
             settle(node, sched, epoch, work);
-            return;
+            return false;
         }
         // Recovered: a status change, which reruns the node only if it never ran or a parent
         // changed since its last run; otherwise it is restored as it was (spec §9.2).
@@ -225,7 +278,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
     }
     let ran_at: Stamp = sched.ran_at;
     let Some(entry) = sched.entries.get_mut(&epoch) else {
-        return;
+        return false;
     };
     entry.due.set(Due::FORCE, force || entry.due.contains(Due::FORCE));
     let changed: bool = entry.newest > ran_at;
@@ -233,7 +286,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
         if entry.newest.is_some() {
             // A run started after this change absorbed it: the epoch waits for its item, or its successor's.
             if join_run(node, sched, epoch, work) {
-                return;
+                return false;
             }
             // That run has released, or ended: the children test the node's current version.
             if let Some(entry) = sched.entries.get_mut(&epoch) {
@@ -241,7 +294,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             }
         }
         settle(node, sched, epoch, work);
-        return;
+        return false;
     }
     entry.due.insert(Due::RUNNABLE);
     let waits_for_run: bool = entry.reflow_only(ran_at);
@@ -256,13 +309,12 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
     }
     match sched.run.as_mut() {
         // Under `batches = WHOLE`, the last epoch to become ready starts the run (or `settle` does).
-        None if whole_wait => {}
+        None if whole_wait => false,
         None => {
             sched.take_generation(&mut work.released);
-            if !sched.queued {
-                sched.queued = true;
-                work.spawns.push(node.clone());
-            }
+            let queue: bool = !sched.queued;
+            sched.queued = true;
+            queue
         }
         Some(slot) => {
             // A run that protected another is not protected before its first item: the entry waits,
@@ -271,6 +323,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
                 slot.supersede(header.site, work);
                 work.wakes.push(slot.shared.clone());
             }
+            false
         }
     }
 }
@@ -308,14 +361,22 @@ pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: 
         sched.whole_deferred = 0;
     }
     wake_gated(sched, work);
-    let Entry { epoch, writers, carry, .. } = entry;
-    let record: Served = Served { epoch, writers, tokens: 1, released: false, carry };
+    let carry: Stamp = entry_carry(node.header(), &entry);
+    let Entry { epoch, writers, framed, .. } = entry;
+    let record: Served = Served { epoch, writers, tokens: 1, released: false, carry, framed };
     match sched.run.as_mut() {
         Some(slot) => merge_served(&mut slot.served, record),
         None => merge_served(&mut sched.handover, record),
     }
     queue_whole(node, sched, work);
     true
+}
+
+/// What a run taking `entry` releases with: its carry, raised to the node's version if a run published
+/// that version after the entry's change, which it may have read (spec §7.2, Settling unchanged).
+pub(super) fn entry_carry(header: &Header, entry: &Entry) -> Stamp {
+    let version: Stamp = header.version.load(Ordering::SeqCst);
+    if entry.newest.is_some() && version > entry.newest { entry.carry.max(version) } else { entry.carry }
 }
 
 /// Closes an entry without running; its children are released unless a run still owes them.
@@ -332,14 +393,22 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
         Some(served) => {
             served.carry = served.carry.max(entry.carry);
             served.writers.union(&entry.writers);
+            served.framed |= entry.framed;
         }
         None => work.release(Release {
-            from: node.clone(),
+            from: node.header().id,
+            // The walk's reference may be the last; the release holds the node until it is carried out.
+            hold: Some(node.clone()),
             children: sched.children(),
-            epoch: entry.epoch.clone(),
-            carry: entry.carry,
+            epoch: entry.epoch.id,
+            // A node with ports tells a changed status with the release; a run in its first poll is
+            // passing through `Pending` (spec §7.6, Reserved ports).
+            carry: entry
+                .carry
+                .max(node.header().tell(|| sched.run.as_ref().is_none_or(|slot: &RunSlot| slot.shared.first_done()))),
             writers: entry.writers,
             origin: entry.origin,
+            uncounted: (!entry.framed).then(|| entry.epoch.clone()),
         }),
     }
     work.closes.push(entry.epoch);
@@ -357,8 +426,8 @@ pub(super) fn evaluate(node: &NodeRef, work: &mut Work) {
         .map(|(id, _): (&EpochId, &Entry)| *id)
         .collect();
     for epoch in ready {
-        if sched.entries.contains_key(&epoch) {
-            decide(node, sched, epoch, work);
+        if sched.entries.contains_key(&epoch) && decide(node, sched, epoch, work) {
+            work.spawns.push(node.clone());
         }
     }
 }

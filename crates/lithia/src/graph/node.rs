@@ -14,6 +14,7 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 use crate::NodeValue;
+use crate::access::ports::PortSet;
 use crate::context::ClosureGuard;
 use crate::graph::epoch::Tokens;
 use crate::graph::ids::Stamp;
@@ -101,9 +102,17 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     fn header(&self) -> &Header;
     /// Spawns a run task on the node's runtime.
     fn spawn_run(self: Arc<Self>);
-    /// Polls the node's next run once on this thread; the run, boxed, if it did not finish
-    /// (spec §11.4, step 4).
-    fn run_here(self: Arc<Self>, cx: &mut std::task::Context<'_>) -> Option<crate::exec::fast_path::RunTask>;
+    /// Polls the node's next run once here, borrowing `node`, this node, and taking over `weak` and the
+    /// control `kept`, where it leaves its own; the run, boxed, if it did not finish (spec §10.1, §11.4 step 4).
+    fn run_here(
+        &self,
+        node: &NodeRef,
+        weak: WeakNodeRef,
+        cx: &mut std::task::Context<'_>,
+        kept: &mut Option<Arc<crate::run::RunControl>>,
+    ) -> Option<crate::exec::fast_path::RunTask>;
+    /// The node as `Any`, borrowed, to reach its value type.
+    fn as_any(&self) -> &(dyn std::any::Any + Send + Sync);
     /// Drops the value where the `disposed` option says so, and the body.
     fn release_payload(&self);
     /// The node as `Any`, to recover its value type.
@@ -119,19 +128,33 @@ impl<K: NodeValue> AnyNode for Node<K> {
         self
     }
 
+    fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
+        self
+    }
+
     fn spawn_run(self: Arc<Self>) {
         let runtime: Option<Handle> = self.header.runtime.clone();
-        let future: crate::run::RunFuture<K> = crate::run::RunFuture::new(&self);
+        let typed: WeakTypedNodeRef<K> = Arc::downgrade(&self);
+        let weak: WeakNodeRef = typed;
+        let future: crate::run::RunFuture<K> = crate::run::RunFuture::new(weak, &self.header, None);
         drop(self);
         crate::exec::spawn::spawn(runtime.as_ref(), future, crate::exec::spawn::Orphan::Drop);
     }
 
-    fn run_here(self: Arc<Self>, cx: &mut std::task::Context<'_>) -> Option<crate::exec::fast_path::RunTask> {
-        let mut future: crate::run::RunFuture<K> = crate::run::RunFuture::new(&self);
-        drop(self);
+    fn run_here(
+        &self,
+        node: &NodeRef,
+        weak: WeakNodeRef,
+        cx: &mut std::task::Context<'_>,
+        kept: &mut Option<Arc<crate::run::RunControl>>,
+    ) -> Option<crate::exec::fast_path::RunTask> {
+        let mut future: crate::run::RunFuture<K> = crate::run::RunFuture::new(weak, &self.header, kept.take());
         // `RunFuture` is `Unpin`, so it may move into a box after this poll.
-        match Pin::new(&mut future).poll(cx) {
-            std::task::Poll::Ready(()) => None,
+        match future.poll_with(cx, Some(node)) {
+            std::task::Poll::Ready(()) => {
+                *kept = future.ended_control();
+                None
+            }
             std::task::Poll::Pending => Some(Box::pin(future)),
         }
     }
@@ -157,6 +180,7 @@ pub(crate) enum Commit<'a> {
 
 /// Values a commit displaced, dropped once the write lock is released.
 pub(crate) struct Displaced<K> {
+    /// A value `equals` or a superseded run discarded, or the old value a commit replaced in place.
     pub(crate) discarded: Option<K>,
     pub(crate) previous: Option<Arc<K>>,
 }
@@ -179,23 +203,52 @@ impl<K: NodeValue> Displaced<K> {
     }
 }
 
+/// Largest value replaced inside its `Arc`, so the write lock is held about as long as a pointer swap.
+const IN_PLACE_LIMIT: usize = 32;
+
+/// Takes a change's stamp and makes it the version of the node and of its `changed` ports; called
+/// with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
+#[inline]
+fn stamp_version(header: &Header, changed: PortSet) -> Stamp {
+    let stamp: Stamp = crate::graph::ids::stamp();
+    debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
+    // A port's stamp lands before the node's, which releases read after it (spec §7.6).
+    if let Some(versions) = header.port_versions() {
+        versions.set(changed.intersection(versions.all()), stamp);
+    }
+    // Readers load it with at least acquire ordering.
+    header.version.store(stamp, Ordering::Release);
+    stamp
+}
+
 impl<K: NodeValue> Node<K> {
-    /// Lands `next` over `current` under the node's write lock, unless the comparator finds them
-    /// equal; returns the change's stamp (spec §6.1, §6.4).
+    /// Lands `next` over the current value, `held` if the caller loaded it, under the node's write
+    /// lock, unless the comparator finds them equal; returns the change's stamp (spec §6.1, §6.4).
     pub(crate) fn commit(
         &self,
-        current: &Arc<K>,
+        held: Option<Arc<K>>,
         next: K,
         commit: Commit<'_>,
         displaced: &mut Displaced<K>,
     ) -> Option<Stamp> {
         let header: &Header = &self.header;
-        let equal: bool = match self.comparator() {
-            Some(equals) => {
-                let _guard: ClosureGuard = ClosureGuard::enter();
-                equals.equal(current, &next)
+        // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
+        // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
+        // A node with ports learns which changed, and a value is equal when none did (spec §7.6).
+        let (equal, shared, changed): (bool, bool, PortSet) = match self.comparator() {
+            Some(equals) => match held.or_else(|| self.value.load_full()) {
+                Some(current) => {
+                    let _guard: ClosureGuard = ClosureGuard::enter();
+                    let changed: PortSet = equals.changed(&current, &next);
+                    // Held by the cell and this clone, unless a reader shares it.
+                    (changed.is_empty(), Arc::strong_count(&current) > 2, changed)
+                }
+                None => (false, true, PortSet::ALL),
+            },
+            None => {
+                drop(held);
+                (false, false, PortSet::ALL)
             }
-            None => false,
         };
         if let Commit::Item(_) = commit {
             header.clear_bits(phase::PENDING);
@@ -209,16 +262,35 @@ impl<K: NodeValue> Node<K> {
             header.runs.advance(Ordering::SeqCst);
             header.clear_pending_failed();
         }
-        displaced.previous = self.value.swap(Some(Arc::new(next)));
-        let stamp: Stamp = crate::graph::ids::stamp();
-        debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
-        // Readers load it with at least acquire ordering.
-        header.version.store(stamp, Ordering::Release);
+        let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, changed));
         if let Commit::Item(run) = commit {
             run.note_stamp(stamp);
         }
         header.notify_changes();
         Some(stamp)
+    }
+
+    /// Stores `next` as the value, in place when no reader holds the current `Arc` and the old value
+    /// drops inline (spec §10.3), and calls `stamp` before the cell's lock is released (§11.4 step 5).
+    // Inlined into `commit`, its one caller, so the stamp's closure costs no call.
+    #[inline(always)]
+    fn replace(&self, next: K, shared: bool, displaced: &mut Displaced<K>, stamp: impl Fn() -> Stamp) -> Stamp {
+        let next: K =
+            if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && crate::lifetime::drops::drops_inline::<K>() {
+                match self.value.replace_unique_then(next, &stamp) {
+                    Ok((old, taken)) => {
+                        displaced.discarded = Some(old);
+                        return taken;
+                    }
+                    Err(next) => next,
+                }
+            } else {
+                next
+            };
+        // Allocated before the lock is taken; the old value drops after it is released.
+        let (previous, taken): (Option<Arc<K>>, Stamp) = self.value.swap_then(Some(Arc::new(next)), &stamp);
+        displaced.previous = previous;
+        taken
     }
 
     pub(crate) fn is_unit() -> bool {

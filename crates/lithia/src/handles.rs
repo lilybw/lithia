@@ -174,7 +174,8 @@ impl<K: NodeValue> Node<K> {
             } else {
                 compute(&current)
             };
-            self.commit(&current, next, Commit::Write, &mut displaced)
+            // The comparator's operand; the commit lets go of it, so it may reuse the value's allocation.
+            self.commit(Some(current), next, Commit::Write, &mut displaced)
         };
         displaced.release(header.runtime.as_ref());
         if let Some(stamp) = stamp {
