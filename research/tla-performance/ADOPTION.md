@@ -10,7 +10,13 @@ TLC scripts, every count recorded, the quick tier and `tla_mutations.py` passing
 
 ## Adopted
 
-None yet.
+Passed every check; go into `verify/tla-performance`.
+
+| experiment | verdict | evidence | checks |
+|---|---|---|---|
+| T5 [suite-trim](suite-trim/) | adopt | MCSupersede, MCSupersede/30, MCPortsTold removed, their rules caught on MCCutChain and MCPortsToldFail; `MaxEpochs`/`MaxHooks` lowered in 41 `.cfg`s to what an audit at BASE shows each model reaches (`NoAnomaly` fails any run past a bound); counts unchanged on 23 full models, 28 quick rows and 9 audited ones; 42 of 42 catches. Set 0.860, MCBlock 0.477; about 2 min of TLC per CI run saved by the removed models | passed: 18 full models kept their counts in CI (runs 46987082232-46987113979); with `AbsorbedReleased` dropped, S38 fails `ScopeConsistent` at 1 637 states on both BASE and the branch (`s38.py`), so only the property TLC meets first moved |
+
+For the adoption: the mutations table lists S38 under `ScopeConsistent`, but at BASE TLC already reports `AbsorbedReleased` first (T1's gate); record both.
 
 ## Candidates
 
@@ -19,7 +25,6 @@ are the branch's median over BASE's on the baseline set (run 46979672615; PROTOC
 
 | experiment | verdict | evidence | waiting on |
 |---|---|---|---|
-| T5 [suite-trim](suite-trim/) | adopt | MCSupersede, MCSupersede/30, MCPortsTold removed, their rules caught on MCCutChain and MCPortsToldFail; `MaxEpochs`/`MaxHooks` lowered in 41 `.cfg`s to what an audit at BASE shows each model reaches (`NoAnomaly` fails any run past a bound); counts unchanged on 23 full models, 28 quick rows and 9 audited ones; 42 of 42 catches. Set 0.860, MCBlock 0.477; about 2 min of TLC per CI run saved by the removed models | S38's catch by `ScopeConsistent` with `AbsorbedReleased` dropped (`s38.py`). The 18 full models passed in CI with their counts (runs 46987082232-46987113979) |
 | T1 [liveness-invariant](liveness-invariant/) | adopt | `Terminates` checked as the invariant `Progress` (quiet, or a fair step `ENABLED <<ProcNext(p)>>_vars`) plus `Acyclic == <>[][UNCHANGED vars]_vars` under `Unfair` (no fairness): together they imply `Terminates`, and fail only where it holds through a fair cycle. 62 `.cfg`s; counts ok on 62 quick rows and 29 full models; 54 of 54 rules caught, S11/S16/S23/S24 now by `Progress` at fewer states; quick tier 50 of 50. Set 0.688; MCCutChain 0.414, MCBlock 0.288, MCPortsDerived 0.415; Lifetimes within noise | 15 full models and 2 bounded ones in CI on one worker (runs 46993195332-46993240741): counts, no cycle, no stuck state |
 | T9 [uncovered-rules](uncovered-rules/) | adopt | S46-S59 and L10-L20: every model has a rule that fails it at BASE; about 12 min more for the mutations job. After T5, S56 duplicates S42 | — |
 | T10 [bounded-check](bounded-check/) | adopt | `tlc.py` fails a bounded run TLC left early (exit status, memory, TLC's last lines in the log); a SIGKILL after 20 s now fails where BASE printed `ok`. MCDiamond most likely finishes (4 770 513 states twice) | MCDiamond with this `tlc.py` (run 46987119308), then `--record-from` to make it a counted model |
