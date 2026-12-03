@@ -81,8 +81,13 @@ class Tree:
 
     def run(self, model: str) -> tuple[str, float]:
         """TLC's output for `model` from this tree, on one worker, and the seconds it took."""
-        call: Callable[[str, str, int | None], tuple[str, float]] = getattr(self.module, "run")
-        return call(model, "1", None)
+        call: Callable[[str, str, int | None], object] = getattr(self.module, "run")
+        ran: object = call(model, "1", None)
+        if isinstance(ran, tuple):  # tlc.py before T10 returns (output, seconds), later a `Ran`
+            output: str = ran[0]
+            seconds: float = ran[1]
+            return output, seconds
+        return getattr(ran, "output"), getattr(ran, "seconds")
 
     def recorded(self, model: str) -> list[str] | None:
         """The model's row in this tree's counts.tsv: states, depth, tier."""
@@ -97,6 +102,7 @@ def load(path: Path, name: str) -> Tree:
     if spec is None or spec.loader is None or not (path / "docs/tla/models").is_dir():
         raise SystemExit(f"measure.py: {path} is not a lithia worktree with docs/tla and {script}")
     module: ModuleType = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # dataclasses look their module up there
     spec.loader.exec_module(module)
     head: subprocess.CompletedProcess[str] = subprocess.run(
         ["git", "-C", str(path), "describe", "--always", "--dirty", "--abbrev=12"], capture_output=True, text=True,
