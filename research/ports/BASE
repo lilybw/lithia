@@ -1,0 +1,3 @@
+fe01e1242d5f41c5ad8abc0b612c22137570bd04
+The commit round 1 started from: research/ports/main with the protocol, survey and harness, on top of
+research/scheduling/rc2 228591d (rc.2's engine as it stood on 2026-12-01). Every experiment branches from it.
