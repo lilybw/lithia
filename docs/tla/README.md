@@ -117,9 +117,8 @@ the edge tests cover those.
 A step that reads and writes only its process's own state (or shared state no other step reads, by
 updates that commute), and is the only step its process can take once reached, is merged into the step
 before it (Lipton's reduction; `merged-steps/README.md` on the branch `research/tla-performance/main`
-has each argument): every state in
-which another process moves while one stands before it has a twin after it that every property reads
-alike, so TLC no longer explores both.
+has each argument): every state in which another process moves while one stands before it has a twin
+after it that every property reads alike, so TLC no longer explores both.
 
 - `CloseEnd`, the close loop's end, and a deferred function's scope token returned with it: taken in
   `CloseStep`, `DrainEnd`, `T_AfterMark` and `T_Snap` when nothing is left to close (`Closing`,
