@@ -1,6 +1,6 @@
 # LITHIA design spec v1.0.0
 
-2026-12-01 · Lily
+2026-12-03 · Lily
 
 What changed in each version is in [`CHANGELOG.md`](https://github.com/lilybw/lithia/blob/nightly/CHANGELOG.md). This spec states the design as it
 stands; the validation cases it names live in `crates/validation`, the details of how lithia is verified in
@@ -750,13 +750,13 @@ Scheduling ties are broken in `NodeId` order, which is topological; between node
 
 ### 7.6 Ports
 
-Ports serve crates built on lithia, lithion's cells first among them, and are not part of lithia's public API (3): `node!` takes them only through its hidden `__layer` option, which hands the node's options to a function from such a crate. A node with ports has 1 to 62 value ports and, in place of `equals` (6.4), a diff that names the ports in which a new value differs from the old one; naming none means equal. Each port keeps the stamp of the last change that named it (11.4, step 5), so the node's version is the newest of its value ports' stamps.
+Ports serve crates built on lithia and are not yet part of lithia's public API (3; 16 plans them for `node!` itself): `node!` takes them only through its hidden `__layer` option, which hands the node's options to a function from such a crate. A node with ports has 1 to 62 value ports and, in place of `equals` (6.4), a diff that names the ports in which a new value differs from the old one; naming none means equal. Each port keeps the stamp of the last change that named it (11.4, step 5), so the node's version is the newest of its value ports' stamps.
 
 - Reads. A child reads a set of ports of each parent with ports: those its crate names for that dependency, or else every value port. A parent without ports it reads whole.
 - Filtered releases. A release from a node with ports is framed, counted and owed as in 7.2 and carries the same stamp. A child takes the newest stamp among the ports it reads, capped at the release's stamp. It takes nothing if that stamp is older than the release's and no newer than the start of its last run, which therefore read it. So a child runs for a change of a port it reads and for no other. An entry whose releases carried only changes of other ports settles unchanged, so `flush` and `defer` never wait for the readers of ports a batch left unchanged, and a join of readers of different ports stays glitch-free. A child recovering from failed parents (9.2) tests the stamps of the ports it reads the same way.
 - Reflow. `lithia::reflow` of a node with ports stamps every value port, so every reader reruns.
 - Reserved ports. A node with ports also has two reserved ports, status and failure, which tell its children its status (5.3) and its `Failure` as they were last told. Whenever the node releases its children, for a write, an entry settling, a run releasing its epochs or ending, or its disposal, it compares its status with the one last told. Each reserved port whose content changed takes a new stamp, and the release carries at least that stamp. Only children that read a reserved port see such a change: every other child reads value ports alone, so a change of status reruns no reader of the value. A node is told `Pending` only while a run that has released its epochs is still under way, suspended or between items, never while a synchronous run passes through. A ghost is told what its status reports (10.5). A reader of a reserved port is still failed through its parents under `resilience = PARTIAL` or `NONE` (9.2), like any child.
-- Access. A crate built on lithia reaches ports through a module of its own, `__<crate>_access_<hash>`, compiled only with lithia's Cargo feature `<crate>-access` and hidden from the documentation. The hash is that of the outline of the module's surface: its public items, their doc comments and the values of its constants. Any change to that surface renames the module, so a crate that names the old one fails to compile; `lithia::__<crate>_access!("<hash>")` imports the module as `lithia_access`, or fails naming both hashes. lithion's feature is `lithion-access`. Ports and these modules are exempt from semantic versioning (README).
+- Access. A crate built on lithia reaches ports through a module of its own, `__<crate>_access_<hash>`, compiled only with lithia's Cargo feature `<crate>-access` and hidden from the documentation. The hash is that of the outline of the module's surface: its public items, their doc comments and the values of its constants. Any change to that surface renames the module, so a crate that names the old one fails to compile; `lithia::__<crate>_access!("<hash>")` imports the module as `lithia_access`, or fails naming both hashes. The one such module today is lithion's, behind `lithion-access`; lithion's design concluded without a crate, and the module stays until `node!` offers ports itself (16). Ports and these modules are exempt from semantic versioning (README).
 
 ## 8. Pending, async and generators
 
@@ -1267,10 +1267,12 @@ Expected changes, and what they replace. None changes the API or a behaviour thi
 - An option for waiting on pending parents, such as `parents = READY | ANY`, beside `batches`, whose default keeps today's behaviour; a ghost under `disposed = PEND` would keep a waiting child waiting (3.2, 8, 10.5).
 - Writable derived nodes. Because a write is just a run, Solid-style writable memos need no new machinery (1, 8).
 - Devtools (12), and further performance work guided by the benchmarks in section 15 (11.2).
-- Variants. lithia is the general-purpose core; LiSP, a signal-processing variant with GPU-backed, eagerly caching graphs, and a GUI variant can impose what the core cannot, such as borrowing scopes (1).
+- Ports through `node!`. What `node!` returns gains its ports as fields of an inferred type, with no derive macro and no port type declared elsewhere; ports and whole nodes both serve as dependencies; a derived node's ports are derived, and a source node's ports are set like source nodes. A store is then any node with many ports, within the limits of 7.6. Multiple outputs and the syntax of stores, such as `node!(x: 0.0, y: 0.0)`, are being designed.
+- Variants. lithia is the general-purpose core and takes no usage constraints, in `node!` or in a macro beside it; a variant can impose what the core cannot, such as borrowing scopes (1). lita, a signal-processing variant with GPU-backed, eagerly caching graphs, carries its constraints in `process!`, built on `node!`; a GUI variant is to come.
 
-Two changes would alter stated behaviour, so they come as options or in a major version:
+Three changes would alter stated behaviour, so they come as options or in a major version:
 
+- Removing `#[lithia::main]`, once tasks lithia did not start can form batches too (3.5, 6.2, 17).
 - Rewiring a reclaimed node to new parents, which needs a dynamic topological order, such as Pearce and Kelly's, in place of `NodeId` order; today new parents give a new node (10.1).
 - Type-directed classification of captures inside containers, so a handle in a captured `Vec` can be read-only, once specialization or a stable equivalent allows it (4.2).
 
