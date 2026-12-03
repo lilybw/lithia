@@ -43,8 +43,11 @@ CONSTANTS
 None == 0
 Node == 1..N
 Thread == 1..T
-Captures(n) == IF n \in Body THEN Parents[n] \cup Targets[n] ELSE {}
-Supportable(n) == Creator[n] = None /\ Parents[n] # {} /\ n \in Body
+\* Constant operators over nodes are lookups in constant functions, which TLC computes once.
+CapturesF == [n \in Node |-> IF n \in Body THEN Parents[n] \cup Targets[n] ELSE {}]
+Captures(n) == CapturesF[n]
+SupportableF == [n \in Node |-> Creator[n] = None /\ Parents[n] # {} /\ n \in Body]
+Supportable(n) == SupportableF[n]
 Least(S) == CHOOSE x \in S : \A y \in S : x <= y
 
 RECURSIVE SumF(_, _)
@@ -92,18 +95,20 @@ vars == <<made, live, hold, leased, ended, anchors, support, letGo, heldBy, gen,
 Torn == ghost \ UNION {disposing[t] : t \in Thread}
 PP(n) == IF n \in Torn THEN {} ELSE Parents[n]
 
-Refs(n) ==
+\* Refs(n) with Torn passed in as Tn, which callers compute once (TLC evaluates Torn at every use).
+RefsT(n, Tn) ==
       Total(hold, n) + Total(leased, n)
-    + Cardinality({c \in live : n \in PP(c)})
-    + Cardinality({w \in (live \ Torn) \cup bodies : n \in Captures(w)})
+    + Cardinality({c \in live \ Tn : n \in Parents[c]})
+    + Cardinality({w \in (live \ Tn) \cup bodies : n \in Captures(w)})
     + (IF n \in support THEN 1 ELSE 0)
     + Cardinality({c \in live : n \in gen[c]})
     + Cardinality({t \in Thread : n \in queue[t] \cup taken[t] \cup keep[t] \cup disposing[t]})
     + Cardinality({t \in Thread : creating[t].node # None /\ Creator[creating[t].node] = n})
     + Cardinality({t \in Thread : rising[t] = n})
+Refs(n) == RefsT(n, Torn)
 
 \* A node whose last strong reference has gone can no longer be upgraded, though its Drop has not run.
-Vis == {n \in live : Refs(n) > 0}
+Vis == LET Tn == Torn IN {n \in live : RefsT(n, Tn) > 0}
 \* n \in Vis, without building Vis.
 Visible(n) == n \in live /\ Refs(n) > 0
 
@@ -199,8 +204,8 @@ Drop(t, n) ==
 \* support has let go of anything still alive; a ghost's count rises without a walk.
 Rise(R) ==
     LET A == Anchors \cup R
-        re == IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}
-    IN /\ support' = support \cup re
+    IN \E re \in {IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}} :
+       /\ support' = support \cup re
        /\ letGo' = letGo \ re
 
 \* A body clones a handle it captured: an outside handle from then on.
@@ -355,8 +360,8 @@ CreateHold(t) ==
 CreateRegister(t) ==
     /\ creating[t].node # None /\ creating[t].step = "register" /\ lock = None
     /\ LET n == creating[t].node
-           re == IF letGo # {} /\ n \in SupportedBy(Anchors, {}) THEN Rehold(n, Anchors) ELSE {}
-       IN /\ reg' = reg \cup {n}
+       IN \E re \in {IF letGo # {} /\ n \in SupportedBy(Anchors, {}) THEN Rehold(n, Anchors) ELSE {}} :
+          /\ reg' = reg \cup {n}
           /\ support' = support \cup re
           /\ letGo' = letGo \ re
     /\ creating' = [creating EXCEPT ![t] = AfterHold(creating[t])]
@@ -471,19 +476,19 @@ SweepBegin(t) ==
 \* start's exact check may give up.
 SweepEnd(t) ==
     /\ lock = t
-    /\ LET V == Vis
-           An == AnchorsIn(V)
-       IN \E fell \in SUBSET (snap \ An), gaveUp \in SUBSET taken[t],
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    /\ \E V \in {Vis} : \E An \in {AnchorsIn(V)} :
+       \E fell \in SUBSET (snap \ An), gaveUp \in SUBSET taken[t],
             rose \in SUBSET (IF FastRise THEN An \cap dipped ELSE {}) :
          LET A == ((An \ rose) \cup fell) \cap V
              B == BlockedBy(A)
              Elig == {n \in V : n \notin scoped /\ n \notin B}
              exact == FixIn(A, Elig, V)
              lost == (taken[t] \ exact) \cup (gaveUp \ A)
-             R == DownIn(lost, A, V)
-             sup == FixIn(A \cup ((support \cap V) \ R), Elig, V)
-             L == {n \in R : n \in support /\ n \notin sup}
-         IN /\ support' = support \ L
+         IN \E R \in {DownIn(lost, A, V)} :
+         LET sup == FixIn(A \cup ((support \cap V) \ R), Elig, V)
+         IN \E L \in {{n \in R : n \in support /\ n \notin sup}} :
+            /\ support' = support \ L
             /\ letGo' = letGo \cup L
             /\ keep' = [keep EXCEPT ![t] = taken[t] \cup R]
     /\ taken' = [taken EXCEPT ![t] = {}]
@@ -546,6 +551,8 @@ Next ==
     \/ \E t \in Thread : LeaseEnd(t)
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(Internal)
+\* The same steps without fairness: the models check Terminates through Progress and Acyclic under it.
+Unfair == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
 (* Properties. *)
@@ -553,7 +560,7 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(Internal)
 Quiescent ==
     /\ \A t \in Thread : Idle(t)
     /\ lock = None /\ bodies = {}
-    /\ \A n \in live : Refs(n) > 0
+    /\ LET Tn == Torn IN \A n \in live : RefsT(n, Tn) > 0
 
 \* Every anchor count is the number of outside handles.
 CountsExact == \A n \in Node : anchors[n] = Total(hold, n) + Cardinality({t \in Thread : rising[t] = n})
@@ -563,12 +570,12 @@ RefsHeld == /\ \A n \in live \ Torn : Parents[n] \cup gen[n] \subseteq live
             /\ \A w \in (live \ Torn) \cup bodies : Captures(w) \subseteq live
 
 \* Support never lets go of a node an anchor still reaches, unless it is scoped or disposed of.
-LetGoSound == [][\A n \in support \ support' : n \in scoped' \/ n \in ghost' \/ n \notin TrueSup]_vars
+LetGoSound == [][LET TS == TrueSup IN \A n \in support \ support' : n \in scoped' \/ n \in ghost' \/ n \notin TS]_vars
 
 \* Once lithia has nothing left to do, support holds exactly the supportable nodes an anchor reaches.
 NoLeak == Quiescent => support \subseteq TrueSup
 SupportHolds ==
-    Quiescent => \A n \in Vis \ ghost : (Supportable(n) /\ n \notin scoped /\ n \in TrueSup) => n \in support
+    Quiescent => LET TS == TrueSup IN \A n \in Vis \ ghost : (Supportable(n) /\ n \notin scoped /\ n \in TS) => n \in support
 
 \* A node is in its creator's generation exactly when it names that creator, and a holdover holds
 \* only keyed members of it.
@@ -583,4 +590,9 @@ OrphansDisposed == Quiescent => \A n \in live : Parents[n] # {} /\ Parents[n] \s
 GhostsReleased == \A g \in Torn : g \notin support /\ gen[g] = {} /\ hover[g] = {}
 
 Terminates == <>[]Quiescent
+
+\* Terminates without fairness. Every state is quiescent or lithia has a step left, and no behaviour
+\* changes the state forever (no cycle): a fair behaviour then ends, and ends quiescent.
+Progress == Quiescent \/ ENABLED <<Internal>>_vars
+Acyclic == <>[][UNCHANGED vars]_vars
 =============================================================================

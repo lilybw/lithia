@@ -12,7 +12,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 | Compile errors (spec §4.6), one case per row; `node!`'s expansions, one snapshot per body form | `crates/validation/tests/ui`; `crates/macro/snapshots` | `ci.yml` |
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
 | Loom models of the real engine, one module per area | `crates/test/tests/loom` | `ci.yml` at bound 3, `extended.yml` at bound 4 |
-| TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`: the quick tier on every push, the larger models to a depth bound; every model whole on pull requests, the eight largest in `extended.yml`, `MCDiamond` and `MCCutKeyed` for 270 minutes |
+| TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`: the quick tier on every push, the larger models to a depth bound; every model whole on pull requests but the largest, `MCCutKeyed`, which runs in `extended.yml` |
 | Kept mutations, cargo-mutants | `.github/scripts/mutations.py`, `.github/scripts/mutants.py` | `extended.yml`; cargo-mutants weekly, or on given files by a manual run |
 | TLA+ spec mutations, each failing its own model | `.github/scripts/tla_mutations.py` | `extended.yml`, on pull requests, nightly and weekly |
 | Stress runs of every test binary | `.github/scripts/stress.sh` | `extended.yml`, on Linux x86-64 and ARM and macOS |
@@ -34,6 +34,21 @@ replays one.
 TLC found and how to run it. Each rule its mutation tables record is kept as code in
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
+
+- Models: 60, 44 of scheduling and 16 of lifetimes, each with its distinct states and depth in
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (60 rows, the small models whole and every
+  larger one to a depth bound) takes 6 minutes of one worker; the 44 models of the ci tier, 3.8 million
+  states in all, 29 minutes; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
+  minutes).
+- Termination: each model checks the spec without fairness (`Unfair`), the invariant `Progress` (every
+  state is quiet or has a step weak fairness would force) and the property `Acyclic` (the state graph
+  has no cycle). Together they imply `Terminates`, that every fair behaviour ends with no work left,
+  which TLC checked directly until 2026-12-03 at two to three times the cost.
+- Merged steps: three bookkeeping steps of `Scheduling.tla` (the close loop's end, the drain's end, an
+  empty first-poll delivery) are taken inside the step before them, a reduction that keeps every
+  property and leaves about a fifth of each scheduling model's states.
+- Mutations: 78 rules (S1–S59 but S56, L1–L20), each failing its own model by a named property; every
+  model has at least one. The quick tier catches 70.
 
 ## Loom
 

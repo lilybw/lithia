@@ -10,15 +10,20 @@ Two TLA+ specifications of the engine, checked by TLC on the small graphs in [`m
 - [`Lifetimes.tla`](Lifetimes.tla): node lifetimes, support, sweeps, keyed nodes and disposal
   (§10.1–10.5).
 
-Each step is one lock section or one atomic operation of the engine. [`models/counts.tsv`](models/counts.tsv)
+Each step is one lock section or one atomic operation of the engine; in `Scheduling.tla`, three steps of
+a process's own bookkeeping, which no other process can tell apart from the step before them, are taken
+inside that step: the close loop's end (`Closing`), the drain's end (`EndDrain`) and an empty first-poll
+delivery (see [Merged steps](#merged-steps)). [`models/counts.tsv`](models/counts.tsv)
 gives each model's tier: the quick tier ([Running](#running)) checks every model in minutes, on each
 push of a `verify/` branch; `ci.yml` checks the others whole on pull requests and on `nightly`. The
-largest, `MCSharedTarget`, `MCWhole`, `MCDiamond`, `MCCutKeyed`, `MCCutJoinBeside`, `MCCutChildBeside`,
-`MCCutOutside` and `MCCutMixed`, run in `extended.yml`, which a release candidate must pass, so a
-failing model blocks a release. `MCDiamond` needed about four hours before the constants of rc.2: it
-finished once in CI with 26 147 949 states at depth 109 and no error. Since runners differ in speed,
-`extended.yml` stops it and `MCCutKeyed` after 270 minutes and passes them if no error was found by
-then.
+largest, `MCCutKeyed` (1 843 017 states, 17 minutes on one worker), runs in `extended.yml`, which a
+release candidate must pass, so a failing model blocks a release. Every model's whole search finishes
+since the merged steps and termination without fairness (2026-12-03): `MCDiamond` and `MCCutKeyed`
+were recorded as bounded before, explored for 270 minutes without an error, and two CI runs had ended
+`MCDiamond` at exactly 4 770 513 states, a complete search the bounded check could not tell from a
+stop. `tlc.py` still takes a bounded row (`bounded MINUTES` in `counts.tsv`): it passes only if TLC
+reached that bound without an error or finished the search, whose figures it then prints for
+`--record`; a TLC that stops early fails, with its exit status and last lines.
 
 ## Scheduling
 
@@ -107,6 +112,37 @@ most once, and every run of a keyed node's creator reclaims it at its first poll
 run starts on the fast path either, though a poll under way may still start one. The loom models and
 the edge tests cover those.
 
+### Merged steps
+
+A step that reads and writes only its process's own state (or shared state no other step reads, by
+updates that commute), and is the only step its process can take once reached, is merged into the step
+before it (Lipton's reduction): every state in which another process moves while one stands before it
+has a twin after it that every property reads alike, so TLC no longer explores both.
+
+- `CloseEnd`, the close loop's end, and a deferred function's scope token returned with it: taken in
+  `CloseStep`, `DrainEnd`, `T_AfterMark` and `T_Snap` when nothing is left to close (`Closing`,
+  `ScopeBack`).
+- `DrainEnd`, the end of `drain_deferred` (cut reruns to `hooks`, spawned tasks to `spawned`): taken in
+  `ReleaseStep`, `ResumeStep`, `FrameEnd`, `T_Mark` and `T_End` when nothing is left to release or
+  resume (`EndDrain`); the action stays for the drains `T_Start`, `T_Fin`, `T_Shut`, `T_Abandon`,
+  `H_Eval` and `D_Retire` start. It moves because each cut rerun it publishes is for an epoch its
+  process still holds a token of, and each task it spawns is not spawned elsewhere.
+- An empty `T_Rec`: `T_Snap` goes to `t_mark` at once when a first poll has nothing to deliver.
+
+`FrameEnd` itself stays a step: merged, `WaitsCounted` would read a plan as one owed release where its
+releases are several. `T_Pick` stays too: another process's drain enables it.
+
+Each merge rests on three facts: the merged half is a left mover (no other process's step reads what
+it writes before its process could, and its shared writes commute), it is its process's only step
+once reached and stays enabled, and every invariant reads the state before it as it reads the state
+after it. `HooksHeld` and `SpawnOnce`, the invariants the drain's merge needs, held on every state of
+twelve models before and after it. Termination carries over through `Progress` and `Acyclic`
+([Termination without fairness](#termination-without-fairness)), which imply that every fair
+behaviour ends quiet and stays so; `<>Quiet` alone would not, since a ghost's spawned task can leave a
+quiet state (`MCDispose`). The merges took the full ci and quick models from 5 880 502 states to
+1 288 491 (22 %). A merged step does in one step what took two or three, so a depth-bounded row
+reaches, at the same depth, every state the unmerged row reached or its twin, and more.
+
 ### Properties
 
 | Property | Meaning |
@@ -132,63 +168,68 @@ the edge tests cover those.
 | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
 | `DeferAfterChanges` | A deferred function fires only once every node its batch's writes reached, as `AbsorbedReleased` counts them, has released a run started after the change. |
 | `DefersRan` | When the scope's count is zero, every deferred function has run and delivered its writes. |
-| `Terminates` | Under weak fairness, every behaviour reaches a state with no work left. |
+| `Terminates` | Under weak fairness, every behaviour reaches a state with no work left. Checked as `Progress` and `Acyclic` together, which imply it. |
+| `Progress` | Every state is quiet or has a step some process's weak fairness forces (`ENABLED <<ProcNext(p)>>_vars`; `Tell` is not fair, so it does not count). |
+| `Acyclic` | Under `Unfair`, the spec without fairness, no behaviour changes the state forever: the state graph has no cycle. With `Progress`, a fair behaviour ends, in a quiet state. |
 
 ### Models
 
 | Model | Graph and load | States |
 | --- | --- | --: |
-| `MCDiamond` | A diamond under two outside writes: glitch freedom, supersession and handover. One side never changes its value. | `extended.yml` |
-| `MCSupersede` | A chain of synchronous nodes under two outside writes. | 50 769 |
-| `MCAsyncChain` | The same with an async middle node that polls twice: child epochs and protected runs. | 775 839 |
-| `MCSharedTarget` | Two runs serving one epoch write the same source, whose region is a chain. | `extended.yml` |
-| `MCWriteBack` | A body writes its own parent beside a join (Case P): cuts and cut reruns. | 1 277 |
-| `MCBinding` | A two-way binding of two sources: a write cycle through two writers. | 1 051 |
-| `MCAbsorb` | Two writers, each writing one parent of a join: a run started for one write reads the other before that write's epoch reaches it. | 53 761 |
-| `MCRecover` | An async node whose value changes and that may panic at any poll, under two writes: its child (`resilience = NONE`) fails while it is failed, and reruns once it recovers with a new value. | 538 407 |
-| `MCResilience` | The same with a grandchild under `resilience = PARTIAL` on both, and values that never change, so a recovered child is restored without a run. | 116 805 |
-| `MCWhole` | A `batches = WHOLE` join of a source and an async node on it, under two writes: an epoch that becomes ready while the other still waits is deferred, and the run takes both. | 4 278 523 |
-| `MCGenerator` | A generator on a source, under two writes: an item keeps the run's epochs open until it ends, and a yield ends a replacement run's protection. | 264 669 |
-| `MCCreator` | A source read by a creator and by the node its run created, under two writes: the created node waits while its creator may still replace it. | 377 877 |
-| `MCCreatorFramed` | The same with the created node under `batches = WHOLE`, so the writes are framed: the creator's one-step end wakes the node it gated. | 404 647 |
-| `MCReflow` | A write to a source and a reflow of the async node below it: the node reruns, a run already under way is waited for, and the child sees the reflow as a change. | 1 101 432 |
-| `MCReflowSync` | The same with a synchronous middle node: a reflow reaching it while its run is in flight waits for that run, which ends at its first poll in one step and must start a follow-up run. | 60 906 |
-| `MCReflowBack` | A child whose body reflows its parent (Case P with a reflow): the parent reruns on the child's chain, and the child, cut, reruns once the epoch settles. | 685 |
-| `MCDispose` | Disposing of a node a write reaches: its run is torn down, the child it fails (`disposed = FAIL`, `resilience = NONE`) fails, and the other survivor reruns. | 179 979 |
-| `MCCreate` | A node created from outside below an async node a write reaches (Case N): its entries in the epochs its parent still owes wait for its seed, and it runs its first run. | 262 058 |
-| `MCCreateFramed` | The same with its parent under `batches = WHOLE`, so the source's region is not solo and the write is framed: the new node's entries wait on the counted obligations its parent still owes. | 88 344 |
-| `MCCreateRun` | A node its creator's run creates, reading the creator, under two writes: it is seeded in the epochs the run serves, waits on the creator there, and starts once decided. | 136 773 |
-| `MCKeyedRerun` | A keyed node without parents that its creator's runs reclaim, under two writes: it waits until reclaimed, and a reclaim with new captures reruns it, also while a run of its is under way. | 81 225 |
-| `MCBlock` | An async source block, created from outside, and its child, under a write: the write stops the block, before it starts or while it runs, and its late items are discarded. | 30 034 |
-| `MCDefer` | A writer of a source an async node reads defers a function that writes the source again: the function runs once the writer's epoch has settled, and `flush` waits for it. | 821 |
-| `MCShutdown` | An async node and its child (`resilience = NONE`) under a write while the runtime shuts down: dropped tasks give their nodes up, which fail, their children fail with them, and `flush` returns. | 1 033 |
-| `MCCutChain` | A source over a reader and its child under two writes: each write goes unframed, its wave opening entries as it goes, and a reader keeping its value stops it. | 50 769 |
-| `MCCutJoin` | Case N: a run an unframed write released creates a join of its node and that node's child while the wave is on its way to the child; the link frames the wave again. | 1 328 |
-| `MCCutChild` | Case N with one parent: the created node's parent is still to be reached by the wave, and its seed lands in the wave's epoch. | 1 295 |
-| `MCCutKeyed` | A keyed node in the region, reclaimed with new captures by the run of a second write: its refresh seed frames the wave again. | `extended.yml` |
-| `MCCutWriteBack` | A body in the region writes the region's source again, framing the epoch over the wave's uncounted work. | 947 |
-| `MCCutReflow` | A body reflows a node of the region in the wave's epoch. | 59 764 |
-| `MCCutAbsorb` | A source and its reader under three writes: a run for the first reads the second and the third supersedes it, so the second's uncounted release finds its change in the handover. | `extended.yml` |
-| `MCLanding` | `MCCutChain` with `Landing` on: a run of the reader may read the second write while it lands, before its stamp. | 51 752 |
-| `MCCutFail` | A node that may panic over a child under `resilience = NONE` and a grandchild under `PARTIAL`, under two writes: an uncounted release still tells them. | 13 533 |
-| `MCCutJoinBeside`, `MCCutChildBeside` | `MCCutJoin` and `MCCutChild` with the creator beside the region, not in its chain. | `extended.yml` |
-| `MCCutOutside` | A join in the region created from outside while the wave is on its way. | `extended.yml` |
-| `MCCutMixed` | One batch writes a solo source and a source over a diamond. | `extended.yml` |
-| `MCPorts` | A source with two ports, a reader of each and their join, under a write and one its batch defers: each write changes some ports, the join frames the writes. | 81 718 |
-| `MCPortsCut` | A source with two ports and a reader of each, a solo region, under two racing writes: uncounted releases open a reader's entry only for a change of its port. | 479 857 |
-| `MCPortsAsync` | An async reader of one port of a source with two, under two racing writes: a change of the other port while its run is in flight neither supersedes it nor starts another. | 85 321 |
-| `MCPortsDerived` | A derived node with two ports over a source, a reader of each and their join, under a write and one its batch defers: a run changes some of its ports. | 12 944 |
-| `MCPortsRecover` | A child (`resilience = NONE`) of a node that may panic and of one port of a source, under a write and one its batch defers: once the failing parent recovers unchanged, the child reruns only if its port changed. | 5 971 |
-| `MCPortsTold` | A derived node with two ports that tells, under a write: a reader of its status port and a child reading its value ports by default. | 17 087 |
-| `MCPortsToldFail` | `MCPortsTold` with a node that may panic, so failures are delivered beside told changes. | 18 641 |
-| `MCPortsToldSource` | A source with two ports that tells, its status reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 11 590 |
-| `MCPortsToldAsync` | An async node with a port that tells, whose runs suspend: a reader of its status port and a reader of its value port and status port. | 459 593 |
+| `MCDiamond` | A diamond under two outside writes: glitch freedom, supersession and handover. One side never changes its value. | 637 673 |
+| `MCAsyncChain` | A chain of three nodes under two outside writes, the middle one async and polling twice: child epochs and protected runs. | 156 845 |
+| `MCSharedTarget` | Two runs serving one epoch write the same source, whose region is a chain. | 180 238 |
+| `MCWriteBack` | A body writes its own parent beside a join (Case P): cuts and cut reruns. | 335 |
+| `MCBinding` | A two-way binding of two sources: a write cycle through two writers. | 322 |
+| `MCAbsorb` | Two writers, each writing one parent of a join: a run started for one write reads the other before that write's epoch reaches it. | 11 989 |
+| `MCRecover` | An async node whose value changes and that may panic at any poll, under two writes: its child (`resilience = NONE`) fails while it is failed, and reruns once it recovers with a new value. | 117 693 |
+| `MCResilience` | The same with a grandchild under `resilience = PARTIAL` on both, and values that never change, so a recovered child is restored without a run. | 43 989 |
+| `MCWhole` | A `batches = WHOLE` join of a source and an async node on it, under two writes: an epoch that becomes ready while the other still waits is deferred, and the run takes both. | 580 831 |
+| `MCGenerator` | A generator on a source, under two writes: an item keeps the run's epochs open until it ends, and a yield ends a replacement run's protection. | 60 329 |
+| `MCCreator` | A source read by a creator and by the node its run created, under two writes: the created node waits while its creator may still replace it. | 81 173 |
+| `MCCreatorFramed` | The same with the created node under `batches = WHOLE`, so the writes are framed: the creator's one-step end wakes the node it gated. | 97 563 |
+| `MCReflow` | A write to a source and a reflow of the async node below it: the node reruns, a run already under way is waited for, and the child sees the reflow as a change. | 220 005 |
+| `MCReflowSync` | The same with a synchronous middle node: a reflow reaching it while its run is in flight waits for that run, which ends at its first poll in one step and must start a follow-up run. | 12 135 |
+| `MCReflowBack` | A child whose body reflows its parent (Case P with a reflow): the parent reruns on the child's chain, and the child, cut, reruns once the epoch settles. | 206 |
+| `MCDispose` | Disposing of a node a write reaches: its run is torn down, the child it fails (`disposed = FAIL`, `resilience = NONE`) fails, and the other survivor reruns. | 39 329 |
+| `MCCreate` | A node created from outside below an async node a write reaches (Case N): its entries in the epochs its parent still owes wait for its seed, and it runs its first run. | 56 240 |
+| `MCCreateFramed` | The same with its parent under `batches = WHOLE`, so the source's region is not solo and the write is framed: the new node's entries wait on the counted obligations its parent still owes. | 20 065 |
+| `MCCreateRun` | A node its creator's run creates, reading the creator, under two writes: it is seeded in the epochs the run serves, waits on the creator there, and starts once decided. | 31 705 |
+| `MCKeyedRerun` | A keyed node without parents that its creator's runs reclaim, under two writes: it waits until reclaimed, and a reclaim with new captures reruns it, also while a run of its is under way. | 16 689 |
+| `MCBlock` | An async source block, created from outside, and its child, under a write: the write stops the block, before it starts or while it runs, and its late items are discarded. | 6 433 |
+| `MCDefer` | A writer of a source an async node reads defers a function that writes the source again: the function runs once the writer's epoch has settled, and `flush` waits for it. | 208 |
+| `MCShutdown` | An async node and its child (`resilience = NONE`) under a write while the runtime shuts down: dropped tasks give their nodes up, which fail, their children fail with them, and `flush` returns. | 398 |
+| `MCCutChain` | A source over a reader and its child under two writes: each write goes unframed, its wave opening entries as it goes, and a reader keeping its value stops it. | 10 833 |
+| `MCCutJoin` | Case N: a run an unframed write released creates a join of its node and that node's child while the wave is on its way to the child; the link frames the wave again. | 456 |
+| `MCCutChild` | Case N with one parent: the created node's parent is still to be reached by the wave, and its seed lands in the wave's epoch. | 434 |
+| `MCCutKeyed` | A keyed node in the region, reclaimed with new captures by the run of a second write: its refresh seed frames the wave again. | 1 843 017 |
+| `MCCutWriteBack` | A body in the region writes the region's source again, framing the epoch over the wave's uncounted work. | 246 |
+| `MCCutReflow` | A body reflows a node of the region in the wave's epoch. | 14 390 |
+| `MCCutAbsorb` | A source and its reader under three writes: a run for the first reads the second and the third supersedes it, so the second's uncounted release finds its change in the handover. | 98 446 |
+| `MCLanding` | `MCCutChain` with `Landing` on: a run of the reader may read the second write while it lands, before its stamp. | 11 202 |
+| `MCCutFail` | A node that may panic over a child under `resilience = NONE` and a grandchild under `PARTIAL`, under two writes: an uncounted release still tells them. | 4 145 |
+| `MCCutJoinBeside`, `MCCutChildBeside` | `MCCutJoin` and `MCCutChild` with the creator beside the region, not in its chain. | 31 388, 16 302 |
+| `MCCutOutside` | A join in the region created from outside while the wave is on its way. | 58 676 |
+| `MCCutMixed` | One batch writes a solo source and a source over a diamond. | 16 389 |
+| `MCPorts` | A source with two ports, a reader of each and their join, under a write and one its batch defers: each write changes some ports, the join frames the writes. | 7 293 |
+| `MCPortsCut` | A source with two ports and a reader of each, a solo region, under two racing writes: uncounted releases open a reader's entry only for a change of its port. | 105 321 |
+| `MCPortsAsync` | An async reader of one port of a source with two, under two racing writes: a change of the other port while its run is in flight neither supersedes it nor starts another. | 24 257 |
+| `MCPortsDerived` | A derived node with two ports over a source, a reader of each and their join, under a write and one its batch defers: a run changes some of its ports. | 1 681 |
+| `MCPortsRecover` | A child (`resilience = NONE`) of a node that may panic and of one port of a source, under a write and one its batch defers: once the failing parent recovers unchanged, the child reruns only if its port changed. | 1 137 |
+| `MCPortsToldFail` | A derived node with two ports that tells and may panic, under a write: a reader of its status port and a child reading its value ports by default; failures are delivered beside told changes. | 5 210 |
+| `MCPortsToldSource` | A source with two ports that tells, its status reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 1 954 |
+| `MCPortsToldAsync` | An async node with a port that tells, whose runs suspend: a reader of its status port and a reader of its value port and status port. | 110 908 |
 
 States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
-`CutOff` on. `MCDiamond`, `MCSharedTarget`, `MCWhole` and the `MCCut…` models so marked are too large
-to explore outside `extended.yml`. The `MCCut…` models name the cut-off's cases, whose sources are
-solo; the others' writes are cut off too wherever their sources are solo: `MCSupersede` and
-`MCCutChain` explore the same number of states.
+`CutOff` on and the steps of [Merged steps](#merged-steps) merged. The `MCCut…` models name the cut-off's cases, whose sources are
+solo; the others' writes are cut off too wherever their sources are solo. One model per state space:
+`MCSupersede` (a synchronous chain under two writes) explored exactly `MCCutChain`'s states and
+`MCPortsTold` the behaviours of `MCPortsToldFail` without a panic, so both were removed on 2026-12-02
+and their rules moved to those models (the tables give the states on the new model). Each model's
+`MaxEpochs` is the number of epoch ids its behaviours use, and `MaxHooks` is 0 where no cut rerun is
+ever made: an audit of every reachable state set them on 2026-12-02, leaving every count as it was.
+`MCWhole`, `MCDiamond` and `MCCutKeyed` keep larger bounds. A model whose behaviours change needs its
+bounds checked again: `NoAnomaly` fails when an epoch id or a hook slot runs out.
 
 ### Findings
 
@@ -208,7 +249,7 @@ The fix for the first and third: a child counts the releases each parent owes it
 reaches exactly the children its framing counted. For the second, the run that takes over a superseded
 run's epochs releases with the stamp of the item it published. Undoing either fix in the model fails it
 again: waits that do not count break `NoStuckWait` on `MCSharedTarget`, and dropping the successor's
-stamp breaks `ScopeConsistent` on `MCSupersede`.
+stamp breaks `ScopeConsistent` on `MCCutChain`.
 
 The architectural review of 2026-11-22 found a fourth, which the model missed because `ScopeConsistent`
 checks only that runs started: a run started after a write, but before the write's epoch reached its
@@ -283,19 +324,20 @@ Modelling a run's end in one lock section (`OneEnd`, 2026-11-30, scheduling rese
 cut-off (`CutOff`, 2026-11-30, research H16) found one fault, in H16's own design before adoption: a
 seed upgraded a runnable entry that then ran before its children were framed (`NoStuckWait` on
 `MCCutReflow`); the seed decides such an entry again once its children are framed. Undoing their
-rules, on the models as they are (both constants on):
+rules, on the models as they are (both constants on; states and times as for the 2026-12-03 tables
+below):
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| The one-step end wakes the nodes the run gated | `Terminates` | `MCCreatorFramed` | 181 188, 5 min |
-| The one-step end queues a follow-up run (D2) | `Terminates` | `MCReflowSync` | 38 673, 2 min |
-| A link frames the waves under way at its parents' roots again (Case N) | `NoGlitch` | `MCCutJoin` | 526, 1 s |
-| Both re-framings, on a link and on a seed: the wave is only forgotten | `NoGlitch` | `MCCutChild` | 390, 1 s |
-| A seed frames the wave of its node's root again | `NoGlitch` | `MCCutKeyed` | 58 602, 30 s |
-| Framing upgrades the uncounted entries and records it meets | `ScopeConsistent` | `MCCutJoin`, `MCCutWriteBack` | 637, 415; 1 s |
-| A link counts only counted obligations | `WaitsCounted` | `MCCutJoin` | 14, 1 s |
-| An uncounted release opens an entry for a child whose resilience sees failures | `ResilienceConsistent` | `MCCutFail` | 4 682, 3 s |
-| A seed that upgrades a runnable entry decides it again after framing | `NoStuckWait` | `MCCutReflow` | 1 410, 2 s |
+| The one-step end wakes the nodes the run gated | `Progress` | `MCCreatorFramed` | 32 521, 12 s |
+| The one-step end queues a follow-up run (D2) | `Progress` | `MCReflowSync` | 3 108, 2 s |
+| A link frames the waves under way at its parents' roots again (Case N) | `NoGlitch` | `MCCutJoin` | 289, 1 s |
+| Both re-framings, on a link and on a seed: the wave is only forgotten | `NoGlitch` | `MCCutChild` | 215, 1 s |
+| A seed frames the wave of its node's root again | `NoGlitch` | `MCCutKeyed` | 27 852, 14 s |
+| Framing upgrades the uncounted entries and records it meets | `ScopeConsistent` | `MCCutJoin`, `MCCutWriteBack` | 262, 1 s; 415 at 2026-12-01 |
+| A link counts only counted obligations | `WaitsCounted` | `MCCutJoin` | 11, 1 s |
+| An uncounted release opens an entry for a child whose resilience sees failures | `ResilienceConsistent` | `MCCutFail` | 1 664, 2 s |
+| A seed that upgrades a runnable entry decides it again after framing | `NoStuckWait` | `MCCutReflow` | 1 051, 2 s |
 
 H16 found, with `OneEnd` off, that removing the seed's re-framing alone fails neither `MCCutChild`
 nor `MCCutReflow` (the link frames the wave already in the first, and the second writes from bodies,
@@ -303,33 +345,38 @@ so it checks no glitch), and removing the link's for single-parent nodes fails n
 `MCCutChild` (the seed's catches it): each covers the other there, and only `MCCutKeyed`, a node
 seeded in the wave's epoch with no link before, needs the seed's alone.
 
-Every rule undone in the tables above still fails a model with both constants on (2026-12-01, on
-two shared cores, where TLC's time is given; the states are those explored when it stopped):
+Every rule undone in the tables above still fails a model with both constants on. In this table and
+those after it, the states and time are those of `tla_mutations.py` on the rule's own model, on one
+worker, on 2026-12-03, with the [merged steps](#merged-steps) and [termination without
+fairness](#termination-without-fairness): the states TLC had explored when it met the violation,
+fewer than before the merged steps for most rules. The rules that failed only `Terminates` fail
+`Progress`, at the first stuck state. A figure dated 2026-12-01 is for a model no rule of the script
+names, from that day's spec.
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| Waits count each release a parent owes (finding 1) | `NoStuckWait` | `MCSharedTarget` | 12 189, 7 s |
-| A successor releases with its predecessor's stamp (finding 2) | `ScopeConsistent` | `MCSupersede` | 25 372, 14 s |
-| An absorbed change joins the run in flight (finding 4) | `AbsorbedReleased` | `MCAbsorb` | 3 269, 3 s |
-| A late failure tells the children | `ResilienceConsistent` | `MCRecover` | 19 117, 10 s |
-| An absorbed change joins a handover | `AbsorbedReleased` | `MCWhole` | 775 477, 6.5 min |
-| A walk skips a ghost parent | `NoStuckWait` | `MCDispose` | 144, 1 s |
-| Survivors rerun | `ResilienceConsistent` | `MCDispose` | 148, 1 s |
-| A whole node's run waits while an entry of it does | `WholeTogether` | `MCWhole` | 5 006, 4 s |
-| A yield keeps the run's tokens | `YieldsHeld` | `MCGenerator` | 5 813, 3 s |
-| A gated node does not start | `CreatorFirst` | `MCCreator` | 113, 1 s |
-| Settling, joining and finishing wake gated nodes | `Terminates` | `MCCreator` | 303 813, 9 min |
-| A reflow makes its node run | `ReflowRan` | `MCReflowBack` | 435, 1 s |
-| A shutdown tells the children of the dropped run's epochs | `ResilienceConsistent` | `MCShutdown` | 370, 1 s |
-| A node decides nothing before its seed | `SeededFirst` | `MCCreate` | 1 243, 1 s |
-| Linking opens entries in the epochs a parent still owes | `ScopeConsistent` | `MCCreateFramed` | 16 122, 9 s |
-| A poll's creations are delivered with its batch | `Terminates` | `MCCreateRun` | 14 661, 20 s |
-| A keyed node waits until its creator's run reclaims it | `CreatorFirst` | `MCKeyedRerun` | 18 817, 9 s |
-| A reclaim with new captures reruns its node | `RefreshRan` | `MCKeyedRerun` | 588, 1 s |
-| A write cancels the block's run | `BlocksStop` | `MCBlock` | 119, 1 s |
-| A run start closes a stopped block's epochs | `BlocksStop` | `MCBlock` | 116, 1 s |
-| A deferred function fires once its epoch has settled | `DeferAfterChanges` | `MCDefer` | 7, 1 s |
-| A deferred function holds a scope token until its writes are delivered | `TreeCounts`, and `DefersRan` without it | `MCDefer` | 35, 1 s |
+| Waits count each release a parent owes (finding 1) | `NoStuckWait` | `MCSharedTarget` | 8 155, 4 s |
+| A successor releases with its predecessor's stamp (finding 2) | `ScopeConsistent` | `MCCutChain` | 9 120, 5 s |
+| An absorbed change joins the run in flight (finding 4) | `AbsorbedReleased` | `MCAbsorb` | 1 730, 2 s |
+| A late failure tells the children | `ResilienceConsistent` | `MCRecover` | 6 299, 4 s |
+| An absorbed change joins a handover | `AbsorbedReleased` | `MCWhole` | 262 184, 2.1 min |
+| A walk skips a ghost parent | `NoStuckWait` | `MCDispose` | 146, 1 s |
+| Survivors rerun | `ResilienceConsistent` | `MCDispose` | 102, 1 s |
+| A whole node's run waits while an entry of it does | `WholeTogether` | `MCWhole` | 2 966, 3 s |
+| A yield keeps the run's tokens | `YieldsHeld` | `MCGenerator` | 2 090, 2 s |
+| A gated node does not start | `CreatorFirst` | `MCCreator` | 82, 1 s |
+| Settling, joining and finishing wake gated nodes | `Progress` | `MCCreator` | 56 711, 21 s |
+| A reflow makes its node run | `ReflowRan` | `MCReflowBack` | 138, 1 s |
+| A shutdown tells the children of the dropped run's epochs | `ResilienceConsistent` | `MCShutdown` | 165, 1 s |
+| A node decides nothing before its seed | `SeededFirst` | `MCCreate` | 700, 2 s |
+| Linking opens entries in the epochs a parent still owes | `ScopeConsistent` | `MCCreateFramed` | 5 676, 4 s |
+| A poll's creations are delivered with its batch | `Progress` | `MCCreateRun` | 3 103, 3 s |
+| A keyed node waits until its creator's run reclaims it | `CreatorFirst` | `MCKeyedRerun` | 6 117, 3 s |
+| A reclaim with new captures reruns its node | `RefreshRan` | `MCKeyedRerun` | 273, 1 s |
+| A write cancels the block's run | `BlocksStop` | `MCBlock` | 71, 1 s |
+| A run start closes a stopped block's epochs | `BlocksStop` | `MCBlock` | 70, 1 s |
+| A deferred function fires once its epoch has settled | `DeferAfterChanges` | `MCDefer` | 6, 1 s |
+| A deferred function holds a scope token until its writes are delivered | `TreeCounts`, and `DefersRan` without it | `MCDefer` | 3, 1 s |
 
 A review of rc.2 (2026-12-01) found that `AbsorbedReleased` and `DeferAfterChanges` checked only the
 written node's children, and `ScopeConsistent` one count for every scope at once, so no property saw a
@@ -369,15 +416,13 @@ checks the handover under the cut-off.
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| An uncounted release opens an entry while the child's version is newer than its change (1) | `AbsorbedReleased` | `MCCutChain`, `MCSupersede` | 2 018, 3 s |
-| An entry a run takes or joins releases with a newer version (2) | `AbsorbedReleased` | `MCCutChain`, `MCSupersede` | 26 013, 56 s |
-| An uncounted release opens an entry while a run or handover of the child owes an epoch | `AbsorbedReleased` | `MCCutChain` | 917, 2 s |
-| An absorbed change joins a handover, unframed | `AbsorbedReleased` | `MCCutAbsorb` | 343 635, 11 min |
-| An absorbed change joins the run in flight (finding 4, rerun) | `AbsorbedReleased` | `MCAbsorb` | 3 319, 6 s |
-| A value is readable only once its stamp is taken (3, `ReadsStamped`) | `AbsorbedReleased` | `MCLanding` | 58 732, 92 s |
+| An uncounted release opens an entry while the child's version is newer than its change (1) | `AbsorbedReleased` | `MCCutChain` | 959, 2 s |
+| An entry a run takes or joins releases with a newer version (2) | `AbsorbedReleased` | `MCCutChain` | 6 283, 4 s |
+| An uncounted release opens an entry while a run or handover of the child owes an epoch | `AbsorbedReleased` | `MCCutChain` | 433, 2 s |
+| An absorbed change joins a handover, unframed | `AbsorbedReleased` | `MCCutAbsorb` | 78 580, 26 s |
+| An absorbed change joins the run in flight (finding 4, rerun) | `AbsorbedReleased` | `MCAbsorb` | 1 730, 2 s |
+| A value is readable only once its stamp is taken (3, `ReadsStamped`) | `AbsorbedReleased` | `MCLanding` | 14 636, 6 s |
 
-The rows of the H16 table above for links, resilience and seeds fail as before (`MCCutJoin` 26 and
-526, `MCCutFail` 4 682, `MCCutReflow` 1 432 states).
 
 Two rules guard framed regions only, and stop failing models whose sources are solo, so each
 has a twin of its old model whose source is not: linking opens entries only for counted obligations,
@@ -386,25 +431,25 @@ end's wake fails nothing in `MCCreator`, `MCCreateRun` or `MCKeyedRerun`, whose 
 `MCCreateFramed` and `MCCreatorFramed` put a node under `batches = WHOLE`, which makes the source's
 region not solo, and fail again.
 
-Ports (2026-12-01, spec 7.6; research/ports) found no fault. Undoing their rules, on
-two shared cores:
+Ports (2026-12-01, spec 7.6; research/ports) found no fault. Undoing their rules:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| A release to a port reader carries the change of the ports it reads | `PortsPrecise` | `MCPortsCut`, `MCPorts`, `MCPortsDerived`, `MCPortsAsync` | 650, 63, 145, 539; 2-3 s |
-| The same, but no change at all reaches a port reader | `ScopeConsistent` | `MCPortsCut`, `MCPortsDerived` | 364, 1 614; 3-6 s |
-| The same | `AbsorbedReleased` | `MCPorts` | 65, 2 s |
-| Recovery compares the versions of the ports read | `PortsPrecise` | `MCPortsRecover` | 3 533, 8 s |
-| A release hands none only if the read ports' change is older than its own, as well as seen | `AbsorbedReleased` | `MCPortsAsync`, `MCPortsCut` | 4 628, 19 066; 8-26 s |
+| A release to a port reader carries the change of the ports it reads | `PortsPrecise` | `MCPortsDerived`; `MCPorts`, `MCPortsAsync` | 91, 1 s; 63, 539 at 2026-12-01 |
+| The same, but no change at all reaches a port reader | `ScopeConsistent` | `MCPortsCut` | 364 at 2026-12-01 |
+| The same | `AbsorbedReleased` first, and `ScopeConsistent` without it | `MCPortsDerived` | 105, 1 s; 517 without `AbsorbedReleased` |
+| The same | `AbsorbedReleased` | `MCPorts` | 62, 1 s |
+| Recovery compares the versions of the ports read | `PortsPrecise` | `MCPortsRecover` | 838, 2 s |
+| A release hands none only if the read ports' change is older than its own, as well as seen | `AbsorbedReleased` | `MCPortsAsync`; `MCPortsCut` | 2 906, 2 s; 19 066 at 2026-12-01 |
 
 Reserved ports (2026-12-01, spec 7.6; research/ports) found no fault. Undoing their rules:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCPortsTold`, `MCPortsToldFail` | 784, 859; 3-4 s |
-| Every child of a node that tells is filtered | `PortsPrecise` | `MCPortsTold` | 895, 3 s |
-| A child naming no ports of a node that tells reads its value ports | `ScopeConsistent` | `MCPortsTold` | 694, 3 s |
-| The same | `AbsorbedReleased` | `MCPortsToldSource` | 23, 1 s |
+| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCPortsToldFail` | 527, 1 s |
+| Every child of a node that tells is filtered | `PortsPrecise` | `MCPortsToldFail` | 615, 2 s |
+| A child naming no ports of a node that tells reads its value ports | `ScopeConsistent` | `MCPortsToldFail` | 378, 1 s |
+| The same | `AbsorbedReleased` | `MCPortsToldSource` | 35, 1 s |
 
 In `MCPortsToldSource` undoing the first two fails nothing: a write is always a change of some value
 port, so the status reader runs for it whether or not its release carries the told stamp, and a child
@@ -443,6 +488,28 @@ model, 2026-12-01):
 So the value form catches every glitch the obligation form catches that publishes a wrong value, and
 what it lets pass, a run started early on values that happen to be current, the other invariants
 catch when it matters. Both forms stay in the spec, chosen by `CutOff`.
+
+Every model has a rule of its own (2026-12-02). Thirteen models no table above named got one: a rule
+the model exists to check, or a rule above on a model that checks it too, rerun there (`MCPortsCut`
+was named beside the model the code ran). The frame rule is the one the
+`NoGlitch` comparison above found on `MCDiamond`.
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A frame that meets an entry already open adds a wait | `ScopeConsistent` | `MCDiamond` | 47 221, 23 s |
+| A reflow makes its node run | `ReflowRan` | `MCReflow` | 1 385, 2 s |
+| A later poll's item reaches the epochs the run served through child epochs | `ScopeConsistent` | `MCAsyncChain` | 4 032, 3 s |
+| A release to a port reader carries the change of the ports it reads | `PortsPrecise` | `MCPortsCut` | 558, 2 s |
+| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCPortsToldAsync` | 314, 1 s |
+| A link frames the waves under way at its parents' roots again | `NoGlitch` | `MCCutOutside`, `MCCutJoinBeside` | 2 655, 862; 2-3 s |
+| Both re-framings, on a link and on a seed | `NoGlitch` | `MCCutChildBeside` | 2 111, 2 s |
+| Only a batch's solo sources go unframed | `NoGlitch` | `MCCutMixed` | 2 803, 3 s |
+| A node its parents no longer fail is restored | `ResilienceConsistent` | `MCResilience` | 32 077, 16 s |
+| A settled epoch starts its cut reruns | `ScopeConsistent` | `MCWriteBack`, `MCBinding`, `MCCutWriteBack` | 240, 306, 117; 1-2 s |
+
+Two rules first tried did not fail in 12 minutes: a replacement run's first item reaching epochs its
+predecessor released (`MCAsyncChain`, 256 000 states) and filtering every child of a node that tells
+(`MCPortsToldAsync`, 374 776 states).
 
 ## Lifetimes
 
@@ -492,7 +559,9 @@ tests cover those.
 | `GenerationsExact` | A node is in its creator's generation exactly when it names that creator, and a holdover holds only keyed members of it. |
 | `GhostsReleased` | A torn-down ghost holds nothing, and support never holds it. |
 | `OrphansDisposed` | Once lithia has nothing left to do, a node whose parents are all ghosts is a ghost too. |
-| `Terminates` | Under weak fairness, every behaviour reaches a state with nothing left to do. |
+| `Terminates` | Under weak fairness, every behaviour reaches a state with nothing left to do. Checked as `Progress` and `Acyclic` together, which imply it. |
+| `Progress` | Every state is quiescent or lithia has a step left (`ENABLED <<Internal>>_vars`; outside steps are not fair, so they do not count). |
+| `Acyclic` | Under `Unfair`, the spec without fairness, no behaviour changes the state forever: the state graph has no cycle. With `Progress`, a fair behaviour ends quiescent and stays so. |
 
 ### Models
 
@@ -571,6 +640,26 @@ written. Undoing each part of it fails the model:
 | Only a parent that anchors lets a fall skip its sweep, not one support holds | `NoLeak` | `MCSkip` | 4 s |
 | No fall skips its sweep once a node has been scoped | `NoLeak` | `MCScopedFast` | 12 s |
 
+Each model with no rule above got one (2026-12-02): the v0.4.0.2 fixes the findings name, as code,
+and each base model's rule on its `…Fast` twin, which exists to show that `FastRise` and
+`SkipSupported` keep what the base model checks.
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A rise walks from its node when support has let go of a node alive | `SupportHolds` | `MCReturn`, `MCReturnFast` | 2 589, 2 213; 2 s |
+| A sweep trusts no node support holds inside the region it searches | `NoLeak` | `MCReturn` | 751, 2 s |
+| A walk continues past the node it starts from | `SupportHolds` | `MCScoped` | 28 019, 11 s |
+| A new writer holds again what support let go of downstream | `SupportHolds` | `MCWriter`, `MCWriterFast` | 18 780, 15 037; 9-10 s |
+| A generation holds its members | `RefsHeld` | `MCGeneration`, `MCGenerationFast` | 309, 299; 1-2 s |
+| A run's end sweeps the holdover it releases | `NoLeak` | `MCKeyedFast` | 37 575, 19 s |
+| Creation holds no ghost | `GhostsReleased` | `MCDisposalFast` | 9 623, 5 s |
+| A teardown disposes of a late child whose parents are all ghosts | `OrphansDisposed` | `MCLateChildFast` | 725, 2 s |
+
+A creator's next run sweeping the members it releases fails nothing in `MCGeneration` or
+`MCGenerationFast` (68 491 and 90 428 states): the released node's parent is its creator's parent,
+the only anchor there, so a creator that can run is reached through it and the node it releases is
+still reached through the same parent.
+
 ## Running
 
 [`tlc.sh`](tlc.sh) fetches the TLA+ tools' current release (v1.8.0; v1.7.4 takes hours over
@@ -585,30 +674,69 @@ cd docs/tla/models
 CI runs each model through [`.github/scripts/tlc.py`](../../.github/scripts/tlc.py), which also checks its
 distinct states and depth against [`models/counts.tsv`](models/counts.tsv): a change to a spec or a model
 that moves a count fails until `tlc.py MODEL --record` records the new figures, in the same commit and
-with the reason; `tlc.py --record-from LOG` records them from a CI job's log. `MCDiamond` and
-`MCCutKeyed` are recorded as bounded: TLC explores them for 270 minutes.
+with the reason; `tlc.py --record-from LOG` records them from a CI job's log.
+
+### Termination without fairness
+
+Checked as written, `Terminates` took most of a full search: under per-process weak fairness TLC
+evaluates `ENABLED` for every process in every state and keeps every fairness condition in the
+behaviour graph, 2.6 to 2.9 times the time of the same search with the invariants alone. Every model
+therefore checks it as two properties that together imply it, under `Unfair`, the spec without
+fairness (the state space is the same, so no count moves):
+
+- `Progress`, an invariant: every state is quiet, or some fair action has a step that changes the
+  state (`ENABLED <<ProcNext(p)>>_vars`, Lifetimes `ENABLED <<Internal>>_vars`; `Tell` and the outside
+  actions are not fair and do not count);
+- `Acyclic == <>[][UNCHANGED vars]_vars`: no behaviour changes the state forever, which in a finite
+  graph means it has no cycle.
+
+With no cycle every behaviour of `Spec` ends, stuttering in a state where weak fairness leaves no
+fair step enabled, and `Progress` makes that state quiet. The pair is stronger than `Terminates`: it
+rejects every cycle, not only those a fair behaviour can keep to, and (Scheduling) a stuck state reached
+after a quiet one. A rule that only `Terminates` caught now fails `Progress`, at the first stuck state
+in breadth-first order rather than after the whole graph. With no fairness left, the liveness part is
+a cycle check on the behaviour graph and costs little, so the full models can run their temporal
+check on one worker, the mitigation TLC's maintainers gave for a soundness bug in temporal checking
+with several workers (2024).
 
 ### Quick tier
 
-Most of a full search goes to `Terminates`: on the scheduling models measured, checking liveness takes
-2.6 to 2.9 times as long as the same search with the invariants alone, which add 10 to 30 % to the
-search itself. TLC searches breadth-first, so a safety violation shows at the depth of its shortest
+TLC searches breadth-first, so a safety violation shows at the depth of its shortest
 trace, and most of the recorded mutations fail within the first few thousand states. `tlc.py --tier
 quick` therefore runs the small models whole and every larger one as `MODEL/D`: searched on one worker
-to depth D (one worker, so the bound cuts the same states each time), with its invariants and, in
-place of `Terminates`, `NotStuck`, which fails on any state that is neither quiet nor able to step.
+to depth D (one worker, so the bound cuts the same states each time), with its invariants, `Progress`
+among them, and without `Acyclic`. (Until 2026-12-02 it checked `NotStuck == Quiet \/ ENABLED Next`
+instead, which counted the unfair `Tell` and outside actions as steps.)
 Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S45, L1–L9), which `extended.yml` runs against their own models; `tla_mutations.py --tier quick`
-runs each against the quick tier. On 2026-12-01 it caught 40 of the 44, all four that fail only
-`Terminates` among them, through `NotStuck`. It missed S5 and S35, an absorbed change that joins a
-handover, which `MCWhole` and `MCCutAbsorb` reach only after 775 477 and 343 635 states, and L2 and L4,
+(S1–S59 but S56, which went into S42 with `MCPortsTold`, and L1–L20: every model has at least one),
+which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
+the quick tier. On 2026-12-03 every one of the 78 fails its own model by the property its row names,
+and the quick tier catches 70, all those it caught before the merged steps among them, the four that
+failed only `Terminates` through `Progress`. It misses S5 and S35, an absorbed change that joins a
+handover, which `MCWhole` and `MCCutAbsorb` reach only after 262 184 and 78 580 states; L2 and L4,
 which `NoLeak` sees only in a quiet state, deeper than the lifetimes rows go (depth 10 and 12 would
-catch them, at two to three minutes each). Each row's depth is the shallowest tried that catches
-its model's rules; `MCCutKeyed/40` and `MCCreatorFramed/30`, two minutes each, are the deepest. The tier
-takes 24 minutes on one worker, 10 on GitHub's four-core runners with `--jobs 4`.
+catch them, at two to three minutes each); and for the same reason L12, L13, L16 and L18, whose
+`SupportHolds` and `NoLeak` hold below the lifetimes rows' depth (their models fail them whole after
+15 000 to 38 000 states). Each row's depth is the shallowest tried that catches its model's first
+rules; `MCCutKeyed/33` and `MCCreatorFramed/30` are the deepest. With the merged steps a row reaches
+further at the same depth and most rows hold fewer states; `MCCutKeyed`, which grew from 78 011 to
+117 187 states at depth 40, is searched to 33 (30 843 states, 16 s), where it still catches S27 at
+the same 27 852 states. The tier takes 6 minutes on one worker here (24 before the performance
+round of 2026-12-03), less on GitHub's four-core runners with `--jobs 4`.
 
 `Lifetimes.tla` computes the set of live, referenced nodes once per step: TLC evaluates a definition
 again at every use, and `Next` named it for every pair of threads and nodes. Every lifetimes model
 explores the states it did, 1.9 to 4 times faster.
+
+The same holds for a `LET` around an action's primed assignments: TLC checks its cached value against
+the next state, which grows with each assignment, so it evaluates the definition again at every use,
+even once per element of a `[q \in Procs |-> ...]`. Both specs therefore bind such values with
+`\E x \in {e} :`, which TLC evaluates once and which has the same successors (`SweepEnd`, `CloseStep`,
+`T_Poll`, `ReleaseStep` and the run task's steps); a `LET` inside an expression or an invariant is
+evaluated once. Constant operators over nodes are lookups in constant functions, `TokensConserved` and
+`WaitsCounted` sum in linear time, and `SetToSeq` recurses on `CHOOSE y \in S : TRUE`, which gives the
+sequence the former `CHOOSE` over injective functions gave. Every model explores the states it did:
+the lifetimes models 2.4 to 4 times faster, the scheduling searches without liveness about twice
+as fast (local runs on one worker).
