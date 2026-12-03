@@ -21,6 +21,8 @@ Passed every check; go into `verify/tla-performance`. Combined there on `nightly
 | T9 [uncovered-rules](experiments/uncovered-rules.md) | adopt | S46-S59 and L10-L20: every model has a rule that fails it at BASE; about 12 min more for the mutations job. After T5, S56 duplicates S42 | passed: every rule caught by its row's property on BASE and in the combination |
 | T10 [bounded-check](experiments/bounded-check.md) | adopt | `tlc.py` fails a bounded run TLC left early (exit status, memory, TLC's last lines in the log); a SIGKILL after 20 s now fails where BASE printed `ok`. MCDiamond most likely finishes (4 770 513 states twice) | passed: MCDiamond's whole search, 4 770 513 states, depth 71, in 211 min, reported as finished (run 46987119308); recorded in the combination, where it takes 6 min |
 
+The combination measured against BASE in CI (run 47034752056, `ci-results/combined.json`): set 747.7 → 131.9 s, **0.176** (fastest 0.186); Scheduling rows MCCutChain 0.044, MCBlock 0.050, MCPortsDerived 0.051; Lifetimes rows 0.21–0.29; bounded rows 0.21–0.43 (a superset of BASE's states at the same depth). Its extended models in CI (run 47031726573): MCCutKeyed 1 843 017 states, depth 88, 12 min; MCDiamond 637 673, 55, 4 min; MCSharedTarget 180 238, 52, 34 s; MCWhole 580 831, 70, 3 min, all as recorded.
+
 For the adoption (all done in `verify/tla-performance`):
 
 - After T5, S56 (S42 on MCPortsToldFail) duplicates S42: drop it.
