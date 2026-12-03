@@ -8,9 +8,9 @@
   Run one at a time, `--workers 1` when another job shares the machine.
 - Local times, one worker, since the performance round (2026-12-03, verify/tla-performance): the
   quick tier 6 min; the 44 ci models 29 min in all, the largest MCDiamond 6 min (637 673 states),
-  MCWhole 5 min, MCReflow and MCAsyncChain under 1.5 min. Only MCCutKeyed is still bounded
-  (extended.yml, 270 min); keep at least one model in the extended tier, or extended.yml's TLC matrix
-  is empty, which GitHub rejects. Record CI-only counts from job logs (`tlc.py --record-from LOG`;
+  MCWhole 5 min, MCReflow and MCAsyncChain under 1.5 min. Every model's search now finishes:
+  MCCutKeyed 1 843 017 states, depth 88, 17 min, kept in the extended tier (keep at least one model
+  there, or extended.yml's TLC matrix is empty, which GitHub rejects). Record CI-only counts from job logs (`tlc.py --record-from LOG`;
   it also reads a CHANGED line or a finished bounded run's line).
 - Since T10 `tlc.py` tells a finished bounded search (prints its figures for `--record`) from a TLC
   that died early (FAIL with exit status, memory, last lines). A SIGKILL ends TLC silently with exit

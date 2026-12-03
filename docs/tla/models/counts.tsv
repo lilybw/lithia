@@ -32,7 +32,7 @@ MCCutFail	4145	35	quick
 MCCutJoin	456	39	quick
 MCCutJoinBeside	31388	49	ci
 MCCutJoinBeside/30	10759	30	quick
-MCCutKeyed	bounded	270	extended
+MCCutKeyed	1843017	88	extended
 MCCutKeyed/33	30843	33	quick
 MCCutMixed	16389	35	ci
 MCCutMixed/25	6761	25	quick

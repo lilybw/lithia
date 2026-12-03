@@ -173,8 +173,8 @@ jobs:
       - id: list
         run: echo "matrix=$(python3 .github/scripts/tlc.py --list extended)" >> "$GITHUB_OUTPUT"
 
-  # MCCutKeyed has not finished in CI and runners differ in speed, so it stops after 270 minutes: every
-  # state up to the depth reached is checked, and a violation, or a TLC that stops early, fails the job.
+  # The largest model, MCCutKeyed, checked against its recorded count. tlc.py still takes a model
+  # recorded as bounded, which it stops after its minutes and passes if TLC found no error by then.
   tla:
     name: tlc (${{ matrix.model }})
     needs: tla-models
@@ -192,7 +192,6 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      # MCCutKeyed is recorded as bounded: TLC explores it for 270 minutes and passes without an error.
       - name: TLC, against the model's recorded state count
         run: python3 .github/scripts/tlc.py ${{ matrix.model }}
 

@@ -16,13 +16,14 @@ inside that step: the close loop's end (`Closing`), the drain's end (`EndDrain`)
 delivery (see [Merged steps](#merged-steps)). [`models/counts.tsv`](models/counts.tsv)
 gives each model's tier: the quick tier ([Running](#running)) checks every model in minutes, on each
 push of a `verify/` branch; `ci.yml` checks the others whole on pull requests and on `nightly`. The
-largest, `MCCutKeyed`, runs in `extended.yml`, which a release candidate must pass, so a failing model
-blocks a release. It is recorded as bounded: `extended.yml` gives it 270 minutes, and `tlc.py` passes
-a bounded run only if TLC reached that bound without an error or finished the search, whose figures it
-then prints for `--record`; a TLC that stops early fails, with its exit status and last lines.
-`MCDiamond`, bounded until 2026-12-03, finishes since the merged steps in 6 minutes on one worker
-(637 673 states, depth 55); before them two CI runs ended it at exactly 4 770 513 states, a complete
-search that the bounded check could not tell from a stop.
+largest, `MCCutKeyed` (1 843 017 states, 17 minutes on one worker), runs in `extended.yml`, which a
+release candidate must pass, so a failing model blocks a release. Every model's whole search finishes
+since the merged steps and termination without fairness (2026-12-03): `MCDiamond` and `MCCutKeyed`
+were recorded as bounded before, explored for 270 minutes without an error, and two CI runs had ended
+`MCDiamond` at exactly 4 770 513 states, a complete search the bounded check could not tell from a
+stop. `tlc.py` still takes a bounded row (`bounded MINUTES` in `counts.tsv`): it passes only if TLC
+reached that bound without an error or finished the search, whose figures it then prints for
+`--record`; a TLC that stops early fails, with its exit status and last lines.
 
 ## Scheduling
 
@@ -203,7 +204,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `MCCutChain` | A source over a reader and its child under two writes: each write goes unframed, its wave opening entries as it goes, and a reader keeping its value stops it. | 10 833 |
 | `MCCutJoin` | Case N: a run an unframed write released creates a join of its node and that node's child while the wave is on its way to the child; the link frames the wave again. | 456 |
 | `MCCutChild` | Case N with one parent: the created node's parent is still to be reached by the wave, and its seed lands in the wave's epoch. | 434 |
-| `MCCutKeyed` | A keyed node in the region, reclaimed with new captures by the run of a second write: its refresh seed frames the wave again. | `extended.yml` |
+| `MCCutKeyed` | A keyed node in the region, reclaimed with new captures by the run of a second write: its refresh seed frames the wave again. | 1 843 017 |
 | `MCCutWriteBack` | A body in the region writes the region's source again, framing the epoch over the wave's uncounted work. | 246 |
 | `MCCutReflow` | A body reflows a node of the region in the wave's epoch. | 14 390 |
 | `MCCutAbsorb` | A source and its reader under three writes: a run for the first reads the second and the third supersedes it, so the second's uncounted release finds its change in the handover. | 98 446 |
@@ -222,8 +223,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `MCPortsToldAsync` | An async node with a port that tells, whose runs suspend: a reader of its status port and a reader of its value port and status port. | 110 908 |
 
 States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
-`CutOff` on and the steps of [Merged steps](#merged-steps) merged; `MCCutKeyed` is explored in
-`extended.yml` for 270 minutes. The `MCCut…` models name the cut-off's cases, whose sources are
+`CutOff` on and the steps of [Merged steps](#merged-steps) merged. The `MCCut…` models name the cut-off's cases, whose sources are
 solo; the others' writes are cut off too wherever their sources are solo. One model per state space:
 `MCSupersede` (a synchronous chain under two writes) explored exactly `MCCutChain`'s states and
 `MCPortsTold` the behaviours of `MCPortsToldFail` without a panic, so both were removed on 2026-12-02
@@ -677,9 +677,7 @@ cd docs/tla/models
 CI runs each model through [`.github/scripts/tlc.py`](../../.github/scripts/tlc.py), which also checks its
 distinct states and depth against [`models/counts.tsv`](models/counts.tsv): a change to a spec or a model
 that moves a count fails until `tlc.py MODEL --record` records the new figures, in the same commit and
-with the reason; `tlc.py --record-from LOG` records them from a CI job's log. `MCCutKeyed` is
-recorded as bounded: TLC explores it for 270 minutes, and `tlc.py` fails a run that ends before then
-without finishing the search.
+with the reason; `tlc.py --record-from LOG` records them from a CI job's log.
 
 ### Termination without fairness
 
