@@ -452,7 +452,7 @@ Pending(p, e) == PendingAt(pc[p], cl[p], cd[p], e)
 \* The close's end (CloseEnd): nothing is left to close at pcv with counters clp, cdp. Where the process
 \* goes then (lc: its loc), and the scope token a deferred function's task returns once its writes are
 \* delivered. It reads and writes only the process's own state and the scope count, which no step reads,
-\* so it is merged into each step that leaves nothing to close (research/tla-performance/merged-steps).
+\* so it is merged into each step that leaves nothing to close (README, Merged steps).
 CloseDone(pcv, clp, cdp) ==
     /\ pcv \in ClosePC
     /\ \A e \in Epoch : PendingAt(pcv, clp, cdp, e) = 0
@@ -472,7 +472,7 @@ ScopeBack(p, pcv, clp, cdp) ==
 \* The drain's end (DrainEnd): with nothing left to release or resume at a drain pc, cut reruns wait
 \* for their epoch and spawned tasks become runnable. After a step that leaves p at pcv with work w, the
 \* scope count sc, own counts ow and loc lc, it sets hk, sp, hooks, spawned, anomaly, pc and the scope count.
-\* What it publishes no other step reads before p could (README, merged steps 2), so it is merged into
+\* What it publishes no other step reads before p could (README, Merged steps), so it is merged into
 \* the drain's own steps; the action stays for the steps that start a drain.
 DrainNext(pcv) ==
     CASE pcv = "w_drain" -> "w_close"

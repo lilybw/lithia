@@ -297,7 +297,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "S38", "The same, but no change at all reaches a port reader", "Scheduling.tla",
         r"IF nw < ca /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
-        "MCPortsDerived", "ScopeConsistent",
+        "MCPortsDerived", "AbsorbedReleased",
     ),
     SpecMutation(
         "S39", "The same", "Scheduling.tla",
