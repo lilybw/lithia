@@ -12,3 +12,5 @@ waits on them.
 - [HYPOTHESES.md](HYPOTHESES.md): candidates and their culling.
 - [ADOPTION.md](ADOPTION.md): what the adoption carries, kept up to date as experiments finish.
 - [survey](experiments/survey.md): the profile of TLC on these models, the literature, a review of the models.
+- [experiments/](experiments/): one outline per experiment (hypothesis, change, evidence, verdict, pitfalls).
+- [tools/](tools/README.md): the scripts and probe specs a later change reruns.

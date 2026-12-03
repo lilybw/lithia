@@ -18,7 +18,7 @@ pinned jar; it must exist, so `tlc.sh` never fetches the rolling release.
 Prints per model and for the set the median wall seconds with the fastest and slowest, the ratio of
 the branch's median to BASE's, and whether the two ranges overlap (a difference counts only if they
 do not), and the ratio of the fastest runs: about one run in five here is 1.3-1.5 times slow, never
-fast (survey/profile.md, Measuring), so the fastest is the steadier figure; flags a model whose states or depth differ between the trees or from the tree's counts.tsv.
+fast (experiments/survey.md#profile), so the fastest is the steadier figure; flags a model whose states or depth differ between the trees or from the tree's counts.tsv.
 JSON (default `measure.json` in the current directory) is rewritten after every run.
 """
 

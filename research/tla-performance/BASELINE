@@ -3,7 +3,7 @@
 #
 # The baseline set measure.py times, BASE against a branch: one model per line, `#` starts a comment.
 # One worker, pinned jar, at BASE: 7.2 minutes per tree and repeat at the fastest, 7.9 at the median;
-# both trees three times took 48 minutes (survey/profile/aa-report.txt). survey/profile.md says why
+# both trees three times took 48 minutes; experiments/survey.md#profile says why
 # each row is in.
 MCCutChain        # Scheduling, the cut-off (solo region, unframed waves), Terminates: CloseStep's cost, liveness 70 %
 MCBlock           # Scheduling, async source block created from outside, polls twice: creations and kills
