@@ -6,12 +6,12 @@
 ## Running TLC here
 - `tlc.sh` gives Java 75% of memory: two TLC processes at once on a 7 GB container got one OOM-killed.
   Run one at a time, `--workers 1` when another job shares the machine.
-- Local times, one worker, since the performance round (2026-12-03, verify/tla-performance): the
-  quick tier 6 min; the 44 ci models 29 min in all, the largest MCDiamond 6 min (637 673 states),
-  MCWhole 5 min, MCReflow and MCAsyncChain under 1.5 min. Every model's search now finishes:
-  MCCutKeyed 1 843 017 states, depth 88, 17 min, kept in the extended tier (keep at least one model
-  there, or extended.yml's TLC matrix is empty, which GitHub rejects). Record CI-only counts from job logs (`tlc.py --record-from LOG`;
-  it also reads a CHANGED line or a finished bounded run's line).
+- Local times, one worker, since the performance round (2026-12-03, verify/tla-performance): the quick
+  tier 6 min; the 44 ci models 29 min in all, the largest MCDiamond 6 min (637 673 states), MCWhole 5
+  min, MCReflow and MCAsyncChain under 1.5 min. Every model's search now finishes: MCCutKeyed 1 843 017
+  states, depth 88, 17 min, kept in the extended tier (keep at least one model there, or extended.yml's
+  TLC matrix is empty, which GitHub rejects). Record CI-only counts from job logs (`tlc.py
+  --record-from LOG`; it also reads a CHANGED line or a finished bounded run's line).
 - Since T10 `tlc.py` tells a finished bounded search (prints its figures for `--record`) from a TLC
   that died early (FAIL with exit status, memory, last lines). A SIGKILL ends TLC silently with exit
   137 through tlc.sh; an in-JVM out-of-memory prints `Error: Java ran out of memory`. Before T10 a
@@ -36,8 +36,9 @@
   script instead. python under `| tee` buffers; read target/tlc logs for progress.
 - Containers restart without warning: keep chain outputs in the scratchpad. The scratchpad is shared
   with other agents' runs: keep files in a subfolder of your own.
-- Timing comparisons (BASE against a branch) run in CI (research/tla-performance `ci_measure.py`); a
-  CI row counts only outside 0.6-1.6 of the median ratio, the set outside 0.9-1.1.
+- Timing comparisons (BASE against a branch) run in CI (branch research/tla-performance/main,
+  `research/tla-performance/ci_measure.py`); a CI row counts only outside 0.6-1.6 of the median ratio,
+  the set outside 0.9-1.1.
 
 ## How the specs are checked (performance round, 2026-12-03)
 - T1: models check `SPECIFICATION Unfair` (no fairness), the invariant `Progress` (quiet, or
@@ -55,10 +56,11 @@
   `SetToSeq` recurses on `CHOOSE y \in S : TRUE` (TLC's least): the same sequence as the old CHOOSE
   over injective functions. `-Dtlc2.tool.impl.SpecProcessor.aggressiveConstantCaching=true` gains nothing.
 - T3: `Scheduling.tla` merges three bookkeeping steps into the step before them (`Closing`/`ScopeBack`
-  for CloseEnd, `EndDrain`/`SetWKD` for DrainEnd, an empty T_Rec in T_Snap). A new step that leaves
-  its process at a close or drain pc must go through them, or the model keeps a state the others never
-  do. `HooksHeld` and `SpawnOnce` are why DrainEnd may move; a change to Settle's hooks or to who
-  spawns must keep them (research/tla-performance/merged-steps/probes/count.tla).
+  for CloseEnd, `EndDrain`/`SetWKD` for DrainEnd, an empty T_Rec in T_Snap). A new step that leaves its
+  process at a close or drain pc must go through them, or the model keeps a state the others never do.
+  `HooksHeld` and `SpawnOnce` are why DrainEnd may move; a change to Settle's hooks or to who spawns
+  must keep them (branch research/tla-performance/main, `research/tla-performance/tools/probe.py` with
+  `count.tla`).
 - Composing a step written as primed assignments: pass the post-step values (`w`, `sc`, `ow`, `lc`)
   to an operator; a later `x' = …` beside an `UNCHANGED x` silently disables the step, so move every
   variable the merged half writes out of the UNCHANGED lists. The loc a merged half reads is the first
@@ -68,10 +70,11 @@
 - With merged steps a depth-bounded row reaches further at the same D (a superset of the unmerged
   row): MCCutKeyed's quick row went from /40 to /33.
 - T5: one model per state space (MCSupersede = MCCutChain, MCPortsTold ⊂ MCPortsToldFail: removed).
-  `MaxEpochs` and `MaxHooks` are what an audit of every reachable state shows each model uses
-  (research/tla-performance/suite-trim/audit.py: an invariant recording max `nextE` and hook use via
-  TLCSet/TLCGet, printed by a `POSTCONDITION`, from INIT/NEXT without PROPERTIES). A change to a
-  model's behaviours must re-audit; `NoAnomaly` fails when an id or slot runs out.
+  `MaxEpochs` and `MaxHooks` are what an audit of every reachable state shows each model uses (branch
+  research/tla-performance/main, `research/tla-performance/tools/audit.py`: an invariant recording max
+  `nextE` and hook use via TLCSet/TLCGet, printed by a `POSTCONDITION`, from INIT/NEXT without
+  PROPERTIES). A change to a model's behaviours must re-audit; `NoAnomaly` fails when an id or slot
+  runs out.
 - Removing a process, or anything that reorders successors, can change WHICH invariant TLC reports
   first for a mutation (S38: AbsorbedReleased before ScopeConsistent). Take the other invariant out
   of a scratch copy's .cfg to show the table's property still fails before calling a catch lost.
