@@ -581,13 +581,13 @@ def jar() -> Path:
     return path
 
 
-def tlc(models: Path, model: str, minutes: float | None) -> tuple[str, float]:
-    """TLC's output on `model` in the directory `models`, with one worker, and the seconds it took."""
+def tlc(models: Path, model: str, minutes: float | None, heap: int) -> tuple[str, float]:
+    """TLC's output on `model` in `models`, one worker, at most `heap` % of memory; and its seconds."""
     started: float = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="tlc-states-") as states:
         command: list[str] = [
-            "java", "-XX:+UseParallelGC", "-XX:MaxRAMPercentage=75", "-DTLA-Library=..", "-cp", str(jar()),
-            # A small fingerprint set, as several runs may share the machine (--jobs).
+            "java", "-XX:+UseParallelGC", f"-XX:MaxRAMPercentage={heap}", "-DTLA-Library=..", "-cp", str(jar()),
+            # A small fingerprint set and a share of the heap, as several runs may share the machine (--jobs).
             "tlc2.TLC", "-workers", "1", "-fpmem", "0.0625", "-metadir", states, model,
         ]
         proc: subprocess.Popen[str] = subprocess.Popen(
@@ -612,7 +612,12 @@ class Outcome:
     note: str
 
 
-def check(m: SpecMutation, model: str, minutes: float | None) -> Outcome:
+def heap_share(jobs: int) -> int:
+    """The percentage of memory each of `jobs` TLC processes may take: together three quarters."""
+    return max(10, 75 // jobs)
+
+
+def check(m: SpecMutation, model: str, minutes: float | None, heap: int) -> Outcome:
     """Runs TLC on `model` with `m` applied and reports what it found."""
     with tempfile.TemporaryDirectory(prefix=f"tla-{m.id}-") as tmp:
         dest: Path = mutated(m, Path(tmp) / "tla")
@@ -621,7 +626,7 @@ def check(m: SpecMutation, model: str, minutes: float | None) -> Outcome:
         module: str = shallow(named[1], named[2], dest / "models") if named and named[2] else model
         output: str
         seconds: float
-        output, seconds = tlc(dest / "models", module, minutes)
+        output, seconds = tlc(dest / "models", module, minutes, heap)
         found: str | None = violation(output)
         if found == TEMPORAL:
             names: list[str] = temporal_names(dest / "models", module)
@@ -637,12 +642,14 @@ def check(m: SpecMutation, model: str, minutes: float | None) -> Outcome:
     return Outcome(model, found, counts[-1] if counts else "?", seconds, note)
 
 
-def against_tier(m: SpecMutation, rows: list[str], minutes: float | None) -> tuple[Outcome | None, int, float]:
+def against_tier(
+    m: SpecMutation, rows: list[str], minutes: float | None, heap: int,
+) -> tuple[Outcome | None, int, float]:
     """The first of `rows`, its own model's first, that catches `m`; how many ran, and their seconds in all."""
     ordered: list[str] = sorted(rows, key=lambda r: r.split("/")[0] != m.model)
     spent: float = 0.0
     for ran, row in enumerate(ordered, start=1):
-        out: Outcome = check(m, row, minutes)
+        out: Outcome = check(m, row, minutes, heap)
         spent += out.seconds
         if out.violated is not None and not out.note:
             return out, ran, spent
@@ -656,7 +663,7 @@ def tier_main(chosen: list[SpecMutation], tiers: list[str], jobs: int, minutes: 
     missed: list[str] = []
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         runs: dict[Future[tuple[Outcome | None, int, float]], SpecMutation] = {
-            pool.submit(against_tier, m, rows, minutes): m for m in chosen
+            pool.submit(against_tier, m, rows, minutes, heap_share(jobs)): m for m in chosen
         }
         for done in as_completed(runs):
             m: SpecMutation = runs[done]
@@ -722,7 +729,9 @@ def main(argv: list[str]) -> int:
         jar()  # once, before the runs that share it start
     pairs: list[tuple[SpecMutation, str]] = [(m, model) for m in chosen for model in models or [m.model]]
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        runs: dict[Future[Outcome], SpecMutation] = {pool.submit(check, m, model, minutes): m for m, model in pairs}
+        runs: dict[Future[Outcome], SpecMutation] = {
+            pool.submit(check, m, model, minutes, heap_share(jobs)): m for m, model in pairs
+        }
         for done in as_completed(runs):
             mutation: SpecMutation = runs[done]
             out: Outcome = done.result()
