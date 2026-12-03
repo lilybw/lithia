@@ -16,7 +16,7 @@ target/tla2tools.jar, fetched if missing; TLC runs with one worker.
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the ports
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
-none of those names (2026-12-02).
+none of those names (2026-12-02; S56 went into S42 when MCPortsTold was removed).
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "S2", "A successor releases with its predecessor's stamp (finding 2)", "Scheduling.tla",
         r"IF first /\ it > 0 /\ ~sv[e].rel THEN [sv[e] EXCEPT !.ca = Max(@, it)] ELSE sv[e]]]", "sv[e]]]",
-        "MCSupersede", "ScopeConsistent",
+        "MCCutChain", "ScopeConsistent",
     ),
     SpecMutation(
         "S3", "An absorbed change joins the run in flight (finding 4)", "Scheduling.tla",
@@ -320,17 +320,17 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "S42", "A tell raises the carry of the release it rides on", "Scheduling.tla",
         r"Raise(r) == [r EXCEPT !.ca = Max(@, t)]", r"Raise(r) == [r EXCEPT !.ca = @]",
-        "MCPortsTold", "ScopeConsistent",
+        "MCPortsToldFail", "ScopeConsistent",
     ),
     SpecMutation(
         "S43", "Every child of a node that tells is filtered", "Scheduling.tla",
         r"Filtered(c, q) == q \in Tells \/ (", r"Filtered(c, q) == FALSE \/ (",
-        "MCPortsTold", "PortsPrecise",
+        "MCPortsToldFail", "PortsPrecise",
     ),
     SpecMutation(
         "S44", "A child naming no ports of a node that tells reads its value ports", "Scheduling.tla",
         r"THEN LET nw == Newest(q, EffReads(c, q)) IN", r"THEN LET nw == Newest(q, ReadsOf(c, q)) IN",
-        "MCPortsTold", "ScopeConsistent",
+        "MCPortsToldFail", "ScopeConsistent",
     ),
     SpecMutation(
         "S45", "The same", "Scheduling.tla",
@@ -441,11 +441,6 @@ MUTATIONS: list[SpecMutation] = [
         "S55", "A node its parents no longer fail is restored", "Scheduling.tla",
         r"s0 == IF s.bp /\ ~force THEN [s EXCEPT !.fd = FALSE, !.bp = FALSE] ELSE s", r"s0 == s",
         "MCResilience", "ResilienceConsistent",
-    ),
-    SpecMutation(
-        "S56", "A tell raises the carry of the release it rides on (S42)", "Scheduling.tla",
-        r"Raise(r) == [r EXCEPT !.ca = Max(@, t)]", r"Raise(r) == [r EXCEPT !.ca = @]",
-        "MCPortsToldFail", "ScopeConsistent",
     ),
     SpecMutation(
         "S57", "A settled epoch starts its cut reruns", "Scheduling.tla",

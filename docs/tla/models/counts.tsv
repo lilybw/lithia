@@ -77,7 +77,6 @@ MCPortsCut	479857	45	ci
 MCPortsCut/15	25307	15	quick
 MCPortsDerived	12944	75	quick
 MCPortsRecover	5971	53	quick
-MCPortsTold	17087	33	quick
 MCPortsToldAsync	459593	68	ci
 MCPortsToldAsync/30	27445	30	quick
 MCPortsToldFail	18641	33	quick
@@ -103,8 +102,6 @@ MCSharedTarget	1159561	68	extended
 MCSharedTarget/30	23315	30	quick
 MCShutdown	1033	43	quick
 MCSkip	2840	16	quick
-MCSupersede	50769	45	ci
-MCSupersede/30	37699	30	quick
 MCWhole	2519575	90	extended
 MCWhole/25	22789	25	quick
 MCWriteBack	1277	63	quick

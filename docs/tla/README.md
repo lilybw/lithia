@@ -139,8 +139,7 @@ the edge tests cover those.
 | Model | Graph and load | States |
 | --- | --- | --: |
 | `MCDiamond` | A diamond under two outside writes: glitch freedom, supersession and handover. One side never changes its value. | `extended.yml` |
-| `MCSupersede` | A chain of synchronous nodes under two outside writes. | 50 769 |
-| `MCAsyncChain` | The same with an async middle node that polls twice: child epochs and protected runs. | 775 839 |
+| `MCAsyncChain` | A chain of three nodes under two outside writes, the middle one async and polling twice: child epochs and protected runs. | 775 839 |
 | `MCSharedTarget` | Two runs serving one epoch write the same source, whose region is a chain. | `extended.yml` |
 | `MCWriteBack` | A body writes its own parent beside a join (Case P): cuts and cut reruns. | 1 277 |
 | `MCBinding` | A two-way binding of two sources: a write cycle through two writers. | 1 051 |
@@ -179,16 +178,22 @@ the edge tests cover those.
 | `MCPortsAsync` | An async reader of one port of a source with two, under two racing writes: a change of the other port while its run is in flight neither supersedes it nor starts another. | 85 321 |
 | `MCPortsDerived` | A derived node with two ports over a source, a reader of each and their join, under a write and one its batch defers: a run changes some of its ports. | 12 944 |
 | `MCPortsRecover` | A child (`resilience = NONE`) of a node that may panic and of one port of a source, under a write and one its batch defers: once the failing parent recovers unchanged, the child reruns only if its port changed. | 5 971 |
-| `MCPortsTold` | A derived node with two ports that tells, under a write: a reader of its status port and a child reading its value ports by default. | 17 087 |
-| `MCPortsToldFail` | `MCPortsTold` with a node that may panic, so failures are delivered beside told changes. | 18 641 |
+| `MCPortsToldFail` | A derived node with two ports that tells and may panic, under a write: a reader of its status port and a child reading its value ports by default; failures are delivered beside told changes. | 18 641 |
 | `MCPortsToldSource` | A source with two ports that tells, its status reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 11 590 |
 | `MCPortsToldAsync` | An async node with a port that tells, whose runs suspend: a reader of its status port and a reader of its value port and status port. | 459 593 |
 
 States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
 `CutOff` on. `MCDiamond`, `MCSharedTarget`, `MCWhole` and the `MCCut…` models so marked are too large
 to explore outside `extended.yml`. The `MCCut…` models name the cut-off's cases, whose sources are
-solo; the others' writes are cut off too wherever their sources are solo: `MCSupersede` and
-`MCCutChain` explore the same number of states.
+solo; the others' writes are cut off too wherever their sources are solo. One model per state space:
+`MCSupersede` (a synchronous chain under two writes) explored exactly `MCCutChain`'s states and
+`MCPortsTold` the behaviours of `MCPortsToldFail` without a panic, so both were removed on 2026-12-02
+and their rules moved to those models (the tables give the states on the new model). Each model's
+`MaxEpochs` is the number of epoch ids its behaviours use, and `MaxHooks` is 0 where no cut rerun is
+ever made: an audit of every reachable state (`research/tla-performance/suite-trim/audit.py`) set
+them on 2026-12-02, leaving every count as it was. `MCWhole`, `MCDiamond` and `MCCutKeyed` keep
+larger bounds. A model whose behaviours change needs its bounds checked again: `NoAnomaly` fails
+when an epoch id or a hook slot runs out.
 
 ### Findings
 
@@ -208,7 +213,7 @@ The fix for the first and third: a child counts the releases each parent owes it
 reaches exactly the children its framing counted. For the second, the run that takes over a superseded
 run's epochs releases with the stamp of the item it published. Undoing either fix in the model fails it
 again: waits that do not count break `NoStuckWait` on `MCSharedTarget`, and dropping the successor's
-stamp breaks `ScopeConsistent` on `MCSupersede`.
+stamp breaks `ScopeConsistent` on `MCCutChain`.
 
 The architectural review of 2026-11-22 found a fourth, which the model missed because `ScopeConsistent`
 checks only that runs started: a run started after a write, but before the write's epoch reached its
@@ -309,7 +314,7 @@ two shared cores, where TLC's time is given; the states are those explored when 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
 | Waits count each release a parent owes (finding 1) | `NoStuckWait` | `MCSharedTarget` | 12 189, 7 s |
-| A successor releases with its predecessor's stamp (finding 2) | `ScopeConsistent` | `MCSupersede` | 25 372, 14 s |
+| A successor releases with its predecessor's stamp (finding 2) | `ScopeConsistent` | `MCCutChain` | 38 055, 50 s |
 | An absorbed change joins the run in flight (finding 4) | `AbsorbedReleased` | `MCAbsorb` | 3 269, 3 s |
 | A late failure tells the children | `ResilienceConsistent` | `MCRecover` | 19 117, 10 s |
 | An absorbed change joins a handover | `AbsorbedReleased` | `MCWhole` | 775 477, 6.5 min |
@@ -369,8 +374,8 @@ checks the handover under the cut-off.
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| An uncounted release opens an entry while the child's version is newer than its change (1) | `AbsorbedReleased` | `MCCutChain`, `MCSupersede` | 2 018, 3 s |
-| An entry a run takes or joins releases with a newer version (2) | `AbsorbedReleased` | `MCCutChain`, `MCSupersede` | 26 013, 56 s |
+| An uncounted release opens an entry while the child's version is newer than its change (1) | `AbsorbedReleased` | `MCCutChain` | 2 018, 3 s |
+| An entry a run takes or joins releases with a newer version (2) | `AbsorbedReleased` | `MCCutChain` | 26 013, 56 s |
 | An uncounted release opens an entry while a run or handover of the child owes an epoch | `AbsorbedReleased` | `MCCutChain` | 917, 2 s |
 | An absorbed change joins a handover, unframed | `AbsorbedReleased` | `MCCutAbsorb` | 343 635, 11 min |
 | An absorbed change joins the run in flight (finding 4, rerun) | `AbsorbedReleased` | `MCAbsorb` | 3 319, 6 s |
@@ -401,9 +406,9 @@ Reserved ports (2026-12-01, spec 7.6; research/ports) found no fault. Undoing th
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCPortsTold`, `MCPortsToldFail` | 784, 859; 3-4 s |
-| Every child of a node that tells is filtered | `PortsPrecise` | `MCPortsTold` | 895, 3 s |
-| A child naming no ports of a node that tells reads its value ports | `ScopeConsistent` | `MCPortsTold` | 694, 3 s |
+| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCPortsToldFail` | 917, 2 s |
+| Every child of a node that tells is filtered | `PortsPrecise` | `MCPortsToldFail` | 1 005, 2 s |
+| A child naming no ports of a node that tells reads its value ports | `ScopeConsistent` | `MCPortsToldFail` | 726, 2 s |
 | The same | `AbsorbedReleased` | `MCPortsToldSource` | 23, 1 s |
 
 In `MCPortsToldSource` undoing the first two fails nothing: a write is always a change of some value
@@ -444,9 +449,9 @@ So the value form catches every glitch the obligation form catches that publishe
 what it lets pass, a run started early on values that happen to be current, the other invariants
 catch when it matters. Both forms stay in the spec, chosen by `CutOff`.
 
-Every model has a rule of its own (2026-12-02). Fourteen models no table above named got one: a rule
+Every model has a rule of its own (2026-12-02). Thirteen models no table above named got one: a rule
 the model exists to check, or a rule above on a model that checks it too, rerun there (`MCPortsCut`
-and `MCPortsToldFail` were named beside the model the code ran). The frame rule is the one the
+was named beside the model the code ran). The frame rule is the one the
 `NoGlitch` comparison above found on `MCDiamond`.
 
 | Undone | Fails | Model | States, time |
@@ -455,7 +460,7 @@ and `MCPortsToldFail` were named beside the model the code ran). The frame rule 
 | A reflow makes its node run | `ReflowRan` | `MCReflow` | 2 361, 5 s |
 | A later poll's item reaches the epochs the run served through child epochs | `ScopeConsistent` | `MCAsyncChain` | 13 964, 30 s |
 | A release to a port reader carries the change of the ports it reads | `PortsPrecise` | `MCPortsCut` | 817, 3 s |
-| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCPortsToldAsync`, `MCPortsToldFail` | 552, 917; 2-3 s |
+| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCPortsToldAsync` | 552, 2 s |
 | A link frames the waves under way at its parents' roots again | `NoGlitch` | `MCCutOutside`, `MCCutJoinBeside` | 4 939, 1 504; 5-10 s |
 | Both re-framings, on a link and on a seed | `NoGlitch` | `MCCutChildBeside` | 5 015, 10 s |
 | Only a batch's solo sources go unframed | `NoGlitch` | `MCCutMixed` | 5 561, 12 s |
