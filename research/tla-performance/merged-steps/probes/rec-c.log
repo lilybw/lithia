@@ -1,6 +1,0 @@
-CHANGED  MCCutChildBeside: 16 302 states, depth 46, recorded 104734 states, depth 59 (45 s); if the model changed on purpose, rerun with --record
-CHANGED  MCCutMixed: 16 389 states, depth 35, recorded 129303 states, depth 45 (65 s); if the model changed on purpose, rerun with --record
-CHANGED  MCCutJoinBeside: 31 388 states, depth 49, recorded 182263 states, depth 62 (90 s); if the model changed on purpose, rerun with --record
-CHANGED  MCCutOutside: 58 676 states, depth 45, recorded 397728 states, depth 57 (3 min); if the model changed on purpose, rerun with --record
-CHANGED  MCCutAbsorb: 98 446 states, depth 31, recorded 608383 states, depth 43 (5 min); if the model changed on purpose, rerun with --record
-== done MCCutOutside MCCutAbsorb

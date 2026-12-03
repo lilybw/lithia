@@ -1,5 +1,0 @@
-new      MCCutKeyed/33: 30 843 states, depth 33 (33 s); not in counts.tsv, add it with --record
-new      MCCutKeyed/36: 54 691 states, depth 36 (89 s); not in counts.tsv, add it with --record
-S27  MCCutKeyed/33    caught NoGlitch                    27852 states    22.3 s
-S27  MCCutKeyed/36    caught NoGlitch                    27852 states    22.3 s
-== end

@@ -1,9 +1,0 @@
-# SPDX-FileCopyrightText: 2026 lithia Authors
-# SPDX-License-Identifier: MPL-2.0
-# The baseline set's liveness rows (five repeats).
-MCCutChain
-MCBlock
-MCPortsDerived
-MCReturn
-MCReturnFast
-MCLateChild

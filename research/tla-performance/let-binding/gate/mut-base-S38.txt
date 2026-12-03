@@ -1,1 +1,0 @@
-S38  MCPortsDerived   caught AbsorbedReleased (the table says ScopeConsistent)        161 states     1.6 s

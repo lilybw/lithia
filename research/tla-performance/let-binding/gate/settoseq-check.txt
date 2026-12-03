@@ -1,7 +1,0 @@
-<<<<1, 2, 3>>, <<1, 2, 3>>, <<3, 2, 1>>>>
-<<"ints", TRUE>>
-<<"tups", TRUE>>
-<<"recs", TRUE>>
-<<"uw", TRUE>>
-<<"tags", TRUE>>
-Model checking completed. No error has been found.

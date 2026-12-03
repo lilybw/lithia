@@ -3,8 +3,8 @@
 
 # Hypotheses
 
-Candidates from the three surveys: [the profile](survey/profile.md), [the literature](survey/literature.md)
-(L1–L18) and [the model review](survey/models.md) (M1–M13). The maintainer asked for the round to be
+Candidates from the three surveys: [the profile](experiments/survey.md#profile), [the literature](experiments/survey.md#literature)
+(L1–L18) and [the model review](experiments/survey.md#model-review) (M1–M13). The maintainer asked for the round to be
 run through to adoption while 1.0.0-rc.2's checks ran (2026-12-01), so the culling below is Claude's,
 on that instruction; the maintainer culls the branches at the end.
 

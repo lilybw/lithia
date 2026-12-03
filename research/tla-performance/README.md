@@ -11,4 +11,4 @@ waits on them.
 - [PROTOCOL.md](PROTOCOL.md): the procedure, the equivalence gate and the measurement rules.
 - [HYPOTHESES.md](HYPOTHESES.md): candidates and their culling.
 - [ADOPTION.md](ADOPTION.md): what the adoption carries, kept up to date as experiments finish.
-- [survey/](survey): the profile of TLC on these models, the literature, a review of the models.
+- [survey](experiments/survey.md): the profile of TLC on these models, the literature, a review of the models.

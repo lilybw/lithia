@@ -1,4 +1,0 @@
-model	states	depth	max_nextE	max_clock	hooks_used	seconds
-MCAsyncChain	775839	88	6	4	0	470
-MCReflow	1101432	80	5	3	0	661
-MCSharedTarget	1159561	68	2	4	0	814

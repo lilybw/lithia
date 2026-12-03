@@ -1,4 +1,0 @@
-S48  MCAsyncChain     caught ScopeConsistent             13964 states    29.8 s
-S50  MCPortsToldAsync caught ScopeConsistent               552 states     2.3 s
-L14  MCGeneration     caught RefsHeld                      309 states     1.5 s
-L17  MCGenerationFast caught RefsHeld                      299 states     1.5 s

@@ -1,1 +1,0 @@
-ok       MCCutChild: 1 295 states, depth 49 (4 s), the whole search within its 1-min bound; --record makes it a counted model

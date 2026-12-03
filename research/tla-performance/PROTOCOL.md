@@ -34,7 +34,7 @@ equivalence gate in place of the engine's correctness gate.
 ## Phases
 
 1. **Survey:** a profile of TLC on these models, the literature on making TLC fast, and a review of
-   the specs and the model suite (`survey/`).
+   the specs and the model suite ([`experiments/survey.md`](experiments/survey.md)).
 2. **Hypotheses and culling** (`HYPOTHESES.md`): each entry gives the idea, where the time goes with
    evidence, the expected effect, what it could stop checking, the cost, sources; marked *go*,
    *later* or *dropped*.

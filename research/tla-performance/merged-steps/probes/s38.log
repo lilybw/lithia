@@ -1,7 +1,0 @@
-tlx-merged-steps: Error: Invariant ScopeConsistent is violated.
-tlx-merged-steps: 921 states generated, 517 distinct states found, 31 states left on queue.
-tla-base: Progress(42) at 2026-12-03 02:11:48: 3,024 states generated (3,024 s/min), 1,329 distinct states found (1,329 ds/min), 183 states left on queue.
-tla-base: Error: Invariant ScopeConsistent is violated.
-S11 on MCCreator/20 at BASE and merged:
-BASE: S11  MCCreator/20     missed -                           26869 states    25.7 s
-merged: S11  MCCreator/20     missed -                           20935 states    26.0 s
