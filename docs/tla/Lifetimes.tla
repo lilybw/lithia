@@ -551,6 +551,8 @@ Next ==
     \/ \E t \in Thread : LeaseEnd(t)
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(Internal)
+\* The same steps without fairness: the models check Terminates through Progress and Acyclic under it.
+Unfair == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
 (* Properties. *)
@@ -588,4 +590,9 @@ OrphansDisposed == Quiescent => \A n \in live : Parents[n] # {} /\ Parents[n] \s
 GhostsReleased == \A g \in Torn : g \notin support /\ gen[g] = {} /\ hover[g] = {}
 
 Terminates == <>[]Quiescent
+
+\* Terminates without fairness. Every state is quiescent or lithia has a step left, and no behaviour
+\* changes the state forever (no cycle): a fair behaviour then ends, and ends quiescent.
+Progress == Quiescent \/ ENABLED <<Internal>>_vars
+Acyclic == <>[][UNCHANGED vars]_vars
 =============================================================================

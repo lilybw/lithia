@@ -156,7 +156,9 @@ releases are several. `T_Pick` stays too: another process's drain enables it.
 | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
 | `DeferAfterChanges` | A deferred function fires only once every node its batch's writes reached, as `AbsorbedReleased` counts them, has released a run started after the change. |
 | `DefersRan` | When the scope's count is zero, every deferred function has run and delivered its writes. |
-| `Terminates` | Under weak fairness, every behaviour reaches a state with no work left. |
+| `Terminates` | Under weak fairness, every behaviour reaches a state with no work left. Checked as `Progress` and `Acyclic` together, which imply it. |
+| `Progress` | Every state is quiet or has a step some process's weak fairness forces (`ENABLED <<ProcNext(p)>>_vars`; `Tell` is not fair, so it does not count). |
+| `Acyclic` | Under `Unfair`, the spec without fairness, no behaviour changes the state forever: the state graph has no cycle. With `Progress`, a fair behaviour ends, in a quiet state. |
 
 ### Models
 
@@ -316,8 +318,8 @@ rules, on the models as they are (both constants on):
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| The one-step end wakes the nodes the run gated | `Terminates` | `MCCreatorFramed` | 181 188, 5 min |
-| The one-step end queues a follow-up run (D2) | `Terminates` | `MCReflowSync` | 38 673, 2 min |
+| The one-step end wakes the nodes the run gated | `Progress` | `MCCreatorFramed` | 145 186, 1.7 min |
+| The one-step end queues a follow-up run (D2) | `Progress` | `MCReflowSync` | 16 610, 14 s |
 | A link frames the waves under way at its parents' roots again (Case N) | `NoGlitch` | `MCCutJoin` | 526, 1 s |
 | Both re-framings, on a link and on a seed: the wave is only forgotten | `NoGlitch` | `MCCutChild` | 390, 1 s |
 | A seed frames the wave of its node's root again | `NoGlitch` | `MCCutKeyed` | 58 602, 30 s |
@@ -333,7 +335,10 @@ so it checks no glitch), and removing the link's for single-parent nodes fails n
 seeded in the wave's epoch with no link before, needs the seed's alone.
 
 Every rule undone in the tables above still fails a model with both constants on (2026-12-01, on
-two shared cores, where TLC's time is given; the states are those explored when it stopped):
+two shared cores, where TLC's time is given; the states are those explored when it stopped). The
+rules that failed only `Terminates` fail `Progress` since 2026-12-02 ([Termination without
+fairness](#termination-without-fairness)), at the first stuck state, with the states and times of that
+run on one worker:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
@@ -347,12 +352,12 @@ two shared cores, where TLC's time is given; the states are those explored when 
 | A whole node's run waits while an entry of it does | `WholeTogether` | `MCWhole` | 5 006, 4 s |
 | A yield keeps the run's tokens | `YieldsHeld` | `MCGenerator` | 5 813, 3 s |
 | A gated node does not start | `CreatorFirst` | `MCCreator` | 113, 1 s |
-| Settling, joining and finishing wake gated nodes | `Terminates` | `MCCreator` | 303 813, 9 min |
+| Settling, joining and finishing wake gated nodes | `Progress` | `MCCreator` | 276 436, 3.5 min |
 | A reflow makes its node run | `ReflowRan` | `MCReflowBack` | 435, 1 s |
 | A shutdown tells the children of the dropped run's epochs | `ResilienceConsistent` | `MCShutdown` | 370, 1 s |
 | A node decides nothing before its seed | `SeededFirst` | `MCCreate` | 1 243, 1 s |
 | Linking opens entries in the epochs a parent still owes | `ScopeConsistent` | `MCCreateFramed` | 16 122, 9 s |
-| A poll's creations are delivered with its batch | `Terminates` | `MCCreateRun` | 14 661, 20 s |
+| A poll's creations are delivered with its batch | `Progress` | `MCCreateRun` | 10 914, 10 s |
 | A keyed node waits until its creator's run reclaims it | `CreatorFirst` | `MCKeyedRerun` | 18 817, 9 s |
 | A reclaim with new captures reruns its node | `RefreshRan` | `MCKeyedRerun` | 588, 1 s |
 | A write cancels the block's run | `BlocksStop` | `MCBlock` | 119, 1 s |
@@ -543,7 +548,9 @@ tests cover those.
 | `GenerationsExact` | A node is in its creator's generation exactly when it names that creator, and a holdover holds only keyed members of it. |
 | `GhostsReleased` | A torn-down ghost holds nothing, and support never holds it. |
 | `OrphansDisposed` | Once lithia has nothing left to do, a node whose parents are all ghosts is a ghost too. |
-| `Terminates` | Under weak fairness, every behaviour reaches a state with nothing left to do. |
+| `Terminates` | Under weak fairness, every behaviour reaches a state with nothing left to do. Checked as `Progress` and `Acyclic` together, which imply it. |
+| `Progress` | Every state is quiescent or lithia has a step left (`ENABLED <<Internal>>_vars`; outside steps are not fair, so they do not count). |
+| `Acyclic` | Under `Unfair`, the spec without fairness, no behaviour changes the state forever: the state graph has no cycle. With `Progress`, a fair behaviour ends quiescent and stays so. |
 
 ### Models
 
@@ -659,22 +666,44 @@ that moves a count fails until `tlc.py MODEL --record` records the new figures, 
 with the reason; `tlc.py --record-from LOG` records them from a CI job's log. `MCDiamond` and
 `MCCutKeyed` are recorded as bounded: TLC explores them for 270 minutes.
 
+### Termination without fairness
+
+Checked as written, `Terminates` took most of a full search: under per-process weak fairness TLC
+evaluates `ENABLED` for every process in every state and keeps every fairness condition in the
+behaviour graph, 2.6 to 2.9 times the time of the same search with the invariants alone. Every model
+therefore checks it as two properties that together imply it, under `Unfair`, the spec without
+fairness (the state space is the same, so no count moves):
+
+- `Progress`, an invariant: every state is quiet, or some fair action has a step that changes the
+  state (`ENABLED <<ProcNext(p)>>_vars`, Lifetimes `ENABLED <<Internal>>_vars`; `Tell` and the outside
+  actions are not fair and do not count);
+- `Acyclic == <>[][UNCHANGED vars]_vars`: no behaviour changes the state forever, which in a finite
+  graph means it has no cycle.
+
+With no cycle every behaviour of `Spec` ends, stuttering in a state where weak fairness leaves no
+fair step enabled, and `Progress` makes that state quiet. The pair is stronger than `Terminates`: it
+rejects every cycle, not only those a fair behaviour can keep to, and (Scheduling) a stuck state reached
+after a quiet one. A rule that only `Terminates` caught now fails `Progress`, at the first stuck state
+in breadth-first order rather than after the whole graph. With no fairness left, the liveness part is
+a cycle check on the behaviour graph and costs little, so the full models can run their temporal
+check on one worker, the mitigation TLC's maintainers gave for a soundness bug in temporal checking
+with several workers (2024).
+
 ### Quick tier
 
-Most of a full search goes to `Terminates`: on the scheduling models measured, checking liveness takes
-2.6 to 2.9 times as long as the same search with the invariants alone, which add 10 to 30 % to the
-search itself. TLC searches breadth-first, so a safety violation shows at the depth of its shortest
+TLC searches breadth-first, so a safety violation shows at the depth of its shortest
 trace, and most of the recorded mutations fail within the first few thousand states. `tlc.py --tier
 quick` therefore runs the small models whole and every larger one as `MODEL/D`: searched on one worker
-to depth D (one worker, so the bound cuts the same states each time), with its invariants and, in
-place of `Terminates`, `NotStuck`, which fails on any state that is neither quiet nor able to step.
+to depth D (one worker, so the bound cuts the same states each time), with its invariants, `Progress`
+among them, and without `Acyclic`. (Until 2026-12-02 it checked `NotStuck == Quiet \/ ENABLED Next`
+instead, which counted the unfair `Tell` and outside actions as steps.)
 Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
 (S1–S45, L1–L9), which `extended.yml` runs against their own models; `tla_mutations.py --tier quick`
-runs each against the quick tier. On 2026-12-01 it caught 40 of the 44, all four that fail only
-`Terminates` among them, through `NotStuck`. It missed S5 and S35, an absorbed change that joins a
-handover, which `MCWhole` and `MCCutAbsorb` reach only after 775 477 and 343 635 states, and L2 and L4,
+runs each against the quick tier. It catches 50 of the 54 (2026-12-02), the four that failed only
+`Terminates` among them, through `Progress` (`NotStuck` before). It misses S5 and S35, an absorbed
+change that joins a handover, which `MCWhole` and `MCCutAbsorb` reach only after 775 477 and 343 635 states, and L2 and L4,
 which `NoLeak` sees only in a quiet state, deeper than the lifetimes rows go (depth 10 and 12 would
 catch them, at two to three minutes each). Each row's depth is the shallowest tried that catches
 its model's rules; `MCCutKeyed/33` and `MCCreatorFramed/30` are the deepest. With the merged steps a row

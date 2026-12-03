@@ -1,7 +1,7 @@
 # Distinct states and depth of each model's search, which .github/scripts/tlc.py checks, and the tier
 # that runs it. A model or spec change that moves them is recorded with `tlc.py MODEL --record` in the
 # same commit. A model too large to finish is `bounded` with the minutes TLC explores it for. MODEL/D
-# is MODEL searched to depth D, on one worker, with its invariants but not Terminates.
+# is MODEL searched to depth D, on one worker, with its invariants (Progress among them) but not Acyclic.
 # quick: `tlc.py --tier quick`, while iterating and on every push of a verify/ branch. ci: also on pull
 # requests and nightly, in ci.yml. extended: in extended.yml, on pull requests, nightly and weekly.
 MCAbsorb	11989	37	ci

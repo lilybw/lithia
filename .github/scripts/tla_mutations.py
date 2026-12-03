@@ -133,7 +133,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "S11", "Settling, joining and finishing wake gated nodes", "Scheduling.tla",
         r"w0 == [w EXCEPT !.rs = @ \cup s.gt,", r"w0 == [w EXCEPT !.rs = @,",
-        "MCCreator", "Terminates",
+        "MCCreator", "Progress",
         more=(
             (r"s2, [w EXCEPT !.rs = @ \cup s.gt,", r"s2, [w EXCEPT !.rs = @,"),
             (lines(r"         /\ rs' = [rs EXCEPT ![p] = @ \cup s.gt]", r"         /\ IF r.restart /\ ~sh"),
@@ -163,7 +163,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "S16", "A poll's creations are delivered with its batch", "Scheduling.tla",
         r'![p].cs = {<<x, "first">> : x \in newN} \cup ', r"![p].cs = ",
-        "MCCreateRun", "Terminates",
+        "MCCreateRun", "Progress",
     ),
     SpecMutation(
         "S17", "A keyed node waits until its creator's run reclaims it", "Scheduling.tla",
@@ -198,13 +198,13 @@ MUTATIONS: list[SpecMutation] = [
     # Scheduling: the OneEnd and CutOff table.
     SpecMutation(
         "S23", "The one-step end wakes the nodes the run gated", "Scheduling.tla",
-        "                                    !.rs = @ \\cup s.gt,\n", "                                    !.rs = @,\n",
-        "MCCreatorFramed", "Terminates",
+        r"                                     !.rs = @ \cup s.gt," + "\n", r"                                     !.rs = @," + "\n",
+        "MCCreatorFramed", "Progress",
     ),
     SpecMutation(
         "S24", "The one-step end queues a follow-up run (D2)", "Scheduling.tla",
         r"follow == /\ ~WholeWait(n,", r"follow == FALSE /\ ~WholeWait(n,",
-        "MCReflowSync", "Terminates",
+        "MCReflowSync", "Progress",
     ),
     SpecMutation(
         "S25", "A link frames the waves under way at its parents' roots again (Case N)", "Scheduling.tla",

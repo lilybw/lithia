@@ -1505,6 +1505,8 @@ Tell(n) ==
 
 Next == (\E p \in Procs : ProcNext(p)) \/ (\E n \in Tells : Tell(n))
 Spec == Init /\ [][Next]_vars /\ \A p \in Procs : WF_vars(ProcNext(p))
+\* The same steps without fairness: the models check Terminates through Progress and Acyclic under it.
+Unfair == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
 (* Properties.                                                              *)
@@ -1623,4 +1625,9 @@ Quiet ==
     /\ \A p \in Procs : pc[p] \in {"idle", "done", "free"}
     /\ \A n \in Node : ~run[n].on /\ ~queued[n] /\ ent[n] = EmptyF /\ inh[n] = EmptyF
 Terminates == <>Quiet
+
+\* Terminates without fairness. Every state is quiet or has a step a fair process must take, and no
+\* behaviour changes the state forever (no cycle): a fair behaviour then ends, and ends quiet.
+Progress == Quiet \/ \E p \in Procs : ENABLED <<ProcNext(p)>>_vars
+Acyclic == <>[][UNCHANGED vars]_vars
 =============================================================================

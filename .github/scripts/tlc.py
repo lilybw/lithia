@@ -14,8 +14,8 @@ as `bounded MINUTES` runs that long and passes if TLC finds no error within it a
 when stopped, or finished the search (then its figures are printed for `--record`); a TLC that
 exits before its bound without finishing fails, with its exit status, its last lines and the
 memory and disk left, so a CI log says why. `MODEL/D` is MODEL searched to depth D: its
-invariants, and a stuck state in place of `Terminates`. `--tier` adds every model of the tiers
-counts.tsv gives (quick, ci, extended); `--list` prints their names as JSON.
+invariants, `Progress` among them, without the property `Acyclic`. `--tier` adds every model of the
+tiers counts.tsv gives (quick, ci, extended); `--list` prints their names as JSON.
 `--jobs N` runs N models at once, each on one worker with a fingerprint set an Nth of TLC's default.
 `--record-from` records the figures of every finished model in saved output of this script, such as
 the log of a CI job.
@@ -78,32 +78,24 @@ def write_counts(rows: dict[str, list[str]]) -> None:
     COUNTS.write_text("\n".join(header + body) + "\n", encoding="utf-8", newline="\n")
 
 
-def quiet(model: str, models: Path = MODELS) -> str:
-    """The name of the state `Terminates` reaches in the spec `model` extends."""
-    names: list[str] = re.findall(r"\w+", re.findall(r"^EXTENDS (.*)$", (models / f"{model}.tla").read_text(encoding="utf-8"), re.M)[0])
-    return "Quiescent" if "Lifetimes" in names else "Quiet" if "Scheduling" in names else quiet(names[0], models)
-
-
 def shallow(base: str, depth: str, models: Path = MODELS) -> str:
     """Writes the module and configuration that search `base` to `depth`; returns the module's name."""
     name: str = f"Shallow_{base}_{depth}"
-    # A state neither quiet nor able to step fails Terminates under any fairness: checked in its place.
     (models / f"{name}.tla").write_text(
         "\\* SPDX-FileCopyrightText: 2026 lithia Authors\n\\* SPDX-License-Identifier: MPL-2.0\n"
         f"\\* Written by tlc.py for one run: {base} searched to depth {depth}.\n"
-        f"---- MODULE {name} ----\nEXTENDS {base}, TLC\nShallow == TLCGet(\"level\") <= {depth}\n"
-        f"NotStuck == {quiet(base, models)} \\/ ENABLED Next\n====\n",
+        f"---- MODULE {name} ----\nEXTENDS {base}, TLC\nShallow == TLCGet(\"level\") <= {depth}\n====\n",
         encoding="utf-8", newline="\n",
     )
     config: list[str] = []
     for line in (models / f"{base}.cfg").read_text(encoding="utf-8").splitlines():
-        # Liveness over a cut-off graph would fail at every state the bound leaves without successors.
+        # Invariants only: Progress fails on a stuck state; cycles are left to the full model's Acyclic.
         if line.startswith("PROPERTIES"):
-            line = " ".join(word for word in line.split() if word != "Terminates")
+            line = " ".join(word for word in line.split() if word != "Acyclic")
             if line == "PROPERTIES":
                 continue
         config.append(line)
-    (models / f"{name}.cfg").write_text("\n".join([*config, "INVARIANT NotStuck", "CONSTRAINT Shallow"]) + "\n", encoding="utf-8", newline="\n")
+    (models / f"{name}.cfg").write_text("\n".join([*config, "CONSTRAINT Shallow"]) + "\n", encoding="utf-8", newline="\n")
     return name
 
 
