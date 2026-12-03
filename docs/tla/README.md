@@ -444,6 +444,28 @@ So the value form catches every glitch the obligation form catches that publishe
 what it lets pass, a run started early on values that happen to be current, the other invariants
 catch when it matters. Both forms stay in the spec, chosen by `CutOff`.
 
+Every model has a rule of its own (2026-12-02). Fourteen models no table above named got one: a rule
+the model exists to check, or a rule above on a model that checks it too, rerun there (`MCPortsCut`
+and `MCPortsToldFail` were named beside the model the code ran). The frame rule is the one the
+`NoGlitch` comparison above found on `MCDiamond`.
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A frame that meets an entry already open adds a wait | `ScopeConsistent` | `MCDiamond` | 132 445, 4 min |
+| A reflow makes its node run | `ReflowRan` | `MCReflow` | 2 361, 5 s |
+| A later poll's item reaches the epochs the run served through child epochs | `ScopeConsistent` | `MCAsyncChain` | 13 964, 30 s |
+| A release to a port reader carries the change of the ports it reads | `PortsPrecise` | `MCPortsCut` | 817, 3 s |
+| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCPortsToldAsync`, `MCPortsToldFail` | 552, 917; 2-3 s |
+| A link frames the waves under way at its parents' roots again | `NoGlitch` | `MCCutOutside`, `MCCutJoinBeside` | 4 939, 1 504; 5-10 s |
+| Both re-framings, on a link and on a seed | `NoGlitch` | `MCCutChildBeside` | 5 015, 10 s |
+| Only a batch's solo sources go unframed | `NoGlitch` | `MCCutMixed` | 5 561, 12 s |
+| A node its parents no longer fail is restored | `ResilienceConsistent` | `MCResilience` | 80 322, 2.3 min |
+| A settled epoch starts its cut reruns | `ScopeConsistent` | `MCWriteBack`, `MCBinding`, `MCCutWriteBack` | 533, 898, 234; 2-3 s |
+
+Two rules first tried did not fail in 12 minutes: a replacement run's first item reaching epochs its
+predecessor released (`MCAsyncChain`, 256 000 states) and filtering every child of a node that tells
+(`MCPortsToldAsync`, 374 776 states).
+
 ## Lifetimes
 
 ### What it models
@@ -570,6 +592,26 @@ written. Undoing each part of it fails the model:
 | A handle added onto a rise not done takes the lock | `LetGoSound` | `MCFastRise` | 2 s |
 | Only a parent that anchors lets a fall skip its sweep, not one support holds | `NoLeak` | `MCSkip` | 4 s |
 | No fall skips its sweep once a node has been scoped | `NoLeak` | `MCScopedFast` | 12 s |
+
+Each model with no rule above got one (2026-12-02): the v0.4.0.2 fixes the findings name, as code,
+and each base model's rule on its `…Fast` twin, which exists to show that `FastRise` and
+`SkipSupported` keep what the base model checks.
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A rise walks from its node when support has let go of a node alive | `SupportHolds` | `MCReturn`, `MCReturnFast` | 2 589, 2 213; 4-5 s |
+| A sweep trusts no node support holds inside the region it searches | `NoLeak` | `MCReturn` | 751, 2 s |
+| A walk continues past the node it starts from | `SupportHolds` | `MCScoped` | 28 019, 61 s |
+| A new writer holds again what support let go of downstream | `SupportHolds` | `MCWriter`, `MCWriterFast` | 18 780, 15 037; 50 s |
+| A generation holds its members | `RefsHeld` | `MCGeneration`, `MCGenerationFast` | 309, 299; 2 s |
+| A run's end sweeps the holdover it releases | `NoLeak` | `MCKeyedFast` | 37 575, 67 s |
+| Creation holds no ghost | `GhostsReleased` | `MCDisposalFast` | 9 623, 11 s |
+| A teardown disposes of a late child whose parents are all ghosts | `OrphansDisposed` | `MCLateChildFast` | 725, 2 s |
+
+A creator's next run sweeping the members it releases fails nothing in `MCGeneration` or
+`MCGenerationFast` (68 491 and 90 428 states): the released node's parent is its creator's parent,
+the only anchor there, so a creator that can run is reached through it and the node it releases is
+still reached through the same parent.
 
 ## Running
 
