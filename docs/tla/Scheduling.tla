@@ -440,6 +440,73 @@ DrainPC == {"w_drain", "t_drain", "t_mdrain", "t_fdrain", "t_sdrain", "h_drain",
             "t_shdrain", "t_shdrain2", "t_ldrain", "c_ldrain"}
 ClosePC == {"w_close", "t_close", "t_end", "h_close", "d_rclose", "d_close", "t_shclose", "t_lclose", "c_lclose"}
 
+\* Tokens a close step may close: a writer, a cut rerun and a disposal's reruns close their drain's
+\* tokens before their guard; deliver_into closes its drain's at once; a run task closes the rest at its
+\* poll's end; a disposal closes what each retire closed.
+PendingAt(pcv, clp, cdp, e) ==
+    CASE pcv \in {"w_close", "h_close", "d_close"} -> IF clp # Zero THEN clp[e] ELSE cdp[e]
+      [] pcv \in {"t_close", "d_rclose"} -> clp[e]
+      [] OTHER -> clp[e] + cdp[e]
+Pending(p, e) == PendingAt(pc[p], cl[p], cd[p], e)
+
+\* The close's end (CloseEnd): nothing is left to close at pcv with counters clp, cdp. Where the process
+\* goes then (lc: its loc), and the scope token a deferred function's task returns once its writes are
+\* delivered. It reads and writes only the process's own state and the scope count, which no step reads,
+\* so it is merged into each step that leaves nothing to close (research/tla-performance/merged-steps).
+CloseDone(pcv, clp, cdp) ==
+    /\ pcv \in ClosePC
+    /\ \A e \in Epoch : PendingAt(pcv, clp, cdp, e) = 0
+    /\ pcv \in {"w_close", "h_close", "d_close"} => cdp = Zero
+AfterClose(pcv, lc) ==
+    CASE pcv = "t_close" -> "t_mark"
+      [] pcv = "t_end" -> IF lc.live THEN "t_susp" ELSE "idle"
+      [] pcv = "t_shclose" -> "idle"
+      [] pcv = "t_lclose" -> IF lc.out = "panic" THEN "t_fail" ELSE "t_snap"
+      [] pcv = "c_lclose" -> "c_deliver"
+      [] pcv = "d_rclose" -> "d_retire"
+      [] OTHER -> "done"
+Closing(pcv, clp, cdp, lc) == IF CloseDone(pcv, clp, cdp) THEN AfterClose(pcv, lc) ELSE pcv
+ScopeBack(p, pcv, clp, cdp) ==
+    IF CloseDone(pcv, clp, cdp) /\ p[1] = "W" /\ p[2] \in DeferJ /\ pcv = "w_close" THEN 1 ELSE 0
+
+\* The drain's end (DrainEnd): with nothing left to release or resume at a drain pc, cut reruns wait
+\* for their epoch and spawned tasks become runnable. After a step that leaves p at pcv with work w, the
+\* scope count sc, own counts ow and loc lc, it sets hk, sp, hooks, spawned, anomaly, pc and the scope count.
+\* What it publishes no other step reads before p could (README, merged steps 2), so it is merged into
+\* the drain's own steps; the action stays for the steps that start a drain.
+DrainNext(pcv) ==
+    CASE pcv = "w_drain" -> "w_close"
+      [] pcv = "t_drain" -> "t_close"
+      [] pcv = "t_mdrain" -> "t_aftermark"
+      [] pcv = "t_fdrain" -> "t_end"
+      [] pcv = "t_sdrain" -> "t_poll"
+      [] pcv = "d_rdrain" -> "d_rclose"
+      [] pcv = "d_drain" -> "d_close"
+      [] pcv = "t_shdrain" -> "t_shab"
+      [] pcv = "t_shdrain2" -> "t_shclose"
+      [] pcv = "t_ldrain" -> "t_lclose"
+      [] pcv = "c_ldrain" -> "c_lclose"
+      [] OTHER -> "h_close"
+EndDrain(p, pcv, w, sc, ow, lc) ==
+    IF pcv \in DrainPC /\ w.rl = {} /\ w.rs = {}
+    THEN \E nx \in {DrainNext(pcv)} :
+         /\ hooks' = [e \in Epoch |-> hooks[e] \cup {[n |-> h.n, wr |-> h.wr] : h \in {h2 \in w.hk : h2.e = e}}]
+         /\ anomaly' = IF \E h \in w.hk : ow[h.e] = 0 THEN anomaly \cup {"cut rerun waits on a settled epoch"} ELSE anomaly
+         /\ spawned' = [n \in Node |-> spawned[n] \/ n \in w.sp]
+         /\ hk' = [hk EXCEPT ![p] = {}]
+         /\ sp' = [sp EXCEPT ![p] = {}]
+         /\ pc' = [pc EXCEPT ![p] = Closing(nx, w.cl, cd[p], lc)]
+         /\ scope' = sc - ScopeBack(p, nx, w.cl, cd[p])
+    ELSE /\ UNCHANGED <<hooks, anomaly, spawned>>
+         /\ hk' = [hk EXCEPT ![p] = w.hk]
+         /\ sp' = [sp EXCEPT ![p] = w.sp]
+         /\ pc' = [pc EXCEPT ![p] = pcv]
+         /\ scope' = sc
+\* SetWK, then the drain's end if nothing is left.
+SetWKD(p, w, sc, ow) ==
+    /\ rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl] /\ rs' = [rs EXCEPT ![p] = w.rs]
+    /\ EndDrain(p, pc[p], w, sc, ow, loc[p])
+
 \* frame (protocol/propagate.rs), one child under its lock; a ghost child or parent is skipped, since
 \* a ghost's retire may have released the child already. Under CutOff, an entry an uncounted release
 \* opened, or a run or handover owing e through an uncounted record, is upgraded: marked framed, and
@@ -522,18 +589,23 @@ SeedStep(p) ==
 \* The whole region is framed and seeded: the delivery's own releases and evaluations start.
 FrameEnd(p) ==
     /\ pc[p] \in FramePC /\ fr[p] = {} /\ sd[p] = {}
-    /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelTo(x.f, x.e, x.ca, x.wr) : x \in plan[p]})
-                                 \cup {[f |-> 0, t |-> y[1], e |-> y[2], ca |-> 0, wr |-> {}, cn |-> TRUE] : y \in ev[p]}]
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    /\ \E rl2 \in {rl[p] \cup (UNION {RelTo(x.f, x.e, x.ca, x.wr) : x \in plan[p]})
+                         \cup {[f |-> 0, t |-> y[1], e |-> y[2], ca |-> 0, wr |-> {}, cn |-> TRUE] : y \in ev[p]}},
+          nx \in {CASE pc[p] = "w_frame" -> "w_drain"
+                    [] pc[p] = "t_frame" -> "t_drain"
+                    [] pc[p] = "d_frame" -> "d_drain"
+                    [] pc[p] = "t_shframe" -> "t_shdrain2"
+                    [] pc[p] = "t_lframe" -> "t_ldrain"
+                    [] pc[p] = "c_lframe" -> "c_ldrain"
+                    [] OTHER -> "h_eval"} :
+       \E w \in {[WK(p) EXCEPT !.rl = rl2]} :
+          /\ rl' = [rl EXCEPT ![p] = rl2]
+          /\ EndDrain(p, nx, w, scope, own, loc[p])
     /\ plan' = [plan EXCEPT ![p] = {}]
     /\ ev' = [ev EXCEPT ![p] = {}]
-    /\ pc' = [pc EXCEPT ![p] = CASE pc[p] = "w_frame" -> "w_drain"
-                                 [] pc[p] = "t_frame" -> "t_drain"
-                                 [] pc[p] = "d_frame" -> "d_drain"
-                                 [] pc[p] = "t_shframe" -> "t_shdrain2"
-                                 [] pc[p] = "t_lframe" -> "t_ldrain"
-                                 [] pc[p] = "c_lframe" -> "c_ldrain"
-                                 [] OTHER -> "h_eval"]
-    /\ UNCHANGED <<timeV, nodeV, epV, fr, sp, hk, cl, cd, sd, rs, miscV, lifeV, newV, loc>>
+    /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, wlog, nextE, fr, cl, cd, sd, rs>>
+    /\ UNCHANGED <<suppIn, undelivered, hookFree, glitch, uw, lifeV, newV, loc>>
 
 \* release_children (protocol/propagate.rs), one child under its lock; or evaluate, for a seeded node.
 \* An uncounted release takes no wait: it merges into an entry the child has in e, or opens one if it
@@ -550,14 +622,14 @@ ReleaseStep(p) ==
         LET c == m.t  e == m.e IN \E w0 \in {[WK(p) EXCEPT !.rl = @ \ {m}]} :
         IF m.f = 0
         THEN \E r \in {DecideAll(c, SetToSeq(DOMAIN ent[c]), NS(c), w0)} :
-             SetNS(c, r[1]) /\ SetWK(p, r[2]) /\ UNCHANGED <<own, sub, scope>>
+             SetNS(c, r[1]) /\ SetWKD(p, r[2], scope, own) /\ UNCHANGED <<own, sub>>
         ELSE IF m.cn /\ e \in DOMAIN ent[c] /\ ent[c][e].w[m.f] > 0
         THEN LET en == ent[c][e]
                  wr2 == en.wr \cup m.wr
                  en2 == [en EXCEPT !.w[m.f] = @ - 1, !.wr = wr2, !.nw = Max(@, Seen(c, m.f, m.ca)), !.cut = @ \/ c \in wr2]
                  s2 == [NS(c) EXCEPT !.ent[e] = en2]
              IN \E r \in {IF Ready(en2.w) THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>} :
-                SetNS(c, r[1]) /\ SetWK(p, r[2]) /\ UNCHANGED <<own, sub, scope>>
+                SetNS(c, r[1]) /\ SetWKD(p, r[2], scope, own) /\ UNCHANGED <<own, sub>>
         ELSE IF ~m.cn /\ (e \in DOMAIN ent[c] \/ Opens(c, m))
         THEN LET new == e \notin DOMAIN ent[c]
                  s0 == NS(c)
@@ -566,14 +638,15 @@ ReleaseStep(p) ==
                  en2 == [en EXCEPT !.wr = wr2, !.nw = Max(@, Seen(c, m.f, m.ca)), !.cut = @ \/ c \in wr2]
                  s2 == [s0 EXCEPT !.ent = Put(@, e, en2)]
              IN \E r \in {IF Ready(en2.w) /\ ~en2.rn THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>},
-                   si \in {SubInc(sub, scope, e, epPar)} :
-                /\ SetNS(c, r[1]) /\ SetWK(p, r[2])
-                /\ own' = IF new THEN [own EXCEPT ![e] = @ + 1] ELSE own
+                   si \in {SubInc(sub, scope, e, epPar)},
+                   ow \in {IF new THEN [own EXCEPT ![e] = @ + 1] ELSE own} :
+                /\ SetNS(c, r[1]) /\ SetWKD(p, r[2], IF new THEN si[2] ELSE scope, ow)
+                /\ own' = ow
                 /\ sub' = IF new THEN si[1] ELSE sub
-                /\ scope' = IF new THEN si[2] ELSE scope
-        ELSE /\ rl' = [rl EXCEPT ![p] = @ \ {m}]
-             /\ UNCHANGED <<nodeV, sp, hk, cl, rs, own, sub, scope>>
-    /\ UNCHANGED <<timeV, epOn, epPar, settled, wlog, hooks, nextE, fr, plan, cd, sd, ev, miscV, lifeV, newV, pc, loc>>
+        ELSE /\ SetWKD(p, w0, scope, own)
+             /\ UNCHANGED <<nodeV, own, sub>>
+    /\ UNCHANGED <<timeV, epOn, epPar, settled, wlog, nextE, fr, plan, cd, sd, ev, lifeV, newV, loc>>
+    /\ UNCHANGED <<suppIn, undelivered, hookFree, glitch, uw>>
 
 \* drain's resumes (protocol/work.rs queue_if_runnable): a gated node with work left is queued again.
 ResumeStep(p) ==
@@ -581,41 +654,17 @@ ResumeStep(p) ==
     /\ \E n \in rs[p] :
         LET ready == inh[n] # EmptyF \/ \E e \in DOMAIN ent[n] : ent[n][e].rn /\ Ready(ent[n][e].w)
             go == ready /\ ~run[n].on /\ ~queued[n] /\ n \notin ghost
-        IN /\ rs' = [rs EXCEPT ![p] = @ \ {n}]
-           /\ queued' = IF go THEN [queued EXCEPT ![n] = TRUE] ELSE queued
-           /\ sp' = IF go THEN [sp EXCEPT ![p] = @ \cup {n}] ELSE sp
-    /\ UNCHANGED <<timeV, ent, run, inh, nodeX, epV, fr, plan, rl, hk, cl, cd, sd, ev, miscV, lifeV, newV, pc, loc>>
+        IN /\ queued' = IF go THEN [queued EXCEPT ![n] = TRUE] ELSE queued
+           /\ SetWKD(p, [WK(p) EXCEPT !.rs = @ \ {n}, !.sp = IF go THEN @ \cup {n} ELSE @], scope, own)
+    /\ UNCHANGED <<timeV, ent, run, inh, nodeX, epOn, epPar, own, sub, settled, wlog, nextE>>
+    /\ UNCHANGED <<fr, plan, cd, sd, ev, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV, loc>>
 
-\* The end of drain_deferred: cut reruns wait for their epoch, spawned tasks become runnable.
+\* The end of drain_deferred, for a drain a step started with nothing in it (EndDrain).
 DrainEnd(p) ==
     /\ pc[p] \in DrainPC /\ rl[p] = {} /\ rs[p] = {}
-    /\ hooks' = [e \in Epoch |-> hooks[e] \cup {[n |-> h.n, wr |-> h.wr] : h \in {h2 \in hk[p] : h2.e = e}}]
-    /\ anomaly' = IF \E h \in hk[p] : own[h.e] = 0 THEN anomaly \cup {"cut rerun waits on a settled epoch"} ELSE anomaly
-    /\ spawned' = [n \in Node |-> spawned[n] \/ n \in sp[p]]
-    /\ hk' = [hk EXCEPT ![p] = {}]
-    /\ sp' = [sp EXCEPT ![p] = {}]
-    /\ pc' = [pc EXCEPT ![p] = CASE pc[p] = "w_drain" -> "w_close"
-                                 [] pc[p] = "t_drain" -> "t_close"
-                                 [] pc[p] = "t_mdrain" -> "t_aftermark"
-                                 [] pc[p] = "t_fdrain" -> "t_end"
-                                 [] pc[p] = "t_sdrain" -> "t_poll"
-                                 [] pc[p] = "d_rdrain" -> "d_rclose"
-                                 [] pc[p] = "d_drain" -> "d_close"
-                                 [] pc[p] = "t_shdrain" -> "t_shab"
-                                 [] pc[p] = "t_shdrain2" -> "t_shclose"
-                                 [] pc[p] = "t_ldrain" -> "t_lclose"
-                                 [] pc[p] = "c_ldrain" -> "c_lclose"
-                                 [] OTHER -> "h_close"]
-    /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, wlog, scope, nextE>>
+    /\ EndDrain(p, pc[p], WK(p), scope, own, loc[p])
+    /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, wlog, nextE>>
     /\ UNCHANGED <<fr, plan, rl, cl, cd, sd, ev, rs, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV, loc>>
-
-\* Tokens a close step may close: a writer, a cut rerun and a disposal's reruns close their drain's
-\* tokens before their guard; deliver_into closes its drain's at once; a run task closes the rest at its
-\* poll's end; a disposal closes what each retire closed.
-Pending(p, e) ==
-    CASE pc[p] \in {"w_close", "h_close", "d_close"} -> IF cl[p] # Zero THEN cl[p][e] ELSE cd[p][e]
-      [] pc[p] \in {"t_close", "d_rclose"} -> cl[p][e]
-      [] OTHER -> cl[p][e] + cd[p][e]
 
 \* A function writer i's batch deferred, waiting for epoch e to settle.
 DeferProc(j) == <<"W", j>>
@@ -674,8 +723,10 @@ CloseStep(p) ==
             ClearCl(q) == pc[p] \in {"t_close", "t_end", "d_rclose", "t_shclose", "t_lclose", "c_lclose"}
                             \/ (pc[p] \in {"w_close", "h_close", "d_close"} /\ cl[p] # Zero)
             ClearCd(q) == pc[p] \in {"t_end", "t_shclose", "t_lclose", "c_lclose"} \/ (pc[p] \in {"w_close", "h_close", "d_close"} /\ cl[p] = Zero)
-        IN /\ own' = [x \in Epoch |-> IF x = e THEN o ELSE IF New(x) THEN 1 ELSE own[x]]
-           /\ sub' = sd2[1] /\ scope' = sd2[2]
+        IN \E cl2 \in {IF ClearCl(p) THEN [cl[p] EXCEPT ![e] = 0] ELSE cl[p]},
+              cd2 \in {IF ClearCd(p) THEN [cd[p] EXCEPT ![e] = 0] ELSE cd[p]} :
+           /\ own' = [x \in Epoch |-> IF x = e THEN o ELSE IF New(x) THEN 1 ELSE own[x]]
+           /\ sub' = sd2[1] /\ scope' = sd2[2] - ScopeBack(p, pc[p], cl2, cd2)
            /\ settled' = IF o = 0 THEN [settled EXCEPT ![e] = TRUE] ELSE settled
            /\ uw' = IF o = 0 THEN {w \in uw : w.e # e} ELSE uw
            /\ hooks' = IF o = 0 /\ ok THEN [hooks EXCEPT ![e] = {}] ELSE hooks
@@ -685,31 +736,17 @@ CloseStep(p) ==
            /\ hookFree' = hookFree \ {slots[i] : i \in 1..cnt}
            /\ anomaly' = IF ok THEN anomaly ELSE anomaly \cup {"out of epochs or cut-rerun slots"}
            /\ broken' = IF fires /\ NoBodyWrites /\ Resilient /\ ~DeferSeen(e) THEN broken \cup {"defer"} ELSE broken
-           /\ cl' = [cl EXCEPT ![p][e] = IF ClearCl(p) THEN 0 ELSE @]
+           /\ cl' = [cl EXCEPT ![p] = cl2]
            /\ cd' = [q \in Procs |-> IF q \in HP THEN [Zero EXCEPT ![nextE + Ix(q) - 1] = 1]
-                                     ELSE IF q = p /\ ClearCd(p) THEN [cd[p] EXCEPT ![e] = 0] ELSE cd[q]]
-           /\ pc' = [q \in Procs |-> IF q \in HP THEN "h_supp" ELSE IF Fire(q) THEN "w_apply" ELSE pc[q]]
+                                     ELSE IF q = p THEN cd2 ELSE cd[q]]
+           /\ pc' = [q \in Procs |-> IF q \in HP THEN "h_supp" ELSE IF Fire(q) THEN "w_apply"
+                                     ELSE IF q = p THEN Closing(pc[p], cl2, cd2, loc[p]) ELSE pc[q]]
            /\ loc' = [q \in Procs |-> IF q \in HP
                                       THEN [loc[q] EXCEPT !.n = L[Ix(q)].n, !.wr = L[Ix(q)].wr,
                                                           !.e = nextE + Ix(q) - 1, !.par = e]
                                       ELSE loc[q]]
     /\ UNCHANGED <<timeV, nodeV, wlog, fr, plan, rl, sp, hk, sd, ev, rs, spawned, suppIn, undelivered, glitch>>
     /\ UNCHANGED <<ghost, retired, reflowAt, dueAt, newV>>
-
-\* The close is done. A deferred function's task returns its scope token once its writes are delivered.
-CloseEnd(p) ==
-    /\ pc[p] \in ClosePC
-    /\ \A e \in Epoch : Pending(p, e) = 0
-    /\ pc[p] \in {"w_close", "h_close", "d_close"} => cd[p] = Zero
-    /\ pc' = [pc EXCEPT ![p] = CASE pc[p] = "t_close" -> "t_mark"
-                                 [] pc[p] = "t_end" -> IF loc[p].live THEN "t_susp" ELSE "idle"
-                                 [] pc[p] = "t_shclose" -> "idle"
-                                 [] pc[p] = "t_lclose" -> IF loc[p].out = "panic" THEN "t_fail" ELSE "t_snap"
-                                 [] pc[p] = "c_lclose" -> "c_deliver"
-                                 [] pc[p] = "d_rclose" -> "d_retire"
-                                 [] OTHER -> "done"]
-    /\ scope' = IF p[1] = "W" /\ p[2] \in DeferJ /\ pc[p] = "w_close" THEN scope - 1 ELSE scope
-    /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, wlog, hooks, nextE, workV, miscV, lifeV, newV, loc>>
 
 -----------------------------------------------------------------------------
 (* Outside writers: write the batch, then deliver it as a root epoch. A    *)
@@ -1068,18 +1105,20 @@ T_End(p) ==
                      /\ \E e \in DOMAIN ent2 : ent2[e].rn /\ Ready(ent2[e].w)
        IN /\ ent' = [ent EXCEPT ![n] = ent2]
           /\ run' = [run EXCEPT ![n] = NoRun]
-          /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelToC(n, e, sv2[e].ca, sv[e].wr, sv[e].fm) : e \in toRel})]
-          /\ cl' = [cl EXCEPT ![p] = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv THEN sv[e].tok ELSE 0)]]
           /\ relAt' = [relAt EXCEPT ![n] = ranAt[n]]
           /\ gated' = [gated EXCEPT ![n] = {}]
-          /\ rs' = [rs EXCEPT ![p] = @ \cup s.gt]
           /\ queued' = [queued EXCEPT ![n] = s.q \/ follow]
-          /\ sp' = [sp EXCEPT ![p] = IF follow /\ ~s.q THEN @ \cup {n} ELSE @]
           /\ loc' = [loc EXCEPT ![p].snap = {<<e, sv[e].wr>> : e \in DOMAIN sv},
                                 ![p].rel = {<<e, sv[e].wr>> : e \in {x \in DOMAIN sv : sv[x].rel}},
                                 ![p].cx = FALSE, ![p].done = FALSE, ![p].prot = FALSE, ![p].live = FALSE]
-          /\ pc' = [pc EXCEPT ![p] = "t_fdrain"]
-    /\ UNCHANGED <<clock, version, ranAt, readAt, portV, inh, wdef, failed, byPar, epV, fr, plan, hk, cd, sd, ev, miscV, lifeV, newV>>
+          /\ \E w \in {[WK(p) EXCEPT !.rl = @ \cup (UNION {RelToC(n, e, sv2[e].ca, sv[e].wr, sv[e].fm) : e \in toRel}),
+                                     !.cl = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv THEN sv[e].tok ELSE 0)],
+                                     !.rs = @ \cup s.gt,
+                                     !.sp = IF follow /\ ~s.q THEN @ \cup {n} ELSE @]} :
+                /\ rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl] /\ rs' = [rs EXCEPT ![p] = w.rs]
+                /\ EndDrain(p, "t_fdrain", w, scope, own, loc'[p])
+    /\ UNCHANGED <<clock, version, ranAt, readAt, portV, inh, wdef, failed, byPar, epOn, epPar, own, sub, settled, wlog, nextE>>
+    /\ UNCHANGED <<fr, plan, cd, sd, ev, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV>>
 
 \* after_poll's snapshot of the run under its node's lock. A run disposal tore down has nothing to
 \* deliver into: its writes go out as a batch of their own, which the model leaves to bodies without targets.
@@ -1090,23 +1129,22 @@ T_Snap(p) ==
        THEN /\ loc' = [loc EXCEPT ![p].snap = {<<e, r.sv[e].wr>> : e \in DOMAIN r.sv},
                                   ![p].rel = {<<e, r.sv[e].wr>> : e \in {x \in DOMAIN r.sv : r.sv[x].rel}},
                                   ![p].cx = r.restart \/ r.cx, ![p].done = FALSE, ![p].prot = FALSE]
-            /\ pc' = [pc EXCEPT ![p] = IF loc[p].first THEN "t_rec" ELSE "t_child"]
+            \* A first poll with nothing to deliver goes past deliver_into at once (T_Rec, merged).
+            /\ pc' = [pc EXCEPT ![p] = IF ~loc[p].first THEN "t_child"
+                                      ELSE IF loc[p].ws = {} /\ loc[p].cs = {} THEN "t_mark" ELSE "t_rec"]
             /\ UNCHANGED anomaly
        ELSE /\ anomaly' = IF n \in ghost /\ loc[p].ws = {} /\ loc[p].cs = {} THEN anomaly
                           ELSE anomaly \cup {"poll without a run"}
             /\ loc' = [loc EXCEPT ![p].live = FALSE]
-            /\ pc' = [pc EXCEPT ![p] = "t_end"]
+            /\ pc' = [pc EXCEPT ![p] = Closing("t_end", cl[p], cd[p], loc'[p])]
     /\ UNCHANGED <<timeV, nodeV, epV, workV, spawned, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV>>
 
 \* deliver_into for the first poll: writes, reflows, creations and refreshes go to the served epochs,
-\* the writes and reflows routed with the writer added.
+\* the writes and reflows routed with the writer added. With nothing to deliver, T_Snap goes past it.
 T_Rec(p) ==
-    /\ pc[p] = "t_rec"
+    /\ pc[p] = "t_rec" /\ (loc[p].ws # {} \/ loc[p].cs # {})
     /\ LET n == loc[p].n  ws == loc[p].ws  cs == loc[p].cs  snap == loc[p].snap IN
-       IF ws = {} /\ cs = {}
-       THEN /\ pc' = [pc EXCEPT ![p] = "t_mark"]
-            /\ UNCHANGED <<wlog, fr, sd, plan, ev, undelivered>>
-       ELSE /\ wlog' = [e \in Epoch |-> IF \E y \in snap : y[1] = e THEN wlog[e] \cup {<<n, x[1]>> : x \in ws} ELSE wlog[e]]
+            /\ wlog' = [e \in Epoch |-> IF \E y \in snap : y[1] = e THEN wlog[e] \cup {<<n, x[1]>> : x \in ws} ELSE wlog[e]]
             /\ fr' = [fr EXCEPT ![p] = DelivFr(ws, snap)]
             /\ sd' = [sd EXCEPT ![p] = DelivSd(ws, snap, {n}) \cup DelivCr(cs, snap, {n})]
             /\ plan' = [plan EXCEPT ![p] = DelivPlan(ws, snap, {n})]
@@ -1198,19 +1236,20 @@ T_Mark(p) ==
                               THEN [s.ent[e] EXCEPT !.ca = Max(@, sv2[e].ca), !.wr = @ \cup sv[e].wr, !.fm = @ \/ sv[e].fm]
                               ELSE s.ent[e]]]
                /\ run' = [run EXCEPT ![n].sv = sv2]
-               /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelToC(n, e, sv2[e].ca, sv[e].wr, sv[e].fm) : e \in toRel})]
-               /\ cl' = [cl EXCEPT ![p] = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv /\ ~yld THEN sv[e].tok ELSE 0)]]
+               /\ \E w \in {[WK(p) EXCEPT !.rl = @ \cup (UNION {RelToC(n, e, sv2[e].ca, sv[e].wr, sv[e].fm) : e \in toRel}),
+                                          !.cl = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv /\ ~yld THEN sv[e].tok ELSE 0)]]} :
+                     /\ rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl]
+                     /\ EndDrain(p, "t_mdrain", w, scope, own, loc[p])
                /\ relAt' = IF first /\ s.run.on THEN [relAt EXCEPT ![n] = ranAt[n]] ELSE relAt
-               /\ pc' = [pc EXCEPT ![p] = "t_mdrain"]
-               /\ UNCHANGED <<clock, version, ranAt, readAt, portV, inh, queued, nodeX, epV, fr, plan, sp, hk, cd, sd, ev, rs>>
-               /\ UNCHANGED <<miscV, lifeV, newV, loc>>
+               /\ UNCHANGED <<clock, version, ranAt, readAt, portV, inh, queued, nodeX, epOn, epPar, own, sub, settled, wlog, nextE>>
+               /\ UNCHANGED <<fr, plan, cd, sd, ev, rs, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV, loc>>
 
 \* poll_run after after_poll: an ended or failed run finalizes; a suspended or yielded one finalizes if
 \* superseded or torn down.
 T_AfterMark(p) ==
     /\ pc[p] = "t_aftermark"
     /\ LET r == run[loc[p].n] IN
-       pc' = [pc EXCEPT ![p] = IF loc[p].out \in {"end", "panic"} \/ r.cx \/ ~r.on THEN "t_fin" ELSE "t_end"]
+       pc' = [pc EXCEPT ![p] = IF loc[p].out \in {"end", "panic"} \/ r.cx \/ ~r.on THEN "t_fin" ELSE Closing("t_end", cl[p], cd[p], loc[p])]
     /\ UNCHANGED <<timeV, nodeV, epV, workV, miscV, lifeV, newV, loc>>
 
 \* finalize: a superseded run hands its epochs over; otherwise it releases what it still owes, closes
@@ -1406,7 +1445,7 @@ D_Rerun(p) ==
 
 ProcNext(p) ==
     \/ FrameStep(p) \/ SeedStep(p) \/ FrameEnd(p) \/ ReleaseStep(p) \/ ResumeStep(p) \/ DrainEnd(p)
-    \/ CloseStep(p) \/ CloseEnd(p)
+    \/ CloseStep(p)
     \/ W_Write(p) \/ W_Stamp(p) \/ W_Deliver(p) \/ C_Link(p) \/ C_Deliver(p) \/ S_Down(p)
     \/ T_Pick(p) \/ T_Start(p) \/ T_Poll(p) \/ T_Stamp(p) \/ T_Fail(p) \/ T_Snap(p) \/ T_End(p) \/ T_Rec(p) \/ T_Child(p) \/ T_Mark(p)
     \/ T_AfterMark(p) \/ T_Fin(p) \/ T_Resume(p) \/ T_Shut(p) \/ T_Drop(p) \/ T_Abandon(p)

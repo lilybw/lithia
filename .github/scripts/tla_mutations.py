@@ -198,8 +198,7 @@ MUTATIONS: list[SpecMutation] = [
     # Scheduling: the OneEnd and CutOff table.
     SpecMutation(
         "S23", "The one-step end wakes the nodes the run gated", "Scheduling.tla",
-        lines(r"          /\ rs' = [rs EXCEPT ![p] = @ \cup s.gt]", r"          /\ queued'"),
-        lines(r"          /\ rs' = rs", r"          /\ queued'"),
+        "                                    !.rs = @ \\cup s.gt,\n", "                                    !.rs = @,\n",
         "MCCreatorFramed", "Terminates",
     ),
     SpecMutation(
