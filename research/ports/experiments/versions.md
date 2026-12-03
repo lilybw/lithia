@@ -18,8 +18,8 @@ that no layout or inlining explains, or a filtered release can lose a change.
   `graph/node.rs`, `expand/create.rs`, `options.rs`, `api.rs`, the macro's options; in `protocol/propagate.rs`
   `release_children`, the recovery test `parents_changed_since`, `frame_child` made `#[inline(always)]`.
 - `Options::ports(count, diff)`, up to 64 ports, the diff a third kind of comparator (`Equals::ports`);
-  `Options::reads(&[mask])` per dependency; both through `node!`'s hidden `__layer`. A commit stamps each
-  changed port before the node's version; a reflow changes every port.
+  `Options::reads(&[mask])` per dependency; both through `node!`'s hidden `__layer`. A commit stores each
+  changed port's stamp (`Release`) before the node's version and releases after; a reflow changes all.
 - A partial reader keeps the mask and an `Arc` of the parent's versions and takes, for the carry,
   `newest(mask)` capped at the carry, or none if that is older than the carry and its last run started
   after it (*seen and older*) or the release carries none. Framing, `Release`, `Carry`, the drain, settle,
@@ -29,11 +29,12 @@ that no layout or inlining explains, or a filtered release can lose a change.
 
 ## Evidence
 
-- TLA+ in `ci.yml` (states/depth): `MCPorts` 81 718/71, `MCPortsCut` 479 857/45, `MCPortsAsync` 85 321/42,
-  `MCPortsDerived` 12 944/75, `MCPortsRecover` 5 971/53; ten old models rerun, counts unchanged. No release
-  filter fails `PortsPrecise` on four within 3 s; no recovery filter, on `MCPortsRecover`; filtering all
-  away fails `ScopeConsistent` or `AbsorbedReleased`; none for every seen change, `AbsorbedReleased` on
-  `MCPortsAsync` (4 628 states) and `MCPortsCut` (19 066). Racing `MCPorts`: not done in 28 min.
+- TLA+ in `ci.yml`, states/depth on this spec (nightly's differ): `MCPorts` 81 718/71, `MCPortsCut`
+  479 857/45, `MCPortsAsync` 85 321/42, `MCPortsDerived` 12 944/75, `MCPortsRecover` 5 971/53; ten old
+  models rerun, counts unchanged. No release filter fails `PortsPrecise` on four within 3 s; no recovery
+  filter, on `MCPortsRecover`; filtering all away fails `ScopeConsistent` or `AbsorbedReleased`; none for
+  every seen change, `AbsorbedReleased` on `MCPortsAsync` (4 628 states) and `MCPortsCut` (19 066).
+  Racing `MCPorts` did not finish in 28 min.
 - Edge tests `edge/ports.rs` (no release filter fails three, no recovery filter one); loom
   `racing_writes_to_two_ports_run_each_reader_once`, 5 277 interleavings at three preemptions; kept
   mutations P1–P4; `check.py full`: 319 tests, 62 loom models with and without the fast path.

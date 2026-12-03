@@ -35,10 +35,11 @@ anew; value and plain readers as on the parent; plain nodes ±0.5%; ports' commi
   `a_reader_of_status_sees_an_async_cell_pending_then_ready` catch each of the kept mutations P5 (never
   stamping), P6 (plain readers unfiltered), P7 (a first poll's release not raised), P8 (a suspended run's
   pending not told). `check.py full`: 321 tests, 62 loom models with and without the fast path.
-- TLA+ in `ci.yml` (states/depth): `MCPortsTold` 17 087/33, `MCPortsToldFail` 18 641/33, `MCPortsToldSource`
-  11 590/45, `MCPortsToldAsync` 459 593/68 pass `ScopeConsistent`, `PortsPrecise`, `AbsorbedReleased` and
-  the rest; every old model keeps its count. Undoing the raise, the filter of a teller's children or
-  their default reads fails `ScopeConsistent`, `PortsPrecise` or `AbsorbedReleased`.
+- TLA+ in `ci.yml`, states/depth on this spec (nightly's differ; the TLA+ round dropped `MCPortsTold`):
+  `MCPortsTold` 17 087/33, `MCPortsToldFail` 18 641/33, `MCPortsToldSource` 11 590/45, `MCPortsToldAsync`
+  459 593/68 pass `ScopeConsistent`, `PortsPrecise`, `AbsorbedReleased` and the rest; every old model
+  keeps its count. Undoing the raise, the filter of a teller's children or their default reads fails
+  `ScopeConsistent`, `PortsPrecise` or `AbsorbedReleased`.
 - Callgrind against BASE / against `versions`: deep +1.12% / +0.05%, broad +1.17% / +0.58%, diamonds
   +0.78% / +0.15%, tree +0.70% / +0.36%, avoidable +0.43% / +0.58%, create +0.31% / +0.13%.
 - Telling costs about 100 instructions per write (+0.4% to +1.8% on the sweep's rows; `P = 32` twice on
