@@ -116,9 +116,8 @@ the edge tests cover those.
 
 A step that reads and writes only its process's own state (or shared state no other step reads, by
 updates that commute), and is the only step its process can take once reached, is merged into the step
-before it (Lipton's reduction; `merged-steps/README.md` on the branch `research/tla-performance/main`
-has each argument): every state in which another process moves while one stands before it has a twin
-after it that every property reads alike, so TLC no longer explores both.
+before it (Lipton's reduction): every state in which another process moves while one stands before it
+has a twin after it that every property reads alike, so TLC no longer explores both.
 
 - `CloseEnd`, the close loop's end, and a deferred function's scope token returned with it: taken in
   `CloseStep`, `DrainEnd`, `T_AfterMark` and `T_Snap` when nothing is left to close (`Closing`,
@@ -228,10 +227,9 @@ solo; the others' writes are cut off too wherever their sources are solo. One mo
 `MCPortsTold` the behaviours of `MCPortsToldFail` without a panic, so both were removed on 2026-12-02
 and their rules moved to those models (the tables give the states on the new model). Each model's
 `MaxEpochs` is the number of epoch ids its behaviours use, and `MaxHooks` is 0 where no cut rerun is
-ever made: an audit of every reachable state (`suite-trim/audit.py` on the branch
-`research/tla-performance/main`) set them on 2026-12-02, leaving every count as it was. `MCWhole`, `MCDiamond` and `MCCutKeyed` keep
-larger bounds. A model whose behaviours change needs its bounds checked again: `NoAnomaly` fails
-when an epoch id or a hook slot runs out.
+ever made: an audit of every reachable state set them on 2026-12-02, leaving every count as it was.
+`MCWhole`, `MCDiamond` and `MCCutKeyed` keep larger bounds. A model whose behaviours change needs its
+bounds checked again: `NoAnomaly` fails when an epoch id or a hook slot runs out.
 
 ### Findings
 

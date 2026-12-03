@@ -16,7 +16,7 @@ target/tla2tools.jar, fetched if missing; TLC runs with one worker.
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the ports
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
-none of those names (2026-12-02; S56 went into S42 when MCPortsTold was removed).
+none of those names (no S56: it duplicated S42).
 """
 
 from __future__ import annotations
@@ -385,7 +385,7 @@ MUTATIONS: list[SpecMutation] = [
         r"PlainlySupported(n) == scoped = {} /\ ", r"PlainlySupported(n) == ",
         "MCScopedFast", "NoLeak",
     ),
-    # Rules for the models no row above names (2026-12-02, research/tla-performance T9): a rule each
+    # Rules for the models no row above names: a rule each
     # model exists to check, or an earlier row's rule on a model its table names beside the coded one.
     SpecMutation(
         "S46", "A frame that meets an entry already open adds a wait", "Scheduling.tla",
