@@ -1,0 +1,5 @@
+== own models
+S1   MCSharedTarget   caught NoStuckWait                  8155 states    18.9 s
+S2   MCSupersede      caught ScopeConsistent              9120 states    21.5 s
+S3   MCAbsorb         caught AbsorbedReleased             1730 states     5.7 s
+S4   MCRecover        caught ResilienceConsistent         6299 states    11.9 s

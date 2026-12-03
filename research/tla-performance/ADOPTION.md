@@ -16,7 +16,12 @@ Passed every check; go into `verify/tla-performance`.
 |---|---|---|---|
 | T5 [suite-trim](suite-trim/) | adopt | MCSupersede, MCSupersede/30, MCPortsTold removed, their rules caught on MCCutChain and MCPortsToldFail; `MaxEpochs`/`MaxHooks` lowered in 41 `.cfg`s to what an audit at BASE shows each model reaches (`NoAnomaly` fails any run past a bound); counts unchanged on 23 full models, 28 quick rows and 9 audited ones; 42 of 42 catches. Set 0.860, MCBlock 0.477; about 2 min of TLC per CI run saved by the removed models | passed: 18 full models kept their counts in CI (runs 46987082232-46987113979); with `AbsorbedReleased` dropped, S38 fails `ScopeConsistent` at 1 637 states on both BASE and the branch (`s38.py`), so only the property TLC meets first moved |
 
-For the adoption: the mutations table lists S38 under `ScopeConsistent`, but at BASE TLC already reports `AbsorbedReleased` first (T1's gate); record both.
+For the adoption:
+
+- After T5, S56 (S42 on MCPortsToldFail) duplicates S42: drop it.
+- T3 suggests moving MCCutChildBeside, MCCutMixed, MCCutJoinBeside, MCCutOutside and MCCutAbsorb from the extended to the ci tier (2-5 min each once merged), and MCCutKeyed's quick row from /40 to /33 (still catches S27; a merged depth D covers BASE's depth D, not BASE's 40).
+- T3's memory says TLC refuses an invariant with `ENABLED`; T1's `Progress` is one and runs: correct that line when the memories merge.
+- The mutations table lists S38 under `ScopeConsistent`, but at BASE TLC already reports `AbsorbedReleased` first (T1's gate); record both.
 
 ## Candidates
 
@@ -27,11 +32,10 @@ are the branch's median over BASE's on the baseline set (run 46979672615; PROTOC
 |---|---|---|---|
 | T1 [liveness-invariant](liveness-invariant/) | adopt | `Terminates` checked as the invariant `Progress` (quiet, or a fair step `ENABLED <<ProcNext(p)>>_vars`) plus `Acyclic == <>[][UNCHANGED vars]_vars` under `Unfair` (no fairness): together they imply `Terminates`, and fail only where it holds through a fair cycle. 62 `.cfg`s; counts ok on 62 quick rows and 29 full models; 54 of 54 rules caught, S11/S16/S23/S24 now by `Progress` at fewer states; quick tier 50 of 50. Set 0.688; MCCutChain 0.414, MCBlock 0.288, MCPortsDerived 0.415; Lifetimes within noise | MCDiamond and MCCutKeyed, bounded, in CI on one worker (runs 46993235714, 46993240741). The 15 full models passed on one worker with their counts, `Progress` and `Acyclic` (runs 46993195332-46993230359), as fast as four workers with fairness: MCReflow 21 min, MCSharedTarget 40, MCWhole 48 (62 on four workers for T6) |
 | T6 [let-binding](let-binding/) | adopt | `LET` values around primed assignments bound with `\E x \in {e} :` (SweepEnd, CloseStep and 17 more actions), `Torn` once per `Refs`, constant operators as constant functions, `TokensConserved`/`Owed` summed in linear time, `SetToSeq` as a recursion on TLC's least element. Counts ok on 62 quick rows and 33 full models; 53 of 54 rules caught by their recorded property at BASE's state counts; quick tier 50 of 54 (BASE's four misses). Set 0.585; Lifetimes rows 0.27-0.40, quick rows 0.29-0.48; MCCutChain and MCBlock unmoved (fairness's per-transition check dominates them; combine with T1) | MCDiamond and MCCutKeyed, bounded (runs 46997630307, 46997635164). S5 is caught on MCWhole by `AbsorbedReleased` at 775 597 states, as at BASE (25 min here); the 11 full models passed with their counts (runs 46997602419-46997625818) |
+| T3 [merged-steps](merged-steps/) | adopt | `CloseEnd`, `DrainEnd` (where its drain start allows) and an empty `T_Rec` merged into the steps before them, each with a reduction argument (the second half commutes, cannot stall, and every property reads the dropped state as its twin; `HooksHeld` and `SpawnOnce` hold at BASE for the second). The 37 ci and quick full rows: 5 880 502 to 1 288 491 states, all pass and recorded; 45 of 45 Scheduling rules caught on their own models, most sooner (S5 at 262 184 against 775 477); quick tier 43 of 45 (BASE's misses). Set 0.667; MCCutChain 0.282, MCBlock 0.187, MCPortsDerived 0.164. `<>Quiet` does not carry back through a reduction (a ghost's task can leave a quiet state, MCDispose, at BASE too); `<>[]Quiet` does, and holds on 8 merged models; T1's `Progress` and `Acyclic` close it | MCSharedTarget and MCWhole to record, MCDiamond and MCCutKeyed bounded (runs 47011268577-47011280157) |
 | T9 [uncovered-rules](uncovered-rules/) | adopt | S46-S59 and L10-L20: every model has a rule that fails it at BASE; about 12 min more for the mutations job. After T5, S56 duplicates S42 | — |
 | T10 [bounded-check](bounded-check/) | adopt | `tlc.py` fails a bounded run TLC left early (exit status, memory, TLC's last lines in the log); a SIGKILL after 20 s now fails where BASE printed `ok`. MCDiamond most likely finishes (4 770 513 states twice) | MCDiamond with this `tlc.py` (run 46987119308), then `--record-from` to make it a counted model |
 
-Measured, gate still running: T3 merged-steps set 0.667
-(Scheduling full rows 0.16-0.28, fewer states; its depth-bounded rows need new bounds).
 
 ## Rejected
 

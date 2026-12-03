@@ -1,0 +1,690 @@
+diff --git a/.github/scripts/tla_mutations.py b/.github/scripts/tla_mutations.py
+index 3f1bec7..5d09ed6 100644
+--- a/.github/scripts/tla_mutations.py
++++ b/.github/scripts/tla_mutations.py
+@@ -197,8 +197,7 @@ MUTATIONS: list[SpecMutation] = [
+     # Scheduling: the OneEnd and CutOff table.
+     SpecMutation(
+         "S23", "The one-step end wakes the nodes the run gated", "Scheduling.tla",
+-        lines(r"          /\ rs' = [rs EXCEPT ![p] = @ \cup s.gt]", r"          /\ queued'"),
+-        lines(r"          /\ rs' = rs", r"          /\ queued'"),
++        "                                    !.rs = @ \\cup s.gt,\n", "                                    !.rs = @,\n",
+         "MCCreatorFramed", "Terminates",
+     ),
+     SpecMutation(
+diff --git a/docs/tla/README.md b/docs/tla/README.md
+index b13d4d0..8b142c0 100644
+--- a/docs/tla/README.md
++++ b/docs/tla/README.md
+@@ -10,7 +10,10 @@ Two TLA+ specifications of the engine, checked by TLC on the small graphs in [`m
+ - [`Lifetimes.tla`](Lifetimes.tla): node lifetimes, support, sweeps, keyed nodes and disposal
+   (§10.1–10.5).
+ 
+-Each step is one lock section or one atomic operation of the engine. [`models/counts.tsv`](models/counts.tsv)
++Each step is one lock section or one atomic operation of the engine; in `Scheduling.tla`, three steps of
++a process's own bookkeeping, which no other process can tell apart from the step before them, are taken
++inside that step: the close loop's end (`Closing`), the drain's end (`EndDrain`) and an empty first-poll
++delivery (see [Merged steps](#merged-steps)). [`models/counts.tsv`](models/counts.tsv)
+ gives each model's tier: the quick tier ([Running](#running)) checks every model in minutes, on each
+ push of a `verify/` branch; `ci.yml` checks the others whole on pull requests and on `nightly`. The
+ largest, `MCSharedTarget`, `MCWhole`, `MCDiamond`, `MCCutKeyed`, `MCCutJoinBeside`, `MCCutChildBeside`,
+@@ -107,6 +110,27 @@ most once, and every run of a keyed node's creator reclaims it at its first poll
+ run starts on the fast path either, though a poll under way may still start one. The loom models and
+ the edge tests cover those.
+ 
++### Merged steps
++
++A step that reads and writes only its process's own state (or shared state no other step reads, by
++updates that commute), and is the only step its process can take once reached, is merged into the step
++before it (Lipton's reduction; research/tla-performance/merged-steps has each argument): every state in
++which another process moves while one stands before it has a twin after it that every property reads
++alike, so TLC no longer explores both.
++
++- `CloseEnd`, the close loop's end, and a deferred function's scope token returned with it: taken in
++  `CloseStep`, `DrainEnd`, `T_AfterMark` and `T_Snap` when nothing is left to close (`Closing`,
++  `ScopeBack`).
++- `DrainEnd`, the end of `drain_deferred` (cut reruns to `hooks`, spawned tasks to `spawned`): taken in
++  `ReleaseStep`, `ResumeStep`, `FrameEnd`, `T_Mark` and `T_End` when nothing is left to release or
++  resume (`EndDrain`); the action stays for the drains `T_Start`, `T_Fin`, `T_Shut`, `T_Abandon`,
++  `H_Eval` and `D_Retire` start. It moves because each cut rerun it publishes is for an epoch its
++  process still holds a token of, and each task it spawns is not spawned elsewhere.
++- An empty `T_Rec`: `T_Snap` goes to `t_mark` at once when a first poll has nothing to deliver.
++
++`FrameEnd` itself stays a step: merged, `WaitsCounted` would read a plan as one owed release where its
++releases are several. `T_Pick` stays too: another process's drain enables it.
++
+ ### Properties
+ 
+ | Property | Meaning |
+@@ -139,53 +163,53 @@ the edge tests cover those.
+ | Model | Graph and load | States |
+ | --- | --- | --: |
+ | `MCDiamond` | A diamond under two outside writes: glitch freedom, supersession and handover. One side never changes its value. | `extended.yml` |
+-| `MCSupersede` | A chain of synchronous nodes under two outside writes. | 50 769 |
+-| `MCAsyncChain` | The same with an async middle node that polls twice: child epochs and protected runs. | 775 839 |
++| `MCSupersede` | A chain of synchronous nodes under two outside writes. | 10 833 |
++| `MCAsyncChain` | The same with an async middle node that polls twice: child epochs and protected runs. | 156 845 |
+ | `MCSharedTarget` | Two runs serving one epoch write the same source, whose region is a chain. | `extended.yml` |
+-| `MCWriteBack` | A body writes its own parent beside a join (Case P): cuts and cut reruns. | 1 277 |
+-| `MCBinding` | A two-way binding of two sources: a write cycle through two writers. | 1 051 |
+-| `MCAbsorb` | Two writers, each writing one parent of a join: a run started for one write reads the other before that write's epoch reaches it. | 53 761 |
+-| `MCRecover` | An async node whose value changes and that may panic at any poll, under two writes: its child (`resilience = NONE`) fails while it is failed, and reruns once it recovers with a new value. | 538 407 |
+-| `MCResilience` | The same with a grandchild under `resilience = PARTIAL` on both, and values that never change, so a recovered child is restored without a run. | 116 805 |
++| `MCWriteBack` | A body writes its own parent beside a join (Case P): cuts and cut reruns. | 335 |
++| `MCBinding` | A two-way binding of two sources: a write cycle through two writers. | 322 |
++| `MCAbsorb` | Two writers, each writing one parent of a join: a run started for one write reads the other before that write's epoch reaches it. | 11 989 |
++| `MCRecover` | An async node whose value changes and that may panic at any poll, under two writes: its child (`resilience = NONE`) fails while it is failed, and reruns once it recovers with a new value. | 117 693 |
++| `MCResilience` | The same with a grandchild under `resilience = PARTIAL` on both, and values that never change, so a recovered child is restored without a run. | 43 989 |
+ | `MCWhole` | A `batches = WHOLE` join of a source and an async node on it, under two writes: an epoch that becomes ready while the other still waits is deferred, and the run takes both. | 4 278 523 |
+-| `MCGenerator` | A generator on a source, under two writes: an item keeps the run's epochs open until it ends, and a yield ends a replacement run's protection. | 264 669 |
+-| `MCCreator` | A source read by a creator and by the node its run created, under two writes: the created node waits while its creator may still replace it. | 377 877 |
+-| `MCCreatorFramed` | The same with the created node under `batches = WHOLE`, so the writes are framed: the creator's one-step end wakes the node it gated. | 404 647 |
+-| `MCReflow` | A write to a source and a reflow of the async node below it: the node reruns, a run already under way is waited for, and the child sees the reflow as a change. | 1 101 432 |
+-| `MCReflowSync` | The same with a synchronous middle node: a reflow reaching it while its run is in flight waits for that run, which ends at its first poll in one step and must start a follow-up run. | 60 906 |
+-| `MCReflowBack` | A child whose body reflows its parent (Case P with a reflow): the parent reruns on the child's chain, and the child, cut, reruns once the epoch settles. | 685 |
+-| `MCDispose` | Disposing of a node a write reaches: its run is torn down, the child it fails (`disposed = FAIL`, `resilience = NONE`) fails, and the other survivor reruns. | 179 979 |
+-| `MCCreate` | A node created from outside below an async node a write reaches (Case N): its entries in the epochs its parent still owes wait for its seed, and it runs its first run. | 262 058 |
+-| `MCCreateFramed` | The same with its parent under `batches = WHOLE`, so the source's region is not solo and the write is framed: the new node's entries wait on the counted obligations its parent still owes. | 88 344 |
+-| `MCCreateRun` | A node its creator's run creates, reading the creator, under two writes: it is seeded in the epochs the run serves, waits on the creator there, and starts once decided. | 136 773 |
+-| `MCKeyedRerun` | A keyed node without parents that its creator's runs reclaim, under two writes: it waits until reclaimed, and a reclaim with new captures reruns it, also while a run of its is under way. | 81 225 |
+-| `MCBlock` | An async source block, created from outside, and its child, under a write: the write stops the block, before it starts or while it runs, and its late items are discarded. | 30 034 |
+-| `MCDefer` | A writer of a source an async node reads defers a function that writes the source again: the function runs once the writer's epoch has settled, and `flush` waits for it. | 821 |
+-| `MCShutdown` | An async node and its child (`resilience = NONE`) under a write while the runtime shuts down: dropped tasks give their nodes up, which fail, their children fail with them, and `flush` returns. | 1 033 |
+-| `MCCutChain` | A source over a reader and its child under two writes: each write goes unframed, its wave opening entries as it goes, and a reader keeping its value stops it. | 50 769 |
+-| `MCCutJoin` | Case N: a run an unframed write released creates a join of its node and that node's child while the wave is on its way to the child; the link frames the wave again. | 1 328 |
+-| `MCCutChild` | Case N with one parent: the created node's parent is still to be reached by the wave, and its seed lands in the wave's epoch. | 1 295 |
++| `MCGenerator` | A generator on a source, under two writes: an item keeps the run's epochs open until it ends, and a yield ends a replacement run's protection. | 60 329 |
++| `MCCreator` | A source read by a creator and by the node its run created, under two writes: the created node waits while its creator may still replace it. | 81 173 |
++| `MCCreatorFramed` | The same with the created node under `batches = WHOLE`, so the writes are framed: the creator's one-step end wakes the node it gated. | 97 563 |
++| `MCReflow` | A write to a source and a reflow of the async node below it: the node reruns, a run already under way is waited for, and the child sees the reflow as a change. | 220 005 |
++| `MCReflowSync` | The same with a synchronous middle node: a reflow reaching it while its run is in flight waits for that run, which ends at its first poll in one step and must start a follow-up run. | 12 135 |
++| `MCReflowBack` | A child whose body reflows its parent (Case P with a reflow): the parent reruns on the child's chain, and the child, cut, reruns once the epoch settles. | 206 |
++| `MCDispose` | Disposing of a node a write reaches: its run is torn down, the child it fails (`disposed = FAIL`, `resilience = NONE`) fails, and the other survivor reruns. | 39 329 |
++| `MCCreate` | A node created from outside below an async node a write reaches (Case N): its entries in the epochs its parent still owes wait for its seed, and it runs its first run. | 56 240 |
++| `MCCreateFramed` | The same with its parent under `batches = WHOLE`, so the source's region is not solo and the write is framed: the new node's entries wait on the counted obligations its parent still owes. | 20 065 |
++| `MCCreateRun` | A node its creator's run creates, reading the creator, under two writes: it is seeded in the epochs the run serves, waits on the creator there, and starts once decided. | 31 705 |
++| `MCKeyedRerun` | A keyed node without parents that its creator's runs reclaim, under two writes: it waits until reclaimed, and a reclaim with new captures reruns it, also while a run of its is under way. | 16 689 |
++| `MCBlock` | An async source block, created from outside, and its child, under a write: the write stops the block, before it starts or while it runs, and its late items are discarded. | 6 433 |
++| `MCDefer` | A writer of a source an async node reads defers a function that writes the source again: the function runs once the writer's epoch has settled, and `flush` waits for it. | 208 |
++| `MCShutdown` | An async node and its child (`resilience = NONE`) under a write while the runtime shuts down: dropped tasks give their nodes up, which fail, their children fail with them, and `flush` returns. | 398 |
++| `MCCutChain` | A source over a reader and its child under two writes: each write goes unframed, its wave opening entries as it goes, and a reader keeping its value stops it. | 10 833 |
++| `MCCutJoin` | Case N: a run an unframed write released creates a join of its node and that node's child while the wave is on its way to the child; the link frames the wave again. | 456 |
++| `MCCutChild` | Case N with one parent: the created node's parent is still to be reached by the wave, and its seed lands in the wave's epoch. | 434 |
+ | `MCCutKeyed` | A keyed node in the region, reclaimed with new captures by the run of a second write: its refresh seed frames the wave again. | `extended.yml` |
+-| `MCCutWriteBack` | A body in the region writes the region's source again, framing the epoch over the wave's uncounted work. | 947 |
+-| `MCCutReflow` | A body reflows a node of the region in the wave's epoch. | 59 764 |
++| `MCCutWriteBack` | A body in the region writes the region's source again, framing the epoch over the wave's uncounted work. | 246 |
++| `MCCutReflow` | A body reflows a node of the region in the wave's epoch. | 14 390 |
+ | `MCCutAbsorb` | A source and its reader under three writes: a run for the first reads the second and the third supersedes it, so the second's uncounted release finds its change in the handover. | `extended.yml` |
+-| `MCLanding` | `MCCutChain` with `Landing` on: a run of the reader may read the second write while it lands, before its stamp. | 51 752 |
+-| `MCCutFail` | A node that may panic over a child under `resilience = NONE` and a grandchild under `PARTIAL`, under two writes: an uncounted release still tells them. | 13 533 |
++| `MCLanding` | `MCCutChain` with `Landing` on: a run of the reader may read the second write while it lands, before its stamp. | 11 202 |
++| `MCCutFail` | A node that may panic over a child under `resilience = NONE` and a grandchild under `PARTIAL`, under two writes: an uncounted release still tells them. | 4 145 |
+ | `MCCutJoinBeside`, `MCCutChildBeside` | `MCCutJoin` and `MCCutChild` with the creator beside the region, not in its chain. | `extended.yml` |
+ | `MCCutOutside` | A join in the region created from outside while the wave is on its way. | `extended.yml` |
+ | `MCCutMixed` | One batch writes a solo source and a source over a diamond. | `extended.yml` |
+-| `MCPorts` | A source with two ports, a reader of each and their join, under a write and one its batch defers: each write changes some ports, the join frames the writes. | 81 718 |
+-| `MCPortsCut` | A source with two ports and a reader of each, a solo region, under two racing writes: uncounted releases open a reader's entry only for a change of its port. | 479 857 |
+-| `MCPortsAsync` | An async reader of one port of a source with two, under two racing writes: a change of the other port while its run is in flight neither supersedes it nor starts another. | 85 321 |
+-| `MCPortsDerived` | A derived node with two ports over a source, a reader of each and their join, under a write and one its batch defers: a run changes some of its ports. | 12 944 |
+-| `MCPortsRecover` | A child (`resilience = NONE`) of a node that may panic and of one port of a source, under a write and one its batch defers: once the failing parent recovers unchanged, the child reruns only if its port changed. | 5 971 |
+-| `MCPortsTold` | A derived node with two ports that tells, under a write: a reader of its status port and a child reading its value ports by default. | 17 087 |
+-| `MCPortsToldFail` | `MCPortsTold` with a node that may panic, so failures are delivered beside told changes. | 18 641 |
+-| `MCPortsToldSource` | A source with two ports that tells, its status reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 11 590 |
+-| `MCPortsToldAsync` | An async node with a port that tells, whose runs suspend: a reader of its status port and a reader of its value port and status port. | 459 593 |
++| `MCPorts` | A source with two ports, a reader of each and their join, under a write and one its batch defers: each write changes some ports, the join frames the writes. | 7 293 |
++| `MCPortsCut` | A source with two ports and a reader of each, a solo region, under two racing writes: uncounted releases open a reader's entry only for a change of its port. | 105 321 |
++| `MCPortsAsync` | An async reader of one port of a source with two, under two racing writes: a change of the other port while its run is in flight neither supersedes it nor starts another. | 24 257 |
++| `MCPortsDerived` | A derived node with two ports over a source, a reader of each and their join, under a write and one its batch defers: a run changes some of its ports. | 1 681 |
++| `MCPortsRecover` | A child (`resilience = NONE`) of a node that may panic and of one port of a source, under a write and one its batch defers: once the failing parent recovers unchanged, the child reruns only if its port changed. | 1 137 |
++| `MCPortsTold` | A derived node with two ports that tells, under a write: a reader of its status port and a child reading its value ports by default. | 4 540 |
++| `MCPortsToldFail` | `MCPortsTold` with a node that may panic, so failures are delivered beside told changes. | 5 210 |
++| `MCPortsToldSource` | A source with two ports that tells, its status reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 1 954 |
++| `MCPortsToldAsync` | An async node with a port that tells, whose runs suspend: a reader of its status port and a reader of its value port and status port. | 110 908 |
+ 
+ States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
+-`CutOff` on. `MCDiamond`, `MCSharedTarget`, `MCWhole` and the `MCCut…` models so marked are too large
++`CutOff` on and the steps of [Merged steps](#merged-steps) merged. `MCDiamond`, `MCSharedTarget`, `MCWhole` and the `MCCut…` models so marked are too large
+ to explore outside `extended.yml`. The `MCCut…` models name the cut-off's cases, whose sources are
+ solo; the others' writes are cut off too wherever their sources are solo: `MCSupersede` and
+ `MCCutChain` explore the same number of states.
+@@ -606,7 +630,9 @@ runs each against the quick tier. On 2026-12-01 it caught 40 of the 44, all four
+ handover, which `MCWhole` and `MCCutAbsorb` reach only after 775 477 and 343 635 states, and L2 and L4,
+ which `NoLeak` sees only in a quiet state, deeper than the lifetimes rows go (depth 10 and 12 would
+ catch them, at two to three minutes each). Each row's depth is the shallowest tried that catches
+-its model's rules; `MCCutKeyed/40` and `MCCreatorFramed/30`, two minutes each, are the deepest. The tier
++its model's rules; `MCCutKeyed/33` and `MCCreatorFramed/30` are the deepest. With the merged steps a row
++reaches further at the same depth and most rows hold fewer states; `MCCutKeyed`, which grew from 78 011
++to 117 187 states at depth 40, is searched to 33 (30 843 states), where it still catches its rule. The tier
+ takes 24 minutes on one worker, 10 on GitHub's four-core runners with `--jobs 4`.
+ 
+ `Lifetimes.tla` computes the set of live, referenced nodes once per step: TLC evaluates a definition
+diff --git a/docs/tla/Scheduling.tla b/docs/tla/Scheduling.tla
+index 5485247..0a338ce 100644
+--- a/docs/tla/Scheduling.tla
++++ b/docs/tla/Scheduling.tla
+@@ -425,6 +425,73 @@ DrainPC == {"w_drain", "t_drain", "t_mdrain", "t_fdrain", "t_sdrain", "h_drain",
+             "t_shdrain", "t_shdrain2", "t_ldrain", "c_ldrain"}
+ ClosePC == {"w_close", "t_close", "t_end", "h_close", "d_rclose", "d_close", "t_shclose", "t_lclose", "c_lclose"}
+ 
++\* Tokens a close step may close: a writer, a cut rerun and a disposal's reruns close their drain's
++\* tokens before their guard; deliver_into closes its drain's at once; a run task closes the rest at its
++\* poll's end; a disposal closes what each retire closed.
++PendingAt(pcv, clp, cdp, e) ==
++    CASE pcv \in {"w_close", "h_close", "d_close"} -> IF clp # Zero THEN clp[e] ELSE cdp[e]
++      [] pcv \in {"t_close", "d_rclose"} -> clp[e]
++      [] OTHER -> clp[e] + cdp[e]
++Pending(p, e) == PendingAt(pc[p], cl[p], cd[p], e)
++
++\* The close's end (CloseEnd): nothing is left to close at pcv with counters clp, cdp. Where the process
++\* goes then (lc: its loc), and the scope token a deferred function's task returns once its writes are
++\* delivered. It reads and writes only the process's own state and the scope count, which no step reads,
++\* so it is merged into each step that leaves nothing to close (research/tla-performance/merged-steps).
++CloseDone(pcv, clp, cdp) ==
++    /\ pcv \in ClosePC
++    /\ \A e \in Epoch : PendingAt(pcv, clp, cdp, e) = 0
++    /\ pcv \in {"w_close", "h_close", "d_close"} => cdp = Zero
++AfterClose(pcv, lc) ==
++    CASE pcv = "t_close" -> "t_mark"
++      [] pcv = "t_end" -> IF lc.live THEN "t_susp" ELSE "idle"
++      [] pcv = "t_shclose" -> "idle"
++      [] pcv = "t_lclose" -> IF lc.out = "panic" THEN "t_fail" ELSE "t_snap"
++      [] pcv = "c_lclose" -> "c_deliver"
++      [] pcv = "d_rclose" -> "d_retire"
++      [] OTHER -> "done"
++Closing(pcv, clp, cdp, lc) == IF CloseDone(pcv, clp, cdp) THEN AfterClose(pcv, lc) ELSE pcv
++ScopeBack(p, pcv, clp, cdp) ==
++    IF CloseDone(pcv, clp, cdp) /\ p[1] = "W" /\ p[2] \in DeferJ /\ pcv = "w_close" THEN 1 ELSE 0
++
++\* The drain's end (DrainEnd): with nothing left to release or resume at a drain pc, cut reruns wait
++\* for their epoch and spawned tasks become runnable. After a step that leaves p at pcv with work w, the
++\* scope count sc, own counts ow and loc lc, it sets hk, sp, hooks, spawned, anomaly, pc and the scope count.
++\* What it publishes no other step reads before p could (README, merged steps 2), so it is merged into
++\* the drain's own steps; the action stays for the steps that start a drain.
++DrainNext(pcv) ==
++    CASE pcv = "w_drain" -> "w_close"
++      [] pcv = "t_drain" -> "t_close"
++      [] pcv = "t_mdrain" -> "t_aftermark"
++      [] pcv = "t_fdrain" -> "t_end"
++      [] pcv = "t_sdrain" -> "t_poll"
++      [] pcv = "d_rdrain" -> "d_rclose"
++      [] pcv = "d_drain" -> "d_close"
++      [] pcv = "t_shdrain" -> "t_shab"
++      [] pcv = "t_shdrain2" -> "t_shclose"
++      [] pcv = "t_ldrain" -> "t_lclose"
++      [] pcv = "c_ldrain" -> "c_lclose"
++      [] OTHER -> "h_close"
++EndDrain(p, pcv, w, sc, ow, lc) ==
++    IF pcv \in DrainPC /\ w.rl = {} /\ w.rs = {}
++    THEN LET nx == DrainNext(pcv) IN
++         /\ hooks' = [e \in Epoch |-> hooks[e] \cup {[n |-> h.n, wr |-> h.wr] : h \in {h2 \in w.hk : h2.e = e}}]
++         /\ anomaly' = IF \E h \in w.hk : ow[h.e] = 0 THEN anomaly \cup {"cut rerun waits on a settled epoch"} ELSE anomaly
++         /\ spawned' = [n \in Node |-> spawned[n] \/ n \in w.sp]
++         /\ hk' = [hk EXCEPT ![p] = {}]
++         /\ sp' = [sp EXCEPT ![p] = {}]
++         /\ pc' = [pc EXCEPT ![p] = Closing(nx, w.cl, cd[p], lc)]
++         /\ scope' = sc - ScopeBack(p, nx, w.cl, cd[p])
++    ELSE /\ UNCHANGED <<hooks, anomaly, spawned>>
++         /\ hk' = [hk EXCEPT ![p] = w.hk]
++         /\ sp' = [sp EXCEPT ![p] = w.sp]
++         /\ pc' = [pc EXCEPT ![p] = pcv]
++         /\ scope' = sc
++\* SetWK, then the drain's end if nothing is left.
++SetWKD(p, w, sc, ow) ==
++    /\ rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl] /\ rs' = [rs EXCEPT ![p] = w.rs]
++    /\ EndDrain(p, pc[p], w, sc, ow, loc[p])
++
+ \* frame (protocol/propagate.rs), one child under its lock; a ghost child or parent is skipped, since
+ \* a ghost's retire may have released the child already. Under CutOff, an entry an uncounted release
+ \* opened, or a run or handover owing e through an uncounted record, is upgraded: marked framed, and
+@@ -504,18 +571,21 @@ SeedStep(p) ==
+ \* The whole region is framed and seeded: the delivery's own releases and evaluations start.
+ FrameEnd(p) ==
+     /\ pc[p] \in FramePC /\ fr[p] = {} /\ sd[p] = {}
+-    /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelTo(x.f, x.e, x.ca, x.wr) : x \in plan[p]})
+-                                 \cup {[f |-> 0, t |-> y[1], e |-> y[2], ca |-> 0, wr |-> {}, cn |-> TRUE] : y \in ev[p]}]
++    /\ LET rl2 == rl[p] \cup (UNION {RelTo(x.f, x.e, x.ca, x.wr) : x \in plan[p]})
++                         \cup {[f |-> 0, t |-> y[1], e |-> y[2], ca |-> 0, wr |-> {}, cn |-> TRUE] : y \in ev[p]}
++           nx == CASE pc[p] = "w_frame" -> "w_drain"
++                   [] pc[p] = "t_frame" -> "t_drain"
++                   [] pc[p] = "d_frame" -> "d_drain"
++                   [] pc[p] = "t_shframe" -> "t_shdrain2"
++                   [] pc[p] = "t_lframe" -> "t_ldrain"
++                   [] pc[p] = "c_lframe" -> "c_ldrain"
++                   [] OTHER -> "h_eval"
++       IN /\ rl' = [rl EXCEPT ![p] = rl2]
++          /\ EndDrain(p, nx, [WK(p) EXCEPT !.rl = rl2], scope, own, loc[p])
+     /\ plan' = [plan EXCEPT ![p] = {}]
+     /\ ev' = [ev EXCEPT ![p] = {}]
+-    /\ pc' = [pc EXCEPT ![p] = CASE pc[p] = "w_frame" -> "w_drain"
+-                                 [] pc[p] = "t_frame" -> "t_drain"
+-                                 [] pc[p] = "d_frame" -> "d_drain"
+-                                 [] pc[p] = "t_shframe" -> "t_shdrain2"
+-                                 [] pc[p] = "t_lframe" -> "t_ldrain"
+-                                 [] pc[p] = "c_lframe" -> "c_ldrain"
+-                                 [] OTHER -> "h_eval"]
+-    /\ UNCHANGED <<timeV, nodeV, epV, fr, sp, hk, cl, cd, sd, rs, miscV, lifeV, newV, loc>>
++    /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, wlog, nextE, fr, cl, cd, sd, rs>>
++    /\ UNCHANGED <<suppIn, undelivered, hookFree, glitch, uw, lifeV, newV, loc>>
+ 
+ \* release_children (protocol/propagate.rs), one child under its lock; or evaluate, for a seeded node.
+ \* An uncounted release takes no wait: it merges into an entry the child has in e, or opens one if it
+@@ -531,14 +601,14 @@ ReleaseStep(p) ==
+         LET c == m.t  e == m.e  w0 == [WK(p) EXCEPT !.rl = @ \ {m}] IN
+         IF m.f = 0
+         THEN LET r == DecideAll(c, SetToSeq(DOMAIN ent[c]), NS(c), w0) IN
+-             SetNS(c, r[1]) /\ SetWK(p, r[2]) /\ UNCHANGED <<own, sub, scope>>
++             SetNS(c, r[1]) /\ SetWKD(p, r[2], scope, own) /\ UNCHANGED <<own, sub>>
+         ELSE IF m.cn /\ e \in DOMAIN ent[c] /\ ent[c][e].w[m.f] > 0
+         THEN LET en == ent[c][e]
+                  wr2 == en.wr \cup m.wr
+                  en2 == [en EXCEPT !.w[m.f] = @ - 1, !.wr = wr2, !.nw = Max(@, Seen(c, m.f, m.ca)), !.cut = @ \/ c \in wr2]
+                  s2 == [NS(c) EXCEPT !.ent[e] = en2]
+                  r == IF Ready(en2.w) THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>
+-             IN SetNS(c, r[1]) /\ SetWK(p, r[2]) /\ UNCHANGED <<own, sub, scope>>
++             IN SetNS(c, r[1]) /\ SetWKD(p, r[2], scope, own) /\ UNCHANGED <<own, sub>>
+         ELSE IF ~m.cn /\ (e \in DOMAIN ent[c] \/ Opens(c, m))
+         THEN LET new == e \notin DOMAIN ent[c]
+                  s0 == NS(c)
+@@ -548,13 +618,14 @@ ReleaseStep(p) ==
+                  s2 == [s0 EXCEPT !.ent = Put(@, e, en2)]
+                  r == IF Ready(en2.w) /\ ~en2.rn THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>
+                  si == SubInc(sub, scope, e, epPar)
+-             IN /\ SetNS(c, r[1]) /\ SetWK(p, r[2])
+-                /\ own' = IF new THEN [own EXCEPT ![e] = @ + 1] ELSE own
++                 ow == IF new THEN [own EXCEPT ![e] = @ + 1] ELSE own
++             IN /\ SetNS(c, r[1]) /\ SetWKD(p, r[2], IF new THEN si[2] ELSE scope, ow)
++                /\ own' = ow
+                 /\ sub' = IF new THEN si[1] ELSE sub
+-                /\ scope' = IF new THEN si[2] ELSE scope
+-        ELSE /\ rl' = [rl EXCEPT ![p] = @ \ {m}]
+-             /\ UNCHANGED <<nodeV, sp, hk, cl, rs, own, sub, scope>>
+-    /\ UNCHANGED <<timeV, epOn, epPar, settled, wlog, hooks, nextE, fr, plan, cd, sd, ev, miscV, lifeV, newV, pc, loc>>
++        ELSE /\ SetWKD(p, w0, scope, own)
++             /\ UNCHANGED <<nodeV, own, sub>>
++    /\ UNCHANGED <<timeV, epOn, epPar, settled, wlog, nextE, fr, plan, cd, sd, ev, lifeV, newV, loc>>
++    /\ UNCHANGED <<suppIn, undelivered, hookFree, glitch, uw>>
+ 
+ \* drain's resumes (protocol/work.rs queue_if_runnable): a gated node with work left is queued again.
+ ResumeStep(p) ==
+@@ -562,42 +633,18 @@ ResumeStep(p) ==
+     /\ \E n \in rs[p] :
+         LET ready == inh[n] # EmptyF \/ \E e \in DOMAIN ent[n] : ent[n][e].rn /\ Ready(ent[n][e].w)
+             go == ready /\ ~run[n].on /\ ~queued[n] /\ n \notin ghost
+-        IN /\ rs' = [rs EXCEPT ![p] = @ \ {n}]
+-           /\ queued' = IF go THEN [queued EXCEPT ![n] = TRUE] ELSE queued
+-           /\ sp' = IF go THEN [sp EXCEPT ![p] = @ \cup {n}] ELSE sp
+-    /\ UNCHANGED <<timeV, ent, run, inh, nodeX, epV, fr, plan, rl, hk, cl, cd, sd, ev, miscV, lifeV, newV, pc, loc>>
++        IN /\ queued' = IF go THEN [queued EXCEPT ![n] = TRUE] ELSE queued
++           /\ SetWKD(p, [WK(p) EXCEPT !.rs = @ \ {n}, !.sp = IF go THEN @ \cup {n} ELSE @], scope, own)
++    /\ UNCHANGED <<timeV, ent, run, inh, nodeX, epOn, epPar, own, sub, settled, wlog, nextE>>
++    /\ UNCHANGED <<fr, plan, cd, sd, ev, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV, loc>>
+ 
+-\* The end of drain_deferred: cut reruns wait for their epoch, spawned tasks become runnable.
++\* The end of drain_deferred, for a drain a step started with nothing in it (EndDrain).
+ DrainEnd(p) ==
+     /\ pc[p] \in DrainPC /\ rl[p] = {} /\ rs[p] = {}
+-    /\ hooks' = [e \in Epoch |-> hooks[e] \cup {[n |-> h.n, wr |-> h.wr] : h \in {h2 \in hk[p] : h2.e = e}}]
+-    /\ anomaly' = IF \E h \in hk[p] : own[h.e] = 0 THEN anomaly \cup {"cut rerun waits on a settled epoch"} ELSE anomaly
+-    /\ spawned' = [n \in Node |-> spawned[n] \/ n \in sp[p]]
+-    /\ hk' = [hk EXCEPT ![p] = {}]
+-    /\ sp' = [sp EXCEPT ![p] = {}]
+-    /\ pc' = [pc EXCEPT ![p] = CASE pc[p] = "w_drain" -> "w_close"
+-                                 [] pc[p] = "t_drain" -> "t_close"
+-                                 [] pc[p] = "t_mdrain" -> "t_aftermark"
+-                                 [] pc[p] = "t_fdrain" -> "t_end"
+-                                 [] pc[p] = "t_sdrain" -> "t_poll"
+-                                 [] pc[p] = "d_rdrain" -> "d_rclose"
+-                                 [] pc[p] = "d_drain" -> "d_close"
+-                                 [] pc[p] = "t_shdrain" -> "t_shab"
+-                                 [] pc[p] = "t_shdrain2" -> "t_shclose"
+-                                 [] pc[p] = "t_ldrain" -> "t_lclose"
+-                                 [] pc[p] = "c_ldrain" -> "c_lclose"
+-                                 [] OTHER -> "h_close"]
+-    /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, wlog, scope, nextE>>
++    /\ EndDrain(p, pc[p], WK(p), scope, own, loc[p])
++    /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, wlog, nextE>>
+     /\ UNCHANGED <<fr, plan, rl, cl, cd, sd, ev, rs, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV, loc>>
+ 
+-\* Tokens a close step may close: a writer, a cut rerun and a disposal's reruns close their drain's
+-\* tokens before their guard; deliver_into closes its drain's at once; a run task closes the rest at its
+-\* poll's end; a disposal closes what each retire closed.
+-Pending(p, e) ==
+-    CASE pc[p] \in {"w_close", "h_close", "d_close"} -> IF cl[p] # Zero THEN cl[p][e] ELSE cd[p][e]
+-      [] pc[p] \in {"t_close", "d_rclose"} -> cl[p][e]
+-      [] OTHER -> cl[p][e] + cd[p][e]
+-
+ \* A function writer i's batch deferred, waiting for epoch e to settle.
+ DeferProc(j) == <<"W", j>>
+ \* The changes a write of s at t carries down s's chains of single parents: t at s, and at a synchronous
+@@ -656,9 +703,11 @@ CloseStep(p) ==
+             ClearCl(q) == pc[p] \in {"t_close", "t_end", "d_rclose", "t_shclose", "t_lclose", "c_lclose"}
+                             \/ (pc[p] \in {"w_close", "h_close", "d_close"} /\ cl[p] # Zero)
+             ClearCd(q) == pc[p] \in {"t_end", "t_shclose", "t_lclose", "c_lclose"} \/ (pc[p] \in {"w_close", "h_close", "d_close"} /\ cl[p] = Zero)
++            cl2 == IF ClearCl(p) THEN [cl[p] EXCEPT ![e] = 0] ELSE cl[p]
++            cd2 == IF ClearCd(p) THEN [cd[p] EXCEPT ![e] = 0] ELSE cd[p]
+         IN /\ k > 0
+            /\ own' = [x \in Epoch |-> IF x = e THEN o ELSE IF New(x) THEN 1 ELSE own[x]]
+-           /\ sub' = sd2[1] /\ scope' = sd2[2]
++           /\ sub' = sd2[1] /\ scope' = sd2[2] - ScopeBack(p, pc[p], cl2, cd2)
+            /\ settled' = IF o = 0 THEN [settled EXCEPT ![e] = TRUE] ELSE settled
+            /\ uw' = IF o = 0 THEN {w \in uw : w.e # e} ELSE uw
+            /\ hooks' = IF o = 0 /\ ok THEN [hooks EXCEPT ![e] = {}] ELSE hooks
+@@ -668,10 +717,11 @@ CloseStep(p) ==
+            /\ hookFree' = hookFree \ {slots[i] : i \in 1..cnt}
+            /\ anomaly' = IF ok THEN anomaly ELSE anomaly \cup {"out of epochs or cut-rerun slots"}
+            /\ broken' = IF fires /\ NoBodyWrites /\ Resilient /\ ~DeferSeen(e) THEN broken \cup {"defer"} ELSE broken
+-           /\ cl' = [cl EXCEPT ![p][e] = IF ClearCl(p) THEN 0 ELSE @]
++           /\ cl' = [cl EXCEPT ![p] = cl2]
+            /\ cd' = [q \in Procs |-> IF q \in HP THEN [Zero EXCEPT ![nextE + Ix(q) - 1] = 1]
+-                                     ELSE IF q = p /\ ClearCd(p) THEN [cd[p] EXCEPT ![e] = 0] ELSE cd[q]]
+-           /\ pc' = [q \in Procs |-> IF q \in HP THEN "h_supp" ELSE IF Fire(q) THEN "w_apply" ELSE pc[q]]
++                                     ELSE IF q = p THEN cd2 ELSE cd[q]]
++           /\ pc' = [q \in Procs |-> IF q \in HP THEN "h_supp" ELSE IF Fire(q) THEN "w_apply"
++                                     ELSE IF q = p THEN Closing(pc[p], cl2, cd2, loc[p]) ELSE pc[q]]
+            /\ loc' = [q \in Procs |-> IF q \in HP
+                                       THEN [loc[q] EXCEPT !.n = L[Ix(q)].n, !.wr = L[Ix(q)].wr,
+                                                           !.e = nextE + Ix(q) - 1, !.par = e]
+@@ -679,21 +729,6 @@ CloseStep(p) ==
+     /\ UNCHANGED <<timeV, nodeV, wlog, fr, plan, rl, sp, hk, sd, ev, rs, spawned, suppIn, undelivered, glitch>>
+     /\ UNCHANGED <<ghost, retired, reflowAt, dueAt, newV>>
+ 
+-\* The close is done. A deferred function's task returns its scope token once its writes are delivered.
+-CloseEnd(p) ==
+-    /\ pc[p] \in ClosePC
+-    /\ \A e \in Epoch : Pending(p, e) = 0
+-    /\ pc[p] \in {"w_close", "h_close", "d_close"} => cd[p] = Zero
+-    /\ pc' = [pc EXCEPT ![p] = CASE pc[p] = "t_close" -> "t_mark"
+-                                 [] pc[p] = "t_end" -> IF loc[p].live THEN "t_susp" ELSE "idle"
+-                                 [] pc[p] = "t_shclose" -> "idle"
+-                                 [] pc[p] = "t_lclose" -> IF loc[p].out = "panic" THEN "t_fail" ELSE "t_snap"
+-                                 [] pc[p] = "c_lclose" -> "c_deliver"
+-                                 [] pc[p] = "d_rclose" -> "d_retire"
+-                                 [] OTHER -> "done"]
+-    /\ scope' = IF p[1] = "W" /\ p[2] \in DeferJ /\ pc[p] = "w_close" THEN scope - 1 ELSE scope
+-    /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, wlog, hooks, nextE, workV, miscV, lifeV, newV, loc>>
+-
+ -----------------------------------------------------------------------------
+ (* Outside writers: write the batch, then deliver it as a root epoch. A    *)
+ (* derived node in a batch is reflowed: its version takes a new stamp, and *)
+@@ -1049,18 +1084,20 @@ T_End(p) ==
+                      /\ \E e \in DOMAIN ent2 : ent2[e].rn /\ Ready(ent2[e].w)
+        IN /\ ent' = [ent EXCEPT ![n] = ent2]
+           /\ run' = [run EXCEPT ![n] = NoRun]
+-          /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelToC(n, e, sv2[e].ca, sv[e].wr, sv[e].fm) : e \in toRel})]
+-          /\ cl' = [cl EXCEPT ![p] = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv THEN sv[e].tok ELSE 0)]]
+           /\ relAt' = [relAt EXCEPT ![n] = ranAt[n]]
+           /\ gated' = [gated EXCEPT ![n] = {}]
+-          /\ rs' = [rs EXCEPT ![p] = @ \cup s.gt]
+           /\ queued' = [queued EXCEPT ![n] = s.q \/ follow]
+-          /\ sp' = [sp EXCEPT ![p] = IF follow /\ ~s.q THEN @ \cup {n} ELSE @]
+           /\ loc' = [loc EXCEPT ![p].snap = {<<e, sv[e].wr>> : e \in DOMAIN sv},
+                                 ![p].rel = {<<e, sv[e].wr>> : e \in {x \in DOMAIN sv : sv[x].rel}},
+                                 ![p].cx = FALSE, ![p].done = FALSE, ![p].prot = FALSE, ![p].live = FALSE]
+-          /\ pc' = [pc EXCEPT ![p] = "t_fdrain"]
+-    /\ UNCHANGED <<clock, version, ranAt, readAt, portV, inh, wdef, failed, byPar, epV, fr, plan, hk, cd, sd, ev, miscV, lifeV, newV>>
++          /\ LET w == [WK(p) EXCEPT !.rl = @ \cup (UNION {RelToC(n, e, sv2[e].ca, sv[e].wr, sv[e].fm) : e \in toRel}),
++                                    !.cl = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv THEN sv[e].tok ELSE 0)],
++                                    !.rs = @ \cup s.gt,
++                                    !.sp = IF follow /\ ~s.q THEN @ \cup {n} ELSE @]
++             IN /\ rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl] /\ rs' = [rs EXCEPT ![p] = w.rs]
++                /\ EndDrain(p, "t_fdrain", w, scope, own, loc'[p])
++    /\ UNCHANGED <<clock, version, ranAt, readAt, portV, inh, wdef, failed, byPar, epOn, epPar, own, sub, settled, wlog, nextE>>
++    /\ UNCHANGED <<fr, plan, cd, sd, ev, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV>>
+ 
+ \* after_poll's snapshot of the run under its node's lock. A run disposal tore down has nothing to
+ \* deliver into: its writes go out as a batch of their own, which the model leaves to bodies without targets.
+@@ -1071,23 +1108,22 @@ T_Snap(p) ==
+        THEN /\ loc' = [loc EXCEPT ![p].snap = {<<e, r.sv[e].wr>> : e \in DOMAIN r.sv},
+                                   ![p].rel = {<<e, r.sv[e].wr>> : e \in {x \in DOMAIN r.sv : r.sv[x].rel}},
+                                   ![p].cx = r.restart \/ r.cx, ![p].done = FALSE, ![p].prot = FALSE]
+-            /\ pc' = [pc EXCEPT ![p] = IF loc[p].first THEN "t_rec" ELSE "t_child"]
++            \* A first poll with nothing to deliver goes past deliver_into at once (T_Rec, merged).
++            /\ pc' = [pc EXCEPT ![p] = IF ~loc[p].first THEN "t_child"
++                                      ELSE IF loc[p].ws = {} /\ loc[p].cs = {} THEN "t_mark" ELSE "t_rec"]
+             /\ UNCHANGED anomaly
+        ELSE /\ anomaly' = IF n \in ghost /\ loc[p].ws = {} /\ loc[p].cs = {} THEN anomaly
+                           ELSE anomaly \cup {"poll without a run"}
+             /\ loc' = [loc EXCEPT ![p].live = FALSE]
+-            /\ pc' = [pc EXCEPT ![p] = "t_end"]
++            /\ pc' = [pc EXCEPT ![p] = Closing("t_end", cl[p], cd[p], loc'[p])]
+     /\ UNCHANGED <<timeV, nodeV, epV, workV, spawned, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV>>
+ 
+ \* deliver_into for the first poll: writes, reflows, creations and refreshes go to the served epochs,
+-\* the writes and reflows routed with the writer added.
++\* the writes and reflows routed with the writer added. With nothing to deliver, T_Snap goes past it.
+ T_Rec(p) ==
+-    /\ pc[p] = "t_rec"
++    /\ pc[p] = "t_rec" /\ (loc[p].ws # {} \/ loc[p].cs # {})
+     /\ LET n == loc[p].n  ws == loc[p].ws  cs == loc[p].cs  snap == loc[p].snap IN
+-       IF ws = {} /\ cs = {}
+-       THEN /\ pc' = [pc EXCEPT ![p] = "t_mark"]
+-            /\ UNCHANGED <<wlog, fr, sd, plan, ev, undelivered>>
+-       ELSE /\ wlog' = [e \in Epoch |-> IF \E y \in snap : y[1] = e THEN wlog[e] \cup {<<n, x[1]>> : x \in ws} ELSE wlog[e]]
++            /\ wlog' = [e \in Epoch |-> IF \E y \in snap : y[1] = e THEN wlog[e] \cup {<<n, x[1]>> : x \in ws} ELSE wlog[e]]
+             /\ fr' = [fr EXCEPT ![p] = DelivFr(ws, snap)]
+             /\ sd' = [sd EXCEPT ![p] = DelivSd(ws, snap, {n}) \cup DelivCr(cs, snap, {n})]
+             /\ plan' = [plan EXCEPT ![p] = DelivPlan(ws, snap, {n})]
+@@ -1177,19 +1213,20 @@ T_Mark(p) ==
+                               THEN [s.ent[e] EXCEPT !.ca = Max(@, sv2[e].ca), !.wr = @ \cup sv[e].wr, !.fm = @ \/ sv[e].fm]
+                               ELSE s.ent[e]]]
+                /\ run' = [run EXCEPT ![n].sv = sv2]
+-               /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelToC(n, e, sv2[e].ca, sv[e].wr, sv[e].fm) : e \in toRel})]
+-               /\ cl' = [cl EXCEPT ![p] = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv /\ ~yld THEN sv[e].tok ELSE 0)]]
++               /\ LET w == [WK(p) EXCEPT !.rl = @ \cup (UNION {RelToC(n, e, sv2[e].ca, sv[e].wr, sv[e].fm) : e \in toRel}),
++                                         !.cl = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv /\ ~yld THEN sv[e].tok ELSE 0)]]
++                  IN /\ rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl]
++                     /\ EndDrain(p, "t_mdrain", w, scope, own, loc[p])
+                /\ relAt' = IF first /\ s.run.on THEN [relAt EXCEPT ![n] = ranAt[n]] ELSE relAt
+-               /\ pc' = [pc EXCEPT ![p] = "t_mdrain"]
+-               /\ UNCHANGED <<clock, version, ranAt, readAt, portV, inh, queued, nodeX, epV, fr, plan, sp, hk, cd, sd, ev, rs>>
+-               /\ UNCHANGED <<miscV, lifeV, newV, loc>>
++               /\ UNCHANGED <<clock, version, ranAt, readAt, portV, inh, queued, nodeX, epOn, epPar, own, sub, settled, wlog, nextE>>
++               /\ UNCHANGED <<fr, plan, cd, sd, ev, rs, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV, loc>>
+ 
+ \* poll_run after after_poll: an ended or failed run finalizes; a suspended or yielded one finalizes if
+ \* superseded or torn down.
+ T_AfterMark(p) ==
+     /\ pc[p] = "t_aftermark"
+     /\ LET r == run[loc[p].n] IN
+-       pc' = [pc EXCEPT ![p] = IF loc[p].out \in {"end", "panic"} \/ r.cx \/ ~r.on THEN "t_fin" ELSE "t_end"]
++       pc' = [pc EXCEPT ![p] = IF loc[p].out \in {"end", "panic"} \/ r.cx \/ ~r.on THEN "t_fin" ELSE Closing("t_end", cl[p], cd[p], loc[p])]
+     /\ UNCHANGED <<timeV, nodeV, epV, workV, miscV, lifeV, newV, loc>>
+ 
+ \* finalize: a superseded run hands its epochs over; otherwise it releases what it still owes, closes
+@@ -1380,7 +1417,7 @@ D_Rerun(p) ==
+ 
+ ProcNext(p) ==
+     \/ FrameStep(p) \/ SeedStep(p) \/ FrameEnd(p) \/ ReleaseStep(p) \/ ResumeStep(p) \/ DrainEnd(p)
+-    \/ CloseStep(p) \/ CloseEnd(p)
++    \/ CloseStep(p)
+     \/ W_Write(p) \/ W_Stamp(p) \/ W_Deliver(p) \/ C_Link(p) \/ C_Deliver(p) \/ S_Down(p)
+     \/ T_Pick(p) \/ T_Start(p) \/ T_Poll(p) \/ T_Stamp(p) \/ T_Fail(p) \/ T_Snap(p) \/ T_End(p) \/ T_Rec(p) \/ T_Child(p) \/ T_Mark(p)
+     \/ T_AfterMark(p) \/ T_Fin(p) \/ T_Resume(p) \/ T_Shut(p) \/ T_Drop(p) \/ T_Abandon(p)
+diff --git a/docs/tla/models/counts.tsv b/docs/tla/models/counts.tsv
+index 13825ca..d75255d 100644
+--- a/docs/tla/models/counts.tsv
++++ b/docs/tla/models/counts.tsv
+@@ -4,93 +4,93 @@
+ # is MODEL searched to depth D, on one worker, with its invariants but not Terminates.
+ # quick: `tlc.py --tier quick`, while iterating and on every push of a verify/ branch. ci: also on pull
+ # requests and nightly, in ci.yml. extended: in extended.yml, on pull requests, nightly and weekly.
+-MCAbsorb	53761	49	ci
+-MCAbsorb/25	12991	25	quick
+-MCAsyncChain	775839	88	ci
+-MCAsyncChain/25	28375	25	quick
+-MCBinding	1051	57	quick
+-MCBlock	30034	58	ci
+-MCBlock/30	8948	30	quick
+-MCCreate	262058	68	ci
+-MCCreate/25	16481	25	quick
+-MCCreateFramed	88344	60	ci
+-MCCreateFramed/30	21181	30	quick
+-MCCreateRun	136773	75	ci
+-MCCreateRun/30	12351	30	quick
+-MCCreator	377877	61	ci
+-MCCreator/20	26869	20	quick
+-MCCreatorFramed	404647	65	ci
+-MCCreatorFramed/30	145143	30	quick
+-MCCutAbsorb	608383	43	extended
+-MCCutAbsorb/15	27145	15	quick
+-MCCutChain	50769	45	ci
+-MCCutChain/30	37699	30	quick
+-MCCutChild	1295	49	quick
+-MCCutChildBeside	104734	59	extended
+-MCCutChildBeside/30	11898	30	quick
+-MCCutFail	13533	45	quick
+-MCCutJoin	1328	51	quick
+-MCCutJoinBeside	182263	62	extended
+-MCCutJoinBeside/30	19958	30	quick
++MCAbsorb	11989	37	ci
++MCAbsorb/25	7285	25	quick
++MCAsyncChain	156845	66	ci
++MCAsyncChain/25	15317	25	quick
++MCBinding	322	44	quick
++MCBlock	6433	43	ci
++MCBlock/30	3827	30	quick
++MCCreate	56240	51	ci
++MCCreate/25	9542	25	quick
++MCCreateFramed	20065	45	ci
++MCCreateFramed/30	9928	30	quick
++MCCreateRun	31705	56	ci
++MCCreateRun/30	8125	30	quick
++MCCreator	81173	46	ci
++MCCreator/20	20935	20	quick
++MCCreatorFramed	97563	50	ci
++MCCreatorFramed/30	67367	30	quick
++MCCutAbsorb	98446	31	extended
++MCCutAbsorb/15	22210	15	quick
++MCCutChain	10833	33	ci
++MCCutChain/30	10689	30	quick
++MCCutChild	434	37	quick
++MCCutChildBeside	16302	46	extended
++MCCutChildBeside/30	6010	30	quick
++MCCutFail	4145	35	quick
++MCCutJoin	456	39	quick
++MCCutJoinBeside	31388	49	extended
++MCCutJoinBeside/30	10759	30	quick
+ MCCutKeyed	bounded	270	extended
+-MCCutKeyed/40	78011	40	quick
+-MCCutMixed	129303	45	extended
+-MCCutMixed/25	9037	25	quick
+-MCCutOutside	397728	57	extended
+-MCCutOutside/25	13994	25	quick
+-MCCutReflow	59764	61	ci
+-MCCutReflow/30	13615	30	quick
+-MCCutWriteBack	947	58	quick
+-MCDefer	821	49	quick
++MCCutKeyed/33	30843	33	quick
++MCCutMixed	16389	35	extended
++MCCutMixed/25	6761	25	quick
++MCCutOutside	58676	45	extended
++MCCutOutside/25	9897	25	quick
++MCCutReflow	14390	48	ci
++MCCutReflow/30	6845	30	quick
++MCCutWriteBack	246	45	quick
++MCDefer	208	36	quick
+ MCDiamond	bounded	270	extended
+-MCDiamond/22	19037	22	quick
++MCDiamond/22	17821	22	quick
+ MCDisposal	71693	24	ci
+ MCDisposal/6	4769	6	quick
+ MCDisposalFast	93074	24	ci
+ MCDisposalFast/6	3981	6	quick
+-MCDispose	179979	69	ci
+-MCDispose/30	15552	30	quick
++MCDispose	39329	55	ci
++MCDispose/30	12155	30	quick
+ MCFastRise	1211	15	quick
+ MCGeneration	78358	24	ci
+ MCGeneration/8	6455	8	quick
+ MCGenerationFast	101780	24	ci
+ MCGenerationFast/8	5953	8	quick
+-MCGenerator	264669	66	ci
+-MCGenerator/25	29247	25	quick
++MCGenerator	60329	50	ci
++MCGenerator/25	22079	25	quick
+ MCKeyed	53870	24	ci
+ MCKeyed/8	6228	8	quick
+ MCKeyedFast	87730	24	ci
+ MCKeyedFast/8	5996	8	quick
+-MCKeyedRerun	81225	66	ci
+-MCKeyedRerun/28	21477	28	quick
+-MCLanding	51752	49	ci
+-MCLanding/30	29488	30	quick
++MCKeyedRerun	16689	51	ci
++MCKeyedRerun/28	10293	28	quick
++MCLanding	11202	37	ci
++MCLanding/30	10048	30	quick
+ MCLateChild	13842	19	ci
+ MCLateChild/8	7999	8	quick
+ MCLateChildFast	12695	17	ci
+ MCLateChildFast/8	7152	8	quick
+-MCPorts	81718	71	ci
+-MCPorts/45	20505	45	quick
+-MCPortsAsync	85321	42	ci
+-MCPortsAsync/18	27261	18	quick
+-MCPortsCut	479857	45	ci
+-MCPortsCut/15	25307	15	quick
+-MCPortsDerived	12944	75	quick
+-MCPortsRecover	5971	53	quick
+-MCPortsTold	17087	33	quick
+-MCPortsToldAsync	459593	68	ci
+-MCPortsToldAsync/30	27445	30	quick
+-MCPortsToldFail	18641	33	quick
+-MCPortsToldSource	11590	45	quick
+-MCRecover	538407	90	ci
+-MCRecover/25	33983	25	quick
+-MCReflow	1101432	80	ci
+-MCReflow/25	27302	25	quick
+-MCReflowBack	685	58	quick
+-MCReflowSync	60906	47	ci
+-MCReflowSync/30	39358	30	quick
+-MCResilience	116805	101	ci
+-MCResilience/25	11813	25	quick
++MCPorts	7293	55	ci
++MCPorts/45	5891	45	quick
++MCPortsAsync	24257	32	ci
++MCPortsAsync/18	14937	18	quick
++MCPortsCut	105321	33	ci
++MCPortsCut/15	24423	15	quick
++MCPortsDerived	1681	59	quick
++MCPortsRecover	1137	41	quick
++MCPortsTold	4540	25	quick
++MCPortsToldAsync	110908	51	ci
++MCPortsToldAsync/30	24759	30	quick
++MCPortsToldFail	5210	26	quick
++MCPortsToldSource	1954	33	quick
++MCRecover	117693	69	ci
++MCRecover/25	18491	25	quick
++MCReflow	220005	60	ci
++MCReflow/25	21695	25	quick
++MCReflowBack	206	45	quick
++MCReflowSync	12135	35	ci
++MCReflowSync/30	11805	30	quick
++MCResilience	43989	83	ci
++MCResilience/25	10527	25	quick
+ MCReturn	23240	19	ci
+ MCReturn/6	4903	6	quick
+ MCReturnFast	36236	21	ci
+@@ -100,14 +100,14 @@ MCScoped/6	4969	6	quick
+ MCScopedFast	117418	24	ci
+ MCScopedFast/6	3725	6	quick
+ MCSharedTarget	1159561	68	extended
+-MCSharedTarget/30	23315	30	quick
+-MCShutdown	1033	43	quick
++MCSharedTarget/30	24948	30	quick
++MCShutdown	398	32	quick
+ MCSkip	2840	16	quick
+-MCSupersede	50769	45	ci
+-MCSupersede/30	37699	30	quick
++MCSupersede	10833	33	ci
++MCSupersede/30	10689	30	quick
+ MCWhole	2519575	90	extended
+-MCWhole/25	22789	25	quick
+-MCWriteBack	1277	63	quick
++MCWhole/25	21859	25	quick
++MCWriteBack	335	50	quick
+ MCWriter	66731	26	ci
+ MCWriter/6	6085	6	quick
+ MCWriterFast	91167	25	ci

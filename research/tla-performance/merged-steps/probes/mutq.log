@@ -1,0 +1,47 @@
+S1   caught by MCSharedTarget/30    NoStuckWait                 8155 states, row 1, 12 s
+S2   caught by MCSupersede/30       ScopeConsistent             9120 states, row 1, 11 s
+S3   caught by MCAbsorb/25          AbsorbedReleased            1730 states, row 1, 3 s
+S4   caught by MCRecover/25         ResilienceConsistent        6299 states, row 1, 6 s
+S5   missed by all 62 rows (1072 s): An absorbed change joins a handover
+S6   caught by MCDispose/30         NoStuckWait                  146 states, row 1, 1 s
+S7   caught by MCDispose/30         ResilienceConsistent         102 states, row 1, 1 s
+S8   caught by MCWhole/25           WholeTogether               2966 states, row 1, 4 s
+S9   caught by MCGenerator/25       YieldsHeld                  2090 states, row 1, 3 s
+S10  caught by MCCreator/20         CreatorFirst                  82 states, row 1, 1 s
+S11  caught by MCCreatorFramed/30   NotStuck                   32421 states, row 9, 119 s
+S12  caught by MCReflowBack         ReflowRan                    138 states, row 1, 2 s
+S13  caught by MCShutdown           ResilienceConsistent         165 states, row 1, 2 s
+S14  caught by MCCreate/25          SeededFirst                  700 states, row 1, 2 s
+S15  caught by MCCreateFramed/30    ScopeConsistent             5676 states, row 1, 7 s
+S16  caught by MCCreateRun/30       NotStuck                    3103 states, row 1, 5 s
+S17  caught by MCKeyedRerun/28      CreatorFirst                6117 states, row 1, 7 s
+S18  caught by MCKeyedRerun/28      RefreshRan                   273 states, row 1, 2 s
+S19  caught by MCBlock/30           BlocksStop                    71 states, row 1, 1 s
+S20  caught by MCBlock/30           BlocksStop                    70 states, row 1, 1 s
+S21  caught by MCDefer              DeferAfterChanges              6 states, row 1, 1 s
+S22  caught by MCDefer              TreeCounts                     3 states, row 1, 1 s
+S23  caught by MCCreatorFramed/30   NotStuck                   32521 states, row 1, 28 s
+S24  caught by MCReflowSync/30      NotStuck                    3108 states, row 1, 4 s
+S25  caught by MCCutJoin            NoGlitch                     289 states, row 1, 2 s
+S26  caught by MCCutChild           NoGlitch                     215 states, row 1, 2 s
+S27  caught by MCCutKeyed/40        NoGlitch                   27852 states, row 1, 32 s
+S28  caught by MCCutJoin            ScopeConsistent              262 states, row 1, 2 s
+S29  caught by MCCutJoin            WaitsCounted                  11 states, row 1, 1 s
+S30  caught by MCCutFail            ResilienceConsistent        1664 states, row 1, 5 s
+S31  caught by MCCutReflow/30       NoStuckWait                 1051 states, row 1, 3 s
+S32  caught by MCCutChain/30        AbsorbedReleased             959 states, row 1, 2 s
+S33  caught by MCCutChain/30        AbsorbedReleased            6283 states, row 1, 6 s
+S34  caught by MCCutChain/30        AbsorbedReleased             433 states, row 1, 2 s
+S35  missed by all 62 rows (1004 s): An absorbed change joins a handover, unframed
+S36  caught by MCLanding/30         AbsorbedReleased           14636 states, row 1, 12 s
+S37  caught by MCPortsDerived       PortsPrecise                  91 states, row 1, 2 s
+S38  caught by MCPortsDerived       AbsorbedReleased             105 states, row 1, 2 s
+S39  caught by MCPorts/45           AbsorbedReleased              62 states, row 1, 1 s
+S40  caught by MCPortsRecover       PortsPrecise                 838 states, row 1, 3 s
+S41  caught by MCPortsAsync/18      AbsorbedReleased            2906 states, row 1, 3 s
+S42  caught by MCPortsTold          ScopeConsistent              453 states, row 1, 2 s
+S43  caught by MCPortsTold          PortsPrecise                 529 states, row 1, 3 s
+S44  caught by MCPortsTold          ScopeConsistent              327 states, row 1, 2 s
+S45  caught by MCPortsToldSource    AbsorbedReleased              35 states, row 1, 1 s
+quick tier: 43 of 45 mutations caught (96%); missed: S35 S5
+== end

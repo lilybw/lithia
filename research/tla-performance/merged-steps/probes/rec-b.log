@@ -1,0 +1,10 @@
+CHANGED  MCGenerator: 60 329 states, depth 50, recorded 264669 states, depth 66 (2 min); if the model changed on purpose, rerun with --record
+CHANGED  MCCreate: 56 240 states, depth 51, recorded 262058 states, depth 68 (2 min); if the model changed on purpose, rerun with --record
+CHANGED  MCCreator: 81 173 states, depth 46, recorded 377877 states, depth 61 (3 min); if the model changed on purpose, rerun with --record
+CHANGED  MCCreatorFramed: 97 563 states, depth 50, recorded 404647 states, depth 65 (4 min); if the model changed on purpose, rerun with --record
+CHANGED  MCPortsCut: 105 321 states, depth 33, recorded 479857 states, depth 45 (4 min); if the model changed on purpose, rerun with --record
+CHANGED  MCPortsToldAsync: 110 908 states, depth 51, recorded 459593 states, depth 68 (4 min); if the model changed on purpose, rerun with --record
+CHANGED  MCRecover: 117 693 states, depth 69, recorded 538407 states, depth 90 (4 min); if the model changed on purpose, rerun with --record
+CHANGED  MCAsyncChain: 156 845 states, depth 66, recorded 775839 states, depth 88 (6 min); if the model changed on purpose, rerun with --record
+CHANGED  MCReflow: 220 005 states, depth 60, recorded 1101432 states, depth 80 (8 min); if the model changed on purpose, rerun with --record
+== done MCGenerator MCCreate MCCreator MCCreatorFramed MCPortsCut MCPortsToldAsync MCRecover MCAsyncChain MCReflow

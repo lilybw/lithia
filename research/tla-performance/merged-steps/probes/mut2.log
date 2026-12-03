@@ -1,0 +1,43 @@
+== own models
+S5   MCWhole          caught AbsorbedReleased           262184 states   547.0 s
+S6   MCDispose        caught NoStuckWait                   146 states     1.6 s
+S7   MCDispose        caught ResilienceConsistent          102 states     1.5 s
+S8   MCWhole          caught WholeTogether                2966 states     6.3 s
+S9   MCGenerator      caught YieldsHeld                   2090 states     4.6 s
+S10  MCCreator        caught CreatorFirst                   82 states     1.5 s
+S11  MCCreator        caught Terminates                  77761 states   184.7 s
+S12  MCReflowBack     caught ReflowRan                     138 states     1.6 s
+S13  MCShutdown       caught ResilienceConsistent          165 states     1.7 s
+S14  MCCreate         caught SeededFirst                   700 states     2.7 s
+S15  MCCreateFramed   caught ScopeConsistent              5676 states    13.0 s
+S16  MCCreateRun      caught Terminates                   4861 states    10.4 s
+S17  MCKeyedRerun     caught CreatorFirst                 6117 states    13.2 s
+S18  MCKeyedRerun     caught RefreshRan                    273 states     2.0 s
+S19  MCBlock          caught BlocksStop                     71 states     1.4 s
+S20  MCBlock          caught BlocksStop                     70 states     1.3 s
+S21  MCDefer          caught DeferAfterChanges               6 states     1.1 s
+S22  MCDefer          caught TreeCounts                      3 states     0.9 s
+S23  MCCreatorFramed  caught Terminates                  56911 states   124.4 s
+S24  MCReflowSync     caught Terminates                  12543 states    30.5 s
+S25  MCCutJoin        caught NoGlitch                      289 states     2.2 s
+S26  MCCutChild       caught NoGlitch                      215 states     1.9 s
+S27  MCCutKeyed       caught NoGlitch                    27852 states    52.6 s
+S28  MCCutJoin        caught ScopeConsistent               262 states     2.0 s
+S29  MCCutJoin        caught WaitsCounted                   11 states     1.1 s
+S30  MCCutFail        caught ResilienceConsistent         1664 states     4.1 s
+S31  MCCutReflow      caught NoStuckWait                  1051 states     3.2 s
+S32  MCCutChain       caught AbsorbedReleased              959 states     3.6 s
+S33  MCCutChain       caught AbsorbedReleased             6283 states    13.1 s
+S34  MCCutChain       caught AbsorbedReleased              433 states     2.1 s
+S35  MCCutAbsorb      caught AbsorbedReleased            78580 states   206.5 s
+S36  MCLanding        caught AbsorbedReleased            14636 states    38.5 s
+S37  MCPortsDerived   caught PortsPrecise                   91 states     1.5 s
+S38  MCPortsDerived   caught AbsorbedReleased (the table says ScopeConsistent)        105 states     1.7 s
+S39  MCPorts          caught AbsorbedReleased               62 states     1.3 s
+S40  MCPortsRecover   caught PortsPrecise                  838 states     2.8 s
+S41  MCPortsAsync     caught AbsorbedReleased             2906 states     6.6 s
+S42  MCPortsTold      caught ScopeConsistent               453 states     2.3 s
+S43  MCPortsTold      caught PortsPrecise                  529 states     2.3 s
+S44  MCPortsTold      caught ScopeConsistent               327 states     2.0 s
+S45  MCPortsToldSource caught AbsorbedReleased               35 states     1.1 s
+== end

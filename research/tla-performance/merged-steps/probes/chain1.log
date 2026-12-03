@@ -1,0 +1,34 @@
+== m2 draft: counts, HooksHeld SpawnOnce
+MCCutChain (10s): Progress(19) at 2026-12-02 04:52:27: 8,538 states generated (8,538 s/min), 3,629 distinct states found (3,629 ds/min), 689 states left on queue. | 30695 states generated, 10905 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 34.
+MCDefer (1s): 374 states generated, 214 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 38.
+MCShutdown (2s): 946 states generated, 402 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 33.
+MCCutJoin (2s): 1137 states generated, 456 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 39.
+MCCutChild (2s): 1090 states generated, 434 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 37.
+MCReflowBack (2s): 437 states generated, 206 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 45.
+MCBlock (7s): Progress(28) at 2026-12-02 04:52:46: 7,654 states generated (7,654 s/min), 2,865 distinct states found (2,865 ds/min), 199 states left on queue. | 19137 states generated, 6587 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 45.
+MCDispose (19s): Progress(22) at 2026-12-02 04:52:52: 9,011 states generated (9,011 s/min), 3,310 distinct states found (3,310 ds/min), 584 states left on queue. | Error: Action property QuietStays is violated. | Error: The behavior up to this point is: | 67819 states generated, 20199 distinct states found, 1742 states left on queue. | The depth of the complete state graph search is 36.
+== merge 1: counts, QuietStays
+MCCutChain (14s): Progress(20) at 2026-12-02 04:53:12: 9,611 states generated (9,611 s/min), 4,224 distinct states found (4,224 ds/min), 821 states left on queue. | 52319 states generated, 17983 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 39.
+MCDefer (1s): 521 states generated, 289 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 43.
+MCShutdown (2s): 1185 states generated, 496 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 38.
+MCCutJoin (2s): 1337 states generated, 539 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 45.
+MCCutChild (2s): 1290 states generated, 517 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 43.
+MCReflowBack (1s): 559 states generated, 261 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 51.
+MCWriteBack (2s): 771 states generated, 392 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 56.
+MCCutWriteBack (1s): 535 states generated, 289 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 51.
+MCBlock (9s): Progress(29) at 2026-12-02 04:53:37: 9,629 states generated (9,629 s/min), 3,604 distinct states found (3,604 ds/min), 259 states left on queue. | 30996 states generated, 10470 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 51.
+MCDispose (25s): Progress(24) at 2026-12-02 04:53:46: 10,680 states generated (10,680 s/min), 3,994 distinct states found (3,994 ds/min), 674 states left on queue. | Error: Action property QuietStays is violated. | Error: The behavior up to this point is: | 102908 states generated, 30657 distinct states found, 2481 states left on queue. | The depth of the complete state graph search is 40.
+== BASE: HooksHeld SpawnOnce, counts
+MCCutChain (28s): Progress(19) at 2026-12-02 04:54:11: 11,711 states generated (11,711 s/min), 5,013 distinct states found (5,013 ds/min), 1,242 states left on queue. | 164023 states generated, 50769 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 45.
+MCDefer (2s): 1929 states generated, 821 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 49.
+MCShutdown (2s): 2732 states generated, 1033 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 43.
+MCCutJoin (2s): 3825 states generated, 1328 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 51.
+MCCutChild (2s): 3749 states generated, 1295 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 49.
+MCReflowBack (2s): 1717 states generated, 685 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 58.
+MCWriteBack (3s): 3281 states generated, 1277 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 63.
+MCCutWriteBack (2s): 2372 states generated, 947 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 58.
+MCBlock (18s): Progress(24) at 2026-12-02 04:54:54: 11,500 states generated (11,500 s/min), 4,056 distinct states found (4,056 ds/min), 701 states left on queue. | 98399 states generated, 30034 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 58.
+MCPortsDerived (11s): Progress(48) at 2026-12-02 04:55:12: 9,578 states generated (9,578 s/min), 3,279 distinct states found (3,279 ds/min), 321 states left on queue. | 45377 states generated, 12944 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 75.
+MCCutFail (9s): Progress(19) at 2026-12-02 04:55:22: 10,414 states generated (10,414 s/min), 4,402 distinct states found (4,402 ds/min), 952 states left on queue. | 35687 states generated, 13533 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 45.
+MCDispose (135s): Progress(23) at 2026-12-02 04:55:32: 9,168 states generated (9,168 s/min), 3,508 distinct states found (3,508 ds/min), 654 states left on queue. | Progress(44) at 2026-12-02 04:56:32: 335,055 states generated (325,887 s/min), 90,017 distinct states found (86,509 ds/min), 8,204 states left on queue. | Progress(56) at 2026-12-02 04:57:32: 661,959 states generated (326,904 s/min), 165,999 distinct states found (75,982 ds/min), 4,026 states left on queue. | 727723 states generated, 179979 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 69.
+== end

@@ -61,6 +61,11 @@ experiments run at once.
 2. **Wave 2:** T4 on T1; T7; T8 if T3 leaves room; T2 only if T1 fails.
 3. **Combination:** everything adopted, on one branch, measured on the baseline set against `BASE`.
 
+Wave 2 after wave 1's results (2026-12-03): T7 **go**, beside the combination. T4 **dropped**: with T1
+every full model keeps a temporal property (`Acyclic`), so a symmetry view could only reach the quick
+tier, which T3 and T6 already cut by half or more. T2 **not needed** (T1 is adopted). T8 **later**:
+stacked on the combination, once T3's merges are in.
+
 ## Entries
 
 The detail behind each entry is in the survey sections it cites; these are what each experiment must

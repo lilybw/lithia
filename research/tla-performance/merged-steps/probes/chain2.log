@@ -1,0 +1,39 @@
+== BASE MCDispose QuietStays
+MCDispose (56s): Error: Action property QuietStays is violated. | Error: The behavior up to this point is: | The depth of the complete state graph search is 44.
+== merge 3: QuietForever
+MCDefer (2s): Progress(36) at 2026-12-02 18:46:41: 365 states generated, 208 distinct states found, 0 states left on queue. | 365 states generated, 208 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 36.
+MCShutdown (2s): Progress(32) at 2026-12-02 18:46:44: 938 states generated, 398 distinct states found, 0 states left on queue. | 938 states generated, 398 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 32.
+MCCutJoin (2s): Progress(39) at 2026-12-02 18:46:46: 1,137 states generated, 456 distinct states found, 0 states left on queue. | 1137 states generated, 456 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 39.
+MCCutChild (2s): Progress(37) at 2026-12-02 18:46:48: 1,090 states generated, 434 distinct states found, 0 states left on queue. | 1090 states generated, 434 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 37.
+MCReflowBack (2s): Progress(45) at 2026-12-02 18:46:50: 437 states generated, 206 distinct states found, 0 states left on queue. | 437 states generated, 206 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 45.
+MCCutChain (23s): Progress(33) at 2026-12-02 18:47:13: 30,527 states generated, 10,833 distinct states found, 0 states left on queue. | 30527 states generated, 10833 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 33.
+MCBlock (15s): Progress(43) at 2026-12-02 18:47:29: 18,696 states generated, 6,433 distinct states found, 0 states left on queue. | 18696 states generated, 6433 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 43.
+MCDispose (172s): Progress(55) at 2026-12-02 18:50:21: 143,209 states generated, 39,329 distinct states found, 0 states left on queue. | 143209 states generated, 39329 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 55.
+== merge 3: counts
+MCCutChain (11s): 30527 states generated, 10833 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 33. | << "all", 10833, "close", 0, "frameend", 518, "t_start", 1140, "aftermark", 0, "drainend", 72, "t_rec empty", 0, "frame|drain|rec", 590>>
+MCBlock (7s): 18696 states generated, 6433 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 43. | << "all", 6433, "close", 0, "frameend", 665, "t_start", 672, "aftermark", 416, "drainend", 754, "t_rec empty", 0, "frame|drain|rec", 1355>>
+MCDefer (2s): 365 states generated, 208 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 36. | << "all", 208, "close", 0, "frameend", 11, "t_start", 12, "aftermark", 17, "drainend", 17, "t_rec empty", 0, "frame|drain|rec", 27>>
+MCShutdown (2s): 938 states generated, 398 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 32. | << "all", 398, "close", 0, "frameend", 8, "t_start", 36, "aftermark", 40, "drainend", 52, "t_rec empty", 0, "frame|drain|rec", 60>>
+MCCutJoin (2s): 1137 states generated, 456 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 39. | << "all", 456, "close", 0, "frameend", 9, "t_start", 62, "aftermark", 74, "drainend", 74, "t_rec empty", 0, "frame|drain|rec", 83>>
+MCCutChild (2s): 1090 states generated, 434 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 37. | << "all", 434, "close", 0, "frameend", 9, "t_start", 62, "aftermark", 74, "drainend", 74, "t_rec empty", 0, "frame|drain|rec", 83>>
+MCReflowBack (2s): 437 states generated, 206 distinct states found, 0 states left on queue. | The depth of the complete state graph search is 45. | << "all", 206, "close", 0, "frameend", 6, "t_start", 20, "aftermark", 20, "drainend", 17, "t_rec empty", 0, "frame|drain|rec", 23>>
+== merge 3: tlc.py
+CHANGED  MCDefer: 208 states, depth 36, recorded 821 states, depth 49 (2 s); if the model changed on purpose, rerun with --record
+CHANGED  MCShutdown: 398 states, depth 32, recorded 1033 states, depth 43 (2 s); if the model changed on purpose, rerun with --record
+CHANGED  MCCutJoin: 456 states, depth 39, recorded 1328 states, depth 51 (2 s); if the model changed on purpose, rerun with --record
+CHANGED  MCCutChild: 434 states, depth 37, recorded 1295 states, depth 49 (3 s); if the model changed on purpose, rerun with --record
+CHANGED  MCReflowBack: 206 states, depth 45, recorded 685 states, depth 58 (2 s); if the model changed on purpose, rerun with --record
+CHANGED  MCWriteBack: 335 states, depth 50, recorded 1277 states, depth 63 (3 s); if the model changed on purpose, rerun with --record
+CHANGED  MCCutWriteBack: 246 states, depth 45, recorded 947 states, depth 58 (2 s); if the model changed on purpose, rerun with --record
+CHANGED  MCBinding: 322 states, depth 44, recorded 1051 states, depth 57 (2 s); if the model changed on purpose, rerun with --record
+CHANGED  MCCutFail: 4 145 states, depth 35, recorded 13533 states, depth 45 (10 s); if the model changed on purpose, rerun with --record
+CHANGED  MCPortsDerived: 1 681 states, depth 59, recorded 12944 states, depth 75 (6 s); if the model changed on purpose, rerun with --record
+CHANGED  MCPortsRecover: 1 137 states, depth 41, recorded 5971 states, depth 53 (3 s); if the model changed on purpose, rerun with --record
+CHANGED  MCPortsTold: 4 540 states, depth 25, recorded 17087 states, depth 33 (11 s); if the model changed on purpose, rerun with --record
+CHANGED  MCPortsToldFail: 5 210 states, depth 26, recorded 18641 states, depth 33 (12 s); if the model changed on purpose, rerun with --record
+CHANGED  MCPortsToldSource: 1 954 states, depth 33, recorded 11590 states, depth 45 (4 s); if the model changed on purpose, rerun with --record
+CHANGED  MCCutChain: 10 833 states, depth 33, recorded 50769 states, depth 45 (24 s); if the model changed on purpose, rerun with --record
+CHANGED  MCBlock: 6 433 states, depth 43, recorded 30034 states, depth 58 (22 s); if the model changed on purpose, rerun with --record
+CHANGED  MCDispose: 39 329 states, depth 55, recorded 179979 states, depth 69 (116 s); if the model changed on purpose, rerun with --record
+0 of 17 models passed; failed: MCDefer MCShutdown MCCutJoin MCCutChild MCReflowBack MCWriteBack MCCutWriteBack MCBinding MCCutFail MCPortsDerived MCPortsRecover MCPortsTold MCPortsToldFail MCPortsToldSource MCCutChain MCBlock MCDispose
+== end
