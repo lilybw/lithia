@@ -444,22 +444,22 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S57", "A settled epoch starts its cut reruns", "Scheduling.tla",
-        r"L == IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>", r"L == <<>>",
+        r"\E L \in {IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>}", r"\E L \in {<<>>}",
         "MCWriteBack", "ScopeConsistent",
     ),
     SpecMutation(
         "S58", "A settled epoch starts its cut reruns", "Scheduling.tla",
-        r"L == IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>", r"L == <<>>",
+        r"\E L \in {IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>}", r"\E L \in {<<>>}",
         "MCBinding", "ScopeConsistent",
     ),
     SpecMutation(
         "S59", "A settled epoch starts its cut reruns", "Scheduling.tla",
-        r"L == IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>", r"L == <<>>",
+        r"\E L \in {IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>}", r"\E L \in {<<>>}",
         "MCCutWriteBack", "ScopeConsistent",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
-        r"re == IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}", r"re == {}",
+        r"\E re \in {IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}}", r"\E re \in {{}}",
         "MCReturn", "SupportHolds",
     ),
     SpecMutation(
@@ -475,7 +475,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L13", "A new writer holds again what support let go of downstream", "Lifetimes.tla",
-        r"re == IF letGo # {} /\ n \in SupportedBy(Anchors, {}) THEN Rehold(n, Anchors) ELSE {}", r"re == {}",
+        r"\E re \in {IF letGo # {} /\ n \in SupportedBy(Anchors, {}) THEN Rehold(n, Anchors) ELSE {}}", r"\E re \in {{}}",
         "MCWriter", "SupportHolds",
     ),
     SpecMutation(
@@ -485,12 +485,12 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L15", "A rise walks from its node when support has let go of a node alive (L10)", "Lifetimes.tla",
-        r"re == IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}", r"re == {}",
+        r"\E re \in {IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}}", r"\E re \in {{}}",
         "MCReturnFast", "SupportHolds",
     ),
     SpecMutation(
         "L16", "A new writer holds again what support let go of downstream (L13)", "Lifetimes.tla",
-        r"re == IF letGo # {} /\ n \in SupportedBy(Anchors, {}) THEN Rehold(n, Anchors) ELSE {}", r"re == {}",
+        r"\E re \in {IF letGo # {} /\ n \in SupportedBy(Anchors, {}) THEN Rehold(n, Anchors) ELSE {}}", r"\E re \in {{}}",
         "MCWriterFast", "SupportHolds",
     ),
     SpecMutation(

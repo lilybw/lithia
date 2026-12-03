@@ -659,3 +659,14 @@ takes 24 minutes on one worker, 10 on GitHub's four-core runners with `--jobs 4`
 `Lifetimes.tla` computes the set of live, referenced nodes once per step: TLC evaluates a definition
 again at every use, and `Next` named it for every pair of threads and nodes. Every lifetimes model
 explores the states it did, 1.9 to 4 times faster.
+
+The same holds for a `LET` around an action's primed assignments: TLC checks its cached value against
+the next state, which grows with each assignment, so it evaluates the definition again at every use,
+even once per element of a `[q \in Procs |-> ...]`. Both specs therefore bind such values with
+`\E x \in {e} :`, which TLC evaluates once and which has the same successors (`SweepEnd`, `CloseStep`,
+`T_Poll`, `ReleaseStep` and the run task's steps); a `LET` inside an expression or an invariant is
+evaluated once. Constant operators over nodes are lookups in constant functions, `TokensConserved` and
+`WaitsCounted` sum in linear time, and `SetToSeq` recurses on `CHOOSE y \in S : TRUE`, which gives the
+sequence the former `CHOOSE` over injective functions gave. Every model explores the states it did:
+the lifetimes models 2.4 to 4 times faster, the scheduling searches without liveness about twice
+as fast (local runs on one worker).

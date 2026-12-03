@@ -65,9 +65,13 @@ CONSTANTS
 Node == 1..N
 Derived == Node \ Sources
 Epoch == 1..MaxEpochs
-Creator(n) == IF \E x \in CreatedBy : x[2] = n THEN (CHOOSE x \in CreatedBy : x[2] = n)[1] ELSE 0
-MadeBy(c) == {k \in Creations : Creator(k) = c}
-KeyedOf(c) == {k \in Keyed : Creator(k) = c}
+\* Constant operators over nodes are lookups in constant functions, which TLC computes once.
+CreatorF == [n \in Node |-> IF \E x \in CreatedBy : x[2] = n THEN (CHOOSE x \in CreatedBy : x[2] = n)[1] ELSE 0]
+Creator(n) == CreatorF[n]
+MadeByF == [c \in 0..N |-> {k \in Creations : Creator(k) = c}]
+MadeBy(c) == MadeByF[c]
+KeyedOfF == [c \in Node |-> {k \in Keyed : Creator(k) = c}]
+KeyedOf(c) == KeyedOfF[c]
 DeferJ == {x[2] : x \in DeferredBy}
 Defers(i) == {x[2] : x \in {y \in DeferredBy : y[1] = i}}
 Procs == {<<"W", i>> : i \in 1..Len(Batches)}
@@ -91,9 +95,15 @@ Least(S) == CHOOSE x \in S : \A y \in S : x <= y
 EmptyF == [x \in {} |-> 0]
 Put(f, k, v) == [x \in DOMAIN f \cup {k} |-> IF x = k THEN v ELSE f[x]]
 Zero == [e \in Epoch |-> 0]
-SetToSeq(S) == CHOOSE f \in [1..Cardinality(S) -> S] : \A i, j \in DOMAIN f : i # j => f[i] # f[j]
-RECURSIVE SumP(_, _)
-SumP(S, f) == IF S = {} THEN 0 ELSE LET x == CHOOSE y \in S : TRUE IN f[x] + SumP(S \ {x}, f)
+\* S as a sequence, each element once, in TLC's order of S (CHOOSE y \in S : TRUE is its least): the
+\* sequence TLC's CHOOSE f \in [1..Cardinality(S) -> S] : <<f injective>> gives, without trying k^k functions.
+RECURSIVE SetToSeq(_)
+SetToSeq(S) == IF S = {} THEN <<>> ELSE LET x == CHOOSE y \in S : TRUE IN <<x>> \o SetToSeq(S \ {x})
+\* The sum of f over the elements of the sequence s, in linear time: f summed over S when s lists each
+\* element of S once, as NodeSeq and ProcSeq do (constants, computed once).
+SumSeq(s, f) == LET R[i \in 0..Len(s)] == IF i = 0 THEN 0 ELSE R[i - 1] + f[s[i]] IN R[Len(s)]
+NodeSeq == [i \in 1..N |-> i]
+ProcSeq == SetToSeq(Procs)
 
 \* A run in flight: the epochs it serves (sv), superseded (restart), protected (replaced),
 \* its cancel flag (cx) and the nodes a cut rerun leaves alone (sup).
@@ -151,8 +161,10 @@ StatusPort == 62
 FailurePort == 63
 Reserved == {StatusPort, FailurePort}
 AllPorts == Ports \cup {<<n, x>> : n \in Tells, x \in Reserved}
-PortsOf(n) == {x[2] : x \in {y \in Ports : y[1] = n}}
-ReadsOf(c, q) == {x[3] : x \in {y \in Reads : y[1] = c /\ y[2] = q}}
+PortsOfF == [n \in Node |-> {x[2] : x \in {y \in Ports : y[1] = n}}]
+PortsOf(n) == PortsOfF[n]
+ReadsOfF == [c, q \in Node |-> {x[3] : x \in {y \in Reads : y[1] = c /\ y[2] = q}}]
+ReadsOf(c, q) == ReadsOfF[c, q]
 EffReads(c, q) == IF ReadsOf(c, q) = {} THEN PortsOf(q) ELSE ReadsOf(c, q)
 Filtered(c, q) == q \in Tells \/ (ReadsOf(c, q) # {} /\ ReadsOf(c, q) # PortsOf(q))
 PortReaders == {x[1] : x \in Reads} \cup {c \in Node : Parents[c] \cap Tells # {}}
@@ -165,7 +177,8 @@ Seen(c, q, ca) == IF Filtered(c, q) /\ ca > 0
 \* The version of q that c sees: that of the ports it reads.
 SeenVer(c, q) == IF Filtered(c, q) THEN Newest(q, EffReads(c, q)) ELSE version[q]
 \* The ports a change of n with stamp t may change: any but none, for a node with ports.
-PortChanges(n) == IF PortsOf(n) = {} THEN {{}} ELSE (SUBSET PortsOf(n)) \ {{}}
+PortChangesF == [n \in Node |-> IF PortsOf(n) = {} THEN {{}} ELSE (SUBSET PortsOf(n)) \ {{}}]
+PortChanges(n) == PortChangesF[n]
 \* pver and pchg after changes `cs`, <<node, stamp, ports>> triples.
 PverAfter(cs) == [x \in AllPorts |-> IF \E y \in cs : y[1] = x[1] /\ x[2] \in y[3]
                                   THEN (CHOOSE y \in cs : y[1] = x[1] /\ x[2] \in y[3])[2] ELSE pver[x]]
@@ -184,10 +197,12 @@ RECURSIVE Anc(_)
 Anc(n) == Parents[n] \cup UNION {Anc(q) : q \in Parents[n]}
 \* ChainRoot (graph/header.rs): the parentless node n's chain of single parents begins at, or 0 for a
 \* join or a whole node and everything below one.
-RECURSIVE Root(_)
-Root(n) == IF Parents[n] = {} THEN n
-           ELSE IF Cardinality(Parents[n]) = 1 /\ n \notin Whole THEN Root(CHOOSE q \in Parents[n] : TRUE)
-           ELSE 0
+RECURSIVE RootOf(_)
+RootOf(n) == IF Parents[n] = {} THEN n
+             ELSE IF Cardinality(Parents[n]) = 1 /\ n \notin Whole THEN RootOf(CHOOSE q \in Parents[n] : TRUE)
+             ELSE 0
+RootF == [n \in Node |-> RootOf(n)]
+Root(n) == RootF[n]
 \* Sched.solo of a root: no node linked below it has two parents or batches = WHOLE, so its region is
 \* the nodes whose chain begins at it, reachable only through it.
 Solo(s) == \A c \in Desc(s) : Root(c) = s
@@ -402,13 +417,13 @@ LinkEnt(c) ==
 LinkWaves(NewN) == IF CutOff THEN {w \in uw : \E c \in NewN : \E q \in Parents[c] : Root(q) = w.s} ELSE {}
 Reframed(NewN) == {w \in LinkWaves(NewN) : own[w.e] > 0}
 LinkAll(NewN, p) ==
-    LET L == UNION {{<<c, e>> : e \in LinkEps(c)} : c \in NewN}
-        RL == Reframed(NewN)
-        S == SetToSeq(L)
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    \E L \in {UNION {{<<c, e>> : e \in LinkEps(c)} : c \in NewN}}, RL \in {Reframed(NewN)} :
+    LET S == SetToSeq(L)
         T == SetToSeq(RL)
-        si == SubIncAll(sub, scope, [i \in 1..Len(S) |-> S[i][2]] \o [i \in 1..Len(T) |-> T[i].e], epPar)
         Held(e) == Cardinality({w \in RL : w.e = e})
-    IN /\ ent' = [x \in Node |-> IF x \in NewN THEN LinkEnt(x) ELSE ent[x]]
+    IN \E si \in {SubIncAll(sub, scope, [i \in 1..Len(S) |-> S[i][2]] \o [i \in 1..Len(T) |-> T[i].e], epPar)} :
+       /\ ent' = [x \in Node |-> IF x \in NewN THEN LinkEnt(x) ELSE ent[x]]
        /\ own' = [e \in Epoch |-> own[e] + Cardinality({y \in L : y[2] = e}) + Held(e)]
        /\ sub' = si[1] /\ scope' = si[2]
        /\ uw' = uw \ LinkWaves(NewN)
@@ -435,8 +450,10 @@ Upgrade(c, e, s) ==
 FrameStep(p) ==
     /\ pc[p] \in FramePC
     /\ \E x \in fr[p] :
-        LET a == x[1]  c == x[2]  e == x[3]  s == NS(c)
-            counted == (RunOwes(s, e) \/ InhOwes(s, e)) /\ OwedFm(s, e)
+        \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+        LET a == x[1]  c == x[2]  e == x[3] IN
+        \E s \in {NS(c)} :
+        LET counted == (RunOwes(s, e) \/ InhOwes(s, e)) /\ OwedFm(s, e)
             kids == {<<c, g, e>> : g \in Children(c)}
         IN
         IF c \in ghost \/ a \in ghost
@@ -468,12 +485,13 @@ FrameStep(p) ==
 SeedStep(p) ==
     /\ pc[p] \in FramePC
     /\ \E x \in sd[p] :
-        LET n == x.n  e == x.e  s == NS(n)
-            Mod(en) == [en EXCEPT !.fo = @ \/ x.k # "reflow", !.rf = @ \/ x.k = "reflow", !.ca = Max(@, x.ca),
+        \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+        LET n == x.n  e == x.e IN
+        \E s \in {NS(n)}, RS \in {IF CutOff /\ n \notin ghost THEN {w \in uw : w.e = e /\ w.s = Root(n)} ELSE {}} :
+        LET Mod(en) == [en EXCEPT !.fo = @ \/ x.k # "reflow", !.rf = @ \/ x.k = "reflow", !.ca = Max(@, x.ca),
                                   !.wr = @ \cup x.wr, !.cut = @ \/ n \in x.wr, !.fm = TRUE]
             counted == (RunOwes(s, e) \/ InhOwes(s, e)) /\ OwedFm(s, e)
             kids == {<<n, c, e>> : c \in Children(n)}
-            RS == IF CutOff /\ n \notin ghost THEN {w \in uw : w.e = e /\ w.s = Root(n)} ELSE {}
         IN /\ sd' = [sd EXCEPT ![p] = @ \ {x}]
            /\ uw' = uw \ RS
            /\ plan' = [plan EXCEPT ![p] = @ \cup {[f |-> w.s, e |-> e, ca |-> w.ca, wr |-> {}] : w \in RS}]
@@ -528,17 +546,18 @@ Opens(c, m) == LET ca == Seen(c, m.f, m.ca) IN
 ReleaseStep(p) ==
     /\ pc[p] \in DrainPC
     /\ \E m \in rl[p] :
-        LET c == m.t  e == m.e  w0 == [WK(p) EXCEPT !.rl = @ \ {m}] IN
+        \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+        LET c == m.t  e == m.e IN \E w0 \in {[WK(p) EXCEPT !.rl = @ \ {m}]} :
         IF m.f = 0
-        THEN LET r == DecideAll(c, SetToSeq(DOMAIN ent[c]), NS(c), w0) IN
+        THEN \E r \in {DecideAll(c, SetToSeq(DOMAIN ent[c]), NS(c), w0)} :
              SetNS(c, r[1]) /\ SetWK(p, r[2]) /\ UNCHANGED <<own, sub, scope>>
         ELSE IF m.cn /\ e \in DOMAIN ent[c] /\ ent[c][e].w[m.f] > 0
         THEN LET en == ent[c][e]
                  wr2 == en.wr \cup m.wr
                  en2 == [en EXCEPT !.w[m.f] = @ - 1, !.wr = wr2, !.nw = Max(@, Seen(c, m.f, m.ca)), !.cut = @ \/ c \in wr2]
                  s2 == [NS(c) EXCEPT !.ent[e] = en2]
-                 r == IF Ready(en2.w) THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>
-             IN SetNS(c, r[1]) /\ SetWK(p, r[2]) /\ UNCHANGED <<own, sub, scope>>
+             IN \E r \in {IF Ready(en2.w) THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>} :
+                SetNS(c, r[1]) /\ SetWK(p, r[2]) /\ UNCHANGED <<own, sub, scope>>
         ELSE IF ~m.cn /\ (e \in DOMAIN ent[c] \/ Opens(c, m))
         THEN LET new == e \notin DOMAIN ent[c]
                  s0 == NS(c)
@@ -546,9 +565,9 @@ ReleaseStep(p) ==
                  wr2 == en.wr \cup m.wr
                  en2 == [en EXCEPT !.wr = wr2, !.nw = Max(@, Seen(c, m.f, m.ca)), !.cut = @ \/ c \in wr2]
                  s2 == [s0 EXCEPT !.ent = Put(@, e, en2)]
-                 r == IF Ready(en2.w) /\ ~en2.rn THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>
-                 si == SubInc(sub, scope, e, epPar)
-             IN /\ SetNS(c, r[1]) /\ SetWK(p, r[2])
+             IN \E r \in {IF Ready(en2.w) /\ ~en2.rn THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>},
+                   si \in {SubInc(sub, scope, e, epPar)} :
+                /\ SetNS(c, r[1]) /\ SetWK(p, r[2])
                 /\ own' = IF new THEN [own EXCEPT ![e] = @ + 1] ELSE own
                 /\ sub' = IF new THEN si[1] ELSE sub
                 /\ scope' = IF new THEN si[2] ELSE scope
@@ -612,7 +631,8 @@ Carried(s, t) ==
             ELSE IF q \in Async \cup Creations \cup Keyed \/ reflowAt[q] # 0 \/ dueAt[q] # 0 THEN 0
             ELSE IF q \notin made \/ q \in ghost \cup shut \/ Cardinality(Parents[q]) # 1 THEN 0
             ELSE LET r == CHOOSE x \in Parents[q] : TRUE
-                 IN IF C[r] > 0 /\ SeesChange(q, r, C[r]) /\ version[q] > ReadFrom(r, C[r]) THEN version[q] ELSE 0
+                     cr == C[r]
+                 IN IF cr > 0 /\ SeesChange(q, r, cr) /\ version[q] > ReadFrom(r, cr) THEN version[q] ELSE 0
     IN C
 \* An outside write not yet delivered, landed and not yet stamped, or delivered in a root epoch after e:
 \* its change may reach a node of e's chains later, a reflow even with an older stamp.
@@ -627,7 +647,7 @@ ChangesSeen(e, y, cs) ==
     LET C == Carried(y[2], y[3]) IN
     \A c \in cs : linkAt[c] < y[3] =>
         /\ y[2] \in Parents[c] /\ SeesChange(c, y[2], y[3]) => relAt[c] >= y[3]
-        /\ ~LaterWrite(e) => \A q \in Parents[c] : C[q] > 0 /\ SeesChange(c, q, C[q]) => relAt[c] >= C[q]
+        /\ ~LaterWrite(e) => \A q \in Parents[c] : LET cq == C[q] IN cq > 0 /\ SeesChange(c, q, cq) => relAt[c] >= cq
 \* The nodes downstream of the nodes an outside batch wrote in e have released runs that saw the
 \* write's change: what a deferred function waits for.
 DeferSeen(e) ==
@@ -637,27 +657,24 @@ DeferSeen(e) ==
 \* each in a new child epoch, and fires its deferred functions, before the epoch's own count leaves the tree.
 CloseStep(p) ==
     /\ pc[p] \in ClosePC
-    /\ \E e \in Epoch :
-        LET k == Pending(p, e)
-            o == own[e] - k
-            L == IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>
-            slots == SetToSeq(hookFree)
-            ok == Len(L) <= Len(slots) /\ nextE + Len(L) - 1 <= MaxEpochs
-            cnt == IF ok THEN Len(L) ELSE 0
-            New(x) == x >= nextE /\ x < nextE + cnt
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    /\ \E e \in Epoch : \E k \in {Pending(p, e)} : k > 0 /\
+        LET o == own[e] - k IN
+        \E L \in {IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>}, slots \in {SetToSeq(hookFree)} :
+        LET ok == Len(L) <= Len(slots) /\ nextE + Len(L) - 1 <= MaxEpochs IN
+        \E cnt \in {IF ok THEN Len(L) ELSE 0} :
+        LET New(x) == x >= nextE /\ x < nextE + cnt
             Hp(i) == <<"H", slots[i]>>
-            HP == {Hp(i) : i \in 1..cnt}
-            Ix(q) == CHOOSE i \in 1..cnt : Hp(i) = q
+        IN \E HP \in {{Hp(i) : i \in 1..cnt}}, par2 \in {[x \in Epoch |-> IF New(x) THEN e ELSE epPar[x]]} :
+        LET sub2 == [x \in Epoch |-> IF New(x) THEN 1 ELSE IF x = e THEN sub[e] + cnt ELSE sub[x]]
+        IN \E sd2 \in {SubDec(sub2, scope, e, k, par2)} :
+        LET Ix(q) == CHOOSE i \in 1..cnt : Hp(i) = q
             Fire(q) == o = 0 /\ \E j \in DeferJ : q = DeferProc(j) /\ dwait[j] = e /\ pc[q] = "f_wait"
             fires == \E q \in Procs : Fire(q)
-            par2 == [x \in Epoch |-> IF New(x) THEN e ELSE epPar[x]]
-            sub2 == [x \in Epoch |-> IF New(x) THEN 1 ELSE IF x = e THEN sub[e] + cnt ELSE sub[x]]
-            sd2 == SubDec(sub2, scope, e, k, par2)
             ClearCl(q) == pc[p] \in {"t_close", "t_end", "d_rclose", "t_shclose", "t_lclose", "c_lclose"}
                             \/ (pc[p] \in {"w_close", "h_close", "d_close"} /\ cl[p] # Zero)
             ClearCd(q) == pc[p] \in {"t_end", "t_shclose", "t_lclose", "c_lclose"} \/ (pc[p] \in {"w_close", "h_close", "d_close"} /\ cl[p] = Zero)
-        IN /\ k > 0
-           /\ own' = [x \in Epoch |-> IF x = e THEN o ELSE IF New(x) THEN 1 ELSE own[x]]
+        IN /\ own' = [x \in Epoch |-> IF x = e THEN o ELSE IF New(x) THEN 1 ELSE own[x]]
            /\ sub' = sd2[1] /\ scope' = sd2[2]
            /\ settled' = IF o = 0 THEN [settled EXCEPT ![e] = TRUE] ELSE settled
            /\ uw' = IF o = 0 THEN {w \in uw : w.e # e} ELSE uw
@@ -872,20 +889,20 @@ T_Pick(p) ==
 \* way it wakes the nodes it gated.
 T_Start(p) ==
     /\ pc[p] = "t_start"
-    /\ LET n == loc[p].n
-           s == NS(n)
-           cr == Creator(n)
-           st == IF s.run.on \/ cr = 0 \/ cr \in ghost THEN "free"
-                 ELSE IF n \in ghost \/ ~DecidesFor(cr, n) THEN "kept" ELSE "gated"
-           take == {e \in DOMAIN s.ent : s.ent[e].rn /\ Ready(s.ent[e].w)}
-           Rec(e) == IF e \in DOMAIN s.inh /\ e \in take
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    /\ \E n \in {loc[p].n} : \E s \in {NS(n)} :
+       LET cr == Creator(n) IN
+       \E st \in {IF s.run.on \/ cr = 0 \/ cr \in ghost THEN "free"
+                   ELSE IF n \in ghost \/ ~DecidesFor(cr, n) THEN "kept" ELSE "gated"},
+          take \in {{e \in DOMAIN s.ent : s.ent[e].rn /\ Ready(s.ent[e].w)}} :
+       LET Rec(e) == IF e \in DOMAIN s.inh /\ e \in take
                      THEN [tok |-> s.inh[e].tok + 1, rel |-> FALSE, wr |-> s.inh[e].wr \cup s.ent[e].wr,
                            ca |-> Max(s.inh[e].ca, EntCa(n, s.ent[e])), fm |-> s.inh[e].fm \/ s.ent[e].fm]
                      ELSE IF e \in take
                      THEN [tok |-> 1, rel |-> FALSE, wr |-> s.ent[e].wr, ca |-> EntCa(n, s.ent[e]), fm |-> s.ent[e].fm]
                      ELSE s.inh[e]
-           served == [e \in DOMAIN s.inh \cup take |-> Rec(e)]
-           try == ~s.run.on /\ ~WholeWait(n, s) /\ st # "gated" /\ DOMAIN served # {}
+       IN \E served \in {[e \in DOMAIN s.inh \cup take |-> Rec(e)]} :
+       LET try == ~s.run.on /\ ~WholeWait(n, s) /\ st # "gated" /\ DOMAIN served # {}
            stop == n \in ghost \/ n \in killed
            fails == try /\ ~stop /\ GivesWay(n)
            go == try /\ ~stop /\ ~fails
@@ -951,12 +968,13 @@ Resumes(k) == /\ inh[k] # EmptyF \/ \E e \in DOMAIN ent[k] : ent[k][e].rn /\ Rea
               /\ ~run[k].on /\ ~queued[k] /\ k \notin ghost
 T_Poll(p) ==
     /\ pc[p] = "t_poll"
-    /\ LET n == loc[p].n  r == run[n]
-           here == loc[p].polls = 0 /\ r.on /\ n \notin ghost
-           newN == IF here THEN {k \in MadeBy(n) : k \notin made} ELSE {}
-           re == IF here THEN {k \in KeyedOf(n) : k \in made} ELSE {}
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    /\ \E n \in {loc[p].n} : \E r \in {run[n]} :
+       LET here == loc[p].polls = 0 /\ r.on /\ n \notin ghost
            idle == n \in Blocks /\ ~loc[p].blk
        IN
+       \E newN \in {IF here THEN {k \in MadeBy(n) : k \notin made} ELSE {}},
+          re \in {IF here THEN {k \in KeyedOf(n) : k \in made} ELSE {}} :
        \E chg \in BOOLEAN, wr \in SUBSET ((Targets[n] \cap made) \ (r.sup \cup ghost)), out \in Outs(n, loc[p].polls),
           chd \in SUBSET re, pch \in PortChanges(n) :
          LET pub == chg /\ r.on /\ ~r.cx /\ n \notin ghost
@@ -964,9 +982,8 @@ T_Poll(p) ==
              lands == Landing /\ pub
              k == Cardinality(wr) + (IF pub THEN 1 ELSE 0)
              St(t) == clock + Cardinality({u \in wr : u <= t})
-             mine == IF pub /\ ~lands THEN clock + k ELSE 0
-             res == {x \in re : Resumes(x)}
-         IN /\ chg => /\ out = IF n \in Generators THEN "yield" ELSE "end"
+         IN \E mine \in {IF pub /\ ~lands THEN clock + k ELSE 0}, res \in {{x \in re : Resumes(x)}} :
+            /\ chg => /\ out = IF n \in Generators THEN "yield" ELSE "end"
                       /\ Children(n) # {} /\ n \in Changing
             /\ idle => ~chg /\ wr = {} /\ out = "end"
             /\ k = 0 \/ clock + k <= MaxClock
@@ -1037,15 +1054,17 @@ OneEndCase(p) ==
 \* the drain then carries out the mark's releases with the end's spawns and resumes.
 T_End(p) ==
     /\ pc[p] = "t_snap" /\ ~loc[p].lp /\ OneEndCase(p)
-    /\ LET n == loc[p].n  s == NS(n)  sv == s.run.sv  it == loc[p].own
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    /\ \E n \in {loc[p].n} : \E s \in {NS(n)} :
+       LET sv == s.run.sv  it == loc[p].own
            Mk(e) == ~sv[e].rel
-           sv2 == [e \in DOMAIN sv |-> [sv[e] EXCEPT !.rel = TRUE, !.ca = IF Mk(e) THEN Max(@, it) ELSE @, !.tok = 0]]
-           toEnt == {e \in DOMAIN sv : Mk(e) /\ e \in DOMAIN s.ent}
+       IN \E sv2 \in {[e \in DOMAIN sv |-> [sv[e] EXCEPT !.rel = TRUE, !.ca = IF Mk(e) THEN Max(@, it) ELSE @, !.tok = 0]]} :
+       LET toEnt == {e \in DOMAIN sv : Mk(e) /\ e \in DOMAIN s.ent}
            toRel == {e \in DOMAIN sv : Mk(e) /\ e \notin DOMAIN s.ent}
-           ent2 == [e \in DOMAIN s.ent |->
+       IN \E ent2 \in {[e \in DOMAIN s.ent |->
                       IF e \in toEnt THEN [s.ent[e] EXCEPT !.ca = Max(@, sv2[e].ca), !.wr = @ \cup sv[e].wr, !.fm = @ \/ sv[e].fm]
-                      ELSE s.ent[e]]
-           follow == /\ ~WholeWait(n, [s EXCEPT !.ent = ent2]) /\ n \notin ghost
+                      ELSE s.ent[e]]} :
+       LET follow == /\ ~WholeWait(n, [s EXCEPT !.ent = ent2]) /\ n \notin ghost
                      /\ \E e \in DOMAIN ent2 : ent2[e].rn /\ Ready(ent2[e].w)
        IN /\ ent' = [ent EXCEPT ![n] = ent2]
           /\ run' = [run EXCEPT ![n] = NoRun]
@@ -1101,16 +1120,16 @@ T_Rec(p) ==
 \* and reflows `ws`, the creations and refreshes `cs` and, with a stamp or a failure (st), the node's own
 \* item; then the frame step `go`, or `none` if there is nothing to deliver.
 ChildDelTo(p, es, ws, cs, stamp, st, go, none) ==
-    LET n == loc[p].n
-        S == SetToSeq(es)
-        cnt == Len(S)
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    LET n == loc[p].n IN
+    \E S \in {SetToSeq(es)} :
+    LET cnt == Len(S)
         New(x) == x >= nextE /\ x < nextE + cnt
         Of(x) == S[x - nextE + 1]
         kids == [i \in 1..cnt |-> nextE + i - 1]
-        tg == {<<kids[i], S[i][2]>> : i \in 1..cnt}
         item == stamp > 0 \/ st
-        si == SubIncAll(sub, scope, [i \in 1..cnt |-> S[i][1]], epPar)
-    IN IF (ws = {} /\ cs = {} /\ ~item) \/ cnt = 0
+    IN \E tg \in {{<<kids[i], S[i][2]>> : i \in 1..cnt}}, si \in {SubIncAll(sub, scope, [i \in 1..cnt |-> S[i][1]], epPar)} :
+       IF (ws = {} /\ cs = {} /\ ~item) \/ cnt = 0
        THEN /\ pc' = [pc EXCEPT ![p] = none]
             /\ UNCHANGED <<epV, fr, plan, cd, sd, ev, anomaly>>
        ELSE IF nextE + cnt - 1 > MaxEpochs
@@ -1149,7 +1168,9 @@ T_Child(p) ==
 \* over), and every poll that does not yield closes the run's tokens.
 T_Mark(p) ==
     /\ pc[p] = "t_mark"
-    /\ LET n == loc[p].n  s == NS(n)  sv == s.run.sv  it == loc[p].own  first == loc[p].first
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    /\ \E n \in {loc[p].n} : \E s \in {NS(n)} :
+       LET sv == s.run.sv  it == loc[p].own  first == loc[p].first
            yld == loc[p].out = "yield" IN
        IF first /\ it > 0 /\ loc[p].rel # {} /\ ~loc[p].done
        THEN /\ ChildDel(p, loc[p].rel, {}, {}, it, FALSE)
@@ -1167,10 +1188,10 @@ T_Mark(p) ==
                      IF first /\ it > 0 /\ ~sv[e].rel THEN [sv[e] EXCEPT !.ca = Max(@, it)] ELSE sv[e]]]
             /\ pc' = [pc EXCEPT ![p] = "t_fin"]
             /\ UNCHANGED <<timeV, ent, inh, queued, nodeX, epV, workV, miscV, lifeV, newV, loc>>
-       ELSE LET Mk(e) == first /\ ~sv[e].rel
-                sv2 == [e \in DOMAIN sv |-> [sv[e] EXCEPT !.rel = @ \/ Mk(e), !.ca = IF Mk(e) THEN Max(@, it) ELSE @,
-                                                          !.tok = IF yld THEN @ ELSE 0]]
-                toEnt == {e \in DOMAIN sv : Mk(e) /\ e \in DOMAIN s.ent}
+       ELSE LET Mk(e) == first /\ ~sv[e].rel IN
+            \E sv2 \in {[e \in DOMAIN sv |-> [sv[e] EXCEPT !.rel = @ \/ Mk(e), !.ca = IF Mk(e) THEN Max(@, it) ELSE @,
+                                                          !.tok = IF yld THEN @ ELSE 0]]} :
+            LET toEnt == {e \in DOMAIN sv : Mk(e) /\ e \in DOMAIN s.ent}
                 toRel == {e \in DOMAIN sv : Mk(e) /\ e \notin DOMAIN s.ent}
             IN /\ ent' = [ent EXCEPT ![n] = [e \in DOMAIN s.ent |->
                               IF e \in toEnt
@@ -1196,7 +1217,8 @@ T_AfterMark(p) ==
 \* its tokens, and starts a follow-up run for entries that waited for it. It wakes the nodes it gated.
 \* A run disposal tore down finds nothing to finalize. At a shutdown nothing is handed over or followed up.
 Fin(n, p, sh) ==
-    LET s == NS(n)  r == s.run IN
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    \E s \in {NS(n)} : LET r == s.run IN
     IF ~r.on
     THEN UNCHANGED <<nodeV, rl, cl, sp, rs>>
     ELSE /\ run' = [run EXCEPT ![n] = NoRun]
@@ -1207,12 +1229,12 @@ Fin(n, p, sh) ==
                  /\ queued' = [queued EXCEPT ![n] = TRUE]
                  /\ sp' = [sp EXCEPT ![p] = IF s.q THEN @ ELSE @ \cup {n}]
                  /\ UNCHANGED <<ent, rl, cl>>
-            ELSE LET unrel == {e \in DOMAIN r.sv : ~r.sv[e].rel}
-                     ent2 == [e \in DOMAIN s.ent |->
+            ELSE LET unrel == {e \in DOMAIN r.sv : ~r.sv[e].rel} IN
+                 \E ent2 \in {[e \in DOMAIN s.ent |->
                                 IF e \in unrel
                                 THEN [s.ent[e] EXCEPT !.ca = Max(@, r.sv[e].ca), !.wr = @ \cup r.sv[e].wr, !.fm = @ \/ r.sv[e].fm]
-                                ELSE s.ent[e]]
-                     follow == /\ ~sh /\ ~WholeWait(n, [s EXCEPT !.ent = ent2]) /\ n \notin ghost
+                                ELSE s.ent[e]]} :
+                 LET follow == /\ ~sh /\ ~WholeWait(n, [s EXCEPT !.ent = ent2]) /\ n \notin ghost
                                /\ \E e \in DOMAIN ent2 : ent2[e].rn /\ Ready(ent2[e].w)
                  IN /\ ent' = [ent EXCEPT ![n] = ent2]
                     /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelToC(n, e, r.sv[e].ca, r.sv[e].wr, r.sv[e].fm) : e \in unrel \ DOMAIN s.ent})]
@@ -1259,14 +1281,15 @@ T_Drop(p) ==
 \* through child epochs, as after a late panic.
 T_Abandon(p) ==
     /\ pc[p] = "t_shab"
-    /\ LET n == loc[p].n  s == NS(n) IN
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    /\ \E n \in {loc[p].n} : \E s \in {NS(n)} :
        IF s.run.on
        THEN /\ pc' = [pc EXCEPT ![p] = "t_shdrain2"]
             /\ UNCHANGED <<nodeV, rl, sp, hk, cl, rs, shut, epV, fr, plan, cd, sd, ev, anomaly>>
-       ELSE LET r1 == SettleAll(n, SetToSeq({e \in DOMAIN s.ent : s.ent[e].rn}), [s EXCEPT !.q = FALSE], WK(p))
-                s1 == r1[1]
-                w1 == CloseServed(n, s1.inh, r1[2])
-            IN /\ SetNS(n, [s1 EXCEPT !.inh = EmptyF, !.fd = @ \/ n \notin ghost])
+       ELSE \E r1 \in {SettleAll(n, SetToSeq({e \in DOMAIN s.ent : s.ent[e].rn}), [s EXCEPT !.q = FALSE], WK(p))} :
+            LET s1 == r1[1] IN
+            \E w1 \in {CloseServed(n, s1.inh, r1[2])} :
+               /\ SetNS(n, [s1 EXCEPT !.inh = EmptyF, !.fd = @ \/ n \notin ghost])
                /\ SetWK(p, w1)
                /\ shut' = IF n \in ghost THEN shut ELSE shut \cup {n}
                /\ ChildDelTo(p, IF n \in ghost THEN {} ELSE loc[p].snap, {}, {}, 0, TRUE, "t_shframe", "t_shdrain2")
@@ -1284,15 +1307,17 @@ H_Supp(p) ==
 \* seed as a forced rerun on the chain without the writer itself; a ghost is not rerun.
 H_Seed(p) ==
     /\ pc[p] = "h_seed"
-    /\ LET n == loc[p].n  e == loc[p].e  wr == loc[p].wr \ {n}  s == NS(n) IN
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    /\ LET n == loc[p].n  e == loc[p].e  wr == loc[p].wr \ {n} IN
+       \E s \in {NS(n)} :
        IF n \in ghost
        THEN UNCHANGED <<ent, own, sub, scope, fr>>
        ELSE IF e \in DOMAIN s.ent
        THEN /\ ent' = [ent EXCEPT ![n][e].fo = TRUE, ![n][e].wr = @ \cup wr]
             /\ UNCHANGED <<own, sub, scope, fr>>
-       ELSE LET owes == RunOwes(s, e) \/ InhOwes(s, e)
-                si == SubInc(sub, scope, e, epPar)
-            IN /\ ent' = [ent EXCEPT ![n] = Put(@, e, NewEntry(NoWait, wr, TRUE))]
+       ELSE LET owes == RunOwes(s, e) \/ InhOwes(s, e) IN
+            \E si \in {SubInc(sub, scope, e, epPar)} :
+               /\ ent' = [ent EXCEPT ![n] = Put(@, e, NewEntry(NoWait, wr, TRUE))]
                /\ own' = [own EXCEPT ![e] = @ + 1]
                /\ sub' = si[1] /\ scope' = si[2]
                /\ fr' = [fr EXCEPT ![p] = IF owes THEN {} ELSE {<<n, c, e>> : c \in Children(n)}]
@@ -1303,9 +1328,9 @@ H_Seed(p) ==
 \* evaluate: decide every ready entry not yet runnable.
 H_Eval(p) ==
     /\ pc[p] = "h_eval"
-    /\ LET n == loc[p].n
-           r == DecideAll(n, SetToSeq(DOMAIN ent[n]), NS(n), WK(p))
-       IN SetNS(n, r[1]) /\ SetWK(p, r[2])
+    \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+    /\ LET n == loc[p].n IN
+       \E r \in {DecideAll(n, SetToSeq(DOMAIN ent[n]), NS(n), WK(p))} : SetNS(n, r[1]) /\ SetWK(p, r[2])
     /\ pc' = [pc EXCEPT ![p] = "h_drain"]
     /\ UNCHANGED <<timeV, epV, fr, plan, cd, sd, ev, miscV, lifeV, newV, loc>>
 
@@ -1343,9 +1368,10 @@ D_Retire(p) ==
     /\ IF loc[p].dl = {}
        THEN /\ pc' = [pc EXCEPT ![p] = "d_rerun"]
             /\ UNCHANGED <<nodeV, rl, sp, hk, cl, rs, retired, loc>>
-       ELSE LET x == Least(loc[p].dl)
-                r == Retire(x, NS(x), WK(p))
-            IN /\ SetNS(x, r[1]) /\ SetWK(p, r[2])
+       \* Bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
+       ELSE LET x == Least(loc[p].dl) IN
+            \E r \in {Retire(x, NS(x), WK(p))} :
+               /\ SetNS(x, r[1]) /\ SetWK(p, r[2])
                /\ retired' = retired \cup {x}
                /\ loc' = [loc EXCEPT ![p].dl = @ \ {x}]
                /\ pc' = [pc EXCEPT ![p] = "d_rdrain"]
@@ -1449,9 +1475,9 @@ NoAnomaly == anomaly = {}
 \* Every open token is held by exactly one entry, run, handover or pending close.
 Tokens(e) ==
     Cardinality({n \in Node : e \in DOMAIN ent[n]})
-    + SumP(Node, [n \in Node |-> IF run[n].on /\ e \in DOMAIN run[n].sv THEN run[n].sv[e].tok ELSE 0])
-    + SumP(Node, [n \in Node |-> IF e \in DOMAIN inh[n] THEN inh[n][e].tok ELSE 0])
-    + SumP(Procs, [p \in Procs |-> cl[p][e] + cd[p][e]])
+    + SumSeq(NodeSeq, [n \in Node |-> IF run[n].on /\ e \in DOMAIN run[n].sv THEN run[n].sv[e].tok ELSE 0])
+    + SumSeq(NodeSeq, [n \in Node |-> IF e \in DOMAIN inh[n] THEN inh[n][e].tok ELSE 0])
+    + SumSeq(ProcSeq, [p \in Procs |-> cl[p][e] + cd[p][e]])
 TokensConserved == \A e \in Epoch : own[e] = Tokens(e)
 
 \* sub is own plus the child epochs with open work; the scope counts root epochs with open work and
@@ -1465,10 +1491,11 @@ TreeCounts ==
 \* are under way or owed: an obligation still open releases once, each gathered release once.
 NoStuckWait == \A c \in Node : \A e \in DOMAIN ent[c] : \A q \in Node : ent[c][e].w[q] > 0 => OwesTo(q, c, e)
 Owed(q, c, e) ==
-    SumP(Procs, [p \in Procs |-> Cardinality({m \in rl[p] : m.f = q /\ m.t = c /\ m.e = e /\ m.cn})
+    SumSeq(ProcSeq, [p \in Procs |-> Cardinality({m \in rl[p] : m.f = q /\ m.t = c /\ m.e = e /\ m.cn})
                                   + (IF \E x \in plan[p] : x.f = q /\ x.e = e THEN 1 ELSE 0)])
     + (IF OwesEpoch(q, e) THEN 1 ELSE 0)
-WaitsCounted == \A c \in Node : \A e \in DOMAIN ent[c] : \A q \in Node : ent[c][e].w[q] <= Owed(q, c, e)
+\* Owed is never negative, so only a parent waited on needs it.
+WaitsCounted == \A c \in Node : \A e \in DOMAIN ent[c] : \A q \in Node : ent[c][e].w[q] > 0 => ent[c][e].w[q] <= Owed(q, c, e)
 
 \* An unreleased obligation holds a token, so its epoch cannot settle before the release. A task is
 \* queued until it starts, unless disposal or a shutdown gave its node up meanwhile.
