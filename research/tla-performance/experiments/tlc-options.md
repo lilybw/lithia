@@ -52,7 +52,13 @@ recovered; argued, not measured). **Reject** AppCDS, `-UsePerfData`, serial GC, 
 `-fpmem` and fingerprint-set changes: within noise or slower. **Keep `-workers auto`.** Expected speed
 effect: none measurable; the gain is reproducible counts.
 
+**The maintainer (2026-12-03):** no pin, too much hassle; only `-checkpoint 0` goes in
+(`verify/tlc-checkpoint`).
+
 ## Pitfalls
+
+- Without the pin, `tlc.sh` fetches only when `target/tla2tools.jar` is missing: a cached jar older than
+  2026-11-27 lacks #1523's fix (an SCC scan could pass a liveness violation). Delete it to refetch.
 
 - The maintainer must upload the jar to the mirror release before tlaplus' next master build replaces
   `v1.8.0`; until then every TLC job fails loudly once it is replaced.

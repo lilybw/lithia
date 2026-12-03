@@ -8,6 +8,9 @@
   asks.
 
 ## Running TLC here
+- `tlc.sh` fetches tlaplus' rolling `v1.8.0` only when `target/tla2tools.jar` is missing (no pin,
+  the maintainer's choice): one older than 2026-11-27 lacks tlaplus #1523's liveness fix; delete
+  it to refetch.
 - `tlc.sh` gives Java 75% of memory: two TLC processes at once on a 7 GB container got one OOM-killed.
   Run one at a time, `--workers 1` when another job shares the machine.
 - Local times, one worker, since the performance round (2026-12-03, verify/tla-performance): the quick

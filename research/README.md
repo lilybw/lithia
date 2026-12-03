@@ -13,6 +13,6 @@ keeps the hub's history, so the commits the outlines cite stay reachable after t
 |---|---|---|
 | [scheduling](scheduling/experiments/README.md) | where rc.1's scheduling spends its time | round 1's adopted changes reached `nightly` in 1.0.0-rc.2 ([ADOPTION](scheduling/ADOPTION.md)) |
 | [ports](ports/ADOPTION.md) | ports in rc.2 (spec §7.6) | access, reserved and versions adopted, in rc.2; parent-filter rejected |
-| [tla-performance](tla-performance/README.md) | how much faster TLC can check the same models | T1, T3, T5, T6, T9 and T10 in `nightly` (PR #9), 0.176 of the time; T7, the pinned jar, waits for the jar's home |
+| [tla-performance](tla-performance/README.md) | how much faster TLC can check the same models | T1, T3, T5, T6, T9 and T10 in `nightly` (PR #9), 0.176 of the time; T7 adds `-checkpoint 0`, the pinned jar declined |
 
 Running: rc.3's optimizations, on `research/rc3-optimizations/main`.
