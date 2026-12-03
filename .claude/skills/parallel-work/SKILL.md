@@ -7,7 +7,8 @@ description: How to split lithia work across agents running in parallel - worktr
 
 ## Setting up
 
-- One worktree and branch per workstream: `git worktree add -b work/TOPIC ../wt-TOPIC BASE`.
+- One worktree and branch per workstream: `git worktree add -b work/TOPIC ../wt-TOPIC BASE`,
+  BASE usually `origin/research-and-development`.
 - Use the defined agents (`tla-modeler`, `mutants-triager`, `docs-sync`, `reviewer`, `verifier`), not
   forks. A fork carries the whole conversation into every step and drains the usage limit; a defined
   agent starts from its brief, `CLAUDE.md` and its skill.

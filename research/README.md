@@ -1,0 +1,18 @@
+<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+
+# Research
+
+Each folder is a concluded research round: its protocol, hypotheses and surveys, one outline per
+experiment in `experiments/`, and `ADOPTION.md`, what reached `nightly`. A round runs on its hub, the
+branch `research/<round>/main`, with one branch per experiment. When it ends, its experiment folders are
+condensed into outlines and the hub's folder moves here, on `research-and-development`, by a merge that
+keeps the hub's history, so the commits the outlines cite stay reachable after the branches are deleted.
+
+| round | question | outcome |
+|---|---|---|
+| [scheduling](scheduling/experiments/README.md) | where rc.1's scheduling spends its time | round 1's adopted changes reached `nightly` in 1.0.0-rc.2 ([ADOPTION](scheduling/ADOPTION.md)) |
+| [ports](ports/ADOPTION.md) | ports in rc.2 (spec §7.6) | access, reserved and versions adopted, in rc.2; parent-filter rejected |
+| [tla-performance](tla-performance/README.md) | how much faster TLC can check the same models | T1, T3, T5, T6, T9 and T10 in `nightly` (PR #9), 0.176 of the time; T7, the pinned jar, waits for the jar's home |
+
+Running: rc.3's optimizations, on `research/rc3-optimizations/main`.

@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 lithia Authors
+# SPDX-License-Identifier: MPL-2.0
+# What .github/workflows/tla-measure.yml times (ci_measure.py): `base SHA`, then `NAME SHA [MODELS]`.
+base 0fdd4c07dc4720acbd83eb30da23f11ba7981b7b
+combined b85b4d968c400e7b96f289d20171b59d4af55f37  # verify/tla-performance: T10, T9, T5, T6, T3, T1 (run 2)

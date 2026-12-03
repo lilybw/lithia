@@ -3,6 +3,10 @@
 
 # docs-sync memory
 
+- Branches (2026-12-03): work starts from `origin/research-and-development` and is compared with it;
+  pull requests go into it, and only `research-and-development` goes to `nightly`, when the maintainer
+  asks.
+
 - The README's example is a doctest (`ReadmeExample` in crates/lithia/src/lib.rs) since it went stale
   once, still importing `effect` after the rename to `node!`.
 - Spec layout: §3 declares the API (check against `outline.py show crates/lithia/src --pub`), §13 lists

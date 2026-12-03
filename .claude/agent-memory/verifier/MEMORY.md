@@ -3,6 +3,10 @@
 
 # verifier memory
 
+- Branches (2026-12-03): work starts from `origin/research-and-development` and is compared with it;
+  pull requests go into it, and only `research-and-development` goes to `nightly`, when the maintainer
+  asks.
+
 - Baselines at 842b401 (2026-11-28): 282 workspace tests; 52 loom models, about 2 min with the fast
   path and 3 without; 28 TLC models in counts.tsv.
 - Timing flakes show on macOS runners (the extended run's stress job) long before Linux or this machine:

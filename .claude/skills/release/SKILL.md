@@ -1,6 +1,6 @@
 ---
 name: release
-description: How work moves from a verify branch to nightly and on to crates.io in lithia, what must be green first, and what only the maintainer does (tags, crates.io). Use only when the maintainer asks for a merge to nightly, a release, or a version bump.
+description: How work moves from a verify branch through research-and-development to nightly and on to crates.io in lithia, what must be green first, and what only the maintainer does (tags, crates.io). Use only when the maintainer asks for a merge to nightly, a release, or a version bump.
 disable-model-invocation: true
 ---
 
@@ -19,9 +19,11 @@ branches, never publish to crates.io without being handed the token for it.
 
 ## Flow
 
-1. `verify/...` → `nightly`, by pull request or, when the maintainer says so, a direct push. Each push to
-   `nightly` runs the full test matrix (`nightly.yml`); nothing is released from it.
-2. `nightly`, the default branch, → crates.io: a nightly commit on which the extended checks passed too
+1. `verify/...` → `research-and-development`, by pull request, merged once its CI and extended run are
+   green.
+2. `research-and-development` → `nightly`, by pull request or, when the maintainer says so, a direct
+   push. Each push to `nightly` runs the full test matrix (`nightly.yml`); nothing is released from it.
+3. `nightly`, the default branch, → crates.io: a nightly commit on which the extended checks passed too
    is a release candidate, published with `publish.yml` (below).
 
 ## Publishing

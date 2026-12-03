@@ -1,0 +1,3 @@
+876162faeaea5cf61f42d6bd5764e990df8d03d9
+The commit round 1 started from: research/scheduling/main with the protocol and scripts, on top of
+verify/compare 46c3b54 (nightly bae97ab plus the comparison harness). Every experiment branches from it.
