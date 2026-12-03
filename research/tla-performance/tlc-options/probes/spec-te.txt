@@ -1,0 +1,8 @@
+MCSkip with an extra invariant Short == TLCGet("level") < 12 (violated), round's pinned jar
+(df7cef5d...), one worker, five interleaved runs each, under the CPU lock (2026-12-03):
+with the trace spec (default)  median 6.36 s, min 6.06, max 6.47  [6.06, 6.4, 6.36, 6.3, 6.47]
+-noGenerateSpecTE              median 6.53 s, min 6.31, max 7.58  [6.31, 6.56, 6.34, 6.53, 7.58]
+
+Phases of a small run (pinned jar, one worker; seconds from java's start):
+MCDefer {'Running breadth': 0.17, 'Parsing file': 0.21, 'Semantic processing of module MCDefer': 0.6, 'Starting...': 0.6, 'Implied-temporal': 0.68, 'Checking temporal properties for the complete': 2.18, 'Finished in': 2.2} exit 2.23
+MCSkip  {'Running breadth': 0.17, 'Parsing file': 0.2, 'Semantic processing of module MCSkip': 0.4, 'Starting...': 0.4, 'Implied-temporal': 0.48, 'Checking temporal properties for the complete': 6.49, 'Finished in': 6.51} exit 6.58

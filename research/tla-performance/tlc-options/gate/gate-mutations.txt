@@ -1,0 +1,13 @@
+S12  MCReflowBack     caught ReflowRan                     435 states     2.2 s
+S13  MCShutdown       caught ResilienceConsistent          370 states     2.1 s
+S21  MCDefer          caught DeferAfterChanges               7 states     1.0 s
+S22  MCDefer          caught TreeCounts                      3 states     1.0 s
+S25  MCCutJoin        caught NoGlitch                      526 states     2.4 s
+S26  MCCutChild       caught NoGlitch                      390 states     2.3 s
+S28  MCCutJoin        caught ScopeConsistent               637 states     2.5 s
+S29  MCCutJoin        caught WaitsCounted                   14 states     1.2 s
+S40  MCPortsRecover   caught PortsPrecise                 3451 states     7.8 s
+L5   MCLateChild      caught OrphansDisposed               729 states     1.7 s
+L6   MCFastRise       caught LetGoSound                    161 states     1.6 s
+L7   MCFastRise       caught LetGoSound                    160 states     1.5 s
+L8   MCSkip           caught NoLeak                       1052 states     3.3 s
