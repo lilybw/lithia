@@ -9,7 +9,7 @@ candidate **1.0.0-rc.2** (Lily, 2026-11-30). This file lists what it must carry,
 between rounds.
 
 The experiment folders this refers to ("its README", "its folder") are condensed in
-[experiments](experiments/README.md); the originals stay in this branch's history at `25fa4ad`.
+[experiments](experiments/README.md); the originals stay in the history at `25fa4ad`.
 
 ## Adopted
 

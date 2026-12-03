@@ -64,6 +64,7 @@ publishes a release candidate, which Cargo picks only when asked for it.
 | `docs/comparative` | | Each machine's comparison results and charts, and their index |
 | `docs/design` | | Design studies and reviews behind parts of the spec |
 | `docs/site` | | The docs site's styling and fonts |
+| `research` | | Concluded research rounds: protocol, hypotheses, one outline per experiment, what was adopted; [index](research/README.md) |
 | `.github/scripts` | | The checks, the TLC and mutation runners, and the site, PDF, benchmark and comparison tooling |
 
 Inside `crates/lithia/src`:

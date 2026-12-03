@@ -17,7 +17,8 @@ equivalence gate in place of the engine's correctness gate.
 ## Branches and folders
 
 - **The hub** is `research/tla-performance/main`: this protocol, the surveys, the scripts and the
-  results. It is never merged into `nightly`.
+  results. It was not merged into `nightly` before the round ended; then its folder moved to
+  `research/`, without `.github/workflows/tla-measure.yml`, which is in the history at `31152b0`.
 - **An experiment** is a branch `research/tla-performance/<name>` from `BASE`. It changes only
   `docs/tla` and the scripts that run TLC (`docs/tla/tlc.sh`, `.github/scripts/tlc.py`,
   `.github/scripts/tla_mutations.py`), and holds the folder `research/tla-performance/<name>/`.

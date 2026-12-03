@@ -6,7 +6,7 @@
 These files record round 1 of the scheduling research ([PROTOCOL.md](../PROTOCOL.md)), one per
 experiment, condensed from the folders that held each experiment's README, diffs and raw results.
 The experiment branches may be deleted: the adopted work reaches `nightly` with 1.0.0-rc.2, the
-folders stay in this branch's history at `25fa4ad`, and the core sweep on minas-tirith stays in
+folders stay in the history at `25fa4ad`, and the core sweep on minas-tirith stays in
 [comparisons](../comparisons/minas-tirith/README.md).
 
 | experiment | hypothesis | verdict | outcome |

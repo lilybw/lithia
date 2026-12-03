@@ -20,8 +20,9 @@ and the index of experiments.
 ## Branches and folders
 
 - **The hub** is `research/scheduling/main`. It holds this protocol, the scripts and the results, and
-  it is never merged into `nightly`. (Git cannot have a branch `research/scheduling` beside branches
-  `research/scheduling/<name>`, so the hub is `…/main`.)
+  it was not merged into `nightly` before the round ended; then its folder moved to `research/`.
+  (Git cannot have a branch `research/scheduling` beside branches `research/scheduling/<name>`, so
+  the hub is `…/main`.)
 - **An experiment** is a branch `research/scheduling/<name>` created from `BASE`. It holds the engine
   change and the folder `research/scheduling/<name>/`. Names are short, lowercase and hyphenated;
   `main`, `comparisons`, `reference` and `survey` are reserved.
