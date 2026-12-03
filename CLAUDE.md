@@ -61,9 +61,14 @@ conventions, `docs/VERIFICATION.md` what checks it, `docs/known_bugs.md` what is
 
 ## Git
 
-- Work on a `verify/...` branch. `nightly` takes only fully verified work (CI and the extended run
-  green), and only when the maintainer asks; crates.io releases are the maintainer's, through
-  `publish.yml`. Never push tags or delete remote branches.
+- Work on a `verify/...` branch from `research-and-development`, the development branch, and open its
+  pull request into `research-and-development`; the main session merges it once CI and the extended run
+  are green. `nightly` takes only `research-and-development`, fully verified, and only when the
+  maintainer asks; crates.io releases are the maintainer's, through `publish.yml`. Never push tags or
+  delete remote branches.
+- A research round runs on its hub, `research/<round>/main`. When it ends, its folder moves to
+  `research/` on `research-and-development` by a merge that takes only that folder
+  (`research/README.md`).
 - Commit with the identity configured in the clone; don't change it or print it. Agents commit on
   their own branches and never push; the main session merges, checks and pushes.
 

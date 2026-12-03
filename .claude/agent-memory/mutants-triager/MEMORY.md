@@ -3,6 +3,10 @@
 
 # mutants-triager memory
 
+- Branches (2026-12-03): work starts from `origin/research-and-development` and is compared with it;
+  pull requests go into it, and only `research-and-development` goes to `nightly`, when the maintainer
+  asks.
+
 ## Running mutants
 - Locally: `python3 .github/scripts/mutants.py FILE --re REGEX -- --test edge`; one mutant with a warm
   build and `-- --lib` takes about 30 s.

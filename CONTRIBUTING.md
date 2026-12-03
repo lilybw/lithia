@@ -5,15 +5,20 @@ keeping the code, the tests and the spec in step.
 
 ## How a change lands
 
-1. Fork the repository and branch from `nightly`.
-2. Open a pull request into `nightly`. CI ([`ci.yml`](.github/workflows/ci.yml)) must pass, and the
-   maintainer reviews. The slower checks of [`extended.yml`](.github/workflows/extended.yml) run too but
-   do not gate a merge. [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists what each one runs.
-3. Once merged, the push to `nightly` runs the full test matrix again. A `nightly` commit on which the
-   extended checks have passed too is a release candidate, which the maintainer may publish to crates.io
-   (below); a published version becomes a GitHub release, and the docs site is rebuilt.
+1. Fork the repository and branch from `research-and-development`, the development branch.
+2. Open a pull request into `research-and-development`. CI ([`ci.yml`](.github/workflows/ci.yml)) must
+   pass, and the maintainer reviews. The slower checks of
+   [`extended.yml`](.github/workflows/extended.yml) run too but do not gate a merge.
+   [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists what each one runs.
+3. `research-and-development` goes to `nightly`, the default branch, by pull request when the
+   maintainer asks, once CI and the extended checks pass on it. Each push to `nightly` runs the full
+   test matrix again. A `nightly` commit on which the extended checks have passed too is a release
+   candidate, which the maintainer may publish to crates.io (below); a published version becomes a
+   GitHub release, and the docs site is rebuilt.
 
-Changes reach `nightly` through pull requests; the maintainer may also push directly.
+Changes reach `nightly` only through `research-and-development`; the maintainer may also push directly.
+A research round runs on its own branches, `research/<round>/...`; when it ends, its folder moves to
+[`research/`](research/README.md) on `research-and-development`.
 
 ## Publishing to crates.io
 

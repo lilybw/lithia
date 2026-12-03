@@ -3,6 +3,10 @@
 
 # tla-modeler memory
 
+- Branches (2026-12-03): work starts from `origin/research-and-development` and is compared with it;
+  pull requests go into it, and only `research-and-development` goes to `nightly`, when the maintainer
+  asks.
+
 ## Running TLC here
 - `tlc.sh` gives Java 75% of memory: two TLC processes at once on a 7 GB container got one OOM-killed.
   Run one at a time, `--workers 1` when another job shares the machine.

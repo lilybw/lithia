@@ -3,6 +3,10 @@
 
 # reviewer memory
 
+- Branches (2026-12-03): work starts from `origin/research-and-development` and is compared with it;
+  pull requests go into it, and only `research-and-development` goes to `nightly`, when the maintainer
+  asks.
+
 Invariants changes have broken before, worth checking first:
 - Run tasks drop every strong reference to their node before closing epoch tokens; otherwise a settled
   scope can see a node lithia keeps alive (found stress-testing Case J).
