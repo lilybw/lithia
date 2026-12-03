@@ -56,7 +56,7 @@ changes with its surface, so any crate naming it, lithion included, breaks loudl
 the module's outline rather than lithia's version, so it moves when the surface does and only then.
 A script writes the module and a `__lithion_access!("<hash>")` macro that imports it or fails naming
 both hashes, `check.py` fails when they are stale, a `lithion-access` feature compiles both, and ports
-are named by types (`Port`, `PortSet`), not `u64`. Built in [`access`](access/README.md). No exact
+are named by types (`Port`, `PortSet`), not `u64`. Built in [`access`](experiments/access.md). No exact
 pin (D, the maintainer, 2026-12-01): lithion's nightly runs on lithia's latest by default. Users may
 use lithia, lithion and lita independently or together, as they see fit (the maintainer,
 2026-12-01); where lithion's own macros expand to (E) is lithion's design.

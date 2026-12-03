@@ -36,7 +36,7 @@ makes direct use impossible; what can be had is that direct use is never acciden
 **Decided** (the maintainer, 2026-12-01): B, and C with a hash of the surface's outline for the
 version, per crate on top: `lithion-access` compiles `__lithion_access_<hash>` and the
 `__lithion_access!` macro that names it, so the module moves exactly when its surface does, not at
-every release. Built in [`access`](access/README.md). **D is rejected** (the maintainer, 2026-12-01): lithion's
+every release. Built in [`access`](experiments/access.md). **D is rejected** (the maintainer, 2026-12-01): lithion's
 nightly runs on lithia's latest by default, and the hash is what keeps them in step. **E is
 lithion's design**, not lithia's: whether `cell!` expands to lithion's own forwarding module or to
 lithia's access module changes nothing in lithia. Either way users keep using lithia, lithion and lita

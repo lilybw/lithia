@@ -37,7 +37,8 @@ research/ports/
   ADOPTION.md          what the adoption pull request must carry
   survey/              requirements and prior art
   measure.py           instructions per iteration: overhead, the 8x4 cell, the sweep
-  <name>/README.md     hypothesis, design, guarantees, results, conclusion
+  experiments/         <name>.md per finished experiment, condensed; README.md indexes them
+  <name>/README.md     while it runs: hypothesis, design, guarantees, results, conclusion
   <name>/change.diff   the change against BASE (or the parent) outside research/
   <name>/instructions/<host>.json
 ```
@@ -62,7 +63,7 @@ Plain-node overhead counts as a difference only beyond ±0.5%, what a case moves
 | experiment | status | verdict | hypothesis |
 |---|---|---|---|
 | `baseline` | measured | — | the unchanged engine at `BASE` |
-| `parent-filter` | done (attempt 1 of PH1, before the hub) | reject: +1.2–3% on plain nodes | PH1 with the filter in the parent's release |
-| `versions` | done (`1e37724`) | adopt | PH1: one value, a version per port, the filter on the child's side |
-| `reserved` | done (stacked on `versions`, `de1e638`; TLA+ on `access`, `0850b22`) | adopt | PH4: status and failure as reserved ports |
-| `access` | done (stacked on `reserved`, `0850b22`) | adopt, with `reserved` | PH7: lithion's access module, named for its surface's hash; ports as types |
+| [`parent-filter`](experiments/parent-filter.md) | done (attempt 1 of PH1, before the hub) | reject: +1.2–3% on plain nodes | PH1 with the filter in the parent's release |
+| [`versions`](experiments/versions.md) | done (`1e37724`) | adopt | PH1: one value, a version per port, the filter on the child's side |
+| [`reserved`](experiments/reserved.md) | done (stacked on `versions`, `de1e638`; TLA+ on `access`, `0850b22`) | adopt | PH4: status and failure as reserved ports |
+| [`access`](experiments/access.md) | done (stacked on `reserved`, `0850b22`) | adopt, with `reserved` | PH7: lithion's access module, named for its surface's hash; ports as types |
