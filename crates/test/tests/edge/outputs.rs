@@ -163,7 +163,7 @@ async fn outputs_share_their_nodes_status() {
 
 #[lithia::test]
 async fn a_write_after_creation_replaces_the_creation_emit() {
-    // The creation run's emits are the outputs' first values (spec §3.7 form 2), so a write after it wins.
+    // The creation run is part of no batch: its emits are the outputs' first values (spec §3.7 rule 4).
     let s = node!((x { init: 0u32 }) { emit { x: 1 } });
     s.x.set(5);
     lithia::flush().await;

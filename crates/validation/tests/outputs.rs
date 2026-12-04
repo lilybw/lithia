@@ -87,7 +87,7 @@ async fn case_ca_a_source_body_runs_at_creation() {
 }
 
 // Case CB: a source output is a source node; a write from outside never stops the body, and the body's
-// next emit of that output replaces the written value.
+// next emit of that output replaces the written value; a write after creation replaces the creation run's emits.
 #[lithia::test]
 async fn case_cb_a_write_to_an_output_never_stops_the_body() {
     let (tx, mut rx): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
@@ -111,6 +111,10 @@ async fn case_cb_a_write_to_an_output_never_stops_the_body() {
     tx.send(6).unwrap(); // the body's next emit replaces the written value
     lithia::test::settled(&meter.level).await;
     assert_eq!((*meter.level.get(), *meter.peak.get()), (6, 6));
+    let created = node!((x { init: 0u32 }) { emit { x: 1 } });
+    created.x.set(5); // the creation run published before node! returned: the write replaces its emit
+    lithia::flush().await;
+    assert_eq!(*created.x.get(), 5);
 }
 
 /// A future for a field of Case CC.
