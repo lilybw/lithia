@@ -19,9 +19,11 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 
 | Section | Change | Found by |
 | --- | --- | --- |
-| 3.7, 2, 3.1–3.3, 4.1, 4.4–4.6 | rc.3, specified ahead of the code: outputs that are nodes, fed by `emit`; a source body run at creation; nodes of fields, each field any `node!` form naming the fields before it; dependencies on outputs, `\|b.c\|`, and `as`; per-output options; the bundle `node!` returns; Cases BZ–CH | design |
+| 3.7, 2, 3.1–3.3, 4.1, 4.4–4.6 | rc.3: outputs that are nodes, fed by `emit`; a source body run at creation; nodes of fields, each field any `node!` form naming the fields before it; dependencies on outputs, `\|b.c\|`, and `as`; per-output options; the bundle `node!` returns; Cases BZ–CH | design |
 | 3.1 | A node given as the value of `node!` is that node; `node!((handle))` holds one (Case CE) | design |
 | 3.7 | A source body's run at creation is part of no batch: its emits are the outputs' first values, and a write after `node!` returns replaces them (Case CB) | rc.3's tests |
+| 2, 3.3, 3.7 | The bundle is `lithia::Bundle<N, F>`: the host-node's handle, whose methods it has, with its sub-nodes reached through `Deref` | implementation |
+| 3.7, 4.6, 7.6 | Outputs as built: a host-node's emits land at the end of each poll of its body, a suspending poll's as a later item of an async body does; an always-emitted output's first emit lands whatever `equals` says, and needs `init` or a default only on a derived host-node; outputs past the 60th share a port; `key` on a host-node and `yield` in a body with outputs are refused for now | implementation |
 | 2, 3.7, 5.3 | Sub-node and host-node: a node declared in another's slot (an output or a field) and the node it is declared in, apart from child and parent; a write to an output does not clear its host-node's failure | design |
 | 3.7, 5.3, 6, 7.6 | Outputs settled against the TLA+ model: a reader's run that read part of an item is run again, so its last run sees each run whole; of a write and an emit the later to commit is kept, an emit committing at the end of its poll; an output stays `Pending` until emitted a value its `equals` finds different; a failed or disposed node fails or disposes every output, emitted or not; `\|b\|` depends on `b`'s own value alone (Cases BZ, CB, CD, CG) | TLA+ |
 | 3.7, 11.4 | Outputs in the TLA+ model: feeds written without stopping, superseded emits discarded, readers failed with their node through any output, a reader's last run on whole items | TLA+ |

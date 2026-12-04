@@ -250,12 +250,10 @@ impl<K: NodeValue> RunFuture<K> {
                     Ok(()) => Outcome::Ended,
                     Err(panic) => Outcome::Panicked(panic_message(&*panic)),
                 },
+                // Emits of a poll that suspends publish at its end, as a later item of an async
+                // body does, in the epochs the run serves then (spec §3.7 rule 2, §8).
                 Ok(Poll::Pending) if !emits.is_empty() => match published(None, emits) {
-                    // Emits of a poll that suspends publish as a yield would (spec §3.7 rule 2).
-                    Ok(()) => {
-                        shared.yielded.store(false, Ordering::SeqCst);
-                        Outcome::Yielded
-                    }
+                    Ok(()) => Outcome::Suspended,
                     Err(panic) => Outcome::Panicked(panic_message(&*panic)),
                 },
                 Ok(Poll::Pending) => {

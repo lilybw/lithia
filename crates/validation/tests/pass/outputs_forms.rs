@@ -14,7 +14,8 @@ async fn twice(v: u32) -> u32 {
     v * 2
 }
 
-fn main() {
+#[lithia::main]
+async fn main() {
     let n: SourceNode<u32> = node!(1);
     let split = node!(|n| (low, high { init: 0u32, equals: |a: &u32, b: &u32| a == b }) {
         emit { low: *n.get() % 10 };

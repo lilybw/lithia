@@ -8,7 +8,6 @@ mod capture;
 mod diagnostics;
 mod keyed;
 mod lifetime;
-#[cfg(feature = "rc3")]
 mod outputs;
 mod ports;
 mod propagation;

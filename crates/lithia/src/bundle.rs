@@ -33,6 +33,14 @@ pub fn bundle<N, F: SubNodes>(host: N, subs: F) -> Bundle<N, F> {
     Bundle { host, subs }
 }
 
+/// Records a sub-node a body reaches by a field path, as one it may write (spec §4.2).
+#[doc(hidden)]
+pub fn field_of<R: Readable>(sub: &R) {
+    if crate::expand::capture::active() {
+        crate::expand::capture::record(sub.__lithia_node().0, true);
+    }
+}
+
 impl<N, F> Bundle<N, F> {
     /// The host-node's handle.
     pub fn host(&self) -> &N {

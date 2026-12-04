@@ -1,0 +1,15 @@
+error[E0609]: no field `middle` on type `Bundle<DerivedNode<()>, __LithiaSubs<u32, {integer}>>`
+  --> tests/ui/path_names_no_output.rs:10:23
+   |
+10 |     let _c = node!(|b.middle| *b.middle.get());
+   |                       ^^^^^^ unknown field
+   |
+   = note: available fields are: `low`, `high`
+
+error[E0609]: no field `middle` on type `&Bundle<DerivedNode<()>, __LithiaSubs<u32, {integer}>>`
+  --> tests/ui/path_names_no_output.rs:10:34
+   |
+10 |     let _c = node!(|b.middle| *b.middle.get());
+   |                                  ^^^^^^ unknown field
+   |
+   = note: available fields are: `low`, `high`

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! rc.3's forms of `node!` and the errors the macro gives for them (spec §3.7, §4.6), ahead of the code.
-//! Built only with the `rc3` feature; the errors rustc gives, at a path or a type, are in lithia-validation.
+//! The forms of `node!` with outputs and fields, and the errors the macro gives for them (spec §3.7, §4.6).
+//! The errors rustc gives, at a path or a type, are in lithia-validation's compile cases.
 
 /// Forms that parse and expand.
 const FORMS: &[(&str, &str)] = &[
@@ -72,7 +72,7 @@ const ERRORS: &[(&str, &str, &str)] = &[
 ];
 
 #[test]
-fn rc3_forms_parse_and_expand() {
+fn forms_with_outputs_parse_and_expand() {
     let mut failed: Vec<String> = Vec::new();
     for (name, input) in FORMS {
         let expanded: syn::Result<proc_macro2::TokenStream> =
@@ -85,7 +85,7 @@ fn rc3_forms_parse_and_expand() {
 }
 
 #[test]
-fn rc3_errors_carry_the_specs_messages() {
+fn errors_of_outputs_carry_the_specs_messages() {
     let mut failed: Vec<String> = Vec::new();
     for (name, input, message) in ERRORS {
         let expanded: syn::Result<proc_macro2::TokenStream> =

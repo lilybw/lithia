@@ -44,6 +44,17 @@ pub use status::{Failure, Ghosted, Rejected, Status};
 pub use task::{JoinError, JoinHandle};
 pub use value::NodeValue;
 
+/// `emit` writes a host-node's outputs, and works only inside the body of a `node!` that
+/// declares them; written anywhere else, this macro says so.
+#[macro_export]
+macro_rules! emit {
+    ($($tokens:tt)*) => {
+        ::core::compile_error!(
+            "`emit` writes a node's outputs and works only in the body of a node! that declares them"
+        )
+    };
+}
+
 /// Test utilities: `settled` and `live_nodes`. Unstable: may change in any release.
 pub mod test {
     pub use crate::testing::settled::{live_nodes, settled};
@@ -52,7 +63,7 @@ pub mod test {
 /// Items used by the macro expansions; not part of the public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::bundle::{SubNodes, bundle};
+    pub use crate::bundle::{SubNodes, bundle, field_of};
     pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
     pub use crate::expand::create::{
         derived, derived_async, derived_gen, move_dep, node_ref, output, source, source_async, source_gen,
@@ -69,7 +80,7 @@ pub mod __private {
         AsNode, Await, Call, CallAwait, GivenInit, InitFor, KeyedSource, Made, Named, NoInit, NoInitGiven, NodeMade,
         SourceViaAwait, SourceViaCall, SourceViaCallAwait, SourceViaNode, SourceViaValue, Value, Valued, source_made,
     };
-    pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny};
+    pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny, OutputDefault};
     pub use crate::graph::outputs::{Out, OutputDecl, emit, output_decl};
     pub use crate::handles::NodeHandle;
     pub use crate::options::{

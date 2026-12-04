@@ -18,7 +18,7 @@ use crate::{NodeValue, Site};
 /// Creates a derived host-node with a synchronous body, whose emits feed `outputs` (spec §3.7).
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
-pub fn derived_host<K, B, I>(
+pub fn derived_host<K, B, I, O>(
     site: &'static Site,
     deps: &[NodeHandle],
     captured: &Captured,
@@ -26,15 +26,16 @@ pub fn derived_host<K, B, I>(
     body: B,
     options: Options<K>,
     implicit: I,
-    outputs: Vec<OutputDecl>,
+    outputs: O,
 ) -> DerivedNode<K>
 where
     K: NodeValue,
     B: Fn() -> K + Send + Sync + 'static,
     I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
+    O: FnOnce() -> Vec<OutputDecl>,
 {
     let body: Body<K> = Body::Sync(Arc::new(body));
-    let outputs: Outputs = outputs_of(outputs);
+    let outputs: Outputs = outputs_of(outputs());
     DerivedNode {
         node: Place::Node(new_node(
             site,
@@ -53,7 +54,7 @@ where
 /// Creates a derived host-node with an async body; each poll's emits publish at its end (spec §3.7 rule 2).
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
-pub fn derived_host_async<K, B, F, I>(
+pub fn derived_host_async<K, B, F, I, O>(
     site: &'static Site,
     deps: &[NodeHandle],
     captured: &Captured,
@@ -61,16 +62,17 @@ pub fn derived_host_async<K, B, F, I>(
     body: B,
     options: Options<K>,
     implicit: I,
-    outputs: Vec<OutputDecl>,
+    outputs: O,
 ) -> DerivedNode<K>
 where
     K: NodeValue,
     B: Fn() -> F + Send + Sync + 'static,
     F: Future<Output = K> + Send + 'static,
     I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
+    O: FnOnce() -> Vec<OutputDecl>,
 {
     let body: Body<K> = Body::Async(Arc::new(move || -> BoxFut<K> { Box::pin(body()) }));
-    let outputs: Outputs = outputs_of(outputs);
+    let outputs: Outputs = outputs_of(outputs());
     DerivedNode {
         node: Place::Node(new_node(
             site,
@@ -89,19 +91,20 @@ where
 /// Creates a source host-node, running its synchronous body now: its value and emits are where
 /// the node and its outputs start (spec §3.7 rule 4).
 #[doc(hidden)]
-pub fn source_host<K, B, I>(
+pub fn source_host<K, B, I, O>(
     site: &'static Site,
     body: B,
     options: Options<K>,
     implicit: I,
-    outputs: Vec<OutputDecl>,
+    outputs: O,
 ) -> SourceNode<K>
 where
     K: NodeValue,
     B: FnOnce() -> K,
     I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
+    O: FnOnce() -> Vec<OutputDecl>,
 {
-    let outputs: Outputs = outputs_of(outputs);
+    let outputs: Outputs = outputs_of(outputs());
     let (own, emits): (K, Emits) = {
         let sink: Sink = Sink::enter();
         let own: K = body();
@@ -135,22 +138,23 @@ where
 /// Creates a source host-node fed by an async block: its first run, which writes from outside
 /// never stop; pending with `init` until its first item (spec §3.7 rule 4, §8).
 #[doc(hidden)]
-pub fn source_host_async<K, F, I>(
+pub fn source_host_async<K, F, I, O>(
     site: &'static Site,
     captured: &Captured,
     init: K,
     block: F,
     options: Options<K>,
     implicit: I,
-    outputs: Vec<OutputDecl>,
+    outputs: O,
 ) -> SourceNode<K>
 where
     K: NodeValue,
     F: Future<Output = K> + Send + 'static,
     I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
+    O: FnOnce() -> Vec<OutputDecl>,
 {
     let body: Body<K> = Body::Once(crate::expand::create::leased(captured, block));
-    let outputs: Outputs = outputs_of(outputs);
+    let outputs: Outputs = outputs_of(outputs());
     SourceNode {
         node: Place::Node(new_node(
             site,

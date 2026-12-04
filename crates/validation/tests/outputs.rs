@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Validation cases BZ to CH: outputs and fields (spec §3.7), ahead of the code.
-//! Built only with the `rc3` feature until rc.3 lands; every case runs under the workspace's test timeout.
+//! Validation cases BZ to CH: outputs and fields (spec §3.7).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, Readable, SourceNode, Status, node};
 use tokio::sync::{Notify, mpsc};
 
 /// Counts the runs of a body.
@@ -17,6 +16,16 @@ fn counter() -> Arc<AtomicU32> {
 
 fn runs(counter: &Arc<AtomicU32>) -> u32 {
     counter.load(Ordering::SeqCst)
+}
+
+/// Waits for `node` to hold `want`, through its stream: a body that keeps running never settles.
+async fn until(node: &impl Readable<Value = u32>, want: u32) {
+    let mut stream: lithia::Changes<u32> = node.changes();
+    while let Some(value) = stream.next().await {
+        if *value == want {
+            return;
+        }
+    }
 }
 
 // Case BZ: a derived node's emit changes only the outputs it names; readers of outputs not emitted do
@@ -99,7 +108,7 @@ async fn case_cb_a_write_to_an_output_never_stops_the_body() {
         }
     });
     tx.send(4).unwrap();
-    lithia::test::settled(&meter.level).await;
+    until(&meter.level, 4).await;
     assert_eq!((*meter.level.get(), *meter.peak.get()), (4, 4));
     meter.level.set(1); // written from outside: the body keeps running
     lithia::flush().await;
@@ -109,7 +118,7 @@ async fn case_cb_a_write_to_an_output_never_stops_the_body() {
     lithia::flush().await;
     assert_eq!(*meter.level.get(), 2);
     tx.send(6).unwrap(); // the body's next emit replaces the written value
-    lithia::test::settled(&meter.level).await;
+    until(&meter.level, 6).await;
     assert_eq!((*meter.level.get(), *meter.peak.get()), (6, 6));
     let created = node!((x { init: 0u32 }) { emit { x: 1 } });
     created.x.set(5); // the creation run published before node! returned: the write replaces its emit
@@ -220,7 +229,7 @@ struct Point {
 }
 
 // Case CF: `|x| name { … }` declares an output with a body; a struct literal is returned in parentheses.
-// The refused form is in tests/ui-rc3.
+// The refused form is in tests/ui.
 #[lithia::test]
 async fn case_cf_a_name_and_a_block_declare_an_output() {
     let n: SourceNode<u32> = node!(1);

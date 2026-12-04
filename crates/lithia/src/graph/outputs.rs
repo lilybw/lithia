@@ -81,6 +81,8 @@ pub(crate) struct OutputCell<T: NodeValue> {
     equals: Option<Equals<T>>,
     pub(crate) changes: Mutex<Option<ChangeSender>>,
     emitted: AtomicBool,
+    /// For an output every run emits: its first emit lands whatever it holds, which is no value of its own.
+    first: AtomicBool,
     pub(crate) index: u32,
 }
 
@@ -100,7 +102,8 @@ impl<T: NodeValue> OutputCell<T> {
     /// equal, is returned to drop off the protocol. Called under the host-node's write lock.
     pub(crate) fn land(&self, next: T) -> (bool, Option<Arc<T>>) {
         let current: Option<Arc<T>> = self.value.load_full();
-        if !self.differs(current.as_ref(), &next) {
+        let first: bool = self.first.swap(false, Ordering::AcqRel);
+        if !first && !self.differs(current.as_ref(), &next) {
             return (false, Some(Arc::new(next)));
         }
         drop(current);
@@ -214,6 +217,7 @@ where
         equals: options.equals,
         changes: Mutex::new(None),
         emitted: AtomicBool::new(never_pending),
+        first: AtomicBool::new(never_pending),
         index: out.index(),
     };
     OutputDecl(Arc::new(cell), out.index())

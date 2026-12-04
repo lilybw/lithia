@@ -7,9 +7,9 @@ stands; the validation cases it names live in `crates/validation`, the details o
 [`docs/VERIFICATION.md`](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md), the benchmark history in [`docs/BENCHMARKS.md`](https://github.com/lilybw/lithia/blob/nightly/docs/BENCHMARKS.md),
 and what is known to be wrong or missing in [`docs/known_bugs.md`](https://github.com/lilybw/lithia/blob/nightly/docs/known_bugs.md).
 
-On `research-and-development` this spec states 1.0.0-rc.3 while it is built, ahead of the code: outputs and
-fields, and the forms of `node!` they bring (3.1, 3.7, 4.1, 4.4–4.6, 5.2, 5.3, 6.1, 7.6, 8), are specified
-first, and their validation cases, BZ to CH (13), fail until the code lands.
+On `research-and-development` this spec states 1.0.0-rc.3, which is not yet released: outputs and fields, and
+the forms of `node!` they bring (3.1, 3.7, 4.1, 4.4–4.6, 5.2, 5.3, 6.1, 7.6, 8), with their validation cases,
+BZ to CH (13).
 
 ## 1. Overview and scope
 
@@ -87,7 +87,7 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 | Output | A node declared inside another node's `node!`, fed by its body's `emit` or, for a source output, set from outside; to whoever uses it, a `DerivedNode` or a `SourceNode` (3.7). |
 | Field | An output of a node of fields, `node!(name: …, …)`, given by a value or by any `node!` form (3.7). |
 | Emit | `emit { name: value, … }` in a body: an item that changes only the outputs it names (3.7). |
-| Bundle | What `node!` returns for a node with outputs or fields: the host-node's handle with one field per sub-node, of a type the macro defines (3.7). |
+| Bundle | What `node!` returns for a node with outputs or fields: `Bundle<N, F>`, the host-node's handle with its sub-nodes as fields of a struct the macro defines (3.7). |
 | Scope | A task started by `lithia::spawn`, `#[lithia::main]` or `#[lithia::test]`. It roots a subtree of epochs, which `flush()` waits for; any other task or thread acts as its own scope (11.3). |
 | Batch | The writes, node creations, reflow calls and deferrals made between two batch boundaries. |
 | Epoch | The propagation of one outside batch, or of one later delivery from a run for one of the epochs it serves. Epochs form a tree (7.1). |
@@ -237,6 +237,11 @@ pub struct Accessor<K: NodeValue> { … }
 /// Write-only view of a source node.
 /// `let writer: Setter<u32> = count.setter();`
 pub struct Setter<K: NodeValue> { … }
+
+/// A host-node's handle `N` and its sub-nodes `F`, a struct `node!` defines with one field per
+/// sub-node; reads, writes and dependencies go to the host-node, its fields through `Deref` (3.7).
+/// `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); let w: &SourceNode<u32> = &rect.w;`
+pub struct Bundle<N, F> { … }
 
 impl<K: NodeValue> SourceNode<K> {
     /// Replaces the value with `f(&old)` under the node's write lock. Panics on a ghost.
@@ -511,7 +516,7 @@ let twice: DerivedNode<i32> = node!(|rect.area as area| *area.get() * 2);
 - A name or a parenthesised list followed by a block is an output list: `|x| out { … }` has the output `out`. `|x| out` and `|x| (a, b)` with no block stay closures returning `out` and a tuple, and `node!((a, b))` stays a source node of a tuple. A struct literal returned from a body is written in parentheses, `|x| (Point { … })`; braces that hold what only a struct literal can, `name: value` pairs or `..base`, are a compile error saying so (4.6), and `|x| out {}` and `|x| out { y }` are outputs (Case CF).
 - An output takes options in braces, `name: value`: `init` and `equals`, and the flag `no_equals`, as a node does (3.2). A node's own options follow the form after a comma, `name = value`.
 
-**The bundle.** What `node!` returns for a node with outputs or fields is a value of a type the macro defines at the call site, unnameable like a closure's: one public field per sub-node, holding its handle, and `Deref` to the host-node's own handle, so `derived.get()` and `derived.out_a` both work. A function takes the outputs it needs, or the bundle as a generic or `impl` type.
+**The bundle.** What `node!` returns for a node with outputs or fields is a `lithia::Bundle<N, F>`: the host-node's handle `N`, and `F`, a struct the macro defines at the call site, unnameable like a closure's, with one public field per sub-node holding its handle. The bundle has the host-node's methods (`get`, `changes`, and for a source host-node `set` and `update`), is a dependency and a `Readable` as its host-node is, and reaches its sub-nodes through `Deref` to `F`, so `derived.get()` and `derived.out_a` both work; `host()` borrows the host-node's handle and `into_parts()` takes both apart. A function takes the outputs it needs, or the bundle as a generic or `impl` type.
 
 **Rules**
 
@@ -519,8 +524,8 @@ let twice: DerivedNode<i32> = node!(|rect.area as area| *area.get() * 2);
 2. `emit { o: v, … }` is an item (3.6, 7.3): it publishes the outputs it names with their new values, and every other output and the host-node's own value keep theirs. It publishes when and how a `yield` would: a synchronous run publishes its emits and its value together, as one item. A reader's run that reads part of an item, because the item published while it ran, is always run again, so a reader's last run sees each run whole, as a reader of separate nodes does (8); an async body's emits publish as its yields would, and a superseded run's emits are discarded with its items (Case BZ).
 3. An output not emitted keeps its value, and its readers do not run; an emitted value equal to the output's, by its `equals` (6.4), changes nothing. A derived output is thus a memo.
 4. A source output's `set` and its body's `emit` are the same write, and a write from outside changes that output alone. The body carries the host-node's behaviour: a write from outside never stops it, the body's next emit of that output replaces the written value: of a write and an emit, the later to commit is kept, and an emit commits at the end of the poll that makes it (Case CB). A body's run at creation publishes before `node!` returns, so its emits are the outputs' first values and a write after it replaces them. A write to an output does not clear its host-node's failure: the output takes the value and, sharing its host-node's status (rule 5), stays failed.
-5. Outputs share their host-node's status (5.3): a pending, failed or disposed host-node makes every output pending, failed or disposed, whether it was emitted or not, and a panic fails them all. An output is also `Pending` until it is first emitted, with its `init`, or its type's default, as its value meanwhile (4.4); an emit its `equals` finds equal to that value changes nothing, so the output stays `Pending` until it is emitted a different one. Where the macro sees an `emit` of an output as a statement at the top level of a synchronous body, with no `return`, `?`, `break` or `continue` before it, the output is never pending and needs neither; a panic before it fails the host-node, so it is no exit (Case CG).
-6. A node may have any number of outputs (7.6; Case CH).
+5. Outputs share their host-node's status (5.3): a pending, failed or disposed host-node makes every output pending, failed or disposed, whether it was emitted or not, and a panic fails them all. An output is also `Pending` until it is first emitted, with its `init`, or its type's default, as its value meanwhile (4.4); an emit its `equals` finds equal to that value changes nothing, so the output stays `Pending` until it is emitted a different one. Where the macro sees an `emit` of an output as a statement at the top level of a synchronous body, with no `return`, `?`, `break` or `continue` before it, the output is never pending, and its first emit lands whatever `equals` says; a source host-node's body runs when it is created, so such an output of it needs neither `init` nor a default, while a derived host-node's still starts with one until its first run; a panic before it fails the host-node, so it is no exit (Case CG).
+6. A node may have any number of outputs (7.6; Case CH). The first 60 have a port each; those after share the last, so their readers also run when another of them changes.
 7. A dependency on an output, `|b.c|`, depends on that output alone: the dependent node reruns when `c` changes, not when `b`'s own value does, and `b`, the host-node, is held alive. A dependency on `b` itself depends on `b`'s own value alone, not on its outputs. The body reads it as `b.c`. `|b.c as color|` renames it for the body, as an import's `as` does in a JavaScript module: the parameter brings only `color` into the body, and `color` is `b.c` (Case CD).
 
 ## 4. Macro expansion
@@ -634,7 +639,9 @@ Each of these inputs gets a dedicated message instead of a generic parse or trai
 | `emit` in a body that declares no outputs, or outside a body | "`emit` writes a node's outputs and works only in the body of a node! that declares them" |
 | An output named twice in its list, or twice in one `emit` | "output `x` is named twice" |
 | Braces after `\|x\| name` that hold what only a struct literal can | "a struct literal returned from a body is written in parentheses: `\|x\| (name { … })`" |
-| An output that is not seen emitted, without `init`, whose type has no `Default` | "output `x` may be read before it is emitted, and `T` has no `Default`", labelled "add `init: …` to its options" |
+| An output that is not seen emitted, without `init`, whose type has no `Default` | "this output may be read before it is emitted, and `T` has no `Default`", at the output, labelled "add `init: …` to its options" |
+| `key` on a node with outputs or fields | "`key` does not apply to a node with outputs or fields yet" |
+| `yield` in a body with outputs | "a body with outputs emits; `yield` is for a body without them" |
 | A node of fields given a body | "a node of fields has no body of its own; declare outputs to give it one: `node!((a, b) { … })`" |
 | A field naming a field after it | rustc's "cannot find value" at the name: a field sees only the fields before it |
 | A capture that is not `Send + Sync + 'static` | "`T` is captured by a node! body but is not `Send + Sync + 'static`", labelled "captured here", noting `Arc` for `Rc` and `Mutex`, `RwLock` or an atomic for `RefCell` and `Cell`. rustc shows only this message. |
@@ -836,7 +843,7 @@ Scheduling ties are broken in `NodeId` order, which is topological; between node
 
 ### 7.6 Outputs and ports
 
-A host-node's outputs (3.7) are kept as ports: the host-node holds one value with a value port for its own value and one per output, each output's value in an `Arc` of its own, and an output's handle is the host-node's with the output's index. Each port keeps the stamp of the last change that named it (11.4, step 5), so the node's version is the newest of its value ports' stamps. An `emit`, or a write to a source output, names the ports it writes, and only those are compared, each by its output's `equals` (6.4); a write of the whole value is compared by a diff that names the ports in which it differs, and naming none means equal. A node may have any number of value ports. Crates built on lithia also reach ports directly, through `node!`'s hidden `__layer` option and an access module (below).
+A host-node's outputs (3.7) are kept as ports: the host-node holds one value with a value port for its own value and one per output, each output's value in an `Arc` of its own, and an output's handle is the host-node's with the output's index. Each port keeps the stamp of the last change that named it (11.4, step 5), so the node's version is the newest of its value ports' stamps. An `emit`, or a write to a source output, names the ports it writes, and only those are compared, each by its output's `equals` (6.4); a write of the whole value is compared by a diff that names the ports in which it differs, and naming none means equal. A node has at most 62 value ports, so a host-node's outputs past the 60th share its last (3.7 rule 6). Crates built on lithia also reach ports directly, through `node!`'s hidden `__layer` option and an access module (below).
 
 - Reads. A child reads a set of ports of each parent with ports: the ports of the outputs it depends on (3.7), the port of the host-node's own value where it names a host-node itself, those its crate names for that dependency, or else every value port. A parent without ports it reads whole.
 - Filtered releases. A release from a node with ports is framed, counted and owed as in 7.2 and carries the same stamp. A child takes the newest stamp among the ports it reads, capped at the release's stamp. It takes nothing if that stamp is older than the release's and no newer than the start of its last run, which therefore read it. So a child runs for a change of a port it reads and for no other. An entry whose releases carried only changes of other ports settles unchanged, so `flush` and `defer` never wait for the readers of ports a batch left unchanged, and a join of readers of different ports stays glitch-free. A child recovering from failed parents (9.2) tests the stamps of the ports it reads the same way.
