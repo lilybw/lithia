@@ -7,10 +7,12 @@
   instructions.py [--machine NAME] [--cases deep,broad,...] [--no-write]
 
 Instruction counts barely move between runs, so on two noisy cores they tell a change from noise
-where timings cannot. Each case runs on one CPU for 10 and for 110 fixed iterations; the difference
-over 100 is what one iteration costs, with set-up and tear-down cancelled out. The counts include
-every thread's work. Results go to research/rc3-optimizations/<name>/instructions/<machine>.json, <name>
-being this checkout's experiment branch. Needs valgrind.
+where timings cannot. Each case runs on one CPU for 10 and for 110 fixed iterations (`create` and
+`store-create` 5 and 25); the difference is what one iteration costs, with set-up and tear-down
+cancelled out. The counts include every thread's work. Both engines are built with the hub's
+harness, set up beside them so neither checkout changes. Results go to
+research/rc3-optimizations/<name>/instructions/<machine>.json, <name> being this checkout's experiment
+branch. Needs valgrind.
 """
 
 import io
@@ -21,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -28,9 +31,12 @@ ROOT: Path = Path(__file__).resolve().parents[2]
 HUB: Path = ROOT / "research/rc3-optimizations"
 WORK: Path = ROOT / "target/research"
 PREFIX: str = "research/rc3-optimizations/"
-CASES: list[str] = ["deep", "broad", "diamonds", "tree", "avoidable", "create"]
-SHORT: int = 10
-LONG: int = 110
+HUB_BRANCH: str = PREFIX + "main"
+CASES: list[str] = ["deep", "broad", "diamonds", "tree", "avoidable", "create",
+                    "store", "store-all", "store-split", "store-projections", "store-create", "cell"]
+# Short and long fixed counts; the cases that build a graph per iteration take fewer.
+COUNTS: dict[str, tuple[int, int]] = {"create": (5, 25), "store-create": (5, 25)}
+DEFAULT: tuple[int, int] = (10, 110)
 
 
 def git(*args: str, cwd: Path = ROOT) -> str:
@@ -41,12 +47,34 @@ def option(argv: list[str], name: str) -> str | None:
     return argv[argv.index(name) + 1] if name in argv[:-1] else None
 
 
+def hub_harness(into: Path) -> None:
+    """Writes the hub's `crates/compare` into `into`: this checkout's when it is the hub, else the hub branch's."""
+    if git("branch", "--show-current") == HUB_BRANCH:
+        shutil.copytree(ROOT / "crates/compare", into, ignore=shutil.ignore_patterns("target"))
+        return
+    local: bool = subprocess.run(["git", "rev-parse", "--verify", "-q", HUB_BRANCH], cwd=ROOT,
+                                 capture_output=True).returncode == 0
+    ref: str = HUB_BRANCH if local else f"origin/{HUB_BRANCH}"
+    archive: bytes = subprocess.run(["git", "archive", ref, "crates/compare"], cwd=ROOT, capture_output=True,
+                                    check=True).stdout
+    with tempfile.TemporaryDirectory() as scratch:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(scratch, filter="data")
+        shutil.copytree(Path(scratch) / "crates/compare", into)
+
+
 def build(tree: Path, name: str) -> Path:
-    """The harness of the checkout at `tree`, built in release."""
+    """The hub's harness on the engine of the checkout at `tree`, built in release."""
+    harness: Path = WORK / "harness" / name
+    shutil.rmtree(harness, ignore_errors=True)
+    hub_harness(harness)
+    manifest: Path = harness / "Cargo.toml"
+    text: str = manifest.read_text(encoding="utf-8")
+    engine: str = (tree / "crates/lithia").as_posix()
+    manifest.write_text(re.sub(r'path = "\.\./lithia"', f'path = "{engine}"', text), encoding="utf-8", newline="\n")
     env: dict[str, str] = {**os.environ, "CARGO_TARGET_DIR": str(WORK / "build")}
-    command: list[str] = ["cargo", "build", "--release", "--locked", "-q", "--manifest-path",
-                          str(tree / "crates/compare/Cargo.toml")]
-    if subprocess.run(command, cwd=tree, env=env).returncode != 0:
+    command: list[str] = ["cargo", "build", "--release", "--locked", "-q", "--manifest-path", str(manifest)]
+    if subprocess.run(command, cwd=harness, env=env).returncode != 0:
         sys.exit(f"failed to build {tree}")
     binary: Path = WORK / "bin" / f"instructions-{name}"
     binary.parent.mkdir(parents=True, exist_ok=True)
@@ -67,7 +95,8 @@ def collected(binary: Path, case: str, iterations: int) -> int:
 
 
 def per_iteration(binary: Path, case: str) -> float:
-    return (collected(binary, case, LONG) - collected(binary, case, SHORT)) / (LONG - SHORT)
+    counts: tuple[int, int] = COUNTS.get(case, DEFAULT)
+    return (collected(binary, case, counts[1]) - collected(binary, case, counts[0])) / (counts[1] - counts[0])
 
 
 def main(argv: list[str]) -> int:
@@ -102,7 +131,9 @@ def main(argv: list[str]) -> int:
         target.parent.mkdir(parents=True, exist_ok=True)
         document: dict[str, object] = {
             "base": base, "commit": git("rev-parse", "HEAD"), "machine": host, "cpus": 1,
-            "method": f"callgrind Ir, ({LONG} - {SHORT} fixed iterations) / {LONG - SHORT}, every thread",
+            "method": f"callgrind Ir, (long - short fixed iterations) / their difference, every thread; "
+                      f"{DEFAULT[1]} and {DEFAULT[0]}, create and store-create {COUNTS['create'][1]} and "
+                      f"{COUNTS['create'][0]}",
             "instructions_per_iteration": results,
         }
         target.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8", newline="\n")

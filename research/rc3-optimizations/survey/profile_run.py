@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-COUNTS: dict[str, tuple[int, int]] = {"create": (5, 25)}
+COUNTS: dict[str, tuple[int, int]] = {"create": (5, 25), "store-create": (5, 25)}
 DEFAULT: tuple[int, int] = (10, 110)
 
 

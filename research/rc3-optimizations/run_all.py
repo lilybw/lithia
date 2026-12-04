@@ -108,7 +108,7 @@ def stats(entries: list[dict[str, object]]) -> dict[str, object]:
     """Repeats of one measurement as one: the median of medians, and the extremes of every sample."""
     each: list[dict[str, float]] = [e["stats"] for e in entries if isinstance(e.get("stats"), dict)]  # type: ignore[misc]
     medians: list[float] = [float(s["median_ns"]) for s in each]
-    return {
+    merged: dict[str, object] = {
         "median_ns": statistics.median(medians),
         "min_ns": min(float(s["min_ns"]) for s in each),
         "max_ns": max(float(s["max_ns"]) for s in each),
@@ -116,6 +116,17 @@ def stats(entries: list[dict[str, object]]) -> dict[str, object]:
         "iterations_per_sample": int(each[0]["iterations_per_sample"]),
         "repeat_medians_ns": medians,
     }
+    # The tail of every repeat's single iterations: the median of their percentiles, the slowest of all.
+    tails: list[dict[str, float]] = [t for s in each if isinstance(t := s.get("tail"), dict)]  # type: ignore[misc]
+    if tails:
+        merged["tail"] = {"iterations": sum(int(t["iterations"]) for t in tails),
+                          **{k: statistics.median(float(t[k]) for t in tails) for k in ("p50_ns", "p99_ns", "p999_ns")},
+                          "max_ns": max(float(t["max_ns"]) for t in tails)}
+    for key in ("allocations_per_iteration", "allocated_bytes_per_iteration"):
+        counts: list[float] = [float(c) for s in each if (c := s.get(key)) is not None]
+        if counts:
+            merged[key] = statistics.median(counts)
+    return merged
 
 
 def merge(files: list[Path], name: str, commit: str) -> Document:

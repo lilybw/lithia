@@ -50,7 +50,8 @@ def panels(document: dict[str, object]) -> dict[str, Stats]:
         points: list[dict[str, object]] = plot.entries(line, "points")
         if not points:
             continue
-        pick: dict[str, object] = (max(points, key=lambda p: plot.number(p.get("x"))) if line.get("name") == "width"
+        pick: dict[str, object] = (max(points, key=lambda p: plot.number(p.get("x")))
+                                   if line.get("name") in ("width", "fields")
                                    else min(points, key=lambda p: plot.number(p.get("x"))))
         found[f"{line.get('name')} at {plot.grouped(plot.number(pick.get('x')))}"] = cast(Stats, pick["stats"])
     return found
@@ -86,7 +87,7 @@ def chart(machine: str, system: str, grid: Grid, env: dict[str, object], mode: s
     dark: bool = mode == "dark"
     names: list[str] = sorted({n for runs in grid.values() for n in runs}, key=lambda n: (n != "baseline", n))
     color: dict[str, str] = colors(names, dark, theme)
-    body: list[str] = [plot.text(MARGIN, 44, "Scheduling experiments against the baseline", 22, theme["fg"], 600)]
+    body: list[str] = [plot.text(MARGIN, 44, "rc.3 experiments against the baseline", 22, theme["fg"], 600)]
     note: str = (f"{machine}: {plot.hardware(env)}; {env.get('os_version') or system}. Time per write against the "
                  "CPUs the run may use, median of the repeats' medians; bands span the fastest and slowest sample. "
                  "Each panel has its own time axis from zero; the CPU axis doubles at each step.")
@@ -107,7 +108,7 @@ def chart(machine: str, system: str, grid: Grid, env: dict[str, object], mode: s
         for column, title in enumerate(titles[start:start + COLUMNS]):
             body.append(panel(MARGIN + column * (PANEL_W + GAP), y, title, grid[title], color, theme))
         y += PANEL_H + 64
-    return str(plot.svg(body, y + 8, f"Scheduling experiments on {machine}, {system}", theme))
+    return str(plot.svg(body, y + 8, f"rc.3 experiments on {machine}, {system}", theme))
 
 
 def panel(x: float, y: float, title: str, runs: dict[str, dict[int, Stats]], color: dict[str, str],
@@ -154,7 +155,7 @@ def panel(x: float, y: float, title: str, runs: dict[str, dict[int, Stats]], col
 
 def table(machine: str, systems: dict[str, tuple[Grid, dict[str, object]]]) -> str:
     out: list[str] = ["<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->", "<!-- SPDX-License-Identifier: MPL-2.0 -->",
-                      "", f"# Scheduling experiments on {machine}", "",
+                      "", f"# rc.3 experiments on {machine}", "",
                       "Speed-up over the baseline: the baseline's median time divided by the experiment's, per CPU "
                       "count. *≈* marks a result within noise, where the experiment's fastest-to-slowest range "
                       "overlaps the baseline's.", ""]

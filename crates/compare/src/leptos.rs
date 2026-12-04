@@ -2,13 +2,18 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Leptos's `reactive_graph`, with its thread-safe, reference-counted `ArcRwSignal` and `ArcMemo`.
-//! Memos recompute when read, so reading every leaf does the work a write causes.
+//! Memos recompute when read, so reading every leaf does the work a write causes. A store is a
+//! `reactive_stores::ArcStore` of a `Vec`, its fields reached by index.
 
-use crate::cases::{self, CREATE, Case, DEEP, DIAMONDS, PARALLEL, TREE, WORK};
+use crate::cases::{self, CREATE, Case, DEEP, DIAMONDS, FIELDS, PARALLEL, READERS, TREE, WORK};
 use crate::measure::{self, Stats};
 use reactive_graph::computed::ArcMemo;
 use reactive_graph::prelude::*;
 use reactive_graph::signal::ArcRwSignal;
+use reactive_stores::{ArcStore, AtIndex, StoreFieldIterator};
+
+/// One field of a store, reached by its index.
+type Field = AtIndex<ArcStore<Vec<u64>>, Vec<u64>>;
 
 type Memo = ArcMemo<u64>;
 
@@ -97,9 +102,118 @@ pub fn run(case: &Case) -> Stats {
             let fresh: ArcRwSignal<u64> = ArcRwSignal::new(i);
             chain(follow(&fresh, 1), CREATE - 1).get()
         }),
+        "store" => store(case.name, case.expected, FIELDS, READERS),
+        "store-all" => {
+            let store: ArcStore<Vec<u64>> = ArcStore::new(vec![0; FIELDS]);
+            let nodes: Vec<Memo> = field_readers(&fields(&store, FIELDS), READERS);
+            measure::sync(case.name, case.expected, |i: u64| -> u64 {
+                store.update(|v: &mut Vec<u64>| (0..FIELDS).for_each(|f: usize| v[f] = cases::all_field(i, f)));
+                sum(&nodes)
+            })
+        }
+        "store-split" => {
+            let sources: Vec<ArcRwSignal<u64>> = (0..FIELDS).map(|_: usize| ArcRwSignal::new(0)).collect();
+            let nodes: Vec<Memo> =
+                sources.iter().flat_map(|s: &ArcRwSignal<u64>| (0..READERS).map(move |r: u64| follow(s, r))).collect();
+            measure::sync(case.name, case.expected, |i: u64| -> u64 {
+                sources[cases::field_slot(i, FIELDS)].set(i);
+                sum(&nodes)
+            })
+        }
+        "store-projections" => {
+            let store: ArcRwSignal<Vec<u64>> = ArcRwSignal::new(vec![0; FIELDS]);
+            let nodes: Vec<Memo> = projected(&projections(&store, FIELDS), READERS);
+            measure::sync(case.name, case.expected, |i: u64| -> u64 {
+                store.update(|v: &mut Vec<u64>| v[cases::field_slot(i, FIELDS)] = i);
+                sum(&nodes)
+            })
+        }
+        "store-create" => measure::sync(case.name, case.expected, |i: u64| -> u64 {
+            let store: ArcStore<Vec<u64>> = ArcStore::new((0..FIELDS).map(|f: usize| cases::all_field(i, f)).collect());
+            sum(&field_readers(&fields(&store, FIELDS), READERS))
+        }),
+        "cell" => {
+            let s: ArcRwSignal<u64> = source.clone();
+            let cell: ArcMemo<Vec<u64>> = ArcMemo::new(move |_: Option<&Vec<u64>>| -> Vec<u64> {
+                let x: u64 = s.get();
+                (0..FIELDS).map(|f: usize| cases::output(x, FIELDS, f)).collect()
+            });
+            let outputs: Vec<Memo> = (0..FIELDS)
+                .map(|f: usize| -> Memo {
+                    let cell: ArcMemo<Vec<u64>> = cell.clone();
+                    memo(move || cell.with(|v: &Vec<u64>| v[f]))
+                })
+                .collect();
+            let nodes: Vec<Memo> = projected(&outputs, READERS);
+            measure::sync(case.name, case.expected, |i: u64| -> u64 {
+                source.set(i);
+                sum(&nodes)
+            })
+        }
         "parallel" => parallel(PARALLEL, WORK),
         other => unreachable!("no case {other}"),
     }
+}
+
+fn sum(nodes: &[Memo]) -> u64 {
+    nodes.iter().map(|n: &Memo| n.get()).sum()
+}
+
+/// Each field of `store` by its index.
+fn fields(store: &ArcStore<Vec<u64>>, n: usize) -> Vec<Field> {
+    (0..n).map(|f: usize| -> Field { store.clone().at_unkeyed(f) }).collect()
+}
+
+/// `readers` memos for each field, the `r`-th reading its field plus `r`.
+fn field_readers(fields: &[Field], readers: u64) -> Vec<Memo> {
+    fields
+        .iter()
+        .flat_map(|field: &Field| {
+            (0..readers).map(move |r: u64| -> Memo {
+                let field: Field = field.clone();
+                memo(move || field.get() + r)
+            })
+        })
+        .collect()
+}
+
+/// A memo projecting each field of a plain signal.
+fn projections(store: &ArcRwSignal<Vec<u64>>, n: usize) -> Vec<Memo> {
+    (0..n)
+        .map(|f: usize| -> Memo {
+            let store: ArcRwSignal<Vec<u64>> = store.clone();
+            memo(move || store.with(|v: &Vec<u64>| v[f]))
+        })
+        .collect()
+}
+
+/// `readers` memos for each of `memos`, the `r`-th reading it plus `r`.
+fn projected(memos: &[Memo], readers: u64) -> Vec<Memo> {
+    memos
+        .iter()
+        .flat_map(|m: &Memo| {
+            (0..readers).map(move |r: u64| -> Memo {
+                let m: Memo = m.clone();
+                memo(move || m.get() + r)
+            })
+        })
+        .collect()
+}
+
+/// A write of one field of a store of `n` fields, then a read of its `readers` per field.
+fn store(name: &str, expected: impl Fn(u64) -> u64, n: usize, readers: u64) -> Stats {
+    let store: ArcStore<Vec<u64>> = ArcStore::new(vec![0; n]);
+    let each: Vec<Field> = fields(&store, n);
+    let nodes: Vec<Memo> = field_readers(&each, readers);
+    measure::sync(name, expected, |i: u64| -> u64 {
+        each[cases::field_slot(i, n)].set(i);
+        sum(&nodes)
+    })
+}
+
+/// A store of `n` fields, one reader each, as in `store`.
+pub fn fields_series(n: u64) -> Stats {
+    store("fields", move |i: u64| -> u64 { cases::slots_sum(i, n) }, n as usize, 1)
 }
 
 /// `width` nodes that each do `rounds` of work on the source.

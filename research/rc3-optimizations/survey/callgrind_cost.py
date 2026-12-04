@@ -26,7 +26,7 @@ from pathlib import Path
 
 # Shortens paths so tables stay readable.
 SHORTEN: list[tuple[str, str]] = [
-    (r"^/home/work/[^/]+/crates/", ""),
+    (r"^/.+?/crates/(?=(lithia|macro|compare)/)", ""),
     (r"^/root/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/", ""),
     (r"^/rustc/[0-9a-f]+/library/", "std:"),
     (r"^\./", "libc:"),

@@ -20,7 +20,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-CASES: list[str] = ["deep", "broad", "diamonds", "tree", "avoidable", "create", "parallel"]
+CASES: list[str] = ["deep", "broad", "diamonds", "tree", "avoidable", "create", "parallel",
+                    "store", "store-all", "store-split", "store-projections", "store-create", "cell"]
 
 
 def option(argv: list[str], name: str) -> str | None:
