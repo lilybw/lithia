@@ -34,11 +34,23 @@ the API and the cost of each), measured with the same method.
 
 ## Status
 
-Waiting for rc.2. Round 1 starts once 1.0.0-rc.2 is on `nightly` and published:
+Round 1 is ready for culling (2026-12-04):
 
-1. Cull HYPOTHESES.md with the maintainer.
-2. Add tail latency and allocations per iteration to `crates/compare` on this hub, if culled *go*.
-3. Set `BASE` to rc.2's `nightly` commit and merge that commit into this hub.
-4. Dry-run `run_all.py`, `instructions.py` and `ab_time.py` here (copied from the scheduling hub,
-   untested at this path), and measure `baseline`.
-5. Start wave 1.
+- `BASE` is `research-and-development` at `a1030a6`: rc.2's engine with ports, the faster TLA+ models
+  (item 1, done) and `node!` calling a named function. The hub has merged it; `baseline` is its branch.
+- The harness gained the store cases (`store`, `store-all`, `store-split`, `store-projections`,
+  `store-create`, `cell`), the `fields` series, and for every case the 99th and 99.9th percentile of
+  single iterations and the allocations per iteration. Each library runs the store cases in its own
+  idiom.
+- Phase 1's three surveys are in [`survey/`](survey/): the [profile](survey/profile.md) of `BASE`, the
+  [code survey](survey/code.md) of the port paths and of what stores and several outputs need, and the
+  [literature survey](survey/literature.md) of stores and multi-output nodes elsewhere.
+- [HYPOTHESES.md](HYPOTHESES.md) lists O1–O17 for the engine and D1–D6 for the design track, with
+  proposed decisions, and the choices the design track needs from the maintainer.
+- The scripts ran here: `instructions.py`, `ab_time.py` and `run_all.py`, which measured `baseline` on
+  this machine (`baseline/cloud`, `reference/cloud`, `comparisons/cloud`).
+
+Next:
+
+1. Cull HYPOTHESES.md with the maintainer, and settle the design track's choices that wave 1 needs.
+2. Start wave 1.

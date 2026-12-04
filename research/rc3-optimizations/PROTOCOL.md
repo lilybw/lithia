@@ -104,8 +104,9 @@ On `research/rc3-optimizations/<name>`, created from `BASE`:
 4. **Measure on two cores.**
    - `python3 research/rc3-optimizations/instructions.py --machine cloud` counts the
      instructions per iteration of each synchronous case, for `BASE` and the branch. It builds both
-     and leaves them in `target/research/bin/`; it reads `BASE` from the hub on `origin` when the
-     branch has none.
+     with the hub's harness, set up beside each engine in `target/research/harness/` so neither
+     checkout changes, and leaves them in `target/research/bin/`; it reads `BASE` from the hub on
+     `origin` when the branch has none.
    - Time the two binaries against each other with the hub's `ab_time.py`, interleaved, with five
      repeats at 1 and 2 CPUs. Save the JSON as `research/rc3-optimizations/<name>/cloud/ab.json`.
      Identical builds can differ by 15% here, which is why the overlap rule below decides.
@@ -122,7 +123,13 @@ On `research/rc3-optimizations/<name>`, created from `BASE`:
 ## Measurement rules
 
 - **What is measured.** Release builds of the frozen harness. One allocator across a comparison;
-  the results name it.
+  the results name it. Besides the median of samples, each case records the 99th and 99.9th
+  percentile and the slowest of up to 2 000 single iterations, and the allocations and bytes per
+  iteration, counted on every thread by a wrapping allocator.
+- **Ports through the access module.** The store cases reach ports as lithion does, through
+  `lithia::__lithion_access!` and the hash of the access module's surface. An experiment that changes
+  that surface renames the module, so the hub's harness no longer builds against it: keep the surface
+  as it is, or say so in the README and update the hash on the hub before measuring.
 - **Core counts.** `run_all.py` runs 1, 2, 4, 8, 16, 32, 64 CPUs, up to what the machine has, and
   also the machine's full count when that is not a power of two.
   - One CPU shows lithia's own cost, without traffic between cores.
@@ -180,4 +187,4 @@ changed, and run here first in round 1's dry run.
 
 | experiment | status | verdict | hypothesis |
 |---|---|---|---|
-| `baseline` | not started | — | the unchanged engine at `BASE`, measured like every experiment |
+| `baseline` | measured on `cloud` | — | the unchanged engine at `BASE`, measured like every experiment |
