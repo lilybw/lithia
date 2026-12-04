@@ -69,9 +69,9 @@ stand-in API through the access module:
 |---|---|---|---|---|---|---|
 | D1 | A port write names its ports: write sets instead of a whole-value diff | lit. L1, code C7 | a one-port write compares 1 port of N; k ports written from outside lithia one write instead of k | §6.4, §7.3 item 5, §7.6 | small in the engine, plus the macro | **go**: the entry the store API needs |
 | D2 | One value or a cell per port, measured against the value's size | lit. L9, code C8, 2.2 | a decision: one value with `Arc` or `imbl` fields, or per-port cells | §5, §6.1, §11.4 step 5 | small to measure; large to build cells | **go**: measurement only |
-| D3 | Several outputs as ports with partial items (`emit`) | lit. L6, code 2.3 | a write of 1 output of 8 at half the cost of projections; one node instead of K + 1 | §3.6, §7.3 items 2–4, §9.1, §7.6 | medium in the macro, small in the engine on D1 | **go** after D1 and the maintainer's choice of names |
+| D3 | Several outputs as nodes fed by `emit`, ports underneath | lit. L6, code 2.3, [design/node.md](design/node.md) | a write of 1 output of 8 at half the cost of projections; one node instead of K + 1 | §3.6, §7.3 items 2–4, §9.1, §7.6 | medium in the macro, small in the engine on D1 | **go**: the API is decided (spec §16) |
 | D4 | Nested fields flattened into the port set | lit. L4, code 2.7 | a nested read costs a flat one; no path tree at run time | §7.6 reads; README's "no reactive nested fields" | macro only | *later*: with the store syntax |
-| D5 | More than 62 value ports through a set that spills | lit. L5, code C10, 2.6 | no change up to 62; linear in words above | §7.6, the access module's surface | small to medium | *later*: when a store or D4 needs it |
+| D5 | Any number of outputs: a set that spills past one word | lit. L5, code C10, 2.6 | no change up to 64; linear in words above | §7.6, the access module's surface | small to medium | **go**: decided, no limit (spec §16) |
 | D6 | A keyed node that dispatches by key | lit. L7 | a row edit or a selection change in a list of n rows: O(changed) instead of O(n) | §7.2, §10.1, Case N, TLA+ | large | *later*: the roadmap's keyed collection |
 
 Proposed order:
@@ -81,8 +81,9 @@ Proposed order:
 2. **Wave 1, medium:** O11 (with TLA+), O1 (with TLA+), O3, O4, O6 and O8; D1 on O15.
 3. **Wave 2, on what wave 1 shows:** D3 on D1 and O11; O5 and O2; then O9 if framing has become the
    larger share, which O11 makes likelier for nodes with several outputs.
-4. **The design track's API** waits for the maintainer's choices (below); D1 and D3 are measured through
-   the access module with a stand-in API until then, so their costs are known before the API is.
+4. **The design track's API** is decided in [design/node.md](design/node.md) and spec §16 (2026-12-04):
+   outputs are nodes fed by `emit`, fields see earlier fields, any number of outputs. D1, D3 and D5 build
+   it; D2 is settled for outputs (each in an `Arc` of its own, so its handle is a `DerivedNode`).
 
 ## Entries
 
