@@ -94,6 +94,16 @@ reached that bound without an error or finished the search, whose figures it the
   write's plan), and a solo write's uncounted release may carry a told stamp too: a superset of
   where the engine tells (`Header::tell` at each release), with any change of status told at any of
   them, bounded by `MaxClock`. `Tells` is `{}` in every model but the `MCPortsTold…` ones.
+- outputs (constants `Feeds`, `Unemitted` and `Items`, spec 3.7, rc.3): a node's outputs are its
+  ports, so an emit is an item that changes the ports it names, published in one step with the run's
+  value, or discarded with the run's other items once it is superseded; a feed, an async source block
+  with outputs, is written one output at a time and a write stops nothing (`Stops` leaves feeds out),
+  so the block keeps running and its later items replace what was written; an output is pending until
+  an item or a write first changes it, unless its node was made with it emitted (`Emitted`), and it
+  takes its node's failure and disposal first (`OutStatus`), so a reader under `resilience = NONE`
+  fails with the node through any output; with `Items`, a run notes each item of a parent published
+  while it ran that changed two or more of the ports it reads, of which its body may have read part
+  (`PartRead`). All three are off (`{}`, `FALSE`) in every model but the `MCOutputs…` ones.
 
 The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
 `Landing` is off in every model but `MCLanding`: under `ReadsStamped` the step that lands a value
@@ -162,6 +172,10 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `GhostsRetired` | A retired ghost never has an entry, a handover, a run or a queued run again. |
 | `SurvivorsRerun` | When the scope's count is zero, every survivor of a disposal has run since. |
 | `SeededFirst` | A created node never starts a run before its creation is delivered. |
+| `FeedsRun` | A write to an output of a feed never stops its block: the block is never stopped, and its run is cancelled only by its disposal (3.7 rule 4). |
+| `SupersededDiscarded` | No item of a superseded run is published, nor the emits in it (3.6, 3.7 rule 2). |
+| `ReadsWhole` | With `Items`, when the scope's count is zero, no node's last run may have read part of a parent's item, unless that item is still to be delivered: a run that may have is always followed by another (3.7 rule 2). |
+| `OutputsFail` | When the scope's count is zero and every failure is delivered, a reader under `resilience = NONE` of any output of a failed node, or of a node disposed of under `disposed = FAIL`, is failed through it, the output emitted or not (3.7 rule 5). |
 | `PortsPrecise` | A node reading only some ports of a parent, or any child of a node that tells, never starts a run unless a port it reads, or a parent read whole, changed since its last run started, or it runs for another reason (its first run, a reflow, a disposal's or cut's rerun, a reclaim with new captures). A told change thus reruns only readers of a reserved port. |
 | `FirstRuns` | When the scope's count is zero, every created node whose creation is delivered has run, unless its parents fail it or a write stopped it, as a block, before it started. |
 | `RefreshRan` | When the scope's count is zero, every keyed node reclaimed with new captures has run since. |
@@ -219,6 +233,9 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `MCPortsToldFail` | A derived node with two ports that tells and may panic, under a write: a reader of its status port and a child reading its value ports by default; failures are delivered beside told changes. | 5 210 |
 | `MCPortsToldSource` | A source with two ports that tells, its status reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 1 954 |
 | `MCPortsToldAsync` | An async node with a port that tells, whose runs suspend: a reader of its status port and a reader of its value port and status port. | 110 908 |
+| `MCOutputsFeed` | A feed with two outputs, created from outside, and a reader of each, under a write to one output: the block keeps running and emitting, and each write or item reruns only the readers of what it names. | 613 346 |
+| `MCOutputsWhole` | A derived node with two outputs over a source, and a reader of both, under two racing writes: each run's emits publish as one item, a superseded run's are discarded, and a reader's run that may have read part of an item is never its last. | 45 073 |
+| `MCOutputsFail` | A derived node with two outputs that may panic and is disposed of under `disposed = FAIL`, and a reader under `resilience = NONE` of the output its runs may never emit, under a write: the reader fails with the node. | 2 352 |
 
 States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
 `CutOff` on and the steps of [Merged steps](#merged-steps) merged. The `MCCut…` models name the cut-off's cases, whose sources are
@@ -511,6 +528,41 @@ Two rules first tried did not fail in 12 minutes: a replacement run's first item
 predecessor released (`MCAsyncChain`, 256 000 states) and filtering every child of a node that tells
 (`MCPortsToldAsync`, 374 776 states).
 
+Outputs (2026-12-04, spec 3.7, ahead of rc.3's code) found no fault in the protocol. Outputs are
+ports, so most of their rules were checked already: an emit changes only the ports it names and only
+their readers run (rule 2's first part and rule 3: `PortsPrecise` on `MCPortsDerived`), a write of
+one output reruns only its readers (rule 4's first part, `MCPortsCut`), outputs chain through nodes
+with ports (`MCPortsDerived`), and a told status reaches only readers of the status port
+(`MCPortsToldFail`). An output's handle is its node's with the output's index (7.6) and a dependency
+on an output is one on its node, so rules 1 and 7 add nothing to `Lifetimes.tla`. Undoing the new
+rules:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A write to an output of a feed stops nothing | `FeedsRun` | `MCOutputsFeed` | 4, 1 s |
+| A superseded run's items, and the emits in them, are discarded | `SupersededDiscarded` | `MCOutputsWhole` | 690, 1 s |
+| A reader of an output sees its node's failure, the output emitted or not | `OutputsFail` | `MCOutputsFail` | 864, 1 s |
+| An entry whose change is newer than its node's run in flight reruns the node | `AbsorbedReleased` first, and `ReadsWhole` without it | `MCOutputsWhole` | 5 328, 3 s; 37 210, 13 s |
+
+Rule 2 says a reader of several outputs, or of an output and the node, never sees part of a run. An
+item changes its ports in one step, so no state holds part of one; but a body reads one port at a
+time while other epochs' runs publish. With `ReadsWhole` replaced by "no run may read part of an
+item", `MCOutputsWhole` fails at depth 21 (14 284 states): two writes race, the reader's run for the
+first write's epoch starts, the derived node's run for the second publishes an item changing both
+outputs, and the reader's body may read one output before that item and the other after it. The
+second epoch then reruns the reader, which is what `ReadsWhole` checks: a run that may have read part
+of an item is never a node's last, and within one epoch no reader runs before its parent's item
+(`NoGlitch`).
+
+A source node's body is evaluated when the node is created, so a synchronous body's emits are its
+outputs' first values: such a node is, from then on, a source with ports (`Init`), and a write after
+`node!` returns replaces them. The clause of rule 4 that keeps the emit of a write and an emit in one
+batch applies to the emits of later polls, such as a feed's. Here a write to a feed's output and the
+feed's item naming it are ordered by their commits, each one step (under the node's write lock in the
+engine): the later is kept, and an item publishes at the end of the poll that made it, so a write that
+lands while that poll runs, or before the block's first poll, is replaced by its emit. A write that
+commits after the item is kept until the next emit.
+
 ## Lifetimes
 
 ### What it models
@@ -723,7 +775,7 @@ catch them, at two to three minutes each); and for the same reason L12, L13, L16
 rules; `MCCutKeyed/33` and `MCCreatorFramed/30` are the deepest. With the merged steps a row reaches
 further at the same depth and most rows hold fewer states; `MCCutKeyed`, which grew from 78 011 to
 117 187 states at depth 40, is searched to 33 (30 843 states, 16 s), where it still catches S27 at
-the same 27 852 states. The tier takes 6 minutes on one worker here (24 before the performance
+the same 27 852 states. The tier takes 7 minutes on one worker here (24 before the performance
 round of 2026-12-03), less on GitHub's four-core runners with `--jobs 4`.
 
 `Lifetimes.tla` computes the set of live, referenced nodes once per step: TLC evaluates a definition

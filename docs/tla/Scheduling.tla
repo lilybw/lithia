@@ -60,7 +60,10 @@ CONSTANTS
     Landing,    \* TRUE: a commit puts its value in the cell a step before it takes its stamp (graph/node.rs)
     Ports,      \* {<<node, port>>}: the ports of nodes with ports (spec 7.6); {} without
     Reads,      \* {<<child, parent, port>>}: the ports a child reads of a parent, where it reads only some
-    Tells       \* nodes with ports whose status and failure are told through reserved ports; {} without
+    Tells,      \* nodes with ports whose status and failure are told through reserved ports; {} without
+    Feeds,      \* blocks with outputs (spec 3.7): a write changes one output and stops nothing; {} without
+    Unemitted,  \* {<<node, port>>}: outputs not emitted when their node is made (spec 3.7 rule 5); {} without
+    Items       \* TRUE: a run notes the items of its parents it may have read part of (spec 3.7 rule 2)
 
 Node == 1..N
 Derived == Node \ Sources
@@ -87,6 +90,8 @@ ASSUME /\ Creations \subseteq Derived /\ Blocks \subseteq Creations \cap Async /
        /\ \A b \in Blocks : Parents[b] = {} /\ Creator(b) = 0
        /\ \A c \in Creations : Parents[c] \cap MadeBy(Creator(c)) = {}
        /\ \A x \in DeferredBy : x[1] # x[2] /\ x[2] \notin {y[1] : y \in DeferredBy}
+       /\ Feeds \subseteq Blocks \cap Generators /\ \A n \in Node : Targets[n] \cap Feeds = {}
+       /\ Unemitted \subseteq Ports /\ (Items => Slots = 1)
        /\ Tells \subseteq {x[1] : x \in Ports}
 
 Max(a, b) == IF a >= b THEN a ELSE b
@@ -120,7 +125,7 @@ InitLoc(p) == [n |-> IF p[1] \in {"T", "D", "C"} THEN p[2] ELSE 0, todo |-> IF p
                ws |-> {}, own |-> 0, out |-> "end", polls |-> 0, first |-> TRUE, live |-> FALSE, held |-> FALSE,
                snap |-> {}, rel |-> {}, cx |-> FALSE, done |-> FALSE, prot |-> FALSE, fl |-> FALSE,
                e |-> 0, par |-> 0, wr |-> {}, dl |-> {}, rr |-> {}, cs |-> {}, blk |-> FALSE, tk |-> {},
-               lw |-> 0, lp |-> FALSE]
+               lw |-> 0, lp |-> FALSE, part |-> {}]
 
 VARIABLES
     clock, version, ranAt, relAt, readAt,
@@ -191,6 +196,19 @@ SeesChange(c, q, t) == ~Filtered(c, q) \/ \E y \in pchg : y[1] = q /\ y[2] = t /
 Justified(n) == \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]
                 \/ n \in Creations /\ n \notin started
                 \/ reflowAt[n] > ranAt[n] \/ dueAt[n] > ranAt[n] \/ n \in refreshDue \/ ~NoBodyWrites
+\* Outputs (spec 3.7) are ports. An output is emitted once an item or a write has changed it, unless
+\* its node was made with it emitted; an emit equal to its value changes nothing (rule 3) and is not told
+\* apart from none.
+Emitted(n, x) == <<n, x>> \notin Unemitted \/ \E y \in pchg : y[1] = n /\ x \in y[3]
+\* An output's status (3.7 rule 5, 5.3): its node's, by the phase bits' order, and pending while not
+\* emitted. A node's own pending phase is left out: no step reads it.
+OutStatus(n, x) == IF n \in ghost THEN "ghost" ELSE IF failed[n] THEN "failed"
+                   ELSE IF ~Emitted(n, x) THEN "pending" ELSE "ready"
+\* Items of n's parents published since n's run started (with Items), each changing two or more ports n
+\* reads: a body reads its parents while it runs, one port at a time, so it may have read part of one.
+PartRead(n) == IF Items THEN {<<y[1], y[2]>> : y \in {z \in pchg : z[1] \in Parents[n] /\ z[2] > ranAt[n]
+                                                    /\ Cardinality(z[3] \cap EffReads(n, z[1])) >= 2}}
+               ELSE {}
 RECURSIVE Desc(_)
 Desc(n) == Children(n) \cup UNION {Desc(c) : c \in Children(n)}
 RECURSIVE Anc(_)
@@ -283,8 +301,10 @@ Unreleased(s) ==
 
 \* parent_failures (protocol/propagate.rs): a ghost parent counts as failed under disposed = FAIL.
 FailedSeen(q) == IF q \in ghost THEN q \in GhostFails ELSE failed[q]
+\* A child sees its parent's failure through whatever ports it reads, emitted or not (3.7 rule 5).
+FailedFor(c, q) == FailedSeen(q)
 GivesWay(n) ==
-    LET F == {q \in Parents[n] : FailedSeen(q)} IN F # {} /\ (n \in FailAny \/ (n \in FailAll /\ F = Parents[n]))
+    LET F == {q \in Parents[n] : FailedFor(n, q)} IN F # {} /\ (n \in FailAny \/ (n \in FailAll /\ F = Parents[n]))
 Supersede(r) == IF r.on /\ ~r.restart THEN [r EXCEPT !.restart = TRUE, !.cx = TRUE] ELSE r
 
 \* decide (protocol/propagate.rs): a ready entry is cut, fails its node through its parents, settles
@@ -764,20 +784,23 @@ Landed(s) == IF ReadsStamped THEN readAt ELSE [readAt EXCEPT ![s] = clock]
 Stamped(s) == IF ReadsStamped THEN [readAt EXCEPT ![s] = clock] ELSE readAt
 
 \* handles.rs write: the write's commit stamps the new value, or with Landing puts it in the cell first
-\* and stamps it in W_Stamp; a derived node's reflow only takes a stamp (api.rs reflow).
+\* and stamps it in W_Stamp; a derived node's reflow only takes a stamp (api.rs reflow). A write stops
+\* a block, but a write to an output of a feed changes that output alone and stops nothing (3.7 rule 4).
+Stops == Blocks \ Feeds
 WStamp(s) ==
     /\ clock' = clock + 1
     /\ version' = [version EXCEPT ![s] = clock + 1]
     /\ undelivered' = undelivered \cup {<<s, clock + 1>>}
     /\ reflowAt' = IF s \in Derived \ Blocks THEN [reflowAt EXCEPT ![s] = clock + 1] ELSE reflowAt
-    /\ killed' = IF s \in Blocks THEN killed \cup {s} ELSE killed
-    /\ run' = IF s \in Blocks /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run
+    /\ killed' = IF s \in Stops THEN killed \cup {s} ELSE killed
+    /\ run' = IF s \in Stops /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run
 
 W_Write(p) ==
     /\ pc[p] = "w_apply" /\ loc[p].lw = 0
     /\ \E s \in loc[p].todo : \E ch \in PortChanges(s) :
         /\ s \in made
         /\ s \in Derived \ Blocks => ch = PortsOf(s)
+        /\ s \in Feeds => Cardinality(ch) = 1
         /\ IF s \in ghost
            THEN /\ loc' = [loc EXCEPT ![p].todo = @ \ {s}]
                 /\ UNCHANGED <<clock, version, readAt, undelivered, reflowAt, run, killed, portV>>
@@ -800,6 +823,7 @@ W_Stamp(p) ==
        /\ WStamp(s)
        /\ \E ch \in PortChanges(s) :
             /\ s \in Derived \ Blocks => ch = PortsOf(s)
+            /\ s \in Feeds => Cardinality(ch) = 1
             /\ pver' = PverAfter({<<s, clock + 1, ch>>}) /\ pchg' = PchgAfter({<<s, clock + 1, ch>>})
        /\ readAt' = Stamped(s)
        /\ loc' = [loc EXCEPT ![p].lw = 0, ![p].ws = @ \cup {<<s, clock + 1>>}]
@@ -970,7 +994,7 @@ T_Start(p) ==
                   /\ refreshDue' = refreshDue \ {n}
                   /\ spent' = IF n \in Blocks THEN spent \cup {n} ELSE spent
                   /\ loc' = [loc EXCEPT ![p].first = TRUE, ![p].polls = 0, ![p].live = TRUE, ![p].held = TRUE,
-                                        ![p].blk = n \in Blocks /\ n \notin spent,
+                                        ![p].blk = n \in Blocks /\ n \notin spent, ![p].part = {},
                                         ![p].tk = IF CutOff THEN @ \cup DOMAIN served ELSE @]
                   /\ pc' = [pc EXCEPT ![p] = IF wake THEN "t_sdrain" ELSE "t_poll"]
                   /\ UNCHANGED <<rl, cl>>
@@ -1034,8 +1058,10 @@ T_Poll(p) ==
             /\ undelivered' = undelivered \cup {<<t, St(t)>> : t \in wr}
                                 \cup (IF mine > 0 /\ ~loc[p].first THEN {<<n, mine>>} ELSE {})
             /\ reflowAt' = [x \in Node |-> IF x \in wr /\ x \in Derived \ Blocks THEN St(x) ELSE reflowAt[x]]
-            /\ killed' = killed \cup (wr \cap Blocks)
-            /\ run' = [x \in Node |-> IF x \in wr /\ x \in Blocks /\ run[x].on THEN [run[x] EXCEPT !.cx = TRUE] ELSE run[x]]
+            /\ killed' = killed \cup (wr \cap Stops)
+            /\ run' = [x \in Node |-> IF x \in wr /\ x \in Stops /\ run[x].on THEN [run[x] EXCEPT !.cx = TRUE] ELSE run[x]]
+            \* Items from a superseded run are discarded (3.6), and the emits in them (3.7 rule 2).
+            /\ broken' = IF pub /\ r.restart THEN broken \cup {"superseded"} ELSE broken
             /\ made' = made \cup newN
             /\ unseeded' = unseeded \cup newN
             /\ linkAt' = [x \in Node |-> IF x \in newN THEN clock ELSE linkAt[x]]
@@ -1047,12 +1073,13 @@ T_Poll(p) ==
             /\ spawned' = [x \in Node |-> spawned[x] \/ x \in res]
             /\ loc' = [loc EXCEPT ![p].ws = {<<t, St(t)>> : t \in wr}, ![p].own = mine, ![p].lp = lands,
                                   ![p].out = out, ![p].polls = @ + 1, ![p].held = @ /\ out = "yield",
+                                  ![p].part = @ \cup PartRead(n),
                                   ![p].cs = {<<x, "first">> : x \in newN} \cup {<<x, "refresh">> : x \in {y \in chd : ~OwesRun(y)}}]
             \* Waves under way at the new nodes' parents' roots are framed again, in the poll (reframe).
             /\ pc' = [pc EXCEPT ![p] = IF Reframed(newN) # {} THEN "t_lframe"
                                        ELSE IF out = "panic" THEN "t_fail" ELSE "t_snap"]
     /\ UNCHANGED <<ranAt, relAt, inh, nodeX, epOn, epPar, settled, wlog, hooks, nextE, rl, sp, hk, cl, sd, ev, rs>>
-    /\ UNCHANGED <<suppIn, hookFree, anomaly, ghost, retired, dueAt, broken, started, spent, down, shut, dwait>>
+    /\ UNCHANGED <<suppIn, hookFree, anomaly, ghost, retired, dueAt, started, spent, down, shut, dwait>>
 
 \* after_poll on a panic: only the current run fails its node. A run that fails after it released
 \* its epochs has its children told, as with an item that changed nothing.
@@ -1615,6 +1642,26 @@ RefreshRan == scope = 0 => \A n \in refreshDue \cap Live : byPar[n]
 \* A block stopped by a write never publishes an item again: its run never starts after the write,
 \* and a run under way is cancelled before it can publish.
 BlocksStop == \A n \in killed : run[n].on => run[n].cx
+
+\* Outputs (spec 3.7). A write to an output of a feed never stops its body (rule 4): the block is never
+\* stopped, and its run is cancelled only by its disposal.
+FeedsRun == \A n \in Feeds \ ghost : n \notin killed /\ (run[n].on => ~run[n].cx)
+
+\* An item from a superseded run is never published (3.6), nor the emits in it (rule 2).
+SupersededDiscarded == "superseded" \notin broken
+
+\* A run's item changes its ports in one step (rule 2), so a run reads part of an item only if the item
+\* was published while it ran; when the scope's count is zero, no node's last run did, unless the item
+\* is still to be delivered (with Items, one slot per node).
+ReadsWhole == scope = 0 => \A p \in Procs : p[1] = "T" /\ loc[p].n \in Live /\ ~run[loc[p].n].on /\ ~byPar[loc[p].n] =>
+    \A x \in loc[p].part : x \in undelivered
+
+\* A failed node fails every output, emitted or not, and a node disposed of under disposed = FAIL
+\* every output with it (rule 5): once delivered, a reader under resilience = NONE of any of its ports
+\* is failed through it.
+OutputsFail == scope = 0 /\ ~FailUndelivered =>
+    \A c \in FailAny \cap (made \ (unseeded \cup ghost)) : \A q \in Parents[c] :
+        (\E x \in EffReads(c, q) : OutStatus(q, x) = "failed" \/ (OutStatus(q, x) = "ghost" /\ q \in GhostFails)) => byPar[c]
 
 \* A deferred function runs once its epoch has settled, after every child of a node its batch wrote has
 \* released a run started after the write; the scope does not settle while one has not delivered.
