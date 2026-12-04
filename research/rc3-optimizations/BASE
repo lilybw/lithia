@@ -1,3 +1,4 @@
-unset
-Set at round 1's start to the nightly commit that 1.0.0-rc.2 is published from (with ports, if they
-land in rc.2). Every experiment branches from it; instructions.py and run_all.py read the first line.
+a1030a60efac141a26b2d7839757a589beb54eba
+research-and-development on 2026-12-04: 1.0.0-rc.2's engine with ports (spec §7.6), the faster TLA+
+models, and node! calling a named function. Every experiment branches from it; instructions.py and
+run_all.py read the first line.
