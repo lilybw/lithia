@@ -1,0 +1,38 @@
+// node!(|n| (left { init: 0 }, right { init: 1 }) { emit { left: *n.get() }; })
+
+{
+    struct __BundleEvent < __BundleT0 : :: lithia :: NodeValue , __BundleT1 : :: lithia :: NodeValue > {
+        __value_0 : :: std :: sync :: Mutex < :: core :: option :: Option < __BundleT0 >> , __value_1 : :: std :: sync :: Mutex < :: core :: option :: Option < __BundleT1 >>
+    } impl < __BundleT0 : :: lithia :: NodeValue , __BundleT1 : :: lithia :: NodeValue > __BundleEvent < __BundleT0 , __BundleT1 > {
+        fn __new (__argument_0 : :: core :: option :: Option < __BundleT0 > , __argument_1 : :: core :: option :: Option < __BundleT1 > ) -> Self {
+            Self {
+                __value_0 : :: std :: sync :: Mutex :: new (__argument_0 ) , __value_1 : :: std :: sync :: Mutex :: new (__argument_1 )
+            }
+        } fn __empty () -> Self {
+            Self :: __new (:: core :: option :: Option :: None , :: core :: option :: Option :: None )
+        } fn __take_output_0 (& self ) -> :: core :: option :: Option < __BundleT0 > {
+            self . __value_0 . lock () . expect ("lithia output event lock poisoned" ) . take ()
+        } fn __take_output_1 (& self ) -> :: core :: option :: Option < __BundleT1 > {
+            self . __value_1 . lock () . expect ("lithia output event lock poisoned" ) . take ()
+        }
+    } let __bundle_host : :: lithia :: DerivedNode < __BundleEvent < _ , _ >> = :: lithia :: node ! (| n | {
+        yield __BundleEvent :: __new (:: core :: option :: Option :: Some (* n . get () ) , :: core :: option :: Option :: None ) ;
+    } , init = __BundleEvent :: __empty () ) ;
+    let __bundle_input_0 : :: lithia :: DerivedNode < __BundleEvent < _ , _ >> = __bundle_host . clone () ;
+    let left : :: lithia :: DerivedNode < _ > = :: lithia :: node ! (| __bundle_input_0 | {
+        if let :: core :: option :: Option :: Some (__bundle_value ) = __bundle_input_0 . get () . __take_output_0 () {
+            yield __bundle_value ;
+        }
+    } , init = 0 ) ;
+    let __bundle_input_1 : :: lithia :: DerivedNode < __BundleEvent < _ , _ >> = __bundle_host . clone () ;
+    let right : :: lithia :: DerivedNode < _ > = :: lithia :: node ! (| __bundle_input_1 | {
+        if let :: core :: option :: Option :: Some (__bundle_value ) = __bundle_input_1 . get () . __take_output_1 () {
+            yield __bundle_value ;
+        }
+    } , init = 1 ) ;
+    struct __Bundle < __BundleT0 : :: lithia :: NodeValue , __BundleT1 : :: lithia :: NodeValue > {
+        left : :: lithia :: DerivedNode < __BundleT0 > , right : :: lithia :: DerivedNode < __BundleT1 >
+    } __Bundle {
+        left : left , right : right
+    }
+}

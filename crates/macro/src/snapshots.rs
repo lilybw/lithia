@@ -26,6 +26,8 @@ const CASES: &[(&str, &str)] = &[
     ("derived_gen", "|n| -> u64 { yield u64::from(*n.get()); }"),
     ("derived_keyed", "|n| *n.get() * factor, key = id"),
     ("derived_options", "|n| *n.get(), batches = WHOLE, resilience = NONE"),
+    ("named_source", "(left: 1, right: 2) { emit { left: 3 }; }"),
+    ("named_derived", "|n| (left { init: 0 }, right { init: 1 }) { emit { left: *n.get() }; }"),
 ];
 
 #[test]

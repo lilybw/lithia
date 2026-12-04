@@ -1,0 +1,15 @@
+// node!((left: 1, right: 2) { emit { left: 3 }; })
+
+{
+    struct __Bundle < __BundleT0 : :: lithia :: NodeValue , __BundleT1 : :: lithia :: NodeValue > {
+        left : :: lithia :: SourceNode < __BundleT0 > , right : :: lithia :: SourceNode < __BundleT1 >
+    } let left : :: lithia :: SourceNode < _ > = :: lithia :: node ! (1 ) ;
+    let right : :: lithia :: SourceNode < _ > = :: lithia :: node ! (2 ) ;
+    {
+        {
+            left . set (3 ) ;
+        } ;
+    } __Bundle {
+        left : left , right : right
+    }
+}

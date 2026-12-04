@@ -418,7 +418,14 @@ impl Captures {
     }
 
     pub(crate) fn block(&mut self, block: &Block) {
+        self.block_with_bindings(block, &[]);
+    }
+
+    pub(crate) fn block_with_bindings(&mut self, block: &Block, bindings: &[Ident]) {
         self.push();
+        for binding in bindings {
+            self.bind(binding);
+        }
         // Items are visible throughout their block.
         for stmt in &block.stmts {
             if let Stmt::Item(item) = stmt {

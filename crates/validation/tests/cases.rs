@@ -355,6 +355,81 @@ async fn case_o_yield_nothing() {
     assert!(matches!(lithia::status(&last), Status::Ready));
 }
 
+#[lithia::test]
+#[allow(clippy::let_with_type_underscore)]
+async fn named_output_nodes_keep_initial_values_until_emitted() {
+    // The macro returns a block-local anonymous bundle type, so `_` is the only writable type.
+    #[derive(Debug, PartialEq, Eq)]
+    struct NotClone(u32);
+
+    let choose_left: SourceNode<bool> = node!(true);
+    let outputs: _ = node!(|choose_left| (left { init: NotClone(10) }, right { init: NotClone(20) }) {
+        if *choose_left.get() {
+            emit { left: NotClone(11) };
+        } else {
+            emit right <- NotClone(21);
+        }
+    });
+    let left: DerivedNode<NotClone> = outputs.left;
+    let right: DerivedNode<NotClone> = outputs.right;
+
+    lithia::test::settled(&left).await;
+    lithia::test::settled(&right).await;
+    assert_eq!(left.get().0, 11);
+    assert_eq!(right.get().0, 20);
+
+    choose_left.set(false);
+    lithia::test::settled(&right).await;
+    assert_eq!(left.get().0, 11);
+    assert_eq!(right.get().0, 21);
+}
+
+#[lithia::test]
+#[allow(clippy::let_with_type_underscore)]
+async fn source_output_nodes_run_the_body_once() {
+    // The macro returns a block-local anonymous bundle type, so `_` is the only writable type.
+    #[derive(Debug, PartialEq, Eq)]
+    struct NotClone(u32);
+
+    let direct: _ = node!(left: NotClone(5), right: NotClone(6));
+    assert_eq!(direct.left.get().0, 5);
+    assert_eq!(direct.right.get().0, 6);
+
+    let body_runs: SourceNode<u32> = node!(0);
+    let outputs: _ = node!((left: NotClone(1), right: NotClone(2)) {
+        body_runs.update(|runs: &u32| runs + 1);
+        emit { left: NotClone(3), right: NotClone(4) };
+    });
+
+    assert_eq!(*body_runs.get(), 1);
+    assert_eq!(outputs.left.get().0, 3);
+    assert_eq!(outputs.right.get().0, 4);
+
+    let input: SourceNode<u32> = node!(5);
+    let copied: DerivedNode<u32> = node!(|input| {
+        let output: _ = node!((value: 0) {
+            emit { value: *input.get() };
+        });
+        *output.value.get()
+    });
+    lithia::test::settled(&copied).await;
+    assert_eq!(*copied.get(), 5);
+
+    input.set(9);
+    lithia::test::settled(&copied).await;
+    assert_eq!(*copied.get(), 9);
+
+    let async_input: SourceNode<u32> = node!(3);
+    let bias: u32 = 6;
+    let async_outputs: _ = node!(async move |async_input| (value { init: 0 }) {
+        tokio::task::yield_now().await;
+        emit value <- bias + *async_input.get();
+    });
+    let value: DerivedNode<u32> = async_outputs.value;
+    lithia_test::until(|| *value.get() == 9).await;
+    assert_eq!(*value.get(), 9);
+}
+
 // Case P: unconditional write-back.
 #[lithia::test]
 async fn case_p_unconditional_writeback() {

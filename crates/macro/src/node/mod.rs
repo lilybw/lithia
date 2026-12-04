@@ -15,6 +15,7 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type};
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
 
+mod bundle;
 mod emit;
 mod keyed;
 mod options;
@@ -30,6 +31,9 @@ use parse::*;
 use yields::*;
 
 pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
+    if let Some(bundle) = input.bundle {
+        return bundle::expand(bundle, &input.options);
+    }
     let form: Form<'_> = input.form()?;
     let resolved: Resolved = resolve_options(&input, &form)?;
     let site: TokenStream = site(&input.tokens);
