@@ -85,7 +85,7 @@ fn build(name: &str, width: u64, rounds: u64) -> Graph {
             let tail: Node = chain(cut, DEEP);
             Graph { write: Box::new(move |i: u64| source.set(i)), read: Box::new(move || *tail.peek()) }
         }
-        "store" => store_graph(FIELDS, READERS),
+        "store" | "store-outputs" => store_graph(FIELDS, READERS),
         "fields" => store_graph(width as usize, 1),
         "store-all" => {
             let mut store: Store<Vec<u64>> = Store::new(vec![0; FIELDS]);
@@ -119,7 +119,7 @@ fn build(name: &str, width: u64, rounds: u64) -> Graph {
                 read: Box::new(move || sum(&nodes)),
             }
         }
-        "cell" => {
+        "cell" | "cell-outputs" => {
             let cell: Memo<Vec<u64>> = Memo::new(move || {
                 let x: u64 = *source.read();
                 (0..FIELDS).map(|f: usize| cases::output(x, FIELDS, f)).collect()

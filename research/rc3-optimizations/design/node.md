@@ -3,6 +3,9 @@
 
 # `node!` with outputs: a formal definition
 
+Built in 1.0.0-rc.3: spec §3.7 states what was decided, and where it differs from this draft, the spec
+wins. This note stays as the record of how the design was reached.
+
 A draft of `node!`'s entry point once a node can declare nodes inside it, for the design track's stores and
 several outputs (D1–D4 in [HYPOTHESES.md](../HYPOTHESES.md)). The direction is the maintainer's
 (2026-12-04): lithia stays general-purpose, and what were ports are nodes declared inside a node, so they

@@ -97,7 +97,7 @@ fn build(name: &str, width: u64, rounds: u64) -> (RootHandle, Box<dyn FnMut(u64)
                 scope.dispose();
                 seen
             }),
-            "store" | "store-projections" => projected_store(FIELDS, READERS),
+            "store" | "store-projections" | "store-outputs" => projected_store(FIELDS, READERS),
             "fields" => projected_store(width as usize, 1),
             "store-all" => {
                 let store: Signal<Vec<u64>> = create_signal(vec![0; FIELDS]);
@@ -126,7 +126,7 @@ fn build(name: &str, width: u64, rounds: u64) -> (RootHandle, Box<dyn FnMut(u64)
                 scope.dispose();
                 seen
             }),
-            "cell" => {
+            "cell" | "cell-outputs" => {
                 let cell: ReadSignal<Vec<u64>> = create_memo(move || {
                     let x: u64 = source.get();
                     (0..FIELDS).map(|f: usize| cases::output(x, FIELDS, f)).collect()

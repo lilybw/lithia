@@ -102,7 +102,7 @@ pub fn run(case: &Case) -> Stats {
             let fresh: ArcRwSignal<u64> = ArcRwSignal::new(i);
             chain(follow(&fresh, 1), CREATE - 1).get()
         }),
-        "store" => store(case.name, case.expected, FIELDS, READERS),
+        "store" | "store-outputs" => store(case.name, case.expected, FIELDS, READERS),
         "store-all" => {
             let store: ArcStore<Vec<u64>> = ArcStore::new(vec![0; FIELDS]);
             let nodes: Vec<Memo> = field_readers(&fields(&store, FIELDS), READERS);
@@ -132,7 +132,7 @@ pub fn run(case: &Case) -> Stats {
             let store: ArcStore<Vec<u64>> = ArcStore::new((0..FIELDS).map(|f: usize| cases::all_field(i, f)).collect());
             sum(&field_readers(&fields(&store, FIELDS), READERS))
         }),
-        "cell" => {
+        "cell" | "cell-outputs" => {
             let s: ArcRwSignal<u64> = source.clone();
             let cell: ArcMemo<Vec<u64>> = ArcMemo::new(move |_: Option<&Vec<u64>>| -> Vec<u64> {
                 let x: u64 = s.get();

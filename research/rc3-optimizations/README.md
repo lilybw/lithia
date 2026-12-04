@@ -34,23 +34,20 @@ the API and the cost of each), measured with the same method.
 
 ## Status
 
-Round 1 is ready for culling (2026-12-04):
+Round 1 was prepared once at rc.2's engine (2026-12-04) and is reset at rc.3's (2026-12-05), before any
+experiment ran:
 
-- `BASE` is `research-and-development` at `a1030a6`: rc.2's engine with ports, the faster TLA+ models
-  (item 1, done) and `node!` calling a named function. The hub has merged it; `baseline` is its branch.
-- The harness gained the store cases (`store`, `store-all`, `store-split`, `store-projections`,
-  `store-create`, `cell`), the `fields` series, and for every case the 99th and 99.9th percentile of
-  single iterations and the allocations per iteration. Each library runs the store cases in its own
-  idiom.
-- Phase 1's three surveys are in [`survey/`](survey/): the [profile](survey/profile.md) of `BASE`, the
-  [code survey](survey/code.md) of the port paths and of what stores and several outputs need, and the
-  [literature survey](survey/literature.md) of stores and multi-output nodes elsewhere.
-- [HYPOTHESES.md](HYPOTHESES.md) lists O1–O17 for the engine and D1–D6 for the design track, with
-  proposed decisions, and the choices the design track needs from the maintainer.
-- The scripts ran here: `instructions.py`, `ab_time.py` and `run_all.py`, which measured `baseline` on
-  this machine (`baseline/cloud`, `reference/cloud`, `comparisons/cloud`).
+- Items 2 and 3 of the direction are built: rc.3's `node!` declares outputs and fields (spec §3.7), so the
+  design track's API is settled; [design/node.md](design/node.md) is the record of how it was decided.
+- `BASE` is `research-and-development` with rc.3's engine. The hub has merged it.
+- The harness gained `store-outputs` and `cell-outputs`, the store and cell cases built with outputs,
+  behind its `outputs` feature, which engines before rc.3 lack.
+- The [profile](survey/profile.md) is of the new `BASE`, beside rc.2's; the [code survey](survey/code.md)
+  gains a section on outputs; the [literature survey](survey/literature.md) holds as it was.
+- [HYPOTHESES.md](HYPOTHESES.md) lists R1–R6, what rc.3 costs, and carries O1–O17 over; the first
+  preparation's version is in its history.
 
 Next:
 
-1. Cull HYPOTHESES.md with the maintainer, and settle the design track's choices that wave 1 needs.
-2. Start wave 1.
+1. Cull HYPOTHESES.md with the maintainer.
+2. Measure `baseline` at the new `BASE` (`run_all.py --only baseline`), and start wave 1.

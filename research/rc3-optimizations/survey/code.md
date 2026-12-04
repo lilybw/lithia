@@ -425,6 +425,29 @@ The proposals are recommendations for the culling, as in HYPOTHESES.md.
 - **Idea and costs:** 2.6. **Proposed:** later, until a store needs more than 62 fields; flattened
   nesting (2.7) makes it come sooner.
 
+## 5. Outputs at rc.3's BASE
+
+Added on 2026-12-05, when the round was reset at rc.3's engine; read with the [profile](profile.md).
+
+- **Where an output lives.** A host-node's `Node<K>` holds its own value and `outputs`, one
+  `OutputCell<T>` per output (`graph/outputs.rs`): the value in an `ArcCell<T>`, its comparator, its change
+  sender, whether it has been emitted. Port 0 is the host-node's own value and port i+1 output i
+  (`port_of`); outputs past the 60th share port 61.
+- **A handle to an output.** Every handle holds a `Place<K>` (`place.rs`): a node, or a host-node and an
+  output's cell. Reads, writes and streams match on it; lifetimes go to the host-node. `get()` calls
+  `Place::read_or_panic`, not inlined, then `Node::read` (R2). A dependency's `NodeHandle` carries the
+  output's index, and `new_node` turns it into a read mask: the output's port and the reserved ports, or
+  the own port for a dependency on the host-node itself (R4).
+- **An emit.** `emit(Out<T>, T)` pushes an `Arc<dyn Any>` into the thread's innermost sink, which the run
+  future enters around each poll of a host-node's body; at the poll's end `publish_host` lands the emits
+  under the write lock: each cell downcasts, unwraps, boxes again and compares (`OutputCell::land`), then
+  the own value, then one stamp for every changed port (`Node::land_item`). A poll that suspends with
+  emits publishes them as a later item of an async body (R1, R5).
+- **A write of a source output.** `place::write_output` lands the value in its cell under the host-node's
+  write lock and stamps its port, without advancing the host-node's runs, so its body is never superseded;
+  the write is delivered as any source write, framing every child of the host-node (O11).
+- **The record.** `outputs: Box<[Arc<dyn AnyOutput>]>` is a fat pointer in every node, 16 bytes (R3).
+
 ## 4. O1–O10 at BASE
 
 The engine between the profile and `BASE` changed only for ports and `node!` calling a named

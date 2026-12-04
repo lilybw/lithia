@@ -35,7 +35,7 @@ pub struct Case {
     pub expected: fn(u64) -> u64,
 }
 
-pub static CASES: [Case; 13] = [
+pub static CASES: [Case; 15] = [
     Case {
         name: "parallel",
         what: "Write a source, then read the 64 nodes that each do the same fixed CPU work on it (20 000 xorshift rounds). lithia runs them on its worker threads; the others run them on the reading thread.",
@@ -99,6 +99,16 @@ pub static CASES: [Case; 13] = [
     Case {
         name: "cell",
         what: "Write a source, then read the 128 readers of a node computing 32 outputs from it, of which one changes per write. lithia's outputs are value ports; the others project each output of a memo.",
+        expected: |i: u64| -> u64 { cell_sum(i, FIELDS as u64, READERS) },
+    },
+    Case {
+        name: "store-outputs",
+        what: "As store, the store being a source node with 32 source outputs (lithia's spec §3.7), one written per iteration. The others run their store.",
+        expected: |i: u64| -> u64 { store_sum(i, FIELDS as u64, READERS) },
+    },
+    Case {
+        name: "cell-outputs",
+        what: "As cell, the node computing the 32 outputs being a derived node with 32 derived outputs that it emits (lithia's spec §3.7). The others run their cell.",
         expected: |i: u64| -> u64 { cell_sum(i, FIELDS as u64, READERS) },
     },
 ];

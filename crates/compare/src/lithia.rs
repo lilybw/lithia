@@ -110,6 +110,10 @@ pub async fn run(case: &'static Case) -> Stats {
         "store-projections" => store_projections::<FIELDS>(case).await,
         "store-create" => store_create::<FIELDS>(case).await,
         "cell" => cell::<FIELDS>(case).await,
+        #[cfg(feature = "outputs")]
+        "store-outputs" => store_outputs(case).await,
+        #[cfg(feature = "outputs")]
+        "cell-outputs" => cell_outputs(case).await,
         "parallel" => parallel(PARALLEL, WORK).await,
         other => unreachable!("no case {other}"),
     }
@@ -259,5 +263,59 @@ pub async fn parallel(width: u64, rounds: u64) -> Stats {
             nodes.iter().fold(0, |sum: u64, node: &Node| sum.wrapping_add(*node.get()))
         },
     )
+    .await
+}
+
+/// A source host-node with one source output per field, every output's handle in field order.
+#[cfg(feature = "outputs")]
+macro_rules! output_store {
+    ($($f:ident),*) => {{
+        let store = node!(($($f { init: 0u64 }),*) {});
+        let handles: Vec<SourceNode<u64>> = vec![$(store.$f.clone()),*];
+        handles
+    }};
+}
+
+/// A derived host-node computing one output per field from `source`, every output's handle in field order.
+#[cfg(feature = "outputs")]
+macro_rules! output_cell {
+    ($source:ident; $(($f:ident $at:literal))*) => {{
+        let cell = node!(|$source| ($($f),*) {
+            let v: u64 = *$source.get();
+            emit { $($f: cases::output(v, FIELDS, $at)),* };
+        });
+        let handles: Vec<Node> = vec![$(cell.$f.clone()),*];
+        handles
+    }};
+}
+
+/// `READERS` nodes for each output, the `r`-th adding `r`.
+#[cfg(feature = "outputs")]
+fn output_readers<R: Readable<Value = u64> + Clone + Send + Sync + 'static>(outputs: &[R]) -> Vec<Node> {
+    outputs.iter().flat_map(|o: &R| (0..READERS).map(move |r: u64| -> Node { node!(|o| *o.get() + *r) })).collect()
+}
+
+#[cfg(feature = "outputs")]
+async fn store_outputs(case: &'static Case) -> Stats {
+    let outputs: Vec<SourceNode<u64>> = output_store!(f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, f30, f31);
+    let nodes: Vec<Node> = output_readers(&outputs);
+    measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
+        outputs[cases::field_slot(i, FIELDS)].set(i);
+        lithia::flush().await;
+        sum(&nodes)
+    })
+    .await
+}
+
+#[cfg(feature = "outputs")]
+async fn cell_outputs(case: &'static Case) -> Stats {
+    let source: SourceNode<u64> = node!(0u64);
+    let outputs: Vec<Node> = output_cell!(source; (f0 0) (f1 1) (f2 2) (f3 3) (f4 4) (f5 5) (f6 6) (f7 7) (f8 8) (f9 9) (f10 10) (f11 11) (f12 12) (f13 13) (f14 14) (f15 15) (f16 16) (f17 17) (f18 18) (f19 19) (f20 20) (f21 21) (f22 22) (f23 23) (f24 24) (f25 25) (f26 26) (f27 27) (f28 28) (f29 29) (f30 30) (f31 31));
+    let nodes: Vec<Node> = output_readers(&outputs);
+    measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
+        source.set(i);
+        lithia::flush().await;
+        sum(&nodes)
+    })
     .await
 }

@@ -3,89 +3,153 @@
 
 # Hypotheses
 
-Candidates for round 1 of this hub (see [PROTOCOL.md](PROTOCOL.md)) at [`BASE`](BASE), rc.2's engine with
-ports. They come from three surveys of `BASE`: the [profile](survey/profile.md) (instructions, time, tail
-and allocations of every case, the new store cases included), the [code survey](survey/code.md) (the port
-paths and what stores and multiple outputs need from the engine) and the [literature
-survey](survey/literature.md) (how other libraries build stores and nodes with several outputs). O1–O10
-were written against rc.2 before ports; each is re-checked here, and their numbers are `BASE`'s.
+Candidates for round 1 of this hub (see [PROTOCOL.md](PROTOCOL.md)) at [`BASE`](BASE), 1.0.0-rc.3's engine
+with outputs and fields (spec §3.7). The round was prepared once at rc.2's engine with ports (`a1030a6`); that
+preparation, O1–O17 and the design track D1–D6, is in this file's history at `7a1b649`. rc.3 has since built
+the design track's API, so this reset re-checks every entry against the [profile](survey/profile.md) of the
+new `BASE` and adds R1–R6, what rc.3 itself costs. The code and literature surveys of the first preparation
+([code](survey/code.md), [literature](survey/literature.md)) still hold for what they cover; the code survey
+gains a section on outputs.
 
-Each entry carries a proposed decision for the culling in phase 2; none is decided yet. The aim is what
-lita needs from lithia: a cheaper run, cheaper creation and teardown, no allocations or long stalls on
-the paths a control plane takes every frame, and, for rc.3's direction, stores and nodes with several
-outputs that cost little more than the fields they change.
+Each entry carries a proposed decision for the culling in phase 2; none is decided yet. The aim stays what
+lita needs from lithia: a cheaper run, cheaper creation and teardown, no allocations or long stalls on the
+paths a control plane takes every frame, and outputs that cost little more than the values they change.
 
-## What the surveys found
+## What the profile found
 
-- **A run costs 4 150–4 950 instructions whatever the shape**, as in rc.2; the fast path's machinery is
-  still the largest phase (23–33%) and moving data about two fifths. Ports cost nodes without them under
-  1%.
-- **A store write visits every reader of the store.** At 32 fields with 4 readers each, a write to one
-  field costs 56 533 instructions against 31 155 for the same 4 runs from separate sources; each reader of
-  an unchanged field costs about 218 instructions, and about 1 359 when a join anywhere below makes the
-  region framed, plus about 1 300 for every node below that reader. The write's time grows by about 50 ns
-  per field (1.2 µs at 1 field, 4.3 µs at 62), where Dioxus's store stays at 0.8–1.1 µs.
-- **Ports already beat projections** (3.3× fewer instructions than a plain source with a node per field)
-  and lose to separate sources by 1.8×.
-- **A store write allocates and compares the whole value:** an `Arc` for any value over 32 bytes, a diff
-  over every port, and a mutex for the reserved ports though a source's status cannot change.
-- **Creation is where lithia is furthest behind:** 47.0 M instructions and 31.6 allocations per node in
-  `create` (Sycamore 3, Leptos 10, Dioxus 16), 79% of it support sweeps; a store and its readers 17 000
-  instructions and 17 allocations per node.
-- **A write's tail is long where it visits many readers:** `store` p99 22.8 µs against a median of 8.8.
-- **On this two-CPU machine, creation and wide writes get slower on the second CPU:** `create` 6.2 →
-  14.0 ms, `store-all` 65 → 143 µs, `broad` 517 → 662 µs.
-- **The node record is 984 bytes** (976 before ports).
+- **rc.3 costs 0.9–5.9% more instructions than rc.2** on every case rc.2 had, and 0–6% more time, within
+  noise: a read goes through a `Place` that is not inlined (about 11 instructions more per read), and the
+  node record grew by a fat pointer, which sends its allocation down glibc's slower path (`create` +5.9%,
+  all of it in the allocator).
+- **A source output costs what a port did:** `store-outputs` 61 705 instructions and 9.0 µs against
+  `store`'s 57 960 and 8.9 µs, 17 allocations each. A write still visits every reader of the host-node,
+  and an output's reader tests three ports (its own and the two reserved) where a port's tested one.
+- **Emitting costs about 790 instructions an output:** `cell-outputs`, which emits all 32 outputs per run,
+  costs 92 261 instructions, 12.8 µs and 89 allocations against `cell`'s 65 809, 10.3 µs and 18. Each emit
+  boxes its value twice and allocates before its comparator finds it equal.
+- **The rest is rc.2's:** a run costs 4 250–5 000 instructions; the fast path's machinery is 23–33% of
+  synchronous cases; `create` is 79% support sweeps and 31.6 allocations per node.
 
 ## Summary
 
-Engine, independent of any new API:
+Costs rc.3 added, from this profile:
 
 | id | hypothesis | sources | expected effect | risk | cost | proposed |
 |---|---|---|---|---|---|---|
-| O1 | No support sweep per handle dropped while a chain is built | profile 6, H13 | `create` −50–75% instructions; fewer of its 31.6 allocations per node | §10.1, Lifetimes TLA+ | medium | **go** |
+| R1 | An emit allocates once, and only for a value that changed | profile 3 | `cell-outputs` −15–20 k instructions, 89 → about 25 allocations | §3.7 rules 2–3, §11.4 step 5 | small | **go** |
+| R2 | Reads inline through the place | profile 1 | about 11 instructions per read back; `store-split` −1.5 k | none | small | **go** |
+| R3 | The node record keeps rc.2's size | profile 1 | `create` back to rc.2 (−5%), 0 allocations more | none | small | **go** |
+| R4 | An output's reader tests its port and one told stamp | profile 2 | `stamp_for` 84 → about 60 per reader of an output | §7.6 reserved ports | small | **go** |
+| R5 | An output's change wakes streams only where one exists | profile 3 | one lock per changed output fewer | §3.7 rule 1 | small | **go** |
+| R6 | Outputs past the 60th get ports of their own | spec §3.7 rule 6, old D5 | a write of one of 100 outputs reruns only its readers | §7.6, §11.4 | small to medium | *later*: when a node needs it |
+
+Engine, carried over from the first preparation (their entries below; numbers are rc.2's, within 6% of
+rc.3's):
+
+| id | hypothesis | sources | expected effect | risk | cost | proposed |
+|---|---|---|---|---|---|---|
+| O1 | No support sweep per handle dropped while a chain is built | profile 5, H13 | `create` −50–75% instructions; fewer of its 31.6 allocations per node | §10.1, Lifetimes TLA+ | medium | **go** |
 | O2 | Bounded teardown: no sweep stalls the dropping thread for long | BENCHMARKS, `docs/design/freeing.md` | no drop over a set bound on the caller | §10.1, §10.3 | medium–large | *later*: after O1 |
-| O3 | A synchronous body runs as a plain call, not a polled future | profile 2 | −20–30% instructions per run | §7.3, §11.4 step 4 | medium | **go** |
-| O4 | Records by reference: fewer moves, copies and spills per run | profile 3 | −15–25% instructions per run | none intended | small–medium | **go** |
-| O5 | Hot and cold halves of the node record | profile, code 1.1 | fewer cache lines per run; time at many cores | none | small–medium | *later*: after O3, O4 and O11 |
-| O6 | A write from outside lithia allocates nothing | profile 10, code O6 | 7 allocations per outside write to 0; `avoidable` −10% | none intended | small–medium | **go** |
+| O3 | A synchronous body runs as a plain call, not a polled future | profile 5 | −20–30% instructions per run | §7.3, §11.4 step 4 | medium | **go** |
+| O4 | Records by reference: fewer moves, copies and spills per run | profile 5 | −15–25% instructions per run | none intended | small–medium | **go** |
+| O5 | Hot and cold halves of the node record | profile, code 1.1 | fewer cache lines per run; time at many cores | none | small–medium | *later*: after O3, O4, O11 and R3 |
+| O6 | A write from outside lithia allocates nothing | first profile 10 | 7 allocations per outside write to 0; `avoidable` −10% | none intended | small–medium | **go** |
 | O7 | Batches for writes from tasks lithia did not start | BENCHMARKS, H15 | such writes up to 7× cheaper | §6.2 (behaviour change) | small | *later*: an API decision |
 | O8 | The heavy mark spreads steps of any size | code O8, rc.2's core sweep | heavy fan-outs at 4–16 CPUs back to rc.1's times | none (placement) | small | **go** |
-| O9 | A height-ordered frontier where joins remain | profile, H11, code 2.3 | framed regions and nodes with several outputs no longer frame readers of unchanged ports | high: §7.2, Cases T, BV, N | large | *later* |
+| O9 | A height-ordered frontier where joins remain | H11, code 2.3 | framed regions and host-nodes no longer frame readers of unchanged ports | high: §7.2, Cases T, BV, N | large | *later* |
 | O10 | Shared lines and token batches at many cores | H9, H12 | at many cores only | §11.4 steps 1 and 6 | medium + TLA+ | *later*: measure on many cores first |
-| O11 | A write reaches only the readers of the ports it changed | profile 2–3, code C1, lit. L2–L3 | store write at 62 fields: −48% solo, −73% framed; flat in the field count | §7.2, §7.6, §11.4 steps 2 and 4, TLA+ | medium + TLA+ | **go** |
+| O11 | A write reaches only the readers of the ports it changed | profile 2, 4 | `store` and `store-outputs` −35–45%; flat in the port count | §7.2, §7.6, §11.4 steps 2 and 4, TLA+ | medium + TLA+ | **go** |
 | O12 | Reserved ports told only where a status can change | code C2 | −100 instructions per store write; one lock fewer | §7.6 | small | **go** |
 | O13 | A whole reader tests its parent's version, not every port | code C3 | −13.5 instructions per port per release | §7.6, §11.4 step 5 | small | **go** |
 | O14 | Port records allocate once | code C4, C5, lit. L8 | node with ports −1 allocation, partial reader −2 to −3 | none | small | **go** |
 | O15 | Values over 32 bytes replaced in place when unshared | code C6 | store writes allocate as plain writes do | §6.1, §10.3, §11.4 step 1 | small | **go** |
 | O16 | Children lists sized once | code C9 | at most one allocation per release of a node with many children | none | small | **go** |
-| O17 | Why a second CPU slows creation and wide writes here | profile 9 | an explanation, then a fix or O8 | none (measurement) | small | **go**: measurement only |
+| O17 | Why a second CPU slows creation and wide writes here | first profile 9 | an explanation, then a fix or O8 | none (measurement) | small | **go**: measurement only |
 
-The design track, for rc.3's stores and nodes with several outputs (README, items 2 and 3). Each needs
-an API the maintainer has not chosen yet, so each is an engine entry and its cost, measured with a
-stand-in API through the access module:
-
-| id | hypothesis | sources | expected effect | risk | cost | proposed |
-|---|---|---|---|---|---|---|
-| D1 | A port write names its ports: write sets instead of a whole-value diff | lit. L1, code C7 | a one-port write compares 1 port of N; k ports written from outside lithia one write instead of k | §6.4, §7.3 item 5, §7.6 | small in the engine, plus the macro | **go**: the entry the store API needs |
-| D2 | One value or a cell per port, measured against the value's size | lit. L9, code C8, 2.2 | a decision: one value with `Arc` or `imbl` fields, or per-port cells | §5, §6.1, §11.4 step 5 | small to measure; large to build cells | **go**: measurement only |
-| D3 | Several outputs as nodes fed by `emit`, ports underneath | lit. L6, code 2.3, [design/node.md](design/node.md) | a write of 1 output of 8 at half the cost of projections; one node instead of K + 1 | §3.6, §7.3 items 2–4, §9.1, §7.6 | medium in the macro, small in the engine on D1 | **go**: the API is decided (spec §16) |
-| D4 | Nested fields flattened into the port set | lit. L4, code 2.7 | a nested read costs a flat one; no path tree at run time | §7.6 reads; README's "no reactive nested fields" | macro only | *later*: with the store syntax |
-| D5 | Any number of outputs: a set that spills past one word | lit. L5, code C10, 2.6 | no change up to 64; linear in words above | §7.6, the access module's surface | small to medium | **go**: decided, no limit (spec §16) |
-| D6 | A keyed node that dispatches by key | lit. L7 | a row edit or a selection change in a list of n rows: O(changed) instead of O(n) | §7.2, §10.1, Case N, TLA+ | large | *later*: the roadmap's keyed collection |
+The first preparation's design track is settled by rc.3: outputs are cells of their own beside the host-node's
+value, each `emit` and each write of an output names its port (D1 and D2 for outputs), and several outputs are
+ports with partial items (D3). D1 stays open only for a whole-value write through the access module's diff,
+which lithia's own API no longer makes. D4 and D6 carry over as *later*; D5 is now R6.
 
 Proposed order:
 
-1. **Wave 1, small and independent:** O12, O13, O14, O15 and O16 (ports and allocations, each in its own
-   engine area, so they stack cleanly), O17 and D2 (measurement only).
-2. **Wave 1, medium:** O11 (with TLA+), O1 (with TLA+), O3, O4, O6 and O8; D1 on O15.
-3. **Wave 2, on what wave 1 shows:** D3 on D1 and O11; O5 and O2; then O9 if framing has become the
-   larger share, which O11 makes likelier for nodes with several outputs.
-4. **The design track's API** is decided in [design/node.md](design/node.md) and spec §16 (2026-12-04):
-   outputs are nodes fed by `emit`, fields see earlier fields, any number of outputs. D1, D3 and D5 build
-   it; D2 is settled for outputs (each in an `Arc` of its own, so its handle is a `DerivedNode`).
+1. **Wave 1, small and independent:** R1–R5 (each in its own file: `graph/outputs.rs`, `place.rs`,
+   `graph/node.rs`, `graph/ports.rs`), O12–O16, and O17 (measurement only).
+2. **Wave 1, medium:** O11 (with TLA+; it now serves outputs as much as ports), O1 (with TLA+), O3, O4, O6
+   and O8.
+3. **Wave 2, on what wave 1 shows:** O5 and O2; then O9 if framing has become the larger share, which O11
+   makes likelier for host-nodes.
 
 ## Entries
+
+### R1: An emit allocates once, and only for a value that changed
+
+- **Idea:** an emit boxes its value in an `Arc<dyn Any>`, which landing downcasts, unwraps and boxes again
+  in an `Arc<T>`, and an output's comparator then finds most emits equal and drops the new box. Land the
+  first box as it is (`Arc::downcast` gives the `Arc<T>`), and compare before boxing: the sink can hold
+  the host-node's outputs, so `emit` compares with the output's current value and records only a change;
+  an equal emit then costs a compare.
+- **Evidence:** `cell-outputs` spends 25 241 instructions in `outputs: emit and land` for 32 emits, 31 of
+  them equal, and allocates 89 times against `cell`'s 18 (profile 3).
+- **Expected effect:** `cell-outputs` −15–20 k instructions, about 25 allocations; it then costs less than
+  `cell`, which clones and diffs the whole 256-byte value. Disproved if it saves less than 10 k.
+- **Guarantees at risk:** §3.7 rule 3 (an equal emit changes nothing) and rule 5 (pending until emitted a
+  different value): comparing at the emit compares against the value the poll sees, which a write may
+  replace before the poll ends, so the land must still compare or recheck under the write lock; §11.4 step 5.
+- **Cost:** small.
+
+### R2: Reads inline through the place
+
+- **Idea:** `Place::read_or_panic` and `Place::read` are small matches over a node or an output; mark
+  them `#[inline]` so `get()` costs what rc.2's did, and keep the output arm out of line.
+- **Evidence:** in `store`, `Place::read_or_panic` (2 560) and `Node::read` (4 224) for 128 reads against
+  rc.2's 5 412; most of `store-split`'s +1 659 (profile 1).
+- **Expected effect:** about 11 instructions per read back; `store-split` −1.5 k, `store` and `cell` −1.4 k.
+  Disproved if `store-split` falls by less than 1 k.
+- **Guarantees at risk:** none. **Cost:** small.
+
+### R3: The node record keeps rc.2's size
+
+- **Idea:** `outputs: Box<[Arc<dyn AnyOutput>]>` is a fat pointer in every node; hold it behind a thin
+  `Option<Box<Outputs>>`, or in the record's cold half with the port records, so a node without outputs
+  pays at most one word.
+- **Evidence:** `create` +2.8 M instructions per 1 000 nodes, all in the allocator (`_int_malloc` +1.70 M,
+  `malloc_consolidate` +0.40 M) with the same allocation count (profile 1).
+- **Expected effect:** `create` and `store-create` back to rc.2's counts. Disproved if `create` stays more
+  than 2% above rc.2.
+- **Guarantees at risk:** none. **Cost:** small; O5 later moves more of the record.
+
+### R4: An output's reader tests its port and one told stamp
+
+- **Idea:** a dependency on an output reads its port and both reserved ports, so `stamp_for` takes the
+  newest of three stamps per release; keep the newest reserved stamp in one atomic beside the ports, so
+  a reader of one port loads two words. With O12 the reserved stamps rarely move at all.
+- **Evidence:** `Ports::stamp_for` 10 752 in `store-outputs` against 7 168 in `store`, 84 per child against
+  56 (profile 2).
+- **Expected effect:** about −25 instructions per reader of an output on every release of its host-node.
+  Disproved if `store-outputs` falls by less than 2 k.
+- **Guarantees at risk:** §7.6 (a told status reaches readers of the reserved ports), the TLA+
+  `OutputsFail` property. **Cost:** small.
+
+### R5: An output's change wakes streams only where one exists
+
+- **Idea:** each changed output locks its change sender to find no stream; keep a flag set when a stream
+  subscribes, as the header's `streamed` does for a node.
+- **Evidence:** one lock and unlock per changed output per item (profile 3); small in `cell-outputs`,
+  larger when many outputs change.
+- **Expected effect:** −30–40 instructions per changed output. **Guarantees at risk:** §3.7 rule 1 (an
+  output is a stream of items); a stream that subscribes while an item lands must not miss it.
+- **Cost:** small.
+
+### R6: Outputs past the 60th get ports of their own
+
+- **Idea:** a host-node has at most 62 value ports, so outputs past the 60th share the last, and their
+  readers run when another of them changes (spec §3.7 rule 6). Give `PortVersions` and a reader's `Read`
+  a spill past one word (the first preparation's D5): the stamps already have any length, and only a
+  reader of a spilled port pays.
+- **Expected effect:** a write of one of 100 outputs reruns only that output's readers.
+- **Guarantees at risk:** §7.6, the access module's surface (`PortSet` is `u64`). **Cost:** small to
+  medium. **Proposed:** later, when a host-node needs more than 60 outputs.
 
 ### O1: No support sweep per handle dropped while a chain is built
 
@@ -281,58 +345,7 @@ Proposed order:
 - **Expected effect:** a cause and, if it is lithia's, a hypothesis for wave 2 or a scope for O8.
 - **Guarantees at risk:** none: measurement only. **Cost:** small.
 
-## The design track
-
-What the surveys recommend for stores and several outputs, as recommendations, not decisions: keep one
-value with a stamp per port (spec §7.6), which is the only family surveyed that gives a reader of several
-ports a consistent value without per-read lookups or first-use allocations; give it what the per-key
-families have, a write that reaches only the readers of the ports it changed (O11) and a write that names
-its ports (D1); and build several outputs as ports with partial items (D3), not as projection nodes or as
-several nodes, which no surveyed system keeps consistent.
-
-### D1: A port write names its ports
-
-- **Idea:** a port write (`pos.x.set(v)`), a draft of several ports, and an item that emits some ports
-  each carry the set of ports written. The commit compares only those, each with its own `PartialEq`, and
-  stamps the changed ones; the node's diff serves whole-value writes only. The engine takes a port set
-  beside the value at commit; the macro generates a comparator per port.
-- **Evidence:** at `BASE` a one-field write clones the whole value and diffs every port, about 6.5
-  instructions a port (370 at 62); Solid 2.0's setter visits O(written) nodes; salsa's input setter stamps
-  its field without comparing. Several port writes from a task lithia did not start are one batch each
-  today, 7 allocations apiece.
-- **Expected effect:** with O15, a one-port write of a store of `Copy` fields costs a plain write plus a
-  copy of the value; a draft of k ports is one write. Disproved if a one-port write of a 62-port store
-  saves less than 300 instructions.
-- **Guarantees at risk:** §6.4 (an equal write is no run, now per port), §7.3 item 5, §7.6.
-- **Cost:** small in the engine; the API is the maintainer's.
-
-### D2: One value or a cell per port
-
-- **Idea:** measure a one-port write against the value's size (8 bytes, 1 KiB, a 10 000-element `Vec` in
-  one port), with D1 and O15, to decide between one value (heap fields as `Arc` or `imbl`, by convention)
-  and a value cell per port.
-- **Evidence:** one value keeps a reader of several ports consistent; cells cost P allocations at creation
-  and break spec §5's one value per node; a store with heap fields clones them all on every write today.
-- **Expected effect:** a decision with numbers. Spec §6.1 recommends `im`, which has had no release since
-  2022-04; `imbl` is its maintained fork.
-- **Guarantees at risk:** none while measuring. **Cost:** small.
-
-### D3: Several outputs as ports with partial items
-
-- **Idea:** a derived node's body names its outputs and emits some of them per item (`emit`); an item is
-  a write set over the previous value (D1); outputs not emitted keep their values, and their readers do
-  not run. It replaces a projection node per output, and gives lithion's `cell!` its outputs without a
-  second macro.
-- **Evidence:** `cell` at `BASE` (a derived node with 32 outputs as ports, one changing per write, 4
-  readers each) costs 63 287 instructions; a store of 32 fields with a projection node per field costs
-  188 229 for the same readers' runs (`store-projections`); the ports round measured 29 516 against 64 477
-  at 8 outputs. Readers of unchanged outputs are still framed with the node (code
-  survey 2.3), which only O9 removes.
-- **Expected effect:** a write of 1 output of 8 at half the cost of projections, −20% when all change;
-  one node instead of K + 1. Disproved if it costs more than 60% of projections.
-- **Guarantees at risk:** §7.3 items 2–4 (a partial item publishes as one item; a superseded run publishes
-  nothing), §3.6 (a `yield` of a partial item), §9.1 (a panic fails every output), §6.4, §7.6.
-- **Cost:** medium in the macro, small in the engine on D1.
+## The design track, what is left
 
 ### D4: Nested fields flattened into the port set
 
@@ -344,15 +357,6 @@ several nodes, which no surveyed system keeps consistent.
 - **Expected effect:** a nested read costs what a flat one does; leaves count against the port limit.
 - **Proposed:** later: it is part of the store syntax, whose open questions the maintainer has.
 
-### D5: More than 62 value ports
-
-- **Idea:** `PortSet` stays one `u64` up to 62 value ports and spills to a boxed bitset above, in a reader's
-  `Read` and the diff's result; nothing new in `Release`, whose every byte costs plain nodes (the ports
-  round's rejected `parent-filter`: +1.2–3%). The stamps already have any length.
-- **Options:** a `u128` set (126 ports; two words in every commit's result, plain nodes included);
-  reserved ports as flags (64); or grouping fields on one port (lossy but sound).
-- **Proposed:** later, when a store needs more than 62 fields; D4 brings that sooner.
-
 ### D6: A keyed node that dispatches by key
 
 - **Idea:** a node whose value is a keyed collection and whose diff names changed keys; readers made with
@@ -360,20 +364,6 @@ several nodes, which no surveyed system keeps consistent.
 - **Evidence:** Incr_map's `Lookup`, Reflex's `fan`, Solid 2.0's projections; lithia's keyed children
   probe every row's captures when a list's creator reruns (spec §16).
 - **Proposed:** later: it is the roadmap's keyed collection, after D1, O11 and D3.
-
-### Choices the design track needs from the maintainer
-
-These are open; the surveys' recommendations are marked as such where they make one.
-
-1. **What a port is to its user:** a node handle and an index, cloned like a handle and anchoring the
-   node, or a view borrowed from the node. A dependency on `node.x` resolves to a mask in the macro
-   either way, at no cost when it runs.
-2. **The store syntax's open questions** (asked on 2026-12-03): closures as port values, async ports,
-   options after ports, shorthand fields, more than 62 ports.
-3. **How a body names and emits outputs** (D3), and whether a failed output fails the node (it does
-   today, through the reserved ports).
-4. **Nested fields** (D4) and **collections**, which no surveyed store treats as fields: one port, keyed
-   child nodes, or D6.
 
 ## Also found
 

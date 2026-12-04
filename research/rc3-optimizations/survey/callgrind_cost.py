@@ -37,6 +37,7 @@ SHORTEN: list[tuple[str, str]] = [
 PHASES: list[tuple[str, str]] = [
     ("harness", r"^lithia_compare::|lithia_compare::lithia::run::\{closure"),
     ("diagnostics", r"lithia::diag::|RateWindow"),
+    ("outputs: emit and land", r"lithia::graph::outputs::|OutputCell|Node<.*?>>::land_item|Node<.*?>>::publish_host"),
     ("ports", r"lithia::graph::ports::|lithia::access::|PortVersions|PortSet|Ports>::(tell|stamp_for|boxed)|Told>::changed"
               r"|lithia_compare::lithia::differs"),
     ("lifetime and support", r"lithia::lifetime::|take_generation|KeyedSet>::(merge|drain_into)|wake_gated|link::standing"
@@ -65,6 +66,7 @@ PHASES: list[tuple[str, str]] = [
 FILE_PHASES: list[tuple[str, str]] = [
     ("epoch tokens", r"^lithia/src/graph/epoch\.rs"),
     ("ports", r"^lithia/src/(graph|access)/ports\.rs"),
+    ("outputs: emit and land", r"^lithia/src/graph/outputs\.rs"),
     ("lifetime and support", r"^lithia/src/lifetime/"),
     ("diagnostics", r"^lithia/src/diag"),
 ]
