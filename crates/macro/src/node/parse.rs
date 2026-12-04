@@ -80,8 +80,8 @@ impl NodeInput {
         match &self.value {
             Expr::Closure(closure) if closure.inputs.is_empty() => Err(syn::Error::new_spanned(
                 closure,
-                "a source node is written `node!(x)`; to store this closure as the value, \
-                 bind it to a name or wrap it in parentheses",
+                "a closure without parameters is no derived node; to store it as a source node's value, \
+                 wrap it in parentheses: `node!((|| …))`",
             )),
             Expr::Closure(closure) => {
                 if let Some(attr) = closure.attrs.first() {

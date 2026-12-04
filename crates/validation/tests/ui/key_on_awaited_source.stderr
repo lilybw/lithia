@@ -1,0 +1,9 @@
+error[E0277]: `key` keeps a source node made from a value or a function's result, not from a future
+  --> tests/ui/key_on_awaited_source.rs:11:13
+   |
+11 |     let _ = node!(fetch(7), key = 7);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^ this value is awaited
+   |
+   = help: the trait `lithia::__private::KeyedSource<_>` is not implemented for `lithia::__private::Await`
+   = note: write `node!(async { … .await }, key = …)` to key a node fed by a future
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

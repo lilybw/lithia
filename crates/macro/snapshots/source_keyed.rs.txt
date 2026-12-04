@@ -12,7 +12,15 @@
     } , & __LITHIA_HELD , ) ;
     let __lithia_key = :: lithia :: __private :: NodeKey :: new (row . id ) ;
     let __lithia_shape : :: lithia :: __private :: Shape = :: lithia :: __private :: Shape :: new () ;
-    let __lithia_value = row . clone () ;
+    let __lithia_value = {
+        let __lithia_raw = row . clone () ;
+        :: lithia :: __private :: KeyedSource :: __lithia_keyed ({
+            # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                SourceViaAwait as _ , SourceViaCall as _ , SourceViaCallAwait as _ , SourceViaValue as _ ,
+            } ;
+            (&& && :: lithia :: __private :: Valued (& __lithia_raw ) ) . __lithia_kind ()
+        } , __lithia_raw )
+    } ;
     let __lithia_probe = {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             ProbeViaArc as _ , ProbeViaEq as _ , ProbeViaHandle as _ , ProbeViaOpaque as _

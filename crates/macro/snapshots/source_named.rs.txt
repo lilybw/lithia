@@ -1,0 +1,26 @@
+// node!(fetch_user)
+
+{
+    fn __lithia_scope () {
+    } fn __lithia_path () -> & 'static str {
+        :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
+    } static __LITHIA_HELD : :: lithia :: __private :: SiteCounter = :: lithia :: __private :: SiteCounter :: new () ;
+    static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
+        "fetch_user"
+    } else {
+        ""
+    } , & __LITHIA_HELD , ) ;
+    let __lithia_raw = fetch_user ;
+    let __lithia_made = {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            SourceViaAwait as _ , SourceViaCall as _ , SourceViaCallAwait as _ , SourceViaValue as _ ,
+        } ;
+        (&& && :: lithia :: __private :: Named (& __lithia_raw ) ) . __lithia_kind ()
+    } . __lithia_make (__lithia_raw , :: lithia :: __private :: NoInit ) ;
+    :: lithia :: __private :: source_made (& __LITHIA_SITE , __lithia_made , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ImplicitViaEq as _ , ImplicitViaNone as _
+        } ;
+        (&& __lithia_p ) . __lithia_implicit ()
+    } )
+}

@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 lithia Authors
+# SPDX-License-Identifier: MPL-2.0
+#
+# The baseline set measure.py times, BASE against a branch: one model per line, `#` starts a comment.
+# One worker, pinned jar, at BASE: 7.2 minutes per tree and repeat at the fastest, 7.9 at the median;
+# both trees three times took 48 minutes; experiments/survey.md#profile says why
+# each row is in.
+MCCutChain        # Scheduling, the cut-off (solo region, unframed waves), Terminates: CloseStep's cost, liveness 70 %
+MCBlock           # Scheduling, async source block created from outside, polls twice: creations and kills
+MCPortsDerived    # Scheduling, ports and Reads on a derived node, a deferred batch: the ports' extra Procs
+MCReturn          # Lifetimes, handles across threads and leases: SweepEnd's Vis, LetGoSound and <>[]Quiescent
+MCReturnFast      # Lifetimes with FastRise and SkipSupported: the extra `rose` choice in SweepEnd
+MCLateChild       # Lifetimes, disposal and ghosts (OrphansDisposed): a small model where startup weighs
+MCAsyncChain/25   # quick tier, Scheduling: async chain, child epochs, invariants plus NotStuck
+MCDiamond/22      # quick tier, Scheduling: a join, so framed writes (no cut-off), the extended model's prefix
+MCPortsCut/15     # quick tier, Scheduling: ports under the cut-off, racing writes
+MCWriter/6        # quick tier, Lifetimes: a writer edge, the slowest states per second of the quick tier

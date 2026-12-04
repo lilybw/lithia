@@ -41,12 +41,51 @@ pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
         None => quote!(<_ as ::lithia::__private::InitDefault>::__lithia_init()),
     };
     let key: Option<&KeyArg> = resolved.key.as_ref();
+    // A bare name may be a function to call, any other value a future to await, and a value in
+    // parentheses is taken as it is (spec §3.1); the value's type decides between the first two.
+    let probe: Option<TokenStream> = match &form {
+        Form::Source(value) => match ungrouped(value) {
+            Expr::Paren(_) => None,
+            Expr::Path(_) => Some(quote!(::lithia::__private::Named)),
+            _ => Some(quote!(::lithia::__private::Valued)),
+        },
+        _ => None,
+    };
+    let kind: TokenStream = quote! {{
+        #[allow(unused_imports)]
+        use ::lithia::__private::{
+            SourceViaAwait as _, SourceViaCall as _, SourceViaCallAwait as _, SourceViaValue as _,
+        };
+        (&&&&#probe(&__lithia_raw)).__lithia_kind()
+    }};
     let expansion: TokenStream = match (form, key) {
-        (Form::Source(value), None) => quote! {{
-            #site
-            ::lithia::__private::source(&__LITHIA_SITE, #value, #options)
-        }},
+        (Form::Source(value), None) if probe.is_none() => {
+            let value: &Expr = unparenthesized(value);
+            quote! {{
+                #site
+                ::lithia::__private::source(&__LITHIA_SITE, #value, #options)
+            }}
+        }
+        (Form::Source(value), None) => {
+            let init_arg: TokenStream = match &resolved.init {
+                Some(init) => quote!(::lithia::__private::GivenInit(|| #init)),
+                None => quote!(::lithia::__private::NoInit),
+            };
+            quote! {{
+                #site
+                let __lithia_raw = #value;
+                let __lithia_made = #kind.__lithia_make(__lithia_raw, #init_arg);
+                ::lithia::__private::source_made(&__LITHIA_SITE, __lithia_made, #options)
+            }}
+        }
         (Form::Source(value), Some(key)) => {
+            let value: TokenStream = match &probe {
+                Some(_) => quote!({
+                    let __lithia_raw = #value;
+                    ::lithia::__private::KeyedSource::__lithia_keyed(#kind, __lithia_raw)
+                }),
+                None => unparenthesized(value).to_token_stream(),
+            };
             let key_value: TokenStream = key.value();
             let key_ref: TokenStream = key.lookup();
             let body: TokenStream = lookup_or_create(
@@ -73,6 +112,14 @@ pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
         (Form::Derived(closure), key) => expand_derived(closure, &site, &init, &chains, key)?,
     };
     Ok(hygienic(expansion))
+}
+
+/// A value without the parentheses that keep it as it is, which would only draw `unused_parens`.
+fn unparenthesized(value: &Expr) -> &Expr {
+    match ungrouped(value) {
+        Expr::Paren(paren) => &paren.expr,
+        _ => value,
+    }
 }
 
 /// Gives the expansion's own names mixed-site hygiene where they stand: the user's code, which

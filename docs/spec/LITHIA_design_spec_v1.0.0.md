@@ -1,6 +1,6 @@
 # LITHIA design spec v1.0.0
 
-2026-12-01 · Lily
+2026-12-04 · Lily
 
 What changed in each version is in [`CHANGELOG.md`](https://github.com/lilybw/lithia/blob/nightly/CHANGELOG.md). This spec states the design as it
 stands; the validation cases it names live in `crates/validation`, the details of how lithia is verified in
@@ -141,10 +141,13 @@ The whole surface is `node!`, two node types, two views, the `Ref`, `Status`, `F
 
 ### 3.1 node!
 
-A closure with parameters creates a derived node that depends on them; any other expression creates a source node holding that value. Annotations are optional: `let count = node!(0);` infers `SourceNode<i32>`.
+A closure with parameters creates a derived node that depends on them; any other expression creates a source node holding its value, the result of the function it names, or the output of its future. Annotations are optional: `let count = node!(0);` infers `SourceNode<i32>`.
 
 ```rust
 let count: SourceNode<u32> = node!(0);                                          // source node
+let answer: SourceNode<u32> = node!(compute);                                   // calls `fn compute() -> u32`
+let loaded: SourceNode<User> = node!(fetch_user(7), init = User::guest());      // awaits the future
+let handler: SourceNode<fn() -> u32> = node!((compute));                        // stores the function
 let guest: SourceNode<User> = node!(async { fetch_user(7).await }, init = User::guest()); // async source node
 let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);                // derived node
 let id: SourceNode<u32> = node!(7);
@@ -160,7 +163,10 @@ let view: DerivedNode<Vec<DerivedNode<String>>> = node!(|rows| rows.get().iter()
 - A parameter may carry a type annotation, which the macro turns into a type check: `|count: SourceNode<i32>|` fails to compile when \`count\` is not a \`SourceNode\<i32>\`. Without one, the macro still checks the dependency through `Readable`.
 - A parameter may not repeat, and may not be a pattern, `ref`, `mut` or `_` binding (4.6).
 - A source node's value is an ordinary expression evaluated at the call site: a literal, a call, a block or a bound name. Normal Rust moves apply, so `node!(my_vec)` moves `my_vec` into the node.
-- A closure stored as a value is bound to a name or wrapped in parentheses: `node!(func)` or `node!((|| 0))`. A bare `node!(|| x)`, `node!(async || x)` or `node!(move || x)` is a compile error (4.6).
+- A bare name or path that names something callable without arguments, such as a function or a closure bound to a name, is called when the node is created, and the node holds the result: `node!(compute)` gives `SourceNode<u32>` for `fn compute() -> u32`. An async function is called and its future awaited.
+- A value that is a future is awaited, so `node!(fetch_user(7))` gives `SourceNode<User>`. Such a node, like one made from an async function, is an async source node: it takes `init` and stays `Pending` until the future completes (section 8). The future is `Send + 'static`.
+- A value in parentheses is kept as it is: `node!((compute))` stores the function, `node!((|| 0))` a closure and `node!((future))` a future. A bare `node!(|| x)`, `node!(async || x)` or `node!(move || x)` is a compile error (4.6).
+- The value's type decides, so it must be known where `node!` is written. A value whose type only the annotation fixes, such as `node!(iter.collect())`, `node!(Default::default())` or `node!(text.parse().unwrap())`, fails with rustc's "type annotations needed"; name the type in the value (`collect::<Vec<u32>>()`) or wrap the value in parentheses. In generic code a value of a type parameter is kept as it is, unless its bounds make it callable or a future (Case BY).
 - A tuple value is written in parentheses, `node!((1, 2))`; `node!(1, 2)` reads `2` as an option and fails to compile.
 - An `async { … }` block creates a source node that stays `Pending` with its initial value until the block produces its first item (section 8).
 - A body that contains `yield` is a generator, written like Rust's `gen` blocks: each `yield` publishes an item, and the body returns `()` (3.6). A body without `yield` returns its single item.
@@ -508,13 +514,13 @@ Rule: a body, or an async source block, captures a clone of everything it refere
 
 ### 4.4 Initial value
 
-- Source nodes start with their value.
-- Derived nodes and async source nodes start with `init` if given, otherwise `K::default()`. A body that returns nothing has `K = ()`.
+- Source nodes start with their value, or the result of the function they name (3.1).
+- Derived nodes and async source nodes, including those made from an async function or a future, start with `init` if given, otherwise `K::default()`. A body that returns nothing has `K = ()`.
 - `init` is required only when `K` has no `Default`; leaving it out then is a compile error (4.6), raised through the private trait `InitDefault`.
 
 ### 4.5 Expansion
 
-`node!` expands into a block that declares the call site's `Site` static, gathers the dependencies through `Readable`, takes each capture inside a capture session (4.2), and calls a private constructor with the site, the dependencies, the recorded captures, the initial value, the body and the options. The body is a `move` closure that rebinds each capture by reference at the top of every run; an async or generator body bundles its captures into one `Arc` that each run clones, and a generator's direct `yield x` becomes an await on a yielder that publishes the item (3.6, 16). The options that shape how a node behaves, `batches`, `resilience` and `disposed`, build a `Shape`; each value is wrapped in a block that glob-imports its own option's module (3.2), and `equals` is added to the options after it. The constructor's last argument is a closure that picks the default comparator, or `no_implicit` when `equals` or `no_equals` is given; closures are type-checked after a call's other arguments, so the closure sees the value type the body or value fixed (6.4). `cargo expand` shows the full expansion of any call.
+`node!` expands into a block that declares the call site's `Site` static, gathers the dependencies through `Readable`, takes each capture inside a capture session (4.2), and calls a private constructor with the site, the dependencies, the recorded captures, the initial value, the body and the options. The body is a `move` closure that rebinds each capture by reference at the top of every run; an async or generator body bundles its captures into one `Arc` that each run clones, and a generator's direct `yield x` becomes an await on a yielder that publishes the item (3.6, 16). The options that shape how a node behaves, `batches`, `resilience` and `disposed`, build a `Shape`; each value is wrapped in a block that glob-imports its own option's module (3.2), and `equals` is added to the options after it. The constructor's last argument is a closure that picks the default comparator, or `no_implicit` when `equals` or `no_equals` is given; closures are type-checked after a call's other arguments, so the closure sees the value type the body or value fixed (6.4). A source node's value is bound once and its type probed through layered references, as for comparators (6.4), to call it, await it or keep it (3.1); a value in parentheses is passed on without the probe. `cargo expand` shows the full expansion of any call.
 
 ### 4.6 Compile errors
 
@@ -522,7 +528,7 @@ Each of these inputs gets a dedicated message instead of a generic parse or trai
 
 | Input | Message |
 | --- | --- |
-| `node!(\|\| x)`, `node!(async \|\| x)`, `node!(move \|\| x)` | "a source node is written `node!(x)`; to store this closure as the value, bind it to a name or wrap it in parentheses" |
+| `node!(\|\| x)`, `node!(async \|\| x)`, `node!(move \|\| x)` | "a closure without parameters is no derived node; to store it as a source node's value, wrap it in parentheses: `node!((\|\| …))`" |
 | `node!(1, 2)` | "expected `name = value` or `no_equals`; wrap tuple values in parentheses" |
 | `node!(a = 3)` | "an assignment is not a value; write `node!(3)`, or put options after a comma" |
 | `yield` inside a nested closure, async block or item | "`yield` publishes the enclosing node! body's items and only works directly in that body" |
@@ -533,7 +539,9 @@ Each of these inputs gets a dedicated message instead of a generic parse or trai
 | `no_equals = …` | "`no_equals` takes no value" |
 | Any other option without a value, such as `node!(0, equals)` | "`x` needs a value: `x = …`" |
 | A value type fixed only after the creation, as in `node!(None)`, that lacks `PartialEq` | rustc's "can't compare `T` with `T`", noting that `EqualsByDefault` is required, with its suggestion to derive `PartialEq` (6.4) |
-| `init` on a synchronous source node | "`init` applies to derived nodes and async source nodes; a source node starts with its value" |
+| `init` on a source node that starts with its value: a literal, array, struct, range or repetition, a value in parentheses, or any value given with `key` | "`init` applies to derived nodes and async source nodes; a source node starts with its value", or "… a keyed source node starts with its value" with `key` |
+| `init` on any other ready value, such as a function's result | "`init` applies to derived nodes and async source nodes; a source node starts with its value", labelled "this value is ready when the node is created", noting that an async function or a future makes an async source node, which takes `init`. rustc shows this `NoInitGiven` message. |
+| `key` on a source node whose value is awaited | "`key` keeps a source node made from a value or a function's result, not from a future", labelled "this value is awaited", noting `node!(async { … .await }, key = …)`. rustc shows this `KeyedSource` message. |
 | `batches` or `resilience` on any source node | "`x` applies to derived nodes only; a source node has no parents" |
 | Another option's constant, or a value of another option's type | rustc's "cannot find value" or mismatched-types error at the value |
 | A parameter that is not a plain identifier, or one named twice | "dependencies are named by plain identifiers, each once" |
@@ -750,13 +758,13 @@ Scheduling ties are broken in `NodeId` order, which is topological; between node
 
 ### 7.6 Ports
 
-Ports serve crates built on lithia, lithion's cells first among them, and are not part of lithia's public API (3): `node!` takes them only through its hidden `__layer` option, which hands the node's options to a function from such a crate. A node with ports has 1 to 62 value ports and, in place of `equals` (6.4), a diff that names the ports in which a new value differs from the old one; naming none means equal. Each port keeps the stamp of the last change that named it (11.4, step 5), so the node's version is the newest of its value ports' stamps.
+Ports serve crates built on lithia and are not yet part of lithia's public API (3; 16 plans them for `node!` itself): `node!` takes them only through its hidden `__layer` option, which hands the node's options to a function from such a crate. A node with ports has 1 to 62 value ports and, in place of `equals` (6.4), a diff that names the ports in which a new value differs from the old one; naming none means equal. Each port keeps the stamp of the last change that named it (11.4, step 5), so the node's version is the newest of its value ports' stamps.
 
 - Reads. A child reads a set of ports of each parent with ports: those its crate names for that dependency, or else every value port. A parent without ports it reads whole.
 - Filtered releases. A release from a node with ports is framed, counted and owed as in 7.2 and carries the same stamp. A child takes the newest stamp among the ports it reads, capped at the release's stamp. It takes nothing if that stamp is older than the release's and no newer than the start of its last run, which therefore read it. So a child runs for a change of a port it reads and for no other. An entry whose releases carried only changes of other ports settles unchanged, so `flush` and `defer` never wait for the readers of ports a batch left unchanged, and a join of readers of different ports stays glitch-free. A child recovering from failed parents (9.2) tests the stamps of the ports it reads the same way.
 - Reflow. `lithia::reflow` of a node with ports stamps every value port, so every reader reruns.
 - Reserved ports. A node with ports also has two reserved ports, status and failure, which tell its children its status (5.3) and its `Failure` as they were last told. Whenever the node releases its children, for a write, an entry settling, a run releasing its epochs or ending, or its disposal, it compares its status with the one last told. Each reserved port whose content changed takes a new stamp, and the release carries at least that stamp. Only children that read a reserved port see such a change: every other child reads value ports alone, so a change of status reruns no reader of the value. A node is told `Pending` only while a run that has released its epochs is still under way, suspended or between items, never while a synchronous run passes through. A ghost is told what its status reports (10.5). A reader of a reserved port is still failed through its parents under `resilience = PARTIAL` or `NONE` (9.2), like any child.
-- Access. A crate built on lithia reaches ports through a module of its own, `__<crate>_access_<hash>`, compiled only with lithia's Cargo feature `<crate>-access` and hidden from the documentation. The hash is that of the outline of the module's surface: its public items, their doc comments and the values of its constants. Any change to that surface renames the module, so a crate that names the old one fails to compile; `lithia::__<crate>_access!("<hash>")` imports the module as `lithia_access`, or fails naming both hashes. lithion's feature is `lithion-access`. Ports and these modules are exempt from semantic versioning (README).
+- Access. A crate built on lithia reaches ports through a module of its own, `__<crate>_access_<hash>`, compiled only with lithia's Cargo feature `<crate>-access` and hidden from the documentation. The hash is that of the outline of the module's surface: its public items, their doc comments and the values of its constants. Any change to that surface renames the module, so a crate that names the old one fails to compile; `lithia::__<crate>_access!("<hash>")` imports the module as `lithia_access`, or fails naming both hashes. The one such module today is lithion's, behind `lithion-access`; lithion's design concluded without a crate, and the module stays until `node!` offers ports itself (16). Ports and these modules are exempt from semantic versioning (README).
 
 ## 8. Pending, async and generators
 
@@ -767,9 +775,9 @@ Every run is asynchronous in principle; a synchronous body is simply one that re
 - A write cycle stops at the first writer that would run twice on one chain. An async node that does not write is not a writer, so it reruns once and its value catches up.
 - Supersession: works as in 7.3, item 4, so a node whose input outpaces its body still makes progress: the run that replaced another finishes, or yields its first item, before new input replaces it (Case BS).
 
-**Async source nodes (`node!(async { … })`)**
+**Async source nodes (`node!(async { … })`, `node!(fetch_user(7))`)**
 
-- An async block or generator is the source node's first run (3.6). The run is registered when the node is created, so the node is `Pending` from that moment, with `init` or `K::default()`, until the run produces an item; a panic marks it `Failed`.
+- An async block or generator is the source node's first run (3.6), and so is the future of an async function named by `node!`, or a future given as the value (3.1). Such a future is built at the call site as an ordinary value: it gets no automatic capture and owns what it uses. The run is registered when the node is created, so the node is `Pending` from that moment, with `init` or `K::default()`, until the run produces an item; a panic marks it `Failed`.
 - Every write starts a new run (7.3, item 5), so a write supersedes the block by the ordinary rule, even before the block has started: the block is aborted, or never starts, and any late items are discarded (Case G). A single write therefore stops a source fed by a stream for good. An equal write is no run, so it leaves the block running (6.4).
 - The block gets the same automatic capture as closure bodies, and sees its captures by reference (4.2). Its task holds the node only weakly, like every run, so the block lives by its handles, children and captures, exactly like a plain source node (10.1); a discarded one is freed before it runs (Case AN). What the block creates is held by its run's generation, and released once a write has superseded the block and it has stopped (Case AQ).
 - A keyed async source block reclaimed with a changed capture restarts in place: its running block is aborted, late items are discarded, and the new block runs as the node's next run, under the run id `block_run` records (10.1, Keyed nodes; Case BH).
@@ -1159,7 +1167,7 @@ Devtools are out of scope and on the roadmap (16).
 
 ## 13. Validation cases
 
-Case A is the agreed acceptance case. Cases B to BX pin down the rules above, and the rules cite them; where a case and the rules disagree, the rules win and the case is corrected. Each case is a test in the `lithia-validation` crate (`crates/validation`), written as the rules require, and all 76 pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every case runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it. Test utilities such as `settled` and `live_nodes` live in `lithia::test`; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
+Case A is the agreed acceptance case. Cases B to BY pin down the rules above, and the rules cite them; where a case and the rules disagree, the rules win and the case is corrected. Each case is a test in the `lithia-validation` crate (`crates/validation`), written as the rules require, and all 77 pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every case runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it. Test utilities such as `settled` and `live_nodes` live in `lithia::test`; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
 
 | Case | What it pins down | In `crates/validation` |
 | --- | --- | --- |
@@ -1239,6 +1247,7 @@ Case A is the agreed acceptance case. Cases B to BX pin down the rules above, an
 | BV | A `batches = WHOLE` join waits for every epoch that has reached it | `tests/consistency.rs` |
 | BW | `lithia::test::settled` follows the subtree's writes | `tests/consistency.rs` |
 | BX | A reader of one port of a node reruns only when that port changes, and a reader of its status port when its status does | `tests/ports.rs` |
+| BY | A function named by `node!` is called and an async one awaited, a future value is awaited, and a value in parentheses or of a generic type is kept | `tests/sources.rs` |
 
 ## 14. Temporarily tolerated behavioural inconsistencies
 
@@ -1267,10 +1276,12 @@ Expected changes, and what they replace. None changes the API or a behaviour thi
 - An option for waiting on pending parents, such as `parents = READY | ANY`, beside `batches`, whose default keeps today's behaviour; a ghost under `disposed = PEND` would keep a waiting child waiting (3.2, 8, 10.5).
 - Writable derived nodes. Because a write is just a run, Solid-style writable memos need no new machinery (1, 8).
 - Devtools (12), and further performance work guided by the benchmarks in section 15 (11.2).
-- Variants. lithia is the general-purpose core; LiSP, a signal-processing variant with GPU-backed, eagerly caching graphs, and a GUI variant can impose what the core cannot, such as borrowing scopes (1).
+- Ports through `node!`. What `node!` returns gains its ports as fields of an inferred type, with no derive macro and no port type declared elsewhere; ports and whole nodes both serve as dependencies; a derived node's ports are derived, and a source node's ports are set like source nodes. A store is then any node with many ports, within the limits of 7.6. Multiple outputs and the syntax of stores, such as `node!(x: 0.0, y: 0.0)`, are being designed.
+- Variants. lithia is the general-purpose core and takes no usage constraints, in `node!` or in a macro beside it; a variant can impose what the core cannot, such as borrowing scopes (1). lita, a signal-processing variant with GPU-backed, eagerly caching graphs, carries its constraints in `process!`, built on `node!`; a GUI variant is to come.
 
-Two changes would alter stated behaviour, so they come as options or in a major version:
+Three changes would alter stated behaviour, so they come as options or in a major version:
 
+- Removing `#[lithia::main]`, once tasks lithia did not start can form batches too (3.5, 6.2, 17).
 - Rewiring a reclaimed node to new parents, which needs a dynamic topological order, such as Pearce and Kelly's, in place of `NodeId` order; today new parents give a new node (10.1).
 - Type-directed classification of captures inside containers, so a handle in a captured `Vec` can be read-only, once specialization or a stable equivalent allows it (4.2).
 

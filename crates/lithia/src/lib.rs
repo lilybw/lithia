@@ -58,6 +58,10 @@ pub mod __private {
         HandleId, Inputs, KeyRef, KeyValue, NodeKey, Probe, ProbeViaArc, ProbeViaEq, ProbeViaHandle, ProbeViaOpaque,
         Probed, Reclaim, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
     };
+    pub use crate::expand::made::{
+        Await, Call, CallAwait, GivenInit, InitFor, KeyedSource, Made, Named, NoInit, NoInitGiven, SourceViaAwait,
+        SourceViaCall, SourceViaCallAwait, SourceViaValue, Value, Valued, source_made,
+    };
     pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny};
     pub use crate::handles::NodeHandle;
     pub use crate::options::{

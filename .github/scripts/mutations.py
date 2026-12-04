@@ -393,6 +393,13 @@ MUTATIONS: list[Mutation] = [
         "    let told: Stamp = header.tell(|| false);\n",
         "edge", "a_reader_of_status_sees_an_async_cell_pending_then_ready",
     ),
+    Mutation(
+        "N1", "A value in parentheses passed on with them, so `unused_parens` fires in the caller's code",
+        "crates/macro/src/node/mod.rs",
+        "        Expr::Paren(paren) => &paren.expr,\n        _ => value,\n",
+        "        _ => value,\n",
+        "compile", "compile_errors",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
@@ -400,6 +407,7 @@ SUITES: dict[str, list[str]] = {
     "deep_chain": ["-p", "lithia-test", "--test", "deep_chain"],
     "loom": ["-p", "lithia-test", "--test", "loom", "--release"],
     "lib": ["-p", "lithia-core", "--lib"],
+    "compile": ["-p", "lithia-validation", "--test", "compile"],
 }
 
 

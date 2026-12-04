@@ -1,0 +1,209 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! What a source node's value becomes: itself, the result of the function it names, or the output of
+//! its future (spec §3.1). The value's type decides, through the layered probes below.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use crate::expand::capture::Captured;
+use crate::expand::create::{source, source_async};
+use crate::expand::traits::InitDefault;
+use crate::handles::SourceNode;
+use crate::options::{Equals, Implicit, Options};
+use crate::{NodeValue, Site};
+
+/// A source node's first value: ready now, or the output of a future, pending with an initial value.
+#[doc(hidden)]
+pub enum Made<K> {
+    Ready(K),
+    Later(K, Pin<Box<dyn Future<Output = K> + Send>>),
+}
+
+/// A value written as a bare name, which may name a function to call. `(&&&&Named(&f)).__lithia_kind()`
+#[doc(hidden)]
+pub struct Named<'a, T>(pub &'a T);
+
+/// Any other value, which may be a future to await. `(&&&&Valued(&v)).__lithia_kind()`
+#[doc(hidden)]
+pub struct Valued<'a, T>(pub &'a T);
+
+/// The kind of a function without parameters that returns a future: call it, then await.
+#[doc(hidden)]
+pub struct CallAwait;
+
+/// The kind of a function without parameters: call it.
+#[doc(hidden)]
+pub struct Call;
+
+/// The kind of a future: await it.
+#[doc(hidden)]
+pub struct Await;
+
+/// The kind of any other value: keep it.
+#[doc(hidden)]
+pub struct Value;
+
+/// First choice for a name: a function without parameters returning a future.
+#[doc(hidden)]
+pub trait SourceViaCallAwait {
+    fn __lithia_kind(&self) -> CallAwait {
+        CallAwait
+    }
+}
+
+impl<F, O> SourceViaCallAwait for &&&Named<'_, F>
+where
+    F: FnOnce() -> O,
+    O: Future,
+{
+}
+
+/// Second choice for a name: a function without parameters.
+#[doc(hidden)]
+pub trait SourceViaCall {
+    fn __lithia_kind(&self) -> Call {
+        Call
+    }
+}
+
+impl<F, R> SourceViaCall for &&Named<'_, F> where F: FnOnce() -> R {}
+
+/// A future, named or not.
+#[doc(hidden)]
+pub trait SourceViaAwait {
+    fn __lithia_kind(&self) -> Await {
+        Await
+    }
+}
+
+impl<T: Future> SourceViaAwait for &Named<'_, T> {}
+impl<T: Future> SourceViaAwait for &Valued<'_, T> {}
+
+/// Last choice: the value itself.
+#[doc(hidden)]
+pub trait SourceViaValue {
+    fn __lithia_kind(&self) -> Value {
+        Value
+    }
+}
+
+impl<T> SourceViaValue for Named<'_, T> {}
+impl<T> SourceViaValue for Valued<'_, T> {}
+
+/// `init` was left out.
+#[doc(hidden)]
+pub struct NoInit;
+
+/// `init = …`, evaluated only for a node that starts pending.
+#[doc(hidden)]
+pub struct GivenInit<F>(pub F);
+
+/// Refuses `init` where the node starts with its value.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`init` applies to derived nodes and async source nodes; a source node starts with its value",
+    label = "this value is ready when the node is created",
+    note = "an async function or a future given to `node!` makes an async source node, which takes `init`"
+)]
+pub trait NoInitGiven {}
+
+impl NoInitGiven for NoInit {}
+
+/// The value an awaited source node starts with: `init`, or `K::default()` (spec §4.4).
+#[doc(hidden)]
+pub trait InitFor<K> {
+    fn __lithia_init(self) -> K;
+}
+
+impl<K: InitDefault> InitFor<K> for NoInit {
+    fn __lithia_init(self) -> K {
+        K::__lithia_init()
+    }
+}
+
+impl<K, F: FnOnce() -> K> InitFor<K> for GivenInit<F> {
+    fn __lithia_init(self) -> K {
+        (self.0)()
+    }
+}
+
+impl CallAwait {
+    pub fn __lithia_make<F, O, I>(self, f: F, init: I) -> Made<O::Output>
+    where
+        F: FnOnce() -> O,
+        O: Future + Send + 'static,
+        I: InitFor<O::Output>,
+    {
+        let start: O::Output = init.__lithia_init();
+        Made::Later(start, Box::pin(f()))
+    }
+}
+
+impl Call {
+    pub fn __lithia_make<F, R, I>(self, f: F, _init: I) -> Made<R>
+    where
+        F: FnOnce() -> R,
+        I: NoInitGiven,
+    {
+        Made::Ready(f())
+    }
+}
+
+impl Await {
+    pub fn __lithia_make<T, I>(self, future: T, init: I) -> Made<T::Output>
+    where
+        T: Future + Send + 'static,
+        I: InitFor<T::Output>,
+    {
+        let start: T::Output = init.__lithia_init();
+        Made::Later(start, Box::pin(future))
+    }
+}
+
+impl Value {
+    pub fn __lithia_make<T, I: NoInitGiven>(self, value: T, _init: I) -> Made<T> {
+        Made::Ready(value)
+    }
+}
+
+/// The value a keyed source node holds: a value, or a function's result; a future cannot be keyed.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`key` keeps a source node made from a value or a function's result, not from a future",
+    label = "this value is awaited",
+    note = "write `node!(async {{ … .await }}, key = …)` to key a node fed by a future"
+)]
+pub trait KeyedSource<T> {
+    type Value;
+    fn __lithia_keyed(self, value: T) -> Self::Value;
+}
+
+impl<T> KeyedSource<T> for Value {
+    type Value = T;
+    fn __lithia_keyed(self, value: T) -> T {
+        value
+    }
+}
+
+impl<F: FnOnce() -> R, R> KeyedSource<F> for Call {
+    type Value = R;
+    fn __lithia_keyed(self, f: F) -> R {
+        f()
+    }
+}
+
+/// Creates a source node from a value made ready or pending (spec §3.1, §8).
+#[doc(hidden)]
+pub fn source_made<K: NodeValue>(
+    site: &'static Site,
+    made: Made<K>,
+    options: Options<K>,
+    implicit: impl FnOnce(Implicit<K>) -> Option<Equals<K>>,
+) -> SourceNode<K> {
+    match made {
+        Made::Ready(value) => source(site, value, options, implicit),
+        Made::Later(start, future) => source_async(site, &Captured::default(), start, future, options, implicit),
+    }
+}

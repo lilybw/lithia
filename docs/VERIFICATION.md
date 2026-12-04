@@ -177,7 +177,8 @@ changes a run absorbed and W21 a commit's stamp; F1–F5 and F7 the fast path an
 C1 a reused run control, B1–B2 tokens held inline, S1–S3 support's walks, M1 a sweep's marks, R1–R4 rises
 and falls without the sweep lock, K1–K3 the wakes that end a stopped, retired or freed run, Q1–Q3 the
 comparator a node takes by default, D1–D2 the drop threads and the runtime drops run in, and P1–P8 ports: the
-filtered releases, readers of some ports, and the status and failure the reserved ports tell. Two survive,
+filtered releases, readers of some ports, and the status and failure the reserved ports tell; N1 the
+parentheses `node!` drops from a value it keeps. Two survive,
 both equivalent to the original: W3 releases a write to a child linked after the write's framing, which
 waits on the written node only through an entry, run or handover of that node that releases it as well, so
 the child reads the same value whichever release comes first; F5 runs the kept share once either way.
