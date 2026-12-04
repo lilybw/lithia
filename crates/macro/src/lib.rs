@@ -11,6 +11,8 @@ use proc_macro::TokenStream;
 mod attrs;
 mod captures;
 mod node;
+#[cfg(all(test, feature = "rc3"))]
+mod rc3;
 #[cfg(test)]
 mod snapshots;
 
