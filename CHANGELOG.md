@@ -19,6 +19,12 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 3.7, 2, 3.1–3.3, 4.1, 4.4–4.6 | rc.3, specified ahead of the code: outputs that are nodes, fed by `emit`; a source body run at creation; nodes of fields, each field any `node!` form naming the fields before it; dependencies on outputs, `\|b.c\|`, and `as`; per-output options; the bundle `node!` returns; Cases BZ–CH | design |
+| 3.1 | A node given as the value of `node!` is that node; `node!((handle))` holds one (Case CE) | design |
+| 3.1, 3.7, 4.6 | `\|x\| name { … }` declares an output with a body; a struct literal returned from a body is written in parentheses (Case CF) | design |
+| 5.2, 5.3, 6.1, 8 | Outputs share their node's status and are pending until first emitted; a write to a source output supersedes nothing, and the body's emits take precedence over it | design |
+| 7.6 | Ports keep outputs: an output's value in an `Arc` of its own, only the written ports compared, any number of ports | design |
+| 13, 16, 17 | Cases BZ–CH added, failing until rc.3 lands; the roadmap keeps the dereferenced read and writable derived outputs; nested outputs are an open question | design |
 | 16 | Roadmap: nodes declared inside nodes in place of ports through `node!`: outputs that are nodes, `emit`, a source body run at creation, fields that see the fields before them, outside writes that never stop the body, any number of outputs | design |
 | 16 | Roadmap: an output as a dependency, `node!(\|b.c\| …)`, depends on that output alone; `as` renames it for the body | design |
 | 16 | Roadmap, before 1.0.0: `\|x\| name { … }` reads as an output with a body, struct literals in parentheses; a node given bare to `node!` is that node, `node!((handle))` holds one; a dependency's read dereferenced by the macro | design |
