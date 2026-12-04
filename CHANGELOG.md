@@ -22,6 +22,7 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 | 3.7, 2, 3.1–3.3, 4.1, 4.4–4.6 | rc.3, specified ahead of the code: outputs that are nodes, fed by `emit`; a source body run at creation; nodes of fields, each field any `node!` form naming the fields before it; dependencies on outputs, `\|b.c\|`, and `as`; per-output options; the bundle `node!` returns; Cases BZ–CH | design |
 | 3.1 | A node given as the value of `node!` is that node; `node!((handle))` holds one (Case CE) | design |
 | 3.7 | A source body's run at creation is part of no batch: its emits are the outputs' first values, and a write after `node!` returns replaces them (Case CB) | rc.3's tests |
+| 3.7, 11.4 | Outputs in the TLA+ model: feeds written without stopping, superseded emits discarded, readers failed with their node through any output, a reader's last run on whole items | TLA+ |
 | 3.1, 3.7, 4.6 | `\|x\| name { … }` declares an output with a body; a struct literal returned from a body is written in parentheses (Case CF) | design |
 | 5.2, 5.3, 6.1, 8 | Outputs share their node's status and are pending until first emitted; a write to a source output supersedes nothing, and the body's emits take precedence over it | design |
 | 7.6 | Ports keep outputs: an output's value in an `Arc` of its own, only the written ports compared, any number of ports | design |
