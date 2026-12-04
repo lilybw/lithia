@@ -151,7 +151,8 @@ async fn case_cc_fields_are_nodes_naming_the_fields_before_them() {
     assert_eq!(*one.b.get(), 6);
 }
 
-// Case CD: a dependency on an output reruns only when that output changes; `as` renames it for the body.
+// Case CD: a dependency on an output reruns only when that output changes, and one on the node only when
+// its own value does; `as` renames an output for the body.
 #[lithia::test]
 async fn case_cd_a_dependency_on_an_output_reads_that_output_alone() {
     let n: SourceNode<u32> = node!(1);
@@ -177,6 +178,22 @@ async fn case_cd_a_dependency_on_an_output_reads_that_output_alone() {
     lithia::flush().await;
     assert_eq!((runs(&direct), runs(&renamed)), (2, 2));
     assert_eq!((*x.get(), *y.get(), *b.get()), (0, 1, 40));
+    let hundreds = node!(|n| (exact) {
+        emit { exact: *n.get() };
+        *n.get() / 100
+    });
+    let whole: Arc<AtomicU32> = counter();
+    let _z: DerivedNode<u32> = node!(|hundreds| {
+        whole.fetch_add(1, Ordering::SeqCst);
+        *hundreds.get()
+    });
+    lithia::flush().await;
+    n.set(5); // only the output changes: a dependency on the node itself does not rerun
+    lithia::flush().await;
+    assert_eq!((runs(&whole), *hundreds.exact.get()), (1, 5));
+    n.set(500);
+    lithia::flush().await;
+    assert_eq!(runs(&whole), 2);
 }
 
 // Case CE: a node given as the value of node! is that node; in parentheses it is held as a value.
@@ -214,8 +231,8 @@ async fn case_cf_a_name_and_a_block_declare_an_output() {
     assert_eq!(*point.get(), Point { x: 1, y: 0 });
 }
 
-// Case CG: an output is pending with init, or its type's default, until first emitted, unless a
-// top-level emit makes it never pending; outputs share their node's failure.
+// Case CG: an output is pending with init, or its type's default, until first emitted a different value,
+// unless a top-level emit makes it never pending; outputs share their node's failure, emitted or not.
 #[lithia::test]
 async fn case_cg_an_output_is_pending_until_first_emitted() {
     let n: SourceNode<u32> = node!(0);
@@ -232,15 +249,19 @@ async fn case_cg_an_output_is_pending_until_first_emitted() {
     assert_eq!(*g.always.get(), 0);
     assert!(matches!(lithia::status(&g.sometimes), Status::Pending));
     assert_eq!((*g.sometimes.get(), *g.defaulted.get()), (7, 0));
-    n.set(2);
-    lithia::flush().await;
-    assert!(matches!(lithia::status(&g.sometimes), Status::Ready));
-    assert_eq!((*g.sometimes.get(), *g.defaulted.get()), (2, 2));
-    n.set(5); // the body panics: every output fails with it
+    n.set(5); // the body panics: every output fails with it, emitted or not
     lithia::flush().await;
     for status in [lithia::status(&g.always), lithia::status(&g.sometimes), lithia::status(&g.defaulted)] {
         assert!(matches!(status, Status::Failed(_)));
     }
+    n.set(7); // `sometimes` is emitted its init: equal, so still pending
+    lithia::flush().await;
+    assert!(matches!(lithia::status(&g.sometimes), Status::Pending));
+    assert!(matches!(lithia::status(&g.defaulted), Status::Ready));
+    n.set(2);
+    lithia::flush().await;
+    assert!(matches!(lithia::status(&g.sometimes), Status::Ready));
+    assert_eq!((*g.sometimes.get(), *g.defaulted.get()), (2, 2));
 }
 
 // Case CH: a node of 200 outputs: a write of one runs only that output's readers.
