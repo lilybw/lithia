@@ -38,7 +38,11 @@ def once(binary: str, case: str, cpus: int) -> tuple[dict[str, float], dict[str,
             sys.exit(f"{binary} failed on {case} at {cpus} CPUs:\n{done.stderr[-2000:]}")
         document: dict[str, object] = json.loads(next(Path(scratch).glob("lithia/*.json")).read_text(encoding="utf-8"))
     entry: dict[str, object] = next(c for c in document["cases"] if c["name"] == case)  # type: ignore[attr-defined]
-    stats: dict[str, float] = {k: float(v) for k, v in entry["stats"].items()}  # type: ignore[attr-defined]
+    raw: dict[str, object] = entry["stats"]  # type: ignore[assignment]
+    stats: dict[str, float] = {k: float(v) for k, v in raw.items() if isinstance(v, (int, float))}
+    tail: object = raw.get("tail")
+    if isinstance(tail, dict):
+        stats["p99_ns"] = float(tail["p99_ns"])
     return stats, document["environment"]  # type: ignore[return-value]
 
 
@@ -66,7 +70,7 @@ def main(argv: list[str]) -> int:
                     environment = environment or env
                     runs.setdefault((case, n, side), []).append(stats)
     results: list[dict[str, object]] = []
-    print(f"{'case':10} {'CPUs':>4} {'BASE':>12} {'branch':>12} {'ratio':>7}")
+    print(f"{'case':17} {'CPUs':>4} {'BASE':>12} {'branch':>12} {'ratio':>7}   p99 BASE / branch, allocations")
     for case in cases:
         for n in cpus:
             sides: dict[str, dict[str, float]] = {}
@@ -74,13 +78,22 @@ def main(argv: list[str]) -> int:
                 each: list[dict[str, float]] = runs[(case, n, side)]
                 sides[side] = {"median_ns": statistics.median(s["median_ns"] for s in each),
                                "min_ns": min(s["min_ns"] for s in each), "max_ns": max(s["max_ns"] for s in each)}
+                # The tail and the allocations, as the median over repeats, where the runs recorded them.
+                for key in ("p99_ns", "allocations_per_iteration"):
+                    if all(key in s for s in each):
+                        sides[side][key] = statistics.median(s[key] for s in each)
             b: dict[str, float] = sides["base"]
             e: dict[str, float] = sides["branch"]
             overlap: bool = e["min_ns"] <= b["max_ns"] and b["min_ns"] <= e["max_ns"]
             ratio: float = e["median_ns"] / b["median_ns"]
             results.append({"case": case, "cpus": n, "base": b, "branch": e, "ratio": ratio, "within_noise": overlap})
-            print(f"{case:10} {n:>4} {b['median_ns'] / 1e3:10.1f}µs {e['median_ns'] / 1e3:10.1f}µs "
-                  f"{ratio:6.2f}{' ≈' if overlap else ''}", flush=True)
+            extra: str = ""
+            if "p99_ns" in b and "p99_ns" in e:
+                extra += f"   {b['p99_ns'] / 1e3:.1f} / {e['p99_ns'] / 1e3:.1f}µs"
+            if "allocations_per_iteration" in b and "allocations_per_iteration" in e:
+                extra += f", {b['allocations_per_iteration']:.1f} / {e['allocations_per_iteration']:.1f}"
+            print(f"{case:17} {n:>4} {b['median_ns'] / 1e3:10.1f}µs {e['median_ns'] / 1e3:10.1f}µs "
+                  f"{ratio:6.2f}{' ≈' if overlap else '  '}{extra}", flush=True)
     out: str | None = option(argv, "--out")
     if out:
         environment.pop("cpus", None)

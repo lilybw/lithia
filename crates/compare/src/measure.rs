@@ -16,7 +16,7 @@ const SAMPLE: Duration = Duration::from_millis(10);
 /// Iterations timed one by one, at most, and the time after which the pass stops early.
 const TAIL: usize = 2_000;
 const TAIL_TIME: Duration = Duration::from_millis(300);
-/// Iterations whose allocations are counted.
+/// Iterations whose allocations are counted, at most; as many as one sample takes, and at least 3.
 const COUNTED: u64 = 50;
 static FIXED: AtomicU64 = AtomicU64::new(0);
 static COUNTING: AtomicBool = AtomicBool::new(false);
@@ -67,7 +67,7 @@ fn count_from_zero() {
 }
 
 /// Stops counting; returns allocations and bytes per iteration over `iterations`.
-fn counted(iterations: u64) -> (f64, f64) {
+fn allocations_per(iterations: u64) -> (f64, f64) {
     COUNTING.store(false, Ordering::SeqCst);
     let per = |n: u64| -> f64 { n as f64 / iterations as f64 };
     (per(ALLOCATIONS.load(Ordering::Relaxed)), per(ALLOCATED.load(Ordering::Relaxed)))
@@ -145,13 +145,14 @@ pub fn sync(name: &str, expected: impl Fn(u64) -> u64, mut step: impl FnMut(u64)
         singles.push(start.elapsed().as_nanos() as f64);
         check(name, &expected, i, seen);
     }
+    let counted: u64 = iterations.clamp(3, COUNTED);
     count_from_zero();
     let mut seen: u64 = 0;
-    for _ in 0..COUNTED {
+    for _ in 0..counted {
         i += 1;
         seen = black_box(step(black_box(i)));
     }
-    let allocations: (f64, f64) = counted(COUNTED);
+    let allocations: (f64, f64) = allocations_per(counted);
     check(name, &expected, i, seen);
     stats(times, iterations, Some(tail(singles)), Some(allocations))
 }
@@ -191,13 +192,14 @@ pub async fn asynchronous(name: &str, expected: impl Fn(u64) -> u64, mut step: i
         singles.push(start.elapsed().as_nanos() as f64);
         check(name, &expected, i, seen);
     }
+    let counted: u64 = iterations.clamp(3, COUNTED);
     count_from_zero();
     let mut seen: u64 = 0;
-    for _ in 0..COUNTED {
+    for _ in 0..counted {
         i += 1;
         seen = black_box(step(black_box(i)).await);
     }
-    let allocations: (f64, f64) = counted(COUNTED);
+    let allocations: (f64, f64) = allocations_per(counted);
     check(name, &expected, i, seen);
     stats(times, iterations, Some(tail(singles)), Some(allocations))
 }
