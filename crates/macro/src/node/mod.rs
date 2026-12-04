@@ -54,9 +54,9 @@ pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
     let kind: TokenStream = quote! {{
         #[allow(unused_imports)]
         use ::lithia::__private::{
-            SourceViaAwait as _, SourceViaCall as _, SourceViaCallAwait as _, SourceViaValue as _,
+            SourceViaAwait as _, SourceViaCall as _, SourceViaCallAwait as _, SourceViaNode as _, SourceViaValue as _,
         };
-        (&&&&#probe(&__lithia_raw)).__lithia_kind()
+        (&&&&&#probe(&__lithia_raw)).__lithia_kind()
     }};
     let expansion: TokenStream = match (form, key) {
         (Form::Source(value), None) if probe.is_none() => {
@@ -75,7 +75,7 @@ pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
                 #site
                 let __lithia_raw = #value;
                 let __lithia_made = #kind.__lithia_make(__lithia_raw, #init_arg);
-                ::lithia::__private::source_made(&__LITHIA_SITE, __lithia_made, #options)
+                __lithia_made.__lithia_source(&__LITHIA_SITE, #options)
             }}
         }
         (Form::Source(value), Some(key)) => {

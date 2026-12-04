@@ -10,7 +10,7 @@ use std::pin::Pin;
 use crate::expand::capture::Captured;
 use crate::expand::create::{source, source_async};
 use crate::expand::traits::InitDefault;
-use crate::handles::SourceNode;
+use crate::handles::{Readable, SourceNode};
 use crate::options::{Equals, Implicit, Options};
 use crate::{NodeValue, Site};
 
@@ -21,13 +21,17 @@ pub enum Made<K> {
     Later(K, Pin<Box<dyn Future<Output = K> + Send>>),
 }
 
-/// A value written as a bare name, which may name a function to call. `(&&&&Named(&f)).__lithia_kind()`
+/// A value written as a bare name, which may name a function to call. `(&&&&&Named(&f)).__lithia_kind()`
 #[doc(hidden)]
 pub struct Named<'a, T>(pub &'a T);
 
-/// Any other value, which may be a future to await. `(&&&&Valued(&v)).__lithia_kind()`
+/// Any other value, which may be a future to await. `(&&&&&Valued(&v)).__lithia_kind()`
 #[doc(hidden)]
 pub struct Valued<'a, T>(pub &'a T);
+
+/// The kind of a node's handle or bundle: that node itself (spec §3.1).
+#[doc(hidden)]
+pub struct AsNode;
 
 /// The kind of a function without parameters that returns a future: call it, then await.
 #[doc(hidden)]
@@ -45,7 +49,18 @@ pub struct Await;
 #[doc(hidden)]
 pub struct Value;
 
-/// First choice for a name: a function without parameters returning a future.
+/// First choice: a node, given as the value, is that node (spec §3.1).
+#[doc(hidden)]
+pub trait SourceViaNode {
+    fn __lithia_kind(&self) -> AsNode {
+        AsNode
+    }
+}
+
+impl<N: Readable + Clone> SourceViaNode for &&&&Named<'_, N> {}
+impl<N: Readable + Clone> SourceViaNode for &&&&Valued<'_, N> {}
+
+/// Next choice for a name: a function without parameters returning a future.
 #[doc(hidden)]
 pub trait SourceViaCallAwait {
     fn __lithia_kind(&self) -> CallAwait {
@@ -165,6 +180,43 @@ impl Await {
 impl Value {
     pub fn __lithia_make<T, I: NoInitGiven>(self, value: T, _init: I) -> Made<T> {
         Made::Ready(value)
+    }
+}
+
+impl AsNode {
+    pub fn __lithia_make<N, I: NoInitGiven>(self, node: N, _init: I) -> NodeMade<N> {
+        NodeMade(node)
+    }
+}
+
+/// A node given as a source node's value, which `node!` returns as it is (spec §3.1).
+#[doc(hidden)]
+pub struct NodeMade<N>(N);
+
+impl<K> Made<K> {
+    /// The new source node, ready or pending (spec §3.1, §8).
+    pub fn __lithia_source(
+        self,
+        site: &'static Site,
+        options: Options<K>,
+        implicit: impl FnOnce(Implicit<K>) -> Option<Equals<K>>,
+    ) -> SourceNode<K>
+    where
+        K: NodeValue,
+    {
+        source_made(site, self, options, implicit)
+    }
+}
+
+impl<N: Readable> NodeMade<N> {
+    /// The node given, as it is; a node's options are its own (spec §3.1).
+    pub fn __lithia_source(
+        self,
+        _site: &'static Site,
+        _options: Options<N::Value>,
+        _implicit: impl FnOnce(Implicit<N::Value>) -> Option<Equals<N::Value>>,
+    ) -> N {
+        self.0
     }
 }
 

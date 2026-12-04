@@ -16,9 +16,9 @@
         let __lithia_raw = row . clone () ;
         :: lithia :: __private :: KeyedSource :: __lithia_keyed ({
             # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                SourceViaAwait as _ , SourceViaCall as _ , SourceViaCallAwait as _ , SourceViaValue as _ ,
+                SourceViaAwait as _ , SourceViaCall as _ , SourceViaCallAwait as _ , SourceViaNode as _ , SourceViaValue as _ ,
             } ;
-            (&& && :: lithia :: __private :: Valued (& __lithia_raw ) ) . __lithia_kind ()
+            (&& && & :: lithia :: __private :: Valued (& __lithia_raw ) ) . __lithia_kind ()
         } , __lithia_raw )
     } ;
     let __lithia_probe = {

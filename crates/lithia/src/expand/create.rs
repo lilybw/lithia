@@ -145,7 +145,8 @@ fn keep_lineage(header: &Header) {
     }
 }
 
-fn new_node<K: NodeValue>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn new_node<K: NodeValue>(
     site: &'static Site,
     kind: Kind,
     deps: &[NodeHandle],
@@ -153,6 +154,7 @@ fn new_node<K: NodeValue>(
     value: K,
     body: BodySlot<K>,
     mut options: Options<K>,
+    outputs: crate::graph::outputs::Outputs,
 ) -> TypedNodeRef<K> {
     let (key, inputs): (Option<Key>, Option<Inputs>) = match options.keyed.take() {
         None => (None, None),
@@ -179,6 +181,7 @@ fn new_node<K: NodeValue>(
     // A plain source whose values, comparator and key never drop off the protocol never uses its
     // runtime, so it takes no share of the handle's count, which every thread on the runtime changes.
     let needs_runtime: bool = kind != Kind::Source
+        || !outputs.is_empty()
         || key.is_some()
         || !crate::lifetime::drops::drops_inline::<K>()
         || options.equals.as_ref().is_some_and(Equals::owns_data);
@@ -196,7 +199,23 @@ fn new_node<K: NodeValue>(
     // The ports read of each parent: dependencies on ports of one parent merge into it (spec §7.6).
     // A child keeps the versions of each parent it reads some ports of, so a release filters on the
     // child's side and a parent's release is the same with ports or without.
-    let reads: Box<[Option<Read>]> = match options.reads.as_ref() {
+    // A dependency on an output reads that output's port, one on a host-node its own value's;
+    // both read the reserved ports too, so a host-node's failure reaches them (spec §3.7 rules 5, 7).
+    let hosted: Option<Vec<PortSet>> =
+        deps.iter().any(|dep: &NodeHandle| dep.1.is_some() || !dep.0.outputs().is_empty()).then(|| -> Vec<PortSet> {
+            deps.iter()
+                .map(|dep: &NodeHandle| -> PortSet {
+                    match dep.1 {
+                        Some(index) => crate::graph::outputs::port_of(index).union(PortSet::RESERVED),
+                        None if !dep.0.outputs().is_empty() => {
+                            crate::graph::outputs::own_port().union(PortSet::RESERVED)
+                        }
+                        None => dep.0.header().port_versions().map_or(PortSet::EMPTY, PortVersions::all),
+                    }
+                })
+                .collect()
+        });
+    let reads: Box<[Option<Read>]> = match options.reads.as_ref().or(hosted.as_ref()) {
         // A plain reader of a node with ports reads its value ports: a status told with a raised carry
         // is no change to it (spec §7.6, Reserved ports).
         None if parents.iter().all(|parent: &NodeRef| parent.header().port_versions().is_none()) => Box::new([]),
@@ -228,7 +247,10 @@ fn new_node<K: NodeValue>(
                 .collect()
         }
     };
-    let versions: Option<Arc<PortVersions>> = options.ports.map(|count: u8| Arc::new(PortVersions::new(count)));
+    // A host-node has a port for its own value and one per output (spec §7.6).
+    let ports_count: Option<u8> =
+        if outputs.is_empty() { options.ports } else { Some(crate::graph::outputs::port_count(outputs.len())) };
+    let versions: Option<Arc<PortVersions>> = ports_count.map(|count: u8| Arc::new(PortVersions::new(count)));
     let ports: Option<Box<Ports>> = Ports::boxed(versions, reads, kind != Kind::Source);
     let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
     let run: Option<Arc<RunControl>> = context::creating_run();
@@ -312,6 +334,7 @@ fn new_node<K: NodeValue>(
         value: ArcCell::new(Some(Arc::new(value))),
         body: Mutex::new(body),
         equals: options.equals.map(Mutex::new),
+        outputs,
     });
     let erased: NodeRef = node.clone();
     // A new child of ghosts is linked as disposal leaves a surviving one; with only ghosts for
@@ -363,6 +386,14 @@ fn new_node<K: NodeValue>(
     node
 }
 
+/// `block` boxed, ending the lease of the handles it took over when it ends (spec §4.2).
+pub(super) fn leased<K: NodeValue, F: Future<Output = K> + Send + 'static>(captured: &Captured, block: F) -> BoxFut<K> {
+    match captured.2.clone() {
+        Some(lease) => Box::pin(LeasedBlock { block, lease: EndsLease(lease) }),
+        None => Box::pin(block),
+    }
+}
+
 pin_project_lite::pin_project! {
     /// A one-shot block that ends its lease once dropped: fields drop in order, so the lease ends
     /// after what the block still owns (spec §4.2).
@@ -399,7 +430,16 @@ pub fn source<K: NodeValue>(
     implicit: impl FnOnce(Implicit<K>) -> Option<Equals<K>>,
 ) -> SourceNode<K> {
     SourceNode {
-        node: new_node(site, Kind::Source, &[], &Captured::default(), value, None, options.or_implicit(implicit)),
+        node: crate::place::Place::Node(new_node(
+            site,
+            Kind::Source,
+            &[],
+            &Captured::default(),
+            value,
+            None,
+            options.or_implicit(implicit),
+            Box::new([]),
+        )),
         internal: crate::handles::HandleCount::new(false),
     }
 }
@@ -424,7 +464,16 @@ where
         None => Box::pin(block),
     });
     SourceNode {
-        node: new_node(site, Kind::AsyncSource, &[], captured, init, Some(body), options.or_implicit(implicit)),
+        node: crate::place::Place::Node(new_node(
+            site,
+            Kind::AsyncSource,
+            &[],
+            captured,
+            init,
+            Some(body),
+            options.or_implicit(implicit),
+            Box::new([]),
+        )),
         internal: crate::handles::HandleCount::new(false),
     }
 }
@@ -454,7 +503,16 @@ where
     });
     let body: Body<K> = Body::OnceGen(start);
     SourceNode {
-        node: new_node(site, Kind::AsyncSource, &[], captured, init, Some(body), options.or_implicit(implicit)),
+        node: crate::place::Place::Node(new_node(
+            site,
+            Kind::AsyncSource,
+            &[],
+            captured,
+            init,
+            Some(body),
+            options.or_implicit(implicit),
+            Box::new([]),
+        )),
         internal: crate::handles::HandleCount::new(false),
     }
 }
@@ -477,7 +535,16 @@ where
 {
     let body: Body<K> = Body::Sync(Arc::new(body));
     DerivedNode {
-        node: new_node(site, Kind::Derived, deps, captured, init, Some(body), options.or_implicit(implicit)),
+        node: crate::place::Place::Node(new_node(
+            site,
+            Kind::Derived,
+            deps,
+            captured,
+            init,
+            Some(body),
+            options.or_implicit(implicit),
+            Box::new([]),
+        )),
         internal: crate::handles::HandleCount::new(false),
     }
 }
@@ -501,7 +568,16 @@ where
 {
     let body: Body<K> = Body::Async(Arc::new(move || -> BoxFut<K> { Box::pin(body()) }));
     DerivedNode {
-        node: new_node(site, Kind::Derived, deps, captured, init, Some(body), options.or_implicit(implicit)),
+        node: crate::place::Place::Node(new_node(
+            site,
+            Kind::Derived,
+            deps,
+            captured,
+            init,
+            Some(body),
+            options.or_implicit(implicit),
+            Box::new([]),
+        )),
         internal: crate::handles::HandleCount::new(false),
     }
 }
@@ -525,7 +601,16 @@ where
 {
     let body: Body<K> = Body::Gen(Arc::new(move |yielder: Yielder<K>| -> BoxFut<()> { Box::pin(body(yielder)) }));
     DerivedNode {
-        node: new_node(site, Kind::Derived, deps, captured, init, Some(body), options.or_implicit(implicit)),
+        node: crate::place::Place::Node(new_node(
+            site,
+            Kind::Derived,
+            deps,
+            captured,
+            init,
+            Some(body),
+            options.or_implicit(implicit),
+            Box::new([]),
+        )),
         internal: crate::handles::HandleCount::new(false),
     }
 }

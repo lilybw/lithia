@@ -330,7 +330,7 @@ mod tests {
         }
 
         fn node(&self) -> NodeRef {
-            self.node.node.clone()
+            self.node.node.erased()
         }
 
         /// A release from the node, which it holds, to no child.
@@ -364,8 +364,16 @@ mod tests {
 
         /// Asserts that every reference the step held is back and every token it held closed.
         fn returned(self) {
-            assert_eq!(Arc::strong_count(&self.node.node), 1, "the node is still referred to");
-            assert_eq!(Arc::weak_count(&self.node.node), 0, "the node is still referred to weakly");
+            assert_eq!(
+                Arc::strong_count(self.node.node.typed().expect("a node's own handle")),
+                1,
+                "the node is still referred to"
+            );
+            assert_eq!(
+                Arc::weak_count(self.node.node.typed().expect("a node's own handle")),
+                0,
+                "the node is still referred to weakly"
+            );
             for control in &self.controls {
                 assert_eq!(Arc::strong_count(control), 1, "a run's control is still referred to");
             }

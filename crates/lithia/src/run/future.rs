@@ -214,7 +214,10 @@ impl<K: NodeValue> RunFuture<K> {
         }
 
         shared.begin_poll();
+        let host: bool = !typed.outputs.is_empty();
         let outcome: Outcome = context::entered(frame, || {
+            // A host-node's emits are collected over the poll and publish at its end (spec §3.7 rule 2).
+            let sink: Option<crate::graph::outputs::Sink> = host.then(crate::graph::outputs::Sink::enter);
             let polled: Result<Polled<K>, PanicPayload> = {
                 let _paused: crate::exec::fast_path::Paused = crate::exec::fast_path::pause();
                 // A panic in the body ends the run and fails its node (spec §9.1).
@@ -225,12 +228,36 @@ impl<K: NodeValue> RunFuture<K> {
                     RunState::Init | RunState::Done => Poll::Ready(None),
                 }))
             };
+            let emits: crate::graph::outputs::Emits =
+                sink.as_ref().map(crate::graph::outputs::Sink::take).unwrap_or_default();
+            drop(sink);
+            let published = |own: Option<K>, emits: crate::graph::outputs::Emits| -> Result<(), PanicPayload> {
+                catch_unwind(AssertUnwindSafe(|| {
+                    if host {
+                        typed.publish_host(shared, own, emits)
+                    } else if let Some(own) = own {
+                        typed.publish(shared, own)
+                    }
+                }))
+            };
             match polled {
-                Ok(Poll::Ready(Some(value))) => match catch_unwind(AssertUnwindSafe(|| typed.publish(shared, value))) {
+                Ok(Poll::Ready(Some(value))) => match published(Some(value), emits) {
                     Ok(()) => Outcome::Ended,
                     Err(panic) => Outcome::Panicked(panic_message(&*panic)),
                 },
-                Ok(Poll::Ready(None)) => Outcome::Ended,
+                Ok(Poll::Ready(None)) if emits.is_empty() => Outcome::Ended,
+                Ok(Poll::Ready(None)) => match published(None, emits) {
+                    Ok(()) => Outcome::Ended,
+                    Err(panic) => Outcome::Panicked(panic_message(&*panic)),
+                },
+                Ok(Poll::Pending) if !emits.is_empty() => match published(None, emits) {
+                    // Emits of a poll that suspends publish as a yield would (spec §3.7 rule 2).
+                    Ok(()) => {
+                        shared.yielded.store(false, Ordering::SeqCst);
+                        Outcome::Yielded
+                    }
+                    Err(panic) => Outcome::Panicked(panic_message(&*panic)),
+                },
                 Ok(Poll::Pending) => {
                     if shared.yielded.swap(false, Ordering::SeqCst) {
                         Outcome::Yielded
@@ -296,6 +323,27 @@ impl<K: NodeValue> Drop for RunFuture<K> {
 }
 
 impl<K: NodeValue> Node<K> {
+    /// Publishes an item of a host-node's `run`, its own value if it has one and the outputs it
+    /// emitted, unless the run was superseded, whose emits are discarded (spec §3.7 rule 2).
+    pub(crate) fn publish_host(&self, run: &RunControl, own: Option<K>, emits: crate::graph::outputs::Emits) {
+        let header: &Header = &self.header;
+        let mut displaced: Displaced<K> = Displaced::default();
+        let mut left: crate::graph::outputs::Displaced = Vec::new();
+        let mut superseded: Option<crate::graph::outputs::Emits> = None;
+        {
+            let _write: MutexGuard<'_, ()> = header.write.lock();
+            if !run.is_cancelled() && header.runs.load(Ordering::SeqCst) == run.id() && !header.is_ghost() {
+                let _ = self.land_item(own, emits, Commit::Item(run), &mut displaced, &mut left);
+            } else {
+                displaced.discarded = own;
+                superseded = Some(emits);
+            }
+        }
+        drop(superseded);
+        displaced.release(header.runtime.as_ref());
+        crate::graph::outputs::release(&self.outputs, left, header.runtime.as_ref());
+    }
+
     /// Publishes an item of `run`, unless the run was superseded (spec §6.4, §7.3 item 4).
     pub(crate) fn publish(&self, run: &RunControl, value: K) {
         let header: &Header = &self.header;

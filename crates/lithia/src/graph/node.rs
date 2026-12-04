@@ -18,6 +18,7 @@ use crate::access::ports::PortSet;
 use crate::context::ClosureGuard;
 use crate::graph::epoch::Tokens;
 use crate::graph::ids::Stamp;
+use crate::graph::outputs::{Emits, Outputs};
 use crate::lifetime::teardown::{Detached, detach};
 use crate::options::Equals;
 use crate::run::Yielder;
@@ -80,6 +81,8 @@ pub(crate) struct Node<K: NodeValue> {
     pub(crate) body: Mutex<BodySlot<K>>,
     /// Empty without `equals`; a reclaiming creation replaces it (spec §10.1, Keyed nodes).
     pub(crate) equals: Option<EqualsCell<K>>,
+    /// Its outputs, for a host-node; their values are ports 1 and up of its value (spec §3.7, §7.6).
+    pub(crate) outputs: Outputs,
 }
 
 impl<K: NodeValue> Node<K> {
@@ -117,6 +120,8 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     fn release_payload(&self);
     /// The node as `Any`, to recover its value type.
     fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync>;
+    /// Its outputs, empty unless it is a host-node (spec §3.7).
+    fn outputs(&self) -> &Outputs;
 }
 
 impl<K: NodeValue> AnyNode for Node<K> {
@@ -130,6 +135,10 @@ impl<K: NodeValue> AnyNode for Node<K> {
 
     fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
         self
+    }
+
+    fn outputs(&self) -> &Outputs {
+        &self.outputs
     }
 
     fn spawn_run(self: Arc<Self>) {
@@ -168,6 +177,9 @@ impl<K: NodeValue> AnyNode for Node<K> {
         let body: BodySlot<K> = self.body.lock().take();
         if let Some(body) = body {
             crate::lifetime::drops::drop_later(body, self.header.runtime.as_ref());
+        }
+        for output in self.outputs.iter() {
+            output.release(self.header.shape.ghost_fails(), self.header.runtime.as_ref());
         }
     }
 }
@@ -209,7 +221,7 @@ const IN_PLACE_LIMIT: usize = 32;
 /// Takes a change's stamp and makes it the version of the node and of its `changed` ports; called
 /// with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
 #[inline]
-fn stamp_version(header: &Header, changed: PortSet) -> Stamp {
+pub(crate) fn stamp_version(header: &Header, changed: PortSet) -> Stamp {
     let stamp: Stamp = crate::graph::ids::stamp();
     debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
     // A port's stamp lands before the node's, which releases read after it (spec §7.6).
@@ -257,6 +269,8 @@ impl<K: NodeValue> Node<K> {
             displaced.discarded = Some(next);
             return None;
         }
+        // A host-node's own value is one of its ports, its outputs the others (spec §7.6).
+        let changed: PortSet = if self.outputs.is_empty() { changed } else { crate::graph::outputs::own_port() };
         if let Commit::Write = commit {
             // A write is a run whose only item is the new value.
             header.runs.advance(Ordering::SeqCst);
@@ -291,6 +305,69 @@ impl<K: NodeValue> Node<K> {
         let (previous, taken): (Option<Arc<K>>, Stamp) = self.value.swap_then(Some(Arc::new(next)), &stamp);
         displaced.previous = previous;
         taken
+    }
+
+    /// Lands an item of a host-node: the outputs it emits first, then its own value if it has one,
+    /// all under one stamp; the stamp, or none if nothing changed (spec §3.7 rule 2, §7.6).
+    pub(crate) fn land_item(
+        &self,
+        own: Option<K>,
+        emits: Emits,
+        commit: Commit<'_>,
+        displaced: &mut Displaced<K>,
+        left: &mut crate::graph::outputs::Displaced,
+    ) -> Option<Stamp> {
+        let header: &Header = &self.header;
+        let mut changed: PortSet = PortSet::EMPTY;
+        let mut touched: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
+        for emit in emits {
+            let Some(cell) = self.outputs.get(emit.index as usize) else {
+                continue;
+            };
+            if cell.land_any(emit.value, left) {
+                changed = changed.union(crate::graph::outputs::port_of(emit.index));
+                touched.push(emit.index);
+            }
+        }
+        if let Commit::Item(_) = commit {
+            header.clear_bits(phase::PENDING);
+        }
+        let stamp: Stamp = match own {
+            Some(next) => {
+                let (equal, shared): (bool, bool) = match self.comparator() {
+                    Some(equals) => match self.value.load_full() {
+                        Some(current) => {
+                            let _guard: ClosureGuard = ClosureGuard::enter();
+                            let equal: bool = equals.changed(&current, &next).is_empty();
+                            (equal, Arc::strong_count(&current) > 2)
+                        }
+                        None => (false, true),
+                    },
+                    None => (false, false),
+                };
+                if equal {
+                    displaced.discarded = Some(next);
+                    if changed.is_empty() {
+                        return None;
+                    }
+                    stamp_version(header, changed)
+                } else {
+                    let all: PortSet = changed.union(crate::graph::outputs::own_port());
+                    let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, all));
+                    header.notify_changes();
+                    stamp
+                }
+            }
+            None if changed.is_empty() => return None,
+            None => stamp_version(header, changed),
+        };
+        if let Commit::Item(run) = commit {
+            run.note_stamp(stamp);
+        }
+        for index in touched {
+            self.outputs[index as usize].notify();
+        }
+        Some(stamp)
     }
 
     pub(crate) fn is_unit() -> bool {

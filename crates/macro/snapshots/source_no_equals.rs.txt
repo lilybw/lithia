@@ -13,9 +13,9 @@
     let __lithia_raw = 0 ;
     let __lithia_made = {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
-            SourceViaAwait as _ , SourceViaCall as _ , SourceViaCallAwait as _ , SourceViaValue as _ ,
+            SourceViaAwait as _ , SourceViaCall as _ , SourceViaCallAwait as _ , SourceViaNode as _ , SourceViaValue as _ ,
         } ;
-        (&& && :: lithia :: __private :: Valued (& __lithia_raw ) ) . __lithia_kind ()
+        (&& && & :: lithia :: __private :: Valued (& __lithia_raw ) ) . __lithia_kind ()
     } . __lithia_make (__lithia_raw , :: lithia :: __private :: NoInit ) ;
-    :: lithia :: __private :: source_made (& __LITHIA_SITE , __lithia_made , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , :: lithia :: __private :: no_implicit )
+    __lithia_made . __lithia_source (& __LITHIA_SITE , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , :: lithia :: __private :: no_implicit )
 }
