@@ -1,7 +1,14 @@
 # Contributing to lithia
 
-The [design spec](https://lilybw.com/lithia/spec/) defines how lithia behaves, so most of this is about
-keeping the code, the tests and the spec in step.
+The design spec defines how lithia behaves, so most of this is about keeping the code, the tests and the
+spec in step. It comes in two versions:
+
+- **In development:** [lilybw.com/lithia/versions/dev/spec/](https://lilybw.com/lithia/versions/dev/spec/),
+  the spec as it stands on `research-and-development`, rebuilt on every push there. This is the one to
+  work against: its source is [`docs/spec/`](docs/spec/) on that branch, and its roadmap (§16) says what
+  is coming next.
+- **Released:** [lilybw.com/lithia/spec/](https://lilybw.com/lithia/spec/), the spec of the latest
+  release on crates.io; `?v=<version>` gives an older one.
 
 ## How a change lands
 
@@ -66,7 +73,7 @@ publishes a release candidate, which Cargo picks only when asked for it.
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |
 | `crates/bench` | `lithia-bench` | The spec's benchmarks (§15) |
 | `crates/compare` | `lithia-compare` | lithia beside Leptos, Dioxus and Sycamore in the same cases; a workspace of its own, so other builds never compile those libraries |
-| `docs/spec` | | The design spec, current version |
+| `docs/spec` | | The design spec; on `research-and-development`, the version in development |
 | `docs/tla` | | The TLA+ models of the scheduling protocol and of node lifetimes, and their TLC models |
 | `docs/comparative` | | Each machine's comparison results and charts, and their index |
 | `docs/design` | | Design studies and reviews behind parts of the spec |
