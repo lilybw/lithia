@@ -23,9 +23,14 @@ let derived = node!(|input| (out_a, out_b) {
 let source = node!((out_a { init: 0 }, out_b { init: 0 }) { emit { out_a: 3, out_b: 4 } });
 // source: SourceNode<()>, with source.out_a and source.out_b: SourceNode<i32>, already 3 and 4
 
-// Fields: each one a node, given by a value or by any node! form.
+// Fields: each one a node, given by a value or by any node! form; no body of its own.
 let a = node!(b: node!(5), c: 3);              // a.b and a.c: SourceNode<i32>
 let a = node!(b: 5);                           // the same as node!(node!(b: 5))
+let r = node!(w: 2, h: 3, area: node!(|w, h| *w.get() * *h.get()));   // a field reads earlier ones
+
+// A single output, written without parentheses.
+let b = node!(|a| out_a_of_b { emit { out_a_of_b: *a.get() + 1 } });
+let p = node!(|a| (Point { x: *a.get(), y: 0 }));   // a struct literal returned: in parentheses
 
 // An output as a dependency, and renamed for the body (roadmap, spec §16).
 let x = node!(|a.c| *a.c.get() * 2);
@@ -45,13 +50,15 @@ Form       = Value                                  (* a source node of a value,
            | Params [ Outputs ] Body ;              (* a derived node *)
 
 Fields     = Field { "," Field } ;
-Field      = Name ":" Expr ;                        (* a value, as node!(Expr) takes it, or a node *)
+Field      = Name ":" Expr ;                        (* a value, as node!(Expr) takes it, or a node;
+                                                       Expr may name earlier fields *)
 
 Params     = [ "async" ] [ "move" ] "|" Param { "," Param } [ "," ] "|" ;   (* at least one *)
 Param      = Path [ "as" Name ] [ ":" Type ] ;      (* `as` is on the roadmap *)
 Path       = Name { "." Name } ;                    (* a node, or an output of one *)
 
-Outputs    = "(" Output { "," Output } [ "," ] ")" ;
+Outputs    = Name                                   (* one output, where a block follows *)
+           | "(" Output { "," Output } [ "," ] ")" ;
 Output     = Name [ "{" OutOption { "," OutOption } [ "," ] "}" ] ;
 OutOption  = Name ":" Expr ;                        (* init, equals; as on a node *)
 
@@ -65,9 +72,13 @@ Emit       = "emit" "{" Name ":" Expr { "," Name ":" Expr } [ "," ] "}" ;   (* a
 - An output list counts as one only where a block follows it. `node!((a, b))` and
   `node!((Point { x: 0 }, Size { w: 1 }))` stay source nodes of a tuple, as today; neither was valid input
   with a block after it, so no existing call changes meaning.
-- After `Params`, a parenthesised list followed by a block is an output list; `|x| (a, b)` with no block
-  stays a closure returning a tuple. A single output needs its parentheses too: `|x| out { … }` is already
-  a closure returning the struct literal `out { … }`.
+- After `Params`, a name or a parenthesised list followed by a block is an output list: `|x| out { … }`
+  has the output `out`. A struct literal returned from a closure is written in parentheses,
+  `|x| (Point { … })`. This inverts Rust's reading of `|x| out { … }` (decided); none of lithia's 1 417
+  `node!` calls returns an unparenthesised struct literal. Where the braces hold what only a struct
+  literal can (`name: value` pairs, `..base`), the macro says to add the parentheses; `|x| out {}` and
+  `|x| out { y }` read both ways and are outputs.
+- `|x| out` and `|x| (a, b)` without a block stay closures returning `out` and a tuple.
 - Fields and options differ by `:` and `=`: `node!(b: 5, c: 3, key = id)`. An output's options are written
   `name: value`, a node's `name = value`.
 - `emit` names only declared outputs, each at most once per `emit`.
@@ -83,7 +94,7 @@ is both, with the record's fields and the node's operations.
 | `v : τ` | `Source⟨τ⟩` |
 | `f : () → τ` named bare | `Source⟨τ⟩`, `f` called at creation |
 | `v : Future⟨τ⟩`, or `f : () → Future⟨τ⟩` named bare | `Source⟨τ⟩`, pending until the future completes |
-| `n : Source⟨τ⟩` or `Derived⟨τ⟩` named bare | `n` itself (open point 2) |
+| `n : Source⟨τ⟩` or `Derived⟨τ⟩` named bare | `n` itself |
 | `(v)` | `Source⟨typeof v⟩`, kept as it is |
 | `f₁: e₁, …, fₘ: eₘ` | `Source⟨()⟩ ∧ { fⱼ: node!(eⱼ) }` |
 | `\|p₁ … pₙ\| b`, with `pᵢ : Readable⟨σᵢ⟩` and `b : τ` | `Derived⟨τ⟩` |
@@ -123,8 +134,18 @@ several nodes.
    async body leaves the node pending.
 8. **The derived form's body runs as any derived node's does:** first once its creation is delivered, then
    whenever a dependency changes.
-9. **A node given bare is that node**, as a function given bare is called and a future given bare is
-   awaited: `node!(node!(b: 5))` is `node!(b: 5)`; in parentheses it would stay a value (open point 2).
+9. **A node given bare is that node** (decided), as a function given bare is called and a future given
+   bare is awaited: `node!(node!(b: 5))` is `node!(b: 5)`. A node that holds a handle is written
+   `node!((handle))`, the rarer case, escaped as functions and futures are. Today `node!(handle)` makes a
+   node holding the handle, so this changes stated behaviour.
+10. **The fields form has no body of its own** (decided): `node!(b: …, c: …)` is its fields, each any
+   `node!` form, and a value of `()`.
+11. **A field may depend on fields before it, by name**, as a later `let` sees an earlier one: in
+   `node!(w: 2, h: 3, area: node!(|w, h| …))` the names `w` and `h` in `area` are the fields, shadowing any
+   outer `w` and `h`. Only earlier fields can be named, so the fields cannot form a cycle, and a field's
+   parents are created before it, as spec §5.1's order of ids requires. A field with a body is a node of
+   its own; fields that are plain values can still share one node underneath (ports, O11). Nothing costs
+   more when it runs: the macro binds the names.
 
 **Seeing that a body emits an output.** Synchronous or async is known from the tokens (`async`, `.await`),
 and for a function or future from its type, as `node!(func)` already tells them apart. An output is seen
@@ -149,21 +170,20 @@ must rewrite `?` and early returns; it is worth it only if the conservative rule
   and an output index: 16 bytes instead of 8, and a branch in each read. `get()` returns a `Ref<τ>`, an
   `Arc` underneath (`Ref::into_arc`), so each output's value lives in an `Arc` of its own: a cell per
   output inside the node's one value, replaced together by each item. That settles D2 for outputs.
-- `|b.c|` gives the body `b`, through which `b.c` is read; `|b.c as c|` gives it `c`.
+- `|b.c|` depends on the output `c` alone (decided): the node reruns when `c` changes, not when `b`'s
+  own value does; `b` is held alive and its status is `c`'s. The body reads it as `b.c`; `|b.c as c|`
+  names it `c` (roadmap, spec §16).
+- A dependency read without `.get()` (roadmap, spec §16): `node!(|count| count + 1)`, the macro inserting
+  the read and the dereference.
 
 ## Open points
 
-1. **What `|b.c|` depends on.** Either the output `c` alone, with `b` only reachable in the body; or `c`
-   and `b`'s own value, so the node reruns when either changes. Both hold `b` alive and share its status.
-2. **`node!(handle)` returns the handle** (rule 9). Today it makes a source node holding the handle; that
-   behaviour would move to `node!((handle))`, as for functions and futures.
-3. **Fields that depend on each other.** In `let a = node!(b: node!(|a| …), c: 5)`, Rust has no `a` inside
-   its own definition. Siblings by name would work: `node!(c: 5, b: node!(|c| *c.get() + 1))`, the macro
-   binding the field names; and what "a emits to b" means when `a` has no body of its own.
-4. **A write to an output while the body is running.** Today a write to an async source node supersedes
+1. **A write to an output while the body is running.** Today a write to an async source node supersedes
    its body for good (spec §8). If an output is a node of its own, `out_a.set(5)` should not stop the body
    that feeds `out_b`; proposed: it supersedes nothing, and the body's next emit of `out_a` replaces it.
-5. **Writes to derived outputs.** Spec §16 has writable derived nodes on its roadmap (Solid's writable
+2. **Writes to derived outputs.** Spec §16 has writable derived nodes on its roadmap (Solid's writable
    memos, Angular's `linkedSignal`): a set overrides the output until its body next emits it. Derived
    outputs would take them from there.
-6. **Nested outputs** (`(pos { … } (x, y))`), and **more than 62 outputs** (D5).
+3. **How a body reaches a dependency's handle** once dependencies read without `.get()`, for nested
+   `node!` calls and `.accessor()`.
+4. **Nested outputs** (`(pos { … } (x, y))`), and **more than 62 outputs** (D5).
