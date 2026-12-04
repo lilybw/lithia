@@ -14,6 +14,14 @@ documentation = "https://lilybw.com/lithia/api/lithia/"
 lithia = { workspace = true, features = ["lithion-access"] }
 tokio = { workspace = true }
 
+[features]
+# rc.3's cases, specified ahead of the code (spec §3.7); they join the default run when rc.3 lands.
+rc3 = []
+
+[[test]]
+name = "outputs"
+required-features = ["rc3"]
+
 [dev-dependencies]
 lithia-test = { workspace = true }
 tracing = { workspace = true }
