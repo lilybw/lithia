@@ -463,6 +463,8 @@ def main() -> None:
     dev.add_argument("--out", type=Path, required=True)
     dev.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
     args: argparse.Namespace = parser.parse_args()
+    # Commands run in the repository root, so a relative --out would land in another directory.
+    args.out = args.out.resolve()
     if args.command == "snapshot":
         snapshot(args.version, args.out)
         return
