@@ -137,7 +137,11 @@ jobs:
         with:
           key: rc3
 
+      - name: Forms and errors of the macro
+        run: cargo test -p lithia-macro --features rc3 --lib --locked -- "rc3::"
+
       - name: Validation cases
+        if: ${{ !cancelled() }}
         run: cargo test -p lithia-validation --features rc3 --test outputs --locked --no-fail-fast
 
       - name: Compile errors and forms

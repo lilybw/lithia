@@ -5,7 +5,7 @@
 use lithia::node;
 
 fn main() {
-    let _r = node!(w: 2u32, h: 3u32) {
+    let _r = node!((w: 2u32, h: 3u32) {
         emit { w: 4 };
-    };
+    });
 }
