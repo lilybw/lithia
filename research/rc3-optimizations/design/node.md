@@ -74,7 +74,7 @@ Emit       = "emit" "{" Name ":" Expr { "," Name ":" Expr } [ "," ] "}" ;   (* a
   with a block after it, so no existing call changes meaning.
 - After `Params`, a name or a parenthesised list followed by a block is an output list: `|x| out { … }`
   has the output `out`. A struct literal returned from a closure is written in parentheses,
-  `|x| (Point { … })`. This inverts Rust's reading of `|x| out { … }` (decided); none of lithia's 1 417
+  `|x| (Point { … })`. This inverts Rust's reading of `|x| out { … }` (proposed); none of lithia's 1 417
   `node!` calls returns an unparenthesised struct literal. Where the braces hold what only a struct
   literal can (`name: value` pairs, `..base`), the macro says to add the parentheses; `|x| out {}` and
   `|x| out { y }` read both ways and are outputs.
