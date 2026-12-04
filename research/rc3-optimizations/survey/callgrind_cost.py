@@ -37,24 +37,26 @@ SHORTEN: list[tuple[str, str]] = [
 PHASES: list[tuple[str, str]] = [
     ("harness", r"^lithia_compare::|lithia_compare::lithia::run::\{closure"),
     ("diagnostics", r"lithia::diag::|RateWindow"),
+    ("ports", r"lithia::graph::ports::|lithia::access::|PortVersions|PortSet|Ports>::(tell|stamp_for|boxed)|Told>::changed"
+              r"|lithia_compare::lithia::differs"),
     ("lifetime and support", r"lithia::lifetime::|take_generation|KeyedSet>::(merge|drain_into)|wake_gated|link::standing"
                              r"|Lineage|lineage|drop_glue::<lithia::handles::|DropBatch"),
     ("epoch tokens", r"lithia::graph::epoch::Tokens|<lithia::graph::epoch::Epoch>::(close|open|sub)|fast_path::close_later"
                      r"|SmallVec<\[\(alloc::sync::Arc<lithia::graph::epoch::Epoch>, u32\); 2\]>"),
     ("flush and scope wait", r"lithia::api::flush|Scope>::wait_settled|wait_subtree|tokio::sync::notify"),
-    ("write: delivery and framing walk", r"handles::SourceNode<.*>>::set|Node<u64>>::write|deliver::deliver_outside|deliver::deliver$"
+    ("write: delivery and framing walk", r"handles::SourceNode<.*>>::(set|modify|try_modify|update)|Node<.*?>>::write|deliver::deliver_outside|deliver::deliver$"
                                          r"|deliver::deliver_into|propagate::frame|Sched>::open_entry|deliver::deliver_framed|frame_child"
                                          r"|wave_under_way|chain_root|written_children|upgrade_nodes|upgrade_sorted"),
-    ("value storage and equality", r"Node<u64>>::publish|Node<u64>>::commit|Displaced|arc_swap|read_or_panic|Readable|ArcCell|stamp_version"),
+    ("value storage and equality", r"Node<.*?>>::publish|Node<.*?>>::commit|Displaced|arc_swap|read_or_panic|Readable|ArcCell|stamp_version"),
     ("run end", r"lifecycle::finalize|lifecycle::end_first_poll|lifecycle::end_poll"),
     ("run start", r"lifecycle::start_run|lifecycle::begin_run|Entries>::take_where"),
     ("releases and decide", r"propagate::release_children|propagate::decide|propagate::settle|propagate::evaluate"
                             r"|propagate::join_run|parents_changed_since|address_releases|release_or_fold|deliver_children|entry_carry|carry_published"),
     ("delivery after a poll", r"lifecycle::after_poll"),
     ("gathered work (Work)", r"protocol::work::|lithia::protocol::work::Work|drop_glue::<lithia::protocol::work"),
-    ("fast path and run tasks", r"exec::fast_path::|AnyNode>::run_here|AnyNode>::spawn_run|RunFuture<u64>>::new"
+    ("fast path and run tasks", r"exec::fast_path::|AnyNode>::run_here|AnyNode>::spawn_run|RunFuture<.*?>>::new"
                                 r"|drop_glue::<lithia::run::future::RunFuture"),
-    ("run poll scaffolding", r"RunFuture<u64> as core::future::future::Future>::poll|lithia::context::|RunFuture<u64>>::prepare"
+    ("run poll scaffolding", r"RunFuture<.*?> as core::future::future::Future>::poll|lithia::context::|RunFuture<.*?>>::prepare"
                              r"|drop_glue::<lithia::run::future::RunState|lithia::run::control"),
     ("tokio", r"tokio::|<tokio::"),
 ]
@@ -62,6 +64,7 @@ PHASES: list[tuple[str, str]] = [
 # Phases by the lithia file that inlined code came from, which win over the function's phase.
 FILE_PHASES: list[tuple[str, str]] = [
     ("epoch tokens", r"^lithia/src/graph/epoch\.rs"),
+    ("ports", r"^lithia/src/(graph|access)/ports\.rs"),
     ("lifetime and support", r"^lithia/src/lifetime/"),
     ("diagnostics", r"^lithia/src/diag"),
 ]
