@@ -762,9 +762,9 @@ instead, which counted the unfair `Tell` and outside actions as steps.)
 Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S59 but S56, which went into S42 with `MCPortsTold`, and L1–L20: every model has at least one),
+(S1–S63 but S56, which went into S42 with `MCPortsTold`, and L1–L20: every model has at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
-the quick tier. On 2026-12-03 every one of the 78 fails its own model by the property its row names,
+the quick tier. On 2026-12-03 every one of the first 78 fails its own model by the property its row names,
 and the quick tier catches 70, all those it caught before the merged steps among them, the four that
 failed only `Terminates` through `Progress`. It misses S5 and S35, an absorbed change that joins a
 handover, which `MCWhole` and `MCCutAbsorb` reach only after 262 184 and 78 580 states; L2 and L4,

@@ -16,7 +16,7 @@ target/tla2tools.jar, fetched if missing; TLC runs with one worker.
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the ports
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
-none of those names (no S56: it duplicated S42).
+none of those names (no S56: it duplicated S42), and S60-S63 the outputs table.
 """
 
 from __future__ import annotations
@@ -177,7 +177,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S19", "A write cancels the block's run", "Scheduling.tla",
-        r"/\ run' = IF s \in Blocks /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run", r"/\ run' = run",
+        r"/\ run' = IF s \in Stops /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run", r"/\ run' = run",
         "MCBlock", "BlocksStop",
     ),
     SpecMutation(
@@ -455,6 +455,28 @@ MUTATIONS: list[SpecMutation] = [
         "S59", "A settled epoch starts its cut reruns", "Scheduling.tla",
         r"\E L \in {IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>}", r"\E L \in {<<>>}",
         "MCCutWriteBack", "ScopeConsistent",
+    ),
+    SpecMutation(
+        "S60", "A write to a feed's output stops nothing", "Scheduling.tla",
+        r"Stops == Blocks \ Feeds", r"Stops == Blocks",
+        "MCOutputsFeed", "FeedsRun",
+    ),
+    SpecMutation(
+        "S61", "A superseded run's items and emits are discarded", "Scheduling.tla",
+        r"LET pub == chg /\ r.on /\ ~r.cx /\ n \notin ghost", r"LET pub == chg /\ r.on /\ n \notin ghost",
+        "MCOutputsWhole", "SupersededDiscarded",
+    ),
+    SpecMutation(
+        "S62", "A reader of an output sees its node's failure, emitted or not", "Scheduling.tla",
+        r"FailedFor(c, q) == FailedSeen(q)",
+        r"FailedFor(c, q) == FailedSeen(q) /\ (PortsOf(q) # {} => \E x \in EffReads(c, q) : Emitted(q, x))",
+        "MCOutputsFail", "OutputsFail",
+    ),
+    SpecMutation(
+        "S63", "An entry whose change is newer than its node's run in flight reruns the node", "Scheduling.tla",
+        r"IN IF ~(en0.fo \/ en0.rf \/ en0.nw > ranAt[n])",
+        r"IN IF ~(en0.fo \/ en0.rf \/ (en0.nw > ranAt[n] /\ ~s.run.on))",
+        "MCOutputsWhole", "AbsorbedReleased",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",

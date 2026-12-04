@@ -47,7 +47,7 @@ each still fails its own model.
 - Merged steps: three bookkeeping steps of `Scheduling.tla` (the close loop's end, the drain's end, an
   empty first-poll delivery) are taken inside the step before them, a reduction that keeps every
   property and leaves about a fifth of each scheduling model's states.
-- Mutations: 78 rules (S1–S59 but S56, L1–L20), each failing its own model by a named property; every
+- Mutations: 82 rules (S1–S63 but S56, L1–L20), each failing its own model by a named property; every
   model has at least one. The quick tier catches 70.
 
 ## Loom
