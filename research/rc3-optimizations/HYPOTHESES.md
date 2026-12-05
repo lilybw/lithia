@@ -71,6 +71,7 @@ rc.3's):
 | O19 | Reads without a lock round trip | hotspots | a third of locked instructions; `store-split`, `store` and every reader cheaper | §6.1, §11.4 step 1 | medium | **go** |
 | O20 | Subscribers in a list pruned lazily, not a sorted map walked per release | hotspots | `store` −10%; every release of a node with many readers | none intended | small | **go** |
 | O21 | Token lists that never spill to the heap | hotspots | `broad` 85 → about 35 allocations per write, `deep` 16 → 8 | §11.4 step 6 | small | **go** |
+| O22 | A node's body type-erased early, so the engine's generic code is compiled once | profile report (compile) | release build 6–25 ms an invocation down by half | none (compile time only) | medium | *proposed* |
 
 The first preparation's design track is settled by rc.3: outputs are cells of their own beside the host-node's
 value, each `emit` and each write of an output names its port (D1 and D2 for outputs), and several outputs are
@@ -402,6 +403,18 @@ Order:
 - **Expected effect:** `broad` 85 → about 35 allocations per write, `deep` 16 → about 8; a few hundred
   instructions per write. Disproved if allocations fall by less than 40% on `broad`.
 - **Guarantees at risk:** §11.4 step 6 (closes coalesced per epoch). **Cost:** small.
+
+### O22: A node's body type-erased early
+
+- **Idea:** each `node!` body is a closure of its own type, so the engine's generic code (run futures,
+  nodes, commits) is compiled again for every node. Put the body behind a `dyn` call at the boundary, so
+  the engine's code is compiled once per value type.
+- **Evidence:** the suite's compile stage on `BASE` (survey/profile/cloud): checking an invocation takes
+  0.9–7.0 ms, the macro itself at most a fifth of it; a release build takes 6–25 ms an invocation, so a
+  thousand derived nodes add about 10 s.
+- **Expected effect:** release build per invocation halved; run time unchanged within 1% (one indirect
+  call a run). Disproved if the release build falls by less than 25%.
+- **Guarantees at risk:** none (compile time only). **Cost:** medium.
 
 ## The design track, what is left
 
