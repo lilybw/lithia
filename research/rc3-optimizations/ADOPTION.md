@@ -67,3 +67,13 @@ complete once the round's combined experiment is measured.
 - **To check before adoption:** at `BASE`, an output's value becomes readable before its stamp is taken,
   the order the commit-stamp fix corrected for a node's own value; it may give an output's reader an older
   stamp than the value it read.
+
+## The maintainer's review (2026-12-05, evening)
+
+- **creation-sweeps and drop-wakes:** adopt both now, ahead of the ownership round; whatever that round
+  replaces, it replaces later. drop-wakes' 1 ms linger goes in with them.
+- **lock-free-reads:** adopt; for the 14 primitive types `Ref` drops `as_arc` and `into_arc` and holds the
+  value itself, 16 bytes (spec §3.3 says so).
+- **subnode-readers:** adopt only once TLA+ covers its two unchecked rules (a delivery that told reaches
+  every child, one that told nothing filters; the seed's filtered re-frame, which no model reaches yet).
+- **outside-write-allocs:** adopt; its per-thread leftovers are acceptable.
