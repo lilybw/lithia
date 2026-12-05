@@ -14,6 +14,7 @@ use tokio_stream::wrappers::WatchStream;
 use crate::graph::node::{ChangeSender, ChangeSeq, Header, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef};
 use crate::graph::outputs::OutputCell;
 use crate::place::Place;
+use crate::sync::AtomicBool;
 use crate::{NodeValue, Ref};
 
 /// `Unpin` `Stream<Item = Ref<K>>` of a node's values, current value first; holds the node weakly.
@@ -51,23 +52,29 @@ impl<K: NodeValue> Watched<K> {
 impl<K: NodeValue> Changes<K> {
     pub(crate) fn new(place: &Place<K>) -> Changes<K> {
         let header: &Header = place.header();
-        let subscribe = |slot: &mut Option<ChangeSender>| -> Option<tokio::sync::watch::Receiver<ChangeSeq>> {
+        // `streamed` is set before the stream's first read of the value: a change that lands
+        // meanwhile is then read, or sees the flag and wakes the stream (`Header::notify_changes`).
+        let subscribe = |slot: &mut Option<ChangeSender>,
+                         streamed: &AtomicBool|
+         -> Option<tokio::sync::watch::Receiver<ChangeSeq>> {
             if header.is_ghost() {
                 return None;
             }
             let sender: &ChangeSender = slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0);
             let receiver: tokio::sync::watch::Receiver<ChangeSeq> = sender.subscribe();
-            header.streamed.store(true, std::sync::atomic::Ordering::Release);
+            streamed.store(true, std::sync::atomic::Ordering::Release);
             Some(receiver)
         };
         let (watched, receiver): (Watched<K>, Option<tokio::sync::watch::Receiver<ChangeSeq>>) = match place {
             Place::Node(node) => {
                 let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
-                    subscribe(&mut node.header.changes.lock());
+                    subscribe(&mut node.header.changes.lock(), &node.header.streamed);
                 (Watched::Node(Arc::downgrade(node)), receiver)
             }
+            // An output's stream wakes on the output's changes alone (spec §3.7 rule 1).
             Place::Output(host, cell) => {
-                let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> = subscribe(&mut cell.changes.lock());
+                let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
+                    subscribe(&mut cell.changes.lock(), &cell.streamed);
                 (Watched::Output(Arc::downgrade(host), Arc::downgrade(cell)), receiver)
             }
         };

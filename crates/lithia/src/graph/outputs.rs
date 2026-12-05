@@ -80,6 +80,8 @@ pub(crate) struct OutputCell<T: NodeValue> {
     pub(crate) value: ArcCell<T>,
     equals: Option<Equals<T>>,
     pub(crate) changes: Mutex<Option<ChangeSender>>,
+    /// Set once a change stream exists, so a change of an output without one takes no lock.
+    pub(crate) streamed: AtomicBool,
     emitted: AtomicBool,
     /// For an output every run emits: its first emit lands whatever it holds, which is no value of its own.
     first: AtomicBool,
@@ -112,8 +114,14 @@ impl<T: NodeValue> OutputCell<T> {
         (true, previous)
     }
 
-    /// Wakes the output's change streams.
+    /// Wakes the output's change streams, if it has any (spec §3.7 rule 1).
     pub(crate) fn notify(&self) {
+        // As for a node's streams (`Header::notify_changes`): a stream sets this before its first
+        // read of the value, which the value cell's lock orders against this change, so either that
+        // read sees the change or this load sees the stream.
+        if !self.streamed.load(Ordering::Acquire) {
+            return;
+        }
         if let Some(sender) = self.changes.lock().as_ref() {
             sender.send_modify(|seq: &mut u64| *seq += 1);
         }
@@ -216,6 +224,7 @@ where
         value: ArcCell::new(init.map(Arc::new)),
         equals: options.equals,
         changes: Mutex::new(None),
+        streamed: AtomicBool::new(false),
         emitted: AtomicBool::new(never_pending),
         first: AtomicBool::new(never_pending),
         index: out.index(),

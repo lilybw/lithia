@@ -119,3 +119,38 @@ fn a_write_to_an_output_races_its_feeds_emits() {
         assert!(ended.load(Ordering::SeqCst), "the write stopped the body");
     });
 }
+
+/// A stream subscribes to a source output while a write of it lands: it reads the written value as
+/// its first, or is woken for it, so its last value is the write's (spec §3.7 rule 1, §3.6).
+#[test]
+fn a_stream_of_an_output_sees_a_write_that_races_its_subscription() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let x: SourceNode<i32> = scope.batch(|| {
+            let s = node!((x { init: 0i32 }) { emit { x: 0 } });
+            s.x.clone()
+        });
+        scope.flush();
+        let other: loom::thread::JoinHandle<()> = {
+            let x: SourceNode<i32> = x.clone();
+            loom::thread::spawn(move || {
+                let scope: ModelScope = ModelScope::new();
+                scope.flush_batch(|| x.set(1));
+            })
+        };
+        let mut stream: lithia::Changes<i32> = x.changes();
+        let mut cx: std::task::Context<'_> = std::task::Context::from_waker(std::task::Waker::noop());
+        let mut next = || -> Option<i32> {
+            match std::pin::pin!(stream.next()).poll(&mut cx) {
+                std::task::Poll::Ready(value) => Some(*value.expect("the output lives")),
+                std::task::Poll::Pending => None,
+            }
+        };
+        let first: i32 = next().expect("a stream yields the current value first");
+        other.join().unwrap();
+        let last: i32 = next().unwrap_or(first);
+        assert_eq!(last, 1, "the stream missed the write");
+        drop(stream);
+        scope.flush();
+    });
+}
