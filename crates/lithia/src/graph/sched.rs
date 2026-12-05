@@ -629,8 +629,13 @@ impl Subscribers {
 
     /// The live subscribers in id order; freed ones are pruned.
     pub(crate) fn live(&mut self) -> Children {
-        // Sized once: a list of more than two children allocates once instead of doubling.
-        let mut out: Children = Children::with_capacity(self.len());
+        // Sized once: a list of more than two children allocates once instead of doubling; one that
+        // fits inline skips the reserve call.
+        let mut out: Children = Children::new();
+        let count: usize = self.len();
+        if count > out.inline_size() {
+            out.reserve_exact(count);
+        }
         let mut keep = |_: &NodeId, child: &mut WeakNodeRef| -> bool {
             match child.upgrade() {
                 Some(node) => {
