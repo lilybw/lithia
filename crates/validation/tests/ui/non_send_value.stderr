@@ -8,7 +8,7 @@ error[E0277]: `Rc<{integer}>` cannot be a node value: values must be `Send + Syn
 note: required by a bound in `lithia::__private::Made::<K>::__lithia_source`
  --> $WORKSPACE/crates/lithia/src/expand/made.rs
   |
-  |     pub fn __lithia_source(
+  |     pub fn __lithia_source<O>(
   |            --------------- required by a bound in this associated function
 ...
   |         K: NodeValue,

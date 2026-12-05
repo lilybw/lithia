@@ -337,7 +337,9 @@ impl<K: NodeValue> Node<K> {
                 superseded = Some(emits);
             }
         }
-        drop(superseded);
+        if let Some(superseded) = superseded {
+            crate::lifetime::drops::drop_later(superseded, header.runtime.as_ref());
+        }
         displaced.release(header.runtime.as_ref());
         crate::graph::outputs::release(&self.outputs, left, header.runtime.as_ref());
     }

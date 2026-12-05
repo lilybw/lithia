@@ -53,6 +53,12 @@ pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
         },
         _ => None,
     };
+    // A node given as the value keeps its own options, so giving it options is refused (spec §3.1).
+    let given: TokenStream = if input.options.is_empty() {
+        quote!(::lithia::__private::NoOptions)
+    } else {
+        quote!(::lithia::__private::GivenOptions)
+    };
     let kind: TokenStream = quote! {{
         #[allow(unused_imports)]
         use ::lithia::__private::{
@@ -77,7 +83,7 @@ pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
                 #site
                 let __lithia_raw = #value;
                 let __lithia_made = #kind.__lithia_make(__lithia_raw, #init_arg);
-                __lithia_made.__lithia_source(&__LITHIA_SITE, #options)
+                __lithia_made.__lithia_source(&__LITHIA_SITE, #given, #options)
             }}
         }
         (Form::Source(value), Some(key)) => {
@@ -124,7 +130,7 @@ pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
         }
         (Form::Derived(closure), key) => {
             let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(Hosted::outputs);
-            expand_derived(closure, &site, &init, &chains, key, &input.paths, outputs)?
+            expand_derived(closure, &site, &init, &chains, key, &input.paths, input.plain.as_ref(), outputs)?
         }
     };
     Ok(hygienic(expansion))
@@ -174,7 +180,12 @@ fn expand_async_source(
     if generator {
         LowerYield.visit_block_mut(&mut body);
     }
-    lower_emits(&mut body, outputs, generator, key)?;
+    lower_emits(
+        &mut body,
+        outputs,
+        first_yield(&Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: block.block.clone() })),
+        key,
+    )?;
     let Analysis { names, classes, self_class }: Analysis = analyse_block(&block.block);
     let probed: TokenStream = probes(&names, self_class.is_some());
     let self_class: Option<Class> = self_class.filter(|_: &Class| !moved);
@@ -281,6 +292,7 @@ fn expand_derived(
     chains: &Chains,
     key: Option<&KeyArg>,
     paths: &[DepPath],
+    plain: Option<&Vec<String>>,
     outputs: Option<&[OutputSpec]>,
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
@@ -303,17 +315,12 @@ fn expand_derived(
     if let Some(errors) = errors {
         return Err(errors);
     }
-    // A parameter that only binds outputs' paths is no dependency of its own; each path is one.
-    let bound: HashSet<String> = paths.iter().map(|path: &DepPath| path.binding().to_string()).collect();
-    let plain: HashSet<String> = closure
-        .inputs
-        .iter()
-        .filter_map(param_ident)
-        .map(Ident::to_string)
-        .filter(|name: &String| {
-            !bound.contains(name) || paths.iter().all(|path: &DepPath| path.rename.is_none() && path.base != *name)
-        })
-        .collect();
+    // A parameter that only binds outputs' paths is no dependency of its own; each path is one, and
+    // a name written plain as well is one too (spec §3.7 rule 7).
+    let plain: HashSet<String> = match plain {
+        Some(plain) => plain.iter().cloned().collect(),
+        None => params.iter().map(Ident::to_string).collect(),
+    };
     // Each handle is taken at its parameter, so an error that it cannot be read points there.
     let mut handles: Vec<TokenStream> = params
         .iter()
@@ -325,11 +332,15 @@ fn expand_derived(
         handles.push(quote_spanned!(field.span()=> ::lithia::__private::node_ref(&#base.#field)));
     }
     let count: usize = handles.len();
-    let renames = paths.iter().filter_map(|path: &DepPath| -> Option<TokenStream> {
-        let rename: &Ident = path.rename.as_ref()?;
-        let (base, field): (&Ident, &Ident) = (&path.base, &path.field);
-        Some(quote_spanned!(rename.span()=> let #rename = &#base.#field;))
-    });
+    // A renamed output is a handle of its own, which a `move` body may take over (spec §3.7 rule 7).
+    let renames: Vec<TokenStream> = paths
+        .iter()
+        .filter_map(|path: &DepPath| -> Option<TokenStream> {
+            let rename: &Ident = path.rename.as_ref()?;
+            let (base, field): (&Ident, &Ident) = (&path.base, &path.field);
+            Some(quote_spanned!(rename.span()=> let #rename = ::core::clone::Clone::clone(&#base.#field);))
+        })
+        .collect();
     let deps: TokenStream = quote! {
         #(#renames)*
         let __lithia_deps: [::lithia::__private::NodeHandle; #count] = [#(#handles),*];
@@ -348,7 +359,7 @@ fn expand_derived(
     }
     let never: HashSet<String> =
         if is_async || generator { HashSet::new() } else { never_pending(&top_stmts(&closure.body)) };
-    lower_emits_expr(&mut body, outputs, generator, key)?;
+    lower_emits_expr(&mut body, outputs, first_yield(&closure.body), key)?;
 
     let Analysis { names: captured, classes, self_class }: Analysis = analyse(&closure.body);
     let uses_self: bool = self_class.is_some();
@@ -534,11 +545,11 @@ fn expand_derived(
 fn lower_emits(
     body: &mut syn::Block,
     outputs: Option<&[OutputSpec]>,
-    generator: bool,
+    yielded: Option<Span>,
     key: Option<&KeyArg>,
 ) -> syn::Result<()> {
     let mut expr: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: body.clone() });
-    lower_emits_expr(&mut expr, outputs, generator, key)?;
+    lower_emits_expr(&mut expr, outputs, yielded, key)?;
     if let Expr::Block(block) = expr {
         *body = block.block;
     }
@@ -549,7 +560,7 @@ fn lower_emits(
 fn lower_emits_expr(
     body: &mut Expr,
     outputs: Option<&[OutputSpec]>,
-    generator: bool,
+    yielded: Option<Span>,
     key: Option<&KeyArg>,
 ) -> syn::Result<()> {
     let Some(outputs) = outputs else {
@@ -557,11 +568,8 @@ fn lower_emits_expr(
         scan.visit_expr(body);
         return scan.0.map_or(Ok(()), Err);
     };
-    if generator {
-        return Err(syn::Error::new_spanned(
-            &outputs[0].name,
-            "a body with outputs emits; `yield` is for a body without them",
-        ));
+    if let Some(at) = yielded {
+        return Err(syn::Error::new(at, "a body with outputs emits; `yield` is for a body without them"));
     }
     if let Some(key) = key {
         return Err(syn::Error::new_spanned(
@@ -572,4 +580,23 @@ fn lower_emits_expr(
     let mut lower: LowerEmit<'_> = LowerEmit { outputs, errors: None };
     lower.visit_expr_mut(body);
     lower.errors.map_or(Ok(()), Err)
+}
+
+/// Where a body first yields, outside the closures, async blocks and items it holds.
+fn first_yield(body: &Expr) -> Option<Span> {
+    struct Find(Option<Span>);
+    impl<'ast> Visit<'ast> for Find {
+        fn visit_expr(&mut self, expr: &'ast Expr) {
+            match expr {
+                Expr::Yield(found) if self.0.is_none() => self.0 = Some(found.yield_token.span),
+                Expr::Closure(_) | Expr::Async(_) => {}
+                _ => syn::visit::visit_expr(self, expr),
+            }
+        }
+
+        fn visit_item(&mut self, _: &'ast syn::Item) {}
+    }
+    let mut find: Find = Find(None);
+    find.visit_expr(body);
+    find.0
 }

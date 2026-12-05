@@ -17,6 +17,8 @@ pub(crate) struct NodeInput {
     pub(super) value: Expr,
     pub(super) hosted: Option<Hosted>,
     pub(super) paths: Vec<DepPath>,
+    /// A closure's plain parameters, where its parameters may also bind outputs' paths.
+    pub(super) plain: Option<Vec<String>>,
     pub(super) options: Vec<OptionArg>,
     pub(super) tokens: String,
 }
@@ -25,11 +27,13 @@ impl Parse for NodeInput {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         reserved(input.cursor().token_stream())?;
         let tokens: String = input.cursor().token_stream().to_string();
+        let mut plain: Option<Vec<String>> = None;
         let (value, hosted, paths): (Expr, Option<Hosted>, Vec<DepPath>) = if fields_ahead(input) {
             (syn::parse_quote!(()), Some(Hosted::Fields(parse_fields(input)?)), Vec::new())
         } else if closure_ahead(input) {
-            let (closure, paths, outputs): (ExprClosure, Vec<DepPath>, Option<Vec<OutputSpec>>) = parse_derived(input)?;
-            (Expr::Closure(closure), outputs.map(Hosted::Derived), paths)
+            let derived: Derived = parse_derived(input)?;
+            plain = Some(derived.plain);
+            (Expr::Closure(derived.closure), derived.outputs.map(Hosted::Derived), derived.paths)
         } else if source_host_ahead(input) {
             let (value, hosted): (Expr, Hosted) = parse_source_host(input)?;
             (value, Some(hosted), Vec::new())
@@ -57,7 +61,7 @@ impl Parse for NodeInput {
             }
             options.push(OptionArg { name: input.parse()?, value: None });
         }
-        Ok(NodeInput { value, hosted, paths, options, tokens })
+        Ok(NodeInput { value, hosted, paths, plain, options, tokens })
     }
 }
 

@@ -272,9 +272,14 @@ impl<K: NodeValue> Node<K> {
         // A host-node's own value is one of its ports, its outputs the others (spec §7.6).
         let changed: PortSet = if self.outputs.is_empty() { changed } else { crate::graph::outputs::own_port() };
         if let Commit::Write = commit {
-            // A write is a run whose only item is the new value.
-            header.runs.advance(Ordering::SeqCst);
-            header.clear_pending_failed();
+            if self.outputs.is_empty() {
+                // A write is a run whose only item is the new value.
+                header.runs.advance(Ordering::SeqCst);
+                header.clear_pending_failed();
+            } else {
+                // A host-node's body carries its behaviour: a write stops it not, nor clears its failure (spec §3.7 rule 4).
+                header.clear_bits(phase::PENDING);
+            }
         }
         let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, changed));
         if let Commit::Item(run) = commit {

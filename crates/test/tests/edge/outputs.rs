@@ -221,3 +221,108 @@ async fn outputs_past_the_sixtieth_share_a_port() {
     assert_eq!((count(&low), count(&high)), (1, 2));
     assert_eq!(*wide.o63.get(), 0);
 }
+
+#[lithia::test]
+async fn an_emit_ends_the_protection_of_a_run_that_took_over() {
+    let n: SourceNode<u32> = node!(0);
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let b = node!(async |n| (out { init: 100u32 }) {
+        let v: u32 = *n.get();
+        loop {
+            emit { out: v };
+            gate.notified().await;
+        }
+    });
+    let mut stream: Changes<u32> = b.out.changes();
+    for want in [0u32, 1, 2] {
+        n.set(want); // each write supersedes the run before, which an emit has unprotected
+        while let Some(value) = stream.next().await {
+            if *value == want {
+                break;
+            }
+        }
+    }
+    assert_eq!(*b.out.get(), 2);
+    lithia::dispose(&b);
+}
+
+#[lithia::test]
+async fn a_reader_of_a_host_node_and_its_output_reruns_on_either() {
+    let n: SourceNode<u32> = node!(1);
+    let b = node!(|n| (c) {
+        emit { c: 0u32 };
+        *n.get()
+    });
+    let runs: Arc<AtomicU32> = Arc::default();
+    let _reader: DerivedNode<u32> = node!(|b, b.c| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        *b.get() + *b.c.get()
+    });
+    lithia::flush().await;
+    n.set(2); // only the host-node's own value changes
+    lithia::flush().await;
+    assert_eq!(count(&runs), 2);
+}
+
+/// `None` for zero, so a body can leave early with `?`.
+fn nonzero(v: u32) -> Option<u32> {
+    (v != 0).then_some(v)
+}
+
+#[lithia::test]
+async fn an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached() {
+    let n: SourceNode<u32> = node!(0);
+    let b = node!(|n| (len) {
+        let text: String = format!("{}", nonzero(*n.get())?);
+        emit { len: text.len() as u32 };
+        Some(())
+    });
+    lithia::flush().await;
+    assert!(matches!(lithia::status(&b.len), Status::Pending), "the body left before the emit");
+    n.set(42);
+    lithia::flush().await;
+    assert!(matches!(lithia::status(&b.len), Status::Ready));
+    assert_eq!(*b.len.get(), 2);
+}
+
+#[lithia::test]
+async fn a_write_to_a_feeds_own_value_never_stops_it() {
+    let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
+        tokio::sync::mpsc::unbounded_channel();
+    let fed = node!((last { init: 0u32 }) async move {
+        while let Some(v) = rx.recv().await {
+            emit { last: v };
+        }
+    });
+    let mut stream: Changes<u32> = fed.last.changes();
+    fed.set(()); // the host-node's own value, written from outside
+    tx.send(7).expect("the body still receives");
+    while let Some(value) = stream.next().await {
+        if *value == 7 {
+            break;
+        }
+    }
+    assert_eq!(*fed.last.get(), 7);
+}
+
+#[lithia::test]
+async fn emit_works_inside_select() {
+    let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
+        tokio::sync::mpsc::unbounded_channel();
+    let fed = node!((last { init: 0u32 }) async move {
+        loop {
+            tokio::select! {
+                Some(v) = rx.recv() => { emit { last: v } }
+                else => break,
+            }
+        }
+    });
+    let mut stream: Changes<u32> = fed.last.changes();
+    tx.send(5).expect("the body receives");
+    while let Some(value) = stream.next().await {
+        if *value == 5 {
+            break;
+        }
+    }
+    assert_eq!(*fed.last.get(), 5);
+}

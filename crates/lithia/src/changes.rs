@@ -62,11 +62,12 @@ impl<K: NodeValue> Changes<K> {
         };
         let (watched, receiver): (Watched<K>, Option<tokio::sync::watch::Receiver<ChangeSeq>>) = match place {
             Place::Node(node) => {
-                let receiver = subscribe(&mut node.header.changes.lock());
+                let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
+                    subscribe(&mut node.header.changes.lock());
                 (Watched::Node(Arc::downgrade(node)), receiver)
             }
             Place::Output(host, cell) => {
-                let receiver = subscribe(&mut cell.changes.lock());
+                let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> = subscribe(&mut cell.changes.lock());
                 (Watched::Output(Arc::downgrade(host), Arc::downgrade(cell)), receiver)
             }
         };

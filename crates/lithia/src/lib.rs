@@ -77,8 +77,9 @@ pub mod __private {
         Probed, Reclaim, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
     };
     pub use crate::expand::made::{
-        AsNode, Await, Call, CallAwait, GivenInit, InitFor, KeyedSource, Made, Named, NoInit, NoInitGiven, NodeMade,
-        SourceViaAwait, SourceViaCall, SourceViaCallAwait, SourceViaNode, SourceViaValue, Value, Valued, source_made,
+        AsNode, Await, Call, CallAwait, GivenInit, GivenOptions, InitFor, KeyedSource, Made, Named, NoInit,
+        NoInitGiven, NoNodeOptions, NoOptions, NodeMade, SourceViaAwait, SourceViaCall, SourceViaCallAwait,
+        SourceViaNode, SourceViaValue, Value, Valued, source_made,
     };
     pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny, OutputDefault};
     pub use crate::graph::outputs::{Out, OutputDecl, emit, output_decl};

@@ -17,7 +17,7 @@
         } ;
         (&& && & :: lithia :: __private :: Valued (& __lithia_raw ) ) . __lithia_kind ()
     } . __lithia_make (__lithia_raw , :: lithia :: __private :: NoInit ) ;
-    __lithia_made . __lithia_source (& __LITHIA_SITE , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () . disposed ({
+    __lithia_made . __lithia_source (& __LITHIA_SITE , :: lithia :: __private :: GivenOptions , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () . disposed ({
         # [allow (unused_imports ) ] use :: lithia :: disposed :: * ;
         MASK
     } ) ) . equals (| a : & u32 , b : & u32 | a == b ) , :: lithia :: __private :: no_implicit )

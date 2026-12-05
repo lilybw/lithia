@@ -109,11 +109,18 @@ fn skip_param(input: ParseStream<'_>) -> syn::Result<TokenStream> {
     Ok(taken)
 }
 
-/// A derived node's closure, read by hand so its parameters may be outputs' paths: the closure
-/// with each dependency's binding as a parameter, the paths, and the outputs if it declares any.
-pub(super) fn parse_derived(
-    input: ParseStream<'_>,
-) -> syn::Result<(ExprClosure, Vec<DepPath>, Option<Vec<OutputSpec>>)> {
+/// A derived node's closure, read by hand so its parameters may be outputs' paths.
+pub(crate) struct Derived {
+    /// The closure, with each dependency's binding as a parameter.
+    pub(super) closure: ExprClosure,
+    pub(super) paths: Vec<DepPath>,
+    /// The names written as plain parameters, each a dependency of its own.
+    pub(super) plain: Vec<String>,
+    pub(super) outputs: Option<Vec<OutputSpec>>,
+}
+
+/// Parses a derived node's closure; see `Derived`.
+pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
     let asyncness: Option<Token![async]> = input.parse()?;
     let capture: Option<Token![move]> = input.parse()?;
     let open: Token![|] = input.parse()?;
@@ -227,7 +234,8 @@ pub(super) fn parse_derived(
         }
     }
     let closure: ExprClosure = syn::parse2(quote!(#asyncness #capture #open #(#bindings),* #close #output #body))?;
-    Ok((closure, paths, outputs))
+    let plain: Vec<String> = plain.iter().map(|(ident, _): &(Ident, Option<Type>)| ident.to_string()).collect();
+    Ok(Derived { closure, paths, plain, outputs })
 }
 
 /// A list of outputs, `a, b { init: 0 }`; `in_source` where `name: value` means fields given a body.
@@ -374,6 +382,16 @@ pub(super) fn as_emit(expr: &Expr) -> Option<&syn::ExprStruct> {
 }
 
 impl VisitMut for LowerEmit<'_> {
+    fn visit_macro_mut(&mut self, mac: &mut syn::Macro) {
+        if is_node_macro(mac) {
+            return;
+        }
+        mac.tokens = emits_in_tokens(mac.tokens.clone(), &mut |mut expr: Expr| -> Expr {
+            self.visit_expr_mut(&mut expr);
+            expr
+        });
+    }
+
     fn visit_expr_mut(&mut self, expr: &mut Expr) {
         let Some(lit) = as_emit(expr) else {
             syn::visit_mut::visit_expr_mut(self, expr);
@@ -421,6 +439,16 @@ impl VisitMut for LowerEmit<'_> {
 pub(super) struct NoEmit(pub(super) Option<syn::Error>);
 
 impl<'ast> Visit<'ast> for NoEmit {
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if is_node_macro(mac) {
+            return;
+        }
+        emits_in_tokens(mac.tokens.clone(), &mut |expr: Expr| -> Expr {
+            self.visit_expr(&expr);
+            expr
+        });
+    }
+
     fn visit_expr(&mut self, expr: &'ast Expr) {
         if let Some(lit) = as_emit(expr) {
             combine(
@@ -449,6 +477,106 @@ impl<'ast> Visit<'ast> for Exits {
     }
 
     fn visit_item(&mut self, _: &'ast syn::Item) {}
+
+    /// A macro may leave early: one of the standard library's or `tracing`'s that do not, unless
+    /// its tokens hold `?`, `return`, `break` or `continue`; any other always.
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        let name: String =
+            mac.path.segments.last().map(|segment: &syn::PathSegment| segment.ident.to_string()).unwrap_or_default();
+        if !STAYS.contains(&name.as_str()) || leaves(mac.tokens.clone()) {
+            self.0 = true;
+        }
+    }
+}
+
+/// Macros that never leave the body they are in, though their arguments may.
+const STAYS: &[&str] = &[
+    "println",
+    "print",
+    "eprintln",
+    "eprint",
+    "format",
+    "format_args",
+    "write",
+    "writeln",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "dbg",
+    "vec",
+    "panic",
+    "unreachable",
+    "todo",
+    "unimplemented",
+    "matches",
+    "concat",
+    "stringify",
+    "trace",
+    "debug",
+    "info",
+    "warn",
+    "error",
+];
+
+/// Whether tokens hold `?`, `return`, `break` or `continue`, outside closures' bodies or not.
+fn leaves(tokens: TokenStream) -> bool {
+    tokens.into_iter().any(|tree: proc_macro2::TokenTree| match tree {
+        proc_macro2::TokenTree::Punct(punct) => punct.as_char() == '?',
+        proc_macro2::TokenTree::Ident(ident) => ident == "return" || ident == "break" || ident == "continue",
+        proc_macro2::TokenTree::Group(group) => leaves(group.stream()),
+        proc_macro2::TokenTree::Literal(_) => false,
+    })
+}
+
+/// Whether `mac` is a `node!`, whose emits are its own.
+fn is_node_macro(mac: &syn::Macro) -> bool {
+    mac.path.segments.last().is_some_and(|segment: &syn::PathSegment| segment.ident == "node")
+}
+
+/// Finds or rewrites each `emit { … }` in a macro's tokens, as `select!`'s arms hold them, past any
+/// nested `node!`; `f` gets each as an expression and returns its replacement.
+fn emits_in_tokens(tokens: TokenStream, f: &mut dyn FnMut(Expr) -> Expr) -> TokenStream {
+    let trees: Vec<proc_macro2::TokenTree> = tokens.into_iter().collect();
+    let mut out: TokenStream = TokenStream::new();
+    let mut i: usize = 0;
+    while i < trees.len() {
+        let bang: bool = matches!(trees.get(i + 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '!');
+        let brace: Option<&proc_macro2::Group> = match trees.get(i + 1) {
+            Some(proc_macro2::TokenTree::Group(group)) if group.delimiter() == proc_macro2::Delimiter::Brace => {
+                Some(group)
+            }
+            _ => None,
+        };
+        match &trees[i] {
+            proc_macro2::TokenTree::Ident(ident) if ident == "node" && bang => {
+                let end: usize = (i + 3).min(trees.len());
+                out.extend(trees[i..end].iter().cloned());
+                i = end;
+                continue;
+            }
+            proc_macro2::TokenTree::Ident(ident) if ident == "emit" && brace.is_some() => {
+                let tokens: TokenStream = quote!(#ident #brace);
+                match syn::parse2::<Expr>(tokens.clone()) {
+                    Ok(expr) => out.extend(f(expr).to_token_stream()),
+                    Err(_) => out.extend(tokens),
+                }
+                i += 2;
+                continue;
+            }
+            proc_macro2::TokenTree::Group(group) => {
+                let mut rebuilt: proc_macro2::Group =
+                    proc_macro2::Group::new(group.delimiter(), emits_in_tokens(group.stream(), f));
+                rebuilt.set_span(group.span());
+                out.extend([proc_macro2::TokenTree::Group(rebuilt)]);
+            }
+            other => out.extend([other.clone()]),
+        }
+        i += 1;
+    }
+    out
 }
 
 /// The outputs a synchronous body emits at its top level before anything could leave it early:
@@ -494,51 +622,59 @@ pub(super) fn top_stmts(body: &Expr) -> Vec<syn::Stmt> {
 
 /// Declares each output's token, `Out::new(i)`, before the body that emits to it.
 pub(super) fn out_tokens(outputs: &[OutputSpec]) -> TokenStream {
-    let tokens = outputs.iter().enumerate().map(|(index, output): (usize, &OutputSpec)| -> TokenStream {
-        let token: Ident = out_token(index);
-        let at: u32 = index as u32;
-        quote_spanned!(output.name.span()=> let #token = ::lithia::__private::Out::new(#at);)
-    });
+    let tokens: Vec<TokenStream> = outputs
+        .iter()
+        .enumerate()
+        .map(|(index, output): (usize, &OutputSpec)| -> TokenStream {
+            let token: Ident = out_token(index);
+            let at: u32 = index as u32;
+            quote_spanned!(output.name.span()=> let #token = ::lithia::__private::Out::new(#at);)
+        })
+        .collect();
     quote!(#(#tokens)*)
 }
 
 /// A closure making the outputs' declarations, called after the body's emits fix their types;
 /// `init_needed` unless the body runs at creation and emits the never-pending ones then.
 pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init_needed: bool) -> TokenStream {
-    let decls = outputs.iter().enumerate().map(|(index, output): (usize, &OutputSpec)| -> TokenStream {
-        let token: Ident = out_token(index);
-        let name: &Ident = &output.name;
-        let never_pending: bool = never.contains(&name.to_string());
-        let init: TokenStream = match (&output.init, never_pending && !init_needed) {
-            (Some(init), _) => quote!(::core::option::Option::Some(#init)),
-            (None, true) => quote!(::core::option::Option::None),
-            (None, false) => quote_spanned!(name.span()=>
-                ::core::option::Option::Some(<_ as ::lithia::__private::OutputDefault>::__lithia_output_init())
-            ),
-        };
-        let equals: TokenStream = match &output.equals {
-            Some(equals) => quote!(.equals(#equals)),
-            None => TokenStream::new(),
-        };
-        let implicit: TokenStream = if output.equals.is_some() || output.no_equals {
-            quote!(::lithia::__private::no_implicit)
-        } else {
-            quote!(|__lithia_p: ::lithia::__private::Implicit<_>| {
-                #[allow(unused_imports)]
-                use ::lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
-                (&&__lithia_p).__lithia_implicit()
-            })
-        };
-        quote! {
-            ::lithia::__private::output_decl(
-                #token,
-                #init,
-                #never_pending,
-                ::lithia::__private::Options::new(::lithia::__private::Shape::new()) #equals,
-                #implicit,
-            )
-        }
-    });
+    let decls: Vec<TokenStream> = outputs
+        .iter()
+        .enumerate()
+        .map(|(index, output): (usize, &OutputSpec)| -> TokenStream {
+            let token: Ident = out_token(index);
+            let name: &Ident = &output.name;
+            let never_pending: bool = never.contains(&name.to_string());
+            let init: TokenStream = match (&output.init, never_pending && !init_needed) {
+                (Some(init), _) => quote!(::core::option::Option::Some(#init)),
+                (None, true) => quote!(::core::option::Option::None),
+                (None, false) => quote_spanned!(name.span()=>
+                    ::core::option::Option::Some(<_ as ::lithia::__private::OutputDefault>::__lithia_output_init())
+                ),
+            };
+            let equals: TokenStream = match &output.equals {
+                Some(equals) => quote!(.equals(#equals)),
+                None => TokenStream::new(),
+            };
+            let implicit: TokenStream = if output.equals.is_some() || output.no_equals {
+                quote!(::lithia::__private::no_implicit)
+            } else {
+                quote!(|__lithia_p: ::lithia::__private::Implicit<_>| {
+                    #[allow(unused_imports)]
+                    use ::lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
+                    (&&__lithia_p).__lithia_implicit()
+                })
+            };
+            quote! {
+                ::lithia::__private::output_decl(
+                    #token,
+                    #init,
+                    #never_pending,
+                    ::lithia::__private::Options::new(::lithia::__private::Shape::new()) #equals,
+                    #implicit,
+                )
+            }
+        })
+        .collect();
     quote!(|| -> ::std::vec::Vec<::lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
 }
 
@@ -550,18 +686,19 @@ fn bundled(
     ty: impl Fn(&Ident) -> TokenStream,
     bounds: TokenStream,
 ) -> TokenStream {
-    let params: Vec<Ident> = (0..names.len()).map(|i: usize| format_ident!("__LithiaT{}", i)).collect();
+    let params: Vec<Ident> = (0..names.len()).map(|i: usize| format_ident!("__lithia_T{}", i)).collect();
     let field_types: Vec<TokenStream> = params.iter().map(&ty).collect();
     quote! {
-        struct __LithiaSubs<#(#params: #bounds),*> {
+        #[allow(non_camel_case_types)]
+        struct __lithia_Subs<#(#params: #bounds),*> {
             #(pub #names: #field_types,)*
         }
-        impl<#(#params: #bounds),*> ::core::clone::Clone for __LithiaSubs<#(#params),*> {
+        impl<#(#params: #bounds),*> ::core::clone::Clone for __lithia_Subs<#(#params),*> {
             fn clone(&self) -> Self {
-                __LithiaSubs { #(#names: ::core::clone::Clone::clone(&self.#names),)* }
+                __lithia_Subs { #(#names: ::core::clone::Clone::clone(&self.#names),)* }
             }
         }
-        impl<#(#params: #bounds),*> ::lithia::__private::SubNodes for __LithiaSubs<#(#params),*> {
+        impl<#(#params: #bounds),*> ::lithia::__private::SubNodes for __lithia_Subs<#(#params),*> {
             fn __lithia_move_dep(&self, read_only: bool) {
                 #(::lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
             }
@@ -569,7 +706,7 @@ fn bundled(
                 #(::lithia::__private::field_of(&self.#names);)*
             }
         }
-        let __lithia_subs = __LithiaSubs { #(#names: #values,)* };
+        let __lithia_subs = __lithia_Subs { #(#names: #values,)* };
         ::lithia::__private::bundle(__lithia_host, __lithia_subs)
     }
 }
@@ -619,11 +756,14 @@ pub(super) fn expand_source_host(
 /// host-node of `()` holding the node's options (spec §3.7).
 pub(super) fn expand_fields(fields: &[FieldSpec], site: &TokenStream, chains: &Chains) -> TokenStream {
     let options: &TokenStream = &chains.create;
-    let lets = fields.iter().map(|field: &FieldSpec| -> TokenStream {
-        let name: &Ident = &field.name;
-        let value: &Expr = &field.value;
-        quote_spanned!(name.span()=> let #name = ::lithia::node!(#value);)
-    });
+    let lets: Vec<TokenStream> = fields
+        .iter()
+        .map(|field: &FieldSpec| -> TokenStream {
+            let name: &Ident = &field.name;
+            let value: &Expr = &field.value;
+            quote_spanned!(name.span()=> let #name = ::lithia::node!(#value);)
+        })
+        .collect();
     let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
     let values: Vec<TokenStream> = names.iter().map(|name: &&Ident| quote!(#name)).collect();
     let bundle: TokenStream = bundled(

@@ -193,11 +193,31 @@ impl AsNode {
 #[doc(hidden)]
 pub struct NodeMade<N>(N);
 
+/// `node!` was given no options.
+#[doc(hidden)]
+pub struct NoOptions;
+
+/// `node!` was given options.
+#[doc(hidden)]
+pub struct GivenOptions;
+
+/// Refuses options where the value given is a node, which keeps its own (spec §3.1).
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "options apply to a node `node!` makes; a node given as the value is that node, with its own options",
+    label = "this value is a node",
+    note = "to store the node as a value, put it in parentheses: `node!((handle), …)`"
+)]
+pub trait NoNodeOptions {}
+
+impl NoNodeOptions for NoOptions {}
+
 impl<K> Made<K> {
     /// The new source node, ready or pending (spec §3.1, §8).
-    pub fn __lithia_source(
+    pub fn __lithia_source<O>(
         self,
         site: &'static Site,
+        _given: O,
         options: Options<K>,
         implicit: impl FnOnce(Implicit<K>) -> Option<Equals<K>>,
     ) -> SourceNode<K>
@@ -210,9 +230,10 @@ impl<K> Made<K> {
 
 impl<N: Readable> NodeMade<N> {
     /// The node given, as it is; a node's options are its own (spec §3.1).
-    pub fn __lithia_source(
+    pub fn __lithia_source<O: NoNodeOptions>(
         self,
         _site: &'static Site,
+        _given: O,
         _options: Options<N::Value>,
         _implicit: impl FnOnce(Implicit<N::Value>) -> Option<Equals<N::Value>>,
     ) -> N {

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::expand::capture::Captured;
 use crate::expand::create::new_node;
 use crate::graph::node::{Body, BoxFut, Kind, NodeRef};
-use crate::graph::outputs::{Displaced, Emits, Out, OutputDecl, Outputs, Sink, outputs_of, typed_cell};
+use crate::graph::outputs::{Displaced, Emits, Out, OutputCell, OutputDecl, Outputs, Sink, outputs_of, typed_cell};
 use crate::handles::{DerivedNode, HandleCount, NodeHandle, SourceNode};
 use crate::options::{Equals, Implicit, Options};
 use crate::place::Place;
@@ -171,25 +171,22 @@ where
 }
 
 /// The output cell `out` of the host-node `host` refers to.
-fn cell_of<K: NodeValue, T: NodeValue>(
-    host: &Place<K>,
-    out: Out<T>,
-) -> (NodeRef, Arc<crate::graph::outputs::OutputCell<T>>) {
+fn cell_of<K: NodeValue, T: NodeValue>(host: &Place<K>, out: Out<T>) -> (NodeRef, Arc<OutputCell<T>>) {
     let erased: NodeRef = host.erased();
-    let cell = typed_cell(erased.outputs(), out);
+    let cell: Arc<OutputCell<T>> = typed_cell(erased.outputs(), out);
     (erased, cell)
 }
 
 /// A handle to output `out` of the derived host-node `host`; it keeps the host-node alive (spec §3.7 rule 1).
 #[doc(hidden)]
 pub fn derived_out<K: NodeValue, T: NodeValue>(host: &DerivedNode<K>, out: Out<T>) -> DerivedNode<T> {
-    let (erased, cell) = cell_of(&host.node, out);
+    let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(&host.node, out);
     DerivedNode::outside(&Place::Output(erased, cell))
 }
 
 /// A handle to output `out` of the source host-node `host`; it keeps the host-node alive (spec §3.7 rule 1).
 #[doc(hidden)]
 pub fn source_out<K: NodeValue, T: NodeValue>(host: &SourceNode<K>, out: Out<T>) -> SourceNode<T> {
-    let (erased, cell) = cell_of(&host.node, out);
+    let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(&host.node, out);
     SourceNode::outside(&Place::Output(erased, cell))
 }

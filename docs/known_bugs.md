@@ -17,6 +17,12 @@ None.
 
 None.
 
+## Follows from the design, not seen
+
+- A cut writer's rerun skips its writes to every node it wrote in the epoch it was cut in, by node: a
+  rerun that wrote one output of a host-node then skips a write to another of its outputs in that epoch.
+  Rare: it needs a writer whose rerun writes a different output of the same host-node.
+
 ## Performance
 
 - One process-wide lock serialises sweeps that may let go of nodes: on a 16-core Ryzen 9 7950X3D, 32

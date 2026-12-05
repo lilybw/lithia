@@ -7,7 +7,7 @@ use std::fmt;
 use std::ops::Deref;
 
 use crate::changes::Changes;
-use crate::handles::{Dispose, NodeHandle, Readable, Reflow, SourceNode, Writable};
+use crate::handles::{Accessor, DerivedNode, Dispose, NodeHandle, Readable, Reflow, Setter, SourceNode, Writable};
 use crate::{Ghosted, NodeValue, Ref, Rejected};
 
 /// A host-node's handle `N` and its sub-nodes `F`, a struct `node!` defines with one field per
@@ -188,6 +188,62 @@ impl<K: NodeValue, F: SubNodes> Bundle<SourceNode<K>, F> {
     #[track_caller]
     pub fn update(&self, f: impl FnOnce(&K) -> K) {
         self.host.update(f);
+    }
+
+    /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
+    #[track_caller]
+    pub fn try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), Ghosted> {
+        self.host.try_update(f)
+    }
+
+    /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
+    #[track_caller]
+    pub fn modify(&self, f: impl FnOnce(&mut K))
+    where
+        K: Clone,
+    {
+        self.host.modify(f);
+    }
+
+    /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
+    #[track_caller]
+    pub fn try_modify(&self, f: impl FnOnce(&mut K)) -> Result<(), Ghosted>
+    where
+        K: Clone,
+    {
+        self.host.try_modify(f)
+    }
+
+    /// Read-only view of the host-node.
+    #[must_use = "an accessor dropped at once anchors and lets go of the node for nothing"]
+    pub fn accessor(&self) -> Accessor<K> {
+        self.host.accessor()
+    }
+
+    /// Write-only view of the host-node.
+    #[must_use = "a setter dropped at once anchors and lets go of the node for nothing"]
+    pub fn setter(&self) -> Setter<K> {
+        self.host.setter()
+    }
+
+    /// Lets the host-node live by its handles alone, its sub-nodes' included (spec §10.2).
+    #[must_use = "a scoped node lives only while its handles do; bind this one"]
+    pub fn scoped(self) -> Self {
+        Bundle { host: self.host.scoped(), subs: self.subs }
+    }
+}
+
+impl<K: NodeValue, F: SubNodes> Bundle<DerivedNode<K>, F> {
+    /// Read-only view of the host-node.
+    #[must_use = "an accessor dropped at once anchors and lets go of the node for nothing"]
+    pub fn accessor(&self) -> Accessor<K> {
+        self.host.accessor()
+    }
+
+    /// Lets the host-node live by its handles alone, its sub-nodes' included (spec §10.2).
+    #[must_use = "a scoped node lives only while its handles do; bind this one"]
+    pub fn scoped(self) -> Self {
+        Bundle { host: self.host.scoped(), subs: self.subs }
     }
 }
 
