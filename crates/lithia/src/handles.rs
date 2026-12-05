@@ -112,6 +112,7 @@ pub trait Dispose: sealed::Sealed + Send + Sync {
 
 impl<K: NodeValue> Node<K> {
     /// Current value, honouring the `disposed` option (spec §10.5).
+    #[inline]
     pub(crate) fn read(&self) -> Result<Arc<K>, Ghosted> {
         let header: &Header = &self.header;
         if header.is_ghost() {
