@@ -326,3 +326,87 @@ async fn emit_works_inside_select() {
     }
     assert_eq!(*fed.last.get(), 5);
 }
+
+/// Two emits of one output in one run: the later is kept, compared with what the earlier left, so an
+/// emit equal to the output's value before the run still replaces a different one before it (spec §3.7 rules 2, 3).
+#[lithia::test]
+async fn the_later_of_two_emits_of_an_output_in_a_run_is_kept() {
+    let n: SourceNode<(u32, u32)> = node!((5, 5));
+    let b = node!(|n| (out { init: 0u32 }) {
+        let (first, then): (u32, u32) = *n.get();
+        emit { out: first };
+        emit { out: then };
+    });
+    let runs: Arc<AtomicU32> = Arc::default();
+    let reader: DerivedNode<u32> = node!(|b.out| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        *b.out.get()
+    });
+    lithia::flush().await;
+    assert_eq!((count(&runs), *reader.get()), (1, 5));
+    n.set((7, 5)); // different, then equal to the value before the run: the output passes 7 and ends at 5
+    lithia::flush().await;
+    assert_eq!((count(&runs), *reader.get()), (2, 5));
+    n.set((5, 8)); // equal, then different: 8 lands
+    lithia::flush().await;
+    assert_eq!((count(&runs), *reader.get()), (3, 8));
+    n.set((8, 8)); // equal twice: nothing changes
+    lithia::flush().await;
+    assert_eq!((count(&runs), *reader.get()), (3, 8));
+}
+
+/// An emit equal to an output's `init` leaves it pending, whether a poll made it once or twice; a
+/// different one ends that (spec §3.7 rule 5).
+#[lithia::test]
+async fn an_output_emitted_its_init_stays_pending() {
+    let n: SourceNode<u32> = node!(0);
+    let b = node!(|n| (out { init: 0u32 }) {
+        let v: u32 = *n.get();
+        if v < 10 {
+            emit { out: v };
+            emit { out: v };
+        }
+    });
+    let _reader: DerivedNode<u32> = node!(|b.out| *b.out.get());
+    lithia::flush().await;
+    assert!(matches!(lithia::status(&b.out), Status::Pending), "emitted its init only");
+    n.set(3);
+    lithia::flush().await;
+    assert!(matches!(lithia::status(&b.out), Status::Ready));
+    assert_eq!(*b.out.get(), 3);
+}
+
+/// An emit commits at the end of its poll, so it replaces a write made after it in the same poll,
+/// even an emit equal to the output's value when made (spec §3.7 rule 4, Case CB).
+#[lithia::test]
+async fn an_emit_replaces_a_write_made_before_its_poll_ended() {
+    let (to_writer, at_writer): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) =
+        std::sync::mpsc::channel();
+    let (to_body, at_body): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
+    let slot: Arc<Mutex<Option<SourceNode<u32>>>> = Arc::default();
+    let go: Arc<Notify> = Arc::new(Notify::new());
+    let writer: std::thread::JoinHandle<()> = {
+        let slot: Arc<Mutex<Option<SourceNode<u32>>>> = slot.clone();
+        std::thread::spawn(move || {
+            at_writer.recv().unwrap();
+            let x: SourceNode<u32> = slot.lock().unwrap().clone().expect("set before the body emits");
+            x.set(3);
+            to_body.send(()).unwrap();
+        })
+    };
+    let started: Arc<Notify> = go.clone();
+    let fed = node!((x { init: 0u32 }) async move {
+        started.notified().await;
+        emit { x: 0 }; // equal to the output's value now; the write below comes before it commits
+        to_writer.send(()).unwrap();
+        at_body.recv().unwrap();
+    });
+    *slot.lock().unwrap() = Some(fed.x.clone());
+    go.notify_one();
+    while !writer.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    writer.join().unwrap();
+    lithia::test::settled(&fed.x).await;
+    assert_eq!(*fed.x.get(), 0, "the emit, committed after the write, is kept");
+}

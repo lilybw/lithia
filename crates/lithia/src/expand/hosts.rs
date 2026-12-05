@@ -106,7 +106,7 @@ where
 {
     let outputs: Outputs = outputs_of(outputs());
     let (own, emits): (K, Emits) = {
-        let sink: Sink = Sink::enter();
+        let sink: Sink = Sink::enter(None);
         let own: K = body();
         (own, sink.take())
     };
