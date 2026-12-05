@@ -12,7 +12,9 @@ profile of rc.2 with ports, which is in this file's history at `7a1b649`.
 
 - **Code.** `BASE` and `a1030a6`, each with the hub's harness (`crates/compare`), release with line tables
   (`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`); the harness's `outputs` feature, which builds the two
-  cases of outputs, only on `BASE`.
+  cases of outputs, only on `BASE`. The tables were taken at `7130bb2`, before the review's fixes landed;
+  re-measured at `BASE`, every case's instructions per iteration moved by 1.4% or less (`store-outputs`
+  61 705 → 62 558, `cell` 65 809 → 66 336, the rest under 0.5%), so they stand.
 - **Cases.** The twelve of the round's first profile, and two of outputs:
 
   | case | what one iteration does |
