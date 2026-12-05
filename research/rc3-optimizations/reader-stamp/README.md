@@ -90,7 +90,7 @@ saving clears 2 k but the cost to port readers grows to 5. Neither moves time on
 stops releasing readers of unchanged ports at the parent, removes most of the loop this targets; the slot
 is worth trying again only on top of it, where every release a reader still gets is one it may need.
 
-Found on the way: an output's reader reads both reserved ports for its whole life, though only a failure
-and a ghost are statuses its output can tell it (spec §3.7 rules 5 and 7); telling it `Pending` reruns it
-for nothing. Reading only the failure port would save the same load without a new slot, if the spec's
-rule 7 can be met through it.
+Found on the way: a dependency on an output reads both reserved ports (`new_node`), so a change of the
+host-node's status alone, `Pending` included, reruns every reader of its outputs. Spec §3.7 rules 5 and 7
+ask for the failure to reach them; whether they also need the status port is for the spec to say. If the
+failure port alone sufficed, its readers would load two stamps with no new slot and no test.
