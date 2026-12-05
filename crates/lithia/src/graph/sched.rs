@@ -294,7 +294,7 @@ impl Sched {
 
     /// The live subscribers reading any of `changed`, as `children` gathers them (spec §7.6).
     pub(crate) fn children_reading(&mut self, changed: PortSet) -> Children {
-        self.subscribers.reading(changed)
+        if changed == PortSet::ALL { self.subscribers.live() } else { self.subscribers.reading(changed) }
     }
 
     /// Whether any run work is pending or in flight.
@@ -642,7 +642,21 @@ impl Subscribers {
 
     /// The live subscribers in id order; freed ones are pruned.
     pub(crate) fn live(&mut self) -> Children {
-        self.reading(PortSet::ALL)
+        let mut out: Children = Children::new();
+        let mut keep = |_: &NodeId, entry: &mut Subscriber| -> bool {
+            match entry.child.upgrade() {
+                Some(node) => {
+                    out.push(node);
+                    true
+                }
+                None => false,
+            }
+        };
+        match self {
+            Subscribers::Few(few) => few.retain(|(id, entry): &mut (NodeId, Subscriber)| keep(id, entry)),
+            Subscribers::Many(many) => many.retain(|id: &NodeId, entry: &mut Subscriber| keep(id, entry)),
+        }
+        out
     }
 
     /// The live subscribers in id order that read any of `changed`, tested before they are upgraded;
