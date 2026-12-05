@@ -84,8 +84,8 @@ scratch program of the code survey's shape, not committed): instructions per wri
 | 32 | 5 213 → 5 218 | 12 423 → 11 966 (−457, −3.7%) | 11 987 → 11 995 |
 | 62 | 5 486 → 5 491 | 13 116 → 12 243 (−874, −6.7%) | 12 263 → 12 268 |
 
-A whole reader now costs what a reader of one port costs, at every P: the slope of 15.6 instructions per
-port is gone. The first build measured the same (−856 at 62).
+A whole reader now costs what a reader of one port costs, at every P: at `BASE` it cost 14 instructions
+per port more than that reader, (1 260 − 504) / 54 between 8 and 62 ports, and that slope is gone. The first build measured the same (−856 at 62).
 
 **The harness** ([instructions/cloud.json](instructions/cloud.json), [cloud/ab.json](cloud/ab.json)):
 every case within noise in instructions (−0.3% to +0.2%, except `store-split` −2.4% and `store-outputs`
