@@ -283,6 +283,21 @@ def write_diff(base: Summary, branch: Summary, out: Path) -> None:
                             lambda v: f"{v:+.1%}" if abs(v) < 0.095 else f"{v:+.0%}", [tips[i] for i in keep],
                             diverging=True, label="Change in instructions by phase, as a share of the base's total")
         (charts / "diff-phases.svg").write_text(svg.standalone(chart), encoding="utf-8", newline="\n")
+    moved: dict[str, list[float]] = {}
+    for name in traced:
+        ta3: dict[str, object] = a_cases[name]["trace"]  # type: ignore[assignment]
+        tb3: dict[str, object] = b_cases[name]["trace"]  # type: ignore[assignment]
+        total3: float = ta3["totals"]["instructions"]  # type: ignore[index]
+        fa: dict[str, dict[str, float]] = ta3["functions"]  # type: ignore[assignment]
+        fb: dict[str, dict[str, float]] = tb3["functions"]  # type: ignore[assignment]
+        for function in set(fa) | set(fb):
+            change: float = (fb.get(function, {}).get("instructions", 0.0)
+                             - fa.get(function, {}).get("instructions", 0.0)) / total3 if total3 else 0.0
+            moved.setdefault(function, []).append(change)
+    movers: list[list[str]] = [["function", "mean change", "largest change", "in"]]
+    for function, changes in sorted(moved.items(), key=lambda kv: -abs(sum(kv[1])))[:15]:
+        at: int = max(range(len(changes)), key=lambda i: abs(changes[i]))
+        movers.append([display(function), f"{sum(changes) / len(traced):+.1%}", f"{changes[at]:+.1%}", traced[at]])
     a_meta: dict[str, object] = base["meta"]  # type: ignore[assignment]
     b_meta: dict[str, object] = branch["meta"]  # type: ignore[assignment]
     title: str = f"{b_meta['label']} against {a_meta['label']}"
@@ -295,10 +310,15 @@ def write_diff(base: Summary, branch: Summary, out: Path) -> None:
                  f"{escape(str(a_meta['commit']))}, on {escape(str(b_meta['machine']))}</p><p class=note>{escape(note)}</p>"
                  f"<h2>Cases</h2>{html_table(rows)}"
                  + (f"<h2>Where instructions moved</h2><div class=scroll>{chart.replace('<!--style-->', '')}</div>"
-                    if chart else "") + "</main></body></html>\n")
+                    if chart else "")
+                 + (f"<h2>Functions that moved most</h2><p class=note>Change in a function's instructions as a share of"
+                    f" the base's total, the mean over cases and the largest.</p>{html_table(movers)}"
+                    if len(movers) > 1 else "") + "</main></body></html>\n")
     (out / "diff.html").write_text(html, encoding="utf-8", newline="\n")
     md: list[str] = ["<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->", "<!-- SPDX-License-Identifier: MPL-2.0 -->",
                      "", f"# {title}", "", note, "", md_table(rows), ""]
     if chart:
         md += ["![Change in instructions by phase](charts/diff-phases.svg)", ""]
+    if len(movers) > 1:
+        md += ["## Functions that moved most", "", md_table(movers), ""]
     (out / "diff.md").write_text("\n".join(md), encoding="utf-8", newline="\n")
