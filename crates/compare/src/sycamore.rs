@@ -5,8 +5,8 @@
 //! eagerly when a write propagates and notify only when their value changes. Sycamore has no store,
 //! so its store is a signal of a `Vec` with a selector per field.
 
-use lithia_bench::cases::{self, CREATE, Case, DEEP, DIAMONDS, FIELDS, PARALLEL, READERS, TREE, WORK};
-use lithia_bench::measure::{self, Stats};
+use crate::cases::{self, CREATE, Case, DEEP, DIAMONDS, FIELDS, PARALLEL, READERS, TREE, WORK};
+use crate::measure::{self, Stats};
 use sycamore_reactive::{
     NodeHandle, ReadSignal, RootHandle, Signal, create_child_scope, create_memo, create_root, create_selector,
     create_signal,

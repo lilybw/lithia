@@ -5,8 +5,15 @@
 
 use std::process::Command;
 
-const CRATES: [&str; 6] =
-    ["reactive_graph", "reactive_stores", "dioxus-signals", "dioxus-stores", "sycamore-reactive", "tokio"];
+const CRATES: [&str; 7] = [
+    "lithia-core",
+    "reactive_graph",
+    "reactive_stores",
+    "dioxus-signals",
+    "dioxus-stores",
+    "sycamore-reactive",
+    "tokio",
+];
 
 fn main() {
     println!("cargo:rerun-if-changed=Cargo.lock");
