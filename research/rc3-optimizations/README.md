@@ -49,5 +49,5 @@ experiment ran:
 
 Next:
 
-1. Cull HYPOTHESES.md with the maintainer.
-2. Measure `baseline` at the new `BASE` (`run_all.py --only baseline`), and start wave 1.
+1. Culled 2026-12-05, every entry as proposed.
+2. `baseline` measured again at the new `BASE`; wave 1 under way (the index in [PROTOCOL.md](PROTOCOL.md)).

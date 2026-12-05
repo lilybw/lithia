@@ -11,7 +11,8 @@ new `BASE` and adds R1–R6, what rc.3 itself costs. The code and literature sur
 ([code](survey/code.md), [literature](survey/literature.md)) still hold for what they cover; the code survey
 gains a section on outputs.
 
-Each entry carries a proposed decision for the culling in phase 2; none is decided yet. The aim stays what
+Culled by the maintainer on 2026-12-05: every entry as proposed. O8 and O17 need real cores, so they are
+measured on her machine. The aim stays what
 lita needs from lithia: a cheaper run, cheaper creation and teardown, no allocations or long stalls on the
 paths a control plane takes every frame, and outputs that cost little more than the values they change.
 
@@ -34,7 +35,7 @@ paths a control plane takes every frame, and outputs that cost little more than 
 
 Costs rc.3 added, from this profile:
 
-| id | hypothesis | sources | expected effect | risk | cost | proposed |
+| id | hypothesis | sources | expected effect | risk | cost | decided |
 |---|---|---|---|---|---|---|
 | R1 | An emit allocates once, and only for a value that changed | profile 3 | `cell-outputs` −15–20 k instructions, 89 → about 25 allocations | §3.7 rules 2–3, §11.4 step 5 | small | **go** |
 | R2 | Reads inline through the place | profile 1 | about 11 instructions per read back; `store-split` −1.5 k | none | small | **go** |
@@ -46,7 +47,7 @@ Costs rc.3 added, from this profile:
 Engine, carried over from the first preparation (their entries below; numbers are rc.2's, within 6% of
 rc.3's):
 
-| id | hypothesis | sources | expected effect | risk | cost | proposed |
+| id | hypothesis | sources | expected effect | risk | cost | decided |
 |---|---|---|---|---|---|---|
 | O1 | No support sweep per handle dropped while a chain is built | profile 5, H13 | `create` −50–75% instructions; fewer of its 31.6 allocations per node | §10.1, Lifetimes TLA+ | medium | **go** |
 | O2 | Bounded teardown: no sweep stalls the dropping thread for long | BENCHMARKS, `docs/design/freeing.md` | no drop over a set bound on the caller | §10.1, §10.3 | medium–large | *later*: after O1 |
@@ -71,7 +72,7 @@ value, each `emit` and each write of an output names its port (D1 and D2 for out
 ports with partial items (D3). D1 stays open only for a whole-value write through the access module's diff,
 which lithia's own API no longer makes. D4 and D6 carry over as *later*; D5 is now R6.
 
-Proposed order:
+Order:
 
 1. **Wave 1, small and independent:** R1–R5 (each in its own file: `graph/outputs.rs`, `place.rs`,
    `graph/node.rs`, `graph/ports.rs`), O12–O16, and O17 (measurement only).
