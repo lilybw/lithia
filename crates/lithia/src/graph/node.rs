@@ -157,6 +157,10 @@ impl<K: NodeValue> AnyNode for Node<K> {
         cx: &mut std::task::Context<'_>,
         kept: &mut Option<Arc<crate::run::RunControl>>,
     ) -> Option<crate::exec::fast_path::RunTask> {
+        // A synchronous body runs as a plain call; only other bodies are polled as futures (spec §11.4, step 4).
+        if self.header.sync_body {
+            return self.run_plain(node, weak, cx, kept);
+        }
         let mut future: crate::run::RunFuture<K> = crate::run::RunFuture::new(weak, &self.header, kept.take());
         // `RunFuture` is `Unpin`, so it may move into a box after this poll.
         match future.poll_with(cx, Some(node)) {
