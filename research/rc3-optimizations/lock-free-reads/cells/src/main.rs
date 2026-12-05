@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! One read of a `u64` through each candidate cell of O19, BASE's first, and its handle dropped.
-//! `lithia-cells time READS REPEATS` prints nanoseconds per read at one and two reading threads;
-//! `lithia-cells count CELL READS` only reads, for callgrind to count.
+//! One read of a `u64` through each candidate cell of O19, its handle dropped: `lithia-cells time READS
+//! REPEATS` times each at one and two reading threads, `lithia-cells count CELL READS` reads for callgrind.
 
 use std::hint::black_box;
 use std::sync::Arc;
