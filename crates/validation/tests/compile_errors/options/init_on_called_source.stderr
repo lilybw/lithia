@@ -1,0 +1,17 @@
+error[E0277]: `init` applies to derived nodes and async source nodes; a source node starts with its value
+  --> tests/compile_errors/options/init_on_called_source.rs:11:13
+   |
+11 |     let _ = node!(answer, init = 1);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^ this value is ready when the node is created
+   |
+   = help: the trait `lithia::__private::NoInitGiven` is not implemented for `lithia::__private::GivenInit<{closure@$DIR/tests/compile_errors/options/init_on_called_source.rs:11:13: 11:36}>`
+   = note: an async function or a future given to `node!` makes an async source node, which takes `init`
+note: required by a bound in `lithia::__private::Call::__lithia_make`
+  --> $WORKSPACE/crates/lithia/src/expand/made.rs
+   |
+   |     pub fn __lithia_make<F, R, I>(self, f: F, _init: I) -> Made<R>
+   |            ------------- required by a bound in this associated function
+...
+   |         I: NoInitGiven,
+   |            ^^^^^^^^^^^ required by this bound in `Call::__lithia_make`
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

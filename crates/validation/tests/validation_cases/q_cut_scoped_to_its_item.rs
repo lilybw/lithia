@@ -1,0 +1,31 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Case Q: a cut scoped to its item (spec §7.4).
+
+use std::time::Duration;
+
+use lithia::{DerivedNode, SourceNode, node};
+
+#[lithia::test]
+async fn case_q_cut_scoped_to_its_item() {
+    let tick: SourceNode<u32> = node!(async {
+        for i in 1..=2u32 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            yield i;
+        }
+    });
+    let prefs: SourceNode<u32> = node!(0);
+    let audit: SourceNode<u32> = node!(0);
+    let login: DerivedNode<u32> = node!(|tick, prefs| {
+        if *tick.get() == 1 {
+            audit.set(1);
+        } // writes on item 1 only
+        *prefs.get()
+    });
+    let _sync: DerivedNode<()> = node!(|login, tick| if *tick.get() == 2 {
+        prefs.set(42);
+    });
+    lithia::test::settled(&tick).await;
+    assert_eq!(*login.get(), 42); // item 2's epoch inherits tick's empty writer set, not item 1's
+}

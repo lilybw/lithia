@@ -69,7 +69,7 @@ publishes a release candidate, which Cargo picks only when asked for it.
 |---|---|---|
 | `crates/lithia` | `lithia-core` | The engine and its public API, as the library `lithia` |
 | `crates/macro` | `lithia-macro` | `node!`, `#[lithia::main]`, `#[lithia::test]` |
-| `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, and the compile-fail cases |
+| `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, one file per case in `tests/validation_cases` named for its letter and subject (`bv_batches_whole.rs`), built as one binary; the compile-fail cases in `tests/compile_errors`, one folder per domain with each expected error beside its test, and the programs that must compile in `tests/compiles` |
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |
 | `crates/bench` | `lithia-bench` | The spec's benchmarks (§15) |
 | `crates/compare` | `lithia-compare` | lithia beside Leptos, Dioxus and Sycamore in the same cases; a workspace of its own, so other builds never compile those libraries |
@@ -100,6 +100,7 @@ Inside `crates/lithia/src`:
 ```sh
 cargo test --workspace          # everything, including the compile-fail cases
 cargo test -p lithia-validation # the spec's cases
+cargo test -p lithia-validation --test validation case_bv  # one case, by its letter
 cargo test -p lithia-test --test edge  # the edge-case tests
 cargo bench -p lithia-bench     # prints a results table; LITHIA_BENCH=spawn,clock runs only those rows
 cargo bench -p lithia-bench --bench allocs  # heap allocations per run, per write and per node

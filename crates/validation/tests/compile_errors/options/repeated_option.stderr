@@ -1,0 +1,5 @@
+error: option `disposed` is given twice
+ --> tests/compile_errors/options/repeated_option.rs:7:39
+  |
+7 |     let _ = node!(0, disposed = MASK, disposed = PEND);
+  |                                       ^^^^^^^^
