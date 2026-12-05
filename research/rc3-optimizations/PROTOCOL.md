@@ -192,15 +192,15 @@ changed, and run here first in round 1's dry run.
 | `stream-flag` | measured on `cloud` | reject | R5: an output's change wakes streams only where one exists |
 | `inline-reads` | measured on `cloud` | adopt | R2: reads inline through the place |
 | `record-size` | measured on `cloud` | adopt | R3: the node record keeps rc.2's size |
-| `reader-stamp` | running | — | R4: an output's reader tests its port and one told stamp |
-| `tell-on-change` | running | — | O12: reserved ports told only where a status can change |
-| `whole-version` | running | — | O13: a whole reader tests its parent's version, not every port |
-| `port-allocs` | running | — | O14: port records allocate once |
-| `in-place` | running | — | O15: values over 32 bytes replaced in place when unshared |
-| `children-reserve` | running | — | O16: children lists sized once |
+| `reader-stamp` | measured on `cloud` | reject | R4: an output's reader tests its port and one told stamp |
+| `tell-on-change` | measured on `cloud` | combine | O12: reserved ports told only where a status can change |
+| `whole-version` | measured on `cloud` | adopt | O13: a whole reader tests its parent's version, not every port |
+| `port-allocs` | measured on `cloud` | adopt (creation) | O14: port records allocate once |
+| `in-place` | measured on `cloud` | adopt | O15: values over 32 bytes replaced in place when unshared |
+| `children-reserve` | measured on `cloud` | adopt | O16: children lists sized once |
 | `second-cpu` | measured on `cloud` | the guest, mostly | O17: why a second CPU slows creation and wide writes (measurement only) |
 | `drop-wakes` | measured on `cloud` | adopt | O18: freeing nodes wakes a drop thread once per operation |
-| `subscriber-list` | running | — | O20: subscribers in a list pruned lazily |
+| `subscriber-list` | measured on `cloud` | combine | O20: subscribers in a list pruned lazily |
 | `token-lists` | measured on `cloud` | adopt | O21: token lists that never spill to the heap |
 | `plain-call` | running | — | O3: a synchronous body runs as a plain call |
 | `records-by-reference` | running | — | O4: records by reference |

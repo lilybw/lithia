@@ -1,0 +1,79 @@
+{
+  "base": "8ecc78cd651714efc5e3657fd30bb0ab88ae770b",
+  "commit": "a497a375bbbc991eee146e6e98ca4bb52de53695",
+  "machine": "cloud",
+  "cpus": 1,
+  "method": "callgrind Ir, (long - short fixed iterations) / their difference, every thread; 110 and 10, create and store-create 25 and 5",
+  "instructions_per_iteration": {
+    "deep": {
+      "base": 431214.5,
+      "branch": 430929.75,
+      "ratio": 0.9993396557861575
+    },
+    "broad": {
+      "base": 4247744.71,
+      "branch": 4244400.32,
+      "ratio": 0.9992126669024797
+    },
+    "diamonds": {
+      "base": 155922.54,
+      "branch": 155852.79,
+      "ratio": 0.9995526624951081
+    },
+    "tree": {
+      "base": 44866.93,
+      "branch": 44891.11,
+      "ratio": 1.0005389270003542
+    },
+    "avoidable": {
+      "base": 10061.98,
+      "branch": 10092.7,
+      "ratio": 1.003053077028577
+    },
+    "create": {
+      "base": 49822599.85,
+      "branch": 49815746.9,
+      "ratio": 0.9998624529827702
+    },
+    "store": {
+      "base": 57810.02,
+      "branch": 57230.22,
+      "ratio": 0.989970596792736
+    },
+    "store-all": {
+      "base": 558185.42,
+      "branch": 557604.68,
+      "ratio": 0.9989595930327237
+    },
+    "store-split": {
+      "base": 32489.68,
+      "branch": 32637.07,
+      "ratio": 1.0045365174418461
+    },
+    "store-projections": {
+      "base": 192479.73,
+      "branch": 192327.37,
+      "ratio": 0.9992084361298719
+    },
+    "store-create": {
+      "base": 2298868.65,
+      "branch": 2283834.75,
+      "ratio": 0.9934603049199875
+    },
+    "cell": {
+      "base": 65001.53,
+      "branch": 65347.23,
+      "ratio": 1.0053183363530058
+    },
+    "store-outputs": {
+      "base": 62026.2,
+      "branch": 61974.49,
+      "ratio": 0.9991663200389513
+    },
+    "cell-outputs": {
+      "base": 92075.96,
+      "branch": 92029.5,
+      "ratio": 0.9994954166103724
+    }
+  }
+}

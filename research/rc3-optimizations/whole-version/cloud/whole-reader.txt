@@ -1,0 +1,13 @@
+# Instructions per write: one write to port 0 of a [u64; P] source with P ports and one flush, with no
+# reader, one plain (whole) reader, or one reader of port 0; callgrind, (420 - 20 writes) / 400, the lower
+# of two runs; a scratch program on a 1-worker multi-thread runtime, pinned to one CPU. Engine 0520c12.
+ports reader       BASE     branch   change
+    8   none      4,984      4,988       +3   +0.1%
+    8  whole     11,856     11,740     -116   -1.0%
+    8   port     11,759     11,767       +8   +0.1%
+   32   none      5,213      5,218       +5   +0.1%
+   32  whole     12,423     11,966     -457   -3.7%
+   32   port     11,987     11,995       +8   +0.1%
+   62   none      5,486      5,491       +5   +0.1%
+   62  whole     13,116     12,243     -874   -6.7%
+   62   port     12,263     12,268       +5   +0.0%

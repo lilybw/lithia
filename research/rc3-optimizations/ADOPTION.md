@@ -21,3 +21,16 @@ complete once the round's combined experiment is measured.
   the host's own changes take the change sender's lock for nothing; fix that at adoption.
 - **record-size (R3):** adopt, with its test that the node record's allocation stays at or under 1 000 bytes
   (glibc's 1 008-byte chunk; one more word reaches its slower path).
+- **children-reserve (O16), port-allocs (O14), whole-version (O13), in-place (O15):** adopt. children-reserve
+  costs `cell-outputs` 2–3% in glibc (`malloc_consolidate` before a 2 KiB request); measure it with emit-once
+  and under mimalloc.
+- **tell-on-change (O12), subscriber-list (O20):** combine, each too small alone (store −0.6% and −1.6%);
+  subscriber-list sizes children-reserve's list exactly and frees many children faster than `BASE`.
+- **reader-stamp (R4):** rejected; retry only on top of O11.
+- **Spec text to settle at adoption** (from these experiments): §11.4 step 1 and §15 say the value cell's
+  lock covers only a clone or a pointer swap, but values are moved or copied in place under it (up to 32
+  bytes at `BASE`, larger with in-place); §11.4 step 1 does not name the `told` lock; §7.6 could say a diff
+  names only the node's own ports; §3.7 rules 5 and 7 do not say whether an output's reader needs the
+  status port as well as the failure port.
+- **Harness gaps:** no case has a reader of a whole node with ports, or a reader of several parents with
+  ports; whole-version measured with a scratch bench (`whole-version/cloud/whole-reader.txt`).
