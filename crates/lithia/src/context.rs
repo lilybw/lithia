@@ -21,11 +21,15 @@ pub(crate) struct Deferred {
     pub(crate) runtime: Option<tokio::runtime::Handle>,
 }
 
+/// Nodes a batch wrote, each with the stamp it took; one is held inline, so a write from outside
+/// lithia, a batch of its own, allocates nothing for it.
+pub(crate) type Changed = smallvec::SmallVec<[(WeakNodeRef, NodeId, Stamp); 1]>;
+
 /// Writes, node creations, reflows and deferrals made between two batch boundaries.
 #[derive(Default)]
 pub(crate) struct Batch {
     /// Written source nodes and the stamp each write took.
-    pub(crate) writes: Vec<(WeakNodeRef, NodeId, Stamp)>,
+    pub(crate) writes: Changed,
     /// Reflow targets and the stamp each reflow took.
     pub(crate) reflows: Vec<(WeakNodeRef, NodeId, Stamp)>,
     /// New derived and async source nodes.

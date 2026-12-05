@@ -40,6 +40,8 @@ const READ_EVERY: u32 = 4;
 const HEAVY: std::time::Duration = std::time::Duration::from_micros(20);
 /// Most runs in one runner task when a step spreads heavy runs at once.
 const PACK: usize = 16;
+/// Largest emptied queue of runs a closing fast path keeps for its next opening.
+const QUEUE_KEPT: usize = 64;
 
 /// Whether a node's last run timed on the fast path took `HEAVY` or more; a hint that no step of
 /// the protocol reads, so loom need not see it (spec §11.4, step 4).
@@ -134,13 +136,26 @@ impl Open {
     }
 
     /// Both hosts' loop: each run is its own, polled here, never by recursion; an ended run's control
-    /// passes to the next while the fast path is open (spec §11.4, step 4).
+    /// passes to the next while the fast path is open (spec §11.4, step 4), the last one kept as a spare.
     fn run_as(
         &self,
         cx: &mut Context<'_>,
         queue: &mut VecDeque<WeakNodeRef>,
         host: Host,
-        mut kept: Option<Arc<RunControl>>,
+        kept: Option<Arc<RunControl>>,
+    ) -> bool {
+        let mut kept: Option<Arc<RunControl>> = kept;
+        let done: bool = self.run_each(cx, queue, host, &mut kept);
+        RunControl::spare(kept);
+        done
+    }
+
+    fn run_each(
+        &self,
+        cx: &mut Context<'_>,
+        queue: &mut VecDeque<WeakNodeRef>,
+        host: Host,
+        kept: &mut Option<Arc<RunControl>>,
     ) -> bool {
         // Every run the host holds waits in one place, where the budget counts it and a hand-on
         // takes it.
@@ -183,7 +198,7 @@ impl Open {
             // The run takes the queue's weak reference over and borrows this strong one, held
             // until after its poll, for that poll (spec §10.1), and the control the run before it
             // left. Boxed only when it does not finish.
-            if let Some(task) = node.run_here(&node, weak, cx, &mut kept) {
+            if let Some(task) = node.run_here(&node, weak, cx, kept) {
                 spawn_task(node.header().runtime.as_ref(), task);
             }
             #[cfg(not(lithia_loom))]
@@ -323,7 +338,13 @@ impl Drop for Open {
             .try_with(|cell: &RefCell<Inline>| {
                 let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
                 inline.open = false;
-                (std::mem::take(&mut inline.next), std::mem::take(&mut inline.closes))
+                // An emptied queue keeps its buffer for the next opening, unless a wide step grew it.
+                let next: VecDeque<WeakNodeRef> = if inline.next.is_empty() && inline.next.capacity() <= QUEUE_KEPT {
+                    VecDeque::new()
+                } else {
+                    std::mem::take(&mut inline.next)
+                };
+                (next, std::mem::take(&mut inline.closes))
             })
             .unwrap_or_default();
         // Runs still handed here, as after a panic, get tasks of their own.
