@@ -40,3 +40,57 @@ the newest of three stamps for each such reader, where a reader of one port of a
   stamp, so they cannot tell the two layouts apart; the outputs and ports models are run as a check
   (`--tier quick`, `MCOutputsFeed`, `MCOutputsWhole`, `MCPorts`, `MCPortsToldAsync`) and their counts must
   not move.
+
+## As built
+
+Engine commit `5b64948`, in two steps:
+
+1. `8bc6cdc` tested each read for both reserved ports before its loop, then loaded the told slot and looped
+   over the value ports. `store-outputs` fell by 2 510 and 3 169 instructions in two counts, but the test
+   cost every reader of value ports alone: `store` +1.1% and +1.7%, `cell` +0.4% and +1.7%; attributed,
+   `Ports::stamp_for` went 7 168 → 7 808 in `store` (+5 per reader) and 10 752 → 8 576 in `store-outputs`
+   (−17 per reader). A variant with one loop and the test after `known` was no better (`store` +3.2%).
+2. `5b64948` makes the test where the loop reaches the reserved ports, which come last: a read of value
+   ports alone never gets there. The compiler still splits the loop on the failure bit, so a reader of a
+   value port pays about 4 instructions: `stamp_for` 7 168 → 7 680 in `store`, 10 752 → 8 832 in
+   `store-outputs` (84 → 69 per reader of an output).
+
+A unit test (`a_reader_of_both_reserved_ports_takes_the_newest_told_stamp`) checks the told slot against
+the reserved ports' own and a newer value port.
+
+## Results
+
+`check.py full` passed on both builds (352 tests; loom 69 and 69). TLC on the first build (no TLA+ file
+changed): `--tier quick` 63 of 63 as recorded; `MCOutputsFeed` 613 346, `MCOutputsWhole` 45 073,
+`MCPorts` 7 293 and `MCPortsToldAsync` 110 908 states, as recorded.
+
+**Instructions per iteration**, the final build ([instructions/cloud.json](instructions/cloud.json) and
+three recounts of the same code):
+
+| case | change per count | median |
+|---|---|---:|
+| store-outputs | −1 217, −2 108, −2 285, −1 523 | −1 816 (−2.9%) |
+| cell-outputs | −1 649, −2 168, −1 939, −2 234 | −2 054 (−2.2%) |
+| store | −345, +501, +835 | +501 (+0.9%) |
+| cell | +719, +187, +810 | +719 (+1.1%) |
+
+Every other case moved by −0.5% to +0.3%, except `store-split` +1.2% (no ports; within its spread).
+
+**Time** ([cloud/ab.json](cloud/ab.json)): every case within noise (`store-outputs` 8.9 → 9.0 µs,
+`cell-outputs` 12.9 → 12.8 µs, `store` 8.9 → 8.9 µs); allocations unchanged.
+
+## Conclusion
+
+**Reject.** The told slot works and is sound, but the hypothesis is disproved by its own measure:
+`store-outputs` falls by about 1.8 k instructions (median of four counts; 1.9 k attributed to
+`stamp_for`), not the 2 k it required, because a reader of an output saves 15 instructions per release,
+not 25; and readers of value ports alone, which it said would not move, pay about 4 per release, since
+the loop must still learn whether it will meet the reserved ports. Built the other way (`8bc6cdc`), the
+saving clears 2 k but the cost to port readers grows to 5. Neither moves time on this machine. O11, which
+stops releasing readers of unchanged ports at the parent, removes most of the loop this targets; the slot
+is worth trying again only on top of it, where every release a reader still gets is one it may need.
+
+Found on the way: an output's reader reads both reserved ports for its whole life, though only a failure
+and a ghost are statuses its output can tell it (spec §3.7 rules 5 and 7); telling it `Pending` reruns it
+for nothing. Reading only the failure port would save the same load without a new slot, if the spec's
+rule 7 can be met through it.
