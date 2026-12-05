@@ -12,6 +12,7 @@ use crate::sync::MutexGuard;
 #[allow(unused_imports)]
 use super::node::*;
 use crate::Site;
+use crate::access::ports::PortSet;
 use crate::expand::keyed::KeyedSet;
 use crate::graph::epoch::{Epoch, Epochs};
 use crate::graph::ids::{EpochId, NodeId, RunId, Stamp};
@@ -74,6 +75,8 @@ pub(crate) struct Wave {
     pub(crate) epoch: std::sync::Weak<Epoch>,
     pub(crate) id: EpochId,
     pub(crate) stamp: Stamp,
+    /// The ports the write changed: framed again, it reaches the readers its release reached.
+    pub(crate) ports: PortSet,
     /// A link or a seed framed it again: never again, though it stays listed while under way.
     pub(crate) reframed: bool,
 }
@@ -205,7 +208,13 @@ impl Sched {
                 // Taken once; still listed until its epoch settles, so `settled` waits for the write
                 // while it is framed again (spec §7.2, Framing).
                 wave.reframed = true;
-                taken.push(Wave { epoch: wave.epoch.clone(), id: wave.id, stamp: wave.stamp, reframed: true });
+                taken.push(Wave {
+                    epoch: wave.epoch.clone(),
+                    id: wave.id,
+                    stamp: wave.stamp,
+                    ports: wave.ports,
+                    reframed: true,
+                });
             }
         }
         taken
@@ -281,6 +290,11 @@ impl Sched {
     /// the caller drops them after unlocking.
     pub(crate) fn children(&mut self) -> Children {
         self.subscribers.live()
+    }
+
+    /// The live subscribers reading any of `changed`, as `children` gathers them (spec §7.6).
+    pub(crate) fn children_reading(&mut self, changed: PortSet) -> Children {
+        self.subscribers.reading(changed)
     }
 
     /// Whether any run work is pending or in flight.
@@ -568,8 +582,14 @@ const SPILL: usize = 32;
 /// A node's subscribers by id, held weakly and kept in id order: a sorted vector while few, a map
 /// once many, so a hub's thousands of children leave in logarithmic time.
 pub(crate) enum Subscribers {
-    Few(smallvec::SmallVec<[(NodeId, WeakNodeRef); 2]>),
-    Many(BTreeMap<NodeId, WeakNodeRef>),
+    Few(smallvec::SmallVec<[(NodeId, Subscriber); 2]>),
+    Many(BTreeMap<NodeId, Subscriber>),
+}
+
+/// A subscriber, and the ports it reads of this node: every port unless it reads only some (spec §7.6).
+pub(crate) struct Subscriber {
+    pub(crate) child: WeakNodeRef,
+    pub(crate) reads: PortSet,
 }
 
 impl Subscribers {
@@ -577,12 +597,13 @@ impl Subscribers {
         Subscribers::Few(smallvec::SmallVec::new_const())
     }
 
-    pub(crate) fn insert(&mut self, id: NodeId, child: WeakNodeRef) {
+    pub(crate) fn insert(&mut self, id: NodeId, child: WeakNodeRef, reads: PortSet) {
+        let child: Subscriber = Subscriber { child, reads };
         match self {
-            Subscribers::Few(few) => match few.binary_search_by_key(&id, |(known, _): &(NodeId, WeakNodeRef)| *known) {
+            Subscribers::Few(few) => match few.binary_search_by_key(&id, |(known, _): &(NodeId, Subscriber)| *known) {
                 Ok(at) => few[at].1 = child,
                 Err(_) if few.len() >= SPILL => {
-                    let mut many: BTreeMap<NodeId, WeakNodeRef> = few.drain(..).collect();
+                    let mut many: BTreeMap<NodeId, Subscriber> = few.drain(..).collect();
                     many.insert(id, child);
                     *self = Subscribers::Many(many);
                 }
@@ -597,7 +618,7 @@ impl Subscribers {
     /// Removes `id`; true if it was there.
     pub(crate) fn remove(&mut self, id: NodeId) -> bool {
         match self {
-            Subscribers::Few(few) => match few.binary_search_by_key(&id, |(known, _): &(NodeId, WeakNodeRef)| *known) {
+            Subscribers::Few(few) => match few.binary_search_by_key(&id, |(known, _): &(NodeId, Subscriber)| *known) {
                 Ok(at) => {
                     few.remove(at);
                     true
@@ -621,9 +642,18 @@ impl Subscribers {
 
     /// The live subscribers in id order; freed ones are pruned.
     pub(crate) fn live(&mut self) -> Children {
+        self.reading(PortSet::ALL)
+    }
+
+    /// The live subscribers in id order that read any of `changed`, tested before they are upgraded;
+    /// freed ones among them are pruned (spec §7.6).
+    pub(crate) fn reading(&mut self, changed: PortSet) -> Children {
         let mut out: Children = Children::new();
-        let mut keep = |_: &NodeId, child: &mut WeakNodeRef| -> bool {
-            match child.upgrade() {
+        let mut keep = |_: &NodeId, entry: &mut Subscriber| -> bool {
+            if entry.reads.intersection(changed).is_empty() {
+                return true;
+            }
+            match entry.child.upgrade() {
                 Some(node) => {
                     out.push(node);
                     true
@@ -632,8 +662,8 @@ impl Subscribers {
             }
         };
         match self {
-            Subscribers::Few(few) => few.retain(|(id, child): &mut (NodeId, WeakNodeRef)| keep(id, child)),
-            Subscribers::Many(many) => many.retain(|id: &NodeId, child: &mut WeakNodeRef| keep(id, child)),
+            Subscribers::Few(few) => few.retain(|(id, entry): &mut (NodeId, Subscriber)| keep(id, entry)),
+            Subscribers::Many(many) => many.retain(|id: &NodeId, entry: &mut Subscriber| keep(id, entry)),
         }
         out
     }
@@ -659,7 +689,13 @@ mod tests {
     fn written(sched: &mut Sched, scope: &Arc<Scope>, count: usize) -> Vec<Arc<Epoch>> {
         let epochs: Vec<Arc<Epoch>> = (0..count).map(|_: usize| Epoch::root(scope)).collect();
         for epoch in &epochs {
-            sched.add_wave(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp: Stamp::NONE, reframed: false });
+            sched.add_wave(Wave {
+                epoch: Arc::downgrade(epoch),
+                id: epoch.id,
+                stamp: Stamp::NONE,
+                ports: PortSet::ALL,
+                reframed: false,
+            });
         }
         epochs
     }
@@ -715,7 +751,7 @@ mod tests {
         let ids: Vec<NodeId> = (0..2 * SPILL).map(|_: usize| crate::graph::ids::next_node_id()).collect();
         // Out of order, so the inline part sorts and the spill carries them over.
         for id in ids.iter().rev() {
-            subscribers.insert(*id, dangling());
+            subscribers.insert(*id, dangling(), PortSet::ALL);
         }
         assert!(matches!(subscribers, Subscribers::Many(_)));
         assert!(ids.iter().step_by(2).all(|id: &NodeId| subscribers.remove(*id)));
@@ -727,15 +763,31 @@ mod tests {
     }
 
     #[test]
+    fn a_change_visits_only_the_subscribers_reading_it() {
+        use crate::access::ports::Port;
+        let mut subscribers: Subscribers = Subscribers::new();
+        let (a, b, c): (NodeId, NodeId, NodeId) =
+            (crate::graph::ids::next_node_id(), crate::graph::ids::next_node_id(), crate::graph::ids::next_node_id());
+        subscribers.insert(a, dangling(), Port::value(0).into());
+        subscribers.insert(b, dangling(), Port::value(1).into());
+        subscribers.insert(c, dangling(), PortSet::ALL);
+        // Visiting prunes a freed subscriber; one reading only unchanged ports is not visited, so it stays.
+        assert!(subscribers.reading(Port::value(0).into()).is_empty());
+        let Subscribers::Few(few) = &subscribers else { panic!("three subscribers spilled") };
+        assert_eq!(few.iter().map(|(id, _): &(NodeId, Subscriber)| *id).collect::<Vec<NodeId>>(), vec![b]);
+        assert!(subscribers.live().is_empty() && subscribers.is_empty());
+    }
+
+    #[test]
     fn few_subscribers_stay_in_id_order() {
         let mut subscribers: Subscribers = Subscribers::new();
         let (a, b, c): (NodeId, NodeId, NodeId) =
             (crate::graph::ids::next_node_id(), crate::graph::ids::next_node_id(), crate::graph::ids::next_node_id());
         for id in [c, a, b] {
-            subscribers.insert(id, dangling());
+            subscribers.insert(id, dangling(), PortSet::ALL);
         }
         let Subscribers::Few(few) = &subscribers else { panic!("three subscribers spilled") };
-        assert_eq!(few.iter().map(|(id, _): &(NodeId, WeakNodeRef)| *id).collect::<Vec<NodeId>>(), vec![a, b, c]);
+        assert_eq!(few.iter().map(|(id, _): &(NodeId, Subscriber)| *id).collect::<Vec<NodeId>>(), vec![a, b, c]);
         assert!(subscribers.remove(b) && !subscribers.remove(b));
     }
 }
