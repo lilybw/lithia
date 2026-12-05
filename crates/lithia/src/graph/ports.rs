@@ -13,13 +13,15 @@ use std::sync::atomic::Ordering;
 /// A node's port versions and those it reads of its parents, boxed apart from its header so a node
 /// with neither pays one pointer there.
 pub(crate) struct Ports {
-    /// Each port's last change, for a node with ports; children reading some of them share it.
+    /// Each port's last change and the status last told, for a node with ports; children reading
+    /// some of them share it.
     pub(crate) versions: Option<Arc<PortVersions>>,
-    /// By parent index: the ports read of a parent with ports.
-    pub(crate) reads: Box<[Option<Read>]>,
-    /// For a node with ports: the status and failure its children were last told.
-    pub(crate) told: Option<Mutex<Told>>,
+    /// By parent index: the ports read of a parent with ports; one parent's inline.
+    pub(crate) reads: Reads,
 }
+
+/// The ports a node reads of each parent, by parent index; one parent's kept inline.
+pub(crate) type Reads = smallvec::SmallVec<[Option<Read>; 1]>;
 
 /// A status as the reserved ports compare it: its kind, and the failure when failed.
 pub(crate) struct Told {
@@ -51,34 +53,9 @@ pub(crate) struct Read {
 }
 
 impl Ports {
-    /// The box for a node with `versions` or `reads`, or none when it has neither; `pending` if it
-    /// starts pending.
-    pub(crate) fn boxed(
-        versions: Option<Arc<PortVersions>>,
-        reads: Box<[Option<Read>]>,
-        pending: bool,
-    ) -> Option<Box<Ports>> {
-        let kind: u8 = if pending { Told::PENDING } else { Told::READY };
-        let told: Option<Mutex<Told>> =
-            versions.as_ref().map(|_: &Arc<PortVersions>| Mutex::new(Told { kind, failure: None }));
-        (versions.is_some() || reads.iter().any(Option::is_some)).then(|| Box::new(Ports { versions, reads, told }))
-    }
-
-    /// Records `now` as what the children are told; stamps the reserved ports it changes and returns
-    /// the stamp, or none if nothing changed or the node has no ports.
-    pub(crate) fn tell(&self, now: Told) -> Stamp {
-        let (Some(versions), Some(told)) = (&self.versions, &self.told) else {
-            return Stamp::NONE;
-        };
-        let mut told: crate::sync::MutexGuard<'_, Told> = told.lock();
-        let changed: PortSet = told.changed(&now);
-        if changed.is_empty() {
-            return Stamp::NONE;
-        }
-        let stamp: Stamp = crate::graph::ids::stamp();
-        versions.set(changed, stamp);
-        *told = now;
-        stamp
+    /// The box for a node with `versions` or `reads`, or none when it has neither.
+    pub(crate) fn boxed(versions: Option<Arc<PortVersions>>, reads: Reads) -> Option<Box<Ports>> {
+        (versions.is_some() || reads.iter().any(Option::is_some)).then(|| Box::new(Ports { versions, reads }))
     }
 
     /// The change a release carrying `carry` from the parent at `index` hands this node, last run at
@@ -96,29 +73,55 @@ impl Ports {
     }
 }
 
-/// The stamp of each port's last change, the value ports' then the reserved ones'; a port never
+/// A node's port record, sized by `S`: its value port count, the status its children were last told,
+/// and the stamp of each port's last change, the value ports' then the reserved ones'.
+pub(crate) struct Slots<S: ?Sized> {
+    count: u8,
+    told: Mutex<Told>,
+    stamps: S,
+}
+
+/// The port record with its stamps unsized, so they share the `Arc`'s one allocation; a port never
 /// changed holds `Stamp::NONE`.
-pub(crate) struct PortVersions(Box<[Atomic<Stamp>]>);
+pub(crate) type PortVersions = Slots<[Atomic<Stamp>]>;
+
+/// The record built with `N` stamp slots, `N` at least the value port count plus two.
+fn sized<const N: usize>(count: u8, told: Told) -> Arc<PortVersions> {
+    let stamps: [Atomic<Stamp>; N] = std::array::from_fn(|_: usize| Atomic::new(Stamp::NONE));
+    Arc::new(Slots { count, told: Mutex::new(told), stamps })
+}
 
 impl PortVersions {
-    pub(crate) fn new(count: u8) -> PortVersions {
+    /// The record of a node with `count` value ports, told `Pending` if it starts `pending`.
+    pub(crate) fn new(count: u8, pending: bool) -> Arc<PortVersions> {
         assert!(
             (1..=Port::VALUES).contains(&count),
             "lithia: a node has 1 to {} value ports, not {count}",
             Port::VALUES
         );
-        PortVersions((0..usize::from(count) + 2).map(|_: usize| Atomic::new(Stamp::NONE)).collect())
+        let told: Told = Told { kind: if pending { Told::PENDING } else { Told::READY }, failure: None };
+        // Built at the smallest of a few fixed sizes that holds every port, so it unsizes into one `Arc`.
+        match usize::from(count) + 2 {
+            0..=4 => sized::<4>(count, told),
+            5..=8 => sized::<8>(count, told),
+            9..=12 => sized::<12>(count, told),
+            13..=16 => sized::<16>(count, told),
+            17..=24 => sized::<24>(count, told),
+            25..=32 => sized::<32>(count, told),
+            33..=48 => sized::<48>(count, told),
+            _ => sized::<64>(count, told),
+        }
     }
 
     /// Every value port's bit.
     pub(crate) fn all(&self) -> PortSet {
-        PortSet::values((self.0.len() - 2) as u8)
+        PortSet::values(self.count)
     }
 
     /// The slot of `port`'s stamp: a value port's own, the reserved ones' after them.
     fn slot(&self, port: Port) -> usize {
         if port.is_reserved() {
-            self.0.len() - 2 + usize::from(port.index() - Port::VALUES)
+            usize::from(self.count) + usize::from(port.index() - Port::VALUES)
         } else {
             usize::from(port.index())
         }
@@ -132,7 +135,7 @@ impl PortVersions {
     /// Records `stamp` as the last change of every port in `changed`, in time linear in their number.
     pub(crate) fn set(&self, changed: PortSet, stamp: Stamp) {
         for port in self.known(changed).iter() {
-            self.0[self.slot(port)].store(stamp, Ordering::Release);
+            self.stamps[self.slot(port)].store(stamp, Ordering::Release);
         }
     }
 
@@ -140,9 +143,23 @@ impl PortVersions {
     pub(crate) fn newest(&self, reads: PortSet) -> Stamp {
         let mut newest: Stamp = Stamp::NONE;
         for port in self.known(reads).iter() {
-            newest = newest.max(self.0[self.slot(port)].load(Ordering::Acquire));
+            newest = newest.max(self.stamps[self.slot(port)].load(Ordering::Acquire));
         }
         newest
+    }
+
+    /// Records `now` as what the children are told; stamps the reserved ports it changes and returns
+    /// the stamp, or none if nothing changed.
+    pub(crate) fn tell(&self, now: Told) -> Stamp {
+        let mut told: crate::sync::MutexGuard<'_, Told> = self.told.lock();
+        let changed: PortSet = told.changed(&now);
+        if changed.is_empty() {
+            return Stamp::NONE;
+        }
+        let stamp: Stamp = crate::graph::ids::stamp();
+        self.set(changed, stamp);
+        *told = now;
+        stamp
     }
 }
 
@@ -152,16 +169,35 @@ mod tests {
 
     #[test]
     fn a_node_without_ports_pays_one_pointer() {
-        // The header's field is one pointer; a parent read partially, two words in its child.
+        // The header's field is one pointer; a parent read partially, three words in its child, one of
+        // them kept inline in the child's box.
         assert_eq!(std::mem::size_of::<Option<Box<Ports>>>(), std::mem::size_of::<usize>());
-        assert_eq!(std::mem::size_of::<Option<Read>>(), 2 * std::mem::size_of::<usize>());
+        assert_eq!(std::mem::size_of::<Option<Read>>(), 3 * std::mem::size_of::<usize>());
+    }
+
+    #[test]
+    fn port_records_hold_every_port_in_one_allocation() {
+        for count in 1..=Port::VALUES {
+            let versions: Arc<PortVersions> = PortVersions::new(count, false);
+            assert!(versions.stamps.len() >= usize::from(count) + 2, "{count} ports");
+            let stamp: Stamp = crate::graph::ids::stamp();
+            versions.set(PortSet::values(count).union(PortSet::RESERVED), stamp);
+            assert_eq!(versions.newest(Port::value(count - 1).into()), stamp);
+            assert_eq!(versions.newest(Port::FAILURE.into()), stamp);
+            // Slots past the last reserved port are never written.
+            assert!(
+                versions.stamps[usize::from(count) + 2..]
+                    .iter()
+                    .all(|slot: &Atomic<Stamp>| { slot.load(Ordering::Relaxed) == Stamp::NONE })
+            );
+        }
     }
 
     #[test]
     fn a_release_hands_a_reader_only_changes_of_its_ports() {
-        let versions: Arc<PortVersions> = Arc::new(PortVersions::new(2));
+        let versions: Arc<PortVersions> = PortVersions::new(2, false);
         let read: Read = Read { mask: Port::value(1).into(), versions: versions.clone() };
-        let ports: Ports = Ports { versions: None, reads: Box::new([Some(read)]), told: None };
+        let ports: Ports = Ports { versions: None, reads: smallvec::smallvec![Some(read)] };
         let (one, two, three): (Stamp, Stamp, Stamp) =
             (crate::graph::ids::stamp(), crate::graph::ids::stamp(), crate::graph::ids::stamp());
         versions.set(Port::value(1).into(), one);

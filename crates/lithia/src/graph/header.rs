@@ -267,15 +267,15 @@ impl Header {
     /// or failure changed since it last told them; the stamp, to raise the release's carry to, or none.
     #[inline(always)]
     pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
-        match self.ports.as_deref() {
-            Some(ports) if ports.told.is_some() => self.tell_ports(ports, pending()),
-            _ => Stamp::NONE,
+        match self.port_versions() {
+            Some(versions) => self.tell_ports(versions, pending()),
+            None => Stamp::NONE,
         }
     }
 
     #[inline(never)]
-    fn tell_ports(&self, ports: &crate::graph::ports::Ports, pending: bool) -> Stamp {
-        ports.tell(self.told(pending))
+    fn tell_ports(&self, versions: &crate::graph::ports::PortVersions, pending: bool) -> Stamp {
+        versions.tell(self.told(pending))
     }
 
     /// Its status as its children are told it; `pending` if a `PENDING` bit is not a run's passing one.
