@@ -596,7 +596,7 @@ Rule: a body, or an async source block, captures a clone of everything it refere
 
 ### 4.6 Compile errors
 
-Each of these inputs gets a dedicated message instead of a generic parse or trait error, pointing at the token at fault, and every such error in one input is reported, not only the first. Every row is covered by a compile-fail test in `lithia-validation` (`tests/compile_errors`, grouped by what the error is about, each beside the compiler output it expects), which also fixed which message rustc shows where the spec left it open; a pass test (`tests/compiles`) checks that a bare `node!(…);` statement compiles under `#![deny(warnings)]`.
+Each of these inputs gets a dedicated message instead of a generic parse or trait error, pointing at the token at fault, and every such error in one input is reported, not only the first. Every row is covered by a compile-fail test in `lithia-validation` (`tests/compile_errors`, grouped by what the error is about, each beside the compiler output it expects), which also fixed which message rustc shows where the spec left it open, except `start_paused` without the `test-util` feature: those tests build lithia with that feature, which `lithia-test` turns on for them. A pass test (`tests/compiles`) checks that a bare `node!(…);` statement compiles under `#![deny(warnings)]`.
 
 | Input | Message |
 | --- | --- |
