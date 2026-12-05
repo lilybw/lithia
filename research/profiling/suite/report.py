@@ -274,8 +274,22 @@ def write(summary: Summary, out: Path) -> None:
     (out / "report.md").write_text("\n".join(md), encoding="utf-8", newline="\n")
 
 
-def write_diff(base: Summary, branch: Summary, out: Path) -> None:
-    """Writes OUT/diff.html and OUT/diff.md: the branch against the base, case by case and phase by phase."""
+def interleaved(base: Summary, branch: Summary) -> bool:
+    """Whether the two were timed in one run, each one's runs alternating with the other's."""
+    a_meta: dict[str, object] = base["meta"]  # type: ignore[assignment]
+    b_meta: dict[str, object] = branch["meta"]  # type: ignore[assignment]
+    return a_meta.get("interleaved_with") == b_meta.get("commit") and b_meta.get("interleaved_with") == a_meta.get("commit")
+
+
+def filled(rows: list[list[str]]) -> list[list[str]]:
+    """The table without the columns, after the first, that are empty in every row below the header."""
+    keep: list[int] = [i for i in range(len(rows[0])) if i == 0 or any(row[i] for row in rows[1:])]
+    return [[row[i] for i in keep] for row in rows]
+
+
+def write_diff(base: Summary, branch: Summary, out: Path) -> str:
+    """Writes OUT/diff.html and OUT/diff.md: the branch against the base, case by case and phase by phase.
+    Returns the cases' table in Markdown."""
     charts: Path = out / "charts"
     charts.mkdir(parents=True, exist_ok=True)
     a_cases: dict[str, dict[str, object]] = base["cases"]  # type: ignore[assignment]
@@ -302,6 +316,7 @@ def write_diff(base: Summary, branch: Summary, out: Path) -> None:
         ab: dict[str, float] | None = b_cases[name].get("times", {}).get("1")  # type: ignore[attr-defined]
         row.append(f"{count(aa['allocations'])} → {count(ab['allocations'])}" if aa and ab else "")
         rows.append(row)
+    rows = filled(rows)
     traced: list[str] = [n for n in names if "trace" in a_cases[n] and "trace" in b_cases[n]]
     phases: list[str] = sorted({p for n in traced for c in (a_cases[n], b_cases[n])
                                 for p in c["trace"]["phases"]})  # type: ignore[index]
@@ -355,8 +370,12 @@ def write_diff(base: Summary, branch: Summary, out: Path) -> None:
     a_meta: dict[str, object] = base["meta"]  # type: ignore[assignment]
     b_meta: dict[str, object] = branch["meta"]  # type: ignore[assignment]
     title: str = f"{b_meta['label']} against {a_meta['label']}"
-    note: str = ("Times are the branch's median over the base's; ≈ marks overlapping ranges, within noise. Blue cells"
-                 " lost instructions, red gained them, as a share of the base's total for that case.")
+    timing: str = (" The two were timed together, each run of one followed by the same run of the other."
+                   if interleaved(base, branch) else
+                   " The two were timed separately, so a change in the machine's load between them falls on one alone.")
+    note: str = ("Times are the branch's median over the base's; ≈ marks overlapping fastest-to-slowest ranges, within"
+                 f" noise.{timing}" + (" Blue cells lost instructions, red gained them, as a share of the base's total"
+                                       " for that case." if chart else ""))
     html: str = (f"<!doctype html><html lang=en><head><meta charset=utf-8>"
                  f"<meta name=viewport content=\"width=device-width,initial-scale=1\"><title>lithia profile, "
                  f"{escape(title)}</title><style>{PAGE}{svg.style()}</style></head><body><main>"
@@ -380,3 +399,4 @@ def write_diff(base: Summary, branch: Summary, out: Path) -> None:
     if len(compiled) > 1:
         md += ["## Compiling node!", "", md_table(compiled), ""]
     (out / "diff.md").write_text("\n".join(md), encoding="utf-8", newline="\n")
+    return md_table(rows)

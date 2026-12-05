@@ -11,9 +11,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from suite import callgrind, compile, dhat, svg  # noqa: E402
+from suite import callgrind, compile, dhat, report, svg, times  # noqa: E402
 from suite.build import workspace  # noqa: E402
-from suite.summary import assemble, display, look_here  # noqa: E402
+from suite.summary import Summary, assemble, display, look_here  # noqa: E402
 
 CALLGRIND: str = """# callgrind format
 version: 1
@@ -90,6 +90,64 @@ class CompileTest(unittest.TestCase):
         passes, macros = compile.timings(output)
         self.assertEqual(passes, {"expand": 0.12, "type check": 0.3})
         self.assertEqual(macros["node!"], (12, 2340, 14000))
+
+
+class TimesTest(unittest.TestCase):
+    def test_one_runner_alternates_the_cases(self) -> None:
+        order: list[tuple[int, str, int]] = times.schedule(1, ["a", "b"], [1, 2], 2)
+        self.assertEqual(order, [(0, "a", 1), (0, "b", 1), (0, "a", 2), (0, "b", 2),
+                                 (0, "b", 1), (0, "a", 1), (0, "b", 2), (0, "a", 2)])
+
+    def test_two_runners_take_turns_on_each_run(self) -> None:
+        order: list[tuple[int, str, int]] = times.schedule(2, ["a", "b", "c"], [1, 4], 3)
+        self.assertEqual(len(order), 2 * 3 * 2 * 3)
+        pairs: list[tuple[tuple[int, str, int], tuple[int, str, int]]] = list(zip(order[::2], order[1::2]))
+        for first, second in pairs:
+            self.assertEqual(first[1:], second[1:])
+            self.assertNotEqual(first[0], second[0])
+        per_repeat: int = len(pairs) // 3
+        self.assertEqual([pairs[r * per_repeat][0][0] for r in range(3)], [0, 1, 0])
+        for runner in (0, 1):
+            for case in ("a", "b", "c"):
+                for n in (1, 4):
+                    self.assertEqual(order.count((runner, case, n)), 3)
+
+    def test_combine_keeps_the_widest_range(self) -> None:
+        samples: list[times.Figures] = [
+            {"median_ns": 10.0, "min_ns": 8.0, "max_ns": 14.0, "p99_ns": 13.0, "allocations": 2.0, "bytes": 64.0},
+            {"median_ns": 12.0, "min_ns": 9.0, "max_ns": 20.0, "p99_ns": 19.0, "allocations": 2.0, "bytes": 64.0},
+            {"median_ns": 11.0, "min_ns": 7.0, "max_ns": 15.0, "p99_ns": 14.0, "allocations": 3.0, "bytes": 96.0},
+        ]
+        combined: times.Figures = times.combine(samples)
+        self.assertEqual((combined["median_ns"], combined["min_ns"], combined["max_ns"]), (11.0, 7.0, 20.0))
+        self.assertEqual((combined["p99_ns"], combined["allocations"], combined["bytes"]), (14.0, 2.0, 64.0))
+
+
+def timed_summary(label: str, commit: str, beside: str | None, low: float, median: float, high: float) -> Summary:
+    """A summary with only times, as `--stages times` writes it."""
+    meta: dict[str, object] = {"label": label, "commit": commit, "machine": "m"}
+    if beside is not None:
+        meta["interleaved_with"] = beside
+    figures: dict[str, float] = {"median_ns": median, "min_ns": low, "max_ns": high, "allocations": 1.0}
+    return {"meta": meta, "cases": {"deep": {"times": {"1": figures}}, "broad": {"times": {"1": figures}}}}
+
+
+class DiffTest(unittest.TestCase):
+    def test_interleaved_times_and_noise(self) -> None:
+        base: Summary = timed_summary("base", "aaa", "bbb", 90.0, 100.0, 110.0)
+        overlapping: Summary = timed_summary("branch", "bbb", "aaa", 80.0, 95.0, 105.0)
+        with tempfile.TemporaryDirectory() as scratch:
+            table: str = report.write_diff(base, overlapping, Path(scratch))
+            text: str = (Path(scratch) / "diff.md").read_text(encoding="utf-8")
+        self.assertIn("| deep | ≈0.95× | 1.0 → 1.0 |", table)
+        self.assertNotIn("instructions", table)
+        self.assertIn("timed together", text)
+        faster: Summary = timed_summary("branch", "ccc", "aaa", 60.0, 70.0, 80.0)
+        with tempfile.TemporaryDirectory() as scratch:
+            table = report.write_diff(base, faster, Path(scratch))
+            text = (Path(scratch) / "diff.md").read_text(encoding="utf-8")
+        self.assertIn("| deep | 0.70× |", table)
+        self.assertIn("timed separately", text)
 
 
 class BuildTest(unittest.TestCase):
