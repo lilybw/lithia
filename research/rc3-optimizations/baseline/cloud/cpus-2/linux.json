@@ -8,7 +8,7 @@
   "environment": {
     "allocator": "system",
     "arch": "x86_64",
-    "commit": "16af38baf6c8",
+    "commit": "5205a6a5e4e5",
     "cpu": "Intel(R) Xeon(R) Processor",
     "cpu_limit": "process affinity",
     "cpu_list": [
@@ -29,10 +29,10 @@
     "runner_image_version": null,
     "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
     "tokio": "1.54.1",
-    "unix_time": 1796372799,
-    "base": "a1030a60efac141a26b2d7839757a589beb54eba",
+    "unix_time": 1796458831,
+    "base": "8ecc78cd651714efc5e3657fd30bb0ab88ae770b",
     "experiment": "baseline",
-    "experiment_commit": "a1030a60efac141a26b2d7839757a589beb54eba",
+    "experiment_commit": "8ecc78cd651714efc5e3657fd30bb0ab88ae770b",
     "repeats": 3
   },
   "cases": [
@@ -40,22 +40,22 @@
       "name": "parallel",
       "what": "Write a source, then read the 64 nodes that each do the same fixed CPU work on it (20 000 xorshift rounds). lithia runs them on its worker threads; the others run them on the reading thread.",
       "stats": {
-        "median_ns": 1176128.25,
-        "min_ns": 1149380.6666666667,
-        "max_ns": 1535381.6666666667,
+        "median_ns": 1165851.25,
+        "min_ns": 1145587.5,
+        "max_ns": 1462014.25,
         "samples": 63,
-        "iterations_per_sample": 3,
+        "iterations_per_sample": 4,
         "repeat_medians_ns": [
-          1236087.0,
-          1176128.25,
-          1173345.5
+          1173107.5,
+          1155714.25,
+          1165851.25
         ],
         "tail": {
-          "iterations": 274,
-          "p50_ns": 1195180.0,
-          "p99_ns": 1937301.0,
-          "p999_ns": 1937301.0,
-          "max_ns": 2257513.0
+          "iterations": 283,
+          "p50_ns": 1175333.0,
+          "p99_ns": 1259565.0,
+          "p999_ns": 1259565.0,
+          "max_ns": 1369527.0
         },
         "allocations_per_iteration": 173.0,
         "allocated_bytes_per_iteration": 36568.0
@@ -65,22 +65,22 @@
       "name": "deep",
       "what": "Write a source, then read the end of a chain of 100 nodes.",
       "stats": {
-        "median_ns": 51837.90052356021,
-        "min_ns": 48316.9595959596,
-        "max_ns": 68552.56852791877,
+        "median_ns": 50843.451776649745,
+        "min_ns": 50631.22842639594,
+        "max_ns": 54086.97969543147,
         "samples": 63,
-        "iterations_per_sample": 197,
+        "iterations_per_sample": 195,
         "repeat_medians_ns": [
-          52611.802030456856,
-          51837.90052356021,
-          49200.09595959596
+          51288.85641025641,
+          50843.451776649745,
+          50826.79695431472
         ],
         "tail": {
           "iterations": 6000,
-          "p50_ns": 47776.0,
-          "p99_ns": 78476.0,
-          "p999_ns": 337742.0,
-          "max_ns": 701685.0
+          "p50_ns": 49570.0,
+          "p99_ns": 69294.0,
+          "p999_ns": 76539.0,
+          "max_ns": 185194.0
         },
         "allocations_per_iteration": 16.34,
         "allocated_bytes_per_iteration": 5298.88
@@ -90,72 +90,72 @@
       "name": "broad",
       "what": "Write a source, then read the 1 000 nodes that read it.",
       "stats": {
-        "median_ns": 662006.4666666667,
-        "min_ns": 637572.5333333333,
-        "max_ns": 1425534.2666666666,
+        "median_ns": 835564.5833333334,
+        "min_ns": 675197.0,
+        "max_ns": 886592.0,
         "samples": 63,
-        "iterations_per_sample": 15,
+        "iterations_per_sample": 12,
         "repeat_medians_ns": [
-          654028.8,
-          748204.9230769231,
-          662006.4666666667
+          835564.5833333334,
+          682926.6,
+          844506.9166666666
         ],
         "tail": {
-          "iterations": 1218,
-          "p50_ns": 670127.0,
-          "p99_ns": 862498.0,
-          "p999_ns": 1813167.0,
-          "max_ns": 2420701.0
+          "iterations": 1130,
+          "p50_ns": 836229.0,
+          "p99_ns": 955385.0,
+          "p999_ns": 1040043.0,
+          "max_ns": 1903971.0
         },
-        "allocations_per_iteration": 310.26666666666665,
-        "allocated_bytes_per_iteration": 195645.33333333334
+        "allocations_per_iteration": 333.4166666666667,
+        "allocated_bytes_per_iteration": 199818.66666666666
       }
     },
     {
       "name": "diamonds",
       "what": "Write a source, then read the end of 10 diamonds in a row.",
       "stats": {
-        "median_ns": 17990.17006802721,
-        "min_ns": 17361.76923076923,
-        "max_ns": 27163.350340136054,
+        "median_ns": 18175.998178506376,
+        "min_ns": 18059.01090909091,
+        "max_ns": 23072.95856873823,
         "samples": 63,
-        "iterations_per_sample": 294,
+        "iterations_per_sample": 531,
         "repeat_medians_ns": [
-          17990.17006802721,
-          18491.30223880597,
-          17430.763986013986
+          18671.348399246705,
+          18110.03090909091,
+          18175.998178506376
         ],
         "tail": {
           "iterations": 6000,
-          "p50_ns": 17101.0,
-          "p99_ns": 35327.0,
-          "p999_ns": 42159.0,
-          "max_ns": 115325.0
+          "p50_ns": 17735.0,
+          "p99_ns": 35780.0,
+          "p999_ns": 42803.0,
+          "max_ns": 164108.0
         },
-        "allocations_per_iteration": 28.62,
-        "allocated_bytes_per_iteration": 5679.04
+        "allocations_per_iteration": 28.68,
+        "allocated_bytes_per_iteration": 5686.72
       }
     },
     {
       "name": "tree",
       "what": "Write one of 256 sources, then read the root of the binary tree that sums them.",
       "stats": {
-        "median_ns": 5215.544474393531,
-        "min_ns": 5079.203624733475,
-        "max_ns": 7990.393258426966,
+        "median_ns": 5317.996670366259,
+        "min_ns": 5256.261538461538,
+        "max_ns": 7095.32222860425,
         "samples": 63,
-        "iterations_per_sample": 1855,
+        "iterations_per_sample": 1741,
         "repeat_medians_ns": [
-          5215.544474393531,
-          5340.074719101123,
-          5101.723347547974
+          5376.138426191844,
+          5317.996670366259,
+          5278.278062678062
         ],
         "tail": {
           "iterations": 6000,
-          "p50_ns": 5016.0,
-          "p99_ns": 7981.0,
-          "p999_ns": 25456.0,
-          "max_ns": 33271.0
+          "p50_ns": 5194.0,
+          "p99_ns": 7776.0,
+          "p999_ns": 22781.0,
+          "max_ns": 46577.0
         },
         "allocations_per_iteration": 12.0,
         "allocated_bytes_per_iteration": 1624.0
@@ -165,22 +165,22 @@
       "name": "avoidable",
       "what": "Write a source whose reader keeps its value, then read the end of the 100 nodes below that reader.",
       "stats": {
-        "median_ns": 1205.4791329263735,
-        "min_ns": 1174.3749092668763,
-        "max_ns": 1248.9107525526283,
+        "median_ns": 1218.0877477252898,
+        "min_ns": 1202.6747285291215,
+        "max_ns": 1305.6183872624551,
         "samples": 63,
-        "iterations_per_sample": 8027,
+        "iterations_per_sample": 7788,
         "repeat_medians_ns": [
-          1205.4791329263735,
-          1206.532963569898,
-          1179.4722961529155
+          1224.1109399075501,
+          1218.0877477252898,
+          1207.7011352418558
         ],
         "tail": {
           "iterations": 6000,
-          "p50_ns": 1180.0,
-          "p99_ns": 1380.0,
-          "p999_ns": 15262.0,
-          "max_ns": 17881.0
+          "p50_ns": 1201.0,
+          "p99_ns": 1411.0,
+          "p999_ns": 15625.0,
+          "max_ns": 18152.0
         },
         "allocations_per_iteration": 7.0,
         "allocated_bytes_per_iteration": 824.0
@@ -190,47 +190,47 @@
       "name": "create",
       "what": "Create a source and a chain of 1 000 nodes, read its end, and drop it all.",
       "stats": {
-        "median_ns": 14018502.0,
-        "min_ns": 10214977.5,
-        "max_ns": 18864037.0,
+        "median_ns": 15084504.0,
+        "min_ns": 14098951.0,
+        "max_ns": 15882697.0,
         "samples": 63,
         "iterations_per_sample": 1,
         "repeat_medians_ns": [
-          14018502.0,
-          15332631.0,
-          13977120.5
+          15084504.0,
+          15485924.0,
+          14646404.0
         ],
         "tail": {
-          "iterations": 64,
-          "p50_ns": 13984668.0,
-          "p99_ns": 15639974.0,
-          "p999_ns": 15639974.0,
-          "max_ns": 16995989.0
+          "iterations": 62,
+          "p50_ns": 15026530.0,
+          "p99_ns": 15571071.0,
+          "p999_ns": 15571071.0,
+          "max_ns": 15727450.0
         },
-        "allocations_per_iteration": 31568.333333333332,
-        "allocated_bytes_per_iteration": 8572008.0
+        "allocations_per_iteration": 31569.333333333332,
+        "allocated_bytes_per_iteration": 8604066.666666666
       }
     },
     {
       "name": "store",
       "what": "Write one of a store's 32 fields, a different one each time, then read the 128 nodes that each read one field (4 per field). Each library's own store: lithia's value ports, Leptos's and Dioxus's stores indexed by field, Sycamore's selectors.",
       "stats": {
-        "median_ns": 9093.70409134158,
-        "min_ns": 8963.564885496184,
-        "max_ns": 11910.725509214355,
+        "median_ns": 9064.037243947858,
+        "min_ns": 8869.424794895169,
+        "max_ns": 9429.955980861245,
         "samples": 63,
-        "iterations_per_sample": 1031,
+        "iterations_per_sample": 1074,
         "repeat_medians_ns": [
-          9201.0,
-          9005.341603053435,
-          9093.70409134158
+          9064.037243947858,
+          8911.769371011851,
+          9219.32918660287
         ],
         "tail": {
           "iterations": 6000,
-          "p50_ns": 8846.0,
-          "p99_ns": 22857.0,
-          "p999_ns": 28945.0,
-          "max_ns": 39333.0
+          "p50_ns": 8853.0,
+          "p99_ns": 24301.0,
+          "p999_ns": 35184.0,
+          "max_ns": 109356.0
         },
         "allocations_per_iteration": 17.0,
         "allocated_bytes_per_iteration": 5288.0
@@ -240,47 +240,47 @@
       "name": "store-all",
       "what": "Write all 32 fields of the store at once, then read the 128 nodes that each read one field.",
       "stats": {
-        "median_ns": 143388.8115942029,
-        "min_ns": 135080.5633802817,
-        "max_ns": 193099.36666666667,
+        "median_ns": 146281.8088235294,
+        "min_ns": 127536.82352941176,
+        "max_ns": 169118.1875,
         "samples": 63,
-        "iterations_per_sample": 71,
+        "iterations_per_sample": 68,
         "repeat_medians_ns": [
-          136745.84507042254,
-          166517.7,
-          143388.8115942029
+          144886.75,
+          146281.8088235294,
+          159645.609375
         ],
         "tail": {
-          "iterations": 5795,
-          "p50_ns": 142158.0,
-          "p99_ns": 196954.0,
-          "p999_ns": 367953.0,
-          "max_ns": 1596382.0
+          "iterations": 5926,
+          "p50_ns": 146621.0,
+          "p99_ns": 178750.0,
+          "p999_ns": 268521.0,
+          "max_ns": 910553.0
         },
-        "allocations_per_iteration": 55.92,
-        "allocated_bytes_per_iteration": 20342.72
+        "allocations_per_iteration": 56.48,
+        "allocated_bytes_per_iteration": 20424.64
       }
     },
     {
       "name": "store-split",
       "what": "As store, with a source for each of the 32 fields instead of one store.",
       "stats": {
-        "median_ns": 5317.628415300546,
-        "min_ns": 5228.635294117647,
-        "max_ns": 5530.903719912472,
+        "median_ns": 5448.3546961325965,
+        "min_ns": 5373.2748763056625,
+        "max_ns": 5734.80550871276,
         "samples": 63,
-        "iterations_per_sample": 1830,
+        "iterations_per_sample": 1810,
         "repeat_medians_ns": [
-          5317.628415300546,
-          5347.2045951859955,
-          5274.209090909091
+          5448.3546961325965,
+          5408.2990654205605,
+          5538.19617762788
         ],
         "tail": {
           "iterations": 6000,
-          "p50_ns": 5144.0,
-          "p99_ns": 7939.0,
-          "p999_ns": 21813.0,
-          "max_ns": 123205.0
+          "p50_ns": 5338.0,
+          "p99_ns": 8092.0,
+          "p999_ns": 22451.0,
+          "max_ns": 81902.0
         },
         "allocations_per_iteration": 11.0,
         "allocated_bytes_per_iteration": 1048.0
@@ -290,75 +290,125 @@
       "name": "store-projections",
       "what": "As store, with the 32 fields in one plain source and a node projecting each field, which the readers read.",
       "stats": {
-        "median_ns": 27059.9811827957,
-        "min_ns": 24475.317585301837,
-        "max_ns": 34104.86363636364,
+        "median_ns": 26639.618181818183,
+        "min_ns": 25114.71948051948,
+        "max_ns": 36701.14025974026,
         "samples": 63,
-        "iterations_per_sample": 372,
+        "iterations_per_sample": 385,
         "repeat_medians_ns": [
-          27059.9811827957,
-          27644.44652406417,
-          25207.41469816273
+          26639.618181818183,
+          26031.464935064934,
+          27540.028409090908
         ],
         "tail": {
           "iterations": 6000,
-          "p50_ns": 24431.0,
-          "p99_ns": 54228.0,
-          "p999_ns": 186520.0,
-          "max_ns": 282347.0
+          "p50_ns": 24633.0,
+          "p99_ns": 89715.0,
+          "p999_ns": 128914.0,
+          "max_ns": 221287.0
         },
-        "allocations_per_iteration": 56.92,
-        "allocated_bytes_per_iteration": 7637.12
+        "allocations_per_iteration": 56.76,
+        "allocated_bytes_per_iteration": 7583.04
       }
     },
     {
       "name": "store-create",
       "what": "Create a store of 32 fields and the 128 nodes that read them, read them all, and drop it all.",
       "stats": {
-        "median_ns": 1090490.7142857143,
-        "min_ns": 675278.7894736842,
-        "max_ns": 1314225.0,
+        "median_ns": 847040.2727272727,
+        "min_ns": 575946.9090909091,
+        "max_ns": 935328.0909090909,
         "samples": 63,
-        "iterations_per_sample": 14,
+        "iterations_per_sample": 11,
         "repeat_medians_ns": [
-          1090490.7142857143,
-          1157516.1,
-          719736.3157894737
+          847040.2727272727,
+          780095.1538461539,
+          848325.2727272727
         ],
         "tail": {
-          "iterations": 1133,
-          "p50_ns": 754324.0,
-          "p99_ns": 1437008.0,
-          "p999_ns": 2894557.0,
-          "max_ns": 3213300.0
+          "iterations": 1045,
+          "p50_ns": 859380.0,
+          "p99_ns": 1483876.0,
+          "p999_ns": 1590903.0,
+          "max_ns": 1689531.0
         },
-        "allocations_per_iteration": 2173.7368421052633,
-        "allocated_bytes_per_iteration": 355457.6842105263
+        "allocations_per_iteration": 2178.923076923077,
+        "allocated_bytes_per_iteration": 364395.63636363635
       }
     },
     {
       "name": "cell",
       "what": "Write a source, then read the 128 readers of a node computing 32 outputs from it, of which one changes per write. lithia's outputs are value ports; the others project each output of a memo.",
       "stats": {
-        "median_ns": 10891.411630558723,
-        "min_ns": 10460.102197802198,
-        "max_ns": 15494.91592920354,
+        "median_ns": 10952.107382550335,
+        "min_ns": 10480.178228388473,
+        "max_ns": 12603.37024608501,
         "samples": 63,
-        "iterations_per_sample": 904,
+        "iterations_per_sample": 894,
         "repeat_medians_ns": [
-          11450.850663716814,
-          10742.754945054945,
-          10891.411630558723
+          10952.107382550335,
+          10712.90288153682,
+          11022.849665924276
         ],
         "tail": {
           "iterations": 6000,
-          "p50_ns": 10037.0,
-          "p99_ns": 32215.0,
-          "p999_ns": 105220.0,
-          "max_ns": 250374.0
+          "p50_ns": 10056.0,
+          "p99_ns": 35139.0,
+          "p999_ns": 99500.0,
+          "max_ns": 184882.0
         },
-        "allocations_per_iteration": 18.06,
-        "allocated_bytes_per_iteration": 5433.92
+        "allocations_per_iteration": 18.0,
+        "allocated_bytes_per_iteration": 5418.56
+      }
+    },
+    {
+      "name": "store-outputs",
+      "what": "As store, the store being a source node with 32 source outputs (lithia's spec \u00a73.7), one written per iteration. The others run their store.",
+      "stats": {
+        "median_ns": 9216.388157894737,
+        "min_ns": 9006.58856088561,
+        "max_ns": 9731.314447592067,
+        "samples": 63,
+        "iterations_per_sample": 1059,
+        "repeat_medians_ns": [
+          9273.859301227572,
+          9081.119926199262,
+          9216.388157894737
+        ],
+        "tail": {
+          "iterations": 6000,
+          "p50_ns": 8952.0,
+          "p99_ns": 23359.0,
+          "p999_ns": 27979.0,
+          "max_ns": 52163.0
+        },
+        "allocations_per_iteration": 17.0,
+        "allocated_bytes_per_iteration": 5040.0
+      }
+    },
+    {
+      "name": "cell-outputs",
+      "what": "As cell, the node computing the 32 outputs being a derived node with 32 derived outputs that it emits (lithia's spec \u00a73.7). The others run their cell.",
+      "stats": {
+        "median_ns": 23110.010040160643,
+        "min_ns": 13642.355789473684,
+        "max_ns": 61623.721774193546,
+        "samples": 63,
+        "iterations_per_sample": 498,
+        "repeat_medians_ns": [
+          23110.010040160643,
+          16185.947368421053,
+          39551.020161290326
+        ],
+        "tail": {
+          "iterations": 6000,
+          "p50_ns": 13218.0,
+          "p99_ns": 81700.0,
+          "p999_ns": 110017.0,
+          "max_ns": 391737.0
+        },
+        "allocations_per_iteration": 92.0,
+        "allocated_bytes_per_iteration": 10328.0
       }
     }
   ],
@@ -373,25 +423,25 @@
           "nodes": 10,
           "rounds": 20000,
           "stats": {
-            "median_ns": 205254.88888888888,
-            "min_ns": 198777.76470588235,
-            "max_ns": 365628.35294117645,
+            "median_ns": 205013.29411764705,
+            "min_ns": 200956.5,
+            "max_ns": 344568.8888888889,
             "samples": 63,
             "iterations_per_sample": 17,
             "repeat_medians_ns": [
-              220353.82352941178,
-              205254.88888888888,
-              202259.11764705883
+              205013.29411764705,
+              205452.35294117648,
+              203874.77777777778
             ],
             "tail": {
-              "iterations": 1414,
-              "p50_ns": 343643.0,
-              "p99_ns": 428044.0,
-              "p999_ns": 585984.0,
-              "max_ns": 772481.0
+              "iterations": 1457,
+              "p50_ns": 303833.0,
+              "p99_ns": 390445.0,
+              "p999_ns": 755800.0,
+              "max_ns": 2576041.0
             },
-            "allocations_per_iteration": 27.11764705882353,
-            "allocated_bytes_per_iteration": 4249.882352941177
+            "allocations_per_iteration": 27.0,
+            "allocated_bytes_per_iteration": 4216.0
           }
         },
         {
@@ -399,22 +449,22 @@
           "nodes": 30,
           "rounds": 20000,
           "stats": {
-            "median_ns": 603181.8571428572,
-            "min_ns": 564053.8571428572,
-            "max_ns": 779448.7142857143,
+            "median_ns": 593926.5714285715,
+            "min_ns": 564776.4285714285,
+            "max_ns": 1046555.2857142857,
             "samples": 63,
             "iterations_per_sample": 7,
             "repeat_medians_ns": [
-              592783.5714285715,
-              608171.0,
-              603181.8571428572
+              645521.7142857143,
+              593926.5714285715,
+              587092.8571428572
             ],
             "tail": {
-              "iterations": 568,
-              "p50_ns": 624232.0,
-              "p99_ns": 1062694.0,
-              "p999_ns": 1122525.0,
-              "max_ns": 2155725.0
+              "iterations": 576,
+              "p50_ns": 616823.0,
+              "p99_ns": 1054236.0,
+              "p999_ns": 1061778.0,
+              "max_ns": 1099891.0
             },
             "allocations_per_iteration": 86.0,
             "allocated_bytes_per_iteration": 16904.0
@@ -425,22 +475,22 @@
           "nodes": 100,
           "rounds": 20000,
           "stats": {
-            "median_ns": 1821632.6666666667,
-            "min_ns": 1754418.0,
-            "max_ns": 3456296.5,
+            "median_ns": 1803244.0,
+            "min_ns": 1744995.0,
+            "max_ns": 3534280.0,
             "samples": 63,
             "iterations_per_sample": 2,
             "repeat_medians_ns": [
-              1790297.5,
-              1830640.5,
-              1821632.6666666667
+              1803244.0,
+              1787206.3333333333,
+              2239170.5
             ],
             "tail": {
-              "iterations": 171,
-              "p50_ns": 1836740.0,
-              "p99_ns": 3496041.0,
-              "p999_ns": 3496041.0,
-              "max_ns": 3556224.0
+              "iterations": 175,
+              "p50_ns": 1830268.0,
+              "p99_ns": 3427999.0,
+              "p999_ns": 3427999.0,
+              "max_ns": 3575507.0
             },
             "allocations_per_iteration": 200.0,
             "allocated_bytes_per_iteration": 47128.0
@@ -451,22 +501,22 @@
           "nodes": 300,
           "rounds": 20000,
           "stats": {
-            "median_ns": 5314908.0,
-            "min_ns": 5172618.0,
-            "max_ns": 10648877.0,
+            "median_ns": 5236115.0,
+            "min_ns": 5180004.0,
+            "max_ns": 10037650.0,
             "samples": 63,
             "iterations_per_sample": 1,
             "repeat_medians_ns": [
-              5666981.0,
-              5290984.0,
-              5314908.0
+              5236115.0,
+              5195351.0,
+              5256073.0
             ],
             "tail": {
-              "iterations": 61,
-              "p50_ns": 5315387.0,
-              "p99_ns": 7174875.0,
-              "p999_ns": 7174875.0,
-              "max_ns": 10121483.0
+              "iterations": 63,
+              "p50_ns": 5240131.0,
+              "p99_ns": 5521663.0,
+              "p999_ns": 5521663.0,
+              "max_ns": 10313362.0
             },
             "allocations_per_iteration": 660.6666666666666,
             "allocated_bytes_per_iteration": 174872.0
@@ -477,25 +527,25 @@
           "nodes": 1000,
           "rounds": 20000,
           "stats": {
-            "median_ns": 17383155.0,
-            "min_ns": 17215945.0,
-            "max_ns": 24958130.0,
+            "median_ns": 17248095.0,
+            "min_ns": 16877631.0,
+            "max_ns": 22325133.0,
             "samples": 63,
             "iterations_per_sample": 1,
             "repeat_medians_ns": [
-              17383155.0,
-              17529251.0,
-              17358341.0
+              17248095.0,
+              17220786.0,
+              17264854.0
             ],
             "tail": {
               "iterations": 30,
-              "p50_ns": 17509544.0,
-              "p99_ns": 21439029.0,
-              "p999_ns": 21439029.0,
-              "max_ns": 23103791.0
+              "p50_ns": 17581292.0,
+              "p99_ns": 22872890.0,
+              "p999_ns": 22872890.0,
+              "max_ns": 33050374.0
             },
-            "allocations_per_iteration": 2467.0,
-            "allocated_bytes_per_iteration": 613096.0
+            "allocations_per_iteration": 2468.3333333333335,
+            "allocated_bytes_per_iteration": 613480.0
           }
         },
         {
@@ -503,25 +553,25 @@
           "nodes": 3000,
           "rounds": 20000,
           "stats": {
-            "median_ns": 52030207.0,
-            "min_ns": 51235299.0,
-            "max_ns": 57229931.0,
+            "median_ns": 50744729.0,
+            "min_ns": 49809094.0,
+            "max_ns": 55682058.0,
             "samples": 63,
             "iterations_per_sample": 1,
             "repeat_medians_ns": [
-              52168516.0,
-              51913052.0,
-              52030207.0
+              50330088.0,
+              51041378.0,
+              50744729.0
             ],
             "tail": {
               "iterations": 30,
-              "p50_ns": 51826333.0,
-              "p99_ns": 54901372.0,
-              "p999_ns": 54901372.0,
-              "max_ns": 57548554.0
+              "p50_ns": 50905907.0,
+              "p99_ns": 57389027.0,
+              "p999_ns": 57389027.0,
+              "max_ns": 58022551.0
             },
-            "allocations_per_iteration": 5169.333333333333,
-            "allocated_bytes_per_iteration": 1524584.0
+            "allocations_per_iteration": 5156.0,
+            "allocated_bytes_per_iteration": 1520744.0
           }
         },
         {
@@ -529,25 +579,25 @@
           "nodes": 10000,
           "rounds": 20000,
           "stats": {
-            "median_ns": 175544243.0,
-            "min_ns": 172225639.0,
-            "max_ns": 185669048.0,
+            "median_ns": 173645517.0,
+            "min_ns": 171183234.0,
+            "max_ns": 179901824.0,
             "samples": 63,
             "iterations_per_sample": 1,
             "repeat_medians_ns": [
-              175305170.0,
-              175544243.0,
-              175715013.0
+              172307410.0,
+              173645517.0,
+              174879728.0
             ],
             "tail": {
               "iterations": 30,
-              "p50_ns": 174951043.0,
-              "p99_ns": 181882523.0,
-              "p999_ns": 181882523.0,
-              "max_ns": 186431926.0
+              "p50_ns": 173682670.0,
+              "p99_ns": 179883962.0,
+              "p999_ns": 179883962.0,
+              "max_ns": 180822042.0
             },
-            "allocations_per_iteration": 20550.0,
-            "allocated_bytes_per_iteration": 6034584.0
+            "allocations_per_iteration": 20542.666666666668,
+            "allocated_bytes_per_iteration": 6032472.0
           }
         }
       ]
@@ -562,25 +612,25 @@
           "nodes": 64,
           "rounds": 0,
           "stats": {
-            "median_ns": 54370.92,
-            "min_ns": 34614.590361445786,
-            "max_ns": 93395.82222222222,
+            "median_ns": 54492.88607594937,
+            "min_ns": 34579.42222222222,
+            "max_ns": 105010.65822784811,
             "samples": 63,
-            "iterations_per_sample": 234,
+            "iterations_per_sample": 225,
             "repeat_medians_ns": [
-              55610.0,
-              54370.92,
-              52577.98795180723
+              60810.57777777778,
+              54492.88607594937,
+              51958.90654205607
             ],
             "tail": {
               "iterations": 6000,
-              "p50_ns": 33119.0,
-              "p99_ns": 125980.0,
-              "p999_ns": 170817.0,
-              "max_ns": 2636974.0
+              "p50_ns": 33355.0,
+              "p99_ns": 157277.0,
+              "p999_ns": 300584.0,
+              "max_ns": 2248879.0
             },
-            "allocations_per_iteration": 26.1,
-            "allocated_bytes_per_iteration": 8272.0
+            "allocations_per_iteration": 27.16,
+            "allocated_bytes_per_iteration": 8502.08
           }
         },
         {
@@ -588,25 +638,25 @@
           "nodes": 64,
           "rounds": 2500,
           "stats": {
-            "median_ns": 241739.3,
-            "min_ns": 224866.1052631579,
-            "max_ns": 257488.7894736842,
+            "median_ns": 245109.2,
+            "min_ns": 241288.33333333334,
+            "max_ns": 306816.61904761905,
             "samples": 63,
-            "iterations_per_sample": 19,
+            "iterations_per_sample": 21,
             "repeat_medians_ns": [
-              227197.26315789475,
-              242150.68421052632,
-              241739.3
+              243293.42857142858,
+              245521.75,
+              245109.2
             ],
             "tail": {
-              "iterations": 1804,
-              "p50_ns": 246852.0,
-              "p99_ns": 302357.0,
-              "p999_ns": 597682.0,
-              "max_ns": 1679796.0
+              "iterations": 1761,
+              "p50_ns": 251798.0,
+              "p99_ns": 343933.0,
+              "p999_ns": 427019.0,
+              "max_ns": 610625.0
             },
-            "allocations_per_iteration": 69.25,
-            "allocated_bytes_per_iteration": 15108.8
+            "allocations_per_iteration": 69.95238095238095,
+            "allocated_bytes_per_iteration": 15234.666666666666
           }
         },
         {
@@ -614,22 +664,22 @@
           "nodes": 64,
           "rounds": 5000,
           "stats": {
-            "median_ns": 381739.6666666667,
-            "min_ns": 376345.75,
-            "max_ns": 438351.8333333333,
+            "median_ns": 382403.36363636365,
+            "min_ns": 375404.9090909091,
+            "max_ns": 555628.1818181818,
             "samples": 63,
             "iterations_per_sample": 12,
             "repeat_medians_ns": [
-              381739.6666666667,
-              382278.5833333333,
-              380191.3333333333
+              379333.25,
+              382403.36363636365,
+              384037.45454545453
             ],
             "tail": {
-              "iterations": 1001,
-              "p50_ns": 391436.0,
-              "p99_ns": 462272.0,
-              "p999_ns": 726161.0,
-              "max_ns": 1289287.0
+              "iterations": 999,
+              "p50_ns": 385323.0,
+              "p99_ns": 566822.0,
+              "p999_ns": 753574.0,
+              "max_ns": 2012356.0
             },
             "allocations_per_iteration": 109.0,
             "allocated_bytes_per_iteration": 22232.0
@@ -640,22 +690,22 @@
           "nodes": 64,
           "rounds": 7500,
           "stats": {
-            "median_ns": 514450.75,
-            "min_ns": 505377.875,
-            "max_ns": 580008.75,
+            "median_ns": 514253.25,
+            "min_ns": 506752.875,
+            "max_ns": 626511.75,
             "samples": 63,
             "iterations_per_sample": 8,
             "repeat_medians_ns": [
-              521501.375,
-              511532.375,
-              514450.75
+              511053.75,
+              514253.25,
+              546112.75
             ],
             "tail": {
-              "iterations": 699,
-              "p50_ns": 529808.0,
-              "p99_ns": 669406.0,
-              "p999_ns": 1073335.0,
-              "max_ns": 1641567.0
+              "iterations": 701,
+              "p50_ns": 520029.0,
+              "p99_ns": 635611.0,
+              "p999_ns": 650871.0,
+              "max_ns": 3597789.0
             },
             "allocations_per_iteration": 109.5,
             "allocated_bytes_per_iteration": 22344.0
@@ -666,25 +716,25 @@
           "nodes": 64,
           "rounds": 10000,
           "stats": {
-            "median_ns": 653584.5,
-            "min_ns": 622559.2857142857,
-            "max_ns": 690534.6666666666,
+            "median_ns": 643979.8571428572,
+            "min_ns": 637750.4285714285,
+            "max_ns": 1084190.0,
             "samples": 63,
             "iterations_per_sample": 6,
             "repeat_medians_ns": [
-              653725.5,
-              628707.8571428572,
-              653584.5
+              642234.0,
+              650263.0,
+              643979.8571428572
             ],
             "tail": {
-              "iterations": 538,
-              "p50_ns": 667469.0,
-              "p99_ns": 776309.0,
-              "p999_ns": 801537.0,
-              "max_ns": 3348305.0
+              "iterations": 512,
+              "p50_ns": 657084.0,
+              "p99_ns": 1169985.0,
+              "p999_ns": 1226409.0,
+              "max_ns": 6068560.0
             },
-            "allocations_per_iteration": 113.0,
-            "allocated_bytes_per_iteration": 23128.0
+            "allocations_per_iteration": 115.66666666666667,
+            "allocated_bytes_per_iteration": 23725.333333333332
           }
         },
         {
@@ -692,25 +742,25 @@
           "nodes": 64,
           "rounds": 12500,
           "stats": {
-            "median_ns": 777580.2,
-            "min_ns": 761825.0,
-            "max_ns": 836857.6,
+            "median_ns": 777429.8,
+            "min_ns": 768687.8,
+            "max_ns": 1117275.2,
             "samples": 63,
             "iterations_per_sample": 5,
             "repeat_medians_ns": [
-              777580.2,
-              769134.4,
-              788325.8
+              777429.8,
+              777212.8,
+              777844.4
             ],
             "tail": {
-              "iterations": 436,
-              "p50_ns": 788947.0,
-              "p99_ns": 985768.0,
-              "p999_ns": 1117984.0,
-              "max_ns": 1422020.0
+              "iterations": 439,
+              "p50_ns": 782909.0,
+              "p99_ns": 864596.0,
+              "p999_ns": 935080.0,
+              "max_ns": 1037665.0
             },
-            "allocations_per_iteration": 114.6,
-            "allocated_bytes_per_iteration": 23486.4
+            "allocations_per_iteration": 115.4,
+            "allocated_bytes_per_iteration": 23665.6
           }
         },
         {
@@ -718,25 +768,25 @@
           "nodes": 64,
           "rounds": 15000,
           "stats": {
-            "median_ns": 915440.2,
-            "min_ns": 890543.4,
-            "max_ns": 2663667.4,
+            "median_ns": 908907.8,
+            "min_ns": 901731.6,
+            "max_ns": 1296034.2,
             "samples": 63,
             "iterations_per_sample": 5,
             "repeat_medians_ns": [
-              915440.2,
-              899501.2,
-              918002.0
+              904637.4,
+              918471.0,
+              908907.8
             ],
             "tail": {
-              "iterations": 368,
-              "p50_ns": 922089.0,
-              "p99_ns": 1099743.0,
-              "p999_ns": 1243219.0,
-              "max_ns": 2089700.0
+              "iterations": 371,
+              "p50_ns": 916081.0,
+              "p99_ns": 1017878.0,
+              "p999_ns": 1204341.0,
+              "max_ns": 1263227.0
             },
-            "allocations_per_iteration": 116.2,
-            "allocated_bytes_per_iteration": 23844.8
+            "allocations_per_iteration": 117.8,
+            "allocated_bytes_per_iteration": 24203.2
           }
         },
         {
@@ -744,22 +794,22 @@
           "nodes": 64,
           "rounds": 17500,
           "stats": {
-            "median_ns": 1050792.75,
-            "min_ns": 1036813.0,
-            "max_ns": 1759278.0,
+            "median_ns": 1046118.25,
+            "min_ns": 1037839.5,
+            "max_ns": 1277602.0,
             "samples": 63,
             "iterations_per_sample": 4,
             "repeat_medians_ns": [
-              1050792.75,
-              1045110.5,
-              1057824.75
+              1046118.25,
+              1062752.5,
+              1043474.25
             ],
             "tail": {
               "iterations": 317,
-              "p50_ns": 1071066.0,
-              "p99_ns": 1185886.0,
-              "p999_ns": 1304340.0,
-              "max_ns": 1868921.0
+              "p50_ns": 1054775.0,
+              "p99_ns": 1184427.0,
+              "p999_ns": 1219859.0,
+              "max_ns": 1552339.0
             },
             "allocations_per_iteration": 173.0,
             "allocated_bytes_per_iteration": 36568.0
@@ -770,22 +820,22 @@
           "nodes": 64,
           "rounds": 20000,
           "stats": {
-            "median_ns": 1189526.25,
-            "min_ns": 1164565.75,
-            "max_ns": 1351765.5,
+            "median_ns": 1183029.0,
+            "min_ns": 1170837.5,
+            "max_ns": 1255030.5,
             "samples": 63,
             "iterations_per_sample": 4,
             "repeat_medians_ns": [
-              1196062.25,
-              1179295.5,
-              1189526.25
+              1183029.0,
+              1186194.5,
+              1178741.5
             ],
             "tail": {
-              "iterations": 279,
-              "p50_ns": 1212842.0,
-              "p99_ns": 1396571.0,
-              "p999_ns": 1396571.0,
-              "max_ns": 1716165.0
+              "iterations": 282,
+              "p50_ns": 1194105.0,
+              "p99_ns": 1381731.0,
+              "p999_ns": 1381731.0,
+              "max_ns": 1477541.0
             },
             "allocations_per_iteration": 173.0,
             "allocated_bytes_per_iteration": 36568.0
@@ -803,22 +853,22 @@
           "nodes": 1,
           "rounds": 0,
           "stats": {
-            "median_ns": 1198.541851304776,
-            "min_ns": 1192.2756292203806,
-            "max_ns": 1718.84150710315,
+            "median_ns": 1277.7714798666325,
+            "min_ns": 1234.38166094366,
+            "max_ns": 1973.1938173422268,
             "samples": 63,
-            "iterations_per_sample": 8095,
+            "iterations_per_sample": 7796,
             "repeat_medians_ns": [
-              1333.7609635577517,
-              1197.146961325967,
-              1198.541851304776
+              1277.897768086198,
+              1237.3245580567213,
+              1277.7714798666325
             ],
             "tail": {
               "iterations": 6000,
-              "p50_ns": 1187.0,
-              "p99_ns": 1429.0,
-              "p999_ns": 15666.0,
-              "max_ns": 19255.0
+              "p50_ns": 1260.0,
+              "p99_ns": 1451.0,
+              "p999_ns": 7499.0,
+              "max_ns": 35044.0
             },
             "allocations_per_iteration": 7.0,
             "allocated_bytes_per_iteration": 824.0
@@ -829,22 +879,22 @@
           "nodes": 2,
           "rounds": 0,
           "stats": {
-            "median_ns": 1257.2124741200828,
-            "min_ns": 1247.7905204701021,
-            "max_ns": 1451.9116200828157,
+            "median_ns": 1326.9134140870347,
+            "min_ns": 1293.273538420562,
+            "max_ns": 1782.6493195752953,
             "samples": 63,
-            "iterations_per_sample": 7746,
+            "iterations_per_sample": 6687,
             "repeat_medians_ns": [
-              1263.2038471469145,
-              1257.2124741200828,
-              1253.4772052176158
+              1326.9134140870347,
+              1296.92901851112,
+              1342.0820423009566
             ],
             "tail": {
               "iterations": 6000,
-              "p50_ns": 1243.0,
-              "p99_ns": 1503.0,
-              "p999_ns": 15303.0,
-              "max_ns": 20272.0
+              "p50_ns": 1310.0,
+              "p99_ns": 1543.0,
+              "p999_ns": 16062.0,
+              "max_ns": 24920.0
             },
             "allocations_per_iteration": 7.0,
             "allocated_bytes_per_iteration": 824.0
@@ -855,22 +905,22 @@
           "nodes": 4,
           "rounds": 0,
           "stats": {
-            "median_ns": 1373.5064493267187,
-            "min_ns": 1363.1742026931254,
-            "max_ns": 1548.0917866993564,
+            "median_ns": 1418.787181712963,
+            "min_ns": 1403.7081829989897,
+            "max_ns": 1600.6752449188477,
             "samples": 63,
-            "iterations_per_sample": 7055,
+            "iterations_per_sample": 6839,
             "repeat_medians_ns": [
-              1373.5064493267187,
-              1383.5216058841556,
-              1373.09139407553
+              1528.654481649364,
+              1409.8223408861309,
+              1418.787181712963
             ],
             "tail": {
               "iterations": 6000,
-              "p50_ns": 1356.0,
-              "p99_ns": 1901.0,
-              "p999_ns": 17870.0,
-              "max_ns": 80151.0
+              "p50_ns": 1400.0,
+              "p99_ns": 1977.0,
+              "p999_ns": 16932.0,
+              "max_ns": 32651.0
             },
             "allocations_per_iteration": 8.0,
             "allocated_bytes_per_iteration": 888.0
@@ -881,22 +931,22 @@
           "nodes": 8,
           "rounds": 0,
           "stats": {
-            "median_ns": 1617.5893951946975,
-            "min_ns": 1598.512528849324,
-            "max_ns": 2148.875963559916,
+            "median_ns": 1659.867175572519,
+            "min_ns": 1648.3246863343506,
+            "max_ns": 1712.7351679771266,
             "samples": 63,
-            "iterations_per_sample": 6035,
+            "iterations_per_sample": 5596,
             "repeat_medians_ns": [
-              1617.5893951946975,
-              1651.175192711983,
-              1612.6734256511704
+              1683.6040028591851,
+              1659.867175572519,
+              1657.7321125805358
             ],
             "tail": {
               "iterations": 6000,
-              "p50_ns": 1594.0,
-              "p99_ns": 1917.0,
-              "p999_ns": 16014.0,
-              "max_ns": 22306.0
+              "p50_ns": 1636.0,
+              "p99_ns": 2098.0,
+              "p999_ns": 17037.0,
+              "max_ns": 34568.0
             },
             "allocations_per_iteration": 10.0,
             "allocated_bytes_per_iteration": 1096.0
@@ -907,22 +957,22 @@
           "nodes": 16,
           "rounds": 0,
           "stats": {
-            "median_ns": 2012.2746188710341,
-            "min_ns": 1998.5776679027606,
-            "max_ns": 2180.1515468227426,
+            "median_ns": 2073.2341704228375,
+            "min_ns": 2044.7897608057071,
+            "max_ns": 2210.963241616509,
             "samples": 63,
-            "iterations_per_sample": 4845,
+            "iterations_per_sample": 4652,
             "repeat_medians_ns": [
-              2006.8922600619196,
-              2012.2746188710341,
-              2036.3474080267558
+              2109.9168099742046,
+              2052.1313470415444,
+              2073.2341704228375
             ],
             "tail": {
               "iterations": 6000,
-              "p50_ns": 1984.0,
-              "p99_ns": 2787.0,
-              "p999_ns": 17740.0,
-              "max_ns": 24890.0
+              "p50_ns": 2043.0,
+              "p99_ns": 2569.0,
+              "p999_ns": 19016.0,
+              "max_ns": 21031.0
             },
             "allocations_per_iteration": 11.0,
             "allocated_bytes_per_iteration": 1416.0
@@ -933,22 +983,22 @@
           "nodes": 32,
           "rounds": 0,
           "stats": {
-            "median_ns": 2799.030190828824,
-            "min_ns": 2764.2809606481483,
-            "max_ns": 2933.810185185185,
+            "median_ns": 2879.1059947871418,
+            "min_ns": 2828.0144801621777,
+            "max_ns": 3118.241529105126,
             "samples": 63,
-            "iterations_per_sample": 3471,
+            "iterations_per_sample": 3420,
             "repeat_medians_ns": [
-              2838.159896283492,
-              2792.5031828703704,
-              2799.030190828824
+              2872.4719298245614,
+              2879.1059947871418,
+              2883.1313160987074
             ],
             "tail": {
               "iterations": 6000,
-              "p50_ns": 2752.0,
-              "p99_ns": 3456.0,
-              "p999_ns": 19794.0,
-              "max_ns": 27398.0
+              "p50_ns": 2820.0,
+              "p99_ns": 3619.0,
+              "p999_ns": 19973.0,
+              "max_ns": 25189.0
             },
             "allocations_per_iteration": 12.0,
             "allocated_bytes_per_iteration": 2056.0
@@ -959,22 +1009,22 @@
           "nodes": 62,
           "rounds": 0,
           "stats": {
-            "median_ns": 4297.962620932278,
-            "min_ns": 4269.373350923483,
-            "max_ns": 4439.769129287599,
+            "median_ns": 4398.053387169134,
+            "min_ns": 4342.275459847465,
+            "max_ns": 4542.116871305138,
             "samples": 63,
-            "iterations_per_sample": 2276,
+            "iterations_per_sample": 2226,
             "repeat_medians_ns": [
-              4292.479789103691,
-              4297.962620932278,
-              4311.401762114538
+              4395.667115902965,
+              4398.053387169134,
+              4452.108231014097
             ],
             "tail": {
               "iterations": 6000,
-              "p50_ns": 4204.0,
-              "p99_ns": 6080.0,
-              "p999_ns": 20089.0,
-              "max_ns": 28634.0
+              "p50_ns": 4307.0,
+              "p99_ns": 6487.0,
+              "p999_ns": 21767.0,
+              "max_ns": 65749.0
             },
             "allocations_per_iteration": 13.0,
             "allocated_bytes_per_iteration": 3320.0
