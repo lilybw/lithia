@@ -16,7 +16,7 @@ them from the repository root.
   `MaxEpochs` first (`NoAnomaly` fails a run that runs out of ids). Bounded models never finish.
 - [`probe.py`](probe.py) with [`count.tla`](count.tla) (T3): appends definitions to a scratch
   `Scheduling.tla` and checks them on models, `PROPERTIES` dropped:
-  `TLA_TOOLS=JAR python3 research/tla-performance/tools/probe.py TREE research/tla-performance/tools/count.tla HooksHeld,SpawnOnce MODEL...`
+  `TLA_TOOLS=JAR python3 research/tla-performance/tools/probe.py TREE research/tla-performance/tools/count.tla Count,HooksHeld,SpawnOnce MODEL...`
   checks `HooksHeld` and `SpawnOnce`, which the `DrainEnd` merge rests on, and prints `count.tla`'s
   registers (states with a process before a close end, frame end, drain end or empty `T_Rec` with
   nothing left), the sizing of a merge. `PROPS=QuietStays` adds that action property; `WORK` names the

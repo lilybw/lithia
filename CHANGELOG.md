@@ -19,6 +19,7 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 4.6 | Compile-fail tests for `key` on a node with outputs or fields and for `yield` in a body with outputs; `start_paused` without the `test-util` feature is the one row without one, since `lithia-validation`'s tests build lithia with that feature, through `lithia-test` | review |
 | 4.6, 13 | The validation cases are one file each in `crates/validation/tests/validation_cases`, named for the case's letter and subject and built as one test binary, so a case is found by either; the compile-fail cases sit in `tests/compile_errors`, grouped by what the error is about, each beside its expected output, and the programs that must compile in `tests/compiles`; every case passes, BZ to CH included | review |
 | 3.7, 2, 3.1–3.3, 4.1, 4.4–4.6 | rc.3: outputs that are nodes, fed by `emit`; a source body run at creation; nodes of fields, each field any `node!` form naming the fields before it; dependencies on outputs, `\|b.c\|`, and `as`; per-output options; the bundle `node!` returns; Cases BZ–CH | design |
 | 3.1 | A node given as the value of `node!` is that node; `node!((handle))` holds one (Case CE) | design |

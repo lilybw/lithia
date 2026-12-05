@@ -17,5 +17,18 @@ keeps the hub's history, so the commits the outlines cite stay reachable after t
 
 Running: rc.3's optimizations, on `research/rc3-optimizations/main`.
 
+## Starting a round
+
 [profiling](profiling/README.md) is not a round but every round's start: one command that profiles an
-engine on the harness's cases, draws where its time goes, and compares two engines.
+engine on lithia-bench's cases, draws where its time goes, and compares two engines.
+
+- **Base.** The hub names the commit the round starts from in its `BASE` file.
+- **Baseline.** The suite's report of that commit, made on the hub at its base:
+  `python3 research/profiling/run.py --label base --publish research/<round>/survey/profile/<machine>`.
+  Its findings and heatmaps are where the round's hypotheses start.
+- **Experiments.** Each experiment, on its own branch from the base, measures itself against it:
+  `python3 research/profiling/run.py --against <BASE> --publish research/<round>/<name>/profile/<machine>`
+  times the two engines in turn and traces both, and its diff is the result. With `--stages times` or
+  `--stages trace` it answers one of the two in minutes.
+- **New measures** go into the suite, so the next round has them too. A round on the TLA+ models times
+  TLC with [tla-performance](tla-performance/README.md)'s `measure.py` instead.

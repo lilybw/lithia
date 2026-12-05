@@ -9,6 +9,13 @@ The experiment branches may be deleted: the adopted work reaches `nightly` with 
 folders stay in the history at `25fa4ad`, and the core sweep on minas-tirith stays in
 [comparisons](../comparisons/minas-tirith/README.md).
 
+The scripts that made these figures (`run_all.py`, `ab_time.py`, `instructions.py`, `charts.py`,
+`marketing.py` and the survey's `callgrind_cost.py`) are in the history at `4ae34a2`, the commit before
+their removal; they built `crates/compare`'s harness as it was then. [research/profiling](../../profiling/README.md)
+measures now: `run.py --against BASE` times two engines in turn and traces their instructions by phase.
+The survey's `handoffs.py` stays: it still runs on lithia-bench's runner, and pins threads, which the
+suite does not.
+
 | experiment | hypothesis | verdict | outcome |
 |---|---|---|---|
 | [baseline](baseline.md) | none: the reference | measurement only | rc.1's engine with the harness, the base of every comparison |

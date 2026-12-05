@@ -30,7 +30,8 @@ from pathlib import Path
 ROOT: Path = Path(__file__).resolve().parents[2]
 LOGS: Path = ROOT / "target/check"
 LOOM: dict[str, str] = {"RUSTFLAGS": "--cfg lithia_loom", "CARGO_TARGET_DIR": "target/loom"}
-PYTHON: list[str] = [".github/scripts", "tools", "research/profiling"]
+PYTHON: list[str] = [".github/scripts", "tools", "research/profiling", "research/tla-performance",
+                     "research/scheduling/survey"]
 
 
 @dataclass(frozen=True)
