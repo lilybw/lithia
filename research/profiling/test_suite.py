@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from suite import callgrind, compile, dhat, svg  # noqa: E402
+from suite.build import workspace  # noqa: E402
 from suite.summary import assemble, display  # noqa: E402
 
 CALLGRIND: str = """# callgrind format
@@ -91,13 +92,22 @@ class CompileTest(unittest.TestCase):
         self.assertEqual(macros["node!"], (12, 2340, 14000))
 
 
+class BuildTest(unittest.TestCase):
+    def test_workspace_points_at_the_engine(self) -> None:
+        manifest: str = workspace(Path("/engines/abc"))
+        self.assertIn('members = ["bench"]', manifest)
+        self.assertIn('lithia = { package = "lithia-core", path = "/engines/abc/crates/lithia" }', manifest)
+        self.assertNotIn('path = "crates/', manifest)
+        self.assertIn("[workspace.lints.rust]", manifest)
+
+
 class NamesTest(unittest.TestCase):
     def test_display_names(self) -> None:
         self.assertEqual(display("<lithia::graph::node::Node<u64>>::read"), "Node::read")
         self.assertEqual(display("<alloc::vec::drain::Drain<alloc::sync::Arc<dyn lithia::graph::node::AnyNode>>"
                                  " as core::ops::drop::Drop>::drop"), "Drain::drop")
         self.assertEqual(display("lithia::context::entered::<u8, u16>"), "context::entered")
-        self.assertEqual(display("lithia_compare::lithia::store::<32>::{closure#0}"), "store::{closure#0}")
+        self.assertEqual(display("lithia_bench::workloads::ports::store::<32>::{closure#0}"), "store::{closure#0}")
 
 
 class ReportTest(unittest.TestCase):
