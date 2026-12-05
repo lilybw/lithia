@@ -10,9 +10,10 @@ control plane feels: the cost of a run, of creating and freeing nodes, and alloc
 paths taken every frame.
 
 - [PROTOCOL.md](PROTOCOL.md): the procedure, the branch and folder rules, the measurement rules.
-- [HYPOTHESES.md](HYPOTHESES.md): the candidates O1–O10, with proposed decisions to cull.
-- [survey/profile.md](survey/profile.md): where rc.2 spends its instructions, and the tools that
-  measured it.
+- [HYPOTHESES.md](HYPOTHESES.md): the candidates R1–R6 and O1–O21, and the culling decisions.
+- [survey/profile.md](survey/profile.md): where `BASE` spends its instructions, beside rc.2.
+- [survey/hotspots.md](survey/hotspots.md): cycles, locked instructions, allocation sites and kernel
+  time, and where to work first.
 
 ## Direction for rc.3 (maintainer, 2026-12-02)
 

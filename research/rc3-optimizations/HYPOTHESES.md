@@ -12,7 +12,8 @@ new `BASE` and adds R1–R6, what rc.3 itself costs. The code and literature sur
 gains a section on outputs.
 
 Culled by the maintainer on 2026-12-05: every entry as proposed. O8 and O17 need real cores, so they are
-measured on her machine. The aim stays what
+measured on her machine. O18–O21 came after the cull, from the [hotspots](survey/hotspots.md) survey,
+which adds cycles, locked instructions, allocation sites and kernel time to the profile; they await hers. The aim stays what
 lita needs from lithia: a cheaper run, cheaper creation and teardown, no allocations or long stalls on the
 paths a control plane takes every frame, and outputs that cost little more than the values they change.
 
@@ -66,6 +67,10 @@ rc.3's):
 | O15 | Values over 32 bytes replaced in place when unshared | code C6 | store writes allocate as plain writes do | §6.1, §10.3, §11.4 step 1 | small | **go** |
 | O16 | Children lists sized once | code C9 | at most one allocation per release of a node with many children | none | small | **go** |
 | O17 | Why a second CPU slows creation and wide writes here | first profile 9 | an explanation, then a fix or O8 | none (measurement) | small | **go**: measurement only |
+| O18 | Freeing nodes wakes a drop thread once per operation, and the pool grows only with idle cores | hotspots | `store-create` −30% time (its kernel share); no thread switch per node freed | §10.3 | small | *proposed* **go** |
+| O19 | Reads without a lock round trip | hotspots | a third of locked instructions; `store-split`, `store` and every reader cheaper | §6.1, §11.4 step 1 | medium | *proposed* **go** |
+| O20 | Subscribers in a list pruned lazily, not a sorted map walked per release | hotspots | `store` −10%; every release of a node with many readers | none intended | small | *proposed* **go** |
+| O21 | Token lists that never spill to the heap | hotspots | `broad` 85 → about 35 allocations per write, `deep` 16 → 8 | §11.4 step 6 | small | *proposed* **go** |
 
 The first preparation's design track is settled by rc.3: outputs are cells of their own beside the host-node's
 value, each `emit` and each write of an output names its port (D1 and D2 for outputs), and several outputs are
@@ -345,6 +350,58 @@ Order:
   from a guest's two vCPUs sharing one core.
 - **Expected effect:** a cause and, if it is lithia's, a hypothesis for wave 2 or a scope for O8.
 - **Guarantees at risk:** none: measurement only. **Cost:** small.
+
+### O18: Freeing nodes wakes a drop thread once per operation
+
+- **Idea:** the nodes `store-create` lets go seem to reach lithia's drop pool a parcel at a time, each waking
+  a drop thread; the experiment first finds where they are posted, then gathers an operation's parcels and
+  wakes once, as `create`'s single sweep appears to.
+  The watcher adds a thread when the queue stalls for 10 ms; on a machine whose cores are all busy that only
+  adds threads that cannot run. Add threads only while a core is idle, or cap them at the cores the process
+  may use.
+- **Evidence:** `store-create` at one CPU spends 208 of 682 µs of CPU per iteration in the kernel, with about
+  405 thread switches; six drop threads switched about 380 000 times each. `create`, which frees its 1 000
+  nodes in one sweep, switches three times (hotspots).
+- **Expected effect:** `store-create` −25–30% at one CPU, no thread switch per node freed. Disproved if its
+  kernel time stays above 10%.
+- **Guarantees at risk:** §10.3 (where and when drops run; a drop that blocks holds up no later drop).
+- **Cost:** small.
+
+### O19: Reads without a lock round trip
+
+- **Idea:** `Node::read` takes and releases the value cell's lock and clones the value's `Arc`; reads are the
+  largest source of locked instructions. Candidates, measured against each other: a value of at most eight
+  bytes that is `Copy` held in an atomic word (one load per read, no `Arc`); a read inside a body that borrows
+  under the run's own guarantees instead of cloning; an epoch-based cell whose readers take no lock.
+- **Evidence:** `Node::read` 17.7% of locked instructions on average and `Node::commit` 11.5%; value storage
+  and equality 31.7% of locked instructions against 9.4% of instructions (hotspots).
+- **Expected effect:** up to four locked instructions fewer per read; `store-split` −10%, `store` and `cell` −5%;
+  more at many cores, where the cell's line moves between them. Disproved if `store-split` falls by less
+  than 5%.
+- **Guarantees at risk:** §6.1 (every read sees the newest committed value), §11.4 step 1 (the value cell's
+  lock in the lock order), §10.5 (reads of ghosts). **Cost:** medium.
+
+### O20: Subscribers in a list pruned lazily
+
+- **Idea:** a node's subscribers are a `BTreeMap` by id, and each release walks it with `extract_if` to drop
+  dead entries; keep them in a vector, with removals marked and the vector compacted when marks pass a share,
+  so a release walks a dense list. O11 and O16 change the same walk.
+- **Evidence:** the map's `extract_if` 3.1% of instructions on average, 11.6% of `store`; the `live` filter
+  another 1.1% (hotspots).
+- **Expected effect:** `store` −10%, `store-projections` −5%. Disproved if `store` falls by less than 5%.
+- **Guarantees at risk:** none intended; unsubscribing must stay cheap when many children go at once, which
+  is why the map replaced a vector (BENCHMARKS, freeing many children). **Cost:** small.
+
+### O21: Token lists that never spill to the heap
+
+- **Idea:** the fast path gathers the epoch tokens its runs close in a `SmallVec` of two (`Held::append`),
+  which spills about nine times per write of `deep` and 51 times per write of `broad`. Keep a spare buffer
+  per thread, as runs reuse their records, or size the inline space to what a step closes.
+- **Evidence:** `Held::append` (`graph/epoch.rs:152`) is 59% of `broad`'s 85 allocations per write and half
+  of `deep`'s 16 (hotspots).
+- **Expected effect:** `broad` 85 → about 35 allocations per write, `deep` 16 → about 8; a few hundred
+  instructions per write. Disproved if allocations fall by less than 40% on `broad`.
+- **Guarantees at risk:** §11.4 step 6 (closes coalesced per epoch). **Cost:** small.
 
 ## The design track, what is left
 
