@@ -16,7 +16,7 @@ target/tla2tools.jar, fetched if missing; TLC runs with one worker.
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the ports
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
-none of those names (no S56: it duplicated S42), and S60-S63 the outputs table.
+none of those names (no S56: it duplicated S42), S60-S63 the outputs table, and L21-L22 the TrustStarts table.
 """
 
 from __future__ import annotations
@@ -535,6 +535,17 @@ MUTATIONS: list[SpecMutation] = [
         "L20", "A teardown disposes of a late child whose parents are all ghosts (L5)", "Lifetimes.tla",
         r"O == {c \in late[t] \cap live : c \notin ghost /\ Parents[c] \subseteq ghost}", r"O == {}",
         "MCLateChildFast", "OrphansDisposed",
+    ),
+    # Lifetimes: the TrustStarts table (research/rc3-optimizations/creation-sweeps).
+    SpecMutation(
+        "L21", "A starting point's check trusts what support holds, but not itself", "Lifetimes.tla",
+        r"s \in FixIn(A \cup ((support \cap V) \ {s}), Elig, V)", r"s \in FixIn(A \cup (support \cap V), Elig, V)",
+        "MCReturnTrust", "NoLeak",
+    ),
+    SpecMutation(
+        "L22", "A starting point's check trusts nothing while a writer is registered", "Lifetimes.tla",
+        r"still == IF TrustStarts /\ reg = {}", r"still == IF TrustStarts",
+        "MCTrustWriter", "NoLeak",
     ),
 ]
 

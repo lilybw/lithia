@@ -587,6 +587,10 @@ commits after the item is kept until the next emit.
   the lock. With `SkipSupported`, a count that falls to zero raises no
   starting point while a parent anchors and no node has been scoped. Both are off in the models above
   them in the table, which keep their counts, and on in the others;
+- with `TrustStarts` (research/rc3-optimizations, creation-sweeps), a sweep's check of a starting point
+  counts a node support holds, other than the starting point, as supported, while no writer is
+  registered (the engine: while none ever was, `ANY_WRITER`): without writer edges support flows from
+  older nodes to newer ones only. Off in every model but the `MC…Trust` ones and `MCTrustWriter`;
 - disposal: the freed branch becomes ghosts, which are never anchors, then is torn down in one
   operation: support's references, bodies and generations are released, the ghosts leave their parents,
   and their members, targets and surviving descendants are swept once it ends; a node created with only
@@ -629,6 +633,8 @@ tests cover those.
 | `MCFastRise` | A source `a` and an effect `e` on it that only support holds: `a`'s last handle drops while two threads clone `a` from `e`'s body, one rising from zero without the lock and one adding onto that rise. | 1 211 |
 | `MCSkip` | A source `a`, an effect `p` on it and an effect `m` on `p`: `a`'s and `m`'s last handles drop on two threads, so `m`'s fall may skip its sweep while `a`'s sweep lets go of `p`. | 2 840 |
 | `MC…Fast` | Each model above `MCFastRise` with `FastRise` and `SkipSupported` on: `MCReturnFast` 36 236, `MCWriterFast` 91 167, `MCGenerationFast` 101 780, `MCScopedFast` 117 418, `MCKeyedFast` 87 730, `MCDisposalFast` 93 074, `MCLateChildFast` 12 695. | 540 100 |
+| `MC…Trust` | Each `…Fast` model with `TrustStarts` on: `MCReturnTrust` 36 236, `MCWriterTrust` 91 167, `MCGenerationTrust` 101 792, `MCScopedTrust` 117 418, `MCKeyedTrust` 87 735, `MCDisposalTrust` 93 074, `MCLateChildTrust` 12 695. | 540 117 |
+| `MCTrustWriter` | A source `x`, an effect `d` on it and an effect `w` on `d` that writes `x`: support flows round the cycle, so once `x`'s last handle drops, the node behind its starting point, `w`, owes its support to `x`. | 5 470 |
 
 ### Findings
 
@@ -706,6 +712,18 @@ and each base model's rule on its `…Fast` twin, which exists to show that `Fas
 | A run's end sweeps the holdover it releases | `NoLeak` | `MCKeyedFast` | 37 575, 19 s |
 | Creation holds no ghost | `GhostsReleased` | `MCDisposalFast` | 9 623, 5 s |
 | A teardown disposes of a late child whose parents are all ghosts | `OrphansDisposed` | `MCLateChildFast` | 725, 2 s |
+
+Trusting what support holds in a starting point's check (2026-12-05; research/rc3-optimizations,
+creation-sweeps) found no fault. It adds states only where a creator's generation is swept
+(`MCGenerationTrust` 12 more than `MCGenerationFast`, `MCKeyedTrust` 5 more); elsewhere what a trusting
+check decides is what an exact one decides had it run before the fall still to be swept, so the states are
+the same (a chain `a`, `d1`, `d2` whose `a` and `d2` fall on two threads explores 4 695 states with and
+without it). Undoing each part of the rule:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A starting point's check trusts what support holds, but not itself | `NoLeak` | `MCReturnTrust` | 25 913, 12 s |
+| A starting point's check trusts nothing while a writer is registered | `NoLeak` | `MCTrustWriter` | 184, 1 s |
 
 A creator's next run sweeping the members it releases fails nothing in `MCGeneration` or
 `MCGenerationFast` (68 491 and 90 428 states): the released node's parent is its creator's parent,

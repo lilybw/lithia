@@ -38,7 +38,8 @@ CONSTANTS
     Budget,     \* outside actions per behaviour
     FastRise,   \* a count rises from zero without the sweep lock; it takes the lock if a sweep runs
                 \* or a node support let go of lives
-    SkipSupported \* a count that falls to zero raises no starting point while a parent anchors
+    SkipSupported, \* a count that falls to zero raises no starting point while a parent anchors
+    TrustStarts \* a starting point's check counts what support holds, but itself, while no writer is registered
 
 None == 0
 Node == 1..N
@@ -473,7 +474,9 @@ SweepBegin(t) ==
 
 \* lifetime/support.rs sweep. It reads each count at some point while it runs: any anchor that fell
 \* may still count, and with FastRise any count that was zero during it may still read zero. A
-\* start's exact check may give up.
+\* start's exact check may give up. With TrustStarts, while no writer is registered, the check counts
+\* a node support holds as supported unless it is the start itself (ANY_WRITER): without writer edges
+\* support flows only from older nodes to newer ones, so nothing behind a start lies downstream of it.
 SweepEnd(t) ==
     /\ lock = t
     \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
@@ -484,7 +487,10 @@ SweepEnd(t) ==
              B == BlockedBy(A)
              Elig == {n \in V : n \notin scoped /\ n \notin B}
              exact == FixIn(A, Elig, V)
-             lost == (taken[t] \ exact) \cup (gaveUp \ A)
+             still == IF TrustStarts /\ reg = {}
+                      THEN {s \in taken[t] : s \in FixIn(A \cup ((support \cap V) \ {s}), Elig, V)}
+                      ELSE exact
+             lost == (taken[t] \ still) \cup (gaveUp \ A)
          IN \E R \in {DownIn(lost, A, V)} :
          LET sup == FixIn(A \cup ((support \cap V) \ R), Elig, V)
          IN \E L \in {{n \in R : n \in support /\ n \notin sup}} :
