@@ -5,6 +5,10 @@ rows, and `cargo bench -p lithia-bench --bench allocs` counts heap allocations. 
 from a 2-core shared cloud machine in release mode, unless it names another machine. They show orders of
 magnitude and relative costs: measure on your own machine before relying on them.
 
+The graphs behind every row are built in `crates/bench/src/workloads`, the same code that the comparison
+harness (`crates/compare`) and the profiling suite (`research/profiling`) run through lithia-bench's runner;
+`benches/spec.rs`, `benches/allocs.rs` and `benches/scaling.rs` time them and print the tables.
+
 ## Scaling with threads
 
 The spec rows run on one to four threads. `cargo bench -p lithia-bench --bench scaling` runs only when
