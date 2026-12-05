@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Value cells: a word type's value in one atomic word, which readers load without a lock, any other
-//! in an `Arc` (spec §6.1, §11.4 steps 1 and 5). Word types are the primitive scalars of at most
-//! eight bytes, picked by `TypeId`, whose value is their bits.
+//! Value cells: a word type's value (a primitive scalar of at most eight bytes, picked by `TypeId`) in one
+//! atomic word that readers load without a lock, any other in an `Arc` (spec §6.1, §11.4 steps 1 and 5).
 
 use std::any::{Any, TypeId};
 use std::sync::Arc;
