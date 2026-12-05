@@ -114,6 +114,5 @@ which stops releasing readers of unchanged ports at the parent, would remove the
 those readers.
 
 Found on the way: the upgrade per child per release is now the walk's cost: about 43 instructions a child,
-one locked compare-and-swap each. Releasing a node's children without upgrading them (holding them
-strongly while subscribed, or upgrading only those a release will reach, which O11 makes possible) is the
-next step for wide releases.
+one locked compare-and-swap each. Upgrading only the children a release will reach, which O11's masks
+at the parent make possible, is the next step for wide releases.
