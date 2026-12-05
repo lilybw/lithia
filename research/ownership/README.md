@@ -44,3 +44,14 @@ case, not an edge case, and no topological order may be assumed to find it.
   rounds decided.
 - `design/options.md`: the options for both questions, against lithia's guarantees, its cases and lita's
   needs; a recommendation, for the maintainer to decide.
+
+## Decided (the maintainer, 2026-12-05, evening)
+
+- **Option D is out**: no budget per call. **Option B** (counted support with local trial deletion) is the
+  direction: it removes the global sweep lock, and lithia should keep no global state. Next: an experiment
+  measuring B against the base, and its TLA+ model.
+- **Sub-nodes die with their host.** A host-node holds its sub-nodes (its outputs and fields); when the host
+  goes, each sub-node that nothing else holds goes with it, even if a parent outside could still change it,
+  as a field of a struct goes with the struct. A sub-node's handle cloned out of the bundle keeps that
+  sub-node, as a value moved out of a struct survives the struct's drop, so sub-nodes stay counted. This is
+  an explicit rule for sub-nodes only: elsewhere lithia keeps a node while something can still make it run.
