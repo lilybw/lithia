@@ -167,18 +167,19 @@ fn deliver_framed(
     for (epoch, base) in targets {
         let chain: WriterSet = base.with(writer);
         for (node, stamp) in &writes {
-            let (children, framed): (Children, bool) = counted.next().unwrap_or_default();
+            let (mut children, framed): (Children, bool) = counted.next().unwrap_or_default();
             // Unframed, the release holds its epoch, to open the entries its change needs (spec §7.2).
             let carry: Carry<'_> = Carry { stamp: *stamp, uncounted: (!framed).then_some(epoch) };
-            release_children(node.header().id, children, epoch.id, carry, &chain, Some(node.header().site), &mut work);
+            let site: Option<&'static Site> = Some(node.header().site);
+            release_children(node.header().id, &mut children, epoch.id, carry, &chain, site, &mut work);
         }
         for (node, stamp) in &reflows {
             if node.header().kind != Kind::Derived {
-                let (children, _): (Children, bool) = counted.next().unwrap_or_default();
+                let (mut children, _): (Children, bool) = counted.next().unwrap_or_default();
                 let carry: Carry<'_> = Carry { stamp: *stamp, uncounted: None };
                 release_children(
                     node.header().id,
-                    children,
+                    &mut children,
                     epoch.id,
                     carry,
                     &chain,
@@ -188,18 +189,18 @@ fn deliver_framed(
             }
         }
         if let Some(item) = &own {
-            let (children, _): (Children, bool) = counted.next().unwrap_or_default();
+            let (mut children, _): (Children, bool) = counted.next().unwrap_or_default();
             let carry: Carry<'_> = Carry { stamp: item.stamp, uncounted: None };
-            release_children(item.node.header().id, children, epoch.id, carry, base, None, &mut work);
+            release_children(item.node.header().id, &mut children, epoch.id, carry, base, None, &mut work);
         }
     }
     // The root of an unframed write a seed landed under releases again, counted, with its stamp; an
     // outside batch's writer set is empty.
-    for (root, children, stamp, epoch) in reframed {
+    for (root, mut children, stamp, epoch) in reframed {
         let carry: Carry<'_> = Carry { stamp, uncounted: None };
         let origin: Option<&'static Site> = Some(root.header().site);
         // Named by id: `root` is held until the step's drain, in `keep` (spec §10.1).
-        release_children(root.header().id, children, epoch.id, carry, &WriterSet::new(), origin, &mut work);
+        release_children(root.header().id, &mut children, epoch.id, carry, &WriterSet::new(), origin, &mut work);
         work.keep.push(root);
     }
     for node in creations.iter().chain(reruns.iter()).chain(refreshes.iter()) {

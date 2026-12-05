@@ -91,18 +91,18 @@ pub(super) struct Carry<'a> {
     pub(super) uncounted: Option<&'a Arc<Epoch>>,
 }
 
-/// Releases each of `children` that waits on `from` in `epoch`, once; an uncounted release reaches
-/// every child it carries a change to, or that still owes an epoch through a run (spec §7.2, Releasing).
+/// Releases each of `children`, drained in place, that waits on `from` in `epoch`, once; an uncounted
+/// release reaches every child it carries a change to, or that still owes an epoch through a run (spec §7.2, Releasing).
 pub(super) fn release_children(
     from: NodeId,
-    children: Children,
+    children: &mut Children,
     epoch: EpochId,
     carry: Carry<'_>,
     writers: &WriterSet,
     origin: Option<&'static Site>,
     work: &mut Work,
 ) {
-    for child in children {
+    for child in children.drain(..) {
         let queued: bool = {
             let header: &Header = child.header();
             let mut guard: SchedGuard<'_> = header.lock_sched();

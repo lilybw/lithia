@@ -45,7 +45,7 @@ pub(super) fn reframe(root: &NodeRef, children: &Children, wave: Wave) {
     let carry: Carry<'_> = Carry { stamp, uncounted: None };
     let origin: Option<&'static Site> = Some(root.header().site);
     // Named by id: the caller holds `root` until the step is drained (spec §10.1).
-    release_children(root.header().id, children.clone(), epoch.id, carry, &WriterSet::new(), origin, &mut work);
+    release_children(root.header().id, &mut children.clone(), epoch.id, carry, &WriterSet::new(), origin, &mut work);
     drain(work);
     epoch.close_token();
 }

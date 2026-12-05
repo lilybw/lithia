@@ -199,13 +199,17 @@ pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
         let mut batch: Vec<Release> = Vec::new();
         while !work.releases.is_empty() {
             std::mem::swap(&mut batch, &mut work.releases);
-            for Release { from, hold, children, epoch, carry, writers, origin, uncounted } in batch.drain(..) {
-                let carry: Carry<'_> = Carry { stamp: carry, uncounted: uncounted.as_ref() };
-                release_children(from, children, epoch, carry, &writers, origin, &mut work);
-                if let Some(node) = hold {
+            // Walked by reference, each release's children drained in place, and dropped together after.
+            for release in batch.iter_mut() {
+                let carry: Carry<'_> = Carry { stamp: release.carry, uncounted: release.uncounted.as_ref() };
+                let (from, epoch, origin): (NodeId, EpochId, Option<&'static Site>) =
+                    (release.from, release.epoch, release.origin);
+                release_children(from, &mut release.children, epoch, carry, &release.writers, origin, &mut work);
+                if let Some(node) = release.hold.take() {
                     work.keep(node);
                 }
             }
+            batch.clear();
         }
         keep_spare(batch);
     }
