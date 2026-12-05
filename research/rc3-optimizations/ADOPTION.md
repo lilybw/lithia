@@ -43,3 +43,13 @@ complete once the round's combined experiment is measured.
   written node held elsewhere is released at once, with the race `Work::keep` accepts for children.
 - **records-by-reference (O4):** rejected (deep −1.0%): the profile's "collections and moves" is mostly
   inlined collection code, not copies.
+- **port-readers (O11):** adopt (`store` −37% instructions, 8.9 → 5.7 µs; p99 22.7 → 8.5 µs; 62 fields
+  4.3 → 2.6 µs). Spec §7.6 gains: a write reaches only the children reading a port it changed, unless it
+  tells a status. TLA+ `ParentFilter`, `WritesReachReaders`, MCPortsReach*, mutations S64–S67. Not model-
+  checked: a delivery that told reaches every child while one that told nothing filters, and the seed's
+  filtered re-frame (no model reaches it). Next on top of it: subscriber-list (O20) and reader-stamp (R4).
+- **creation-sweeps (O1):** adopt (`create` −61% instructions, 6.5 → 2.2 ms at one CPU, 31.6 → 17.1
+  allocations a node). Spec §10.1 gains: while no node writes another, a starting point's check counts a
+  node support holds as supported. The `ANY_WRITER` switch is process-wide and permanent once a writer
+  exists (lita's graphs will have writers): a finer test needs a model where writers and chains mix.
+  TLA+ `TrustStarts`, MC*Trust, MCTrustWriter, mutations L21, L22.
