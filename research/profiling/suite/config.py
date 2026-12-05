@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 lithia Authors
+# SPDX-License-Identifier: MPL-2.0
+
+"""What the suite measures by default, and the rules that sort lithia's functions into phases.
+
+The phase rules name lithia's functions, so they follow the engine: when a report's `unattributed`
+share grows, or a phase stops meaning what its name says, update them here.
+"""
+
+# Every case the harness has, in its order; `--cases` picks others.
+CASES: list[str] = ["deep", "broad", "diamonds", "tree", "avoidable", "create", "parallel", "store", "store-all",
+                    "store-split", "store-projections", "store-create", "cell", "store-outputs", "cell-outputs"]
+# A sample of every kind of work, for `--quick`.
+QUICK: list[str] = ["deep", "broad", "avoidable", "create", "store", "cell-outputs"]
+# Timed only: their point is several cores, which one traced core cannot show.
+TIMED_ONLY: set[str] = {"parallel"}
+# Short and long fixed iterations under callgrind, DHAT and the thread count; one iteration is their
+# difference, set-up and tear-down cancelled.
+COUNTS: dict[str, tuple[int, int]] = {"create": (5, 25), "store-create": (5, 25)}
+DEFAULT_COUNTS: tuple[int, int] = (10, 110)
+# Groups of cases the report weighs alike, by the kind of work each does.
+GROUPS: dict[str, list[str]] = {
+    "runs along a graph": ["deep", "broad", "diamonds", "tree", "avoidable", "store-all", "store-projections"],
+    "creation and freeing": ["create", "store-create"],
+    "ports and outputs": ["store", "store-split", "cell", "store-outputs", "cell-outputs"],
+}
+
+
+def counts(case: str) -> tuple[int, int]:
+    """The short and long fixed iteration counts of `case`."""
+    return COUNTS.get(case, DEFAULT_COUNTS)
+
+
+# Shortens paths so tables stay readable.
+SHORTEN: list[tuple[str, str]] = [
+    (r"^/.+?/crates/(?=(lithia|macro|compare)/)", ""),
+    (r"^/root/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/", ""),
+    (r"^/rustc/[0-9a-f]+/library/", "std:"),
+    (r"^\./", "libc:"),
+]
+
+# Phases by function name, tried in order; the first match wins. Helpers several steps call
+# (subscriber lists, writer sets, release records) are left out, so they follow their callers.
+PHASES: list[tuple[str, str]] = [
+    ("harness", r"^lithia_compare::|lithia_compare::lithia::run::\{closure"),
+    ("diagnostics", r"lithia::diag::|RateWindow"),
+    ("outputs: emit and land", r"lithia::graph::outputs::|OutputCell|Node<.*?>>::land_item|Node<.*?>>::publish_host"),
+    ("ports", r"lithia::graph::ports::|lithia::access::|PortVersions|PortSet|Ports>::(tell|stamp_for|boxed)|Told>::changed"
+              r"|lithia_compare::lithia::differs"),
+    ("lifetime and support", r"lithia::lifetime::|take_generation|KeyedSet>::(merge|drain_into)|wake_gated|link::standing"
+                             r"|Lineage|lineage|drop_glue::<lithia::handles::|DropBatch"),
+    ("epoch tokens", r"lithia::graph::epoch::Tokens|<lithia::graph::epoch::Epoch>::(close|open|sub)|fast_path::close_later"
+                     r"|SmallVec<\[\(alloc::sync::Arc<lithia::graph::epoch::Epoch>, u32\); 2\]>"),
+    ("flush and scope wait", r"lithia::api::flush|Scope>::wait_settled|wait_subtree|tokio::sync::notify"),
+    ("write: delivery and framing walk", r"handles::SourceNode<.*>>::(set|modify|try_modify|update)|Node<.*?>>::write|deliver::deliver_outside|deliver::deliver$"
+                                         r"|deliver::deliver_into|propagate::frame|Sched>::open_entry|deliver::deliver_framed|frame_child"
+                                         r"|wave_under_way|chain_root|written_children|upgrade_nodes|upgrade_sorted"),
+    ("value storage and equality", r"Node<.*?>>::publish|Node<.*?>>::commit|Displaced|arc_swap|read_or_panic|Readable|ArcCell|stamp_version"),
+    ("run end", r"lifecycle::finalize|lifecycle::end_first_poll|lifecycle::end_poll"),
+    ("run start", r"lifecycle::start_run|lifecycle::begin_run|Entries>::take_where"),
+    ("releases and decide", r"propagate::release_children|propagate::decide|propagate::settle|propagate::evaluate"
+                            r"|propagate::join_run|parents_changed_since|address_releases|release_or_fold|deliver_children|entry_carry|carry_published"),
+    ("delivery after a poll", r"lifecycle::after_poll"),
+    ("gathered work (Work)", r"protocol::work::|lithia::protocol::work::Work|drop_glue::<lithia::protocol::work"),
+    ("fast path and run tasks", r"exec::fast_path::|AnyNode>::run_here|AnyNode>::spawn_run|RunFuture<.*?>>::new"
+                                r"|drop_glue::<lithia::run::future::RunFuture"),
+    ("run poll scaffolding", r"RunFuture<.*?> as core::future::future::Future>::poll|lithia::context::|RunFuture<.*?>>::prepare"
+                             r"|drop_glue::<lithia::run::future::RunState|lithia::run::control"),
+    ("tokio", r"tokio::|<tokio::"),
+]
+
+# Phases by the lithia file that inlined code came from, which win over the function's phase.
+FILE_PHASES: list[tuple[str, str]] = [
+    ("epoch tokens", r"^lithia/src/graph/epoch\.rs"),
+    ("ports", r"^lithia/src/(graph|access)/ports\.rs"),
+    ("outputs: emit and land", r"^lithia/src/graph/outputs\.rs"),
+    ("lifetime and support", r"^lithia/src/lifetime/"),
+    ("diagnostics", r"^lithia/src/diag"),
+]
+
+# Kinds by "file:function" of the site, tried in order.
+KINDS: list[tuple[str, str]] = [
+    ("allocator", r"^libc:malloc/|:__rdl_|:__rust_(alloc|dealloc|realloc)|^std:alloc/src/alloc\.rs|^std:std/src/sys/alloc/"),
+    ("memcpy", r"^libc:string/"),
+    ("kernel and libc", r"^libc:|^\?\?\?:"),
+    ("atomics and Arc counts", r"^std:core/src/sync/atomic\.rs|^std:alloc/src/sync\.rs"),
+    ("locks and once cells", r"^parking_lot|^lock_api|^std:std/src/sys/sync/|^std:std/src/sync/|^lithia/src/sync\.rs"),
+    ("thread-locals", r"thread_local|^std:std/src/thread/local\.rs"),
+    ("collections and moves", r"^smallvec|^std:alloc/src/(vec|collections|raw_vec|boxed|slice)|^std:core/src/(ptr|mem|slice|iter|option|result|cell|cmp|num)"),
+    ("tokio code", r"^tokio"),
+    ("lithia code", r"^lithia/"),
+    ("harness code", r"^compare/"),
+]
