@@ -38,7 +38,8 @@ const READ_EVERY: u32 = 4;
 /// a spawn and a wake of another worker.
 #[cfg(not(lithia_loom))]
 const HEAVY: std::time::Duration = std::time::Duration::from_micros(20);
-/// Most runs in one runner task when a step spreads heavy runs at once.
+/// Most runs in one runner task when a step spreads heavy runs at once, and how many of a step's
+/// first runs are looked at for a heavy one (spec §11.4, step 4).
 const PACK: usize = 16;
 
 /// Whether a node's last run timed on the fast path took `HEAVY` or more; a hint that no step of
@@ -524,8 +525,9 @@ fn held_next() -> usize {
 /// Puts synchronous runs of one runtime in one task, this one if its fast path is open for that
 /// runtime or else a runner task, whose fast path spreads them once they prove worth it.
 fn pack(nodes: Vec<NodeRef>) {
-    // A few runs, one known to be heavy, are spread at once; more are worth a beat after their first run anyway.
-    if nodes.len() <= PACK && nodes.iter().any(|node: &NodeRef| node.header().heavy.get()) {
+    // A step one of whose first runs is known to be heavy is spread at once, whatever its size: waiting
+    // for a beat would hold every other share back for a whole heavy run.
+    if nodes.iter().take(PACK).any(|node: &NodeRef| node.header().heavy.get()) {
         return spread_now(nodes);
     }
     if keep(&nodes) {
