@@ -24,7 +24,7 @@ pub(crate) type AnyValue = Arc<dyn Any + Send + Sync>;
 pub(crate) type Displaced = Vec<(u32, AnyValue)>;
 
 /// Drops what `outputs` displaced, off the protocol where a drop may run user code (spec §10.3).
-pub(crate) fn release(outputs: &Outputs, displaced: Displaced, runtime: Option<&Handle>) {
+pub(crate) fn release(outputs: &[Arc<dyn AnyOutput>], displaced: Displaced, runtime: Option<&Handle>) {
     for (index, value) in displaced {
         if let Some(cell) = outputs.get(index as usize) {
             cell.drop_displaced(value, runtime);
@@ -238,7 +238,7 @@ pub(crate) fn outputs_of(decls: Vec<OutputDecl>) -> Outputs {
 }
 
 /// The typed cell of output `out` among `outputs`.
-pub(crate) fn typed_cell<T: NodeValue>(outputs: &Outputs, out: Out<T>) -> Arc<OutputCell<T>> {
+pub(crate) fn typed_cell<T: NodeValue>(outputs: &[Arc<dyn AnyOutput>], out: Out<T>) -> Arc<OutputCell<T>> {
     let cell: Arc<dyn AnyOutput> = outputs
         .get(out.index() as usize)
         .unwrap_or_else(|| panic!("lithia: no output {} on this host-node", out.index()))

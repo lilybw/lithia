@@ -334,7 +334,7 @@ pub(super) fn new_node<K: NodeValue>(
         value: ArcCell::new(Some(Arc::new(value))),
         body: Mutex::new(body),
         equals: options.equals.map(Mutex::new),
-        outputs,
+        outputs: (!outputs.is_empty()).then(|| Box::new(outputs)),
     });
     let erased: NodeRef = node.clone();
     // A new child of ghosts is linked as disposal leaves a surviving one; with only ghosts for
