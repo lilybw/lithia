@@ -1,5 +1,0 @@
-error: a struct literal returned from a body is written in parentheses: `|x| (name { … })`
-  --> tests/ui/struct_literal_in_braces.rs:15:24
-   |
-15 |     let _p = node!(|n| Point { x: *n.get(), y: 0 });
-   |                        ^^^^^

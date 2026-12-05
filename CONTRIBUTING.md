@@ -69,10 +69,10 @@ publishes a release candidate, which Cargo picks only when asked for it.
 |---|---|---|
 | `crates/lithia` | `lithia-core` | The engine and its public API, as the library `lithia` |
 | `crates/macro` | `lithia-macro` | `node!`, `#[lithia::main]`, `#[lithia::test]` |
-| `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, and the compile-fail cases |
+| `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, one file per case in `tests/validation_cases` named for its letter and subject (`bv_batches_whole.rs`), built as one binary; the compile-fail cases in `tests/compile_errors`, one folder per domain with each expected error beside its test, and the programs that must compile in `tests/compiles` |
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |
-| `crates/bench` | `lithia-bench` | The spec's benchmarks (§15) |
-| `crates/compare` | `lithia-compare` | lithia beside Leptos, Dioxus and Sycamore in the same cases; a workspace of its own, so other builds never compile those libraries |
+| `crates/bench` | `lithia-bench` | lithia's workloads (`src/workloads`, by what they exercise) and how they are measured (`src/measure`, `src/cpus.rs`): the spec's benchmarks (§15, `benches/`), and the comparison harness's cases, which its runner `lithia-bench` writes as lithia-compare does and the profiling suite runs |
+| `crates/compare` | `lithia-compare` | Leptos, Dioxus and Sycamore in the harness's cases, beside lithia's from lithia-bench, each measured by lithia-bench; a workspace of its own, so other builds never compile those libraries |
 | `docs/spec` | | The design spec; on `research-and-development`, the version in development |
 | `docs/tla` | | The TLA+ models of the scheduling protocol and of node lifetimes, and their TLC models |
 | `docs/comparative` | | Each machine's comparison results and charts, and their index |
@@ -100,10 +100,12 @@ Inside `crates/lithia/src`:
 ```sh
 cargo test --workspace          # everything, including the compile-fail cases
 cargo test -p lithia-validation # the spec's cases
+cargo test -p lithia-validation --test validation case_bv  # one case, by its letter
 cargo test -p lithia-test --test edge  # the edge-case tests
 cargo bench -p lithia-bench     # prints a results table; LITHIA_BENCH=spawn,clock runs only those rows
 cargo bench -p lithia-bench --bench allocs  # heap allocations per run, per write and per node
 cargo bench -p lithia-bench --bench scaling # only on request: shared state at 1 to N threads
+cargo run --release -p lithia-bench --features tokio-full -- --case deep --cpus 1  # a harness case, into target/bench/lithia
 RUSTFLAGS="--cfg lithia_loom" CARGO_TARGET_DIR=target/loom cargo test --release -p lithia-test --test loom
 LITHIA_RANDOM_SEEDS=500 cargo test -p lithia-test --test edge --release -- random  # more random graphs
 python3 .github/scripts/tlc.py MCReturn  # one TLA+ model, against its recorded state count; Java 11+

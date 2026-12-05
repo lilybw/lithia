@@ -12,7 +12,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from suite import callgrind, compile, dhat, svg  # noqa: E402
-from suite.summary import assemble, display  # noqa: E402
+from suite.build import workspace  # noqa: E402
+from suite.summary import assemble, display, look_here  # noqa: E402
 
 CALLGRIND: str = """# callgrind format
 version: 1
@@ -91,13 +92,22 @@ class CompileTest(unittest.TestCase):
         self.assertEqual(macros["node!"], (12, 2340, 14000))
 
 
+class BuildTest(unittest.TestCase):
+    def test_workspace_points_at_the_engine(self) -> None:
+        manifest: str = workspace(Path("/engines/abc"))
+        self.assertIn('members = ["bench"]', manifest)
+        self.assertIn('lithia = { package = "lithia-core", path = "/engines/abc/crates/lithia" }', manifest)
+        self.assertNotIn('path = "crates/', manifest)
+        self.assertIn("[workspace.lints.rust]", manifest)
+
+
 class NamesTest(unittest.TestCase):
     def test_display_names(self) -> None:
         self.assertEqual(display("<lithia::graph::node::Node<u64>>::read"), "Node::read")
         self.assertEqual(display("<alloc::vec::drain::Drain<alloc::sync::Arc<dyn lithia::graph::node::AnyNode>>"
                                  " as core::ops::drop::Drop>::drop"), "Drain::drop")
         self.assertEqual(display("lithia::context::entered::<u8, u16>"), "context::entered")
-        self.assertEqual(display("lithia_compare::lithia::store::<32>::{closure#0}"), "store::{closure#0}")
+        self.assertEqual(display("lithia_bench::workloads::ports::store::<32>::{closure#0}"), "store::{closure#0}")
 
 
 class ReportTest(unittest.TestCase):
@@ -115,12 +125,22 @@ class ReportTest(unittest.TestCase):
             "functions": {"lithia::protocol::propagate::release_children": {
                 "instructions": 60.0, "l1_misses": 1.0, "last_level_misses": 0.0, "mispredicted": 1.0, "locked": 9.0}},
         }
-        summary: dict[str, object] = assemble({"label": "t"}, {"deep": {"trace": trace,
-                                                                         "times": {"1": {"median_ns": 50.0}}}})
+        summary: dict[str, object] = assemble({"label": "t", "binary": "/home/someone/bin/runner"},
+                                              {"deep": {"trace": trace, "times": {"1": {"median_ns": 50.0}}}})
+        self.assertEqual(summary["meta"], {"label": "t"})
         derived: dict[str, object] = summary["derived"]  # type: ignore[assignment]
         self.assertAlmostEqual(derived["phases"]["releases and decide"]["instructions"], 0.6)  # type: ignore[index]
         self.assertEqual(derived["functions"][0]["name"], "propagate::release_children")  # type: ignore[index]
         self.assertEqual(derived["per_case"]["deep"]["instructions_per_ns"], 2.0)  # type: ignore[index]
+
+    def test_findings_keep_case_names(self) -> None:
+        sites: dict[str, dict[str, float]] = {"lithia::graph::node::Node<u64>::new (graph/node.rs:10)": {"allocations": 9.0},
+                                              "other (x.rs:1)": {"allocations": 1.0}}
+        cases: dict[str, object] = {"deep": {"times": {"1": {"median_ns": 50.0}}, "allocations": sites}}
+        phases: dict[str, dict[str, float]] = {"run start": {"instructions": 0.5, "locked": 0.1}}
+        lines: list[str] = look_here(cases, phases, [])  # type: ignore[arg-type]
+        self.assertTrue(lines[0].startswith("Largest phases"), lines)
+        self.assertTrue(lines[-1].startswith("deep: 9.0 of its 10.0 allocations"), lines)
 
 
 if __name__ == "__main__":

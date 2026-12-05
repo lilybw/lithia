@@ -1,5 +1,0 @@
-error: a closure without parameters is no derived node; to store it as a source node's value, wrap it in parentheses: `node!((|| …))`
- --> tests/ui/closure_without_params.rs:8:19
-  |
-8 |     let _ = node!(|| x);
-  |                   ^^^^

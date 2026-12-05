@@ -535,10 +535,26 @@ def outline_file(path: Path, public: bool) -> list[str]:
 NOTES: dict[str, str] = {
     "tools": "The outline tool and its tests.",
     ".github/scripts": "Scripts for CI and development: checks, TLC, kept and cargo-mutants mutations, stress, site.",
-    "crates/validation/tests/pass": "Programs `node!` must accept (trybuild).",
-    "crates/validation/tests/ui": "Programs `node!` must reject, with their expected errors (trybuild, Case AH).",
+    "crates/validation/tests": "The validation cases as one binary, `validation.rs`, and the compile cases (trybuild).",
+    "crates/validation/tests/compiles": "Programs that must compile (trybuild, Case AH).",
+    "crates/validation/tests/validation_cases":
+        "The validation cases of spec §13, one file per case, named for its letter and subject.",
     "docs/tla": "TLA+ specs of the scheduling protocol and of node lifetimes; README.md says what each checks.",
     "docs/tla/models": "TLC models: one configuration each; counts.tsv records their state counts.",
+}
+# The compile errors of spec §4.6, one folder per domain, each program beside the errors it must give.
+NOTES |= {
+    f"crates/validation/tests/compile_errors/{domain}": f"Programs that must fail to compile: {what} (trybuild)."
+    for domain, what in {
+        "async_and_yield": "async bodies and `yield`",
+        "attributes": "`#[lithia::main]` and `#[lithia::test]`",
+        "dependencies_and_captures": "dependencies and captures",
+        "forms": "forms and syntax",
+        "keys": "keys",
+        "options": "options",
+        "outputs_and_fields": "outputs, `emit` and fields",
+        "values_and_handles": "values and handles, Case AH among them",
+    }.items()
 }
 
 

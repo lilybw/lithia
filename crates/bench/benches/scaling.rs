@@ -6,13 +6,16 @@
 //! `LITHIA_BENCH_PIN=dense|spread` pins worker threads, `--cfg lithia_lock_stats` adds the sweep lock's figures,
 //! and `--features mimalloc` swaps the allocator.
 
-#![allow(clippy::type_complexity)]
-
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::SourceNode;
+use lithia_bench::measure::per;
+use lithia_bench::workloads::baselines::{self, NodeSized};
+use lithia_bench::workloads::graphs::{Chain, FanIn, copies};
+use lithia_bench::workloads::lifetimes::{self, Drops};
+use lithia_bench::workloads::{self, Node, creation, lithia_task, write_and_flush, write_each};
 
 #[cfg(feature = "mimalloc")]
 #[global_allocator]
@@ -157,17 +160,6 @@ fn spread(mut each: Vec<Duration>, count: u64) -> String {
     format!("{} ({}–{})", per(median, count), per(each[0], count), per(each[each.len() - 1], count))
 }
 
-fn per(duration: Duration, count: u64) -> String {
-    let nanos: f64 = duration.as_nanos() as f64 / count.max(1) as f64;
-    if nanos >= 1_000_000.0 {
-        format!("{:.2} ms", nanos / 1_000_000.0)
-    } else if nanos >= 1_000.0 {
-        format!("{:.2} µs", nanos / 1_000.0)
-    } else {
-        format!("{nanos:.0} ns")
-    }
-}
-
 /// `LITHIA_BENCH_THREADS`, or the powers of two up to this machine's parallelism and that count itself.
 fn thread_counts() -> Vec<usize> {
     if let Ok(list) = std::env::var("LITHIA_BENCH_THREADS") {
@@ -184,120 +176,17 @@ fn thread_counts() -> Vec<usize> {
     counts
 }
 
-/// Runs a future as a lithia task, so its polls form batches like `#[lithia::main]`.
-async fn lithia_task<F>(future: F) -> F::Output
-where
-    F: std::future::Future + Send + 'static,
-    F::Output: Send + 'static,
-{
-    let (tx, rx): (tokio::sync::oneshot::Sender<F::Output>, tokio::sync::oneshot::Receiver<F::Output>) =
-        tokio::sync::oneshot::channel();
-    lithia::spawn(async move {
-        let _ = tx.send(future.await);
-    });
-    rx.await.expect("the benchmark task panicked")
-}
-
 /// The latency of a last-handle drop on a node support still holds, from `threads` bodies at once.
 fn last_handle_drops(threads: usize) -> String {
     const DROPS: u64 = 100_000;
-    let rt: tokio::runtime::Runtime = runtime(threads);
-    let each: Duration = rt.block_on(lithia_task(async move {
-        let total: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
-        let mut triggers: Vec<SourceNode<u64>> = Vec::new();
-        let mut sources: Vec<SourceNode<u64>> = Vec::new();
-        for _ in 0..threads {
-            let s: SourceNode<u64> = node!(1);
-            let m: DerivedNode<u64> = node!(|s| *s.get());
-            let trigger: SourceNode<u64> = node!(0);
-            let total: Arc<AtomicU64> = total.clone();
-            node!(|trigger| {
-                if *trigger.get() > 0 {
-                    let start: Instant = Instant::now();
-                    for _ in 0..DROPS {
-                        drop(m.accessor()); // anchors `m` and lets go: a sweep that ends at once
-                    }
-                    total.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                }
-            });
-            drop(m);
-            sources.push(s);
-            triggers.push(trigger);
-        }
-        lithia::flush().await;
-        for trigger in &triggers {
-            trigger.set(1);
-        }
-        lithia::flush().await;
-        Duration::from_nanos(total.load(Ordering::Relaxed) / threads as u64)
-    }));
+    let each: Duration = runtime(threads).block_on(lithia_task(lifetimes::last_handle_drops(threads, DROPS)));
     per(each, DROPS)
 }
 
-/// How the hubs of [`hubs`] are dropped.
-#[derive(Clone, Copy, PartialEq)]
-enum Drops {
-    /// All at once.
-    Together,
-    /// One at a time, so no two sweeps overlap.
-    Turns,
-}
-
 /// Each of `threads` tasks creates `watchers` effects support holds on a hub of its own, then drops
-/// the hub; with `kept`, each effect also reads an anchored source of its task, so the sweep lets go of
-/// none. Returns each task's time per creation and its drop's time, which includes freeing.
+/// the hub as `drops` says: each task's time per creation and its drop's time, which includes freeing.
 fn hubs(threads: usize, watchers: u64, kept: bool, drops: Drops) -> (Vec<Duration>, Vec<Duration>) {
-    let rt: tokio::runtime::Runtime = runtime(threads);
-    rt.block_on(lithia_task(async move {
-        let barrier: Arc<tokio::sync::Barrier> = Arc::new(tokio::sync::Barrier::new(threads));
-        let turns: Arc<tokio::sync::Mutex<()>> = Arc::new(tokio::sync::Mutex::new(()));
-        let times: Arc<Mutex<Vec<(Duration, Duration)>>> = Arc::new(Mutex::new(Vec::new()));
-        let tasks: Vec<lithia::JoinHandle<()>> = (0..threads)
-            .map(|_| {
-                let barrier: Arc<tokio::sync::Barrier> = barrier.clone();
-                let turns: Arc<tokio::sync::Mutex<()>> = turns.clone();
-                let times: Arc<Mutex<Vec<(Duration, Duration)>>> = times.clone();
-                lithia::spawn(async move {
-                    let hub: SourceNode<u64> = node!(0);
-                    let keep: SourceNode<u64> = node!(0);
-                    barrier.wait().await;
-                    let start: Instant = Instant::now();
-                    for _ in 0..watchers {
-                        if kept {
-                            node!(|hub, keep| {
-                                let _ = (hub.get(), keep.get());
-                            });
-                        } else {
-                            node!(|hub| {
-                                let _ = hub.get();
-                            });
-                        }
-                    }
-                    let create: Duration = start.elapsed();
-                    lithia::flush().await;
-                    barrier.wait().await;
-                    let turn: Option<tokio::sync::MutexGuard<'_, ()>> =
-                        if drops == Drops::Turns { Some(turns.lock().await) } else { None };
-                    let start: Instant = Instant::now();
-                    drop(hub);
-                    let sweep: Duration = start.elapsed();
-                    drop(turn);
-                    times.lock().unwrap().push((create, sweep));
-                    barrier.wait().await;
-                    drop(keep); // the kept effects go now, unmeasured
-                    lithia::flush().await;
-                })
-            })
-            .collect();
-        for task in tasks {
-            task.await.unwrap();
-        }
-        let times: Vec<(Duration, Duration)> = times.lock().unwrap().clone();
-        (
-            times.iter().map(|(c, _): &(Duration, Duration)| *c).collect(),
-            times.iter().map(|(_, s): &(Duration, Duration)| *s).collect(),
-        )
-    }))
+    runtime(threads).block_on(lithia_task(lifetimes::hubs(threads, watchers, kept, drops)))
 }
 
 /// Each of `threads` tasks creates effects support holds on a hub of its own, then all drop their hubs.
@@ -360,16 +249,7 @@ fn churn(threads: usize) -> String {
         async move {
             barrier.wait().await;
             let start: Instant = Instant::now();
-            for _ in 0..CYCLES {
-                let hub: SourceNode<u64> = node!(0);
-                for _ in 0..10 {
-                    node!(|hub| {
-                        let _ = hub.get();
-                    });
-                }
-                lithia::flush().await;
-                drop(hub);
-            }
+            lifetimes::churn(CYCLES).await;
             start.elapsed()
         }
     });
@@ -386,12 +266,9 @@ fn create_source(threads: usize) -> String {
         let barrier: Arc<tokio::sync::Barrier> = barrier.clone();
         let frees: Arc<Mutex<Vec<Duration>>> = frees.clone();
         async move {
-            let mut kept: Vec<SourceNode<u64>> = Vec::with_capacity(NODES as usize);
             barrier.wait().await;
             let start: Instant = Instant::now();
-            for value in 0..NODES {
-                kept.push(node!(value));
-            }
+            let kept: Vec<SourceNode<u64>> = lifetimes::sources(NODES);
             let took: Duration = start.elapsed();
             barrier.wait().await;
             let start: Instant = Instant::now();
@@ -408,26 +285,19 @@ fn create_source(threads: usize) -> String {
 fn create_shared(threads: usize) -> String {
     const WATCHERS: u64 = 2_000;
     let barrier: Arc<tokio::sync::Barrier> = Arc::new(tokio::sync::Barrier::new(threads));
-    let hub: SourceNode<u64> = node!(0);
+    let hub: SourceNode<u64> = workloads::source(0);
     let each: Vec<Duration> = on_tasks(threads, move |_: usize| {
         let barrier: Arc<tokio::sync::Barrier> = barrier.clone();
         let hub: SourceNode<u64> = hub.clone();
         async move {
             barrier.wait().await;
             let start: Instant = Instant::now();
-            for _ in 0..WATCHERS {
-                node!(|hub| {
-                    let _ = hub.get();
-                });
-            }
+            lifetimes::supported(&hub, None, WATCHERS);
             start.elapsed()
         }
     });
     spread(each, WATCHERS)
 }
-
-/// About the size of a node record, so the allocator sees what creations ask of it.
-type NodeSized = [u64; 112];
 
 /// No lithia: each task allocates boxes the size of a node, then frees them.
 fn alloc(threads: usize) -> String {
@@ -442,9 +312,7 @@ fn alloc(threads: usize) -> String {
             let mut boxes: Vec<Box<NodeSized>> = Vec::with_capacity(BOXES as usize);
             barrier.wait().await;
             let start: Instant = Instant::now();
-            for value in 0..BOXES {
-                boxes.push(std::hint::black_box(Box::new([value; 112])));
-            }
+            baselines::fill_boxes(&mut boxes, BOXES);
             let took: Duration = start.elapsed();
             let start: Instant = Instant::now();
             drop(std::hint::black_box(boxes));
@@ -456,10 +324,7 @@ fn alloc(threads: usize) -> String {
     format!("{} / {}", spread(each, BOXES), spread(frees, BOXES))
 }
 
-/// One counter every task adds to, as every creation adds to the `NodeId` counter.
-static SHARED: AtomicU64 = AtomicU64::new(0);
-
-/// No lithia: each task adds to [`SHARED`] in a loop.
+/// No lithia: each task adds to one shared counter in a loop.
 fn counter(threads: usize) -> String {
     const ADDS: u64 = 20_000;
     let barrier: Arc<tokio::sync::Barrier> = Arc::new(tokio::sync::Barrier::new(threads));
@@ -468,9 +333,7 @@ fn counter(threads: usize) -> String {
         async move {
             barrier.wait().await;
             let start: Instant = Instant::now();
-            for _ in 0..ADDS {
-                std::hint::black_box(SHARED.fetch_add(1, Ordering::SeqCst));
-            }
+            baselines::add_shared(ADDS);
             start.elapsed()
         }
     });
@@ -486,9 +349,7 @@ fn runtime_handle(threads: usize) -> String {
         async move {
             barrier.wait().await;
             let start: Instant = Instant::now();
-            for _ in 0..PAIRS {
-                drop(std::hint::black_box(tokio::runtime::Handle::current()));
-            }
+            baselines::runtime_handles(PAIRS);
             start.elapsed()
         }
     });
@@ -505,12 +366,10 @@ fn clock(threads: usize) -> String {
             .map(|_| {
                 let barrier: Arc<tokio::sync::Barrier> = barrier.clone();
                 tokio::spawn(async move {
-                    let node: SourceNode<u64> = node!(0);
+                    let node: SourceNode<u64> = workloads::source(0);
                     barrier.wait().await;
                     let start: Instant = Instant::now();
-                    for round in 1..=WRITES {
-                        node.set(round);
-                    }
+                    write_each(&node, 1..=WRITES);
                     start.elapsed()
                 })
             })
@@ -526,30 +385,23 @@ fn clock(threads: usize) -> String {
 
 /// A chain of derived nodes rerun by writes while `threads` other threads read every node of it.
 fn readers(threads: usize) -> String {
-    const LENGTH: usize = 10;
+    const LENGTH: u64 = 10;
     const WRITES: u64 = 2_000;
     let rt: tokio::runtime::Runtime = runtime(2);
     rt.block_on(lithia_task(async move {
-        let source: SourceNode<u64> = node!(0);
-        let mut chain: Vec<DerivedNode<u64>> = vec![node!(|source| *source.get() + 1)];
-        for _ in 1..LENGTH {
-            let previous: DerivedNode<u64> = chain.last().unwrap().clone();
-            chain.push(node!(|previous| *previous.get() + 1));
-        }
+        let chain: Arc<Chain> = Arc::new(Chain::new(LENGTH));
         lithia::flush().await;
         let stop: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let started: Arc<Barrier> = Arc::new(Barrier::new(threads + 1));
         let reading: Vec<std::thread::JoinHandle<u64>> = (0..threads)
-            .map(|_| {
-                let (chain, stop, started): (Vec<DerivedNode<u64>>, Arc<AtomicBool>, Arc<Barrier>) =
+            .map(|_: usize| -> std::thread::JoinHandle<u64> {
+                let (chain, stop, started): (Arc<Chain>, Arc<AtomicBool>, Arc<Barrier>) =
                     (chain.clone(), stop.clone(), started.clone());
-                std::thread::spawn(move || {
+                std::thread::spawn(move || -> u64 {
                     started.wait();
                     let mut sum: u64 = 0;
                     while !stop.load(Ordering::Relaxed) {
-                        for link in &chain {
-                            sum = sum.wrapping_add(*link.get());
-                        }
+                        sum = sum.wrapping_add(chain.read_all());
                     }
                     sum
                 })
@@ -557,16 +409,13 @@ fn readers(threads: usize) -> String {
             .collect();
         started.wait();
         let start: Instant = Instant::now();
-        for round in 1..=WRITES {
-            source.set(round);
-            lithia::flush().await;
-        }
+        write_and_flush(&chain.source, 1..=WRITES).await;
         let elapsed: Duration = start.elapsed();
         stop.store(true, Ordering::Relaxed);
         for reader in reading {
             std::hint::black_box(reader.join().unwrap());
         }
-        assert_eq!(*chain.last().unwrap().get(), WRITES + LENGTH as u64);
+        assert_eq!(*chain.tail().get(), WRITES + LENGTH);
         per(elapsed, WRITES)
     }))
 }
@@ -577,14 +426,11 @@ fn fan_out(threads: usize) -> String {
     const WRITES: u64 = 100;
     let rt: tokio::runtime::Runtime = runtime(threads);
     let elapsed: Duration = rt.block_on(lithia_task(async {
-        let source: SourceNode<u64> = node!(0);
-        let children: Vec<DerivedNode<u64>> = (0..WIDTH).map(|_| node!(|source| *source.get())).collect();
+        let source: SourceNode<u64> = workloads::source(0);
+        let children: Vec<Node> = copies(&source, WIDTH);
         lithia::flush().await;
         let start: Instant = Instant::now();
-        for round in 1..=WRITES {
-            source.set(round);
-            lithia::flush().await;
-        }
+        write_and_flush(&source, 1..=WRITES).await;
         let elapsed: Duration = start.elapsed();
         drop(children);
         elapsed
@@ -594,52 +440,16 @@ fn fan_out(threads: usize) -> String {
 
 /// 64 parents, each written from a task of its own, into a balanced tree of 8-way joins.
 fn fan_in(threads: usize) -> String {
-    const PARENTS: usize = 64;
     const WRITES: u64 = 200;
     let rt: tokio::runtime::Runtime = runtime(threads);
-    let elapsed: Duration = rt.block_on(lithia_task(async {
-        let parents: Vec<SourceNode<u64>> = (0..PARENTS).map(|_| node!(0u64)).collect();
-        let level: Vec<DerivedNode<u64>> = parents
-            .chunks(8)
-            .map(|group: &[SourceNode<u64>]| {
-                let [a, b, c, d, e, f, g, h]: [SourceNode<u64>; 8] = std::array::from_fn(|i: usize| group[i].clone());
-                node!(|a, b, c, d, e, f, g, h| {
-                    *a.get() + *b.get() + *c.get() + *d.get() + *e.get() + *f.get() + *g.get() + *h.get()
-                })
-            })
-            .collect();
-        let [a, b, c, d, e, f, g, h]: [DerivedNode<u64>; 8] = std::array::from_fn(|i: usize| level[i].clone());
-        let join: DerivedNode<u64> = node!(|a, b, c, d, e, f, g, h| *a.get()
-            + *b.get()
-            + *c.get()
-            + *d.get()
-            + *e.get()
-            + *f.get()
-            + *g.get()
-            + *h.get());
+    let (elapsed, parents): (Duration, u64) = rt.block_on(lithia_task(async {
+        let fan_in: FanIn = FanIn::new();
         lithia::flush().await;
         let start: Instant = Instant::now();
-        let tasks: Vec<lithia::JoinHandle<()>> = parents
-            .iter()
-            .map(|parent: &SourceNode<u64>| {
-                let parent: SourceNode<u64> = parent.clone();
-                lithia::spawn(async move {
-                    for round in 1..=WRITES {
-                        parent.set(round);
-                        tokio::task::yield_now().await;
-                    }
-                    lithia::flush().await;
-                })
-            })
-            .collect();
-        for task in tasks {
-            task.await.unwrap();
-        }
-        lithia::test::settled(&join).await;
-        assert_eq!(*join.get(), PARENTS as u64 * WRITES);
-        start.elapsed()
+        fan_in.write_from_tasks(WRITES).await;
+        (start.elapsed(), fan_in.parents.len() as u64)
     }));
-    per(elapsed, PARENTS as u64 * WRITES)
+    per(elapsed, parents * WRITES)
 }
 
 /// A creator rebuilding 100 children on every rerun, on a runtime of `threads` workers.
@@ -648,22 +458,12 @@ fn rebuild(threads: usize) -> String {
     const ROUNDS: u64 = 50;
     let rt: tokio::runtime::Runtime = runtime(threads);
     let elapsed: Duration = rt.block_on(lithia_task(async {
-        let tick: SourceNode<u64> = node!(0);
-        let k: SourceNode<u64> = node!(0);
-        node!(|tick| {
-            let _ = tick.get();
-            for _ in 0..CHILDREN {
-                node!(|k| {
-                    let _ = k.get();
-                });
-            }
-        });
+        let tick: SourceNode<u64> = workloads::source(0);
+        let k: SourceNode<u64> = workloads::source(0);
+        creation::rebuilder(&tick, &k, CHILDREN);
         lithia::flush().await;
         let start: Instant = Instant::now();
-        for round in 1..=ROUNDS {
-            tick.set(round);
-            lithia::flush().await;
-        }
+        write_and_flush(&tick, 1..=ROUNDS).await;
         start.elapsed()
     }));
     per(elapsed, ROUNDS)

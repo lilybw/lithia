@@ -137,7 +137,8 @@ def look_here(cases: dict[str, Case], phases: dict[str, dict[str, float]],
     if unattributed > 0.03:
         common.append(f"{unattributed:.0%} of instructions fall in no phase: the phase rules in suite/config.py"
                       " need updating for this engine.")
-    return [line[:1].upper() + line[1:] for line in odd + common + heavy]
+    # Lines that start with a case name keep its case; prose starts with a capital.
+    return odd + [line[:1].upper() + line[1:] for line in common] + heavy
 
 
 def compile_findings(compiled: dict[str, object] | None) -> list[str]:
@@ -157,11 +158,17 @@ def compile_findings(compiled: dict[str, object] | None) -> list[str]:
             f" largest share in {top} ({passes.get(top, 0.0) / uses[dearest]:.2f} ms)."]
 
 
+# What measurements.json's meta holds for this machine only, such as the runner's local path, and a
+# summary, which is published, leaves out.
+LOCAL: set[str] = {"binary"}
+
+
 def assemble(meta: dict[str, object], cases: dict[str, Case], compiled: dict[str, object] | None = None) -> Summary:
     phases: dict[str, dict[str, float]] = mean_shares(cases, "phases")
     functions: list[dict[str, object]] = hot_functions(cases, 25)
     return {
-        "schema": 1, "meta": meta, "cases": cases, "compile": compiled or {},
+        "schema": 1, "meta": {k: v for k, v in meta.items() if k not in LOCAL}, "cases": cases,
+        "compile": compiled or {},
         "derived": {
             "phases": phases, "kinds": mean_shares(cases, "kinds"), "functions": functions,
             "per_case": per_case(cases),

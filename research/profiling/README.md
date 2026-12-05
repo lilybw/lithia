@@ -7,6 +7,11 @@ One command that says where lithia spends its time, on any machine and any branc
 reader sees where to look. A research round starts from its report: the report of the round's base is
 its baseline, and each experiment's report against that base is its result.
 
+The suite is mostly the scripting for gathering the data and visualising it. The workloads, and the way
+they are timed, are lithia-bench's (`crates/bench`): the suite builds its runner, `lithia-bench`, on the
+engine profiled, with tokio as lithia-compare runs it (`tokio-full`), runs it under the tools below, and
+draws what they report.
+
 ```
 python3 research/profiling/run.py                      # this checkout's engine, every case
 python3 research/profiling/run.py --quick              # six cases, one of each kind of work
@@ -20,7 +25,7 @@ scripts. `report.md` and `charts/*.svg` hold the same for a repository, and `sum
 
 ## What it measures
 
-Every case of the harness in `crates/compare`, built in release with line tables on the engine profiled:
+Every case of lithia-bench's runner, built in release with line tables on the engine profiled:
 
 | stage | how | what it gives | where it runs |
 |---|---|---|---|
@@ -39,14 +44,14 @@ the copies.
 
 | option | does |
 |---|---|
-| `--engine REF` | profiles REF's engine, checked out in a worktree, with this checkout's harness |
+| `--engine REF` | profiles REF's engine, checked out in a worktree, with this checkout's lithia-bench |
 | `--against REF` | profiles REF as well and writes `diff.html`: this engine against REF's |
 | `--cases A,B` / `--quick` | picks cases; `--quick` takes `deep`, `broad`, `avoidable`, `create`, `store` and `cell-outputs` |
 | `--cpus 1,2,8` | CPU counts for times and threads; by default 1 and every logical CPU |
 | `--stages times,trace` | picks stages; by default all five |
 | `--units N` | copies of each form in the compile probe (200) |
 | `--repeats N` | repeats of each timing (3) |
-| `--mimalloc` | builds the harness on mimalloc |
+| `--mimalloc` | builds the runner on mimalloc |
 | `--lock FILE` | holds FILE's lock around every build and run, so measurements on a shared machine take turns (or `LITHIA_PROFILE_LOCK`) |
 | `--label NAME`, `--out DIR`, `--machine NAME` | name the result, where it goes and the machine it names |
 | `--publish DIR` | copies the report, the summary and the charts into DIR |
@@ -101,7 +106,7 @@ earlier results again with the new rules.
 |---|---|
 | `run.py` | the command |
 | `suite/config.py` | default cases and counts, and the phase and kind rules |
-| `suite/build.py` | the engine's checkout, the harness built on it, the machine's lock |
+| `suite/build.py` | the engine's checkout, lithia-bench's runner built on it, the machine's lock |
 | `suite/times.py`, `suite/callgrind.py`, `suite/dhat.py`, `suite/threads.py`, `suite/compile.py` | the five stages |
 | `suite/summary.py` | shares across cases, the hottest functions, the findings |
 | `suite/report.py`, `suite/svg.py` | the report and its charts |

@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case AH and the dedicated compile errors of spec §4.6, checked with trybuild.
+//! Case AH and the dedicated compile errors of spec §4.6, checked with trybuild: each program in
+//! `compile_errors/<domain>` fails with the `.stderr` beside it, and each in `compiles` builds.
 
 #[test]
 fn compile_errors() {
     let cases: trybuild::TestCases = trybuild::TestCases::new();
-    cases.compile_fail("tests/ui/*.rs");
-    cases.pass("tests/pass/*.rs");
+    cases.compile_fail("tests/compile_errors/*/*.rs");
+    cases.pass("tests/compiles/*.rs");
 }

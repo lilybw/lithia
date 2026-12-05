@@ -1,5 +1,0 @@
-error: `emit` writes a node's outputs and works only in the body of a node! that declares them
-  --> tests/ui/emit_without_outputs.rs:10:9
-   |
-10 |         emit { low: 0 };
-   |         ^^^^

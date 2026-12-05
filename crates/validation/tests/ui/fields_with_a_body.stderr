@@ -1,5 +1,0 @@
-error: a node of fields has no body of its own; declare outputs to give it one: `node!((a, b) { … })`
- --> tests/ui/fields_with_a_body.rs:8:21
-  |
-8 |     let _r = node!((w: 2u32, h: 3u32) {
-  |                     ^

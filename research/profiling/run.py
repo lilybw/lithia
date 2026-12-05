@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 lithia Authors
 # SPDX-License-Identifier: MPL-2.0
 
-"""Profiles lithia's engine on the harness's cases and writes a report of where its time goes.
+"""Profiles lithia's engine on lithia-bench's cases and writes a report of where its time goes.
 
   run.py [--engine REF] [--against REF] [--label NAME] [--cases A,B | --quick] [--cpus 1,2]
              [--stages times,trace,allocations,threads,compile] [--units N] [--repeats N]
