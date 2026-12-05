@@ -1,0 +1,126 @@
+diff --git a/crates/lithia/src/changes.rs b/crates/lithia/src/changes.rs
+index afb3041..b373b3d 100644
+--- a/crates/lithia/src/changes.rs
++++ b/crates/lithia/src/changes.rs
+@@ -14,6 +14,7 @@ use tokio_stream::wrappers::WatchStream;
+ use crate::graph::node::{ChangeSender, ChangeSeq, Header, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef};
+ use crate::graph::outputs::OutputCell;
+ use crate::place::Place;
++use crate::sync::AtomicBool;
+ use crate::{NodeValue, Ref};
+ 
+ /// `Unpin` `Stream<Item = Ref<K>>` of a node's values, current value first; holds the node weakly.
+@@ -51,23 +52,29 @@ impl<K: NodeValue> Watched<K> {
+ impl<K: NodeValue> Changes<K> {
+     pub(crate) fn new(place: &Place<K>) -> Changes<K> {
+         let header: &Header = place.header();
+-        let subscribe = |slot: &mut Option<ChangeSender>| -> Option<tokio::sync::watch::Receiver<ChangeSeq>> {
++        // `streamed` is set before the stream's first read of the value: a change that lands
++        // meanwhile is then read, or sees the flag and wakes the stream (`Header::notify_changes`).
++        let subscribe = |slot: &mut Option<ChangeSender>,
++                         streamed: &AtomicBool|
++         -> Option<tokio::sync::watch::Receiver<ChangeSeq>> {
+             if header.is_ghost() {
+                 return None;
+             }
+             let sender: &ChangeSender = slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0);
+             let receiver: tokio::sync::watch::Receiver<ChangeSeq> = sender.subscribe();
+-            header.streamed.store(true, std::sync::atomic::Ordering::Release);
++            streamed.store(true, std::sync::atomic::Ordering::Release);
+             Some(receiver)
+         };
+         let (watched, receiver): (Watched<K>, Option<tokio::sync::watch::Receiver<ChangeSeq>>) = match place {
+             Place::Node(node) => {
+                 let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
+-                    subscribe(&mut node.header.changes.lock());
++                    subscribe(&mut node.header.changes.lock(), &node.header.streamed);
+                 (Watched::Node(Arc::downgrade(node)), receiver)
+             }
++            // An output's stream wakes on the output's changes alone (spec §3.7 rule 1).
+             Place::Output(host, cell) => {
+-                let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> = subscribe(&mut cell.changes.lock());
++                let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
++                    subscribe(&mut cell.changes.lock(), &cell.streamed);
+                 (Watched::Output(Arc::downgrade(host), Arc::downgrade(cell)), receiver)
+             }
+         };
+diff --git a/crates/lithia/src/graph/outputs.rs b/crates/lithia/src/graph/outputs.rs
+index 3a2b5db..2a50be5 100644
+--- a/crates/lithia/src/graph/outputs.rs
++++ b/crates/lithia/src/graph/outputs.rs
+@@ -80,6 +80,8 @@ pub(crate) struct OutputCell<T: NodeValue> {
+     pub(crate) value: ArcCell<T>,
+     equals: Option<Equals<T>>,
+     pub(crate) changes: Mutex<Option<ChangeSender>>,
++    /// Set once a change stream exists, so a change of an output without one takes no lock.
++    pub(crate) streamed: AtomicBool,
+     emitted: AtomicBool,
+     /// For an output every run emits: its first emit lands whatever it holds, which is no value of its own.
+     first: AtomicBool,
+@@ -112,8 +114,14 @@ impl<T: NodeValue> OutputCell<T> {
+         (true, previous)
+     }
+ 
+-    /// Wakes the output's change streams.
++    /// Wakes the output's change streams, if it has any (spec §3.7 rule 1).
+     pub(crate) fn notify(&self) {
++        // As for a node's streams (`Header::notify_changes`): a stream sets this before its first
++        // read of the value, which the value cell's lock orders against this change, so either that
++        // read sees the change or this load sees the stream.
++        if !self.streamed.load(Ordering::Acquire) {
++            return;
++        }
+         if let Some(sender) = self.changes.lock().as_ref() {
+             sender.send_modify(|seq: &mut u64| *seq += 1);
+         }
+@@ -216,6 +224,7 @@ where
+         value: ArcCell::new(init.map(Arc::new)),
+         equals: options.equals,
+         changes: Mutex::new(None),
++        streamed: AtomicBool::new(false),
+         emitted: AtomicBool::new(never_pending),
+         first: AtomicBool::new(never_pending),
+         index: out.index(),
+diff --git a/crates/test/tests/loom/outputs.rs b/crates/test/tests/loom/outputs.rs
+index 33ce5b7..28c4bb9 100644
+--- a/crates/test/tests/loom/outputs.rs
++++ b/crates/test/tests/loom/outputs.rs
+@@ -119,3 +119,38 @@ fn a_write_to_an_output_races_its_feeds_emits() {
+         assert!(ended.load(Ordering::SeqCst), "the write stopped the body");
+     });
+ }
++
++/// A stream subscribes to a source output while a write of it lands: it reads the written value as
++/// its first, or is woken for it, so its last value is the write's (spec §3.7 rule 1, §3.6).
++#[test]
++fn a_stream_of_an_output_sees_a_write_that_races_its_subscription() {
++    check(|| {
++        let scope: ModelScope = ModelScope::new();
++        let x: SourceNode<i32> = scope.batch(|| {
++            let s = node!((x { init: 0i32 }) { emit { x: 0 } });
++            s.x.clone()
++        });
++        scope.flush();
++        let other: loom::thread::JoinHandle<()> = {
++            let x: SourceNode<i32> = x.clone();
++            loom::thread::spawn(move || {
++                let scope: ModelScope = ModelScope::new();
++                scope.flush_batch(|| x.set(1));
++            })
++        };
++        let mut stream: lithia::Changes<i32> = x.changes();
++        let mut cx: std::task::Context<'_> = std::task::Context::from_waker(std::task::Waker::noop());
++        let mut next = || -> Option<i32> {
++            match std::pin::pin!(stream.next()).poll(&mut cx) {
++                std::task::Poll::Ready(value) => Some(*value.expect("the output lives")),
++                std::task::Poll::Pending => None,
++            }
++        };
++        let first: i32 = next().expect("a stream yields the current value first");
++        other.join().unwrap();
++        let last: i32 = next().unwrap_or(first);
++        assert_eq!(last, 1, "the stream missed the write");
++        drop(stream);
++        scope.flush();
++    });
++}

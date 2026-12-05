@@ -188,10 +188,10 @@ changed, and run here first in round 1's dry run.
 | experiment | status | verdict | hypothesis |
 |---|---|---|---|
 | `baseline` | measured on `cloud` | — | the unchanged engine at `BASE`, measured like every experiment |
-| `emit-once` | running | — | R1: an emit allocates once, and only for a value that changed |
-| `stream-flag` | running | — | R5: an output's change wakes streams only where one exists |
-| `inline-reads` | running | — | R2: reads inline through the place |
-| `record-size` | running | — | R3: the node record keeps rc.2's size |
+| `emit-once` | measured on `cloud` | adopt | R1: an emit allocates once, and only for a value that changed |
+| `stream-flag` | measured on `cloud` | reject | R5: an output's change wakes streams only where one exists |
+| `inline-reads` | measured on `cloud` | adopt | R2: reads inline through the place |
+| `record-size` | measured on `cloud` | adopt | R3: the node record keeps rc.2's size |
 | `reader-stamp` | running | — | R4: an output's reader tests its port and one told stamp |
 | `tell-on-change` | running | — | O12: reserved ports told only where a status can change |
 | `whole-version` | running | — | O13: a whole reader tests its parent's version, not every port |
@@ -199,6 +199,6 @@ changed, and run here first in round 1's dry run.
 | `in-place` | running | — | O15: values over 32 bytes replaced in place when unshared |
 | `children-reserve` | running | — | O16: children lists sized once |
 | `second-cpu` | measured on `cloud` | the guest, mostly | O17: why a second CPU slows creation and wide writes (measurement only) |
-| `drop-wakes` | running | — | O18: freeing nodes wakes a drop thread once per operation |
+| `drop-wakes` | measured on `cloud` | adopt | O18: freeing nodes wakes a drop thread once per operation |
 | `subscriber-list` | running | — | O20: subscribers in a list pruned lazily |
-| `token-lists` | running | — | O21: token lists that never spill to the heap |
+| `token-lists` | measured on `cloud` | adopt | O21: token lists that never spill to the heap |

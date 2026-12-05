@@ -1,0 +1,4 @@
+  store-create cpus=1 pin=None:   263.0 us/write,  0.28 voluntary +  0.28 involuntary switches/write,   262.3 us CPU/write,     3.1 in the kernel; threads {'instructions-dr#0': (10, 3049), 'tokio-rt-worker#3': (1, 0), 'lithia-drop#4': (2762, 21), 'lithia-drop-wat#5': (317, 0)}
+  store-create cpus=1 pin=None:   265.6 us/write,  0.28 voluntary +  0.28 involuntary switches/write,   264.5 us CPU/write,     3.6 in the kernel; threads {'instructions-dr#0': (11, 3023), 'tokio-rt-worker#3': (1, 0), 'lithia-drop#4': (2793, 12), 'lithia-drop-wat#5': (319, 0)}
+  store-create cpus=1 pin=None:   265.5 us/write,  0.29 voluntary +  0.28 involuntary switches/write,   265.4 us CPU/write,     5.6 in the kernel; threads {'instructions-dr#0': (10, 3089), 'tokio-rt-worker#3': (1, 0), 'lithia-drop#4': (2848, 17), 'lithia-drop-wat#5': (318, 0)}
+store-create cpus=1 pin=-                      median   265.5 us/write  vol  0.28  invol  0.28  cpu   264.5 us/write  sys    3.6

@@ -1,0 +1,629 @@
+{
+  "repeats": 5,
+  "environment": {
+    "allocator": "system",
+    "arch": "x86_64",
+    "commit": "b7eb48aa396f",
+    "cpu": "Intel(R) Xeon(R) Processor",
+    "cpu_limit": "process affinity",
+    "cpu_list": [
+      0
+    ],
+    "fixed_iterations": null,
+    "host": "vm",
+    "logical_cores": 2,
+    "memory_bytes": 8413540352,
+    "os": "linux",
+    "os_version": "Ubuntu 24.04.5 LTS",
+    "physical_cores": 2,
+    "profile": "release",
+    "run": null,
+    "runner_image": null,
+    "runner_image_version": null,
+    "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+    "tokio": "1.54.1",
+    "unix_time": 1796468572
+  },
+  "results": [
+    {
+      "case": "deep",
+      "cpus": 1,
+      "base": {
+        "median_ns": 50191.13636363636,
+        "min_ns": 49910.80904522613,
+        "max_ns": 55100.439153439154,
+        "p99_ns": 70346.0,
+        "allocations_per_iteration": 16.34
+      },
+      "branch": {
+        "median_ns": 49608.12935323383,
+        "min_ns": 49287.014851485146,
+        "max_ns": 78477.89847715736,
+        "p99_ns": 68350.0,
+        "allocations_per_iteration": 7.76
+      },
+      "ratio": 0.9883842635843384,
+      "within_noise": true
+    },
+    {
+      "case": "deep",
+      "cpus": 2,
+      "base": {
+        "median_ns": 50632.44559585492,
+        "min_ns": 49864.46,
+        "max_ns": 67955.69430051814,
+        "p99_ns": 71816.0,
+        "allocations_per_iteration": 16.32
+      },
+      "branch": {
+        "median_ns": 50001.465,
+        "min_ns": 49258.183168316835,
+        "max_ns": 64821.81865284974,
+        "p99_ns": 70645.0,
+        "allocations_per_iteration": 7.76
+      },
+      "ratio": 0.9875380185880932,
+      "within_noise": true
+    },
+    {
+      "case": "broad",
+      "cpus": 1,
+      "base": {
+        "median_ns": 534416.3684210526,
+        "min_ns": 526206.0,
+        "max_ns": 579029.7058823529,
+        "p99_ns": 586960.0,
+        "allocations_per_iteration": 85.47058823529412
+      },
+      "branch": {
+        "median_ns": 525096.052631579,
+        "min_ns": 518063.05,
+        "max_ns": 876235.947368421,
+        "p99_ns": 592234.0,
+        "allocations_per_iteration": 34.78947368421053
+      },
+      "ratio": 0.9825598235005213,
+      "within_noise": true
+    },
+    {
+      "case": "broad",
+      "cpus": 2,
+      "base": {
+        "median_ns": 750583.8571428572,
+        "min_ns": 638876.9375,
+        "max_ns": 945533.5384615385,
+        "p99_ns": 919389.0,
+        "allocations_per_iteration": 318.2142857142857
+      },
+      "branch": {
+        "median_ns": 812385.4615384615,
+        "min_ns": 705037.1428571428,
+        "max_ns": 2236919.8571428573,
+        "p99_ns": 923461.0,
+        "allocations_per_iteration": 187.35714285714286
+      },
+      "ratio": 1.0823380409896581,
+      "within_noise": true
+    },
+    {
+      "case": "diamonds",
+      "cpus": 1,
+      "base": {
+        "median_ns": 17932.723518850988,
+        "min_ns": 17830.61922365989,
+        "max_ns": 19820.18853974122,
+        "p99_ns": 34947.0,
+        "allocations_per_iteration": 28.58
+      },
+      "branch": {
+        "median_ns": 17633.987632508833,
+        "min_ns": 17486.169014084506,
+        "max_ns": 18407.725352112677,
+        "p99_ns": 34539.0,
+        "allocations_per_iteration": 24.22
+      },
+      "ratio": 0.9833412986026289,
+      "within_noise": true
+    },
+    {
+      "case": "diamonds",
+      "cpus": 2,
+      "base": {
+        "median_ns": 18027.759057971016,
+        "min_ns": 17875.063176895306,
+        "max_ns": 18467.840950639853,
+        "p99_ns": 34802.0,
+        "allocations_per_iteration": 28.6
+      },
+      "branch": {
+        "median_ns": 17687.286987522282,
+        "min_ns": 17555.837168141592,
+        "max_ns": 24984.641711229946,
+        "p99_ns": 34550.0,
+        "allocations_per_iteration": 24.22
+      },
+      "ratio": 0.9811140103795545,
+      "within_noise": true
+    },
+    {
+      "case": "tree",
+      "cpus": 1,
+      "base": {
+        "median_ns": 5338.516093229745,
+        "min_ns": 5278.561432506887,
+        "max_ns": 5612.32,
+        "p99_ns": 7724.0,
+        "allocations_per_iteration": 12.06
+      },
+      "branch": {
+        "median_ns": 5174.360946745562,
+        "min_ns": 5135.265877287406,
+        "max_ns": 6377.820333512641,
+        "p99_ns": 7722.0,
+        "allocations_per_iteration": 10.06
+      },
+      "ratio": 0.9692507911154631,
+      "within_noise": true
+    },
+    {
+      "case": "tree",
+      "cpus": 2,
+      "base": {
+        "median_ns": 5308.09080841639,
+        "min_ns": 5234.796111111111,
+        "max_ns": 5637.792222867092,
+        "p99_ns": 7961.0,
+        "allocations_per_iteration": 12.0
+      },
+      "branch": {
+        "median_ns": 5214.18700667881,
+        "min_ns": 5174.872246696035,
+        "max_ns": 6221.167577413479,
+        "p99_ns": 7484.0,
+        "allocations_per_iteration": 10.0
+      },
+      "ratio": 0.9823093075972459,
+      "within_noise": true
+    },
+    {
+      "case": "avoidable",
+      "cpus": 1,
+      "base": {
+        "median_ns": 1216.174227318046,
+        "min_ns": 1199.2503104047678,
+        "max_ns": 1246.487685960745,
+        "p99_ns": 1494.0,
+        "allocations_per_iteration": 7.0
+      },
+      "branch": {
+        "median_ns": 1205.3763187290556,
+        "min_ns": 1194.0806026365349,
+        "max_ns": 1308.084973961641,
+        "p99_ns": 1503.0,
+        "allocations_per_iteration": 7.0
+      },
+      "ratio": 0.9911214130784515,
+      "within_noise": true
+    },
+    {
+      "case": "avoidable",
+      "cpus": 2,
+      "base": {
+        "median_ns": 1223.4220102898732,
+        "min_ns": 1210.540813779331,
+        "max_ns": 1662.9956869212228,
+        "p99_ns": 1403.0,
+        "allocations_per_iteration": 7.0
+      },
+      "branch": {
+        "median_ns": 1202.4894880039574,
+        "min_ns": 1192.3816491010539,
+        "max_ns": 1258.4670857988165,
+        "p99_ns": 1514.0,
+        "allocations_per_iteration": 7.0
+      },
+      "ratio": 0.982890186616018,
+      "within_noise": true
+    },
+    {
+      "case": "create",
+      "cpus": 1,
+      "base": {
+        "median_ns": 6496425.5,
+        "min_ns": 6145714.0,
+        "max_ns": 6866697.5,
+        "p99_ns": 7277286.0,
+        "allocations_per_iteration": 31567.333333333332
+      },
+      "branch": {
+        "median_ns": 6525693.0,
+        "min_ns": 6180068.5,
+        "max_ns": 6933716.5,
+        "p99_ns": 7051099.0,
+        "allocations_per_iteration": 31517.666666666668
+      },
+      "ratio": 1.0045051698045333,
+      "within_noise": true
+    },
+    {
+      "case": "create",
+      "cpus": 2,
+      "base": {
+        "median_ns": 14627535.0,
+        "min_ns": 9356503.0,
+        "max_ns": 23362834.0,
+        "p99_ns": 15628400.0,
+        "allocations_per_iteration": 31569.333333333332
+      },
+      "branch": {
+        "median_ns": 14657076.0,
+        "min_ns": 7973352.0,
+        "max_ns": 19836952.0,
+        "p99_ns": 16205473.0,
+        "allocations_per_iteration": 31518.0
+      },
+      "ratio": 1.002019547381018,
+      "within_noise": true
+    },
+    {
+      "case": "parallel",
+      "cpus": 1,
+      "base": {
+        "median_ns": 2054047.0,
+        "min_ns": 2044176.0,
+        "max_ns": 2085173.3333333333,
+        "p99_ns": 2211587.0,
+        "allocations_per_iteration": 23.0
+      },
+      "branch": {
+        "median_ns": 2051265.6666666667,
+        "min_ns": 2041047.0,
+        "max_ns": 3528066.3333333335,
+        "p99_ns": 2124317.0,
+        "allocations_per_iteration": 18.0
+      },
+      "ratio": 0.9986459251743834,
+      "within_noise": true
+    },
+    {
+      "case": "parallel",
+      "cpus": 2,
+      "base": {
+        "median_ns": 1168951.75,
+        "min_ns": 1136006.6666666667,
+        "max_ns": 1614054.3333333333,
+        "p99_ns": 1457981.0,
+        "allocations_per_iteration": 173.0
+      },
+      "branch": {
+        "median_ns": 1171373.5,
+        "min_ns": 1148554.25,
+        "max_ns": 1405009.5,
+        "p99_ns": 1289196.0,
+        "allocations_per_iteration": 173.0
+      },
+      "ratio": 1.0020717279391558,
+      "within_noise": true
+    },
+    {
+      "case": "store",
+      "cpus": 1,
+      "base": {
+        "median_ns": 8882.203753351207,
+        "min_ns": 8817.174532502226,
+        "max_ns": 10508.322813345356,
+        "p99_ns": 21960.0,
+        "allocations_per_iteration": 17.0
+      },
+      "branch": {
+        "median_ns": 8769.012400354295,
+        "min_ns": 8727.13415710503,
+        "max_ns": 9154.053859964093,
+        "p99_ns": 22144.0,
+        "allocations_per_iteration": 16.0
+      },
+      "ratio": 0.9872563886012855,
+      "within_noise": true
+    },
+    {
+      "case": "store",
+      "cpus": 2,
+      "base": {
+        "median_ns": 8968.233848953594,
+        "min_ns": 8797.880931065354,
+        "max_ns": 11118.867592592593,
+        "p99_ns": 23013.0,
+        "allocations_per_iteration": 17.0
+      },
+      "branch": {
+        "median_ns": 9010.957427536232,
+        "min_ns": 8897.39240506329,
+        "max_ns": 11614.737793851718,
+        "p99_ns": 23627.0,
+        "allocations_per_iteration": 16.0
+      },
+      "ratio": 1.00476387874159,
+      "within_noise": true
+    },
+    {
+      "case": "store-all",
+      "cpus": 1,
+      "base": {
+        "median_ns": 66687.22,
+        "min_ns": 66370.12,
+        "max_ns": 70015.62666666666,
+        "p99_ns": 84362.0,
+        "allocations_per_iteration": 27.0
+      },
+      "branch": {
+        "median_ns": 65944.00662251655,
+        "min_ns": 65569.80263157895,
+        "max_ns": 72504.66225165562,
+        "p99_ns": 84490.0,
+        "allocations_per_iteration": 21.0
+      },
+      "ratio": 0.9888552352687149,
+      "within_noise": true
+    },
+    {
+      "case": "store-all",
+      "cpus": 2,
+      "base": {
+        "median_ns": 140319.72222222222,
+        "min_ns": 125513.35897435897,
+        "max_ns": 176132.2,
+        "p99_ns": 171465.0,
+        "allocations_per_iteration": 56.26
+      },
+      "branch": {
+        "median_ns": 136459.5945945946,
+        "min_ns": 117878.21951219512,
+        "max_ns": 174532.78873239437,
+        "p99_ns": 167511.0,
+        "allocations_per_iteration": 37.2
+      },
+      "ratio": 0.9724904841137413,
+      "within_noise": true
+    },
+    {
+      "case": "store-split",
+      "cpus": 1,
+      "base": {
+        "median_ns": 5424.504127682994,
+        "min_ns": 5380.375615090214,
+        "max_ns": 7289.0627429206,
+        "p99_ns": 8055.0,
+        "allocations_per_iteration": 11.0
+      },
+      "branch": {
+        "median_ns": 5386.2748473070515,
+        "min_ns": 5320.834143706104,
+        "max_ns": 7112.604664075514,
+        "p99_ns": 8095.0,
+        "allocations_per_iteration": 10.0
+      },
+      "ratio": 0.992952483862839,
+      "within_noise": true
+    },
+    {
+      "case": "store-split",
+      "cpus": 2,
+      "base": {
+        "median_ns": 5493.343846153846,
+        "min_ns": 5361.833333333333,
+        "max_ns": 11890.90923076923,
+        "p99_ns": 8377.0,
+        "allocations_per_iteration": 11.0
+      },
+      "branch": {
+        "median_ns": 5427.76821192053,
+        "min_ns": 5333.103467253715,
+        "max_ns": 6337.402861860209,
+        "p99_ns": 8261.0,
+        "allocations_per_iteration": 10.0
+      },
+      "ratio": 0.9880627107878512,
+      "within_noise": true
+    },
+    {
+      "case": "store-projections",
+      "cpus": 1,
+      "base": {
+        "median_ns": 24906.215,
+        "min_ns": 24770.5313283208,
+        "max_ns": 25286.170854271357,
+        "p99_ns": 41883.0,
+        "allocations_per_iteration": 56.66
+      },
+      "branch": {
+        "median_ns": 24473.660098522167,
+        "min_ns": 24300.712158808932,
+        "max_ns": 25236.637279596976,
+        "p99_ns": 41143.0,
+        "allocations_per_iteration": 51.38
+      },
+      "ratio": 0.9826326520718691,
+      "within_noise": true
+    },
+    {
+      "case": "store-projections",
+      "cpus": 2,
+      "base": {
+        "median_ns": 26046.764075067025,
+        "min_ns": 24800.877604166668,
+        "max_ns": 35815.26631853786,
+        "p99_ns": 87817.0,
+        "allocations_per_iteration": 56.7
+      },
+      "branch": {
+        "median_ns": 25693.118556701033,
+        "min_ns": 24453.676844783717,
+        "max_ns": 33659.75,
+        "p99_ns": 78462.0,
+        "allocations_per_iteration": 51.36
+      },
+      "ratio": 0.9864226697279254,
+      "within_noise": true
+    },
+    {
+      "case": "store-create",
+      "cpus": 1,
+      "base": {
+        "median_ns": 599530.55,
+        "min_ns": 286806.75,
+        "max_ns": 799295.55,
+        "p99_ns": 1027058.0,
+        "allocations_per_iteration": 2148.0
+      },
+      "branch": {
+        "median_ns": 568939.7368421053,
+        "min_ns": 274279.4347826087,
+        "max_ns": 795414.1578947369,
+        "p99_ns": 977609.0,
+        "allocations_per_iteration": 2142.0
+      },
+      "ratio": 0.9489753888973719,
+      "within_noise": true
+    },
+    {
+      "case": "store-create",
+      "cpus": 2,
+      "base": {
+        "median_ns": 781721.9090909091,
+        "min_ns": 606239.6153846154,
+        "max_ns": 2990443.6363636362,
+        "p99_ns": 1598162.0,
+        "allocations_per_iteration": 2179.0666666666666
+      },
+      "branch": {
+        "median_ns": 800246.7647058824,
+        "min_ns": 636890.0,
+        "max_ns": 1386206.875,
+        "p99_ns": 1705715.0,
+        "allocations_per_iteration": 2159.6923076923076
+      },
+      "ratio": 1.0236975008625722,
+      "within_noise": true
+    },
+    {
+      "case": "cell",
+      "cpus": 1,
+      "base": {
+        "median_ns": 10109.558974358974,
+        "min_ns": 10018.427692307692,
+        "max_ns": 10746.753048780487,
+        "p99_ns": 25285.0,
+        "allocations_per_iteration": 18.0
+      },
+      "branch": {
+        "median_ns": 10036.337398373984,
+        "min_ns": 9959.164149043303,
+        "max_ns": 10369.303278688525,
+        "p99_ns": 24835.0,
+        "allocations_per_iteration": 16.04
+      },
+      "ratio": 0.9927571938429063,
+      "within_noise": true
+    },
+    {
+      "case": "cell",
+      "cpus": 2,
+      "base": {
+        "median_ns": 10605.505353319058,
+        "min_ns": 10154.24470338983,
+        "max_ns": 14411.870853080569,
+        "p99_ns": 26542.0,
+        "allocations_per_iteration": 18.0
+      },
+      "branch": {
+        "median_ns": 10546.481636935992,
+        "min_ns": 10075.199370409235,
+        "max_ns": 12607.620146904512,
+        "p99_ns": 26106.0,
+        "allocations_per_iteration": 16.04
+      },
+      "ratio": 0.994434615379776,
+      "within_noise": true
+    },
+    {
+      "case": "store-outputs",
+      "cpus": 1,
+      "base": {
+        "median_ns": 8921.704136690647,
+        "min_ns": 8827.685152057245,
+        "max_ns": 9201.848181818183,
+        "p99_ns": 23302.0,
+        "allocations_per_iteration": 17.0
+      },
+      "branch": {
+        "median_ns": 8909.34719710669,
+        "min_ns": 8850.361759425494,
+        "max_ns": 9537.100364963504,
+        "p99_ns": 22572.0,
+        "allocations_per_iteration": 16.0
+      },
+      "ratio": 0.9986149574795763,
+      "within_noise": true
+    },
+    {
+      "case": "store-outputs",
+      "cpus": 2,
+      "base": {
+        "median_ns": 8950.615313653136,
+        "min_ns": 8851.109810981097,
+        "max_ns": 10692.09778597786,
+        "p99_ns": 22655.0,
+        "allocations_per_iteration": 17.0
+      },
+      "branch": {
+        "median_ns": 9030.219038817006,
+        "min_ns": 8844.363967242949,
+        "max_ns": 12000.143799472295,
+        "p99_ns": 22875.0,
+        "allocations_per_iteration": 16.0
+      },
+      "ratio": 1.0088936595277918,
+      "within_noise": true
+    },
+    {
+      "case": "cell-outputs",
+      "cpus": 1,
+      "base": {
+        "median_ns": 12764.147814910026,
+        "min_ns": 12642.941176470587,
+        "max_ns": 14993.781456953642,
+        "p99_ns": 28616.0,
+        "allocations_per_iteration": 89.0
+      },
+      "branch": {
+        "median_ns": 12717.040920716112,
+        "min_ns": 12577.239743589744,
+        "max_ns": 13283.58695652174,
+        "p99_ns": 28315.0,
+        "allocations_per_iteration": 87.04
+      },
+      "ratio": 0.9963094368008738,
+      "within_noise": true
+    },
+    {
+      "case": "cell-outputs",
+      "cpus": 2,
+      "base": {
+        "median_ns": 13714.592032967033,
+        "min_ns": 13155.407967032967,
+        "max_ns": 17105.191011235955,
+        "p99_ns": 75533.0,
+        "allocations_per_iteration": 89.0
+      },
+      "branch": {
+        "median_ns": 13557.16712328767,
+        "min_ns": 13000.136118598382,
+        "max_ns": 36885.317730496456,
+        "p99_ns": 76731.0,
+        "allocations_per_iteration": 87.04
+      },
+      "ratio": 0.9885213567198393,
+      "within_noise": true
+    }
+  ]
+}
