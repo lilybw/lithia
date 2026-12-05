@@ -1,0 +1,203 @@
+diff --git a/crates/lithia/src/context.rs b/crates/lithia/src/context.rs
+index 77bb2d2..c159110 100644
+--- a/crates/lithia/src/context.rs
++++ b/crates/lithia/src/context.rs
+@@ -21,11 +21,15 @@ pub(crate) struct Deferred {
+     pub(crate) runtime: Option<tokio::runtime::Handle>,
+ }
+ 
++/// Nodes a batch wrote, each with the stamp it took; one is held inline, so a write from outside
++/// lithia, a batch of its own, allocates nothing for it.
++pub(crate) type Changed = smallvec::SmallVec<[(WeakNodeRef, NodeId, Stamp); 1]>;
++
+ /// Writes, node creations, reflows and deferrals made between two batch boundaries.
+ #[derive(Default)]
+ pub(crate) struct Batch {
+     /// Written source nodes and the stamp each write took.
+-    pub(crate) writes: Vec<(WeakNodeRef, NodeId, Stamp)>,
++    pub(crate) writes: Changed,
+     /// Reflow targets and the stamp each reflow took.
+     pub(crate) reflows: Vec<(WeakNodeRef, NodeId, Stamp)>,
+     /// New derived and async source nodes.
+diff --git a/crates/lithia/src/exec/fast_path.rs b/crates/lithia/src/exec/fast_path.rs
+index 772c870..c6b38d3 100644
+--- a/crates/lithia/src/exec/fast_path.rs
++++ b/crates/lithia/src/exec/fast_path.rs
+@@ -40,6 +40,8 @@ const READ_EVERY: u32 = 4;
+ const HEAVY: std::time::Duration = std::time::Duration::from_micros(20);
+ /// Most runs in one runner task when a step spreads heavy runs at once.
+ const PACK: usize = 16;
++/// Largest emptied queue of runs a closing fast path keeps for its next opening.
++const QUEUE_KEPT: usize = 64;
+ 
+ /// Whether a node's last run timed on the fast path took `HEAVY` or more; a hint that no step of
+ /// the protocol reads, so loom need not see it (spec §11.4, step 4).
+@@ -134,13 +136,26 @@ impl Open {
+     }
+ 
+     /// Both hosts' loop: each run is its own, polled here, never by recursion; an ended run's control
+-    /// passes to the next while the fast path is open (spec §11.4, step 4).
++    /// passes to the next while the fast path is open (spec §11.4, step 4), the last one kept as a spare.
+     fn run_as(
+         &self,
+         cx: &mut Context<'_>,
+         queue: &mut VecDeque<WeakNodeRef>,
+         host: Host,
+-        mut kept: Option<Arc<RunControl>>,
++        kept: Option<Arc<RunControl>>,
++    ) -> bool {
++        let mut kept: Option<Arc<RunControl>> = kept;
++        let done: bool = self.run_each(cx, queue, host, &mut kept);
++        RunControl::spare(kept);
++        done
++    }
++
++    fn run_each(
++        &self,
++        cx: &mut Context<'_>,
++        queue: &mut VecDeque<WeakNodeRef>,
++        host: Host,
++        kept: &mut Option<Arc<RunControl>>,
+     ) -> bool {
+         // Every run the host holds waits in one place, where the budget counts it and a hand-on
+         // takes it.
+@@ -183,7 +198,7 @@ impl Open {
+             // The run takes the queue's weak reference over and borrows this strong one, held
+             // until after its poll, for that poll (spec §10.1), and the control the run before it
+             // left. Boxed only when it does not finish.
+-            if let Some(task) = node.run_here(&node, weak, cx, &mut kept) {
++            if let Some(task) = node.run_here(&node, weak, cx, kept) {
+                 spawn_task(node.header().runtime.as_ref(), task);
+             }
+             #[cfg(not(lithia_loom))]
+@@ -323,7 +338,13 @@ impl Drop for Open {
+             .try_with(|cell: &RefCell<Inline>| {
+                 let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
+                 inline.open = false;
+-                (std::mem::take(&mut inline.next), std::mem::take(&mut inline.closes))
++                // An emptied queue keeps its buffer for the next opening, unless a wide step grew it.
++                let next: VecDeque<WeakNodeRef> = if inline.next.is_empty() && inline.next.capacity() <= QUEUE_KEPT {
++                    VecDeque::new()
++                } else {
++                    std::mem::take(&mut inline.next)
++                };
++                (next, std::mem::take(&mut inline.closes))
+             })
+             .unwrap_or_default();
+         // Runs still handed here, as after a panic, get tasks of their own.
+diff --git a/crates/lithia/src/protocol/deliver.rs b/crates/lithia/src/protocol/deliver.rs
+index 9c66e3a..a3cfae2 100644
+--- a/crates/lithia/src/protocol/deliver.rs
++++ b/crates/lithia/src/protocol/deliver.rs
+@@ -17,10 +17,13 @@ pub(crate) struct OwnItem<'a> {
+     pub(crate) stamp: Stamp,
+ }
+ 
++/// Written or reflowed nodes, live, each with its newest stamp; one is held inline.
++pub(super) type Upgraded = smallvec::SmallVec<[(NodeRef, Stamp); 1]>;
++
+ /// Live nodes of `list` by id, once each, with the newest stamp recorded for each.
+-pub(super) fn upgrade_sorted(mut list: Vec<(crate::graph::node::WeakNodeRef, NodeId, Stamp)>) -> Vec<(NodeRef, Stamp)> {
++pub(super) fn upgrade_sorted(mut list: context::Changed) -> Upgraded {
+     list.sort_by_key(|(_, id, _): &(crate::graph::node::WeakNodeRef, NodeId, Stamp)| *id);
+-    let mut out: Vec<(NodeRef, Stamp)> = Vec::with_capacity(list.len());
++    let mut out: Upgraded = Upgraded::with_capacity(list.len());
+     for (weak, id, stamp) in list {
+         match out.last_mut() {
+             Some((last, newest)) if last.header().id == id => *newest = (*newest).max(stamp),
+@@ -90,12 +93,13 @@ fn deliver_framed(
+     // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
+     let seeds: bool = !(reflows.is_empty() && creations.is_empty() && reruns.is_empty() && refreshes.is_empty());
+     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
+-    let mut writes: Vec<(NodeRef, Stamp)> = upgrade_sorted(writes);
++    let mut writes: Upgraded = upgrade_sorted(writes);
+     // A written node with ports tells a changed status with its release (spec §7.6, Reserved ports).
+     for (node, stamp) in writes.iter_mut() {
+         *stamp = (*stamp).max(node.header().tell(|| true));
+     }
+-    let reflows: Vec<(NodeRef, Stamp)> = upgrade_sorted(reflows);
++    // Rare, so kept in a plain list; taken over without a copy of its buffer.
++    let reflows: Upgraded = upgrade_sorted(context::Changed::from_vec(reflows));
+     let creations: Vec<NodeRef> = upgrade_nodes(creations);
+     let reruns: Vec<NodeRef> = upgrade_nodes(reruns);
+     let refreshes: Vec<NodeRef> = upgrade_nodes(refreshes);
+@@ -111,7 +115,8 @@ fn deliver_framed(
+     // Framing: the whole downstream region opens its entries before anything is released, unless a
+     // write goes unframed. Each written node's release reaches the subscribers its framing counted,
+     // or that it read as it registered its wave, in the same order (spec §7.2, §11.4 step 4).
+-    let mut counted: Vec<(Children, bool)> = Vec::new();
++    // Most deliveries count one written node's children, held inline.
++    let mut counted: smallvec::SmallVec<[(Children, bool); 1]> = smallvec::SmallVec::new();
+     let mut reframed: Vec<(NodeRef, Children, Stamp, Arc<Epoch>)> = Vec::new();
+     for (epoch, base) in targets {
+         let chain: WriterSet = base.with(writer);
+@@ -163,7 +168,7 @@ fn deliver_framed(
+     }
+ 
+     // Releases.
+-    let mut counted: std::vec::IntoIter<(Children, bool)> = counted.into_iter();
++    let mut counted: smallvec::IntoIter<[(Children, bool); 1]> = counted.into_iter();
+     for (epoch, base) in targets {
+         let chain: WriterSet = base.with(writer);
+         for (node, stamp) in &writes {
+@@ -214,11 +219,14 @@ fn deliver_framed(
+         let epochs: Epochs = targets.iter().map(|(epoch, _): &(Arc<Epoch>, WriterSet)| epoch.clone()).collect();
+         attach_defers(epochs, defers);
+     }
+-    work.keep.extend(writes.into_iter().map(|(node, _)| node));
+-    work.keep.extend(reflows.into_iter().map(|(node, _)| node));
+-    work.keep.extend(creations);
+-    work.keep.extend(reruns);
+-    work.keep.extend(refreshes);
++    // Each held until the drain only if it is the last reference, so a write that frees nothing
++    // allocates nothing to hold it (spec §10.1).
++    for (node, _) in writes.into_iter().chain(reflows) {
++        work.keep(node);
++    }
++    for node in creations.into_iter().chain(reruns).chain(refreshes) {
++        work.keep(node);
++    }
+     drain(work);
+ }
+ 
+diff --git a/crates/lithia/src/run/control.rs b/crates/lithia/src/run/control.rs
+index 6e2c668..bc83825 100644
+--- a/crates/lithia/src/run/control.rs
++++ b/crates/lithia/src/run/control.rs
+@@ -8,6 +8,11 @@ use super::*;
+ /// Creations so far at each site in one run: an unkeyed node's place in its lineage.
+ pub(super) type SiteCounts = Vec<(SiteKey, u64)>;
+ 
++crate::sync::thread_local! {
++    /// A reset control the last run a fast path ran here left, for the next run made on this thread.
++    static SPARE: std::cell::RefCell<Option<Arc<RunControl>>> = const { std::cell::RefCell::new(None) };
++}
++
+ /// What a run's creations share: their places so far, and the lineage they descend from.
+ #[derive(Default)]
+ pub(super) struct Creations {
+@@ -71,6 +76,10 @@ impl RunControl {
+         header: &Header,
+         expected: RunId,
+     ) -> Arc<RunControl> {
++        // Without one, a spare this thread kept, so a run spawned by a write allocates no control.
++        let kept: Option<Arc<RunControl>> = kept.or_else(|| {
++            SPARE.try_with(|spare: &std::cell::RefCell<Option<Arc<RunControl>>>| spare.take()).ok().flatten()
++        });
+         if let Some(mut kept) = kept
+             && let Some(control) = Arc::get_mut(&mut kept)
+         {
+@@ -80,6 +89,13 @@ impl RunControl {
+         Arc::new(RunControl::new(node, Some(header.id), header.scope.clone(), expected))
+     }
+ 
++    /// Keeps `kept`, a reset control no run took (`reset`), for the next run made on this thread.
++    pub(crate) fn spare(kept: Option<Arc<RunControl>>) {
++        if let Some(kept) = kept {
++            let _ = SPARE.try_with(|spare: &std::cell::RefCell<Option<Arc<RunControl>>>| spare.replace(Some(kept)));
++        }
++    }
++
+     /// Readies an ended run's control for another run, which its exclusive borrow shows nothing else
+     /// can see; false, and left as it is, if the run created, suppressed or waited (spec §7.3 item 4).
+     pub(crate) fn reset(&mut self) -> bool {
