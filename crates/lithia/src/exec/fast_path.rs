@@ -532,9 +532,10 @@ fn keep(nodes: &[NodeRef]) -> bool {
                 let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
                 let fits: bool = inline.open && same_runtime(inline.runtime, runtime_of(&nodes[0]));
                 if fits {
-                    // One at a time: most steps ready one run, which a generic extend would size for first.
-                    for node in nodes {
-                        inline.next.push_back(Arc::downgrade(node));
+                    // Most steps ready one run, pushed as it is; more are sized for at once.
+                    match nodes {
+                        [node] => inline.next.push_back(Arc::downgrade(node)),
+                        _ => inline.next.extend(nodes.iter().map(Arc::downgrade)),
                     }
                 }
                 fits
