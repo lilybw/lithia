@@ -24,8 +24,8 @@ spec in step. It comes in two versions:
    GitHub release, and the docs site is rebuilt.
 
 Changes reach `nightly` only through `research-and-development`; the maintainer may also push directly.
-A research round runs on its own branches, `research/<round>/...`; when it ends, its folder moves to
-[`research/`](research/README.md) on `research-and-development`.
+A research round runs on its own branches, `research/<round>/...`, and measures with `research/profiling`;
+when it ends, its folder moves to [`research/`](research/README.md) on `research-and-development`.
 
 ## Publishing to crates.io
 
@@ -78,7 +78,7 @@ publishes a release candidate, which Cargo picks only when asked for it.
 | `docs/comparative` | | Each machine's comparison results and charts, and their index |
 | `docs/design` | | Design studies and reviews behind parts of the spec |
 | `docs/site` | | The docs site's styling and fonts |
-| `research` | | Concluded research rounds: protocol, hypotheses, one outline per experiment, what was adopted; [index](research/README.md) |
+| `research` | | Concluded research rounds: protocol, hypotheses, one outline per experiment, what was adopted; and `research/profiling`, the one command that profiles an engine, which every round measures with; [index](research/README.md) |
 | `.github/scripts` | | The checks, the TLC and mutation runners, and the site, PDF, benchmark and comparison tooling |
 
 Inside `crates/lithia/src`:
@@ -106,6 +106,7 @@ cargo bench -p lithia-bench     # prints a results table; LITHIA_BENCH=spawn,clo
 cargo bench -p lithia-bench --bench allocs  # heap allocations per run, per write and per node
 cargo bench -p lithia-bench --bench scaling # only on request: shared state at 1 to N threads
 cargo run --release -p lithia-bench --features tokio-full -- --case deep --cpus 1  # a harness case, into target/bench/lithia
+python3 research/profiling/run.py --quick --against research-and-development  # where the engine's time goes, and what moved
 RUSTFLAGS="--cfg lithia_loom" CARGO_TARGET_DIR=target/loom cargo test --release -p lithia-test --test loom
 LITHIA_RANDOM_SEEDS=500 cargo test -p lithia-test --test edge --release -- random  # more random graphs
 python3 .github/scripts/tlc.py MCReturn  # one TLA+ model, against its recorded state count; Java 11+

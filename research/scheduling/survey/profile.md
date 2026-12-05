@@ -40,7 +40,7 @@ hypotheses that follow from it. Phase 1 of the round described in [`../PROTOCOL.
     thread, so set-up and tear-down cancel out.
   - Totals per write: deep 802 321, broad 9 492 694, diamonds 259 139, tree 74 402, avoidable
     161 817, create 50 414 798.
-- **Attribution.** [`callgrind_cost.py`](callgrind_cost.py) reads the raw callgrind files and
+- **Attribution.** `callgrind_cost.py` (in the history at `4ae34a2`) reads the raw callgrind files and
   subtracts the two runs.
   - Functions named in its `PHASES` table take that phase. Every other function (the allocator,
     memcpy, drop glue, `SmallVec`) shares out its exclusive cost among its callers' phases, in

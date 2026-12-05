@@ -12,13 +12,14 @@
   run.py report DIR
 
 Without --engine it profiles this checkout's engine; with it, REF's, in a worktree. --against REF
-profiles REF too and adds a diff of this engine against it. Each case is timed natively at each CPU
-count, traced under callgrind (instructions, cache misses, mispredicted branches, locked instructions,
-by phase and function), traced under DHAT (allocations by the line that asked), and measured for
-kernel time and thread switches; and node!'s forms are compiled in a probe crate of --units copies each. Results go to DIR (target/profiling/<label>/ by default): raw files,
-measurements.json, summary.json, report.html, report.md and charts/. --publish copies the report,
-summary and charts into another folder, such as a research hub's. `report` renders DIR again from
-what it measured, after the phase rules change; `diff` compares two such folders. See README.md.
+profiles REF too, times the two engines interleaved run by run, and adds a diff of this engine against
+it. Each case is timed natively at each CPU count, traced under callgrind (instructions, cache misses,
+mispredicted branches, locked instructions, by phase and function), traced under DHAT (allocations by
+the line that asked), and measured for kernel time and thread switches; and node!'s forms are compiled
+in a probe crate of --units copies each. Results go to DIR (target/profiling/<label>/ by default): raw
+files, measurements.json, summary.json, report.html, report.md and charts/. --publish copies the
+report, summary and charts into another folder, such as a research hub's. `report` renders DIR again
+from what it measured, after the phase rules change; `diff` compares two such folders. See README.md.
 """
 
 import json
@@ -27,6 +28,7 @@ import platform
 import re
 import shutil
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -41,6 +43,30 @@ STAGES: list[str] = ["times", "trace", "allocations", "threads", "compile"]
 VALUED: set[str] = {"--engine", "--against", "--label", "--cases", "--cpus", "--stages", "--repeats", "--machine",
                     "--lock", "--out", "--publish", "--units"}
 FLAGS: set[str] = {"--quick", "--mimalloc", "--fresh"}
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What to measure, as the command line asks."""
+
+    cases: list[str]
+    cpus: list[int]
+    repeats: int
+    stages: list[str]
+    skipped: dict[str, str]
+    lock: Path | None
+
+
+@dataclass(frozen=True)
+class Engine:
+    """One engine profiled: its name, its checkout and commit, where its results go, its runner."""
+
+    label: str
+    ref: str | None
+    tree: Path
+    commit: str
+    out: Path
+    binary: Path
 
 
 def option(argv: list[str], name: str) -> str | None:
@@ -63,25 +89,29 @@ def unavailable(stage: str) -> str | None:
     return None
 
 
-def measure(argv: list[str], ref: str | None, label: str, out: Path) -> Path:
-    """Profiles the engine at `ref` (this checkout for None) into `out`; returns `out`."""
+def plan(argv: list[str]) -> Plan:
+    """The cases, CPU counts, repeats and stages `argv` asks for, less the stages this machine lacks."""
     lock_name: str | None = option(argv, "--lock") or os.environ.get("LITHIA_PROFILE_LOCK")
-    lock: Path | None = Path(lock_name) if lock_name else None
-    chosen: list[str] = (option(argv, "--cases") or "").split(",") if option(argv, "--cases") else (
-        QUICK if "--quick" in argv else CASES)
-    logical: int = os.cpu_count() or 1
-    cpus: list[int] = sorted({int(n) for n in option(argv, "--cpus").split(",")}) if option(argv, "--cpus") else (  # type: ignore[union-attr]
-        sorted({1, logical}))
-    repeats: int = int(option(argv, "--repeats") or 3)
-    wanted: list[str] = (option(argv, "--stages") or ",".join(STAGES)).split(",")
-    skipped: dict[str, str] = {}
+    named: str | None = option(argv, "--cases")
+    listed: str | None = option(argv, "--cpus")
     stages: list[str] = []
-    for stage in wanted:
+    skipped: dict[str, str] = {}
+    for stage in (option(argv, "--stages") or ",".join(STAGES)).split(","):
         why: str | None = unavailable(stage)
         if why is None:
             stages.append(stage)
         else:
             skipped[stage] = why
+    return Plan(
+        cases=named.split(",") if named else (QUICK if "--quick" in argv else CASES),
+        cpus=sorted({int(n) for n in listed.split(",")}) if listed else sorted({1, os.cpu_count() or 1}),
+        repeats=int(option(argv, "--repeats") or 3), stages=stages, skipped=skipped,
+        lock=Path(lock_name) if lock_name else None)
+
+
+def prepare(argv: list[str], chosen: Plan, ref: str | None, label: str, out: Path, name: str) -> Engine:
+    """The engine at `ref` (this checkout for None) checked out, its runner built as `name`, and `out`
+    emptied unless it holds results of the same commit."""
     work: Path = ROOT / "target/profiling/work"
     tree, commit = engine(ref, work)
     earlier: Path = out / "measurements.json"
@@ -89,47 +119,52 @@ def measure(argv: list[str], ref: str | None, label: str, out: Path) -> Path:
         earlier.read_text(encoding="utf-8"))["meta"]["commit"] != commit)
     if "--fresh" in argv or stale:
         shutil.rmtree(out, ignore_errors=True)
-    raw: Path = out / "raw"
-    raw.mkdir(parents=True, exist_ok=True)
-    print(f"profile: {label} ({commit[:12]}), cases {', '.join(chosen)}, CPUs {cpus}, stages {', '.join(stages)}",
-          flush=True)
-    binary: Path = harness(tree, slug(label), work, "--mimalloc" in argv, lock)
-    traced: list[str] = [c for c in chosen if c not in TIMED_ONLY]
-    measured: dict[str, object] = {"cases": {c: {} for c in chosen}}
+    (out / "raw").mkdir(parents=True, exist_ok=True)
+    print(f"profile: {label} ({commit[:12]}), cases {', '.join(chosen.cases)}, CPUs {chosen.cpus}, "
+          f"stages {', '.join(chosen.stages)}", flush=True)
+    binary: Path = harness(tree, name, work, "--mimalloc" in argv, chosen.lock)
+    return Engine(label, ref, tree, commit, out, binary)
+
+
+def measure(argv: list[str], chosen: Plan, profiled: Engine, timed: times.Timed, environment: dict[str, object],
+            beside: Engine | None) -> None:
+    """Runs every stage but times on `profiled`, and writes its measurements, with `timed`, and its report.
+    `beside` is the engine its times were interleaved with."""
+    traced: list[str] = [c for c in chosen.cases if c not in TIMED_ONLY]
+    measured: dict[str, object] = {"cases": {c: {} for c in chosen.cases}}
     cases: dict[str, Case] = measured["cases"]  # type: ignore[assignment]
-    environment: dict[str, object] = {}
-    if "times" in stages:
-        timed: dict[str, dict[str, dict[str, float]]]
-        timed, environment = times.measure(binary, chosen, cpus, repeats, lock)
-        for case, figures in timed.items():
-            cases[case]["times"] = figures
-    if "threads" in stages:
+    for case, figures in timed.items():
+        cases[case]["times"] = figures
+    lock: Path | None = chosen.lock
+    if "threads" in chosen.stages:
         medians: dict[str, dict[str, float]] = {
             c: {n: f["median_ns"] for n, f in cases[c].get("times", {}).items()} for c in traced}  # type: ignore[attr-defined]
-        for case, figures in threads.measure(binary, traced, cpus, repeats, lock, medians).items():
-            cases[case]["threads"] = figures
+        for case, usage in threads.measure(profiled.binary, traced, chosen.cpus, chosen.repeats, lock, medians).items():
+            cases[case]["threads"] = usage
     for stage, module in (("trace", callgrind), ("allocations", dhat)):
-        if stage in stages:
+        if stage in chosen.stages:
             for case in traced:
                 print(f"  {stage} {case}", flush=True)
-                module.run(binary, case, raw, lock)
-    if "compile" in stages:
-        measured["compile"] = compile.measure(tree, work, list(compile.FORMS), int(option(argv, "--units") or 200),
-                                              repeats, lock)
-    measured["meta"] = {
-        "label": label, "engine": ref or "this checkout", "commit": commit,
+                module.run(profiled.binary, case, profiled.out / "raw", lock)
+    if "compile" in chosen.stages:
+        measured["compile"] = compile.measure(profiled.tree, ROOT / "target/profiling/work", list(compile.FORMS),
+                                              int(option(argv, "--units") or 200), chosen.repeats, lock)
+    meta: dict[str, object] = {
+        "label": profiled.label, "engine": profiled.ref or "this checkout", "commit": profiled.commit,
         "machine": option(argv, "--machine") or slug(platform.node().split(".")[0]),
         "cpu": environment.get("cpu", platform.processor() or platform.machine()),
         "os": environment.get("os_version", platform.platform()), "allocator": environment.get(
             "allocator", "mimalloc" if "--mimalloc" in argv else "system"),
-        "logical_cores": logical, "rustc": environment.get("rustc", ""),
+        "logical_cores": os.cpu_count() or 1, "rustc": environment.get("rustc", ""),
         "date": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-        "cases": chosen, "cpus": cpus, "repeats": repeats, "stages": stages, "skipped": skipped,
-        "binary": str(binary),
+        "cases": chosen.cases, "cpus": chosen.cpus, "repeats": chosen.repeats, "stages": chosen.stages,
+        "skipped": chosen.skipped, "binary": str(profiled.binary),
     }
-    (out / "measurements.json").write_text(json.dumps(measured, indent=1) + "\n", encoding="utf-8")
-    render(out)
-    return out
+    if beside is not None and timed:
+        meta["interleaved_with"] = beside.commit
+    measured["meta"] = meta
+    (profiled.out / "measurements.json").write_text(json.dumps(measured, indent=1) + "\n", encoding="utf-8")
+    render(profiled.out)
 
 
 def render(out: Path) -> Summary:
@@ -165,15 +200,19 @@ def publish(out: Path, target: Path, names: list[str]) -> None:
     print(f"profile: published to {target}", flush=True)
 
 
+def diff(base_dir: Path, branch_dir: Path, out: Path) -> None:
+    """Writes OUT/diff.html and OUT/diff.md from two results, and prints the cases' table."""
+    base: Summary = json.loads((base_dir / "summary.json").read_text(encoding="utf-8"))
+    branch: Summary = json.loads((branch_dir / "summary.json").read_text(encoding="utf-8"))
+    print(report.write_diff(base, branch, out))
+    print(f"profile: diff at {out / 'diff.html'}", flush=True)
+
+
 def main(argv: list[str]) -> int:
     if isinstance(sys.stdout, __import__("io").TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if argv[:1] == ["diff"] and len(argv) >= 3:
-        base: Summary = json.loads((Path(argv[1]) / "summary.json").read_text(encoding="utf-8"))
-        branch: Summary = json.loads((Path(argv[2]) / "summary.json").read_text(encoding="utf-8"))
-        target: Path = Path(option(argv, "--out") or argv[2])
-        report.write_diff(base, branch, target)
-        print(f"profile: diff at {target / 'diff.html'}")
+        diff(Path(argv[1]), Path(argv[2]), Path(option(argv, "--out") or argv[2]))
         return 0
     if argv[:1] == ["report"] and len(argv) == 2:
         render(Path(argv[1]))
@@ -182,18 +221,27 @@ def main(argv: list[str]) -> int:
     if unknown or any(a not in VALUED | FLAGS and not (i and argv[i - 1] in VALUED) for i, a in enumerate(argv)):
         print(__doc__, file=sys.stderr)
         return 2
+    chosen: Plan = plan(argv)
+    if chosen.repeats < 1:
+        print(f"profile: --repeats must be at least 1\n{__doc__}", file=sys.stderr)
+        return 2
     ref: str | None = option(argv, "--engine")
     branch_name: str = git("branch", "--show-current") if ref is None else ref
     label: str = option(argv, "--label") or slug(branch_name.split("/")[-1] if branch_name else "local")
     out: Path = Path(option(argv, "--out") or ROOT / "target/profiling" / label)
-    measure(argv, ref, label, out)
+    engines: list[Engine] = [prepare(argv, chosen, ref, label, out, slug(label))]
     against: str | None = option(argv, "--against")
     if against is not None:
-        other: Path = out / f"against-{slug(against)}"
-        measure(argv, against, f"{slug(against)}", other)
-        base_summary: Summary = json.loads((other / "summary.json").read_text(encoding="utf-8"))
-        this_summary: Summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
-        report.write_diff(base_summary, this_summary, out)
+        engines.append(prepare(argv, chosen, against, slug(against), out / f"against-{slug(against)}",
+                               f"against-{slug(against)}"))
+    timed: list[tuple[times.Timed, dict[str, object]]] = (
+        times.measure([e.binary for e in engines], chosen.cases, chosen.cpus, chosen.repeats, chosen.lock)
+        if "times" in chosen.stages else [({}, {}) for _ in engines])
+    for index, profiled in enumerate(engines):
+        beside: Engine | None = engines[1 - index] if len(engines) == 2 else None
+        measure(argv, chosen, profiled, timed[index][0], timed[index][1], beside)
+    if against is not None:
+        diff(engines[1].out, out, out)
     target_name: str | None = option(argv, "--publish")
     if target_name is not None:
         publish(out, Path(target_name), ["summary.json", "report.html", "report.md", "diff.html", "diff.md"])

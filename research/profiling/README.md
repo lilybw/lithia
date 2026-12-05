@@ -16,6 +16,8 @@ draws what they report.
 python3 research/profiling/run.py                      # this checkout's engine, every case
 python3 research/profiling/run.py --quick              # six cases, one of each kind of work
 python3 research/profiling/run.py --against BASE       # and the engine at BASE, with a diff of the two
+python3 research/profiling/run.py --against BASE --stages times  # only the two timed against each other
+python3 research/profiling/run.py --against BASE --stages trace  # only their instructions, by phase
 python3 research/profiling/run.py diff A B             # two earlier results compared
 python3 research/profiling/run.py report DIR           # DIR's report drawn again, nothing measured
 ```
@@ -29,7 +31,7 @@ Every case of lithia-bench's runner, built in release with line tables on the en
 
 | stage | how | what it gives | where it runs |
 |---|---|---|---|
-| `times` | each case natively at each CPU count, repeats interleaved | median, fastest and slowest, p99, allocations and bytes per iteration | anywhere |
+| `times` | each case natively at each CPU count, repeats interleaved; with `--against`, each run of one engine followed by the same run of the other | median, fastest and slowest, p99, allocations and bytes per iteration | anywhere |
 | `trace` | callgrind on one CPU, with cache and branch simulation and per-instruction counts | instructions, L1 and last-level misses, mispredicted branches and locked instructions, by phase, kind and function | Linux with valgrind and binutils |
 | `allocations` | DHAT on one CPU | allocations and bytes by the lithia function and line that asked for them | Linux with valgrind |
 | `threads` | the process's rusage | CPU time in user code and in the kernel, thread switches | Linux, macOS |
@@ -45,7 +47,7 @@ the copies.
 | option | does |
 |---|---|
 | `--engine REF` | profiles REF's engine, checked out in a worktree, with this checkout's lithia-bench |
-| `--against REF` | profiles REF as well and writes `diff.html`: this engine against REF's |
+| `--against REF` | profiles REF as well, timing the two engines in turn, and writes `diff.html`: this engine against REF's |
 | `--cases A,B` / `--quick` | picks cases; `--quick` takes `deep`, `broad`, `avoidable`, `create`, `store` and `cell-outputs` |
 | `--cpus 1,2,8` | CPU counts for times and threads; by default 1 and every logical CPU |
 | `--stages times,trace` | picks stages; by default all five |
@@ -80,9 +82,10 @@ quarter of that.
   (the macro itself), type checking and borrow checking of what it wrote, beside the release build and
   the expansion's size. Expansion that is a small share points at the generated code, not the macro.
 - **Each case** opens to its own hottest functions and its allocation sites.
-- **diff.html**, from `--against` or `diff`, shows each case's time as a ratio (≈ where the ranges overlap,
-  which is within noise) and instructions as a change, and a heatmap of where instructions moved: blue
-  where the branch saves, red where it costs.
+- **diff.html**, from `--against` or `diff`, shows each case's time as a ratio (≈ where the fastest-to-slowest
+  ranges overlap, which is within noise) and instructions as a change, and a heatmap of where instructions
+  moved: blue where the branch saves, red where it costs. `--against` times the two engines in turn, so a
+  change in the machine's load falls on both; `diff` of two separate runs says that it cannot.
 
 Phases are lithia's own steps: a function that a rule in `suite/config.py` names takes that phase, any
 other shares its cost among its callers' phases by what each call cost, and code inlined from a file
@@ -97,7 +100,8 @@ earlier results again with the new rules.
    are where the round's hypotheses start.
 2. **Experiments.** On an experiment's branch:
    `run.py --against <BASE> --publish research/<round>/<name>/profile/<machine>`. The diff is the result,
-   judged by the round's protocol.
+   judged by the round's protocol. While an experiment is under way, `--stages times` or `--stages trace`
+   with `--against` answers whether it is faster, or does less, in minutes.
 3. Raw traces stay under `target/profiling/`; only the report, summary and charts are committed.
 
 ## Files
