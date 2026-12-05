@@ -525,9 +525,11 @@ fn held_next() -> usize {
 /// Puts synchronous runs of one runtime in one task, this one if its fast path is open for that
 /// runtime or else a runner task, whose fast path spreads them once they prove worth it.
 fn pack(nodes: Vec<NodeRef>) {
-    // A step one of whose first runs is known to be heavy is spread at once, whatever its size: waiting
-    // for a beat would hold every other share back for a whole heavy run.
-    if nodes.iter().take(PACK).any(|node: &NodeRef| node.header().heavy.get()) {
+    // A step one of whose first runs is known to be heavy is spread at once: waiting for a beat would hold
+    // every other share back for a whole heavy run. A wide one only where another worker can take a share.
+    if nodes.iter().take(PACK).any(|node: &NodeRef| node.header().heavy.get())
+        && (nodes.len() <= PACK || workers(&nodes[0]) >= 2)
+    {
         return spread_now(nodes);
     }
     if keep(&nodes) {
