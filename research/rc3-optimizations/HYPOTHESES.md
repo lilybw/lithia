@@ -13,7 +13,7 @@ gains a section on outputs.
 
 Culled by the maintainer on 2026-12-05: every entry as proposed. O8 and O17 need real cores, so they are
 measured on her machine. O18–O21 came after the cull, from the [hotspots](survey/hotspots.md) survey,
-which adds cycles, locked instructions, allocation sites and kernel time to the profile; they await hers. The aim stays what
+which adds cycles, locked instructions, allocation sites and kernel time to the profile; she took all four on 2026-12-05. The aim stays what
 lita needs from lithia: a cheaper run, cheaper creation and teardown, no allocations or long stalls on the
 paths a control plane takes every frame, and outputs that cost little more than the values they change.
 
@@ -67,10 +67,10 @@ rc.3's):
 | O15 | Values over 32 bytes replaced in place when unshared | code C6 | store writes allocate as plain writes do | §6.1, §10.3, §11.4 step 1 | small | **go** |
 | O16 | Children lists sized once | code C9 | at most one allocation per release of a node with many children | none | small | **go** |
 | O17 | Why a second CPU slows creation and wide writes here | first profile 9 | an explanation, then a fix or O8 | none (measurement) | small | **go**: measurement only |
-| O18 | Freeing nodes wakes a drop thread once per operation, and the pool grows only with idle cores | hotspots | `store-create` −30% time (its kernel share); no thread switch per node freed | §10.3 | small | *proposed* **go** |
-| O19 | Reads without a lock round trip | hotspots | a third of locked instructions; `store-split`, `store` and every reader cheaper | §6.1, §11.4 step 1 | medium | *proposed* **go** |
-| O20 | Subscribers in a list pruned lazily, not a sorted map walked per release | hotspots | `store` −10%; every release of a node with many readers | none intended | small | *proposed* **go** |
-| O21 | Token lists that never spill to the heap | hotspots | `broad` 85 → about 35 allocations per write, `deep` 16 → 8 | §11.4 step 6 | small | *proposed* **go** |
+| O18 | Freeing nodes wakes a drop thread once per operation, and the pool grows only with idle cores | hotspots | `store-create` −30% time (its kernel share); no thread switch per node freed | §10.3 | small | **go** |
+| O19 | Reads without a lock round trip | hotspots | a third of locked instructions; `store-split`, `store` and every reader cheaper | §6.1, §11.4 step 1 | medium | **go** |
+| O20 | Subscribers in a list pruned lazily, not a sorted map walked per release | hotspots | `store` −10%; every release of a node with many readers | none intended | small | **go** |
+| O21 | Token lists that never spill to the heap | hotspots | `broad` 85 → about 35 allocations per write, `deep` 16 → 8 | §11.4 step 6 | small | **go** |
 
 The first preparation's design track is settled by rc.3: outputs are cells of their own beside the host-node's
 value, each `emit` and each write of an output names its port (D1 and D2 for outputs), and several outputs are
