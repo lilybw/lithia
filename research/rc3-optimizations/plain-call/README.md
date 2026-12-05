@@ -120,11 +120,12 @@ models changed, so its specs and counts are unchanged.
 | store-outputs | 61 956 | 59 339 | −2 617 (−4.2%) | |
 | cell-outputs | 92 114 | 89 048 | −3 066 (−3.3%) | |
 
-Attributed on `deep` (`survey/profile_run.py`, `survey/callgrind_cost.py`, 431 244 → 365 291 per write),
+Attributed on `deep` (`survey/profile_run.py`, `survey/callgrind_cost.py`, 431 244 → 365 291 per write, on
+`a656a8a`, which differs from `89654f6` only in steps that ready several runs),
 by function, exclusive, per run: gone are `RunFuture::poll_with` (220), the inlined `end_poll` around
 `end_first_poll` that the future's poll carried (300, of which `end_first_poll` itself, now out of line,
 is 269), the second frame entry and its `catch_unwind` (82 and 35), `prepare` (37), dropping the run's
-state and future (55), `ended_control` (42), the drop gather (56), the open attempt (20), the queue's
+state and future (64), `ended_control` (42), the drop gather (56), the open attempt (20), the queue's
 generic extend (66) and 90 of `memcpy`'s 197; `pause` and its guard fall from 131 to 37. Added are
 `run_plain`, inlined into `run_here` (+132), and its frame entry and `catch_unwind` (73 and 33). The
 phase "fast path and run tasks" falls from 141 761 to 63 218 instructions per write, with 35 100 of what
