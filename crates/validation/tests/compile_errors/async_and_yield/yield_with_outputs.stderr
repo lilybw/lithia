@@ -1,0 +1,11 @@
+error: a body with outputs emits; `yield` is for a body without them
+  --> tests/compile_errors/async_and_yield/yield_with_outputs.rs:10:9
+   |
+10 |         yield 0;
+   |         ^^^^^
+
+error: a body with outputs emits; `yield` is for a body without them
+  --> tests/compile_errors/async_and_yield/yield_with_outputs.rs:14:9
+   |
+14 |         yield 1;
+   |         ^^^^^
