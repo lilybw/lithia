@@ -1,0 +1,39 @@
+# The spec bench's rows that free many children of one node (benches/spec.rs), BASE's binary (engine
+# 8ecc78c) and the branch's (7a923bf) alternated three times on cloud, 2 vCPUs: LITHIA_BENCH=creation,
+# rebuild,last-handle,wide-creation,framing.
+== base 1
+| Framing | fan-out of 1000: 1.06 ms per write; 100 writes: 15.11 µs batched in a lithia task vs 103.86 µs one batch per write | Whether framing needs caching, and batching advice (6.2) |
+| Creation and sweeps | creating a bound effect 1.04 µs, one held by support 949 ns; dropping the hub's handle lets go of 10000 watchers and frees them in 33.02 ms, against 62.46 ms to free as many scoped watchers by their handles | The cost of support at creation and of a sweep over a hub's downstream (10.1) |
+| Rebuilding children | 100 children rebuilt: 330.61 µs per rerun | Generations against value-held children (drop churn above; 6.2) |
+| Last-handle drops | 416 ns per drop on one thread, 415 ns on each of two | The drop-latency budget and the one sweep lock (5.5) |
+| Wide creation | one run creating 10000 children: 34.50 ms per rerun, 3.45 µs per child | Creation bookkeeping per run (10.1) |
+== branch 1
+| Framing | fan-out of 1000: 875.02 µs per write; 100 writes: 15.47 µs batched in a lithia task vs 98.72 µs one batch per write | Whether framing needs caching, and batching advice (6.2) |
+| Creation and sweeps | creating a bound effect 940 ns, one held by support 878 ns; dropping the hub's handle lets go of 10000 watchers and frees them in 33.93 ms, against 31.59 ms to free as many scoped watchers by their handles | The cost of support at creation and of a sweep over a hub's downstream (10.1) |
+| Rebuilding children | 100 children rebuilt: 348.98 µs per rerun | Generations against value-held children (drop churn above; 6.2) |
+| Last-handle drops | 416 ns per drop on one thread, 419 ns on each of two | The drop-latency budget and the one sweep lock (5.5) |
+| Wide creation | one run creating 10000 children: 31.18 ms per rerun, 3.12 µs per child | Creation bookkeeping per run (10.1) |
+== base 2
+| Framing | fan-out of 1000: 841.31 µs per write; 100 writes: 14.87 µs batched in a lithia task vs 98.90 µs one batch per write | Whether framing needs caching, and batching advice (6.2) |
+| Creation and sweeps | creating a bound effect 989 ns, one held by support 976 ns; dropping the hub's handle lets go of 10000 watchers and frees them in 21.04 ms, against 79.59 ms to free as many scoped watchers by their handles | The cost of support at creation and of a sweep over a hub's downstream (10.1) |
+| Rebuilding children | 100 children rebuilt: 369.62 µs per rerun | Generations against value-held children (drop churn above; 6.2) |
+| Last-handle drops | 414 ns per drop on one thread, 410 ns on each of two | The drop-latency budget and the one sweep lock (5.5) |
+| Wide creation | one run creating 10000 children: 35.82 ms per rerun, 3.58 µs per child | Creation bookkeeping per run (10.1) |
+== branch 2
+| Framing | fan-out of 1000: 694.12 µs per write; 100 writes: 14.90 µs batched in a lithia task vs 107.58 µs one batch per write | Whether framing needs caching, and batching advice (6.2) |
+| Creation and sweeps | creating a bound effect 813 ns, one held by support 977 ns; dropping the hub's handle lets go of 10000 watchers and frees them in 28.07 ms, against 24.58 ms to free as many scoped watchers by their handles | The cost of support at creation and of a sweep over a hub's downstream (10.1) |
+| Rebuilding children | 100 children rebuilt: 305.52 µs per rerun | Generations against value-held children (drop churn above; 6.2) |
+| Last-handle drops | 415 ns per drop on one thread, 416 ns on each of two | The drop-latency budget and the one sweep lock (5.5) |
+| Wide creation | one run creating 10000 children: 28.54 ms per rerun, 2.85 µs per child | Creation bookkeeping per run (10.1) |
+== base 3
+| Framing | fan-out of 1000: 666.14 µs per write; 100 writes: 14.74 µs batched in a lithia task vs 110.14 µs one batch per write | Whether framing needs caching, and batching advice (6.2) |
+| Creation and sweeps | creating a bound effect 875 ns, one held by support 983 ns; dropping the hub's handle lets go of 10000 watchers and frees them in 30.08 ms, against 25.26 ms to free as many scoped watchers by their handles | The cost of support at creation and of a sweep over a hub's downstream (10.1) |
+| Rebuilding children | 100 children rebuilt: 317.47 µs per rerun | Generations against value-held children (drop churn above; 6.2) |
+| Last-handle drops | 414 ns per drop on one thread, 412 ns on each of two | The drop-latency budget and the one sweep lock (5.5) |
+| Wide creation | one run creating 10000 children: 33.54 ms per rerun, 3.35 µs per child | Creation bookkeeping per run (10.1) |
+== branch 3
+| Framing | fan-out of 1000: 648.65 µs per write; 100 writes: 14.02 µs batched in a lithia task vs 98.76 µs one batch per write | Whether framing needs caching, and batching advice (6.2) |
+| Creation and sweeps | creating a bound effect 932 ns, one held by support 914 ns; dropping the hub's handle lets go of 10000 watchers and frees them in 26.93 ms, against 12.61 ms to free as many scoped watchers by their handles | The cost of support at creation and of a sweep over a hub's downstream (10.1) |
+| Rebuilding children | 100 children rebuilt: 274.12 µs per rerun | Generations against value-held children (drop churn above; 6.2) |
+| Last-handle drops | 414 ns per drop on one thread, 419 ns on each of two | The drop-latency budget and the one sweep lock (5.5) |
+| Wide creation | one run creating 10000 children: 27.48 ms per rerun, 2.75 µs per child | Creation bookkeeping per run (10.1) |
