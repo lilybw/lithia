@@ -41,6 +41,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 core_affinity = "0.8"
 # An allocator the benchmarks may run on (`--features mimalloc`).
 mimalloc = "0.1"
+# The harness's results (lithia-bench), and limiting its runs to some CPUs.
+serde_json = "1"
+libc = "0.2"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

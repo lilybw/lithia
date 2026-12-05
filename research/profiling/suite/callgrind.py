@@ -7,7 +7,7 @@ Each case runs under callgrind at one CPU and two fixed counts; one iteration is
 Phases follow the call graph: a function a rule in `config.PHASES` names takes that phase, any other
 shares its cost among its callers' phases by what each call cost, and code inlined from a file in
 `config.FILE_PHASES` takes that file's phase. Locked instructions (a `lock` prefix, or `xchg` with
-memory) are counted in the harness binary's own code; libc's are left out.
+memory) are counted in the runner's own code; libc's are left out.
 """
 
 import re

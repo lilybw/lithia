@@ -33,7 +33,8 @@ def counts(case: str) -> tuple[int, int]:
 
 # Shortens paths so tables stay readable.
 SHORTEN: list[tuple[str, str]] = [
-    (r"^/.+?/crates/(?=(lithia|macro|compare)/)", ""),
+    (r"^/.+?/crates/(?=(lithia|macro|bench)/)", ""),
+    (r"^/.+?/harness/[^/]+/(?=bench/)", ""),
     (r"^/root/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/", ""),
     (r"^/rustc/[0-9a-f]+/library/", "std:"),
     (r"^\./", "libc:"),
@@ -42,11 +43,11 @@ SHORTEN: list[tuple[str, str]] = [
 # Phases by function name, tried in order; the first match wins. Helpers several steps call
 # (subscriber lists, writer sets, release records) are left out, so they follow their callers.
 PHASES: list[tuple[str, str]] = [
-    ("harness", r"^lithia_compare::|lithia_compare::lithia::run::\{closure"),
+    ("harness", r"^lithia_bench::|^<lithia_bench::workloads::"),
     ("diagnostics", r"lithia::diag::|RateWindow"),
     ("outputs: emit and land", r"lithia::graph::outputs::|OutputCell|Node<.*?>>::land_item|Node<.*?>>::publish_host"),
     ("ports", r"lithia::graph::ports::|lithia::access::|PortVersions|PortSet|Ports>::(tell|stamp_for|boxed)|Told>::changed"
-              r"|lithia_compare::lithia::differs"),
+              r"|lithia_bench::workloads::ports::differs"),
     ("lifetime and support", r"lithia::lifetime::|take_generation|KeyedSet>::(merge|drain_into)|wake_gated|link::standing"
                              r"|Lineage|lineage|drop_glue::<lithia::handles::|DropBatch"),
     ("epoch tokens", r"lithia::graph::epoch::Tokens|<lithia::graph::epoch::Epoch>::(close|open|sub)|fast_path::close_later"
@@ -89,5 +90,5 @@ KINDS: list[tuple[str, str]] = [
     ("collections and moves", r"^smallvec|^std:alloc/src/(vec|collections|raw_vec|boxed|slice)|^std:core/src/(ptr|mem|slice|iter|option|result|cell|cmp|num)"),
     ("tokio code", r"^tokio"),
     ("lithia code", r"^lithia/"),
-    ("harness code", r"^compare/"),
+    ("harness code", r"^bench/"),
 ]

@@ -4,9 +4,13 @@
 //! Timing: a warm-up, then samples of a calibrated number of iterations, checked after each sample;
 //! then iterations timed one by one for the tail, and iterations whose allocations are counted.
 
-use std::alloc::{GlobalAlloc, Layout};
+pub mod allocations;
+pub mod environment;
+
+pub use allocations::{ALLOCATOR, Allocator, Counting};
+
 use std::hint::black_box;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Samples per case.
@@ -19,59 +23,6 @@ const TAIL_TIME: Duration = Duration::from_millis(300);
 /// Iterations whose allocations are counted, at most; as many as one sample takes, and at least 3.
 const COUNTED: u64 = 50;
 static FIXED: AtomicU64 = AtomicU64::new(0);
-static COUNTING: AtomicBool = AtomicBool::new(false);
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-static ALLOCATED: AtomicU64 = AtomicU64::new(0);
-
-/// An allocator that counts allocations and their bytes, on every thread, while a count is on.
-pub struct Counting<A>(pub A);
-
-// SAFETY: every call is passed on to the wrapped allocator unchanged.
-unsafe impl<A: GlobalAlloc> GlobalAlloc for Counting<A> {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count(layout.size());
-        // SAFETY: the caller's contract is the wrapped allocator's.
-        unsafe { self.0.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count(layout.size());
-        // SAFETY: as for `alloc`.
-        unsafe { self.0.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        count(new_size);
-        // SAFETY: as for `alloc`.
-        unsafe { self.0.realloc(ptr, layout, new_size) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: as for `alloc`.
-        unsafe { self.0.dealloc(ptr, layout) }
-    }
-}
-
-fn count(bytes: usize) {
-    if COUNTING.load(Ordering::Relaxed) {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        ALLOCATED.fetch_add(bytes as u64, Ordering::Relaxed);
-    }
-}
-
-/// Starts counting allocations from zero.
-fn count_from_zero() {
-    ALLOCATIONS.store(0, Ordering::Relaxed);
-    ALLOCATED.store(0, Ordering::Relaxed);
-    COUNTING.store(true, Ordering::SeqCst);
-}
-
-/// Stops counting; returns allocations and bytes per iteration over `iterations`.
-fn allocations_per(iterations: u64) -> (f64, f64) {
-    COUNTING.store(false, Ordering::SeqCst);
-    let per = |n: u64| -> f64 { n as f64 / iterations as f64 };
-    (per(ALLOCATIONS.load(Ordering::Relaxed)), per(ALLOCATED.load(Ordering::Relaxed)))
-}
 
 /// Makes every case run one warm-up iteration and one sample of exactly `n`, for counting instructions.
 pub fn fix(n: u64) {
@@ -110,7 +61,8 @@ fn tail(mut times: Vec<f64>) -> Tail {
     Tail { iterations: times.len(), p50_ns: at(0.5), p99_ns: at(0.99), p999_ns: at(0.999), max_ns: at(1.0) }
 }
 
-/// Times `step(i)`, which writes for iteration `i` and returns what it observed.
+/// Times `step(i)`, which writes for iteration `i` and returns what it observed, checked against
+/// `expected(i)`: `sync(case.name, case.expected, |i: u64| -> u64 { signal.set(i); memo.get() })`.
 pub fn sync(name: &str, expected: impl Fn(u64) -> u64, mut step: impl FnMut(u64) -> u64) -> Stats {
     let mut i: u64 = 0;
     let started: Instant = Instant::now();
@@ -146,18 +98,18 @@ pub fn sync(name: &str, expected: impl Fn(u64) -> u64, mut step: impl FnMut(u64)
         check(name, &expected, i, seen);
     }
     let counted: u64 = iterations.clamp(3, COUNTED);
-    count_from_zero();
+    allocations::start();
     let mut seen: u64 = 0;
     for _ in 0..counted {
         i += 1;
         seen = black_box(step(black_box(i)));
     }
-    let allocations: (f64, f64) = allocations_per(counted);
+    let allocations: (f64, f64) = allocations::per(counted);
     check(name, &expected, i, seen);
     stats(times, iterations, Some(tail(singles)), Some(allocations))
 }
 
-/// As [`sync`], for a step that awaits.
+/// As [`sync`], for a step that awaits: `asynchronous(case.name, case.expected, async |i: u64| -> u64 { … })`.
 pub async fn asynchronous(name: &str, expected: impl Fn(u64) -> u64, mut step: impl AsyncFnMut(u64) -> u64) -> Stats {
     let mut i: u64 = 0;
     let started: Instant = Instant::now();
@@ -193,13 +145,13 @@ pub async fn asynchronous(name: &str, expected: impl Fn(u64) -> u64, mut step: i
         check(name, &expected, i, seen);
     }
     let counted: u64 = iterations.clamp(3, COUNTED);
-    count_from_zero();
+    allocations::start();
     let mut seen: u64 = 0;
     for _ in 0..counted {
         i += 1;
         seen = black_box(step(black_box(i)).await);
     }
-    let allocations: (f64, f64) = allocations_per(counted);
+    let allocations: (f64, f64) = allocations::per(counted);
     check(name, &expected, i, seen);
     stats(times, iterations, Some(tail(singles)), Some(allocations))
 }
@@ -224,5 +176,17 @@ fn stats(mut times: Vec<f64>, iterations: u64, tail: Option<Tail>, allocations: 
         iterations,
         tail,
         allocations,
+    }
+}
+
+/// `duration` divided by `count`, in nanoseconds, microseconds or milliseconds as its size suits.
+pub fn per(duration: Duration, count: u64) -> String {
+    let nanos: f64 = duration.as_nanos() as f64 / count.max(1) as f64;
+    if nanos >= 1_000_000.0 {
+        format!("{:.2} ms", nanos / 1_000_000.0)
+    } else if nanos >= 1_000.0 {
+        format!("{:.2} µs", nanos / 1_000.0)
+    } else {
+        format!("{nanos:.0} ns")
     }
 }
