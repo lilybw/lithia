@@ -16,10 +16,6 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
-[features]
-# rc.3's tests, ahead of the code (spec §3.7); they join the default run when rc.3 lands.
-rc3 = []
-
 [dev-dependencies]
 trybuild = { workspace = true }
 

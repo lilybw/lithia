@@ -12,6 +12,14 @@ pub(super) enum KeyArg {
 }
 
 impl KeyArg {
+    /// The key's tokens, for an error that points at it.
+    pub(super) fn span_token(&self) -> TokenStream {
+        match self {
+            KeyArg::Expr(expr) => expr.to_token_stream(),
+            KeyArg::Closure { body, .. } => body.to_token_stream(),
+        }
+    }
+
     pub(super) fn parse(value: &Expr) -> syn::Result<KeyArg> {
         let Expr::Closure(closure) = value else {
             return Ok(KeyArg::Expr(value.clone()));

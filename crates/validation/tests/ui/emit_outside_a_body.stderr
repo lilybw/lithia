@@ -1,0 +1,7 @@
+error: `emit` writes a node's outputs and works only in the body of a node! that declares them
+ --> tests/ui/emit_outside_a_body.rs:9:5
+  |
+9 |     lithia::emit! { low: 2 };
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::emit` (in Nightly builds, run with -Z macro-backtrace for more info)

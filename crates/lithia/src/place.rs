@@ -1,0 +1,180 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Where a handle's value lives: a node's own value, or an output of a host-node (spec §3.7, §7.6).
+
+use std::sync::Arc;
+
+use crate::changes::Changes;
+use crate::context::{self, ClosureCreations, ClosureGuard};
+use crate::graph::ids::Stamp;
+use crate::graph::node::{Header, NodeRef, TypedNodeRef};
+use crate::graph::outputs::OutputCell;
+use crate::handles::NodeHandle;
+use crate::sync::MutexGuard;
+use crate::{Ghosted, NodeValue, diag};
+
+/// A node's own value, or one output of a host-node: the output's cell and its host-node.
+pub(crate) enum Place<K: NodeValue> {
+    Node(TypedNodeRef<K>),
+    Output(NodeRef, Arc<OutputCell<K>>),
+}
+
+impl<K: NodeValue> Clone for Place<K> {
+    fn clone(&self) -> Place<K> {
+        match self {
+            Place::Node(node) => Place::Node(node.clone()),
+            Place::Output(host, cell) => Place::Output(host.clone(), cell.clone()),
+        }
+    }
+}
+
+impl<K: NodeValue> Place<K> {
+    /// The header of the node that schedules it: the node, or the output's host-node.
+    pub(crate) fn header(&self) -> &Header {
+        match self {
+            Place::Node(node) => &node.header,
+            Place::Output(host, _) => host.header(),
+        }
+    }
+
+    /// That node, type-erased: what a handle anchors and a body depends on.
+    pub(crate) fn erased(&self) -> NodeRef {
+        match self {
+            Place::Node(node) => node.clone(),
+            Place::Output(host, _) => host.clone(),
+        }
+    }
+
+    /// The node itself, for a handle to a node's own value.
+    #[allow(dead_code)]
+    pub(crate) fn typed(&self) -> Option<&TypedNodeRef<K>> {
+        match self {
+            Place::Node(node) => Some(node),
+            Place::Output(..) => None,
+        }
+    }
+
+    /// The handle `node!` takes as a dependency: an output's names its port (spec §3.7 rule 7).
+    pub(crate) fn handle(&self) -> NodeHandle {
+        match self {
+            Place::Node(node) => NodeHandle(node.clone(), None),
+            Place::Output(host, cell) => NodeHandle(host.clone(), Some(cell.index)),
+        }
+    }
+
+    /// Current value, honouring the `disposed` option (spec §10.5).
+    pub(crate) fn read(&self) -> Result<Arc<K>, Ghosted> {
+        match self {
+            Place::Node(node) => node.read(),
+            Place::Output(host, cell) => {
+                ghost_check(host.header())?;
+                cell.value.load_full().ok_or(Ghosted)
+            }
+        }
+    }
+
+    #[track_caller]
+    pub(crate) fn read_or_panic(&self) -> Arc<K> {
+        match self.read() {
+            Ok(value) => value,
+            Err(Ghosted) => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", self.header().site),
+        }
+    }
+
+    /// Calls `f` with the current value, borrowed, under a closure guard, so it cannot write.
+    #[track_caller]
+    pub(crate) fn read_with<R>(&self, f: impl FnOnce(&K) -> R) -> R {
+        match self {
+            Place::Node(node) => node.read_with(f),
+            Place::Output(host, cell) => {
+                let header: &Header = host.header();
+                if ghost_check(header).is_err() {
+                    panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site);
+                }
+                let _guard: ClosureGuard = ClosureGuard::enter();
+                cell.value.with(|value: Option<&K>| match value {
+                    Some(value) => f(value),
+                    None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
+                })
+            }
+        }
+    }
+
+    /// Applies a write: to a source node, a run whose only item is the new value (spec §6.1); to a
+    /// source output, a change of that output alone, which stops nothing (spec §3.7 rule 4).
+    #[track_caller]
+    pub(crate) fn write(&self, guarded: bool, compute: impl FnOnce(&K) -> K) -> Result<(), Ghosted> {
+        match self {
+            Place::Node(node) => node.write(guarded, compute),
+            Place::Output(host, cell) => write_output(host, cell, guarded, compute),
+        }
+    }
+
+    #[track_caller]
+    pub(crate) fn ghost_write_panic(&self) -> ! {
+        panic!("lithia: write to a disposed node ({})", self.header().site)
+    }
+
+    /// A stream of its values from now on.
+    pub(crate) fn changes(&self) -> Changes<K> {
+        Changes::new(self)
+    }
+}
+
+/// `Err(Ghosted)` where a disposed node's `disposed` option makes reads fail (spec §10.5).
+fn ghost_check(header: &Header) -> Result<(), Ghosted> {
+    if header.is_ghost() {
+        if header.shape.ghost_fails() {
+            return Err(Ghosted);
+        }
+        diag::ghost_read(header.site, header.shape.disposed);
+    }
+    Ok(())
+}
+
+/// Writes output `cell` of `host`: the output changes alone, under its own port; the host-node's
+/// body keeps running and its failure stays (spec §3.7 rule 4).
+#[track_caller]
+fn write_output<K: NodeValue>(
+    host: &NodeRef,
+    cell: &OutputCell<K>,
+    guarded: bool,
+    compute: impl FnOnce(&K) -> K,
+) -> Result<(), Ghosted> {
+    context::assert_not_in_closure("a lithia write");
+    let header: &Header = host.header();
+    if context::suppressed(header.id) {
+        // A cut writer's rerun: it wrote this node already in the epoch it was cut in.
+        return if header.is_ghost() { Err(Ghosted) } else { Ok(()) };
+    }
+    let _creations: ClosureCreations = ClosureCreations::new();
+    let (stamp, displaced): (Option<Stamp>, Option<Arc<K>>) = {
+        let _write: MutexGuard<'_, ()> = header.write.lock();
+        if header.is_ghost() {
+            return Err(Ghosted);
+        }
+        let Some(current) = cell.value.load_full() else {
+            return Err(Ghosted);
+        };
+        let next: K = if guarded {
+            let _guard: ClosureGuard = ClosureGuard::enter();
+            compute(&current)
+        } else {
+            compute(&current)
+        };
+        drop(current);
+        let (changed, displaced): (bool, Option<Arc<K>>) = cell.land(next);
+        let stamp: Option<Stamp> =
+            changed.then(|| crate::graph::node::stamp_version(header, crate::graph::outputs::port_of(cell.index)));
+        (stamp, displaced)
+    };
+    if let Some(displaced) = displaced {
+        crate::lifetime::drops::drop_value(displaced, header.runtime.as_ref());
+    }
+    if let Some(stamp) = stamp {
+        cell.notify();
+        context::record_write(host, stamp);
+    }
+    Ok(())
+}

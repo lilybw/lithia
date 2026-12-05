@@ -81,3 +81,41 @@ fn racing_writes_to_two_outputs_run_each_reader_once() {
         assert_eq!(counted, (2, 2), "a first run each, then one run per write of its output");
     });
 }
+
+/// A write to a feed's output races the body's emits, at a first poll that suspends with an emit and
+/// at the body's end: the later commit is kept, the body is never stopped, and the output's reader
+/// settles on the output's value (spec §3.7 rules 2 and 4).
+#[test]
+fn a_write_to_an_output_races_its_feeds_emits() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let ended: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let (x, reader): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
+            let ends: Arc<AtomicBool> = ended.clone();
+            let fed = node!((x { init: 0i32 }) async move {
+                emit { x: 1 };
+                SuspendOnce(false).await;
+                emit { x: 2 };
+                ends.store(true, Ordering::SeqCst);
+            });
+            let reader: DerivedNode<i32> = node!(|fed.x| *fed.x.get());
+            (fed.x.clone(), reader)
+        });
+        let other: loom::thread::JoinHandle<()> = {
+            let x: SourceNode<i32> = x.clone();
+            loom::thread::spawn(move || {
+                let scope: ModelScope = ModelScope::new();
+                scope.flush_batch(|| x.set(3));
+            })
+        };
+        scope.settle(&x);
+        other.join().unwrap();
+        scope.flush();
+        scope.settle(&reader);
+        let last: i32 = *x.get();
+        assert!(last == 2 || last == 3, "the body's last emit or the write, whichever committed later: {last}");
+        assert_eq!(*reader.get(), last);
+        assert!(matches!(lithia::status(&x), Status::Ready));
+        assert!(ended.load(Ordering::SeqCst), "the write stopped the body");
+    });
+}

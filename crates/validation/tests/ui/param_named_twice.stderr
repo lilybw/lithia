@@ -1,4 +1,4 @@
-error: dependencies are named by plain identifiers, each once
+error: dependencies are named by plain identifiers or outputs' paths, each once
  --> tests/ui/param_named_twice.rs:8:46
   |
 8 |     let _twice: DerivedNode<i32> = node!(|a, a| *a.get());

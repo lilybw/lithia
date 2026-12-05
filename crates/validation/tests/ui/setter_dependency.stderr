@@ -22,6 +22,11 @@ help: the following other types implement trait `Readable`
   | ---------------------- in this macro invocation
   | readable!(Accessor);
   | ------------------- in this macro invocation
+  |
+ ::: $WORKSPACE/crates/lithia/src/bundle.rs
+  |
+  | impl<N: Readable, F: SubNodes> Readable for Bundle<N, F> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Bundle<N, F>`
 note: required by a bound in `lithia::__private::node_ref`
  --> $WORKSPACE/crates/lithia/src/expand/create.rs
   |

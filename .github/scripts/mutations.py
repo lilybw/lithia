@@ -400,6 +400,27 @@ MUTATIONS: list[Mutation] = [
         "        _ => value,\n",
         "compile", "compile_errors",
     ),
+    Mutation(
+        "E1", "A suspending poll's emits leave a run that took over epochs protected",
+        "crates/lithia/src/protocol/lifecycle.rs",
+        "matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some())",
+        "matches!(outcome, Outcome::Yielded)",
+        "edge", "an_emit_ends_the_protection_of_a_run_that_took_over",
+    ),
+    Mutation(
+        "E2", "A write to a host-node's own value is a run that supersedes its body",
+        "crates/lithia/src/graph/node.rs",
+        "            if self.outputs.is_empty() {\n                // A write is a run whose only item is the new value.",
+        "            if true {\n                // A write is a run whose only item is the new value.",
+        "edge", "a_write_to_a_feeds_own_value_never_stops_it",
+    ),
+    Mutation(
+        "E3", "A macro before an emit is taken as never leaving the body",
+        "crates/macro/src/node/hosted.rs",
+        "        if !STAYS.contains(&name.as_str()) || leaves(mac.tokens.clone()) {",
+        "        if false {",
+        "edge", "an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
