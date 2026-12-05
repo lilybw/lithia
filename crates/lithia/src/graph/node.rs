@@ -215,8 +215,9 @@ impl<K: NodeValue> Displaced<K> {
     }
 }
 
-/// Largest value replaced inside its `Arc`, so the write lock is held about as long as a pointer swap.
-const IN_PLACE_LIMIT: usize = 32;
+/// Largest value replaced inside its `Arc`: two moves of 1 KiB under the cell's lock cost about what a new
+/// `Arc` costs outside it, and cover a store of 62 `u64` fields (spec §6.1, §11.4 step 1).
+const IN_PLACE_LIMIT: usize = 1024;
 
 /// Takes a change's stamp and makes it the version of the node and of its `changed` ports; called
 /// with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
