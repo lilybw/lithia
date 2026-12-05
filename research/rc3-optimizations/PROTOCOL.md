@@ -205,3 +205,5 @@ changed, and run here first in round 1's dry run.
 | `plain-call` | running | — | O3: a synchronous body runs as a plain call |
 | `records-by-reference` | running | — | O4: records by reference |
 | `outside-write-allocs` | running | — | O6: a write from outside lithia allocates nothing |
+| `port-readers` | running | — | O11: a write reaches only the readers of the ports it changed |
+| `creation-sweeps` | running | — | O1: no support sweep per handle dropped while a chain is built |
