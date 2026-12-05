@@ -209,3 +209,4 @@ changed, and run here first in round 1's dry run.
 | `creation-sweeps` | measured on `cloud` | adopt | O1: no support sweep per handle dropped while a chain is built |
 | `lock-free-reads` | measured on `cloud` | adopt, with inline-reads | O19: reads without a lock round trip |
 | `heavy-spread` | measured on `cloud` | awaiting a many-core run | O8: the heavy mark spreads steps of any size (judged on many cores) |
+| `erased-bodies` | running | — | O22: a node's body type-erased early, compiled once |

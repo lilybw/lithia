@@ -77,3 +77,10 @@ complete once the round's combined experiment is measured.
 - **subnode-readers:** adopt only once TLA+ covers its two unchecked rules (a delivery that told reaches
   every child, one that told nothing filters; the seed's filtered re-frame, which no model reaches yet).
 - **outside-write-allocs:** adopt; its per-thread leftovers are acceptable.
+- **in-place:** adopt; spec §11.4 step 1 and §15 name the in-place copy under the value cell's lock and its
+  1 KiB bound.
+- **record-size:** adopt with its guard: a test fails if the node record's allocation passes 1 000 bytes, so a
+  new word in the record is a deliberate, measured choice.
+- **O22:** run in this round, before the combined experiment.
+- **Version:** the round's changes join 1.0.0-rc.3, still unreleased on research-and-development, through one
+  combined branch checked in full.

@@ -71,7 +71,7 @@ rc.3's):
 | O19 | Reads without a lock round trip | hotspots | a third of locked instructions; `store-split`, `store` and every reader cheaper | §6.1, §11.4 step 1 | medium | **go** |
 | O20 | Subscribers in a list pruned lazily, not a sorted map walked per release | hotspots | `store` −10%; every release of a node with many readers | none intended | small | **go** |
 | O21 | Token lists that never spill to the heap | hotspots | `broad` 85 → about 35 allocations per write, `deep` 16 → 8 | §11.4 step 6 | small | **go** |
-| O22 | A node's body type-erased early, so the engine's generic code is compiled once | profile report (compile) | release build 6–25 ms an invocation down by half | none (compile time only) | medium | *proposed* |
+| O22 | A node's body type-erased early, so the engine's generic code is compiled once | profile report (compile) | release build 6–25 ms an invocation down by half | none (compile time only) | medium | **go** |
 
 The first preparation's design track is settled by rc.3: outputs are cells of their own beside the host-node's
 value, each `emit` and each write of an output names its sub-node (D1 and D2 for outputs), and several outputs are
