@@ -30,7 +30,7 @@ SITE: Path = ROOT / "docs" / "site"
 SPEC_DIR: Path = ROOT / "docs" / "spec"
 TYPESCRIPT: str = "typescript@5.9.3"
 PLACEHOLDER: str = '"__LITHIA_VERSION__"'
-TAG: re.Pattern[str] = re.compile(r"^v(\d+(?:\.\d+)+)$")
+TAG: re.Pattern[str] = re.compile(r"^v(\d+(?:\.\d+)+(?:-[0-9A-Za-z.]+)?)$")
 IMAGE: re.Pattern[str] = re.compile(r"!\[[^\]]*\]\(([^)\s]+)\)")
 REPOSITORY: str = "https://github.com/lilybw/lithia"
 MONTHS: tuple[str, ...] = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -54,9 +54,15 @@ def run(args: list[str], env: dict[str, str] | None = None) -> str:
     return done.stdout
 
 
-def version_key(version: str) -> tuple[int, ...]:
-    """Orders versions numerically: 0.3.1.10 after 0.3.1.9."""
-    return tuple(int(part) for part in version.split("."))
+def version_key(version: str) -> tuple[tuple[int, ...], int, tuple[tuple[int, int | str], ...]]:
+    """Orders versions as semver does: 0.3.1.10 after 0.3.1.9, 1.0.0-rc.10 after 1.0.0-rc.9, 1.0.0 after both."""
+    core, _, pre = version.partition("-")
+    numbers: tuple[int, ...] = tuple(int(part) for part in core.split("."))
+    # A release ranks above its pre-releases; numeric identifiers rank below alphanumeric ones.
+    identifiers: tuple[tuple[int, int | str], ...] = tuple(
+        (0, int(part)) if part.isdigit() else (1, part) for part in pre.split(".")
+    ) if pre else ()
+    return numbers, 0 if pre else 1, identifiers
 
 
 @functools.cache
@@ -159,13 +165,45 @@ def build_spec(version: str, script: str, out: Path) -> None:
             shutil.copy2(found, out / image)
 
 
-def snapshot(version: str, out: Path) -> None:
-    """Writes one version's API docs and spec to `out`/api and `out`/spec."""
+def snapshot(version: str, out: Path, label: str | None = None) -> None:
+    """Writes one version's API docs and spec to `out`/api and `out`/spec; the spec shows `label` if given."""
     script: str = version_script(version)
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     build_api(script, out / "api")
-    build_spec(version, script, out / "spec")
+    build_spec(label or version, script, out / "spec")
+
+
+def next_version(current: str, released: set[str]) -> str:
+    """The version the workspace is heading for: its own, or the one after it once released."""
+    if current not in released:
+        return current
+    core, _, pre = current.partition("-")
+    if pre:
+        head, _, number = pre.rpartition(".")
+        if head and number.isdigit():
+            return f"{core}-{head}.{int(number) + 1}"
+        return f"{core}-{pre}.1"
+    parts: list[str] = core.split(".")
+    parts[-1] = str(int(parts[-1]) + 1)
+    return ".".join(parts)
+
+
+def development(out: Path, repo: str) -> None:
+    """Writes this checkout's API docs and spec to `out` as the version in development, with its details."""
+    workspace: dict[str, dict[str, dict[str, str]]] = tomllib.loads((ROOT / "Cargo.toml").read_text())
+    current: str = workspace["workspace"]["package"]["version"]
+    released: set[str] = {r.version for r in github_releases(repo)}
+    upcoming: str = next_version(current, released)
+    snapshot("dev", out, f"{upcoming}, in development")
+    details: dict[str, str] = {
+        "version": upcoming,
+        "commit": run(["git", "rev-parse", "HEAD"]).strip(),
+        "date": run(["git", "log", "-1", "--format=%cs"]).strip(),
+        "branch": run(["git", "rev-parse", "--abbrev-ref", "HEAD"]).strip(),
+    }
+    (out / "development.json").write_text(json.dumps(details, indent=2) + "\n")
+    print(f"development: {upcoming} at {details['commit'][:7]}")
 
 
 def github_releases(repo: str) -> list[Release]:
@@ -281,8 +319,26 @@ def readable(date: str) -> str:
     return f"{int(parts[2])} {MONTHS[int(parts[1]) - 1]} {parts[0]}"
 
 
-def landing(placed: list[Release], keep: int) -> str:
-    """The site's front page: the latest docs and every hosted release."""
+def development_panel(dev: dict[str, str] | None) -> str:
+    """The front page's entry for the version in development, if the site has one."""
+    if dev is None:
+        return ""
+    commit: str = dev["commit"]
+    return (
+        f'<section class="panel glass" aria-labelledby="development"><h2 id="development">In development</h2>\n'
+        f"<p>The docs of the next version as they stand on <code>{html.escape(dev.get('branch', ''))}</code>, "
+        f'at <a href="{REPOSITORY}/commit/{html.escape(commit)}"><code>{html.escape(commit[:7])}</code></a>. '
+        "They change with every push and are not a release.</p>\n"
+        f'<ul class="versions">\n<li><span class="version">{html.escape(dev["version"])}'
+        f'<span class="latest">in development</span></span>'
+        f'<time datetime="{html.escape(dev["date"])}">{readable(dev["date"])}</time>'
+        '<a href="versions/dev/api/lithia/index.html">API</a>'
+        '<a href="versions/dev/spec/index.html">Spec</a></li>\n</ul></section>\n'
+    )
+
+
+def landing(placed: list[Release], keep: int, dev: dict[str, str] | None = None) -> str:
+    """The site's front page: the latest docs, every hosted release and the version in development."""
     latest: Release = placed[0]
     example: str = placed[1].version if len(placed) > 1 else latest.version
     rows: str = "\n".join(
@@ -301,9 +357,23 @@ def landing(placed: list[Release], keep: int) -> str:
         "address to read another release.</p>\n"
         f'<section class="panel glass" aria-labelledby="releases"><h2 id="releases">Releases</h2>\n'
         f"<p>The newest {keep} releases keep their docs here.</p>\n<ul class=\"versions\">\n{rows}\n</ul></section>\n"
-        f"</main>\n{footer()}"
+        f"{development_panel(dev)}</main>\n{footer()}"
     )
     return page("lithia docs", body, "site.css")
+
+
+def development_landing(dev: dict[str, str]) -> str:
+    """The front page of the version in development."""
+    body: str = (
+        f"{bar('../../', dev['version'], 'api/lithia/index.html', 'spec/index.html', '')}\n<main class=\"front\">\n"
+        f"<h1>lithia {html.escape(dev['version'])}</h1>\n"
+        f'<p class="lede">In development: the docs as they stand on {html.escape(dev.get("branch", ""))}, '
+        f"{readable(dev['date'])}. Not a release.</p>\n"
+        f'<div class="actions"><a class="pill primary" href="api/lithia/index.html">Read the API reference</a>'
+        f'<a class="pill glass" href="spec/index.html">Read the design spec</a>'
+        f'<a class="pill glass" href="../../">All releases</a></div>\n</main>\n{footer()}'
+    )
+    return page(f"lithia {dev['version']}, in development", body, "../../site.css")
 
 
 def version_landing(release: Release) -> str:
@@ -332,8 +402,8 @@ def not_found(base: str, latest: str, keep: int) -> str:
     return page("lithia: page not found", body, f"{base}site.css")
 
 
-def assemble(out: Path, keep: int, base: str, repo: str | None, source: Path | None) -> None:
-    """Builds the whole site in `out` from the newest `keep` releases."""
+def assemble(out: Path, keep: int, base: str, repo: str | None, source: Path | None, dev_dir: Path | None = None) -> None:
+    """Builds the whole site in `out` from the newest `keep` releases, and the version in development if given."""
     releases: list[Release] = local_releases(source) if source is not None else github_releases(repo or "")
     releases.sort(key=lambda r: version_key(r.version), reverse=True)
     shutil.rmtree(out, ignore_errors=True)
@@ -356,14 +426,24 @@ def assemble(out: Path, keep: int, base: str, repo: str | None, source: Path | N
     shutil.copytree(out / "versions" / latest.version / "spec", out / "spec")
     shutil.copy2(SITE / "site.css", out / "site.css")
     shutil.copytree(SITE / "fonts", out / "fonts")
-    (out / "index.html").write_text(landing(placed, keep))
+    dev: dict[str, str] | None = None
+    if dev_dir is not None and (dev_dir / "development.json").is_file():
+        dev = json.loads((dev_dir / "development.json").read_text())
+        shutil.copytree(dev_dir / "api", out / "versions" / "dev" / "api")
+        shutil.copytree(dev_dir / "spec", out / "versions" / "dev" / "spec")
+        (out / "versions" / "dev" / "index.html").write_text(development_landing(dev))
+    elif dev_dir is not None:
+        print(f"{dev_dir}: no version in development; left out", file=sys.stderr)
+    (out / "index.html").write_text(landing(placed, keep, dev))
     (out / "404.html").write_text(not_found(base, latest.version, keep))
     versions: dict[str, object] = {
         "latest": latest.version,
         "versions": [{"version": r.version, "tag": r.tag, "date": r.date} for r in placed],
     }
+    if dev is not None:
+        versions["development"] = {**dev, "path": "versions/dev/"}
     (out / "versions.json").write_text(json.dumps(versions, indent=2) + "\n")
-    print(f"site: {len(placed)} versions, latest {latest.version}")
+    print(f"site: {len(placed)} versions, latest {latest.version}{', and one in development' if dev else ''}")
 
 
 def main() -> None:
@@ -378,14 +458,25 @@ def main() -> None:
     whole.add_argument("--base-path", default="/", help="the site's path on its host, such as /lithia/")
     whole.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
     whole.add_argument("--from-dir", type=Path, help="releases as DIR/<tag>/<assets>, instead of GitHub")
+    whole.add_argument("--development", type=Path, help="the version in development, as `development` wrote it")
+    dev: argparse.ArgumentParser = commands.add_parser("development", help="this checkout as the version in development")
+    dev.add_argument("--out", type=Path, required=True)
+    dev.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
     args: argparse.Namespace = parser.parse_args()
+    # Commands run in the repository root, so a relative --out would land in another directory.
+    args.out = args.out.resolve()
     if args.command == "snapshot":
         snapshot(args.version, args.out)
+        return
+    if args.command == "development":
+        if not args.repo:
+            sys.exit("development needs --repo or GITHUB_REPOSITORY")
+        development(args.out, args.repo)
         return
     base: str = "/" + args.base_path.strip("/") + "/" if args.base_path.strip("/") else "/"
     if args.from_dir is None and not args.repo:
         sys.exit("assemble needs --repo or GITHUB_REPOSITORY, or --from-dir")
-    assemble(args.out, args.keep, base, args.repo, args.from_dir)
+    assemble(args.out, args.keep, base, args.repo, args.from_dir, args.development)
 
 
 if __name__ == "__main__":

@@ -11,9 +11,14 @@ pub(crate) struct OptionArg {
     pub(super) value: Option<Expr>,
 }
 
-/// The parsed input of `node!`: a value or closure, then options.
+/// The parsed input of `node!`: a value or closure, then options; a host-node's outputs or
+/// fields, and a closure's dependencies on outputs, beside them (spec §3.7).
 pub(crate) struct NodeInput {
     pub(super) value: Expr,
+    pub(super) hosted: Option<Hosted>,
+    pub(super) paths: Vec<DepPath>,
+    /// A closure's plain parameters, where its parameters may also bind outputs' paths.
+    pub(super) plain: Option<Vec<String>>,
     pub(super) options: Vec<OptionArg>,
     pub(super) tokens: String,
 }
@@ -22,7 +27,19 @@ impl Parse for NodeInput {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         reserved(input.cursor().token_stream())?;
         let tokens: String = input.cursor().token_stream().to_string();
-        let value: Expr = input.parse()?;
+        let mut plain: Option<Vec<String>> = None;
+        let (value, hosted, paths): (Expr, Option<Hosted>, Vec<DepPath>) = if fields_ahead(input) {
+            (syn::parse_quote!(()), Some(Hosted::Fields(parse_fields(input)?)), Vec::new())
+        } else if closure_ahead(input) {
+            let derived: Derived = parse_derived(input)?;
+            plain = Some(derived.plain);
+            (Expr::Closure(derived.closure), derived.outputs.map(Hosted::Derived), derived.paths)
+        } else if source_host_ahead(input) {
+            let (value, hosted): (Expr, Hosted) = parse_source_host(input)?;
+            (value, Some(hosted), Vec::new())
+        } else {
+            (input.parse()?, None, Vec::new())
+        };
         let mut options: Vec<OptionArg> = Vec::new();
         while !input.is_empty() {
             input.parse::<Token![,]>()?;
@@ -44,7 +61,7 @@ impl Parse for NodeInput {
             }
             options.push(OptionArg { name: input.parse()?, value: None });
         }
-        Ok(NodeInput { value, options, tokens })
+        Ok(NodeInput { value, hosted, paths, plain, options, tokens })
     }
 }
 
@@ -73,10 +90,19 @@ pub(super) enum Form<'a> {
     Source(&'a Expr),
     AsyncSource(&'a ExprAsync),
     Derived(&'a ExprClosure),
+    /// A source host-node whose body runs when it is created.
+    SourceHost(&'a [OutputSpec], &'a syn::Block),
+    /// A node of fields.
+    Fields(&'a [FieldSpec]),
 }
 
 impl NodeInput {
     pub(super) fn form(&self) -> syn::Result<Form<'_>> {
+        match &self.hosted {
+            Some(Hosted::Source(outputs, block)) => return Ok(Form::SourceHost(outputs, block)),
+            Some(Hosted::Fields(fields)) => return Ok(Form::Fields(fields)),
+            _ => {}
+        }
         match &self.value {
             Expr::Closure(closure) if closure.inputs.is_empty() => Err(syn::Error::new_spanned(
                 closure,
@@ -115,16 +141,35 @@ impl NodeInput {
 
     /// Records the identifiers a nested `node!` captures from the enclosing body (spec §4.2).
     pub(crate) fn visit_captures(&self, captures: &mut Captures) {
-        match &self.value {
-            Expr::Closure(closure) => {
+        match (&self.hosted, &self.value) {
+            (Some(Hosted::Fields(fields)), _) => {
+                for field in fields {
+                    captures.expr(&field.value);
+                }
+            }
+            (Some(Hosted::Source(_, block)), _) => captures.expr(&syn::parse_quote!(#block)),
+            (_, Expr::Closure(closure)) => {
+                // A renamed output is a name the body gives it; its host-node is what it captures.
+                let renamed: HashSet<String> =
+                    self.paths.iter().filter_map(|path: &DepPath| path.rename.as_ref().map(Ident::to_string)).collect();
                 for input in &closure.inputs {
-                    if let Some(ident) = param_ident(input) {
+                    if let Some(ident) = param_ident(input)
+                        && !renamed.contains(&ident.to_string())
+                    {
                         captures.read_ident(ident);
                     }
                 }
+                for path in &self.paths {
+                    captures.read_ident(&path.base);
+                }
                 captures.expr(&closure.body);
             }
-            other => captures.expr(other),
+            (_, other) => captures.expr(other),
+        }
+        for output in self.hosted.as_ref().and_then(Hosted::outputs).unwrap_or_default() {
+            for value in [&output.init, &output.equals].into_iter().flatten() {
+                captures.expr(value);
+            }
         }
         for option in &self.options {
             let Some(value) = &option.value else { continue };

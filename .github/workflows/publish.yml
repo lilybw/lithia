@@ -194,10 +194,10 @@ jobs:
     permissions:
       contents: write
 
-  # The docs site lists every release; pre-releases stay off it.
+  # The docs site lists every release, pre-releases included, newest by semver precedence first.
   pages:
     needs: [candidate, publish]
-    if: ${{ !inputs.dry-run && needs.candidate.outputs.prerelease != 'true' }}
+    if: ${{ !inputs.dry-run }}
     uses: ./.github/workflows/pages.yml
     permissions:
       contents: read

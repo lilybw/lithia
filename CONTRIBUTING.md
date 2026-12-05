@@ -1,7 +1,14 @@
 # Contributing to lithia
 
-The [design spec](https://lilybw.com/lithia/spec/) defines how lithia behaves, so most of this is about
-keeping the code, the tests and the spec in step.
+The design spec defines how lithia behaves, so most of this is about keeping the code, the tests and the
+spec in step. It comes in two versions:
+
+- **In development:** [lilybw.com/lithia/versions/dev/spec/](https://lilybw.com/lithia/versions/dev/spec/),
+  the spec as it stands on `research-and-development`, rebuilt on every push there. This is the one to
+  work against: its source is [`docs/spec/`](docs/spec/) on that branch, and its roadmap (§16) says what
+  is coming next.
+- **Released:** [lilybw.com/lithia/spec/](https://lilybw.com/lithia/spec/), the spec of the latest
+  release on crates.io; `?v=<version>` gives an older one.
 
 ## How a change lands
 
@@ -47,8 +54,10 @@ publishes a release candidate, which Cargo picks only when asked for it.
 - **Waiving the runs.** `waive-runs` lets the maintainer publish a commit before its `nightly` and
   full `extended` runs have passed; a run that already failed still stops it.
 - **Afterwards.** The job tags `v<version>` and makes a GitHub release with both packages, the docs and
-  the spec PDF, then rebuilds the docs site (not for a pre-release). `compare.yml` then runs
-  `crates/compare` on Linux, macOS and Windows runners and commits the results, their charts and the
+  the spec PDF, then rebuilds the docs site, pre-releases included; each push to
+  `research-and-development` rebuilds it too, with that branch as the version in development
+  (`versions/dev/`, never the latest). `compare.yml` then runs `crates/compare` on Linux, macOS and
+  Windows runners and commits the results, their charts and the
   README's verification badges to the `stats` branch; it never fails the release, and can be run by
   hand.
 - **Retrying.** A run that failed between the two crates can be run again: a crate crates.io already
@@ -64,7 +73,7 @@ publishes a release candidate, which Cargo picks only when asked for it.
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |
 | `crates/bench` | `lithia-bench` | The spec's benchmarks (§15) |
 | `crates/compare` | `lithia-compare` | lithia beside Leptos, Dioxus and Sycamore in the same cases; a workspace of its own, so other builds never compile those libraries |
-| `docs/spec` | | The design spec, current version |
+| `docs/spec` | | The design spec; on `research-and-development`, the version in development |
 | `docs/tla` | | The TLA+ models of the scheduling protocol and of node lifetimes, and their TLC models |
 | `docs/comparative` | | Each machine's comparison results and charts, and their index |
 | `docs/design` | | Design studies and reviews behind parts of the spec |

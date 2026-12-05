@@ -1,0 +1,11 @@
+error: output `low` is named twice
+ --> tests/ui/output_named_twice.rs:9:30
+  |
+9 |     let _b = node!(|n| (low, low) { emit { low: *n.get() } });
+  |                              ^^^
+
+error: output `low` is named twice
+  --> tests/ui/output_named_twice.rs:10:60
+   |
+10 |     let _c = node!(|n| (low, high) { emit { low: *n.get(), low: 0, high: 1 } });
+   |                                                            ^^^

@@ -8,6 +8,7 @@ mod capture;
 mod diagnostics;
 mod keyed;
 mod lifetime;
+mod outputs;
 mod ports;
 mod propagation;
 mod random;

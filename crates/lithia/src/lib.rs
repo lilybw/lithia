@@ -11,6 +11,7 @@
 mod access;
 include!("access/generated.rs");
 mod api;
+mod bundle;
 mod changes;
 mod context;
 mod diag;
@@ -20,6 +21,7 @@ mod graph;
 mod handles;
 mod lifetime;
 mod options;
+mod place;
 mod protocol;
 mod reference;
 mod run;
@@ -31,6 +33,7 @@ mod testing;
 mod value;
 
 pub use api::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, status, try_reflow};
+pub use bundle::Bundle;
 pub use changes::Changes;
 pub use handles::{Accessor, DerivedNode, Dispose, Readable, Reflow, Setter, SourceNode, Writable};
 pub use lithia_macro::{main, node, test};
@@ -41,6 +44,17 @@ pub use status::{Failure, Ghosted, Rejected, Status};
 pub use task::{JoinError, JoinHandle};
 pub use value::NodeValue;
 
+/// `emit` writes a host-node's outputs, and works only inside the body of a `node!` that
+/// declares them; written anywhere else, this macro says so.
+#[macro_export]
+macro_rules! emit {
+    ($($tokens:tt)*) => {
+        ::core::compile_error!(
+            "`emit` writes a node's outputs and works only in the body of a node! that declares them"
+        )
+    };
+}
+
 /// Test utilities: `settled` and `live_nodes`. Unstable: may change in any release.
 pub mod test {
     pub use crate::testing::settled::{live_nodes, settled};
@@ -49,20 +63,26 @@ pub mod test {
 /// Items used by the macro expansions; not part of the public API.
 #[doc(hidden)]
 pub mod __private {
+    pub use crate::bundle::{SubNodes, bundle, field_of};
     pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
     pub use crate::expand::create::{
         derived, derived_async, derived_gen, move_dep, node_ref, output, source, source_async, source_gen,
     };
     pub use crate::expand::entry::{StartPaused, block_on_main, block_on_test};
+    pub use crate::expand::hosts::{
+        derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,
+    };
     pub use crate::expand::keyed::{
         HandleId, Inputs, KeyRef, KeyValue, NodeKey, Probe, ProbeViaArc, ProbeViaEq, ProbeViaHandle, ProbeViaOpaque,
         Probed, Reclaim, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
     };
     pub use crate::expand::made::{
-        Await, Call, CallAwait, GivenInit, InitFor, KeyedSource, Made, Named, NoInit, NoInitGiven, SourceViaAwait,
-        SourceViaCall, SourceViaCallAwait, SourceViaValue, Value, Valued, source_made,
+        AsNode, Await, Call, CallAwait, GivenInit, GivenOptions, InitFor, KeyedSource, Made, Named, NoInit,
+        NoInitGiven, NoNodeOptions, NoOptions, NodeMade, SourceViaAwait, SourceViaCall, SourceViaCallAwait,
+        SourceViaNode, SourceViaValue, Value, Valued, source_made,
     };
-    pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny};
+    pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny, OutputDefault};
+    pub use crate::graph::outputs::{Out, OutputDecl, emit, output_decl};
     pub use crate::handles::NodeHandle;
     pub use crate::options::{
         EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, layer, no_implicit,

@@ -12,6 +12,8 @@ mod attrs;
 mod captures;
 mod node;
 #[cfg(test)]
+mod outputs;
+#[cfg(test)]
 mod snapshots;
 
 /// Creates a node: a closure with parameters makes a derived node, anything else a source node.

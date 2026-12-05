@@ -236,7 +236,11 @@ pub(crate) fn after_poll(
         // A published item is delivered even if the run was superseded since it published.
         pending.append(deliver_children(node, &served, batch, own_stamp.max(told), tells));
     }
-    if matches!(outcome, Outcome::Yielded) && !cancelled {
+    // An item ends a run's protection whether it yields or publishes a suspending poll's emits
+    // (spec §3.7 rule 2, §7.3 item 4).
+    let published: bool =
+        matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some());
+    if published && !cancelled {
         protect_ends(node, shared);
     }
     let closes_tokens: bool = !matches!(outcome, Outcome::Yielded);

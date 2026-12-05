@@ -69,6 +69,11 @@ MCLateChild	13842	19	ci
 MCLateChild/8	7999	8	quick
 MCLateChildFast	12695	17	ci
 MCLateChildFast/8	7152	8	quick
+MCOutputsFail	2352	27	quick
+MCOutputsFeed	613346	49	ci
+MCOutputsFeed/25	48045	25	quick
+MCOutputsWhole	45073	33	ci
+MCOutputsWhole/25	31609	25	quick
 MCPorts	7293	55	ci
 MCPorts/45	5891	45	quick
 MCPortsAsync	24257	32	ci

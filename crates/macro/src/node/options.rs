@@ -102,6 +102,16 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                     );
                     continue;
                 }
+                if matches!(form, Form::SourceHost(..) | Form::Fields(_)) {
+                    combine(
+                        &mut errors,
+                        syn::Error::new_spanned(
+                            &option.name,
+                            "`init` applies to derived nodes and async source nodes; a source node starts with its value",
+                        ),
+                    );
+                    continue;
+                }
                 init = Some(value.clone());
                 init_name = Some(option.name.clone());
             }

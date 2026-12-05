@@ -11,6 +11,7 @@ mod cases;
 mod creation;
 mod keyed;
 mod lifetime;
+mod outputs;
 mod ports;
 mod propagation;
 mod wakes;
