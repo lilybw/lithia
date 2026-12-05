@@ -84,3 +84,8 @@ complete once the round's combined experiment is measured.
 - **O22:** run in this round, before the combined experiment.
 - **Version:** the round's changes join 1.0.0-rc.3, still unreleased on research-and-development, through one
   combined branch checked in full.
+- **subnode-readers' two rules are now modelled** (branch commit `553f364`): a delivery that told a status
+  reaches every child (MCPortsReachTold, MCPortsReachToldBody; mutations S68, S69) and a seed's re-frame of
+  a filtered wave (MCPortsReachReflow; S70); old counts held, no engine change. Still unmodelled: a body's
+  write changing only some sub-nodes of a source that tells (the model's body writes change all), a
+  generator writing a source that tells, and filtered releases of derived nodes (not built). Ready to adopt.
