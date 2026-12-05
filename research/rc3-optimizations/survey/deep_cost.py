@@ -170,19 +170,20 @@ class Allocations:
 
 
 def allocation_sites(path: Path) -> tuple[dict[str, int], dict[str, int]]:
-    """Blocks and bytes by the first frame outside allocation plumbing, from a DHAT file."""
+    """Blocks and bytes by the first named lithia function on the stack and its line, from a DHAT file."""
     document: dict[str, object] = json.loads(path.read_text(encoding="utf-8"))
     frames: list[str] = document["ftbl"]  # type: ignore[assignment]
     blocks: dict[str, int] = defaultdict(int)
     sizes: dict[str, int] = defaultdict(int)
     for pp in document["pps"]:  # type: ignore[attr-defined]
-        site: str = "unknown"
+        site: str = "outside lithia"
         for index in pp["fs"]:
-            text: str = frames[index]
-            fn: str = re.sub(r"^0x[0-9A-Fa-f]+: ", "", text)
-            fn = re.sub(r" \(.*\)$", "", fn)
-            if not re.search(ALLOC_FRAMES, fn):
-                site = fn
+            found: re.Match[str] | None = re.match(r"^0x[0-9A-Fa-f]+: (.*?)(?: \(([^()]*)\))?$", frames[index])
+            if found is None:
+                continue
+            name: str = found.group(1)
+            if "lithia" in name and not re.search(ALLOC_FRAMES, name):
+                site = f"{name} ({found.group(2) or '?'})"
                 break
         blocks[site] += int(pp["tbk"])
         sizes[site] += int(pp["tb"])
