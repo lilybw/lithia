@@ -1,6 +1,6 @@
 [package]
 name = "lithia-bench"
-description = "Benchmarks from the lithia spec (§15)."
+description = "lithia's workloads and how they are measured: the spec's benchmarks (§15) and the harness's cases."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,9 +12,24 @@ documentation = "https://lilybw.com/lithia/api/lithia/"
 
 [dependencies]
 core_affinity = { workspace = true }
-lithia = { workspace = true }
+lithia = { workspace = true, features = ["lithion-access"] }
 mimalloc = { workspace = true, optional = true }
+serde_json = { workspace = true }
 tokio = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+# The harness's runner for lithia: `cargo run --release -p lithia-bench --features tokio-full -- --case deep`.
+[[bin]]
+name = "lithia-bench"
+path = "src/main.rs"
+test = false
+bench = false
+required-features = ["tokio-full"]
 
 [[bench]]
 name = "spec"
@@ -34,5 +49,11 @@ bench = false
 workspace = true
 
 [features]
-# Runs the benchmarks on mimalloc instead of the system allocator, to tell its share of a cost.
+default = ["outputs"]
+# Runs the benchmarks and the runner on mimalloc instead of the system allocator, to tell its share of a cost.
 mimalloc = ["dep:mimalloc"]
+# The cases of outputs (spec §3.7), which engines before 1.0.0-rc.3 lack; build an older one without it.
+outputs = []
+# tokio with every feature, as lithia-compare runs lithia: `enable_all` then starts the I/O driver too, which
+# changes how workers park. The runner requires it, so its figures are compare's; the benchmarks run without.
+tokio-full = ["tokio/full"]

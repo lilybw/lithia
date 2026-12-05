@@ -1,0 +1,119 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Creating nodes and letting go of them: graphs built and dropped whole, creators that rebuild their
+//! children on every run, keyed rows reclaimed across runs, and effects recreated per item.
+
+use super::graphs::{chain, follow};
+use super::lifetimes::watcher;
+use super::{Node, source};
+use crate::cases::{CREATE, Case};
+use crate::measure::{self, Stats};
+use lithia::{DerivedNode, SourceNode, node};
+use std::sync::Arc;
+
+/// Case `create`: a source and a chain of 1 000 nodes created, the end read, and all of it dropped.
+pub async fn create(case: &'static Case) -> Stats {
+    measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
+        let fresh: SourceNode<u64> = node!(i);
+        let tail: Node = chain(follow(&fresh, 1), CREATE - 1);
+        lithia::flush().await;
+        *tail.get()
+    })
+    .await
+}
+
+/// Makes a node, held by support alone, that creates `children` effects reading `k` on every run of
+/// `tick`: each write releases a generation of children and sweeps it.
+pub fn rebuilder(tick: &SourceNode<u64>, k: &SourceNode<u64>, children: usize) {
+    node!(|tick| {
+        let _ = tick.get();
+        for _ in 0..*children {
+            watcher(k);
+        }
+    });
+}
+
+/// One row of a keyed list.
+#[derive(Clone, PartialEq)]
+pub struct Item {
+    pub id: u64,
+    pub value: u64,
+}
+
+/// An edit of a keyed list's rows.
+pub type Edit = fn(&mut Vec<Item>);
+
+/// The edits a keyed list is rerun with, by name.
+pub const EDITS: [(&str, Edit); 4] = [
+    ("unchanged", |_: &mut Vec<Item>| {}),
+    ("one changed", |rows: &mut Vec<Item>| rows[50].value += 1),
+    ("reversed", |rows: &mut Vec<Item>| rows.reverse()),
+    ("all changed", |rows: &mut Vec<Item>| rows.iter_mut().for_each(|item: &mut Item| item.value += 1)),
+];
+
+/// A list node mapping rows to a derived node each, with or without `key = row.id`: a rerun rebuilds
+/// every row's node, or reclaims each by key and reruns only those whose row changed.
+pub struct KeyedList {
+    data: Vec<Item>,
+    rows: SourceNode<Vec<Item>>,
+    _k: SourceNode<u64>,
+    _list: DerivedNode<Vec<Node>>,
+}
+
+impl KeyedList {
+    /// A list of `rows` rows, the `i`-th with id and value `i`.
+    pub fn new(rows: u64, keyed: bool) -> KeyedList {
+        let data: Vec<Item> = (0..rows).map(|id: u64| Item { id, value: id }).collect();
+        let rows: SourceNode<Vec<Item>> = node!(data.clone());
+        let k: SourceNode<u64> = source(1);
+        let list: DerivedNode<Vec<Node>> = if keyed {
+            node!(|rows| {
+                rows.get()
+                    .iter()
+                    .map(|item: &Item| node!(|k| item.value * *k.get(), key = item.id))
+                    .collect::<Vec<Node>>()
+            })
+        } else {
+            node!(|rows| rows.get().iter().map(|item: &Item| node!(|k| item.value * *k.get())).collect::<Vec<Node>>())
+        };
+        KeyedList { data, rows, _k: k, _list: list }
+    }
+
+    /// Edits the rows with `edit`, writes them and waits for the list and its rows to settle.
+    pub async fn rerun(&mut self, edit: Edit) {
+        edit(&mut self.data);
+        self.rows.set(self.data.clone());
+        lithia::flush().await;
+    }
+}
+
+/// Rows of text, and a node that creates an effect per row on every write of its version: each write
+/// drops a generation of effects and their values.
+pub struct Printers {
+    pub version: SourceNode<u64>,
+    _printers: DerivedNode<Vec<DerivedNode<()>>>,
+}
+
+impl Printers {
+    /// `rows` rows and their printers, under a version holding 0.
+    pub fn new(rows: usize) -> Printers {
+        let version: SourceNode<u64> = source(0);
+        let rows: Vec<SourceNode<String>> =
+            (0..rows).map(|i: usize| -> SourceNode<String> { node!(format!("row {i}")) }).collect();
+        let shared: Arc<Vec<SourceNode<String>>> = Arc::new(rows);
+        let printers: DerivedNode<Vec<DerivedNode<()>>> = node!(|version| {
+            let _ = version.get();
+            shared
+                .iter()
+                .map(|row: &SourceNode<String>| {
+                    let row: SourceNode<String> = row.clone();
+                    node!(|row| {
+                        std::hint::black_box(row.get().len());
+                    })
+                })
+                .collect()
+        });
+        Printers { version, _printers: printers }
+    }
+}

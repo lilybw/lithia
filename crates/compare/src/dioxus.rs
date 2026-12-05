@@ -5,11 +5,11 @@
 //! `process_events` runs the memos' updates, as an app's event loop would. A store is a
 //! `dioxus_stores::Store` of a `Vec`, its fields reached by index.
 
-use crate::cases::{self, CREATE, Case, DEEP, DIAMONDS, FIELDS, PARALLEL, READERS, TREE, WORK};
-use crate::measure::{self, Stats};
 use dioxus_core::{Element, ScopeId, VNode, VirtualDom, with_owner};
 use dioxus_signals::{AnyStorage, Memo, Owner, ReadableExt, Signal, UnsyncStorage, WritableExt};
 use dioxus_stores::Store;
+use lithia_bench::cases::{self, CREATE, Case, DEEP, DIAMONDS, FIELDS, PARALLEL, READERS, TREE, WORK};
+use lithia_bench::measure::{self, Stats};
 
 type Node = Memo<u64>;
 

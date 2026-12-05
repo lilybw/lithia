@@ -10,7 +10,7 @@
 suite's tests, the spec citations and the access modules' names (access.py).
 `full`: also clippy under `--cfg lithia_loom`, the loom models with and without the fast path, and
 clippy on lithia built with each sweep lock the lock benchmark compares.
-Steps: fmt, clippy, clippy-scaling, clippy-loom, clippy-locks, doc, test, loom, loom-slow, tools,
+Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, clippy-locks, doc, test, loom, loom-slow, tools,
 profiling, spec-refs, access. Exits 1 if any fails.
 """
 
@@ -46,6 +46,9 @@ STEPS: list[Step] = [
     # `--all-targets` leaves out benches marked `bench = false`, which run only on request.
     Step("clippy-scaling", ["cargo", "clippy", "-p", "lithia-bench", "--bench", "scaling", "--locked", "--",
                             "-D", "warnings"]),
+    # It leaves out the runner too, which requires `tokio-full`.
+    Step("clippy-runner", ["cargo", "clippy", "-p", "lithia-bench", "--bin", "lithia-bench", "--features", "tokio-full",
+                           "--locked", "--", "-D", "warnings"]),
     Step("clippy-loom", ["cargo", "clippy", "-p", "lithia-core", "-p", "lithia-test", "--all-targets", "--locked", "--",
                          "-D", "warnings"], LOOM),
     Step("clippy-locks", [sys.executable, ".github/scripts/lock_bench.py", "--check"]),
@@ -60,7 +63,8 @@ STEPS: list[Step] = [
     Step("spec-refs", [sys.executable, ".github/scripts/spec_refs.py", "--check"]),
     Step("access", [sys.executable, ".github/scripts/access.py", "--check"]),
 ]
-QUICK: list[str] = ["fmt", "clippy", "clippy-scaling", "doc", "test", "tools", "profiling", "spec-refs", "access"]
+QUICK: list[str] = ["fmt", "clippy", "clippy-scaling", "clippy-runner", "doc", "test", "tools", "profiling",
+                     "spec-refs", "access"]
 
 
 def summary(step: Step, output: str) -> str:

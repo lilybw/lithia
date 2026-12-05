@@ -5,8 +5,8 @@
 //! Memos recompute when read, so reading every leaf does the work a write causes. A store is a
 //! `reactive_stores::ArcStore` of a `Vec`, its fields reached by index.
 
-use crate::cases::{self, CREATE, Case, DEEP, DIAMONDS, FIELDS, PARALLEL, READERS, TREE, WORK};
-use crate::measure::{self, Stats};
+use lithia_bench::cases::{self, CREATE, Case, DEEP, DIAMONDS, FIELDS, PARALLEL, READERS, TREE, WORK};
+use lithia_bench::measure::{self, Stats};
 use reactive_graph::computed::ArcMemo;
 use reactive_graph::prelude::*;
 use reactive_graph::signal::ArcRwSignal;
