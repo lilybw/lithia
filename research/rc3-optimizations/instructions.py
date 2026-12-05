@@ -33,7 +33,8 @@ WORK: Path = ROOT / "target/research"
 PREFIX: str = "research/rc3-optimizations/"
 HUB_BRANCH: str = PREFIX + "main"
 CASES: list[str] = ["deep", "broad", "diamonds", "tree", "avoidable", "create",
-                    "store", "store-all", "store-split", "store-projections", "store-create", "cell"]
+                    "store", "store-all", "store-split", "store-projections", "store-create", "cell",
+                    "store-outputs", "cell-outputs"]
 # Short and long fixed counts; the cases that build a graph per iteration take fewer.
 COUNTS: dict[str, tuple[int, int]] = {"create": (5, 25), "store-create": (5, 25)}
 DEFAULT: tuple[int, int] = (10, 110)

@@ -21,7 +21,8 @@ import tempfile
 from pathlib import Path
 
 CASES: list[str] = ["deep", "broad", "diamonds", "tree", "avoidable", "create", "parallel",
-                    "store", "store-all", "store-split", "store-projections", "store-create", "cell"]
+                    "store", "store-all", "store-split", "store-projections", "store-create", "cell",
+                    "store-outputs", "cell-outputs"]
 
 
 def option(argv: list[str], name: str) -> str | None:

@@ -25,6 +25,8 @@ sycamore-reactive = "0.9.4"
 tokio = { version = "1", features = ["full"] }
 
 [features]
+# rc.3's engine has outputs; build an older one with `--no-default-features`.
+default = ["outputs"]
 # Every library on mimalloc instead of the system allocator; the results name the allocator.
 mimalloc = ["dep:mimalloc"]
 # The cases of outputs (lithia 1.0.0-rc.3, spec §3.7), which older engines lack.
