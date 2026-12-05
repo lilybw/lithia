@@ -198,7 +198,7 @@ changed, and run here first in round 1's dry run.
 | `port-allocs` | running | — | O14: port records allocate once |
 | `in-place` | running | — | O15: values over 32 bytes replaced in place when unshared |
 | `children-reserve` | running | — | O16: children lists sized once |
-| `second-cpu` | running | — | O17: why a second CPU slows creation and wide writes (measurement only) |
+| `second-cpu` | measured on `cloud` | the guest, mostly | O17: why a second CPU slows creation and wide writes (measurement only) |
 | `drop-wakes` | running | — | O18: freeing nodes wakes a drop thread once per operation |
 | `subscriber-list` | running | — | O20: subscribers in a list pruned lazily |
 | `token-lists` | running | — | O21: token lists that never spill to the heap |
