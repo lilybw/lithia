@@ -16,7 +16,7 @@ target/tla2tools.jar, fetched if missing; TLC runs with one worker.
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the ports
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
-none of those names (no S56: it duplicated S42), S60-S63 the outputs table, and S64-S67 the ParentFilter table.
+none of those names (no S56: it duplicated S42), S60-S63 the outputs table, and S64-S70 the ParentFilter table.
 """
 
 from __future__ import annotations
@@ -401,8 +401,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S48", "A later poll's item reaches the epochs the run served through child epochs", "Scheduling.tla",
-        r"/\ ChildDel(p, loc[p].snap, loc[p].ws, loc[p].cs, loc[p].own, loc[p].fl)",
-        r"/\ ChildDel(p, loc[p].snap, loc[p].ws, loc[p].cs, 0, loc[p].fl)",
+        r"/\ ChildDel(p, loc[p].snap, Raised(loc[p].ws, TS, t), loc[p].cs, loc[p].own, loc[p].fl, ch)",
+        r"/\ ChildDel(p, loc[p].snap, Raised(loc[p].ws, TS, t), loc[p].cs, 0, loc[p].fl, ch)",
         "MCAsyncChain", "ScopeConsistent",
     ),
     SpecMutation(
@@ -480,15 +480,15 @@ MUTATIONS: list[SpecMutation] = [
     ),
     # Scheduling: the ParentFilter table (research/rc3-optimizations/port-readers).
     SpecMutation(
-        "S64", "A write frames and releases only the readers of the ports it changed", "Scheduling.tla",
-        r"Reach(c, q, t) == ~ParentFilter \/ q \notin Sources \/ q \in Tells \/ SeesChange(c, q, t)",
-        r"Reach(c, q, t) == TRUE",
+        "S64", "A write frames and releases only the readers of the sub-nodes it changed", "Scheduling.tla",
+        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Told(q, t, cs) \/ SeesChange(c, q, t)",
+        r"ReachIn(c, q, t, cs) == TRUE",
         "MCPortsReachCut", "WritesReachReaders",
     ),
     SpecMutation(
         "S65", "A write frames the list its release goes to", "Scheduling.tla",
-        r"DelivFr(ws, tg) == UNION {{<<x[1], c, y[1]>> : c \in Kids(x[1], x[2])} : x \in Wrote(ws), y \in tg}",
-        r"DelivFr(ws, tg) == UNION {{<<x[1], c, y[1]>> : c \in Children(x[1])} : x \in Wrote(ws), y \in tg}",
+        r"DelivFrIn(ws, tg, cs) == UNION {{<<x[1], c, y[1]>> : c \in KidsIn(x[1], x[2], cs)} : x \in Wrote(ws), y \in tg}",
+        r"DelivFrIn(ws, tg, cs) == UNION {{<<x[1], c, y[1]>> : c \in Children(x[1])} : x \in Wrote(ws), y \in tg}",
         "MCPortsReach", "NoStuckWait",
     ),
     SpecMutation(
@@ -502,6 +502,23 @@ MUTATIONS: list[SpecMutation] = [
         r"c \in {x \in made \cup NewN : w.s \in Parents[x] /\ Reach(x, w.s, w.ca)}",
         r"c \in {x \in made \cup NewN : w.s \in Parents[x]}",
         "MCPortsReachLink", "NoStuckWait",
+    ),
+    SpecMutation(
+        "S68", "A delivery that told a status reaches every child", "Scheduling.tla",
+        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Told(q, t, cs) \/ SeesChange(c, q, t)",
+        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ SeesChange(c, q, t)",
+        "MCPortsReachTold", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "S69", "A delivery tells before it frames", "Scheduling.tla",
+        r"\/ /\ ~(ParentFilter /\ n \in Sources)", r"\/ /\ TRUE",
+        "MCPortsReachTold", "ScopeConsistent",
+    ),
+    SpecMutation(
+        "S70", "A seed frames a wave again through the readers its write reached", "Scheduling.tla",
+        r"LET again == UNION {{<<w.s, c, e>> : c \in Kids(w.s, w.ca)} : w \in RS} IN",
+        r"LET again == UNION {{<<w.s, c, e>> : c \in Children(w.s)} : w \in RS} IN",
+        "MCPortsReachReflow", "NoStuckWait",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",

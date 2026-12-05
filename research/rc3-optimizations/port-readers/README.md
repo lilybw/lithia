@@ -84,9 +84,12 @@ Engine commits `98a73fc` and `8faadc9`, TLA+ commit `4de0173`.
 
 TLA+ (`docs/tla/README.md`, the `ParentFilter` table): the constant filters `DelivFr`, the plan's release
 at `FrameEnd` (`RelToW`), the unframed release in `W_Deliver`, and the waves framed again by `LinkAll` and
-`SeedStep`; writes of a node in `Tells` are never filtered, since the model's `Tell` may raise a carry
-after framing (the engine filters only a delivery that told nothing). `WritesReachReaders` says every
-release of a write of a source carries a change of a port its child reads (`SeesChange`).
+`SeedStep`. A delivery of a write of a source that tells may tell a status first, in the same step and
+before its framing, as `deliver_framed` does (`W_Deliver`, and `T_Rec` and `T_Child` for a body's
+writes): its carry is the told stamp (`Told`) and it frames and releases every child; one that told
+nothing filters. `Tell` no longer raises the carry of a source's write once framed. `WritesReachReaders`
+says every release of a write of a source carries a change of a sub-node its child reads
+(`SeesChange`), unless its delivery told a status.
 
 ## Results
 
@@ -105,8 +108,35 @@ New models, each passing every invariant of its twin plus `WritesReachReaders`:
 Undoing each rule (`tla_mutations.py` S64–S67): no filter fails `WritesReachReaders` on `MCPortsReachCut`
 (8 states); framing every child while releasing the filtered list fails `NoStuckWait` on `MCPortsReach`
 (32); releasing every child after a filtered framing fails `WritesReachReaders` on `MCPortsReach` (17); a
-link framing the wave again through every child fails `NoStuckWait` on `MCPortsReachLink` (466). A seed's
-framing again is filtered too, but no model lands a seed in a filtered wave's epoch.
+link framing the wave again through every child fails `NoStuckWait` on `MCPortsReachLink` (466).
+
+The second round checks the two rules the first left unchecked, with three more models, each passing
+every invariant of its twin plus `WritesReachReaders`:
+
+| model | states | depth | time |
+|---|---:|---:|---:|
+| `MCPortsReachTold` (`MCPortsReach` with a source that tells) | 17 297 | 55 | 9 s |
+| `MCPortsReachToldBody` (that source written by a body) | 912 | 31 | 2 s |
+| `MCPortsReachReflow` (`MCCutReflow` with sub-nodes) | 14 842 | 48 | 7 s |
+
+- **A delivery that told a status reaches every child; one that told nothing filters.** Undone (a told
+  delivery filtered by its carry like any other, S68), it fails `AbsorbedReleased` on `MCPortsReachTold`
+  (27 states) and `ScopeConsistent` on `MCPortsReachToldBody` (70): the reader of the other value
+  sub-node misses the write. The order matters too: with `Tell` free to raise a framed write's carry
+  after its framing (S69), `MCPortsReachTold` fails `ScopeConsistent` (5 901 states, depth 29). A write
+  of the second sub-node frames only its reader, the told carry then releases both children, and the
+  status reader, never framed, drops the counted release and misses the status. The engine tells in
+  `deliver_framed` before `written_children` gathers the list it frames, so it is handled.
+- **The seed's filtered re-frame.** In `MCPortsReachReflow` a write of the second sub-node reaches only
+  its reader, whose run reflows the reader of the first in the wave's epoch; the seed frames the wave
+  again through the write's readers, which leave out the node it seeds. Framing it through every child
+  instead (S70) fails `NoStuckWait` (312 states): the seeded node waits on a release that goes only to
+  the other reader.
+
+Every old model kept its count: the quick tier 69 of 69, and in full `MCPortsToldAsync` 110 908,
+`MCPortsReachLink` 277 236, `MCAsyncChain` 156 845, `MCPortsCut` 105 321, `MCPortsAsync` 24 257,
+`MCCutReflow` 14 390, `MCGenerator` 60 329, `MCOutputsWhole` 45 073, `MCOutputsFeed` 613 346 and
+`MCPorts` 7 293, all as recorded. The models found no engine fault.
 
 **Instructions** ([instructions/cloud.json](instructions/cloud.json), final build): `store` 57 670 →
 36 369 (−36.9%), `store-outputs` 61 201 → 36 442 (−40.5%); every other case within ±1.3% except
@@ -149,9 +179,11 @@ Found on the way:
 - A derived node's releases are not filtered (`cell` does not move). Its uncounted releases could be,
   by the ports its run changed; that needs those ports carried in its served records (spec §7.2), and a
   `ParentFilter` rule for `RelToC` in `Settle`, `CloseServed` and the run's releases.
-- The model filters no write of a node that tells: its `Tell` may raise a carry after framing, where the
-  engine tells before. A finer model of where the engine tells would let it check the engine's rule
-  (a delivery that told reaches every child; one that told nothing filters).
+- The model filtered no write of a node that tells at first, since its `Tell` could raise a carry after
+  framing; the second round models where the engine tells (before framing, in the same delivery) and
+  checks the rule. What stays unmodelled: a body's write in the model changes every sub-node of a
+  source, so the order is checked only for outside writes, and no model has a generator writing a
+  source that tells (`T_Child`'s telling is not reached).
 - Spec §7.6 would gain a sentence (Reads): "A write reaches only the children reading a port it
   changed, unless it tells a status: they are framed and released, the others are not visited."
 - `reader-stamp` (R4) is worth trying again on top of this, as its conclusion said: a reader of an

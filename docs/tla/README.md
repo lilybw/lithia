@@ -106,10 +106,13 @@ reached that bound without an error or finished the search, whose figures it the
   (`PartRead`). All three are off (`{}`, `FALSE`) in every model but the `MCOutputs…` ones.
 - writes filtered at the parent (constant `ParentFilter`, spec 7.6; research/rc3-optimizations,
   port-readers): a source keeps each subscriber's read mask, and a write frames and releases only the
-  children reading a port it changed (`Reach`, `Kids`), through the same list for its framing and its
-  release, first or framed again by a link or a seed; a write of a node that tells reaches every child,
-  since the model's `Tell` may raise a carry after framing (the engine filters only writes that told
-  nothing). Derived nodes' releases are not filtered. Off in every model but the `MCPortsReach…` ones.
+  children reading a sub-node it changed (`Reach`, `Kids`), through the same list for its framing and
+  its release, first or framed again by a link or a seed. A delivery of a write of a source that tells
+  may tell a status first (`W_Deliver`, `T_Rec`, `T_Child`, as `deliver_framed` calls `Header::tell`
+  before it frames): its carry is then the told stamp (`Told`) and it reaches every child; one that
+  told nothing filters. `Tell` then never raises the plan of a source's write, which the engine's
+  delivery never raises after framing. Derived nodes' releases are not filtered. Off in every model
+  but the `MCPortsReach…` ones.
 
 The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
 `Landing` is off in every model but `MCLanding`: under `ReadsStamped` the step that lands a value
@@ -183,7 +186,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `ReadsWhole` | With `Items`, when the scope's count is zero, no node's last run may have read part of a parent's item, unless that item is still to be delivered: a run that may have is always followed by another (3.7 rule 2). |
 | `OutputsFail` | When the scope's count is zero and every failure is delivered, a reader under `resilience = NONE` of any output of a failed node, or of a node disposed of under `disposed = FAIL`, is failed through it, the output emitted or not (3.7 rule 5). |
 | `PortsPrecise` | A node reading only some ports of a parent, or any child of a node that tells, never starts a run unless a port it reads, or a parent read whole, changed since its last run started, or it runs for another reason (its first run, a reflow, a disposal's or cut's rerun, a reclaim with new captures). A told change thus reruns only readers of a reserved port. |
-| `WritesReachReaders` | With `ParentFilter`, a write's release reaches only children reading a port it changed (7.6). |
+| `WritesReachReaders` | With `ParentFilter`, a write's release reaches only children reading a sub-node it changed, unless its delivery told a status (7.6). |
 | `FirstRuns` | When the scope's count is zero, every created node whose creation is delivered has run, unless its parents fail it or a write stopped it, as a block, before it started. |
 | `RefreshRan` | When the scope's count is zero, every keyed node reclaimed with new captures has run since. |
 | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
@@ -239,10 +242,13 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `MCPortsRecover` | A child (`resilience = NONE`) of a node that may panic and of one port of a source, under a write and one its batch defers: once the failing parent recovers unchanged, the child reruns only if its port changed. | 1 137 |
 | `MCPortsToldFail` | A derived node with two ports that tells and may panic, under a write: a reader of its status port and a child reading its value ports by default; failures are delivered beside told changes. | 5 210 |
 | `MCPortsToldSource` | A source with two ports that tells, its status reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 1 954 |
-| `MCPortsReach` | `MCPorts` with `ParentFilter`: a framed write frames and releases only the readers of the ports it changed. | 6 575 |
-| `MCPortsReachCut` | `MCPortsCut` with `ParentFilter`: an unframed write's uncounted release reaches only the readers of its ports. | 44 665 |
-| `MCPortsReachRecover` | `MCPortsRecover` with `ParentFilter`: a child under `resilience = NONE` that a write to the other port no longer reaches still fails and recovers with its other parent. | 1 102 |
-| `MCPortsReachLink` | `MCCutOutside` with ports and `ParentFilter`: a source with two ports, a reader of each and their join, created from outside while an unframed write's wave is on its way, which the link frames again through the readers it reached. | 277 236 |
+| `MCPortsReach` | `MCPorts` with `ParentFilter`: a framed write frames and releases only the readers of the sub-nodes it changed. | 6 575 |
+| `MCPortsReachCut` | `MCPortsCut` with `ParentFilter`: an unframed write's uncounted release reaches only the readers of its sub-nodes. | 44 665 |
+| `MCPortsReachRecover` | `MCPortsRecover` with `ParentFilter`: a child under `resilience = NONE` that a write to the other sub-node no longer reaches still fails and recovers with its other parent. | 1 102 |
+| `MCPortsReachLink` | `MCCutOutside` with sub-nodes and `ParentFilter`: a source with two sub-nodes, a reader of each and their join, created from outside while an unframed write's wave is on its way, which the link frames again through the readers it reached. | 277 236 |
+| `MCPortsReachTold` | `MCPortsReach` with a source that tells, read through one value sub-node and its status by one child and through the other by the second: a framed write whose delivery told reaches every child, one that told nothing only the readers of what it changed. | 17 297 |
+| `MCPortsReachToldBody` | The source of `MCPortsReachTold` written by a body (a child of a second source): the run's delivery tells first, or filters. | 912 |
+| `MCPortsReachReflow` | `MCCutReflow` with sub-nodes and `ParentFilter`: a reader of the second sub-node reflows the reader of the first in the epoch of an unframed write that reached only it, and the seed frames the wave again through that write's readers alone. | 14 842 |
 | `MCPortsToldAsync` | An async node with a port that tells, whose runs suspend: a reader of its status port and a reader of its value port and status port. | 110 908 |
 | `MCOutputsFeed` | A feed with two outputs, created from outside, and a reader of each, under a write to one output: the block keeps running and emitting, and each write or item reruns only the readers of what it names. | 613 346 |
 | `MCOutputsWhole` | A derived node with two outputs over a source, and a reader of both, under two racing writes: each run's emits publish as one item, a superseded run's are discarded, and a reader's run that may have read part of an item is never its last. | 45 073 |
@@ -496,17 +502,30 @@ minus writes that change none of its ports. `MCPorts` with its writes racing ins
 
 Filtering writes at the parent (`ParentFilter`, 2026-12-05; research/rc3-optimizations, port-readers)
 found no fault. Its models explore fewer states than their twins without it (`MCPortsReachCut` 44 665
-against `MCPortsCut`'s 105 321): the releases to readers of unchanged ports are gone. Undoing its rules:
+against `MCPortsCut`'s 105 321): the releases to readers of unchanged sub-nodes are gone. Undoing its rules:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| A write frames and releases only the readers of the ports it changed | `WritesReachReaders` | `MCPortsReachCut` | 8, 1 s |
+| A write frames and releases only the readers of the sub-nodes it changed | `WritesReachReaders` | `MCPortsReachCut` | 8, 1 s |
 | A write frames the list its release goes to | `NoStuckWait` | `MCPortsReach` | 32, 1 s |
 | A framed write releases the list its framing counted | `WritesReachReaders` | `MCPortsReach` | 17, 1 s |
 | A link frames a wave again through the readers its write reached | `NoStuckWait` | `MCPortsReachLink` | 466, 2 s |
+| A delivery that told a status reaches every child | `AbsorbedReleased` | `MCPortsReachTold` | 27, 1 s |
+| A delivery tells before it frames | `ScopeConsistent` | `MCPortsReachTold` | 5 901, 4 s |
+| A seed frames a wave again through the readers its write reached | `NoStuckWait` | `MCPortsReachReflow` | 312, 1 s |
 
-A seed framing a wave again (`SeedStep`, a run's creation delivered into the wave's epoch) filters the
-same way, but no `MCPortsReach…` model lands a seed there, so that rule is not checked yet.
+The order of telling and framing matters: with `Tell` free to raise a framed write's carry after its
+framing (the order undone), the write of sub-node 2 frames only its reader, the told carry then
+releases both children, and the status reader, never framed, drops its counted release and misses the
+status (`MCPortsReachTold`, depth 29). The engine tells in `deliver_framed` before
+`written_children`, so the list it frames is the list it releases. A seed frames a wave again in
+`MCPortsReachReflow`: the write changes sub-node 2, reaching node 4 alone, whose run reflows node 2 in
+the wave's epoch; framing node 2 from the source there (the seed's rule undone) leaves it waiting on a
+release that goes only to node 4. Undoing the told rule on `MCPortsReachToldBody` fails
+`ScopeConsistent` (70 states); undoing the order there fails nothing, since a body's write changes
+every sub-node of a source in the model, so its framing and release lists are the same either way. A later poll's delivery
+(`T_Child`) tells the same way, but no `MCPortsReach…` model has a generator writing a source that
+tells, so that step is not reached.
 
 `NoGlitch` has two forms. Under `CutOff` a wave framed again releases stamps already published, so
 the obligation form (no run starts on an entry while a parent still owes the epoch) flags runs that
