@@ -1,0 +1,350 @@
+diff --git a/crates/lithia/src/expand/create.rs b/crates/lithia/src/expand/create.rs
+index 244b914..f64b7e2 100644
+--- a/crates/lithia/src/expand/create.rs
++++ b/crates/lithia/src/expand/create.rs
+@@ -22,7 +22,7 @@ use crate::graph::node::{
+     Body, BodySlot, BoxFut, ChainRoot, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched, SchedGuard,
+     TypedNodeRef, WeakNodeRef, phase,
+ };
+-use crate::graph::ports::{PortVersions, Ports, Read};
++use crate::graph::ports::{PortVersions, Ports, Read, Reads};
+ use crate::handles::{DerivedNode, NodeHandle, SourceNode};
+ use crate::options::{Equals, Implicit, Options};
+ use crate::run::{RunControl, Yielder};
+@@ -201,57 +201,44 @@ pub(super) fn new_node<K: NodeValue>(
+     // child's side and a parent's release is the same with ports or without.
+     // A dependency on an output reads that output's port, one on a host-node its own value's;
+     // both read the reserved ports too, so a host-node's failure reaches them (spec §3.7 rules 5, 7).
+-    let hosted: Option<Vec<PortSet>> =
+-        deps.iter().any(|dep: &NodeHandle| dep.1.is_some() || !dep.0.outputs().is_empty()).then(|| -> Vec<PortSet> {
+-            deps.iter()
+-                .map(|dep: &NodeHandle| -> PortSet {
+-                    match dep.1 {
+-                        Some(index) => crate::graph::outputs::port_of(index).union(PortSet::RESERVED),
+-                        None if !dep.0.outputs().is_empty() => {
+-                            crate::graph::outputs::own_port().union(PortSet::RESERVED)
+-                        }
+-                        None => dep.0.header().port_versions().map_or(PortSet::EMPTY, PortVersions::all),
+-                    }
+-                })
+-                .collect()
+-        });
+-    let reads: Box<[Option<Read>]> = match options.reads.as_ref().or(hosted.as_ref()) {
+-        // A plain reader of a node with ports reads its value ports: a status told with a raised carry
+-        // is no change to it (spec §7.6, Reserved ports).
+-        None if parents.iter().all(|parent: &NodeRef| parent.header().port_versions().is_none()) => Box::new([]),
+-        None => parents
++    // A plain reader of a node with ports reads its value ports: a status told with a raised carry
++    // is no change to it (spec §7.6, Reserved ports). Each mask folds into its parent's `Read` as it
++    // is found, so no list of masks is built.
++    let given: Option<&[PortSet]> = options.reads.as_deref();
++    if let Some(masks) = given {
++        assert_eq!(masks.len(), deps.len(), "lithia: one port mask per dependency");
++    }
++    let reads: Reads = if parents.iter().all(|parent: &NodeRef| parent.header().port_versions().is_none()) {
++        Reads::new()
++    } else {
++        let mut reads: Reads = parents
+             .iter()
+             .map(|parent: &NodeRef| -> Option<Read> {
+                 let versions: &Arc<PortVersions> = parent.header().ports.as_deref()?.versions.as_ref()?;
+-                Some(Read { mask: versions.all(), versions: versions.clone() })
++                Some(Read { mask: PortSet::EMPTY, versions: versions.clone() })
+             })
+-            .collect(),
+-        Some(masks) => {
+-            assert_eq!(masks.len(), deps.len(), "lithia: one port mask per dependency");
+-            let mut merged: Vec<PortSet> = vec![PortSet::EMPTY; parent_ids.len()];
+-            for (dep, mask) in deps.iter().zip(masks) {
+-                if let Ok(index) = parent_ids.binary_search(&dep.0.header().id) {
+-                    merged[index] = merged[index].union(*mask);
++            .collect();
++        for (at, dep) in deps.iter().enumerate() {
++            let Ok(index) = parent_ids.binary_search(&dep.0.header().id) else { continue };
++            let Some(read) = reads[index].as_mut() else { continue };
++            let mask: PortSet = match (given, dep.1) {
++                (Some(masks), _) => masks[at],
++                (None, Some(output)) => crate::graph::outputs::port_of(output).union(PortSet::RESERVED),
++                (None, None) if !dep.0.outputs().is_empty() => {
++                    crate::graph::outputs::own_port().union(PortSet::RESERVED)
+                 }
+-            }
+-            parents
+-                .iter()
+-                .zip(merged)
+-                .map(|(parent, mask): (&NodeRef, PortSet)| -> Option<Read> {
+-                    let versions: &Arc<PortVersions> = parent.header().ports.as_deref()?.versions.as_ref()?;
+-                    Some(Read {
+-                        mask: mask.intersection(versions.all().union(PortSet::RESERVED)),
+-                        versions: versions.clone(),
+-                    })
+-                })
+-                .collect()
++                (None, None) => read.versions.all(),
++            };
++            read.mask = read.mask.union(mask.intersection(read.versions.all().union(PortSet::RESERVED)));
+         }
++        reads
+     };
+     // A host-node has a port for its own value and one per output (spec §7.6).
+     let ports_count: Option<u8> =
+         if outputs.is_empty() { options.ports } else { Some(crate::graph::outputs::port_count(outputs.len())) };
+-    let versions: Option<Arc<PortVersions>> = ports_count.map(|count: u8| Arc::new(PortVersions::new(count)));
+-    let ports: Option<Box<Ports>> = Ports::boxed(versions, reads, kind != Kind::Source);
++    let versions: Option<Arc<PortVersions>> =
++        ports_count.map(|count: u8| -> Arc<PortVersions> { PortVersions::new(count, kind != Kind::Source) });
++    let ports: Option<Box<Ports>> = Ports::boxed(versions, reads);
+     let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
+     let run: Option<Arc<RunControl>> = context::creating_run();
+     let scope: Arc<Scope> = context::current_scope();
+diff --git a/crates/lithia/src/graph/header.rs b/crates/lithia/src/graph/header.rs
+index 1927750..b297166 100644
+--- a/crates/lithia/src/graph/header.rs
++++ b/crates/lithia/src/graph/header.rs
+@@ -267,15 +267,15 @@ impl Header {
+     /// or failure changed since it last told them; the stamp, to raise the release's carry to, or none.
+     #[inline(always)]
+     pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
+-        match self.ports.as_deref() {
+-            Some(ports) if ports.told.is_some() => self.tell_ports(ports, pending()),
+-            _ => Stamp::NONE,
++        match self.port_versions() {
++            Some(versions) => self.tell_ports(versions, pending()),
++            None => Stamp::NONE,
+         }
+     }
+ 
+     #[inline(never)]
+-    fn tell_ports(&self, ports: &crate::graph::ports::Ports, pending: bool) -> Stamp {
+-        ports.tell(self.told(pending))
++    fn tell_ports(&self, versions: &crate::graph::ports::PortVersions, pending: bool) -> Stamp {
++        versions.tell(self.told(pending))
+     }
+ 
+     /// Its status as its children are told it; `pending` if a `PENDING` bit is not a run's passing one.
+diff --git a/crates/lithia/src/graph/ports.rs b/crates/lithia/src/graph/ports.rs
+index 017c735..3537bef 100644
+--- a/crates/lithia/src/graph/ports.rs
++++ b/crates/lithia/src/graph/ports.rs
+@@ -13,14 +13,16 @@ use std::sync::atomic::Ordering;
+ /// A node's port versions and those it reads of its parents, boxed apart from its header so a node
+ /// with neither pays one pointer there.
+ pub(crate) struct Ports {
+-    /// Each port's last change, for a node with ports; children reading some of them share it.
++    /// Each port's last change and the status last told, for a node with ports; children reading
++    /// some of them share it.
+     pub(crate) versions: Option<Arc<PortVersions>>,
+-    /// By parent index: the ports read of a parent with ports.
+-    pub(crate) reads: Box<[Option<Read>]>,
+-    /// For a node with ports: the status and failure its children were last told.
+-    pub(crate) told: Option<Mutex<Told>>,
++    /// By parent index: the ports read of a parent with ports; one parent's inline.
++    pub(crate) reads: Reads,
+ }
+ 
++/// The ports a node reads of each parent, by parent index; one parent's kept inline.
++pub(crate) type Reads = smallvec::SmallVec<[Option<Read>; 1]>;
++
+ /// A status as the reserved ports compare it: its kind, and the failure when failed.
+ pub(crate) struct Told {
+     pub(crate) kind: u8,
+@@ -51,34 +53,9 @@ pub(crate) struct Read {
+ }
+ 
+ impl Ports {
+-    /// The box for a node with `versions` or `reads`, or none when it has neither; `pending` if it
+-    /// starts pending.
+-    pub(crate) fn boxed(
+-        versions: Option<Arc<PortVersions>>,
+-        reads: Box<[Option<Read>]>,
+-        pending: bool,
+-    ) -> Option<Box<Ports>> {
+-        let kind: u8 = if pending { Told::PENDING } else { Told::READY };
+-        let told: Option<Mutex<Told>> =
+-            versions.as_ref().map(|_: &Arc<PortVersions>| Mutex::new(Told { kind, failure: None }));
+-        (versions.is_some() || reads.iter().any(Option::is_some)).then(|| Box::new(Ports { versions, reads, told }))
+-    }
+-
+-    /// Records `now` as what the children are told; stamps the reserved ports it changes and returns
+-    /// the stamp, or none if nothing changed or the node has no ports.
+-    pub(crate) fn tell(&self, now: Told) -> Stamp {
+-        let (Some(versions), Some(told)) = (&self.versions, &self.told) else {
+-            return Stamp::NONE;
+-        };
+-        let mut told: crate::sync::MutexGuard<'_, Told> = told.lock();
+-        let changed: PortSet = told.changed(&now);
+-        if changed.is_empty() {
+-            return Stamp::NONE;
+-        }
+-        let stamp: Stamp = crate::graph::ids::stamp();
+-        versions.set(changed, stamp);
+-        *told = now;
+-        stamp
++    /// The box for a node with `versions` or `reads`, or none when it has neither.
++    pub(crate) fn boxed(versions: Option<Arc<PortVersions>>, reads: Reads) -> Option<Box<Ports>> {
++        (versions.is_some() || reads.iter().any(Option::is_some)).then(|| Box::new(Ports { versions, reads }))
+     }
+ 
+     /// The change a release carrying `carry` from the parent at `index` hands this node, last run at
+@@ -96,29 +73,55 @@ impl Ports {
+     }
+ }
+ 
+-/// The stamp of each port's last change, the value ports' then the reserved ones'; a port never
++/// A node's port record, sized by `S`: its value port count, the status its children were last told,
++/// and the stamp of each port's last change, the value ports' then the reserved ones'.
++pub(crate) struct Slots<S: ?Sized> {
++    count: u8,
++    told: Mutex<Told>,
++    stamps: S,
++}
++
++/// The port record with its stamps unsized, so they share the `Arc`'s one allocation; a port never
+ /// changed holds `Stamp::NONE`.
+-pub(crate) struct PortVersions(Box<[Atomic<Stamp>]>);
++pub(crate) type PortVersions = Slots<[Atomic<Stamp>]>;
++
++/// The record built with `N` stamp slots, `N` at least the value port count plus two.
++fn sized<const N: usize>(count: u8, told: Told) -> Arc<PortVersions> {
++    let stamps: [Atomic<Stamp>; N] = std::array::from_fn(|_: usize| Atomic::new(Stamp::NONE));
++    Arc::new(Slots { count, told: Mutex::new(told), stamps })
++}
+ 
+ impl PortVersions {
+-    pub(crate) fn new(count: u8) -> PortVersions {
++    /// The record of a node with `count` value ports, told `Pending` if it starts `pending`.
++    pub(crate) fn new(count: u8, pending: bool) -> Arc<PortVersions> {
+         assert!(
+             (1..=Port::VALUES).contains(&count),
+             "lithia: a node has 1 to {} value ports, not {count}",
+             Port::VALUES
+         );
+-        PortVersions((0..usize::from(count) + 2).map(|_: usize| Atomic::new(Stamp::NONE)).collect())
++        let told: Told = Told { kind: if pending { Told::PENDING } else { Told::READY }, failure: None };
++        // Built at the smallest of a few fixed sizes that holds every port, so it unsizes into one `Arc`.
++        match usize::from(count) + 2 {
++            0..=4 => sized::<4>(count, told),
++            5..=8 => sized::<8>(count, told),
++            9..=12 => sized::<12>(count, told),
++            13..=16 => sized::<16>(count, told),
++            17..=24 => sized::<24>(count, told),
++            25..=32 => sized::<32>(count, told),
++            33..=48 => sized::<48>(count, told),
++            _ => sized::<64>(count, told),
++        }
+     }
+ 
+     /// Every value port's bit.
+     pub(crate) fn all(&self) -> PortSet {
+-        PortSet::values((self.0.len() - 2) as u8)
++        PortSet::values(self.count)
+     }
+ 
+     /// The slot of `port`'s stamp: a value port's own, the reserved ones' after them.
+     fn slot(&self, port: Port) -> usize {
+         if port.is_reserved() {
+-            self.0.len() - 2 + usize::from(port.index() - Port::VALUES)
++            usize::from(self.count) + usize::from(port.index() - Port::VALUES)
+         } else {
+             usize::from(port.index())
+         }
+@@ -132,7 +135,7 @@ impl PortVersions {
+     /// Records `stamp` as the last change of every port in `changed`, in time linear in their number.
+     pub(crate) fn set(&self, changed: PortSet, stamp: Stamp) {
+         for port in self.known(changed).iter() {
+-            self.0[self.slot(port)].store(stamp, Ordering::Release);
++            self.stamps[self.slot(port)].store(stamp, Ordering::Release);
+         }
+     }
+ 
+@@ -140,10 +143,24 @@ impl PortVersions {
+     pub(crate) fn newest(&self, reads: PortSet) -> Stamp {
+         let mut newest: Stamp = Stamp::NONE;
+         for port in self.known(reads).iter() {
+-            newest = newest.max(self.0[self.slot(port)].load(Ordering::Acquire));
++            newest = newest.max(self.stamps[self.slot(port)].load(Ordering::Acquire));
+         }
+         newest
+     }
++
++    /// Records `now` as what the children are told; stamps the reserved ports it changes and returns
++    /// the stamp, or none if nothing changed.
++    pub(crate) fn tell(&self, now: Told) -> Stamp {
++        let mut told: crate::sync::MutexGuard<'_, Told> = self.told.lock();
++        let changed: PortSet = told.changed(&now);
++        if changed.is_empty() {
++            return Stamp::NONE;
++        }
++        let stamp: Stamp = crate::graph::ids::stamp();
++        self.set(changed, stamp);
++        *told = now;
++        stamp
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -152,16 +169,35 @@ mod tests {
+ 
+     #[test]
+     fn a_node_without_ports_pays_one_pointer() {
+-        // The header's field is one pointer; a parent read partially, two words in its child.
++        // The header's field is one pointer; a parent read partially, three words in its child, one of
++        // them kept inline in the child's box.
+         assert_eq!(std::mem::size_of::<Option<Box<Ports>>>(), std::mem::size_of::<usize>());
+-        assert_eq!(std::mem::size_of::<Option<Read>>(), 2 * std::mem::size_of::<usize>());
++        assert_eq!(std::mem::size_of::<Option<Read>>(), 3 * std::mem::size_of::<usize>());
++    }
++
++    #[test]
++    fn port_records_hold_every_port_in_one_allocation() {
++        for count in 1..=Port::VALUES {
++            let versions: Arc<PortVersions> = PortVersions::new(count, false);
++            assert!(versions.stamps.len() >= usize::from(count) + 2, "{count} ports");
++            let stamp: Stamp = crate::graph::ids::stamp();
++            versions.set(PortSet::values(count).union(PortSet::RESERVED), stamp);
++            assert_eq!(versions.newest(Port::value(count - 1).into()), stamp);
++            assert_eq!(versions.newest(Port::FAILURE.into()), stamp);
++            // Slots past the last reserved port are never written.
++            assert!(
++                versions.stamps[usize::from(count) + 2..]
++                    .iter()
++                    .all(|slot: &Atomic<Stamp>| { slot.load(Ordering::Relaxed) == Stamp::NONE })
++            );
++        }
+     }
+ 
+     #[test]
+     fn a_release_hands_a_reader_only_changes_of_its_ports() {
+-        let versions: Arc<PortVersions> = Arc::new(PortVersions::new(2));
++        let versions: Arc<PortVersions> = PortVersions::new(2, false);
+         let read: Read = Read { mask: Port::value(1).into(), versions: versions.clone() };
+-        let ports: Ports = Ports { versions: None, reads: Box::new([Some(read)]), told: None };
++        let ports: Ports = Ports { versions: None, reads: smallvec::smallvec![Some(read)] };
+         let (one, two, three): (Stamp, Stamp, Stamp) =
+             (crate::graph::ids::stamp(), crate::graph::ids::stamp(), crate::graph::ids::stamp());
+         versions.set(Port::value(1).into(), one);
+diff --git a/crates/lithia/src/options.rs b/crates/lithia/src/options.rs
+index d914a2a..daf6649 100644
+--- a/crates/lithia/src/options.rs
++++ b/crates/lithia/src/options.rs
+@@ -215,8 +215,9 @@ pub struct Options<K> {
+     pub(crate) keyed: Option<Keyed>,
+     /// The node's value port count; its comparator tells them apart (spec §7.6).
+     pub(crate) ports: Option<u8>,
+-    /// The ports read of each dependency, in the order the dependencies are given (spec §7.6).
+-    pub(crate) reads: Option<Vec<PortSet>>,
++    /// The ports read of each dependency, in the order the dependencies are given (spec §7.6); two
++    /// kept inline, so a reader of one or two dependencies copies them without allocating.
++    pub(crate) reads: Option<smallvec::SmallVec<[PortSet; 2]>>,
+ }
+ 
+ impl<K> Options<K> {
+@@ -237,7 +238,7 @@ impl<K> Options<K> {
+ 
+     /// Reads only the ports in `reads[i]` of the `i`-th dependency (spec §7.6; `access::lithion::reads`).
+     pub(crate) fn reads(mut self, reads: &[PortSet]) -> Self {
+-        self.reads = Some(reads.to_vec());
++        self.reads = Some(smallvec::SmallVec::from_slice(reads));
+         self
+     }
+ 

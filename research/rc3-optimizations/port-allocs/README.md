@@ -54,3 +54,57 @@ where they are stored changes. `told` stays a leaf lock taken by the node alone.
 `told` while told, now lives in an `Arc` its readers share, so it is freed with the last of the node and
 its readers instead of with the node; a `Failure` owns no user data, so where it drops does not matter
 (spec §10.3). No TLA+ model covers allocation; the loom models run under `check.py full`.
+
+As built (`2a82e4a`): the fixed slot counts are 4, 8, 12, 16, 24, 32, 48 and 64, so the record is at most
+half again the size its ports need (a 32-port store's 34 slots take 48, 384 bytes against `BASE`'s 272
+in two blocks). `Read` holds the record's `Arc` as a pointer and a length, three words where it was two;
+`Option<Read>` is still niche-packed. A unit test builds the record for every port count and checks every
+port's slot and that the padding slots stay untouched.
+
+## Results
+
+`check.py full` passed (352 tests; loom 69 and 69 with and without the fast path; `access` unchanged:
+the access module's surface is untouched). Measured on `cloud` (2 vCPUs, glibc's allocator).
+
+**Allocations per iteration** ([cloud/ab.json](cloud/ab.json), one CPU): `store-create` 2 148.0 →
+1 763.0, exactly the −385 predicted (−1 for the store, −3 for each of its 128 readers of one port: the
+copy of the masks, the merged vector and the slice of `Read`). No other case allocates differently: the
+store cases create their nodes once, outside the iterations.
+
+**Instructions per iteration** ([instructions/cloud.json](instructions/cloud.json)):
+
+| case | `BASE` | branch | change | recount |
+|---|---:|---:|---:|---:|
+| store-create | 2 281 790 | 2 176 786 | −4.6% | −4.8% |
+| store | 58 014 | 58 896 | +1.5% | +0.0% |
+| cell | 64 926 | 66 241 | +2.0% | +1.4% |
+| store-outputs | 61 598 | 62 218 | +1.0% | +1.7% |
+| cell-outputs | 91 671 | 92 793 | +1.2% | |
+| store-all, store-split | | | +0.4%, +0.6% | |
+| every case without ports | | | −0.3% to +0.3% | |
+
+The release paths of a node with ports do not gain the dependent load the design removed: attributed
+with `survey/profile_run.py` and `survey/callgrind_cost.py` on `store`, `Ports::stamp_for` costs 7 424
+instructions per iteration against 7 168, 2 more for each of the 128 children of a release, which is
+`SmallVec`'s test of where its one inline `Read` lives before indexing; the rest of that run's +568 was
+a contended `futex` lock (+379, timing) and `end_first_poll` no longer inlined into `end_poll` (−120 net).
+The recounts above put the noise of a count on these cases at about one percent, so the release cost is
+0–1.7%, about 2 instructions per reader per release of a node with ports.
+
+**Time** ([cloud/ab.json](cloud/ab.json), five interleaved repeats): everything within noise.
+`store-create` 602 → 574 µs at one CPU (ranges overlap) and 914 → 891 µs at two; `store` 8.9 → 8.8 µs,
+`cell` 10.1 → 10.1 µs.
+
+## Conclusion
+
+**Adopt, for creation.** The hypothesis holds: `store-create` −4.6% to −4.8% instructions (it needed 2%),
+and exactly the 385 allocations it predicted gone per store of 32 ports with 128 readers: a node with
+ports allocates 2 blocks instead of 3, a reader of some ports 1 instead of 4 (2 of them freed at
+once), and a reader's box loses the 32-byte `told` slot. Its price is about 2 instructions per reader of
+a node with ports on each release, from the inline `Read`; within noise in time, and smaller than what
+O11 (filtering at the parent) would take off the same loop. If that loop matters more than creation, keep
+the reads in a boxed slice and take only the record in one `Arc` and the mask folding: −1 and −2
+allocations instead of −1 and −3.
+
+Found on the way: none of the harness's store cases reads a node with ports without `reads`, so the
+whole-reader path (O13) and readers of several parents with ports are not measured by it.
