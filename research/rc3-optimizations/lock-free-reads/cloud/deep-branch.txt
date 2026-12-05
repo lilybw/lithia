@@ -1,0 +1,14 @@
+deep               Ir      438,110  L1     2,387  last-level       1  mispredicted      912  locked   3,668  CEst      544,584
+broad              Ir    4,333,540  L1    46,778  last-level       2  mispredicted    7,177  locked  36,664  CEst    5,606,535
+diamonds           Ir      159,238  L1       777  last-level       0  mispredicted      689  locked   1,299  CEst      199,914
+tree               Ir       45,856  L1       348  last-level       0  mispredicted      197  locked     361  CEst       58,520
+avoidable          Ir       10,077  L1       199  last-level      -1  mispredicted       44  locked      95  CEst       14,345
+create             Ir   46,629,369  L1   365,934  last-level      43  mispredicted  246,239  locked 737,726  CEst   67,509,919
+store              Ir       63,254  L1     2,358  last-level       0  mispredicted      322  locked     727  CEst      104,610
+store-all          Ir      567,722  L1     6,409  last-level      -1  mispredicted      759  locked   5,257  CEst      744,484
+store-split        Ir       36,781  L1       439  last-level       2  mispredicted      117  locked     205  CEst       46,603
+store-projections  Ir      199,601  L1     3,331  last-level       2  mispredicted      634  locked   1,916  CEst      277,762
+store-create       Ir    2,237,821  L1    20,682  last-level      50  mispredicted   11,650  locked  19,630  CEst    2,958,735
+cell               Ir       71,207  L1     2,533  last-level       0  mispredicted      375  locked     761  CEst      115,544
+store-outputs      Ir       66,379  L1     2,276  last-level      -1  mispredicted      185  locked     702  CEst      104,916
+cell-outputs       Ir       93,644  L1     2,826  last-level      -1  mispredicted      398  locked     838  CEst      142,529

@@ -53,3 +53,17 @@ complete once the round's combined experiment is measured.
   node support holds as supported. The `ANY_WRITER` switch is process-wide and permanent once a writer
   exists (lita's graphs will have writers): a finer test needs a model where writers and chains mix.
   TLA+ `TrustStarts`, MC*Trust, MCTrustWriter, mutations L21, L22.
+- **lock-free-reads (O19):** adopt, with inline-reads. Values of the 14 primitive types up to 8 bytes live in
+  one atomic word; a read takes no lock (`store-split` 5.41 → 3.29 µs, locked instructions −73%; store and
+  cell cases 0.75–0.77; 17 of 30 case and CPU pairs faster beyond noise, none slower). Instructions rise
+  1–14% from a 32-byte `Ref` copied through calls not inlined; with inline-reads and a 16-byte `Ref`,
+  `store-split` is −3.0%. For the maintainer: `Ref`'s API for these types (§3.3: `ptr_eq` compares bits,
+  `as_arc` and `into_arc` allocate, `K: 'static`; keep `as_arc` at 32 bytes or drop it at 16); the quiet
+  checks of `lithia::test::settled` reordered (waves first, then each node's lock), which a loom model
+  found BASE passing only through the cell's lock; two orderings loom 0.7 cannot exercise (the reader's
+  first load, the writer's last store). Kept mutations V1–V3.
+- **heavy-spread (O8):** sound, nothing moves on two CPUs; judged by the maintainer's 16-core run
+  (command in its README).
+- **To check before adoption:** at `BASE`, an output's value becomes readable before its stamp is taken,
+  the order the commit-stamp fix corrected for a node's own value; it may give an output's reader an older
+  stamp than the value it read.

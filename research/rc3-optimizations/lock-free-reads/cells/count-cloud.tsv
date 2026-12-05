@@ -1,0 +1,8 @@
+cell	instructions per read	locked per read
+base	53.0	4.00
+borrow	41.0	2.00
+arc-swap	91.0	4.00
+arc-swap-guard	85.0	2.00
+epoch	70.6	3.01
+epoch-borrow	63.6	1.01
+word	24.0	0.00

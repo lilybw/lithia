@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 lithia Authors
+# SPDX-License-Identifier: MPL-2.0
+
+# One read of a `u64` through each candidate cell of O19; outside lithia's workspace.
+[package]
+name = "lithia-cells"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+parking_lot = "=0.13.0"
+arc-swap = "=1.9.5"
+crossbeam-epoch = "=0.9.18"
+
+[profile.release]
+debug = "line-tables-only"
+
+[workspace]
