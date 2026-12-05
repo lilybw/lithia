@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from suite import callgrind, dhat, svg  # noqa: E402
+from suite import callgrind, compile, dhat, svg  # noqa: E402
 from suite.summary import assemble, display  # noqa: E402
 
 CALLGRIND: str = """# callgrind format
@@ -74,6 +74,21 @@ class DhatTest(unittest.TestCase):
             found: dict[str, tuple[int, int]] = dhat.sites(path)
         self.assertEqual(found["<lithia::graph::epoch::held::Held>::append (epoch.rs:152)"], (2, 64))
         self.assertEqual(found["outside lithia"], (1, 8))
+
+
+class CompileTest(unittest.TestCase):
+    def test_probe_and_timings(self) -> None:
+        text: str = compile.source("derived", 12)
+        self.assertEqual(text.count("pub fn unit_"), 2)
+        self.assertEqual(text.count("node!(|s| *s.get() + "), 12)
+        self.assertNotIn("+ 12)", text)
+        self.assertEqual(compile.source(None, 12).count("node!("), 8)
+        output: str = ("time:   0.120; rss:   41MB ->   53MB (  +12MB)\tmacro_expand_crate\n"
+                       "time:   0.300; rss:   58MB ->   70MB (  +12MB)\ttype_check_crate\n"
+                       "macro-stats node!                             12        340       28.3      14000     1166.7\n")
+        passes, macros = compile.timings(output)
+        self.assertEqual(passes, {"expand": 0.12, "type check": 0.3})
+        self.assertEqual(macros["node!"], (12, 340, 14000))
 
 
 class NamesTest(unittest.TestCase):

@@ -139,13 +139,31 @@ def look_here(cases: dict[str, Case], phases: dict[str, dict[str, float]],
     return [line[:1].upper() + line[1:] for line in odd + common + heavy]
 
 
-def assemble(meta: dict[str, object], cases: dict[str, Case]) -> Summary:
+def compile_findings(compiled: dict[str, object] | None) -> list[str]:
+    """What stands out in node!'s compile times: the dearest form and where its time goes."""
+    if not compiled:
+        return []
+    forms: dict[str, dict[str, object]] = compiled["forms"]  # type: ignore[assignment]
+    if not forms:
+        return []
+    uses: dict[str, int] = {f: int(str(v["invocations"])) for f, v in forms.items()}
+    per_use: dict[str, float] = {f: float(str(v["check_ms"])) / uses[f] for f, v in forms.items()}
+    dearest: str = max(per_use, key=lambda f: per_use[f])
+    passes: dict[str, float] = forms[dearest]["check_passes_ms"]  # type: ignore[assignment]
+    top: str = max(passes, key=lambda p: passes[p]) if passes else "?"
+    cheapest: float = min(per_use.values())
+    return [f"node! takes {cheapest:.2f}–{per_use[dearest]:.2f} ms to check an invocation; {dearest} costs most, its"
+            f" largest share in {top} ({passes.get(top, 0.0) / uses[dearest]:.2f} ms)."]
+
+
+def assemble(meta: dict[str, object], cases: dict[str, Case], compiled: dict[str, object] | None = None) -> Summary:
     phases: dict[str, dict[str, float]] = mean_shares(cases, "phases")
     functions: list[dict[str, object]] = hot_functions(cases, 25)
     return {
-        "schema": 1, "meta": meta, "cases": cases,
+        "schema": 1, "meta": meta, "cases": cases, "compile": compiled or {},
         "derived": {
             "phases": phases, "kinds": mean_shares(cases, "kinds"), "functions": functions,
-            "per_case": per_case(cases), "look_here": look_here(cases, phases, functions),
+            "per_case": per_case(cases),
+            "look_here": look_here(cases, phases, functions) + compile_findings(compiled),
         },
     }

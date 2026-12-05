@@ -134,6 +134,38 @@ def case_functions(summary: Summary, case: str, top: int = 12) -> str:
     return svg.bars(items, share, label=f"{case}: functions by share of instructions")
 
 
+def compile_forms(summary: Summary) -> dict[str, dict[str, object]]:
+    compiled: dict[str, object] = summary.get("compile") or {}  # type: ignore[assignment]
+    return compiled.get("forms", {})  # type: ignore[return-value]
+
+
+def per_use(row: dict[str, object], key: str) -> float:
+    return float(str(row[key])) / int(str(row["invocations"]))
+
+
+def compile_rows(summary: Summary) -> list[list[str]]:
+    """One row a form of node!: what checking and building one invocation costs, and what it expands to."""
+    rows: list[list[str]] = [["form", "check, ms", "expand", "type check", "borrow check", "release build, ms",
+                              "expands to, lines", "bytes"]]
+    for form, row in compile_forms(summary).items():
+        passes: dict[str, float] = row["check_passes_ms"]  # type: ignore[assignment]
+        uses: int = int(str(row["invocations"]))
+        rows.append([f"{form}: {row['what']}", f"{per_use(row, 'check_ms'):.2f}",
+                     *(f"{passes.get(p, 0.0) / uses:.2f}" for p in ("expand", "type check", "borrow check")),
+                     f"{per_use(row, 'release_ms'):.2f}", f"{float(str(row['expansion_lines'])):,.0f}",
+                     count(float(str(row["expansion_bytes"])))])
+    return rows
+
+
+def compile_chart(summary: Summary) -> str:
+    forms: dict[str, dict[str, object]] = compile_forms(summary)
+    items: list[tuple[str, float, str]] = sorted(
+        ((form, per_use(row, "check_ms"), f"{form}: {row['what']}\n{per_use(row, 'check_ms'):.2f} ms to check,"
+          f" {per_use(row, 'release_ms'):.2f} ms to build in release, an invocation")
+         for form, row in forms.items()), key=lambda item: -item[1])
+    return svg.bars(items, lambda v: f"{v:.2f} ms", label="Milliseconds to check one node! invocation, by form")
+
+
 def html_table(rows: list[list[str]], names: int = 1) -> str:
     head: str = "".join(f"<th>{escape(c)}</th>" for c in rows[0])
     body: str = "".join("<tr>" + "".join(f"<td{' class=name' if i < names else ''}>{escape(c)}</td>"
@@ -177,6 +209,8 @@ def write(summary: Summary, out: Path) -> None:
         figures["locked"] = phase_chart(summary, "locked", "Share of locked instructions by phase and case")
         figures["misses"] = phase_chart(summary, "l1_misses", "Share of L1 misses by phase and case")
         figures["functions"] = function_chart(summary)
+    if compile_forms(summary):
+        figures["compile"] = compile_chart(summary)
     for name, chart in figures.items():
         (charts / f"{name}.svg").write_text(svg.standalone(chart), encoding="utf-8", newline="\n")
 
@@ -198,6 +232,14 @@ def write(summary: Summary, out: Path) -> None:
                         f"<div class=scroll>{figures['locked'].replace('<!--style-->', '')}</div>")
         sections.append("<h2>L1 misses</h2><p class=note>Simulated by callgrind for this machine's caches.</p>"
                         f"<div class=scroll>{figures['misses'].replace('<!--style-->', '')}</div>")
+    if compile_forms(summary):
+        units: object = summary["compile"]["units"]  # type: ignore[index]
+        sections.append("<h2>Compiling node!</h2><p class=note>Each form compiled in a crate of "
+                        f"{escape(str(units))} copies against one without them, per invocation; check is `cargo check`,"
+                        " split by rustc's own timings, and the release build adds code generation. Expansion is the"
+                        " lines and bytes node! writes out for the compiler.</p>"
+                        f"<div class=scroll>{figures['compile'].replace('<!--style-->', '')}</div>"
+                        + html_table(compile_rows(summary)))
     details: list[str] = []
     for name in cases:
         inner: list[str] = []
@@ -226,6 +268,9 @@ def write(summary: Summary, out: Path) -> None:
         md += ["## Where the instructions go", "", "![Share of instructions by phase and case](charts/phases.svg)", "",
                "## Hottest functions", "", "![Functions by mean share of instructions](charts/functions.svg)", "",
                "## Locked instructions", "", "![Share of locked instructions by phase and case](charts/locked.svg)", ""]
+    if compile_forms(summary):
+        md += ["## Compiling node!", "", "Per invocation, from a crate of many copies of each form against one without.",
+               "", "![Milliseconds to check one node! invocation](charts/compile.svg)", "", md_table(compile_rows(summary)), ""]
     (out / "report.md").write_text("\n".join(md), encoding="utf-8", newline="\n")
 
 
@@ -298,6 +343,15 @@ def write_diff(base: Summary, branch: Summary, out: Path) -> None:
     for function, changes in sorted(moved.items(), key=lambda kv: -abs(sum(kv[1])))[:15]:
         at: int = max(range(len(changes)), key=lambda i: abs(changes[i]))
         movers.append([display(function), f"{sum(changes) / len(traced):+.1%}", f"{changes[at]:+.1%}", traced[at]])
+    compiled: list[list[str]] = [["form", "check, ms", "release build, ms", "expands to, lines"]]
+    a_forms: dict[str, dict[str, object]] = compile_forms(base)
+    b_forms: dict[str, dict[str, object]] = compile_forms(branch)
+    for form in a_forms:
+        if form in b_forms:
+            ra: dict[str, object] = a_forms[form]
+            rb: dict[str, object] = b_forms[form]
+            compiled.append([form] + [f"{per_use(ra, k):.2f} → {per_use(rb, k):.2f}" for k in ("check_ms", "release_ms")]
+                            + [f"{float(str(ra['expansion_lines'])):,.0f} → {float(str(rb['expansion_lines'])):,.0f}"])
     a_meta: dict[str, object] = base["meta"]  # type: ignore[assignment]
     b_meta: dict[str, object] = branch["meta"]  # type: ignore[assignment]
     title: str = f"{b_meta['label']} against {a_meta['label']}"
@@ -313,7 +367,9 @@ def write_diff(base: Summary, branch: Summary, out: Path) -> None:
                     if chart else "")
                  + (f"<h2>Functions that moved most</h2><p class=note>Change in a function's instructions as a share of"
                     f" the base's total, the mean over cases and the largest.</p>{html_table(movers)}"
-                    if len(movers) > 1 else "") + "</main></body></html>\n")
+                    if len(movers) > 1 else "")
+                 + (f"<h2>Compiling node!</h2><p class=note>Milliseconds an invocation, base → branch.</p>"
+                    f"{html_table(compiled)}" if len(compiled) > 1 else "") + "</main></body></html>\n")
     (out / "diff.html").write_text(html, encoding="utf-8", newline="\n")
     md: list[str] = ["<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->", "<!-- SPDX-License-Identifier: MPL-2.0 -->",
                      "", f"# {title}", "", note, "", md_table(rows), ""]
@@ -321,4 +377,6 @@ def write_diff(base: Summary, branch: Summary, out: Path) -> None:
         md += ["![Change in instructions by phase](charts/diff-phases.svg)", ""]
     if len(movers) > 1:
         md += ["## Functions that moved most", "", md_table(movers), ""]
+    if len(compiled) > 1:
+        md += ["## Compiling node!", "", md_table(compiled), ""]
     (out / "diff.md").write_text("\n".join(md), encoding="utf-8", newline="\n")

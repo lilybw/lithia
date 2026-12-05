@@ -5,7 +5,8 @@
 """Profiles lithia's engine on the harness's cases and writes a report of where its time goes.
 
   run.py [--engine REF] [--against REF] [--label NAME] [--cases A,B | --quick] [--cpus 1,2]
-             [--stages times,trace,allocations,threads] [--repeats N] [--mimalloc] [--machine NAME]
+             [--stages times,trace,allocations,threads,compile] [--units N] [--repeats N]
+             [--mimalloc] [--machine NAME]
              [--lock FILE] [--out DIR] [--publish DIR] [--fresh]
   run.py diff BASE_DIR BRANCH_DIR [--out DIR]
   run.py report DIR
@@ -14,7 +15,7 @@ Without --engine it profiles this checkout's engine; with it, REF's, in a worktr
 profiles REF too and adds a diff of this engine against it. Each case is timed natively at each CPU
 count, traced under callgrind (instructions, cache misses, mispredicted branches, locked instructions,
 by phase and function), traced under DHAT (allocations by the line that asked), and measured for
-kernel time and thread switches. Results go to DIR (target/profiling/<label>/ by default): raw files,
+kernel time and thread switches; and node!'s forms are compiled in a probe crate of --units copies each. Results go to DIR (target/profiling/<label>/ by default): raw files,
 measurements.json, summary.json, report.html, report.md and charts/. --publish copies the report,
 summary and charts into another folder, such as a research hub's. `report` renders DIR again from
 what it measured, after the phase rules change; `diff` compares two such folders. See README.md.
@@ -31,14 +32,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from suite import callgrind, dhat, report, threads, times  # noqa: E402
+from suite import callgrind, compile, dhat, report, threads, times  # noqa: E402
 from suite.build import ROOT, engine, git, harness  # noqa: E402
 from suite.config import CASES, QUICK, TIMED_ONLY, counts  # noqa: E402
 from suite.summary import Case, Summary, assemble  # noqa: E402
 
-STAGES: list[str] = ["times", "trace", "allocations", "threads"]
+STAGES: list[str] = ["times", "trace", "allocations", "threads", "compile"]
 VALUED: set[str] = {"--engine", "--against", "--label", "--cases", "--cpus", "--stages", "--repeats", "--machine",
-                    "--lock", "--out", "--publish"}
+                    "--lock", "--out", "--publish", "--units"}
 FLAGS: set[str] = {"--quick", "--mimalloc", "--fresh"}
 
 
@@ -110,6 +111,9 @@ def measure(argv: list[str], ref: str | None, label: str, out: Path) -> Path:
             for case in traced:
                 print(f"  {stage} {case}", flush=True)
                 module.run(binary, case, raw, lock)
+    if "compile" in stages:
+        measured["compile"] = compile.measure(tree, work, list(compile.FORMS), int(option(argv, "--units") or 200),
+                                              repeats, lock)
     measured["meta"] = {
         "label": label, "engine": ref or "this checkout", "commit": commit,
         "machine": option(argv, "--machine") or slug(platform.node().split(".")[0]),
@@ -142,7 +146,7 @@ def render(out: Path) -> Summary:
             case["trace"] = callgrind.per_iteration(binary, raw, name, locked)
         if "allocations" in stages and all((raw / f"{name}-{n}.dhat").exists() for n in counts(name)):
             case["allocations"] = dhat.per_iteration(raw, name)
-    summary: Summary = assemble(meta, cases)
+    summary: Summary = assemble(meta, cases, measured.get("compile"))  # type: ignore[arg-type]
     (out / "summary.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
     report.write(summary, out)
     print(f"profile: report at {out / 'report.html'}", flush=True)

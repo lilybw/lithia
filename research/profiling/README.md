@@ -28,10 +28,14 @@ Every case of the harness in `crates/compare`, built in release with line tables
 | `trace` | callgrind on one CPU, with cache and branch simulation and per-instruction counts | instructions, L1 and last-level misses, mispredicted branches and locked instructions, by phase, kind and function | Linux with valgrind and binutils |
 | `allocations` | DHAT on one CPU | allocations and bytes by the lithia function and line that asked for them | Linux with valgrind |
 | `threads` | the process's rusage | CPU time in user code and in the kernel, thread switches | Linux, macOS |
+| `compile` | a probe crate of many copies of each form of `node!`, built with rustc's own timings | milliseconds to check and to build one invocation, split into expansion, type checking and borrow checking; the lines and bytes it expands to | anywhere |
 
 Traced figures are one iteration's: each case runs at a short and a long fixed count and the difference
 is divided out, so set-up and tear-down cancel. `parallel` is only timed, its point being many cores.
-Stages a machine cannot run are skipped and named in the report.
+Stages a machine cannot run are skipped and named in the report. The compile stage builds the probe with
+`RUSTC_BOOTSTRAP=1` for rustc's `-Z time-passes` and `-Z macro-stats` on the stable toolchain; only the probe
+is built so, and the timings are the fastest of the repeats, the probe against the same functions without
+the copies.
 
 | option | does |
 |---|---|
@@ -39,7 +43,8 @@ Stages a machine cannot run are skipped and named in the report.
 | `--against REF` | profiles REF as well and writes `diff.html`: this engine against REF's |
 | `--cases A,B` / `--quick` | picks cases; `--quick` takes `deep`, `broad`, `avoidable`, `create`, `store` and `cell-outputs` |
 | `--cpus 1,2,8` | CPU counts for times and threads; by default 1 and every logical CPU |
-| `--stages times,trace` | picks stages; by default all four |
+| `--stages times,trace` | picks stages; by default all five |
+| `--units N` | copies of each form in the compile probe (200) |
 | `--repeats N` | repeats of each timing (3) |
 | `--mimalloc` | builds the harness on mimalloc |
 | `--lock FILE` | holds FILE's lock around every build and run, so measurements on a shared machine take turns (or `LITHIA_PROFILE_LOCK`) |
@@ -66,6 +71,9 @@ quarter of that.
   for the full name, its share of locked instructions and the case it weighs most in.
 - **Locked instructions** and **L1 misses** are the same heatmap for atomics and locks, which cost far more
   than their count when cores share a line, and for simulated cache misses.
+- **Compiling node!** ranks the forms by what checking one invocation costs, and splits it into expansion
+  (the macro itself), type checking and borrow checking of what it wrote, beside the release build and
+  the expansion's size. Expansion that is a small share points at the generated code, not the macro.
 - **Each case** opens to its own hottest functions and its allocation sites.
 - **diff.html**, from `--against` or `diff`, shows each case's time as a ratio (≈ where the ranges overlap,
   which is within noise) and instructions as a change, and a heatmap of where instructions moved: blue
@@ -94,7 +102,7 @@ earlier results again with the new rules.
 | `run.py` | the command |
 | `suite/config.py` | default cases and counts, and the phase and kind rules |
 | `suite/build.py` | the engine's checkout, the harness built on it, the machine's lock |
-| `suite/times.py`, `suite/callgrind.py`, `suite/dhat.py`, `suite/threads.py` | the four stages |
+| `suite/times.py`, `suite/callgrind.py`, `suite/dhat.py`, `suite/threads.py`, `suite/compile.py` | the five stages |
 | `suite/summary.py` | shares across cases, the hottest functions, the findings |
 | `suite/report.py`, `suite/svg.py` | the report and its charts |
 | `test_suite.py` | tests of the readers and charts, run by `check.py` |
