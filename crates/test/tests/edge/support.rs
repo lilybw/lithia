@@ -406,6 +406,24 @@ async fn a_new_writer_holds_again_what_support_let_go_of() {
 }
 
 #[lithia::test]
+async fn a_writer_cycle_is_let_go_once_its_source_loses_its_last_handle() {
+    let base: usize = lithia::test::live_nodes().await;
+    let x: SourceNode<u32> = node!(0);
+    let d: DerivedNode<u32> = node!(|x| *x.get() + 1);
+    // Writes `x`: support flows round `x`, `d`, `w`, so the check at `x` meets `w`, which `x` supports.
+    let w: DerivedNode<()> = node!(|d| {
+        if *d.get() > 5 {
+            x.set(0);
+        }
+    });
+    lithia::flush().await;
+    drop((d, w));
+    assert_eq!(lithia::test::live_nodes().await, base + 3, "support let go of what the source reaches");
+    drop(x); // nothing anchors the cycle: support lets go of `d` and `w`, which frees them all (spec §10.1)
+    assert_eq!(lithia::test::live_nodes().await, base);
+}
+
+#[lithia::test]
 async fn a_scoped_node_that_is_an_anchor_again_holds_what_depends_on_it() {
     let base: usize = lithia::test::live_nodes().await;
     let a: SourceNode<u32> = node!(1);

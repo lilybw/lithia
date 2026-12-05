@@ -421,6 +421,13 @@ MUTATIONS: list[Mutation] = [
         "        if false {",
         "edge", "an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached",
     ),
+    Mutation(
+        "L1", "A starting point's check trusts what support holds though a node writes another",
+        "crates/lithia/src/lifetime/support.rs",
+        "let mut exact: Search = Search::new(!ANY_WRITER.load(Ordering::SeqCst), Some(START_BUDGET));",
+        "let mut exact: Search = Search::new(true, Some(START_BUDGET));",
+        "edge", "a_writer_cycle_is_let_go_once_its_source_loses_its_last_handle",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
