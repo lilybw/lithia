@@ -105,9 +105,10 @@ As designed, with these differences:
 - **The quiet checks** (`exec/model.rs`'s `quiet`, which loom models wait on, and `testing/settled.rs`, behind
   `lithia::test::settled`) now test the waves first and then take each node's scheduling lock; they tested
   the nodes first. With the first build, loom model `a_node_an_unframed_write_has_yet_to_reach_is_not_quiet`
-  failed: `c` read 3 after `quiet(&c)` had returned true, though `c`'s run had committed 13 before. Traced:
-  `quiet` found `c` idle under its lock before `b` released it, then found the wave settled through its
-  dropped epoch (`Weak::strong_count`, which neither loom nor a happens-before relation sees), so nothing
+  failed: `c` read 3 after `quiet(&c)` had returned true, though `c`'s run had committed 13 and its epoch
+  had settled before (a trace of the failing interleaving). So `quiet` must have found `c` idle under its
+  lock before `b` released it, then the wave settled through its dropped epoch (`Weak::strong_count`, which
+  neither loom nor a happens-before relation sees), and nothing
   ordered the model thread's read of `c` after `c`'s commit, and a read that takes no lock may then return
   the older word. BASE passed only because its reads lock the cell, which loom orders after the commit's
   unlock (BASE also passes at four preemptions, 249 834 interleavings). Taking the nodes' locks after the
