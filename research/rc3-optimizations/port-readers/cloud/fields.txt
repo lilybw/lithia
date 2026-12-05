@@ -1,0 +1,13 @@
+The harness's fields series (a store of P fields, one reader each; a write of one field, then a flush),
+one CPU, two runs of each binary interleaved (BASE, branch, BASE, branch); medians in ns, with
+each binary's fastest and slowest sample over both runs, and allocations per write.
+
+| P | BASE median | BASE range | branch median | branch range | ratio | allocations |
+|---:|---:|---:|---:|---:|---:|---|
+| 1 | 1251 | 1234-1722 | 1246 | 1231-1267 | 1.00 | 7 -> 7 |
+| 2 | 1295 | 1287-1321 | 1274 | 1257-1306 | 0.98 | 7 -> 7 |
+| 4 | 1408 | 1399-1436 | 1308 | 1298-1329 | 0.93 | 8 -> 7 |
+| 8 | 1655 | 1636-1841 | 1415 | 1409-1473 | 0.85 | 10 -> 8 |
+| 16 | 2029 | 2016-2055 | 1583 | 1568-1598 | 0.78 | 11 -> 8 |
+| 32 | 2786 | 2759-2817 | 1969 | 1960-2003 | 0.71 | 12 -> 8 |
+| 62 | 4283 | 4238-4362 | 2645 | 2619-2724 | 0.62 | 13 -> 8 |
