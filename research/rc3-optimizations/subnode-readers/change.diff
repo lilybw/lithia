@@ -536,7 +536,7 @@ index c919251..05874c3 100644
    while it ran that changed two or more of the ports it reads, of which its body may have read part
    (`PartRead`). All three are off (`{}`, `FALSE`) in every model but the `MCOutputs…` ones.
 +- writes filtered at the parent (constant `ParentFilter`, spec 7.6; research/rc3-optimizations,
-+  port-readers): a source keeps each subscriber's read mask, and a write frames and releases only the
++  subnode-readers): a source keeps each subscriber's read mask, and a write frames and releases only the
 +  children reading a port it changed (`Reach`, `Kids`), through the same list for its framing and its
 +  release, first or framed again by a link or a seed; a write of a node that tells reaches every child,
 +  since the model's `Tell` may raise a carry after framing (the engine filters only writes that told
@@ -567,7 +567,7 @@ index c919251..05874c3 100644
  minus writes that change none of its ports. `MCPorts` with its writes racing instead of deferred ran
  28 minutes without finishing or failing; it is a candidate for `extended.yml`.
  
-+Filtering writes at the parent (`ParentFilter`, 2026-12-05; research/rc3-optimizations, port-readers)
++Filtering writes at the parent (`ParentFilter`, 2026-12-05; research/rc3-optimizations, subnode-readers)
 +found no fault. Its models explore fewer states than their twins without it (`MCPortsReachCut` 44 665
 +against `MCPortsCut`'s 105 321): the releases to readers of unchanged ports are gone. Undoing its rules:
 +

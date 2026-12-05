@@ -1,55 +1,55 @@
 <!-- SPDX-FileCopyrightText: 2026 lithia Authors -->
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 
-# port-readers (O11): a write reaches only the readers of the ports it changed
+# subnode-readers (O11): a write reaches only the readers of the sub-nodes it changed
 
-Branch `research/rc3-optimizations/port-readers`, from `BASE` (`8ecc78c`).
+Branch `research/rc3-optimizations/subnode-readers`, from `BASE` (`8ecc78c`).
 
 ## Hypothesis
 
-A write to a node with ports gathers every subscriber (`Sched::children`, which upgrades each child's
+A write to a node with sub-nodes gathers every subscriber (`Sched::children`, which upgrades each child's
 `Weak`), frames them all when its region is framed, and releases them all; each child then locks its
-scheduling lock and tests, in `Ports::stamp_for`, whether a port it reads changed (spec §7.6). For a
-reader of an unchanged port the answer is no, and the visit is wasted.
+scheduling lock and tests, in `Ports::stamp_for`, whether a sub-node it reads changed (spec §7.6). For a
+reader of an unchanged sub-node the answer is no, and the visit is wasted.
 
 - **Evidence** (profile 2 and 4, hotspots): in `store` the release visits all 128 readers, of which 4
   read the written field. `Subscribers::live` upgrades each (6 837 instructions per write),
   `release_children` and `Ports::stamp_for` test each (17 685): about 218 instructions per reader of an
-  unchanged port, 1 359 when framed. `subscriber-list` (O20) and `reader-stamp` (R4) found the
+  unchanged sub-node, 1 359 when framed. `subscriber-list` (O20) and `reader-stamp` (R4) found the
   upgrade and the loop are what is left of the walk, and that only a filter at the parent removes them.
-- **Expected:** a write to one port of a 62-port store with one reader per port, about 24 k instructions
+- **Expected:** a write to one sub-node of a 62-store of sub-nodes with one reader per sub-node, about 24 k instructions
   at `BASE`, to about 12.5 k; `store` −40% or more (58.9 k instructions per iteration at `BASE`, of which
   124 unchanged readers × 218 ≈ 27 k are the visits this removes); `store-outputs` likewise, since a source
   output's write goes the same way; `store-all`, `store-split`, `create`, `cell` and the cases without
-  ports within noise. Allocations per `store` write fall with the children list's size (`children-reserve`
+  sub-nodes within noise. Allocations per `store` write fall with the children list's size (`children-reserve`
   found it grows by doubling past two).
 - **Disproved** if `store` falls by less than 20% in instructions.
 
 ## Design
 
-- **The mask beside the subscriber.** `Subscribers` keeps, with each child's id and `Weak`, the ports
-  it reads of this node: its `Read` mask for a node with ports, `PortSet::ALL` otherwise (a child reading
-  the whole node, or any child of a node without ports). The link stores it when it subscribes.
-- **A write carries the ports it changed.** `Node::commit` returns the change's ports with its stamp,
-  and a batch records them with each write (`place.rs` records an output's port). Writes of one node in
-  a batch are merged as now, their ports united.
+- **The mask beside the subscriber.** `Subscribers` keeps, with each child's id and `Weak`, the sub-nodes
+  it reads of this node: its `Read` mask for a node with sub-nodes, `PortSet::ALL` otherwise (a child reading
+  the whole node, or any child of a node without sub-nodes). The link stores it when it subscribes.
+- **A write carries the sub-nodes it changed.** `Node::commit` returns the change's sub-nodes with its stamp,
+  and a batch records them with each write (`place.rs` records an output's sub-node). Writes of one node in
+  a batch are merged as now, their sub-nodes united.
 - **The parent filters.** `deliver_framed` asks a written plain source (`Kind::Source`, the only kind
-  whose writes the filter covers) for the subscribers whose mask meets the ports its writes changed,
+  whose writes the filter covers) for the subscribers whose mask meets the sub-nodes its writes changed,
   before upgrading any. That one list is framed and released, so a counted release still reaches
   exactly the children its framing counted (spec §7.2). A write whose delivery told a status change
   (`Header::tell`) reaches every child, as now.
-- **A wave keeps its ports.** An unframed write's wave records the ports, so a link or a seed that
+- **A wave keeps its sub-nodes.** An unframed write's wave records the sub-nodes, so a link or a seed that
   frames it again (Case N) frames and releases the same readers.
 - **Left out:** a derived node's own releases. Its counted releases must reach every child framing
   counted, and framing runs before the run knows what it changes; only its uncounted releases could
-  filter, which needs each run's changed ports carried through its served records. A second step, if
+  filter, which needs each run's changed sub-nodes carried through its served records. A second step, if
   this one holds.
 
 ## Guarantees
 
-- **§7.6, a reader of some ports reruns only when one of them changed.** Kept: the parent's filter
-  drops only children for which `stamp_for` would hand no change of this write's ports. A child that has
-  not yet seen an older change of its ports (where `stamp_for` hands that change) is reached by that
+- **§7.6, a reader of some sub-nodes reruns only when one of them changed.** Kept: the parent's filter
+  drops only children for which `stamp_for` would hand no change of this write's sub-nodes. A child that has
+  not yet seen an older change of its sub-nodes (where `stamp_for` hands that change) is reached by that
   change's own release, which met its mask.
 - **§7.2, framing and releasing.** Kept: framing and the release share one list, first and again. A
   child a write no longer frames is one whose run it never waited for, which is the point.
@@ -59,9 +59,9 @@ reader of an unchanged port the answer is no, and the visit is wasted.
 - **§11.4 steps 2 and 4.** The filter runs under the parent's scheduling lock, where the list is
   gathered now; no lock is added.
 - **TLA+.** A constant `ParentFilter` in `Scheduling.tla`, off in every existing model, filters each
-  write's framing and release, first and again, by the child's read ports; a new invariant
+  write's framing and release, first and again, by the child's read sub-nodes; a new invariant
   `WritesReachReaders` states it. New models turn it on over `MCPorts`, `MCPortsCut`, `MCPortsRecover`
-  and `MCCutOutside` with ports (Case N); every old count must hold. Each new rule is undone once to
+  and `MCCutOutside` with sub-nodes (Case N); every old count must hold. Each new rule is undone once to
   show a property fails.
 
 ## As built
@@ -70,23 +70,23 @@ Engine commits `98a73fc` and `8faadc9`, TLA+ commit `4de0173`.
 
 - `Subscribers` holds a `Subscriber { child, reads }` per id; `Subscribers::reading(changed)` tests each
   entry's `reads` against `changed` before upgrading it, and prunes a freed one only when it visits it;
-  `live` is unchanged, and `Sched::children_reading` calls it when `changed` is every port, so releases
+  `live` is unchanged, and `Sched::children_reading` calls it when `changed` is every sub-node, so releases
   that filter nothing pay no test (`8faadc9`: the first build's test in `live` cost the cases without
-  ports 0.4–1.8% in instructions).
+  sub-nodes 0.4–1.8% in instructions).
 - `link_entries` stores the child's `Read` mask for that parent, or `PortSet::ALL`.
-- `Node::commit` returns `(Stamp, PortSet)`; `record_write` and `Batch::writes` carry the ports;
-  `deliver_framed` unites a node's ports over its writes in the batch (`upgrade_writes`), widens them to
-  every port when the delivery told a status or the node is not a plain source, and `written_children`
-  gathers `children_reading(ports)` for both its framing and its release, recording the ports in the wave.
-- `link` and `reframe_for_seed` gather each taken wave's readers by its ports (`with_readers`).
+- `Node::commit` returns `(Stamp, PortSet)`; `record_write` and `Batch::writes` carry the sub-nodes;
+  `deliver_framed` unites a node's sub-nodes over its writes in the batch (`upgrade_writes`), widens them to
+  every sub-node when the delivery told a status or the node is not a plain source, and `written_children`
+  gathers `children_reading(ports)` for both its framing and its release, recording the sub-nodes in the wave.
+- `link` and `reframe_for_seed` gather each taken wave's readers by its sub-nodes (`with_readers`).
 - A unit test (`a_change_visits_only_the_subscribers_reading_it`) checks that a reader of an unchanged
-  port is neither upgraded nor pruned.
+  sub-node is neither upgraded nor pruned.
 
 TLA+ (`docs/tla/README.md`, the `ParentFilter` table): the constant filters `DelivFr`, the plan's release
 at `FrameEnd` (`RelToW`), the unframed release in `W_Deliver`, and the waves framed again by `LinkAll` and
 `SeedStep`; writes of a node in `Tells` are never filtered, since the model's `Tell` may raise a carry
 after framing (the engine filters only a delivery that told nothing). `WritesReachReaders` says every
-release of a write of a source carries a change of a port its child reads (`SeesChange`).
+release of a write of a source carries a change of a sub-node its child reads (`SeesChange`).
 
 ## Results
 
@@ -100,7 +100,7 @@ New models, each passing every invariant of its twin plus `WritesReachReaders`:
 | `MCPortsReach` (`MCPorts` with the filter) | 6 575 | 55 | 5 s |
 | `MCPortsReachCut` (`MCPortsCut`) | 44 665 | 33 | 19 s |
 | `MCPortsReachRecover` (`MCPortsRecover`) | 1 102 | 41 | 2 s |
-| `MCPortsReachLink` (`MCCutOutside` with ports) | 277 236 | 46 | 74 s |
+| `MCPortsReachLink` (`MCCutOutside` with sub-nodes) | 277 236 | 46 | 74 s |
 
 Undoing each rule (`tla_mutations.py` S64–S67): no filter fails `WritesReachReaders` on `MCPortsReachCut`
 (8 states); framing every child while releasing the filtered list fails `NoStuckWait` on `MCPortsReach`
@@ -116,10 +116,10 @@ the same in kernel and libc (28.0 M); a subscriber entry grew from 16 to 24 byte
 size of a node's allocation (the effect R3 found in the other direction).
 
 Where `store` went ([cloud/store-phases.txt](cloud/store-phases.txt), callgrind per iteration): releases
-and decide 13 590 → 3 054, ports 7 217 → 436 (`stamp_for` leaves the profile), the delivery and
+and decide 13 590 → 3 054, sub-nodes 7 217 → 436 (`stamp_for` leaves the profile), the delivery and
 framing walk 9 878 → 6 116. What is left of the walk is the map's `extract_if` over all 128 entries,
 3 236 instructions (6 837 at `BASE`, when it also upgraded every child): about 25 per reader of an
-unchanged port, against about 180 at `BASE`.
+unchanged sub-node, against about 180 at `BASE`.
 
 **Time** ([cloud/ab.json](cloud/ab.json), five interleaved repeats): `store` 8.9 → 5.7 µs at one CPU
 (fastest-to-slowest 8.75–9.48 against 5.64–7.16 µs, ratio 0.64) and 9.0 → 5.7 µs at two (8.77–12.04
@@ -130,16 +130,16 @@ against 5.67–10.46, overlapping, so within noise there); `store-outputs` 8.9 �
 **The fields series** ([cloud/fields.txt](cloud/fields.txt), the harness's `--case fields`, a store of P
 fields with one reader each, two interleaved runs per binary): at P = 62 a write costs 4 283 → 2 645 ns
 (ranges 4 238–4 362 against 2 619–2 724), at 32 2 786 → 1 969, at 8 1 655 → 1 415, at 1 unchanged;
-allocations 13 → 8 at 62 ports, 8 from 4 ports on. The slope, about 49 ns per field at `BASE`, is about
+allocations 13 → 8 at 62 sub-nodes, 8 from 4 sub-nodes on. The slope, about 49 ns per field at `BASE`, is about
 23 ns here: the per-entry test and the map walk, plus the store's larger value.
 
 ## Conclusion
 
 **Adopt.** The hypothesis holds: `store` falls by 36.9% in instructions (disproved below 20%; expected
 40% or more, so slightly under the estimate) and by 36% in time at one CPU, `store-outputs` by 40.5% and
-35–37%; a 62-port write by 38% in time, with five allocations fewer. Cases without ports do not move once
+35–37%; a 62-sub-node write by 38% in time, with five allocations fewer. Cases without sub-nodes do not move once
 releases that filter nothing skip the test. The TLA+ models found no fault, and they now say what the
-engine promises: a write's framing and release reach the same readers, those of the ports it changed.
+engine promises: a write's framing and release reach the same readers, those of the sub-nodes it changed.
 
 Found on the way:
 
@@ -147,12 +147,12 @@ Found on the way:
   entry to test its mask. Grouping subscribers by mask (the entry's second step), or `subscriber-list`'s
   vector (O20), would cut that; they combine with this change, since the mask lives in the entry.
 - A derived node's releases are not filtered (`cell` does not move). Its uncounted releases could be,
-  by the ports its run changed; that needs those ports carried in its served records (spec §7.2), and a
+  by the sub-nodes its run changed; that needs those sub-nodes carried in its served records (spec §7.2), and a
   `ParentFilter` rule for `RelToC` in `Settle`, `CloseServed` and the run's releases.
 - The model filters no write of a node that tells: its `Tell` may raise a carry after framing, where the
   engine tells before. A finer model of where the engine tells would let it check the engine's rule
   (a delivery that told reaches every child; one that told nothing filters).
-- Spec §7.6 would gain a sentence (Reads): "A write reaches only the children reading a port it
+- Spec §7.6 would gain a sentence (Reads): "A write reaches only the children reading a sub-node it
   changed, unless it tells a status: they are framed and released, the others are not visited."
 - `reader-stamp` (R4) is worth trying again on top of this, as its conclusion said: a reader of an
-  output is now released only when one of its ports may have changed.
+  output is now released only when one of its sub-nodes may have changed.

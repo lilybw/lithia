@@ -24,8 +24,8 @@ paths taken every frame.
    `node!` takes none of the cells' constraints (scopes, restricted bodies, keyless identity), now or
    as a separate macro: lithia is for flexibility and ease of use, and constraining an established
    API is a bad idea. Optimizing constraints belong to lita's `process!` (the maintainer, 2026-12-03).
-3. **Ports in place of stores.** Ports so easy to use that a dedicated store is never wanted: a
-   "store" is any node with many ports, within the ports' limits (at most 62 today, no reactive
+3. **Sub-nodes in place of stores.** Sub-nodes so easy to use that a dedicated store is never wanted: a
+   "store" is any node with many sub-nodes, within the sub-nodes' limits (at most 62 today, no reactive
    nested fields).
 4. **Performance** of all of it profiled and tested, beside O1–O10.
 

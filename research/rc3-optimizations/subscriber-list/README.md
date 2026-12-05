@@ -110,7 +110,7 @@ children of one node no slower, the rerun of 10 000 faster. It belongs with `chi
 which sizes the children list from the same walk: with this list, `live` knows the exact count before it
 gathers (the list's length, marked entries included until the pass), so the two combine without
 conflict, and their gains on the store cases should add (O16 −2.9% on `store`, mostly allocator). O11,
-which stops releasing readers of unchanged ports at the parent, would remove the upgrades themselves for
+which stops releasing readers of unchanged sub-nodes at the parent, would remove the upgrades themselves for
 those readers.
 
 Found on the way: the upgrade per child per release is now the walk's cost: about 43 instructions a child,

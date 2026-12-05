@@ -6,8 +6,8 @@
 Phase 1's survey for the design track of this round ([README](../README.md), items 2 and 3): how other
 reactive systems give fields their own reactivity and one computation several outputs, and what each
 way costs per write, per reader, per node created and in memory. Read from documentation and source
-on 2026-12-04; the versions are in the first table. It continues the ports round's
-[survey](../../ports/survey/literature.md), which compared two families for lithia's ports; this one
+on 2026-12-04; the versions are in the first table. It continues the sub-nodes round's
+[survey](../../ports/survey/literature.md), which compared two families for lithia's sub-nodes; this one
 covers stores, collections and multiple outputs, and ends with candidate hypotheses L1–L9.
 
 ## Summary
@@ -16,18 +16,18 @@ covers stores, collections and multiple outputs, and ends with candidate hypothe
   (Solid, Vue, Svelte 5, MobX, deepSignal); (2) one value with a trigger per field path (Leptos,
   Dioxus 0.7); (3) a projection node per field with an equality cutoff (NgRx, Angular, Jotai,
   reselect, Sycamore, Incremental); (4) one value with a version per field (salsa, Glimmer's tags,
-  Bevy, and lithia's ports). Collections add a fifth: diffs as values with per-key dispatch
+  Bevy, and lithia's sub-nodes). Collections add a fifth: diffs as values with per-key dispatch
   (Incr_map, Reflex, futures-signals, Solid 2.0's projections).
 - **What an unaffected reader costs is what separates them.** In (1) and (2) a write never visits a
-  reader of another field; in (3) every projection reruns; in lithia's ports every child of the node
+  reader of another field; in (3) every projection reruns; in lithia's sub-nodes every child of the node
   is framed and released and settles unchanged, about 200 instructions each against about 4 000 for
-  a run (ports round, `versions`).
+  a run (sub-nodes round, `versions`).
 - **The per-key families pay at read and at first use instead:** a hash or dictionary lookup per read,
   and an allocation for the key's record and for each subscription the first time a field is read.
-  Leptos takes a store-wide write lock for every field lookup. lithia's ports allocate only at
+  Leptos takes a store-wide write lock for every field lookup. lithia's sub-nodes allocate only at
   creation and compute what a child reads at compile time, from its dependency list.
 - **Every system that keeps several outputs consistent commits them at once:** one value
-  (Incremental's tuples, salsa's tracked structs, lithia's ports), one flush (Solid 2.0's projections),
+  (Incremental's tuples, salsa's tracked structs, lithia's sub-nodes), one flush (Solid 2.0's projections),
   one frame (Reflex) or one timestamp (timely). Rx's `partition`, two filters over one source, keeps
   nothing consistent. Writes from one body to several lithia nodes would be Rx's case.
 - **Partial writes are cheapest as write sets.** Solid 2.0's setter records the keys it wrote and
@@ -38,7 +38,7 @@ covers stores, collections and multiple outputs, and ends with candidate hypothe
   dirties to the end (Dioxus), atoms per item that copy the array on every item write (Jotai), or
   diffs dispatched per key in O(changes · log readers) (Incr_map's `Lookup`, Reflex's `fan`).
 - **No surveyed store limits its fields, and none keeps a reader's fields as a bitset.** They pay a
-  hash map per object or per path instead (Dioxus' path keys are `u16`). lithia's 62-port bitset
+  hash map per object or per path instead (Dioxus' path keys are `u16`). lithia's 62-sub-node bitset
   makes a reader's test one mask, and its stamps already have any length: only the mask is bounded.
 - **Present state.** Solid 2.0.0 was released on 2026-11-17 (2.0.4 current); Vue 3.6, reworked on
   alien-signals, is at RC 18; MobX 7 removed every non-proxy path; Recoil's repository is archived,
@@ -70,14 +70,14 @@ covers stores, collections and multiple outputs, and ends with candidate hypothe
 
 ## lithia's reference costs
 
-From the [profile](profile.md) and the ports round's
+From the [profile](profile.md) and the sub-nodes round's
 [`versions`](../../ports/experiments/versions.md): a run costs 4 100–4 900 instructions; a node record
 is 984 bytes; creating a node costs about 47 000 instructions (79% of them support sweeps, O1) and 9.2
-allocations; a read about 19 ns and a handle clone about 20 ns (spec §15). A node with ports pays
-about 9 instructions per port stamped at a commit, about 200 per child reading only unchanged ports,
-8 bytes in its header, a 24-byte box and an `Arc` of 32 + 8 bytes per port; a child reading some
-ports of a parent pays a 24-byte box and 16 bytes per such parent. Anything a `Release` carries for
-ports costs every plain release 1.2–3% ([`parent-filter`](../../ports/experiments/parent-filter.md)).
+allocations; a read about 19 ns and a handle clone about 20 ns (spec §15). A node with sub-nodes pays
+about 9 instructions per sub-node stamped at a commit, about 200 per child reading only unchanged sub-nodes,
+8 bytes in its header, a 24-byte box and an `Arc` of 32 + 8 bytes per sub-node; a child reading some
+sub-nodes of a parent pays a 24-byte box and 16 bytes per such parent. Anything a `Release` carries for
+sub-nodes costs every plain release 1.2–3% ([`parent-filter`](../../ports/experiments/parent-filter.md)).
 
 ## 1. A subscription record per key, behind a proxy
 
@@ -176,13 +176,13 @@ the whole value, extracts the field and stops propagation when it is equal.
 Costs. *Field write:* one root write, then every live projection reruns (eagerly, or when next read
 for Angular's and NgRx's lazy ones). *Unaffected reader:* one projection run and comparison each: in
 lithia, a run of about 4 000 instructions. *Field reader:* reads its own node. *Creation and memory:*
-a full node per projected field. In the ports round, a projection per port cost 283 448 instructions
-per write of 1 of 64 ports against 25 683 with ports, and creating and dropping a node with its
+a full node per projected field. In the sub-nodes round, a projection per sub-node cost 283 448 instructions
+per write of 1 of 64 sub-nodes against 25 683 with sub-nodes, and creating and dropping a node with its
 readers about twice as much.
 
 ## 4. One value, a version per field
 
-**salsa, Glimmer, Bevy, lithia's ports.** The value stays whole; each field keeps the revision of its
+**salsa, Glimmer, Bevy, lithia's sub-nodes.** The value stays whole; each field keeps the revision of its
 last change, and a reader compares the revisions of the fields it read against the time it last ran.
 
 - **salsa 0.28.** Input structs: "Dependencies are recorded per field. If a query reads only
@@ -195,10 +195,10 @@ last change, and a reader compares the revisions of the fields it read against t
   (field ingredient, id) with that field's revision.
 - **Glimmer (Ember)** gives every tracked property a tag holding the global revision of its last
   change; a computation's validity is the largest revision among the tags it read, "combine[d] … by
-  just returning the largest validation ticket". lithia's `stamp_for`, the newest stamp among the ports
-  a child reads, is the same combination. **Bevy** keeps a change tick per component (ports survey).
-- **lithia** (spec §7.6) is the push form: a diff names the changed ports, each takes the commit's
-  stamp, and every child is framed and released as before, taking only the newest stamp of the ports
+  just returning the largest validation ticket". lithia's `stamp_for`, the newest stamp among the sub-nodes
+  a child reads, is the same combination. **Bevy** keeps a change tick per component (sub-nodes survey).
+- **lithia** (spec §7.6) is the push form: a diff names the changed sub-nodes, each takes the commit's
+  stamp, and every child is framed and released as before, taking only the newest stamp of the sub-nodes
   it reads.
 
 Costs. *Field write:* the diff (O(fields) comparisons) or, with a setter, none; a stamp per changed
@@ -239,14 +239,14 @@ N fields, R readers of the node, d path depth, m changed keys, k keyed readers.
 | 2. trigger per path (Leptos, Dioxus) | d + 1 lookups under a lock, a `Vec` | 0 for siblings; ancestors' readers rerun | path built and hashed | O(1) | map entry + 2 triggers | yes (one value) |
 | 3. projection (NgRx, Jotai, Incremental) | one write + R projection runs | one run each | own node | a node per field | a node | yes |
 | 4. version per field, pull (salsa, Glimmer) | stamp (+ diff) | 0 at write | dependency recorded | 8 B per field | 8 B | yes |
-| 4. version per field, push (lithia ports) | diff + ~9 instr per stamp | ~200 instr each | mask fixed at creation | +6.6% at 64 ports | 8 B + 16 B per partial parent | yes |
+| 4. version per field, push (lithia sub-nodes) | diff + ~9 instr per stamp | ~200 instr each | mask fixed at creation | +6.6% at 64 sub-nodes | 8 B + 16 B per partial parent | yes |
 | 5. keyed diffs (Incr_map `Lookup`, `fan`) | diff of m keys | O(log k) per changed key, 0 per reader | per-key node | O(1) | per key read | yes |
 
 **Benchmarks.** None found separates these mechanisms. js-framework-benchmark's *partial update*
 (every 10th row of 10 000) and *select row* are the closest to a field write and to keyed dispatch,
 but each framework's entry chooses its own mechanism, so its results compare frameworks, not
 mechanisms. Vue 3.5's figures above are the only published ones that measure a store mechanism
-against its predecessor; the ports round's tables are lithia's own, and the hypotheses below are to be
+against its predecessor; the sub-nodes round's tables are lithia's own, and the hypotheses below are to be
 measured the same way.
 
 **Tail latency.** Families 1 and 2 allocate on the first read or write of a field and grow hash maps
@@ -272,11 +272,11 @@ Values that readers may hold are never mutated in place unless the writer exclud
 Leptos mutate in place, under `&mut` database or a write lock that blocks readers. Solid 2.0 copies
 on write, the written object and its ancestors once per batch; Signal Forms and NgRx shallow-copy the
 parents; Jotai's `splitAtom` copies the whole array. lithia replaces values (spec §6.1), so a partial
-write clones the product of its ports. For large fields, persistent collections share structure:
+write clones the product of its sub-nodes. For large fields, persistent collections share structure:
 `imbl` clones by bumping a count, updates in O(log n), and updates in place when it is the sole owner,
 "about an order of magnitude faster". Spec §6.1 names the `im` crate, which has had no release since
 2022-04; `imbl` is the maintained fork. `Arc<T>`'s `PartialEq` holds two `Arc`s of one allocation
-"always equal" when `T: Eq`, so a port holding an unchanged `Arc` compares by its pointer, as
+"always equal" when `T: Eq`, so a sub-node holding an unchanged `Arc` compares by its pointer, as
 Incremental's default `phys_equal` cutoff does.
 
 ## 9. Multiple outputs
@@ -291,11 +291,11 @@ Incremental's default `phys_equal` cutoff does.
 | Reflex | `fan`/`EventSelector`; `splitDynPure` over a pair | one frame: events are simultaneous | not woken (`fan`) |
 | Solid 2.0 | `createProjection`: one function, many keyed leaves | one flush commits all | not visited (O(written)) |
 | Adapton | one value per thunk; several outputs as a tuple and projections | demand-driven repair | dirtied, repaired on demand |
-| lithia ports | a derived node's value is the product of its ports | one run, one value, one release | framed, ~200 instr, settled |
+| lithia sub-nodes | a derived node's value is the product of its sub-nodes | one run, one value, one release | framed, ~200 instr, settled |
 
 Three lessons hold across them. Outputs are consistent only where one commit publishes them all: no
-surveyed system makes several independent nodes consistent after the fact, which is why the ports
-round rejected a node per port. Where the outputs are fixed, a value with per-output versions or a
+surveyed system makes several independent nodes consistent after the fact, which is why the sub-nodes
+round rejected a node per sub-node. Where the outputs are fixed, a value with per-output versions or a
 tuple with projections suffices; where they are many and dynamic, a keyed dispatch (`fan`, `Lookup`,
 projections) replaces the projections. And timely's connection summary, which input may affect which
 output, is the only way any of them frames less than everything below a multi-output operator: it
@@ -305,47 +305,47 @@ is declared, and wrong declarations are wrong results.
 
 | option | field write | unaffected reader | creation and memory | consistent outputs | verdict |
 | --- | --- | --- | --- | --- | --- |
-| A. one value, diff, stamp per port (spec §7.6) | value cloned, diff over N ports, ~9 per stamp | ~200 instr | +8 B per node, 32 + 8N B, 16 B per partial parent | by construction | today's base |
-| A + write sets (L1) + framing by port (L2) | value cloned, written ports compared | a mask test, or nothing (L3) | as A | as A | recommended |
-| B. a node per port | one node written | 0 | N nodes of 984 B, N creations | no: needs a commit of several nodes | rejected in the ports round |
-| C. a projection per port | a write and N runs | a run, ~4 000 instr | twice A's | yes | the fallback and baseline |
-| D. subscriber lists per port in one node | as A | 0 | a list per port | as A | L3, only if L2 leaves a measurable rest |
+| A. one value, diff, stamp per sub-node (spec §7.6) | value cloned, diff over N sub-nodes, ~9 per stamp | ~200 instr | +8 B per node, 32 + 8N B, 16 B per partial parent | by construction | today's base |
+| A + write sets (L1) + framing by sub-node (L2) | value cloned, written sub-nodes compared | a mask test, or nothing (L3) | as A | as A | recommended |
+| B. a node per sub-node | one node written | 0 | N nodes of 984 B, N creations | no: needs a commit of several nodes | rejected in the sub-nodes round |
+| C. a projection per sub-node | a write and N runs | a run, ~4 000 instr | twice A's | yes | the fallback and baseline |
+| D. subscriber lists per sub-node in one node | as A | 0 | a list per sub-node | as A | L3, only if L2 leaves a measurable rest |
 
 The verdicts are this survey's recommendations for the culling; none is decided.
 
-- **Per-port cells or one value.** Keeping one value (families 2 and 4) is what makes a reader of
-  several ports, or of the whole node, consistent without extra work, and family 4 is the only one
+- **Per-sub-node cells or one value.** Keeping one value (families 2 and 4) is what makes a reader of
+  several sub-nodes, or of the whole node, consistent without extra work, and family 4 is the only one
   without per-read lookups or first-use allocations. It is lithia's already; what it lacks is family
   1's zero cost for unaffected readers, which L2 and L3 add without giving up the single value.
 - **Partial writes.** `pos.x.set(v)` is a write of the node, a run by spec §7.3 item 5: it clones the
-  value with one port replaced under the write lock, so concurrent port writes serialize like `update`
-  and lose nothing. The write knows its port, so it needs no diff (salsa's setter), and compares only
-  that port (Solid 2.0's write set): L1. Several ports in one draft make one write and one release,
+  value with one sub-node replaced under the write lock, so concurrent sub-node writes serialize like `update`
+  and lose nothing. The write knows its sub-node, so it needs no diff (salsa's setter), and compares only
+  that sub-node (Solid 2.0's write set): L1. Several sub-nodes in one draft make one write and one release,
   where several `set`s from a task lithia did not start make one batch each (spec §6.2). For small
-  `Copy` ports the clone is a copy of the struct; large ports want `imbl` or `Arc` fields (L9).
-- **Nested ports.** Leptos and Dioxus pay a path tree, hashing and an ancestor walk per read and
+  `Copy` sub-nodes the clone is a copy of the struct; large sub-nodes want `imbl` or `Arc` fields (L9).
+- **Nested sub-nodes.** Leptos and Dioxus pay a path tree, hashing and an ancestor walk per read and
   write for nesting. With a bitset, a nested literal can be flattened at compile time: each leaf a
-  port, an inner field's handle reading the mask of its leaves, a whole-field write stamping them
+  sub-node, an inner field's handle reading the mask of its leaves, a whole-field write stamping them
   (L4). It covers only what `node!` declares; a field of a type declared elsewhere stays one opaque
-  port, since there is no derive to see inside it.
-- **Collections.** Rows cannot be ports: ports are fixed at creation. A list stays one port (cheap
+  sub-node, since there is no derive to see inside it.
+- **Collections.** Rows cannot be sub-nodes: sub-nodes are fixed at creation. A list stays one sub-node (cheap
   with `imbl`; every reader reruns), or rows are keyed child nodes (spec §10.1; a node each), or a
   keyed node dispatches per key as Incr_map's `Lookup` and Reflex's `fan` do (L7), which is the
   roadmap's keyed collection (spec §16) seen from the reader's side.
-- **The 62-port limit.** Only the mask is bounded: `PortVersions` already holds any number of stamps.
-  A set that is one `u64` up to 62 ports and spills to a boxed bitset above keeps today's cost where
+- **The 62-sub-node limit.** Only the mask is bounded: `PortVersions` already holds any number of stamps.
+  A set that is one `u64` up to 62 sub-nodes and spills to a boxed bitset above keeps today's cost where
   it is now (L5); flattening nested literals (L4) makes the limit count leaves, so the two go together.
   Grouping several fields on one bit is the lossy alternative: sound, since a reader then reruns
   too often and never too rarely.
-- **Multiple outputs.** A derived node with ports is already a glitch-free multi-output node: one run,
-  one value, one release, a reader per port (spec §7.6's joins). What is missing is a body that
+- **Multiple outputs.** A derived node with sub-nodes is already a glitch-free multi-output node: one run,
+  one value, one release, a reader per sub-node (spec §7.6's joins). What is missing is a body that
   publishes some outputs and keeps the rest (`emit`), an item that is a write set (L6). A failed node
-  fails all its outputs through the reserved ports, which is lithion's D5 as it stands. Writes from a
+  fails all its outputs through the status stamps, which is lithion's D5 as it stands. Writes from a
   body to several nodes stay what they are, separate writes (spec §7.4).
-- **The port handle.** Elsewhere a field handle is a path and a store reference (Leptos' `Field`,
+- **The sub-node handle.** Elsewhere a field handle is a path and a store reference (Leptos' `Field`,
   arena-backed and `Copy`), a lens type (Dioxus' `Store<T, Lens>`), an ordinary signal (deepSignal's
   `$key`), or a getter on a `Copy` id (salsa). In lithia, `node.x` as a dependency is resolved by the
-  macro to a mask, at no runtime cost; as a value it is either a node handle and a port index, cloned
+  macro to a mask, at no runtime cost; as a value it is either a node handle and a sub-node index, cloned
   as a handle (about 20 ns, anchoring the node, spec §10.1), or a borrowed view that cannot outlive
   the node. An inferred, unnameable bundle type is Rust's closure precedent: usable where it is
   inferred, passed on through generics or `impl Trait`.
@@ -354,80 +354,80 @@ The verdicts are this survey's recommendations for the culling; none is decided.
 
 ### L1: Write sets for partial writes
 
-- **Idea:** a port write (`pos.x.set(v)`), a draft of several ports, and an item that emits some
-  ports each record the ports written; the commit compares only those, with each port's own
+- **Idea:** a sub-node write (`pos.x.set(v)`), a draft of several sub-nodes, and an item that emits some
+  sub-nodes each record the sub-nodes written; the commit compares only those, with each sub-node's own
   `PartialEq`, and stamps the changed ones. The node's diff is used only for whole-value writes.
 - **Evidence:** Solid 2.0's setter visits "O(written) nodes"; salsa's input setter stamps its field
   without comparing; Leptos' field writer notifies only its path, its `patch` compares every field.
-- **Expected effect:** a one-port write compares one port instead of N, a small saving per write
-  (N − 1 comparisons); the main effect is that a write of k ports from outside lithia becomes one
+- **Expected effect:** a one-sub-node write compares one sub-node instead of N, a small saving per write
+  (N − 1 comparisons); the main effect is that a write of k sub-nodes from outside lithia becomes one
   detached write instead of k (7 allocations each, profile finding 10), and no store needs a
   hand-written diff.
-- **Guarantees at risk:** §6.4 (an equal write is no run, now per port), §7.3 item 5, §7.6.
-- **Cost:** small: the macro generates a comparator per port; the engine takes a port set beside the
+- **Guarantees at risk:** §6.4 (an equal write is no run, now per sub-node), §7.3 item 5, §7.6.
+- **Cost:** small: the macro generates a comparator per sub-node; the engine takes a sub-node set beside the
   value at commit.
 
-### L2: Framing and releases filtered by port for source writes
+### L2: Framing and releases filtered by sub-node for source writes
 
-- **Idea:** a write to a source node with ports knows its changed ports before it is delivered. Frame,
+- **Idea:** a write to a source node with sub-nodes knows its changed sub-nodes before it is delivered. Frame,
   and release, only the children that read one of them or the whole node; the rest are not downstream
   of this write at all.
-- **Evidence:** per child reading only unchanged ports about 200 instructions; a write of 1 of 64
-  ports with a reader each cost 25 683 instructions, about half of it those 63 readers (`versions`).
+- **Evidence:** per child reading only unchanged sub-nodes about 200 instructions; a write of 1 of 64
+  sub-nodes with a reader each cost 25 683 instructions, about half of it those 63 readers (`versions`).
   Families 1 and 2 never visit them; Incr_map's `Lookup` costs O(m log k), not O(k).
-- **Expected effect:** that case about −50%; for a store with R readers of other ports, −200 · R
+- **Expected effect:** that case about −50%; for a store with R readers of other sub-nodes, −200 · R
   instructions per write, and `flush` no longer counts tokens for them. Little for derived nodes, whose
   children are framed before their run decides what changes, and less below solo sources, whose
   outside writes are not framed today. Disproved if the 1-of-64 case falls by less than 30%.
 - **Guarantees at risk:** §7.2 (framing and counting: a child left unframed must never wait on the
   release, and an uncounted release must not reach it), §7.6, §11.4 steps 2, 4 and 6, Case N (a node
-  linked mid-propagation frames the write again); the TLA+ Ports models, `PortsPrecise`.
+  linked mid-propagation frames the write again); the TLA+ Sub-nodes models, `PortsPrecise`.
 - **Cost:** medium, with TLA+: a mask test per child in the framing walk and the release.
 
-### L3: Children grouped by the ports they read
+### L3: Children grouped by the sub-nodes they read
 
-- **Idea:** after L2, a node with ports keeps its children grouped by read mask, or a list per port,
-  so framing and releases visit only readers of changed ports, not every child with a mask test.
+- **Idea:** after L2, a node with sub-nodes keeps its children grouped by read mask, or a list per sub-node,
+  so framing and releases visit only readers of changed sub-nodes, not every child with a mask test.
 - **Evidence:** Vue's `Dep` per key, Solid's leaves, Leptos' triggers, Dioxus' selector tree: an
   unaffected reader costs nothing.
-- **Expected effect:** O(readers of changed ports) instead of O(children) per write; measurable only
+- **Expected effect:** O(readers of changed sub-nodes) instead of O(children) per write; measurable only
   with hundreds of readers per node. Disproved if L2's residual per-child test is under 2% of a
-  one-port write at 1 000 readers.
+  one-sub-node write at 1 000 readers.
 - **Guarantees at risk:** §5 (weak subscriber lists), §7.2 and §11.4 step 4 (a counted release
   reaches exactly the children its framing counted).
-- **Cost:** medium; memory per (port, child). *Proposed:* later, after L2.
+- **Cost:** medium; memory per (sub-node, child). *Proposed:* later, after L2.
 
-### L4: Nested ports flattened into the bitset
+### L4: Nested sub-nodes flattened into the bitset
 
-- **Idea:** `node!(pos: (x: 0.0, y: 0.0), vel: …)` gives each leaf a port; `pos` as a dependency reads
+- **Idea:** `node!(pos: (x: 0.0, y: 0.0), vel: …)` gives each leaf a sub-node; `pos` as a dependency reads
   the mask of its leaves; a write of `pos` stamps those of its leaves that changed. No path tree at run
   time.
 - **Evidence:** Leptos and Dioxus pay hashing, locks and ancestor walks per read and write for nesting;
   Glimmer combines tags by maximum, as `stamp_for` already does over any mask.
 - **Expected effect:** a nested read costs what a flat one does; no allocation; leaves count against
-  the port limit.
+  the sub-node limit.
 - **Guarantees at risk:** §7.6 (reads); §6.4 (equality per leaf); README's "no reactive nested fields".
 - **Cost:** macro work only; the engine is unchanged. Depends on L5 for deep literals.
 
-### L5: More than 62 ports through a set that spills
+### L5: More than 62 sub-nodes through a set that spills
 
-- **Idea:** keep `PortSet` one `u64` while a node has at most 62 value ports; above that, a boxed
+- **Idea:** keep `PortSet` one `u64` while a node has at most 62 sub-nodes; above that, a boxed
   bitset in the child's read and in the diff's result. Nothing new in `Release`.
 - **Evidence:** the stamps array is already unbounded (`PortVersions`); other libraries have no limit
   but pay a hash map per object or path; anything added to `Release` cost plain nodes 1.2–3%.
-- **Expected effect:** no change at or below 62 ports (one branch on the representation, to be
+- **Expected effect:** no change at or below 62 sub-nodes (one branch on the representation, to be
   measured within ±0.5%); linear in words above.
-- **Guarantees at risk:** §7.6 ("1 to 62 value ports"); the reserved ports' indices; the access
+- **Guarantees at risk:** §7.6 ("1 to 62 sub-nodes"); the status stamps' indices; the access
   module's surface (spec §7.6, the hash).
 - **Cost:** small to medium.
 
-### L6: Multi-output nodes as ports with partial items
+### L6: Multi-output nodes as sub-nodes with partial items
 
 - **Idea:** a derived node's body names its outputs and emits some of them per item (`emit`); an item
   is a write set over the previous value (L1); unemitted outputs keep their values and their readers do
   not run. It replaces a projection node per output.
-- **Evidence:** in the ports round, a node of 8 ports with 4 readers each cost 29 516 instructions per
-  write of 1 port against 64 477 with projections, and 142 641 against 183 604 when all 8 changed.
+- **Evidence:** in the sub-nodes round, a node of 8 sub-nodes with 4 readers each cost 29 516 instructions per
+  write of 1 sub-node against 64 477 with projections, and 142 641 against 183 604 when all 8 changed.
   Solid 2.0's projections, salsa's tracked structs and Incremental's tuples keep outputs consistent by
   one commit; Rx's `partition` shows what separate outputs lose.
 - **Expected effect:** −50% per write when one output of 8 changes, −20% when all do; one node instead
@@ -452,14 +452,14 @@ The verdicts are this survey's recommendations for the culling; none is decided.
   (keyed nodes, holdover), Case N; TLA+.
 - **Cost:** large; it is the roadmap's keyed collection. *Proposed:* later, after L1, L2 and L6.
 
-### L8: A node with ports in fewer allocations
+### L8: A node with sub-nodes in fewer allocations
 
-- **Idea:** keep a node's port stamps and its `told` record inline in the node's allocation instead of a
+- **Idea:** keep a node's sub-node stamps and its `told` record inline in the node's allocation instead of a
   24-byte box and an `Arc`, and a child's read masks inline with its parent list; readers reach the
   stamps through the parent they already hold.
-- **Evidence:** creation +6.6% at 64 ports (`versions`); 9.2 allocations per node (spec §15); Solid
+- **Evidence:** creation +6.6% at 64 sub-nodes (`versions`); 9.2 allocations per node (spec §15); Solid
   2.0 found its target construction "the #2 store cost" in a creation profile and pre-shapes it.
-- **Expected effect:** −2 allocations per node with ports and −1 per partial reader; lita creates
+- **Expected effect:** −2 allocations per node with sub-nodes and −1 per partial reader; lita creates
   such nodes at every graph edit. Reaching the stamps through the parent adds a dependent load per
   filtered release, the kind of cost `parent-filter` paid in the drain: measure both.
 - **Guarantees at risk:** none intended; the node's size (the record crossed glibc's 1 024-byte
@@ -468,17 +468,17 @@ The verdicts are this survey's recommendations for the culling; none is decided.
 
 ### L9: Partial writes of large values
 
-- **Idea:** first measure a one-port write against the value's size (8 bytes, 1 KiB, a 10 000-element
-  `Vec` per port). If the clone shows, compare two remedies: `Arc` or `imbl` fields by convention
-  (documentation, and `imbl` in place of `im` in spec §6.1), or one value cell per port, read together
+- **Idea:** first measure a one-sub-node write against the value's size (8 bytes, 1 KiB, a 10 000-element
+  `Vec` per sub-node). If the clone shows, compare two remedies: `Arc` or `imbl` fields by convention
+  (documentation, and `imbl` in place of `im` in spec §6.1), or one value cell per sub-node, read together
   under the node's lock.
 - **Evidence:** spec §6.1 (`modify` clones); Solid 2.0's copy-on-write of only the written path;
   `imbl`'s O(1) clone and O(log n) update.
-- **Expected effect:** none for small `Copy` ports; O(size of the port) instead of O(size of the value)
+- **Expected effect:** none for small `Copy` sub-nodes; O(size of the sub-node) instead of O(size of the value)
   for large ones.
 - **Guarantees at risk:** §5 (one value cell), §6.1 (values replaced, never mutated), §11.4 step 5
-  (the stamp after the value); per-port cells risk torn reads across ports.
-- **Cost:** measuring is small; per-port cells large. *Proposed:* measure only, then decide.
+  (the stamp after the value); per-sub-node cells risk torn reads across sub-nodes.
+- **Cost:** measuring is small; per-sub-node cells large. *Proposed:* measure only, then decide.
 
 ## Sources
 
@@ -533,6 +533,6 @@ The verdicts are this survey's recommendations for the culling; none is decided.
 - imbl: https://docs.rs/imbl/=7.0.2/
 - Rust `Arc` (`PartialEq`): https://doc.rust-lang.org/std/sync/struct.Arc.html
 - js-framework-benchmark: https://cdn.jsdelivr.net/gh/krausest/js-framework-benchmark@master/README.md
-- lithia ports round, survey and experiments: [survey](../../ports/survey/literature.md),
+- lithia sub-nodes round, survey and experiments: [survey](../../ports/survey/literature.md),
   [`versions`](../../ports/experiments/versions.md), [`parent-filter`](../../ports/experiments/parent-filter.md)
 - Versions and dates: the npm registry (registry.npmjs.org) and crates.io's API, read on 2026-12-04.

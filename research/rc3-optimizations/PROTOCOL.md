@@ -39,7 +39,7 @@ every experiment follows, and the index of experiments. It is the scheduling res
   it found), and the folders are removed from the hub. The hub then moves to `research/` on
   `research-and-development` by a merge that takes only `research/rc3-optimizations/` and keeps the
   hub's history, so the commits the outlines cite stay reachable, and the maintainer may delete the hub
-  and the experiment branches. The scheduling, ports and TLA+ performance rounds were kept this way.
+  and the experiment branches. The scheduling, sub-nodes and TLA+ performance rounds were kept this way.
 - **Experiments** are committed on their own branch, in a worktree of their own, and not pushed. The
   maintainer reviews each, takes its folder onto the hub and pushes.
 
@@ -126,7 +126,7 @@ On `research/rc3-optimizations/<name>`, created from `BASE`:
   the results name it. Besides the median of samples, each case records the 99th and 99.9th
   percentile and the slowest of up to 2 000 single iterations, and the allocations and bytes per
   iteration, counted on every thread by a wrapping allocator.
-- **Ports through the access module.** The store cases reach ports as lithion does, through
+- **Sub-nodes through the access module.** The store cases reach sub-nodes as lithion does, through
   `lithia::__lithion_access!` and the hash of the access module's surface. An experiment that changes
   that surface renames the module, so the hub's harness no longer builds against it: keep the surface
   as it is, or say so in the README and update the hash on the hub before measuring.
@@ -192,10 +192,10 @@ changed, and run here first in round 1's dry run.
 | `stream-flag` | measured on `cloud` | reject | R5: an output's change wakes streams only where one exists |
 | `inline-reads` | measured on `cloud` | adopt | R2: reads inline through the place |
 | `record-size` | measured on `cloud` | adopt | R3: the node record keeps rc.2's size |
-| `reader-stamp` | measured on `cloud` | reject | R4: an output's reader tests its port and one told stamp |
-| `tell-on-change` | measured on `cloud` | combine | O12: reserved ports told only where a status can change |
-| `whole-version` | measured on `cloud` | adopt | O13: a whole reader tests its parent's version, not every port |
-| `port-allocs` | measured on `cloud` | adopt (creation) | O14: port records allocate once |
+| `reader-stamp` | measured on `cloud` | reject | R4: an output's reader tests its sub-node and one told stamp |
+| `tell-on-change` | measured on `cloud` | combine | O12: status stamps told only where a status can change |
+| `whole-version` | measured on `cloud` | adopt | O13: a whole reader tests its parent's version, not every sub-node |
+| `subnode-allocs` | measured on `cloud` | adopt (creation) | O14: sub-node records allocate once |
 | `in-place` | measured on `cloud` | adopt | O15: values over 32 bytes replaced in place when unshared |
 | `children-reserve` | measured on `cloud` | adopt | O16: children lists sized once |
 | `second-cpu` | measured on `cloud` | the guest, mostly | O17: why a second CPU slows creation and wide writes (measurement only) |
@@ -205,7 +205,7 @@ changed, and run here first in round 1's dry run.
 | `plain-call` | measured on `cloud` | adopt | O3: a synchronous body runs as a plain call |
 | `records-by-reference` | measured on `cloud` | reject | O4: records by reference |
 | `outside-write-allocs` | measured on `cloud` | adopt | O6: a write from outside lithia allocates nothing |
-| `port-readers` | measured on `cloud` | adopt | O11: a write reaches only the readers of the ports it changed |
+| `subnode-readers` | measured on `cloud` | adopt | O11: a write reaches only the readers of the sub-nodes it changed |
 | `creation-sweeps` | measured on `cloud` | adopt | O1: no support sweep per handle dropped while a chain is built |
 | `lock-free-reads` | running | — | O19: reads without a lock round trip |
 | `heavy-spread` | running | — | O8: the heavy mark spreads steps of any size (judged on many cores) |

@@ -21,7 +21,7 @@ complete once the round's combined experiment is measured.
   the host's own changes take the change sender's lock for nothing; fix that at adoption.
 - **record-size (R3):** adopt, with its test that the node record's allocation stays at or under 1 000 bytes
   (glibc's 1 008-byte chunk; one more word reaches its slower path).
-- **children-reserve (O16), port-allocs (O14), whole-version (O13), in-place (O15):** adopt. children-reserve
+- **children-reserve (O16), subnode-allocs (O14), whole-version (O13), in-place (O15):** adopt. children-reserve
   costs `cell-outputs` 2–3% in glibc (`malloc_consolidate` before a 2 KiB request); measure it with emit-once
   and under mimalloc.
 - **tell-on-change (O12), subscriber-list (O20):** combine, each too small alone (store −0.6% and −1.6%);
@@ -30,10 +30,10 @@ complete once the round's combined experiment is measured.
 - **Spec text to settle at adoption** (from these experiments): §11.4 step 1 and §15 say the value cell's
   lock covers only a clone or a pointer swap, but values are moved or copied in place under it (up to 32
   bytes at `BASE`, larger with in-place); §11.4 step 1 does not name the `told` lock; §7.6 could say a diff
-  names only the node's own ports; §3.7 rules 5 and 7 do not say whether an output's reader needs the
-  status port as well as the failure port.
-- **Harness gaps:** no case has a reader of a whole node with ports, or a reader of several parents with
-  ports; whole-version measured with a scratch bench (`whole-version/cloud/whole-reader.txt`).
+  names only the node's own sub-nodes; §3.7 rules 5 and 7 do not say whether an output's reader needs the
+  status sub-node as well as the failure sub-node.
+- **Harness gaps:** no case has a reader of a whole node with sub-nodes, or a reader of several parents with
+  sub-nodes; whole-version measured with a scratch bench (`whole-version/cloud/whole-reader.txt`).
 - **plain-call (O3):** adopt (deep −15.5% instructions, 0.91 in time at one and two CPUs). Spec wording to
   follow, no change in behaviour: §11.4 step 4 (a paused host's runs wait where they are, the fast path
   closed), §10.3 (drops gathered per host poll, nested gathers).
@@ -43,8 +43,8 @@ complete once the round's combined experiment is measured.
   written node held elsewhere is released at once, with the race `Work::keep` accepts for children.
 - **records-by-reference (O4):** rejected (deep −1.0%): the profile's "collections and moves" is mostly
   inlined collection code, not copies.
-- **port-readers (O11):** adopt (`store` −37% instructions, 8.9 → 5.7 µs; p99 22.7 → 8.5 µs; 62 fields
-  4.3 → 2.6 µs). Spec §7.6 gains: a write reaches only the children reading a port it changed, unless it
+- **subnode-readers (O11):** adopt (`store` −37% instructions, 8.9 → 5.7 µs; p99 22.7 → 8.5 µs; 62 fields
+  4.3 → 2.6 µs). Spec §7.6 gains: a write reaches only the children reading a sub-node it changed, unless it
   tells a status. TLA+ `ParentFilter`, `WritesReachReaders`, MCPortsReach*, mutations S64–S67. Not model-
   checked: a delivery that told reaches every child while one that told nothing filters, and the seed's
   filtered re-frame (no model reaches it). Next on top of it: subscriber-list (O20) and reader-stamp (R4).

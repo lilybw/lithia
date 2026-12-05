@@ -74,7 +74,7 @@ Mean share of each case's figure, over the 14 cases:
 | run start | 6.3% | 5.1% | 6.6% | 0.8% |
 | run poll scaffolding | 5.9% | 4.5% | 3.5% | 2.5% |
 | epoch tokens | 5.7% | 0.9% | 1.8% | 10.4% |
-| ports | 4.3% | 0.1% | 3.3% | 2.4% |
+| sub-nodes | 4.3% | 0.1% | 3.3% | 2.4% |
 | harness | 4.2% | 7.5% | 4.3% | 7.0% |
 | outputs: emit and land | 2.0% | 1.4% | 0.6% | 2.1% |
 
@@ -129,7 +129,7 @@ Ranked by the mean share each would remove, with the hypothesis that covers it:
    poll scaffolding) and a third of mispredicted branches: O3 (a synchronous body as a plain call), then
    O4 (records by reference; `drain_deferred`, `memcpy`).
 2. **Releases,** 16% of instructions and 28% of L1 misses: `release_children` visits every subscriber
-   (O11), `stamp_for` tests every port (R4, O13), and pruning dead subscribers walks a sorted map on every
+   (O11), `stamp_for` tests every sub-node (R4, O13), and pruning dead subscribers walks a sorted map on every
    release (new: O20). The misses are the readers' records (O5).
 3. **Creation and freeing:** support's sweeps are 79% of `create` (O1); waking drop threads is a third of
    `store-create` (new: O18).

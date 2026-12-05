@@ -1,13 +1,13 @@
 <!-- SPDX-FileCopyrightText: 2026 lithia Authors -->
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 
-# tell-on-change (O12): reserved ports told only where a status can change
+# tell-on-change (O12): status stamps told only where a status can change
 
 Branch `research/rc3-optimizations/tell-on-change`, from `BASE` (`8ecc78c`).
 
 ## Hypothesis
 
-A node with ports tells its children its status through two reserved ports (spec §7.6): wherever it
+A node with sub-nodes tells its children its status through two status stamps (spec §7.6): wherever it
 releases them (seven sites: a write's delivery, `settle`, `close_served`, `after_poll`,
 `end_first_poll`, `finalize`, `abandon`), `Header::tell` builds a `Told` from the phase word, cloning the
 failure's `Arc` while failed, locks the `told` mutex and compares. Almost always nothing changed.
@@ -15,11 +15,11 @@ failure's `Arc` while failed, locks the `told` mutex and compares. Almost always
 - **Evidence** (code survey 1.4, C2): about 100 instructions per write to a store, the lock taken although
   a plain source's status cannot change while it lives (no runs, no parents, no runtime to shut down:
   `Ready` until disposal, which tells through `close_served`), and although the store case has no reader
-  of a reserved port; four of the sites lock `told` under the node's scheduling lock.
-- **Expected:** −100 instructions per write to a source with ports (`store`, `store-all`, `store-outputs`);
-  about −90 per release of a derived node with ports (`cell`, `cell-outputs`); one lock fewer per such
-  release, under the scheduling lock at four sites. Cases without ports do not move.
-- **Disproved** if `store` falls by less than 50 instructions per write, or a case without ports rises
+  of a status stamp; four of the sites lock `told` under the node's scheduling lock.
+- **Expected:** −100 instructions per write to a source with sub-nodes (`store`, `store-all`, `store-outputs`);
+  about −90 per release of a derived node with sub-nodes (`cell`, `cell-outputs`); one lock fewer per such
+  release, under the scheduling lock at four sites. Cases without sub-nodes do not move.
+- **Disproved** if `store` falls by less than 50 instructions per write, or a case without sub-nodes rises
   beyond noise.
 
 ## Design
@@ -48,7 +48,7 @@ failure's `Arc` while failed, locks the `told` mutex and compares. Almost always
 - **§11.4 step 1:** one leaf lock fewer under the scheduling lock in the common case; the order is
   unchanged where it is still taken.
 - **TLA+:** the models' `Tell(n)` may tell at any open obligation of a node that tells, a superset of the
-  engine's sites, so a site dropped where it never finds a change keeps them; the ports models are run
+  engine's sites, so a site dropped where it never finds a change keeps them; the sub-nodes models are run
   (`--tier quick`, `MCPorts`, `MCPortsAsync`, `MCPortsCut`, `MCPortsToldAsync`, `MCOutputsFeed`,
   `MCOutputsWhole`) and their counts must not move.
 - **loom:** the lock-free test is new concurrency, so a model is added: two writers race a failing and a
@@ -78,7 +78,7 @@ at their recorded counts; `MCPorts` 7 293, `MCPortsAsync` 24 257, `MCPortsCut` 1
 No TLA+ file changed.
 
 **Instructions per iteration** ([instructions/cloud.json](instructions/cloud.json)): `store` 58 536 → 58 196
-(−0.6%), `store-outputs` −0.5%, `cell` 65 415 → 64 776 (−1.0%), `cell-outputs` −0.2%; cases without ports
+(−0.6%), `store-outputs` −0.5%, `cell` 65 415 → 64 776 (−1.0%), `cell-outputs` −0.2%; cases without sub-nodes
 −0.2% to +0.8%. All within the spread repeated counts show on these cases (about 1%).
 
 **Attribution** (`survey/profile_run.py`, `survey/callgrind_cost.py`): at `BASE`, `Header::tell_ports` is 64
@@ -96,12 +96,12 @@ under the scheduling lock at the release sites; it is a tenth of the noise of a 
 from the paths of `store` and `cell`, and nothing else moves; but about 100 instructions per write is below
 what this machine resolves in a whole case, and a lock taken without contention costs its true price only
 across cores. It is sound (TLA+ counts kept, a loom model added, the argument for the lock-free test
-under Guarantees) and small, so it belongs in the measured combination of the port-path changes with
+under Guarantees) and small, so it belongs in the measured combination of the sub-node-path changes with
 `whole-version` (O13) and `reader-stamp` (R4), and its lock is worth timing on a machine with real cores.
 
 Found on the way:
 
 - Spec §11.4 step 1 still does not list the `told` lock (HYPOTHESES.md, Also found); after this change it
   is taken only when a status changes or the node is failed.
-- A failed node with ports still locks at every release, since only the lock's compare sees a failure
+- A failed node with sub-nodes still locks at every release, since only the lock's compare sees a failure
   replaced by another; a generation counter on `Header::failure` would let the test skip that too.

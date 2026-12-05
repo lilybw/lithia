@@ -6,7 +6,7 @@
 Where lithia spends its instructions, time and allocations at the round's [`BASE`](../BASE): 1.0.0-rc.3's
 engine, with outputs and fields (spec §3.7). Measured on 2026-12-05 for [HYPOTHESES.md](../HYPOTHESES.md),
 beside rc.2's engine (`a1030a6`, the round's first `BASE`) built with the same harness. It replaces the
-profile of rc.2 with ports, which is in this file's history at `7a1b649`.
+profile of rc.2 with sub-nodes, which is in this file's history at `7a1b649`.
 
 ## Method
 
@@ -44,7 +44,7 @@ profile of rc.2 with ports, which is in this file's history at `7a1b649`.
 | store-split | 30 866 | 32 525 | +5.4% | 4 | — |
 | store-projections | 188 225 | 192 301 | +2.2% | 36 | 5 342 |
 | store-create (129 nodes) | 2 215 766 | 2 293 667 | +3.5% | 128 | 17 781 per node |
-| cell (1 of 32 ports, 128 readers) | 63 378 | 65 809 | +3.8% | 5 | — |
+| cell (1 of 32 sub-nodes, 128 readers) | 63 378 | 65 809 | +3.8% | 5 | — |
 | store-outputs (1 of 32 outputs) | — | 61 705 | — | 4 | — |
 | cell-outputs (1 of 32 emitted outputs changes) | — | 92 261 | — | 5 | — |
 
@@ -64,7 +64,7 @@ Share of each case's instructions by phase, attributed through the call graph (r
 | run start | 11.4% | 11.6% | 9.5% | 8.8% | 4.9% | 1.0% | 3.4% | 11.3% | 6.1% | 9.2% | 2.7% | 3.7% | 3.2% | 2.7% |
 | epoch tokens | 7.2% | 7.3% | 6.9% | 7.7% | 5.4% | 0.8% | 5.0% | 6.9% | 5.4% | 9.8% | 2.4% | 5.5% | 4.7% | 4.2% |
 | run poll scaffolding | 9.1% | 9.2% | 7.8% | 8.0% | 8.3% | 1.2% | 3.5% | 9.0% | 6.1% | 7.4% | 3.4% | 4.0% | 3.2% | 3.1% |
-| ports | — | — | — | — | — | 0.1% | 12.5% | 1.4% | — | — | 6.1% | 11.0% | 17.6% | 11.8% |
+| sub-nodes | — | — | — | — | — | 0.1% | 12.5% | 1.4% | — | — | 6.1% | 11.0% | 17.6% | 11.8% |
 | harness | 0.4% | 0.7% | 0.4% | 0.7% | 1.7% | 9.5% | 3.1% | 0.8% | 5.8% | 1.1% | 28.0% | 4.0% | 3.2% | 9.7% |
 
 By the kind of source the instructions came from:
@@ -89,18 +89,18 @@ By the kind of source the instructions came from:
      2.8 million instructions per 1 000 nodes are in the allocator (`_int_malloc` +1.70 M,
      `malloc_consolidate` +0.40 M, `unlink_chunk` +0.21 M) with the same 31 568 allocations: the
      record's allocation now takes glibc's slower path.
-2. **A source output costs what a port did.** `store-outputs` is 61 705 instructions, `store` 57 960, both
+2. **A source output costs what a sub-node did.** `store-outputs` is 61 705 instructions, `store` 57 960, both
    4 reader runs; at one CPU both take 8.9–9.0 µs and 17 allocations. A write of one output still visits
    every reader of the host-node: `release_children` 10 517 and `Ports::stamp_for` 10 752 (84 per child,
-   against `store`'s 56: an output's reader reads its port and the two reserved ones), and the framing
+   against `store`'s 56: an output's reader reads its sub-node and the two status stamps ones), and the framing
    walk frames all 128 (delivery 9 523).
 3. **Emitting costs about 790 instructions an output.** `cell-outputs` emits all 32 outputs every run, as
-   `cell` computes all 32 ports: 92 261 instructions against 65 809, 12.8 µs against 10.3 µs at one CPU,
+   `cell` computes all 32 sub-nodes: 92 261 instructions against 65 809, 12.8 µs against 10.3 µs at one CPU,
    and 89 allocations against 18. `outputs: emit and land` is 25 241 of it: each emit boxes its value in
    an `Arc<dyn Any>`, which landing unwraps and boxes again in an `Arc<T>`, before the output's comparator
    finds 31 of the 32 equal and drops the new box; each emit also locks the output's change sender to
    find no stream.
-4. **Readers of unchanged outputs are the rest of a host-node's write.** As for ports (round one's
+4. **Readers of unchanged outputs are the rest of a host-node's write.** As for sub-nodes (round one's
    finding 2), the 124 readers of unchanged outputs cost about as much as the 4 that rerun.
 5. **rc.2's profile otherwise holds.** A run costs 4 250–5 000 instructions whatever the shape; the fast
    path and run tasks are 23–33% of every synchronous case; `create` is 79% lifetime support; reads,

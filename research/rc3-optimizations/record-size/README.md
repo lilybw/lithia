@@ -32,8 +32,8 @@ is not the cost; the boundary is. So:
 ## Design
 
 - `graph/ports.rs`, `graph/header.rs`: a host-node's outputs move into its `Ports`, the box the header
-  already keeps for a node with ports, which every host-node has (a port per output, spec §7.6). A node
-  without ports pays nothing; a node with ports, or a reader of some ports, 16 bytes more in a box of
+  already keeps for a node with sub-nodes, which every host-node has (a sub-node per output, spec §7.6). A node
+  without sub-nodes pays nothing; a node with sub-nodes, or a reader of some sub-nodes, 16 bytes more in a box of
   56. `Header::outputs()` gives them, empty for a node without.
 - `graph/node.rs`: `Node` loses its `outputs` field; `AnyNode::outputs` and every use read the header's.
   Hot paths (`commit`, a write, a run's poll) test `header.ports` first, so a plain node tests one
@@ -131,5 +131,5 @@ Found on the way, for the maintainer:
   mimalloc, whose size classes are four to a doubling (`mi_bin` in `libmimalloc-sys` 0.1.49's
   `c_src/mimalloc/v2/src/page-queue.c`): 897 to 1 024 bytes share one class, so the records of rc.2, BASE
   and this branch are all 1 024-byte blocks there. Not measured with mimalloc here.
-- A host-node's outputs now sit in the port box, which every host-node has; a reader of some ports pays
+- A host-node's outputs now sit in the sub-node box, which every host-node has; a reader of some sub-nodes pays
   16 bytes more there (a 56-byte box becomes 72, both small requests).

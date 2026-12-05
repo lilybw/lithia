@@ -15,7 +15,7 @@ first a reallocation that copies what was gathered. Reserving the subscriber cou
 - **Evidence** (code survey 1.3, C9; profile): a store write makes 10 allocations with 8 readers and 13
   with 62, the release otherwise the same; `broad`, a hub of 1 000, makes 85.5 allocations per write.
 - **Expected:** at most one allocation per release of a node with more than two live subscribers,
-  nodes without ports included. Per write: `broad` 85.5 → about 77.5 (1 000 children: 9 → 1); `store`,
+  nodes without sub-nodes included. Per write: `broad` 85.5 → about 77.5 (1 000 children: 9 → 1); `store`,
   `store-outputs` and `cell` (128 readers of one node: 6 → 1) about 5 fewer, `store` 17 → about 12;
   `store-all` about 5 fewer. Instructions fall by the reallocations and their copies, about 1–2% on
   the store cases and well under 1% on `broad`; time at most that, likely within noise. Cases whose

@@ -8,7 +8,7 @@ wins. This note stays as the record of how the design was reached.
 
 A draft of `node!`'s entry point once a node can declare nodes inside it, for the design track's stores and
 several outputs (D1–D4 in [HYPOTHESES.md](../HYPOTHESES.md)). The direction is the maintainer's
-(2026-12-04): lithia stays general-purpose, and what were ports are nodes declared inside a node, so they
+(2026-12-04): lithia stays general-purpose, and what were sub-nodes are nodes declared inside a node, so they
 follow the rules every node follows. Decided points say so; the rest is proposed, and the open points are
 listed at the end.
 
@@ -131,7 +131,7 @@ several nodes.
    value, by its `equals`, changes nothing. A derived output is thus a memo.
 5. **The outputs share their node's status:** a pending, failed or disposed body makes every output
    pending, failed or disposed; a panic fails them all. **A node may have any number of outputs**
-   (decided): the limit of 62 came from the diff's mask and the two reserved ports, and outputs named by
+   (decided): the limit of 62 came from the diff's mask and the two status stamps, and outputs named by
    `emit` need neither, so a reader's set of outputs is one word up to 64 and spills to the heap above.
 6. **An output is pending until it is first emitted, with `init`, or its type's default, as its value
    meanwhile** (the optimistic value of spec §8). Where the macro can see that a synchronous body emits an
@@ -153,7 +153,7 @@ several nodes.
    `node!(w: 2, h: 3, area: node!(|w, h| …))` the names `w` and `h` in `area` are the fields, shadowing any
    outer `w` and `h`. Only earlier fields can be named, so the fields cannot form a cycle, and a field's
    parents are created before it, as spec §5.1's order of ids requires. A field with a body is a node of
-   its own; fields that are plain values can still share one node underneath (ports, O11). Nothing costs
+   its own; fields that are plain values can still share one node underneath (sub-nodes, O11). Nothing costs
    more when it runs: the macro binds the names.
 
 **Seeing that a body emits an output.** Synchronous or async is known from the tokens (`async`, `.await`),
@@ -171,7 +171,7 @@ must rewrite `?` and early returns; it is worth it only if the conservative rule
   like a closure's: one field per output, and `Deref` to the node, so `derived.get()` and `derived.out_a`
   both work. A function takes the outputs it needs; the bundle as a whole passes only as a generic or
   `impl` type, as a closure does.
-- Underneath, one node with one value and a stamp per output (today's ports, spec §7.6) gives rules 2, 4
+- Underneath, one node with one value and a stamp per output (today's sub-nodes, spec §7.6) gives rules 2, 4
   and 5 without extra work, and a write reaches only the readers of outputs that changed (O11). A real node
   per output would cost a run per output per change: the profile's `store-projections` against `store`,
   3.3× the instructions.
