@@ -34,3 +34,12 @@ complete once the round's combined experiment is measured.
   status port as well as the failure port.
 - **Harness gaps:** no case has a reader of a whole node with ports, or a reader of several parents with
   ports; whole-version measured with a scratch bench (`whole-version/cloud/whole-reader.txt`).
+- **plain-call (O3):** adopt (deep −15.5% instructions, 0.91 in time at one and two CPUs). Spec wording to
+  follow, no change in behaviour: §11.4 step 4 (a paused host's runs wait where they are, the fast path
+  closed), §10.3 (drops gathered per host poll, nested gathers).
+- **outside-write-allocs (O6):** adopt (7 → 1 allocation an outside write; avoidable −12.7%). Weakened, per
+  thread and bounded, for the maintainer: a thread keeps its fast path's last reset control (a weak node
+  reference and its scope's `Arc`) until its next run, and an emptied queue buffer of up to 64 entries; a
+  written node held elsewhere is released at once, with the race `Work::keep` accepts for children.
+- **records-by-reference (O4):** rejected (deep −1.0%): the profile's "collections and moves" is mostly
+  inlined collection code, not copies.
