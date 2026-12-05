@@ -48,3 +48,56 @@ bounded time. A larger value keeps a new `Arc`.
   code; a value that does not drop inline still gets a new `Arc` and its old one goes to the drop threads.
 - No TLA+ model covers where a value is stored; the loom models (the engine's value cell is loom's under
   `lithia_loom`) run under `check.py full`.
+
+## As built
+
+Engine commit `a497a37`, in two steps:
+
+1. `9eba49b` raised `IN_PLACE_LIMIT` to 1 KiB as designed. Allocations fell as predicted, but
+   instructions did not (`store` +1.3%, `cell` +1.9%, within the spread of counts): attributed with
+   `survey/profile_run.py` and `survey/callgrind_cost.py` on `store`, the allocator saved 158 instructions
+   per write and `memcpy` cost 147 more, the 256-byte value moved out of the `Arc`, into
+   `Displaced::discarded` and on to `drop_owned`, about five copies of what had been a pointer.
+2. `a497a37` overwrites a value that has no drop glue (`!needs_drop`), through a new
+   `ArcCell::overwrite_unique_then`: `get_mut` under the write lock, then `*current = value`, which drops
+   nothing; the old value is never moved out. A value with drop glue that drops inline (a `String`, a
+   `Vec<u8>`: all at most 24 bytes) keeps the swap of `BASE`. Attributed again on `store`: the allocator
+   −136 per write, `memcpy` unchanged (1 151 → 1 146).
+
+An edge test (`a_value_a_reader_holds_is_never_replaced_in_place`, `crates/test/tests/edge/values.rs`)
+writes a `[u64; 64]` while a reader holds its `Ref` and checks the reader keeps the old value, and that
+unshared writes in between still land.
+
+## Results
+
+`check.py full` passed on both builds (352 tests; loom 69 and 69). Not a part TLA+ models.
+
+**Allocations per iteration** ([cloud/ab.json](cloud/ab.json)), as predicted: `store` 17 → 16, `store-all`
+27 → 26, `store-projections` 56.7 → 55.7, `cell` 18 → 17; nothing else moved (`store-outputs` and
+`cell-outputs` write `u64` outputs, `store-create` creates its store once per iteration and never writes it).
+
+**Instructions per iteration** ([instructions/cloud.json](instructions/cloud.json)): `store` 57 810 →
+57 230 (−1.0%), `store-all` −0.1%, `store-projections` −0.1%, `store-create` −0.7%, `cell` +0.5%, the rest
+−0.1% to +0.5%: the saving is about 136 per write (attributed above), a quarter of a percent of these cases,
+under the spread of whole-case counts.
+
+**Time** ([cloud/ab.json](cloud/ab.json)): every case within noise at 1 and 2 CPUs (`store` 8.9 → 8.8 µs,
+`cell` 10.2 → 10.1 µs, `store-all` 66.7 → 66.7 µs).
+
+## Conclusion
+
+**Adopt.** A store write now allocates as a plain write does, the hypothesis's expected effect, and the
+instructions it saves are the allocation's, about 136 per write; it was disproved only below 60. The
+first build shows why the move matters as much as the limit: replacing a large value by moving the old one
+out costs in copies what the allocation saved, so the value must be overwritten, which is possible only
+for values without drop glue. The cell's write lock is now held for one copy of up to 1 KiB where it
+was held for a pointer swap.
+
+Found on the way:
+
+- Spec §11.4 step 1 ("held only for a clone, or for a swap and the stamp") and §15's "no write holds the
+  cell for longer than a pointer swap" already were not exact at `BASE`, which moved values of up to 32
+  bytes in place; with this change they should say "a swap, or a copy of at most 1 KiB".
+- Values with drop glue that does not drop inline (a `Vec<String>`, a store with heap fields) still take a
+  new `Arc` per write, and their writes clone the whole value first; spec §6.1's persistent collections
+  remain the answer there.
