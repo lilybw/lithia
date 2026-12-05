@@ -95,9 +95,10 @@ def timings(output: str) -> tuple[dict[str, float], dict[str, tuple[int, int, in
         found: re.Match[str] | None = re.match(r"time:\s+([\d.]+);.*\t(\S+)$", line)
         if found is not None and found.group(2) in PASSES:
             passes[PASSES[found.group(2)]] = passes.get(PASSES[found.group(2)], 0.0) + float(found.group(1))
-        stat: re.Match[str] | None = re.match(r"macro-stats\s+(\S+!)\s+(\d+)\s+(\d+)\s+[\d.]+\s+(\d+)", line)
+        stat: re.Match[str] | None = re.match(r"macro-stats\s+(\S+!)\s+([\d_]+)\s+([\d_]+)\s+[\d._]+\s+([\d_]+)", line)
         if stat is not None:
-            macros[stat.group(1)] = (int(stat.group(2)), int(stat.group(3)), int(stat.group(4)))
+            macros[stat.group(1)] = (int(stat.group(2).replace("_", "")), int(stat.group(3).replace("_", "")),
+                                     int(stat.group(4).replace("_", "")))
     return passes, macros
 
 
@@ -134,11 +135,12 @@ def measure(engine: Path, work: Path, forms: list[str], units: int, repeats: int
             row[f"{kind}_passes_ms"] = {p: (passes.get(p, 0.0) - base_passes.get(p, 0.0)) * 1000 / units
                                         for p in set(passes) | set(base_passes)}
             if not release:
-                uses, lines, size = macros.get("node!", (0, 0, 0))
-                base_uses, base_lines, base_size = base_macros.get("node!", (0, 0, 0))
-                added: int = uses - base_uses
-                row["expansion_lines"] = (lines - base_lines) / added if added else 0.0
-                row["expansion_bytes"] = (size - base_size) / added if added else 0.0
+                # node!'s own output and the macros it writes (file!, vec!, ...), per node! the form added.
+                added: int = macros.get("node!", (0, 0, 0))[0] - base_macros.get("node!", (0, 0, 0))[0]
+                lines: int = sum(v[1] for v in macros.values()) - sum(v[1] for v in base_macros.values())
+                size: int = sum(v[2] for v in macros.values()) - sum(v[2] for v in base_macros.values())
+                row["expansion_lines"] = lines / added if added else 0.0
+                row["expansion_bytes"] = size / added if added else 0.0
         forms_out[form] = row
         print(f"  compile {form}: {float(row['check_ms']):.2f} ms to check a unit,"  # type: ignore[arg-type]
               f" {float(row['release_ms']):.2f} ms to build it in release", flush=True)  # type: ignore[arg-type]

@@ -85,10 +85,10 @@ class CompileTest(unittest.TestCase):
         self.assertEqual(compile.source(None, 12).count("node!("), 8)
         output: str = ("time:   0.120; rss:   41MB ->   53MB (  +12MB)\tmacro_expand_crate\n"
                        "time:   0.300; rss:   58MB ->   70MB (  +12MB)\ttype_check_crate\n"
-                       "macro-stats node!                             12        340       28.3      14000     1166.7\n")
+                       "macro-stats node!                             12      2_340      195.0     14_000     1_166.7\n")
         passes, macros = compile.timings(output)
         self.assertEqual(passes, {"expand": 0.12, "type check": 0.3})
-        self.assertEqual(macros["node!"], (12, 340, 14000))
+        self.assertEqual(macros["node!"], (12, 2340, 14000))
 
 
 class NamesTest(unittest.TestCase):
