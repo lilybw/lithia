@@ -63,7 +63,8 @@ CONSTANTS
     Tells,      \* nodes with ports whose status and failure are told through reserved ports; {} without
     Feeds,      \* blocks with outputs (spec 3.7): a write changes one output and stops nothing; {} without
     Unemitted,  \* {<<node, port>>}: outputs not emitted when their node is made (spec 3.7 rule 5); {} without
-    Items       \* TRUE: a run notes the items of its parents it may have read part of (spec 3.7 rule 2)
+    Items,      \* TRUE: a run notes the items of its parents it may have read part of (spec 3.7 rule 2)
+    ParentFilter \* TRUE: a write frames and releases only the readers of the ports it changed (spec 7.6)
 
 Node == 1..N
 Derived == Node \ Sources
@@ -190,6 +191,13 @@ PverAfter(cs) == [x \in AllPorts |-> IF \E y \in cs : y[1] = x[1] /\ x[2] \in y[
 PchgAfter(cs) == pchg \cup {y \in cs : y[3] # {}}
 \* A change of q at stamp t that c sees: one to a port it reads, or any for a child reading all.
 SeesChange(c, q, t) == ~Filtered(c, q) \/ \E y \in pchg : y[1] = q /\ y[2] = t /\ y[3] \cap EffReads(c, q) # {}
+\* With ParentFilter, a source keeps each subscriber's read mask (graph/sched.rs Subscribers), and the
+\* write with stamp t frames and releases only the children whose mask meets the ports it changed:
+\* framing and its release go through the same list, first or again (deliver.rs written_children,
+\* link.rs reframe). A write that tells reaches every child (deliver.rs), which the model, whose Tell
+\* may raise a carry after framing, keeps for every write of a node that tells.
+Reach(c, q, t) == ~ParentFilter \/ q \notin Sources \/ q \in Tells \/ SeesChange(c, q, t)
+Kids(q, t) == {c \in Children(q) : Reach(c, q, t)}
 \* A run of a node reading ports starts for a change of a port it reads since its last run started, or
 \* for a reason other than a parent's change: its first run, a reflow, a disposal's or a cut's rerun,
 \* or a reclaim with new captures.
@@ -243,6 +251,8 @@ SetWK(p, w) ==
 \* A release to each child linked so far; cn: the children were counted for it, always TRUE without CutOff.
 RelToC(n, e, ca, wr, cn) == {[f |-> n, t |-> c, e |-> e, ca |-> ca, wr |-> wr, cn |-> cn] : c \in Children(n)}
 RelTo(n, e, ca, wr) == RelToC(n, e, ca, wr, TRUE)
+\* The release of a write, first or again: to the children its framing counted (Reach).
+RelToW(n, e, ca, wr, cn) == {[f |-> n, t |-> c, e |-> e, ca |-> ca, wr |-> wr, cn |-> cn] : c \in Kids(n, ca)}
 RunOwes(s, e) == s.run.on /\ e \in DOMAIN s.run.sv /\ ~s.run.sv[e].rel
 InhOwes(s, e) == e \in DOMAIN s.inh /\ ~s.inh[e].rel
 \* Whether the run or handover owing e counted its children; FALSE if none owes it.
@@ -416,7 +426,7 @@ WrittenBy(es, n) == {t \in Node : \E a \in UNION {Line(e) : e \in es} : <<n, t>>
 \* <<node, kind>> pairs) carry the writers with the writer removed, and their nodes are evaluated.
 Wrote(ws) == {x \in ws : x[1] \in Sources \cup Blocks}
 Reflowed(ws) == {x \in ws : x[1] \in Derived \ Blocks}
-DelivFr(ws, tg) == UNION {{<<x[1], c, y[1]>> : c \in Children(x[1])} : x \in Wrote(ws), y \in tg}
+DelivFr(ws, tg) == UNION {{<<x[1], c, y[1]>> : c \in Kids(x[1], x[2])} : x \in Wrote(ws), y \in tg}
 DelivSd(ws, tg, wr) ==
     {[n |-> x[1], e |-> y[1], ca |-> x[2], wr |-> y[2] \cup wr, k |-> "reflow"] : x \in Reflowed(ws), y \in tg}
 DelivCr(cs, tg, wr) == {[n |-> x[1], e |-> y[1], ca |-> 0, wr |-> y[2] \ wr, k |-> x[2]] : x \in cs, y \in tg}
@@ -447,7 +457,7 @@ LinkAll(NewN, p) ==
        /\ own' = [e \in Epoch |-> own[e] + Cardinality({y \in L : y[2] = e}) + Held(e)]
        /\ sub' = si[1] /\ scope' = si[2]
        /\ uw' = uw \ LinkWaves(NewN)
-       /\ fr' = [fr EXCEPT ![p] = @ \cup UNION {{<<w.s, c, w.e>> : c \in {x \in made \cup NewN : w.s \in Parents[x]}} : w \in RL}]
+       /\ fr' = [fr EXCEPT ![p] = @ \cup UNION {{<<w.s, c, w.e>> : c \in {x \in made \cup NewN : w.s \in Parents[x] /\ Reach(x, w.s, w.ca)}} : w \in RL}]
        /\ plan' = [plan EXCEPT ![p] = @ \cup {[f |-> w.s, e |-> w.e, ca |-> w.ca, wr |-> {}] : w \in RL}]
        /\ cd' = [cd EXCEPT ![p] = [e \in Epoch |-> @[e] + Held(e)]]
 
@@ -582,7 +592,7 @@ SeedStep(p) ==
         IN /\ sd' = [sd EXCEPT ![p] = @ \ {x}]
            /\ uw' = uw \ RS
            /\ plan' = [plan EXCEPT ![p] = @ \cup {[f |-> w.s, e |-> e, ca |-> w.ca, wr |-> {}] : w \in RS}]
-           /\ LET again == UNION {{<<w.s, c, e>> : c \in Children(w.s)} : w \in RS} IN
+           /\ LET again == UNION {{<<w.s, c, e>> : c \in Kids(w.s, w.ca)} : w \in RS} IN
               IF n \in ghost
               THEN UNCHANGED <<ent, run, inh, own, sub, scope, fr, unseeded>>
               ELSE /\ unseeded' = IF x.k = "first" THEN unseeded \ {n} ELSE unseeded
@@ -610,7 +620,7 @@ SeedStep(p) ==
 FrameEnd(p) ==
     /\ pc[p] \in FramePC /\ fr[p] = {} /\ sd[p] = {}
     \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
-    /\ \E rl2 \in {rl[p] \cup (UNION {RelTo(x.f, x.e, x.ca, x.wr) : x \in plan[p]})
+    /\ \E rl2 \in {rl[p] \cup (UNION {RelToW(x.f, x.e, x.ca, x.wr, TRUE) : x \in plan[p]})
                          \cup {[f |-> 0, t |-> y[1], e |-> y[2], ca |-> 0, wr |-> {}, cn |-> TRUE] : y \in ev[p]}},
           nx \in {CASE pc[p] = "w_frame" -> "w_drain"
                     [] pc[p] = "t_frame" -> "t_drain"
@@ -865,7 +875,7 @@ W_Deliver(p) ==
                      /\ pchg' = pchg \cup {<<x, t, Reserved>> : x \in TS}
                      /\ fr' = [fr EXCEPT ![p] = DelivFr(F, tg)]
                      /\ plan' = [plan EXCEPT ![p] = DelivPlan(F, tg, {})]
-                     /\ rl' = [rl EXCEPT ![p] = @ \cup UNION {RelToC(x[1], e, Ca(x), {}, FALSE) : x \in U}]
+                     /\ rl' = [rl EXCEPT ![p] = @ \cup UNION {RelToW(x[1], e, Ca(x), {}, FALSE) : x \in U}]
                      /\ uw' = uw \cup {[s |-> x[1], e |-> e, ca |-> Ca(x)] : x \in U}
             /\ sd' = [sd EXCEPT ![p] = DelivSd(ws, tg, {})]
             /\ ev' = [ev EXCEPT ![p] = DelivEv(ws, tg)]
@@ -1631,6 +1641,8 @@ SeededFirst == "seed" \notin broken
 \* A node reading only some ports of a parent never runs unless a port it reads changed since its last
 \* run started, or for a reason that is not a parent's change (Justified).
 PortsPrecise == "ports" \notin broken
+\* With ParentFilter, a write's release reaches only the children reading a port it changed (spec 7.6).
+WritesReachReaders == ParentFilter => \A p \in Procs : \A m \in rl[p] : m.f \in Sources \ Tells /\ m.ca > 0 => SeesChange(m.t, m.f, m.ca)
 
 \* When the scope's count is zero, every created node whose creation is delivered has run, unless its
 \* parents fail it or it is a block a write stopped before it started.

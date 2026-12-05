@@ -16,7 +16,7 @@ target/tla2tools.jar, fetched if missing; TLC runs with one worker.
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the ports
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
-none of those names (no S56: it duplicated S42), and S60-S63 the outputs table.
+none of those names (no S56: it duplicated S42), S60-S63 the outputs table, and S64-S67 the ParentFilter table.
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ def lines(*parts: str) -> str:
 SEED_REFRAME: tuple[tuple[str, str], ...] = (
     (r"/\ plan' = [plan EXCEPT ![p] = @ \cup {[f |-> w.s, e |-> e, ca |-> w.ca, wr |-> {}] : w \in RS}]",
      r"/\ plan' = plan"),
-    (r"LET again == UNION {{<<w.s, c, e>> : c \in Children(w.s)} : w \in RS} IN", r"LET again == {} IN"),
+    (r"LET again == UNION {{<<w.s, c, e>> : c \in Kids(w.s, w.ca)} : w \in RS} IN", r"LET again == {} IN"),
 )
 
 MUTATIONS: list[SpecMutation] = [
@@ -477,6 +477,31 @@ MUTATIONS: list[SpecMutation] = [
         r"IN IF ~(en0.fo \/ en0.rf \/ en0.nw > ranAt[n])",
         r"IN IF ~(en0.fo \/ en0.rf \/ (en0.nw > ranAt[n] /\ ~s.run.on))",
         "MCOutputsWhole", "AbsorbedReleased",
+    ),
+    # Scheduling: the ParentFilter table (research/rc3-optimizations/port-readers).
+    SpecMutation(
+        "S64", "A write frames and releases only the readers of the ports it changed", "Scheduling.tla",
+        r"Reach(c, q, t) == ~ParentFilter \/ q \notin Sources \/ q \in Tells \/ SeesChange(c, q, t)",
+        r"Reach(c, q, t) == TRUE",
+        "MCPortsReachCut", "WritesReachReaders",
+    ),
+    SpecMutation(
+        "S65", "A write frames the list its release goes to", "Scheduling.tla",
+        r"DelivFr(ws, tg) == UNION {{<<x[1], c, y[1]>> : c \in Kids(x[1], x[2])} : x \in Wrote(ws), y \in tg}",
+        r"DelivFr(ws, tg) == UNION {{<<x[1], c, y[1]>> : c \in Children(x[1])} : x \in Wrote(ws), y \in tg}",
+        "MCPortsReach", "NoStuckWait",
+    ),
+    SpecMutation(
+        "S66", "A framed write releases the list its framing counted", "Scheduling.tla",
+        r"UNION {RelToW(x.f, x.e, x.ca, x.wr, TRUE) : x \in plan[p]}",
+        r"UNION {RelTo(x.f, x.e, x.ca, x.wr) : x \in plan[p]}",
+        "MCPortsReach", "WritesReachReaders",
+    ),
+    SpecMutation(
+        "S67", "A link frames a wave again through the readers its write reached", "Scheduling.tla",
+        r"c \in {x \in made \cup NewN : w.s \in Parents[x] /\ Reach(x, w.s, w.ca)}",
+        r"c \in {x \in made \cup NewN : w.s \in Parents[x]}",
+        "MCPortsReachLink", "NoStuckWait",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
