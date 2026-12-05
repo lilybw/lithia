@@ -19,7 +19,7 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 
 | Section | Change | Found by |
 | --- | --- | --- |
-| 4.6, 13 | The validation cases are one file each in `crates/validation/tests/validation_cases`, named for the case's letter and subject and built as one test binary, so a case is found by either; the compile-fail cases sit in `tests/compile_errors`, grouped by what the error is about, each beside its expected output, and the programs that must compile in `tests/compiles` | review |
+| 4.6, 13 | The validation cases are one file each in `crates/validation/tests/validation_cases`, named for the case's letter and subject and built as one test binary, so a case is found by either; the compile-fail cases sit in `tests/compile_errors`, grouped by what the error is about, each beside its expected output, and the programs that must compile in `tests/compiles`; every case passes, BZ to CH included | review |
 | 3.7, 2, 3.1–3.3, 4.1, 4.4–4.6 | rc.3: outputs that are nodes, fed by `emit`; a source body run at creation; nodes of fields, each field any `node!` form naming the fields before it; dependencies on outputs, `\|b.c\|`, and `as`; per-output options; the bundle `node!` returns; Cases BZ–CH | design |
 | 3.1 | A node given as the value of `node!` is that node; `node!((handle))` holds one (Case CE) | design |
 | 3.7 | A source body's run at creation is part of no batch: its emits are the outputs' first values, and a write after `node!` returns replaces them (Case CB) | rc.3's tests |
