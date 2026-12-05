@@ -152,12 +152,14 @@ impl PortVersions {
     /// The newest change among the ports in `reads`, or `Stamp::NONE`, in time linear in their number;
     /// a read of both reserved ports, an output's reader's, loads one told stamp for them (spec §7.6).
     pub(crate) fn newest(&self, reads: PortSet) -> Stamp {
-        let (mut newest, rest): (Stamp, PortSet) = if reads.intersection(PortSet::RESERVED) == PortSet::RESERVED {
-            (self.told().load(Ordering::Acquire), reads.intersection(self.all()))
-        } else {
-            (Stamp::NONE, self.known(reads))
-        };
-        for port in rest.iter() {
+        let known: PortSet = self.known(reads);
+        let mut newest: Stamp = Stamp::NONE;
+        for port in known.iter() {
+            // The reserved ports come last, status first; tested only there, so a read of value ports
+            // alone pays nothing for it.
+            if port.is_reserved() && port == Port::STATUS && known.contains(Port::FAILURE) {
+                return newest.max(self.told().load(Ordering::Acquire));
+            }
             newest = newest.max(self.0[self.slot(port)].load(Ordering::Acquire));
         }
         newest
