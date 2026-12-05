@@ -5,13 +5,14 @@
 
 use crate::access::ports::{Port, PortSet};
 use crate::graph::ids::{Atomic, Stamp};
+use crate::graph::outputs::Outputs;
 use crate::status::Failure;
 use crate::sync::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-/// A node's port versions and those it reads of its parents, boxed apart from its header so a node
-/// with neither pays one pointer there.
+/// A node's port versions and those it reads of its parents, and a host-node's outputs, boxed apart
+/// from its header so a node with none of them pays one pointer there.
 pub(crate) struct Ports {
     /// Each port's last change, for a node with ports; children reading some of them share it.
     pub(crate) versions: Option<Arc<PortVersions>>,
@@ -19,6 +20,8 @@ pub(crate) struct Ports {
     pub(crate) reads: Box<[Option<Read>]>,
     /// For a node with ports: the status and failure its children were last told.
     pub(crate) told: Option<Mutex<Told>>,
+    /// A host-node's outputs, ports 1 and up of its value; empty for any other node (spec §3.7, §7.6).
+    pub(crate) outputs: Outputs,
 }
 
 /// A status as the reserved ports compare it: its kind, and the failure when failed.
@@ -51,17 +54,19 @@ pub(crate) struct Read {
 }
 
 impl Ports {
-    /// The box for a node with `versions` or `reads`, or none when it has neither; `pending` if it
-    /// starts pending.
+    /// The box for a node with `versions`, `reads` or `outputs`, or none when it has none of them;
+    /// `pending` if it starts pending.
     pub(crate) fn boxed(
         versions: Option<Arc<PortVersions>>,
         reads: Box<[Option<Read>]>,
+        outputs: Outputs,
         pending: bool,
     ) -> Option<Box<Ports>> {
         let kind: u8 = if pending { Told::PENDING } else { Told::READY };
         let told: Option<Mutex<Told>> =
             versions.as_ref().map(|_: &Arc<PortVersions>| Mutex::new(Told { kind, failure: None }));
-        (versions.is_some() || reads.iter().any(Option::is_some)).then(|| Box::new(Ports { versions, reads, told }))
+        (versions.is_some() || reads.iter().any(Option::is_some) || !outputs.is_empty())
+            .then(|| Box::new(Ports { versions, reads, told, outputs }))
     }
 
     /// Records `now` as what the children are told; stamps the reserved ports it changes and returns
@@ -161,7 +166,7 @@ mod tests {
     fn a_release_hands_a_reader_only_changes_of_its_ports() {
         let versions: Arc<PortVersions> = Arc::new(PortVersions::new(2));
         let read: Read = Read { mask: Port::value(1).into(), versions: versions.clone() };
-        let ports: Ports = Ports { versions: None, reads: Box::new([Some(read)]), told: None };
+        let ports: Ports = Ports { versions: None, reads: Box::new([Some(read)]), told: None, outputs: Box::new([]) };
         let (one, two, three): (Stamp, Stamp, Stamp) =
             (crate::graph::ids::stamp(), crate::graph::ids::stamp(), crate::graph::ids::stamp());
         versions.set(Port::value(1).into(), one);

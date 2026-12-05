@@ -201,13 +201,15 @@ pub(super) fn new_node<K: NodeValue>(
     // child's side and a parent's release is the same with ports or without.
     // A dependency on an output reads that output's port, one on a host-node its own value's;
     // both read the reserved ports too, so a host-node's failure reaches them (spec §3.7 rules 5, 7).
-    let hosted: Option<Vec<PortSet>> =
-        deps.iter().any(|dep: &NodeHandle| dep.1.is_some() || !dep.0.outputs().is_empty()).then(|| -> Vec<PortSet> {
+    let hosted: Option<Vec<PortSet>> = deps
+        .iter()
+        .any(|dep: &NodeHandle| dep.1.is_some() || !dep.0.header().outputs().is_empty())
+        .then(|| -> Vec<PortSet> {
             deps.iter()
                 .map(|dep: &NodeHandle| -> PortSet {
                     match dep.1 {
                         Some(index) => crate::graph::outputs::port_of(index).union(PortSet::RESERVED),
-                        None if !dep.0.outputs().is_empty() => {
+                        None if !dep.0.header().outputs().is_empty() => {
                             crate::graph::outputs::own_port().union(PortSet::RESERVED)
                         }
                         None => dep.0.header().port_versions().map_or(PortSet::EMPTY, PortVersions::all),
@@ -251,7 +253,7 @@ pub(super) fn new_node<K: NodeValue>(
     let ports_count: Option<u8> =
         if outputs.is_empty() { options.ports } else { Some(crate::graph::outputs::port_count(outputs.len())) };
     let versions: Option<Arc<PortVersions>> = ports_count.map(|count: u8| Arc::new(PortVersions::new(count)));
-    let ports: Option<Box<Ports>> = Ports::boxed(versions, reads, kind != Kind::Source);
+    let ports: Option<Box<Ports>> = Ports::boxed(versions, reads, outputs, kind != Kind::Source);
     let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
     let run: Option<Arc<RunControl>> = context::creating_run();
     let scope: Arc<Scope> = context::current_scope();
@@ -334,7 +336,6 @@ pub(super) fn new_node<K: NodeValue>(
         value: ArcCell::new(Some(Arc::new(value))),
         body: Mutex::new(body),
         equals: options.equals.map(Mutex::new),
-        outputs: (!outputs.is_empty()).then(|| Box::new(outputs)),
     });
     let erased: NodeRef = node.clone();
     // A new child of ghosts is linked as disposal leaves a surviving one; with only ghosts for
