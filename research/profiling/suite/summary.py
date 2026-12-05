@@ -88,8 +88,9 @@ def per_case(cases: dict[str, Case]) -> dict[str, dict[str, float]]:
         single: dict[str, float] | None = threads.get("1")
         if single is not None:
             cpu: float = single["user_us"] + single["kernel_us"]
-            row["kernel_share"] = single["kernel_us"] / cpu if cpu else 0.0
-            row["switches"] = single["voluntary_switches"] + single["involuntary_switches"]
+            if cpu > 0 and 0 <= single["kernel_us"] <= cpu:
+                row["kernel_share"] = single["kernel_us"] / cpu
+            row["switches"] = max(0.0, single["voluntary_switches"] + single["involuntary_switches"])
         result[name] = row
     return result
 

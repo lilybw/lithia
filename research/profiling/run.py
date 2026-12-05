@@ -104,7 +104,9 @@ def measure(argv: list[str], ref: str | None, label: str, out: Path) -> Path:
         for case, figures in timed.items():
             cases[case]["times"] = figures
     if "threads" in stages:
-        for case, figures in threads.measure(binary, traced, cpus, repeats, lock).items():
+        medians: dict[str, dict[str, float]] = {
+            c: {n: f["median_ns"] for n, f in cases[c].get("times", {}).items()} for c in traced}  # type: ignore[attr-defined]
+        for case, figures in threads.measure(binary, traced, cpus, repeats, lock, medians).items():
             cases[case]["threads"] = figures
     for stage, module in (("trace", callgrind), ("allocations", dhat)):
         if stage in stages:

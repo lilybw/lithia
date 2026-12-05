@@ -30,13 +30,27 @@ def usage(binary: Path, case: str, cpus: int, fixed: int, lock: Path | None) -> 
             float(after.ru_nvcsw - before.ru_nvcsw), float(after.ru_nivcsw - before.ru_nivcsw)]
 
 
-def measure(binary: Path, cases: list[str], cpus: list[int], repeats: int,
-            lock: Path | None) -> dict[str, dict[str, dict[str, float]]]:
-    """Per case and CPU count: one iteration's user and kernel time and switches, the median of repeats."""
+# The long run's extra iterations take about this long, so rusage's coarse clock does not swamp them.
+SPAN_NS: float = 0.5e9
+
+
+def iterations(case: str, median_ns: float | None) -> tuple[int, int]:
+    """Short and long fixed counts whose difference runs about SPAN_NS, from the case's median time."""
+    if median_ns is None or median_ns <= 0:
+        return counts(case)
+    extra: int = max(100, int(SPAN_NS / median_ns))
+    short: int = max(10, extra // 10)
+    return short, short + extra
+
+
+def measure(binary: Path, cases: list[str], cpus: list[int], repeats: int, lock: Path | None,
+            medians: dict[str, dict[str, float]]) -> dict[str, dict[str, dict[str, float]]]:
+    """Per case and CPU count: one iteration's user and kernel time and switches, the median of repeats.
+    `medians` (case, CPU count as text, nanoseconds) sizes the runs; without one, the trace's counts."""
     result: dict[str, dict[str, dict[str, float]]] = {}
     for case in cases:
-        short_n, long_n = counts(case)
         for n in cpus:
+            short_n, long_n = iterations(case, medians.get(case, {}).get(str(n)))
             samples: list[list[float]] = []
             for _ in range(repeats):
                 short: list[float] = usage(binary, case, n, short_n, lock)
