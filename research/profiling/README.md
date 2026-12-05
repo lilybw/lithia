@@ -1,0 +1,100 @@
+<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+
+# Profiling
+
+One command that says where lithia spends its time, on any machine and any branch, and draws it so a
+reader sees where to look. A research round starts from its report: the report of the round's base is
+its baseline, and each experiment's report against that base is its result.
+
+```
+python3 research/profiling/run.py                      # this checkout's engine, every case
+python3 research/profiling/run.py --quick              # six cases, one of each kind of work
+python3 research/profiling/run.py --against BASE       # and the engine at BASE, with a diff of the two
+python3 research/profiling/run.py diff A B             # two earlier results compared
+python3 research/profiling/run.py report DIR           # DIR's report drawn again, nothing measured
+```
+
+The report is `target/profiling/<label>/report.html`: one page, light or dark with the system, no
+scripts. `report.md` and `charts/*.svg` hold the same for a repository, and `summary.json` every figure.
+
+## What it measures
+
+Every case of the harness in `crates/compare`, built in release with line tables on the engine profiled:
+
+| stage | how | what it gives | where it runs |
+|---|---|---|---|
+| `times` | each case natively at each CPU count, repeats interleaved | median, fastest and slowest, p99, allocations and bytes per iteration | anywhere |
+| `trace` | callgrind on one CPU, with cache and branch simulation and per-instruction counts | instructions, L1 and last-level misses, mispredicted branches and locked instructions, by phase, kind and function | Linux with valgrind and binutils |
+| `allocations` | DHAT on one CPU | allocations and bytes by the lithia function and line that asked for them | Linux with valgrind |
+| `threads` | the process's rusage | CPU time in user code and in the kernel, thread switches | Linux, macOS |
+
+Traced figures are one iteration's: each case runs at a short and a long fixed count and the difference
+is divided out, so set-up and tear-down cancel. `parallel` is only timed, its point being many cores.
+Stages a machine cannot run are skipped and named in the report.
+
+| option | does |
+|---|---|
+| `--engine REF` | profiles REF's engine, checked out in a worktree, with this checkout's harness |
+| `--against REF` | profiles REF as well and writes `diff.html`: this engine against REF's |
+| `--cases A,B` / `--quick` | picks cases; `--quick` takes `deep`, `broad`, `avoidable`, `create`, `store` and `cell-outputs` |
+| `--cpus 1,2,8` | CPU counts for times and threads; by default 1 and every logical CPU |
+| `--stages times,trace` | picks stages; by default all four |
+| `--repeats N` | repeats of each timing (3) |
+| `--mimalloc` | builds the harness on mimalloc |
+| `--lock FILE` | holds FILE's lock around every build and run, so measurements on a shared machine take turns (or `LITHIA_PROFILE_LOCK`) |
+| `--label NAME`, `--out DIR`, `--machine NAME` | name the result, where it goes and the machine it names |
+| `--publish DIR` | copies the report, the summary and the charts into DIR |
+| `--fresh` | measures everything again; otherwise traces DIR already holds for the same commit are kept |
+
+A full run takes about an hour on a two-core machine, most of it under valgrind; `--quick` about a
+quarter of that.
+
+## Reading the report
+
+- **Look here first** lists what stands out, unusual cases before common ones: a case whose time is not in
+  its instructions (in the kernel, waiting, stalled), a phase whose locked instructions far exceed its
+  instructions, the hottest function, and a site that makes most of a case's allocations.
+- **Cases** has one row a case: times at each CPU count, and per iteration its instructions, instructions
+  a nanosecond, locked instructions, L1 misses, allocations, kernel share and thread switches. On one
+  core time follows instructions closely (lithia runs about eight instructions a nanosecond on a 2.7 GHz
+  core); a case well below the others spends its time elsewhere.
+- **Where the instructions go** is a heatmap of phases by cases: each phase's share of a case's
+  instructions, darker for more, the mean over cases first. A row dark across many cases is a cost every
+  workload pays; a single dark cell is one case's problem. Hover a cell for its count.
+- **Hottest functions** ranks functions by mean share of instructions, inlined code included; hover a bar
+  for the full name, its share of locked instructions and the case it weighs most in.
+- **Locked instructions** and **L1 misses** are the same heatmap for atomics and locks, which cost far more
+  than their count when cores share a line, and for simulated cache misses.
+- **Each case** opens to its own hottest functions and its allocation sites.
+- **diff.html**, from `--against` or `diff`, shows each case's time as a ratio (≈ where the ranges overlap,
+  which is within noise) and instructions as a change, and a heatmap of where instructions moved: blue
+  where the branch saves, red where it costs.
+
+Phases are lithia's own steps: a function that a rule in `suite/config.py` names takes that phase, any
+other shares its cost among its callers' phases by what each call cost, and code inlined from a file
+such as `graph/epoch.rs` takes that file's phase. The rules name lithia's functions, so they follow the
+engine: when the report says too much falls in no phase, update them, and `run.py report DIR` draws the
+earlier results again with the new rules.
+
+## In a research round
+
+1. **Baseline.** On the round's hub, at its base:
+   `run.py --label base --publish research/<round>/survey/profile/<machine>`. Its findings and heatmaps
+   are where the round's hypotheses start.
+2. **Experiments.** On an experiment's branch:
+   `run.py --against <BASE> --publish research/<round>/<name>/profile/<machine>`. The diff is the result,
+   judged by the round's protocol.
+3. Raw traces stay under `target/profiling/`; only the report, summary and charts are committed.
+
+## Files
+
+| file | what |
+|---|---|
+| `run.py` | the command |
+| `suite/config.py` | default cases and counts, and the phase and kind rules |
+| `suite/build.py` | the engine's checkout, the harness built on it, the machine's lock |
+| `suite/times.py`, `suite/callgrind.py`, `suite/dhat.py`, `suite/threads.py` | the four stages |
+| `suite/summary.py` | shares across cases, the hottest functions, the findings |
+| `suite/report.py`, `suite/svg.py` | the report and its charts |
+| `test_suite.py` | tests of the readers and charts, run by `check.py` |
