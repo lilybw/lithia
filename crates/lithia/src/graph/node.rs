@@ -295,6 +295,15 @@ impl<K: NodeValue> Node<K> {
     // Inlined into `commit`, its one caller, so the stamp's closure costs no call.
     #[inline(always)]
     fn replace(&self, next: K, shared: bool, displaced: &mut Displaced<K>, stamp: impl Fn() -> Stamp) -> Stamp {
+        // A value without drop glue is overwritten: one move, and nothing of the old one to drop.
+        let next: K = if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && !std::mem::needs_drop::<K>() {
+            match self.value.overwrite_unique_then(next, &stamp) {
+                Ok(taken) => return taken,
+                Err(next) => next,
+            }
+        } else {
+            next
+        };
         let next: K =
             if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && crate::lifetime::drops::drops_inline::<K>() {
                 match self.value.replace_unique_then(next, &stamp) {
