@@ -6,7 +6,7 @@
 use crate::access::ports::{Port, PortSet};
 use crate::graph::ids::{Atomic, Stamp};
 use crate::status::Failure;
-use crate::sync::Mutex;
+use crate::sync::{AtomicU32, Mutex};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -19,6 +19,8 @@ pub(crate) struct Ports {
     pub(crate) reads: Box<[Option<Read>]>,
     /// For a node with ports: the status and failure its children were last told.
     pub(crate) told: Option<Mutex<Told>>,
+    /// The kind in `told`, readable without its lock; written under it whenever `told` changes.
+    pub(crate) told_kind: AtomicU32,
 }
 
 /// A status as the reserved ports compare it: its kind, and the failure when failed.
@@ -61,7 +63,17 @@ impl Ports {
         let kind: u8 = if pending { Told::PENDING } else { Told::READY };
         let told: Option<Mutex<Told>> =
             versions.as_ref().map(|_: &Arc<PortVersions>| Mutex::new(Told { kind, failure: None }));
-        (versions.is_some() || reads.iter().any(Option::is_some)).then(|| Box::new(Ports { versions, reads, told }))
+        let told_kind: AtomicU32 = AtomicU32::new(u32::from(kind));
+        (versions.is_some() || reads.iter().any(Option::is_some))
+            .then(|| Box::new(Ports { versions, reads, told, told_kind }))
+    }
+
+    /// Whether a status of kind `kind`, not failed, is what the children were last told, read without
+    /// the lock: telling it would change nothing (spec §7.6).
+    #[inline(always)]
+    pub(crate) fn told_already(&self, kind: u8) -> bool {
+        // A failure may change while the kind stays `FAILED`, so only the lock's compare can tell.
+        kind != Told::FAILED && self.told_kind.load(Ordering::Acquire) == u32::from(kind)
     }
 
     /// Records `now` as what the children are told; stamps the reserved ports it changes and returns
@@ -77,6 +89,8 @@ impl Ports {
         }
         let stamp: Stamp = crate::graph::ids::stamp();
         versions.set(changed, stamp);
+        // Under the lock, so the copy changes only where a locked compare would see the change.
+        self.told_kind.store(u32::from(now.kind), Ordering::Release);
         *told = now;
         stamp
     }
@@ -161,7 +175,8 @@ mod tests {
     fn a_release_hands_a_reader_only_changes_of_its_ports() {
         let versions: Arc<PortVersions> = Arc::new(PortVersions::new(2));
         let read: Read = Read { mask: Port::value(1).into(), versions: versions.clone() };
-        let ports: Ports = Ports { versions: None, reads: Box::new([Some(read)]), told: None };
+        let ports: Ports =
+            Ports { versions: None, reads: Box::new([Some(read)]), told: None, told_kind: AtomicU32::new(0) };
         let (one, two, three): (Stamp, Stamp, Stamp) =
             (crate::graph::ids::stamp(), crate::graph::ids::stamp(), crate::graph::ids::stamp());
         versions.set(Port::value(1).into(), one);

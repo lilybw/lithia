@@ -92,8 +92,12 @@ fn deliver_framed(
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Vec<(NodeRef, Stamp)> = upgrade_sorted(writes);
     // A written node with ports tells a changed status with its release (spec §7.6, Reserved ports).
+    // A plain source's status is `Ready` until its disposal, which tells it: its writes tell nothing.
     for (node, stamp) in writes.iter_mut() {
-        *stamp = (*stamp).max(node.header().tell(|| true));
+        let header: &Header = node.header();
+        if header.kind != Kind::Source {
+            *stamp = (*stamp).max(header.tell(|| true));
+        }
     }
     let reflows: Vec<(NodeRef, Stamp)> = upgrade_sorted(reflows);
     let creations: Vec<NodeRef> = upgrade_nodes(creations);

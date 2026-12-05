@@ -265,38 +265,43 @@ impl Header {
 
     /// For a node with ports, about to release its children: stamps the reserved ports where its status
     /// or failure changed since it last told them; the stamp, to raise the release's carry to, or none.
+    /// A kind unchanged since it was last told, and not failed, is tested without the lock.
     #[inline(always)]
     pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
         match self.ports.as_deref() {
-            Some(ports) if ports.told.is_some() => self.tell_ports(ports, pending()),
+            Some(ports) if ports.told.is_some() => {
+                let kind: u8 = self.told_kind(pending());
+                if ports.told_already(kind) { Stamp::NONE } else { self.tell_ports(ports, kind) }
+            }
             _ => Stamp::NONE,
         }
     }
 
     #[inline(never)]
-    fn tell_ports(&self, ports: &crate::graph::ports::Ports, pending: bool) -> Stamp {
-        ports.tell(self.told(pending))
+    fn tell_ports(&self, ports: &crate::graph::ports::Ports, kind: u8) -> Stamp {
+        use crate::graph::ports::Told;
+        let failure: Option<Arc<Failure>> = if kind == Told::FAILED { self.failure.load_full() } else { None };
+        ports.tell(Told { kind, failure })
     }
 
-    /// Its status as its children are told it; `pending` if a `PENDING` bit is not a run's passing one.
-    fn told(&self, pending: bool) -> crate::graph::ports::Told {
+    /// The kind of status its children are told; `pending` if a `PENDING` bit is not a run's passing one.
+    #[inline(always)]
+    fn told_kind(&self, pending: bool) -> u8 {
         use crate::graph::ports::Told;
         let bits: u32 = self.phase();
-        let (kind, failure): (u8, Option<Arc<Failure>>) = if bits & phase::GHOST != 0 {
-            let kind: u8 = match self.shape.disposed.0 {
+        if bits & phase::GHOST != 0 {
+            match self.shape.disposed.0 {
                 Ghost::Fail => Told::GHOST,
                 Ghost::Mask => Told::READY,
                 Ghost::Pend => Told::PENDING,
-            };
-            (kind, None)
+            }
         } else if bits & phase::FAILED != 0 {
-            (Told::FAILED, self.failure.load_full())
+            Told::FAILED
         } else if pending && bits & phase::PENDING != 0 {
-            (Told::PENDING, None)
+            Told::PENDING
         } else {
-            (Told::READY, None)
-        };
-        Told { kind, failure }
+            Told::READY
+        }
     }
 
     /// Index of `parent` in this node's parent list.
