@@ -110,8 +110,8 @@ builds.
 
 On a Ryzen 9 7950X3D (16 cores, 32 threads, Windows 11) with the system allocator, rc.2's research build
 (`research/scheduling/rc2`, d5f4709) against rc.1 over 1 to 32 CPUs, as three interleaved repeats of
-`run_all.py --only baseline,rc2`. The data and charts are in
-`research/scheduling/comparisons/minas-tirith` on the `research/scheduling/main` branch.
+the round's `run_all.py --only baseline,rc2` (in the history at 4ae34a2). The charts and their table are
+in [`research/scheduling/comparisons/minas-tirith`](../research/scheduling/comparisons/minas-tirith/README.md).
 
 - Every synchronous case is faster at every core count, and rc.2's times no longer grow with cores: deep
   2.2–2.7 times as fast, diamonds 2–4, tree 2.8–5.7, avoidable 18–33, broad 1.5–1.9; creating nodes 4–12%
