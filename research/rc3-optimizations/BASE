@@ -1,4 +1,4 @@
-a1030a60efac141a26b2d7839757a589beb54eba
-research-and-development on 2026-12-04: 1.0.0-rc.2's engine with ports (spec §7.6), the faster TLA+
-models, and node! calling a named function. Every experiment branches from it; instructions.py and
+8ecc78cd651714efc5e3657fd30bb0ab88ae770b
+research-and-development on 2026-12-05: 1.0.0-rc.3's engine with outputs and fields (spec §3.7),
+dependencies on outputs, and the review's fixes. Every experiment branches from it; instructions.py and
 run_all.py read the first line.
