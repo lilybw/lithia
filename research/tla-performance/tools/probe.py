@@ -22,6 +22,9 @@ from pathlib import Path
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) < 4 or argv[0].startswith("-"):
+        print(__doc__, file=sys.stderr)
+        return 2
     tree: str = argv[0]
     defs: str = Path(argv[1]).read_text(encoding="utf-8")
     invs: str = argv[2]
