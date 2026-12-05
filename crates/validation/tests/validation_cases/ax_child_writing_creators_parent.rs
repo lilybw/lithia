@@ -1,0 +1,31 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Case AX: a creator and a child that may write the creator's parent are freed together (spec §10.1).
+
+use lithia::{SourceNode, node};
+
+fn reset(n: &SourceNode<u32>) {
+    n.set(0);
+}
+
+#[lithia::test]
+async fn case_ax_a_child_writing_its_creators_parent() {
+    let base: usize = lithia::test::live_nodes().await;
+    {
+        let p: SourceNode<u32> = node!(1);
+        node!(|p| {
+            let _ = p.get();
+            node!(|p| {
+                if *p.get() > 100 {
+                    reset(p); // passed to a function: a possible write
+                }
+            });
+        });
+        lithia::flush().await;
+        p.set(200);
+        lithia::flush().await;
+        assert_eq!((*p.get(), lithia::test::live_nodes().await), (0, base + 3));
+    }
+    assert_eq!(lithia::test::live_nodes().await, base);
+}

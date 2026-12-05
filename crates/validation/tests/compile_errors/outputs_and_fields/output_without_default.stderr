@@ -1,0 +1,14 @@
+error[E0277]: this output may be read before it is emitted, and `Meters` has no `Default`
+  --> tests/compile_errors/outputs_and_fields/output_without_default.rs:12:25
+   |
+12 |     let _b = node!(|n| (length) {
+   |                         ^^^^^^ add `init: …` to its options
+   |
+   = help: the trait `Default` is not implemented for `Meters`
+   = note: an output is pending with `init`, or its type's default, until its body first emits it
+   = note: required for `Meters` to implement `lithia::__private::OutputDefault`
+help: consider annotating `Meters` with `#[derive(Default)]`
+   |
+ 8 + #[derive(Default)]
+ 9 | struct Meters(u32);
+   |

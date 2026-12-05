@@ -1,0 +1,5 @@
+error: `yield` publishes the enclosing node! body's items and only works directly in that body
+  --> tests/compile_errors/async_and_yield/yield_in_async_block.rs:10:13
+   |
+10 |             yield *n.get();
+   |             ^^^^^

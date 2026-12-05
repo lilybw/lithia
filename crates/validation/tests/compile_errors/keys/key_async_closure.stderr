@@ -1,0 +1,5 @@
+error: a `key` closure names variables in scope and runs at once; write it without `async` or `move`
+ --> tests/compile_errors/keys/key_async_closure.rs:9:46
+  |
+9 |     let _n: SourceNode<u32> = node!(1, key = async |id| *id);
+  |                                              ^^^^^^^^^^^^^^

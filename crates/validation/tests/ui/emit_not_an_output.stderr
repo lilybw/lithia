@@ -1,5 +1,0 @@
-error: `middle` is not an output of this node; its outputs are `low`, `high`
-  --> tests/ui/emit_not_an_output.rs:10:31
-   |
-10 |         emit { low: *n.get(), middle: 0 };
-   |                               ^^^^^^
