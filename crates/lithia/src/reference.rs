@@ -10,113 +10,155 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::Arc;
 
+use crate::word::{Word, from_bits};
+
 /// A node's value as one read saw it: it derefs to the value, and later writes leave it as it is.
 /// `let shared: Arc<u32> = count.get().into_arc();`
 pub struct Ref<K> {
-    value: Arc<K>,
+    repr: Repr<K>,
 }
 
-impl<K> Ref<K> {
+/// An `Arc`, or a word type's value itself with the `Arc` `as_arc` made for it, if asked (spec §6.1).
+enum Repr<K> {
+    Shared(Arc<K>),
+    #[allow(clippy::disallowed_types)] // a read's own `Arc`, made on demand; no protocol state
+    Word(Word, std::sync::OnceLock<Arc<K>>),
+}
+
+impl<K: 'static> Ref<K> {
     pub(crate) fn new(value: Arc<K>) -> Ref<K> {
-        Ref { value }
+        Ref { repr: Repr::Shared(value) }
+    }
+
+    #[inline]
+    #[allow(clippy::disallowed_types)] // a read's own `Arc`, made on demand; no protocol state
+    pub(crate) fn word(word: Word) -> Ref<K> {
+        Ref { repr: Repr::Word(word, std::sync::OnceLock::new()) }
+    }
+
+    /// Whether a reader besides the cell and `this` holds the value's `Arc`; a word is never shared.
+    pub(crate) fn shared(this: &Ref<K>) -> bool {
+        match &this.repr {
+            Repr::Shared(value) => Arc::strong_count(value) > 2,
+            Repr::Word(..) => false,
+        }
     }
 
     /// The `Arc` holding the value. A `Ref<K>` also converts with `into()` wherever an `Arc<K>` is wanted.
     /// `let shared: Arc<String> = name.get().into_arc();`
     pub fn into_arc(self) -> Arc<K> {
-        self.value
+        match self.repr {
+            Repr::Shared(value) => value,
+            Repr::Word(word, made) => made.into_inner().unwrap_or_else(|| Arc::new(from_bits(word.bits()))),
+        }
     }
 
     /// The `Arc` holding the value, borrowed; called as `Ref::as_arc(&r)`, so it hides no method of the value.
     pub fn as_arc(this: &Ref<K>) -> &Arc<K> {
-        &this.value
+        match &this.repr {
+            Repr::Shared(value) => value,
+            Repr::Word(word, made) => made.get_or_init(|| -> Arc<K> { Arc::new(from_bits(word.bits())) }),
+        }
     }
 
-    /// True if both hold the same value, as `Arc::ptr_eq` says; called as `Ref::ptr_eq(&a, &b)`.
+    /// True if both hold the same value, as `Arc::ptr_eq` says, or for a word, the same bits; called as
+    /// `Ref::ptr_eq(&a, &b)`.
     pub fn ptr_eq(this: &Ref<K>, other: &Ref<K>) -> bool {
-        Arc::ptr_eq(&this.value, &other.value)
+        match (&this.repr, &other.repr) {
+            (Repr::Shared(this), Repr::Shared(other)) => Arc::ptr_eq(this, other),
+            (Repr::Word(this, _), Repr::Word(other, _)) => this.bits() == other.bits(),
+            _ => false,
+        }
     }
 }
 
-impl<K> Clone for Ref<K> {
+impl<K: 'static> Clone for Ref<K> {
     fn clone(&self) -> Ref<K> {
-        Ref { value: Arc::clone(&self.value) }
+        match &self.repr {
+            Repr::Shared(value) => Ref::new(Arc::clone(value)),
+            Repr::Word(word, _) => Ref::word(*word),
+        }
     }
 }
 
-impl<K> Deref for Ref<K> {
+impl<K: 'static> Deref for Ref<K> {
     type Target = K;
 
+    #[inline]
     fn deref(&self) -> &K {
-        &self.value
+        match &self.repr {
+            Repr::Shared(value) => value,
+            Repr::Word(word, _) => word.get::<K>(),
+        }
     }
 }
 
-impl<K> AsRef<K> for Ref<K> {
+impl<K: 'static> AsRef<K> for Ref<K> {
     fn as_ref(&self) -> &K {
-        &self.value
+        self
     }
 }
 
-impl<K> Borrow<K> for Ref<K> {
+impl<K: 'static> Borrow<K> for Ref<K> {
     fn borrow(&self) -> &K {
-        &self.value
+        self
     }
 }
 
-impl<K> From<Ref<K>> for Arc<K> {
+impl<K: 'static> From<Ref<K>> for Arc<K> {
     fn from(read: Ref<K>) -> Arc<K> {
-        read.value
+        read.into_arc()
     }
 }
 
-impl<K: fmt::Debug> fmt::Debug for Ref<K> {
+impl<K: fmt::Debug + 'static> fmt::Debug for Ref<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&*self.value, f)
+        fmt::Debug::fmt(&**self, f)
     }
 }
 
-impl<K: fmt::Display> fmt::Display for Ref<K> {
+impl<K: fmt::Display + 'static> fmt::Display for Ref<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&*self.value, f)
+        fmt::Display::fmt(&**self, f)
     }
 }
 
-impl<K> fmt::Pointer for Ref<K> {
+impl<K: 'static> fmt::Pointer for Ref<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Pointer::fmt(&self.value, f)
+        fmt::Pointer::fmt(Ref::as_arc(self), f)
     }
 }
 
-impl<K: PartialEq> PartialEq for Ref<K> {
+impl<K: PartialEq + 'static> PartialEq for Ref<K> {
     fn eq(&self, other: &Ref<K>) -> bool {
-        *self.value == *other.value
+        **self == **other
     }
 }
 
-impl<K: Eq> Eq for Ref<K> {}
+impl<K: Eq + 'static> Eq for Ref<K> {}
 
-impl<K: PartialOrd> PartialOrd for Ref<K> {
+impl<K: PartialOrd + 'static> PartialOrd for Ref<K> {
     fn partial_cmp(&self, other: &Ref<K>) -> Option<Ordering> {
-        (*self.value).partial_cmp(&*other.value)
+        (**self).partial_cmp(&**other)
     }
 }
 
-impl<K: Ord> Ord for Ref<K> {
+impl<K: Ord + 'static> Ord for Ref<K> {
     fn cmp(&self, other: &Ref<K>) -> Ordering {
-        (*self.value).cmp(&*other.value)
+        (**self).cmp(&**other)
     }
 }
 
-impl<K: Hash> Hash for Ref<K> {
+impl<K: Hash + 'static> Hash for Ref<K> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        (*self.value).hash(state);
+        (**self).hash(state);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Ref;
+    use crate::word::Word;
     use std::sync::Arc;
 
     #[test]
@@ -130,6 +172,19 @@ mod tests {
         assert_eq!(read, copy);
         let shared: Arc<String> = read.into();
         assert!(Arc::ptr_eq(&shared, &copy.into_arc()));
+    }
+
+    #[test]
+    fn a_word_reads_as_its_value_and_makes_its_arc_on_demand() {
+        let read: Ref<u64> = Ref::word(Word::of::<u64>(7));
+        let copy: Ref<u64> = read.clone();
+        assert_eq!((*read, format!("{copy:?}")), (7, "7".to_string()));
+        assert!(Ref::ptr_eq(&read, &copy) && !Ref::ptr_eq(&copy, &Ref::word(Word::of::<u64>(8))));
+        assert!(!Ref::ptr_eq(&copy, &Ref::new(Arc::new(7))));
+        let arc: *const u64 = Arc::as_ptr(Ref::as_arc(&read));
+        assert_eq!(format!("{read:p}"), format!("{arc:p}"));
+        assert_eq!(Arc::as_ptr(&read.into_arc()), arc);
+        assert_eq!(*copy.into_arc(), 7);
     }
 
     #[test]

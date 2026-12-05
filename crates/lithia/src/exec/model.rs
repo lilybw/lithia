@@ -267,3 +267,23 @@ impl ModelScope {
         }
     }
 }
+
+/// A word cell, as a node's value of a word type holds it, for models of its orderings (spec §11.4 step 5).
+pub struct WordModel(crate::sync::WordCell);
+
+impl WordModel {
+    /// A cell holding `word`, or empty, as an output is before its first emit.
+    pub fn new(word: Option<u64>) -> WordModel {
+        WordModel(crate::sync::WordCell::new(word))
+    }
+
+    /// The word, or none while the cell is empty.
+    pub fn load(&self) -> Option<u64> {
+        self.0.load()
+    }
+
+    /// Stores `word`, calling `then` before any reader can see it, as a commit takes its stamp.
+    pub fn store_then(&self, word: u64, then: impl FnOnce()) {
+        self.0.store_then(Some(word), then);
+    }
+}

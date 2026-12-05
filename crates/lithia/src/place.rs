@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use crate::Ref;
 use crate::changes::Changes;
 use crate::context::{self, ClosureCreations, ClosureGuard};
 use crate::graph::ids::Stamp;
@@ -64,18 +65,18 @@ impl<K: NodeValue> Place<K> {
     }
 
     /// Current value, honouring the `disposed` option (spec §10.5).
-    pub(crate) fn read(&self) -> Result<Arc<K>, Ghosted> {
+    pub(crate) fn read(&self) -> Result<Ref<K>, Ghosted> {
         match self {
             Place::Node(node) => node.read(),
             Place::Output(host, cell) => {
                 ghost_check(host.header())?;
-                cell.value.load_full().ok_or(Ghosted)
+                cell.value.load().ok_or(Ghosted)
             }
         }
     }
 
     #[track_caller]
-    pub(crate) fn read_or_panic(&self) -> Arc<K> {
+    pub(crate) fn read_or_panic(&self) -> Ref<K> {
         match self.read() {
             Ok(value) => value,
             Err(Ghosted) => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", self.header().site),
@@ -154,7 +155,7 @@ fn write_output<K: NodeValue>(
         if header.is_ghost() {
             return Err(Ghosted);
         }
-        let Some(current) = cell.value.load_full() else {
+        let Some(current) = cell.value.load() else {
             return Err(Ghosted);
         };
         let next: K = if guarded {

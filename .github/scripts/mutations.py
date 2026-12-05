@@ -421,6 +421,27 @@ MUTATIONS: list[Mutation] = [
         "        if false {",
         "edge", "an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached",
     ),
+    Mutation(
+        "V1", "A word cell's write leaving its count even, so a reader takes the word before its stamp",
+        "crates/lithia/src/sync.rs",
+        "                        before | WRITING,\n",
+        "                        before,\n",
+        "loom", "a_word_is_read_only_once_its_stamp_is_taken",
+    ),
+    Mutation(
+        "V2", "A word cell's reader without its acquire fence, so its second count may be stale",
+        "crates/lithia/src/sync.rs",
+        "                fence(std::sync::atomic::Ordering::Acquire);\n",
+        "\n",
+        "loom", "a_word_is_read_only_once_its_stamp_is_taken",
+    ),
+    Mutation(
+        "V3", "A word cell's writer without its release fence, so its word may land before its odd count",
+        "crates/lithia/src/sync.rs",
+        "                fence(std::sync::atomic::Ordering::Release);\n",
+        "\n",
+        "loom", "a_word_is_read_only_once_its_stamp_is_taken",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

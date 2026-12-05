@@ -31,6 +31,7 @@ mod sync;
 mod task;
 mod testing;
 mod value;
+mod word;
 
 pub use api::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, status, try_reflow};
 pub use bundle::Bundle;
@@ -98,7 +99,7 @@ pub mod __private {
     /// Executor and harness for loom models; only under `--cfg lithia_loom`.
     #[cfg(lithia_loom)]
     pub mod model {
-        pub use crate::exec::model::{ModelScope, quiet, reset, run_one, work_until};
+        pub use crate::exec::model::{ModelScope, WordModel, quiet, reset, run_one, work_until};
     }
 }
 

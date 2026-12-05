@@ -112,7 +112,7 @@ pub trait Dispose: sealed::Sealed + Send + Sync {
 
 impl<K: NodeValue> Node<K> {
     /// Current value, honouring the `disposed` option (spec §10.5).
-    pub(crate) fn read(&self) -> Result<Arc<K>, Ghosted> {
+    pub(crate) fn read(&self) -> Result<Ref<K>, Ghosted> {
         let header: &Header = &self.header;
         if header.is_ghost() {
             if header.shape.ghost_fails() {
@@ -120,7 +120,7 @@ impl<K: NodeValue> Node<K> {
             }
             diag::ghost_read(header.site, header.shape.disposed);
         }
-        self.value.load_full().ok_or(Ghosted)
+        self.value.load().ok_or(Ghosted)
     }
 
     /// Calls `f` with the current value, borrowed, under a closure guard, so it cannot write.
@@ -156,7 +156,7 @@ impl<K: NodeValue> Node<K> {
             if header.is_ghost() {
                 return Err(Ghosted);
             }
-            let Some(current) = self.value.load_full() else {
+            let Some(current) = self.value.load() else {
                 return Err(Ghosted);
             };
             let next: K = if guarded {
@@ -190,10 +190,10 @@ macro_rules! readable {
             type Value = K;
             #[track_caller]
             fn get(&self) -> Ref<K> {
-                Ref::new(self.node.read_or_panic())
+                self.node.read_or_panic()
             }
             fn try_get(&self) -> Result<Ref<K>, Ghosted> {
-                self.node.read().map(Ref::new)
+                self.node.read()
             }
             fn changes(&self) -> Changes<K> {
                 self.node.changes()
@@ -214,7 +214,7 @@ macro_rules! readable {
             /// Current value. Panics if the node is a ghost under `disposed = FAIL`.
             #[track_caller]
             pub fn get(&self) -> Ref<K> {
-                Ref::new(self.node.read_or_panic())
+                self.node.read_or_panic()
             }
 
             /// Calls `f` with the current value, borrowed; `f` may not write nodes. Panics like `get`.
@@ -226,7 +226,7 @@ macro_rules! readable {
             /// Current value, or `Err(Ghosted)` where the `disposed` option would make `get` panic.
             #[must_use = "a read has no effect; use the value or drop the call"]
             pub fn try_get(&self) -> Result<Ref<K>, Ghosted> {
-                self.node.read().map(Ref::new)
+                self.node.read()
             }
 
             /// Stream of this node's values from now on: the current value first, then each change.
