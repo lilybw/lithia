@@ -1039,7 +1039,8 @@ TrialLetGo(t, n) ==
 
 \* Once its decrements are made, the trial clears its marks. If an increment left a flag, it carries
 \* the increments out: it brings every node it walked in line with its count, holding them until that
-\* is done, and only then lets the flags go, so the rises that left them are done after it.
+\* is done, and only then lets the flags go, so the rises that left them are done after it. Its candidates
+\* are then candidates again: a let-go cut short may leave the loop holding itself up.
 TrialEnd(t) ==
     /\ tr[t].ph = "go" /\ tr[t].L = {} /\ todo[t] = NoTodo /\ xing[t] = {}
     /\ mark' = [m \in Node |-> IF mark[m] = t THEN None ELSE mark[m]]
@@ -1057,9 +1058,10 @@ TrialCarried(t) ==
     /\ tr[t].ph = "carry" /\ todo[t] = NoTodo /\ xing[t] = {}
     /\ fl' = [u \in Thread |-> fl[u] \ tr[t].W]
     /\ tr' = [tr EXCEPT ![t] = NoTrial]
+    /\ cand' = [cand EXCEPT ![t] = @ \cup tr[t].roots]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
                    bodies, creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo,
-                   xing, cand, mark, lend, onto, hp, rs>>
+                   xing, mark, lend, onto, hp, rs>>
 
 -----------------------------------------------------------------------------
 

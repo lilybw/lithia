@@ -116,8 +116,9 @@ MCSharedTarget/30	24948	30	quick
 MCShutdown	398	32	quick
 MCSkip	2840	16	quick
 MCSkipCounted	2325	18	quick
-MCTrialRise	5668	24	quick
-MCTrialTrial	1728	22	quick
+MCTrialRise	5672	25	quick
+MCTrialTrial	1732	22	quick
+MCTrialWriter	870	22	quick
 MCWhole	580831	70	ci
 MCWhole/25	21859	25	quick
 MCWriteBack	335	50	quick
