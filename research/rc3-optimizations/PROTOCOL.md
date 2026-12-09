@@ -58,6 +58,8 @@ research/rc3-optimizations/
   <name>/change.diff            the engine change against BASE
   <name>/instructions/<host>.json
   <name>/<host>/cpus-<n>/<os>.json
+  <name>/profile/<host>/        the profiling suite's report against BASE (research/profiling)
+  <name>/compile/<host>.json    the compiler's instructions per node! invocation, by form
   reference/<host>/<library>/<os>.json   Leptos, Dioxus and Sycamore on that machine
   comparisons/<host>/           charts and tables across experiments
   experiments/<name>.md         a finished round's experiments, condensed
@@ -209,4 +211,4 @@ changed, and run here first in round 1's dry run.
 | `creation-sweeps` | measured on `cloud` | adopt | O1: no support sweep per handle dropped while a chain is built |
 | `lock-free-reads` | measured on `cloud` | adopt, with inline-reads | O19: reads without a lock round trip |
 | `heavy-spread` | measured on `cloud` | awaiting a many-core run | O8: the heavy mark spreads steps of any size (judged on many cores) |
-| `erased-bodies` | running | — | O22: a node's body type-erased early, compiled once |
+| `erased-bodies` | measured on `cloud` | adopt, re-time on a quiet machine | O22: a node's body type-erased early, compiled once |

@@ -1,0 +1,183 @@
+{
+  "base": "8ecc78cd651714efc5e3657fd30bb0ab88ae770b",
+  "commit": "dd2f3cef3312c4614f74d759480af9089d446dc4",
+  "machine": "cloud",
+  "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+  "method": "instructions rustc executes (valgrind --tool=cachegrind --cache-sim=no, every thread) for a release build of the profiling suite's compile probe (research/profiling/suite/compile.py) with 20 and 40 units of a form, and without any (probe_none); per node! invocation from the probe without units (from_none, which carries what the first use of a form instantiates once) and from 20 to 40 units (from_20_to_40, which cancels it); CARGO_INCREMENTAL=0, dependencies built first",
+  "probe_none": {
+    "base": 12308890253,
+    "branch": 11945459055
+  },
+  "instructions_per_invocation": {
+    "source": {
+      "invocations_per_unit": 1,
+      "base": {
+        "probe_20": 13707151823,
+        "probe_40": 15500979639,
+        "from_none": 69913078,
+        "from_20_to_40": 89691391
+      },
+      "branch": {
+        "probe_20": 12048720340,
+        "probe_40": 12394570456,
+        "from_none": 5163064,
+        "from_20_to_40": 17292506
+      },
+      "from_none_ratio": 0.0738497595542854,
+      "from_20_to_40_ratio": 0.19280006483565407
+    },
+    "derived": {
+      "invocations_per_unit": 1,
+      "base": {
+        "probe_20": 14726853684,
+        "probe_40": 17042084002,
+        "from_none": 120898172,
+        "from_20_to_40": 115761516
+      },
+      "branch": {
+        "probe_20": 14010311318,
+        "probe_40": 15518982601,
+        "from_none": 103242613,
+        "from_20_to_40": 75433564
+      },
+      "from_none_ratio": 0.8539633916052924,
+      "from_20_to_40_ratio": 0.6516290266965751
+    },
+    "derived-4": {
+      "invocations_per_unit": 1,
+      "base": {
+        "probe_20": 15925622976,
+        "probe_40": null,
+        "from_none": 180836636,
+        "from_20_to_40": null
+      },
+      "branch": {
+        "probe_20": 15222457598,
+        "probe_40": null,
+        "from_none": 163849927,
+        "from_20_to_40": null
+      },
+      "from_none_ratio": 0.9060659976001766,
+      "from_20_to_40_ratio": null
+    },
+    "options": {
+      "invocations_per_unit": 1,
+      "base": {
+        "probe_20": 14963117829,
+        "probe_40": 17481343313,
+        "from_none": 132711379,
+        "from_20_to_40": 125911274
+      },
+      "branch": {
+        "probe_20": 14838301401,
+        "probe_40": 16392236735,
+        "from_none": 144642117,
+        "from_20_to_40": 77696767
+      },
+      "from_none_ratio": 1.0898998871829972,
+      "from_20_to_40_ratio": 0.6170755368578036
+    },
+    "async": {
+      "invocations_per_unit": 1,
+      "base": {
+        "probe_20": 15534923831,
+        "probe_40": 18745910419,
+        "from_none": 161301679,
+        "from_20_to_40": 160549329
+      },
+      "branch": {
+        "probe_20": 14981295021,
+        "probe_40": 17410840657,
+        "from_none": 151791798,
+        "from_20_to_40": 121477282
+      },
+      "from_none_ratio": 0.941042888958397,
+      "from_20_to_40_ratio": 0.7566352519604738
+    },
+    "generator": {
+      "invocations_per_unit": 1,
+      "base": {
+        "probe_20": 15819432759,
+        "probe_40": null,
+        "from_none": 175527125,
+        "from_20_to_40": null
+      },
+      "branch": {
+        "probe_20": 15243106738,
+        "probe_40": null,
+        "from_none": 164882384,
+        "from_20_to_40": null
+      },
+      "from_none_ratio": 0.9393555782332788,
+      "from_20_to_40_ratio": null
+    },
+    "keyed": {
+      "invocations_per_unit": 2,
+      "base": {
+        "probe_20": 17592709037,
+        "probe_40": 22381972283,
+        "from_none": 132095470,
+        "from_20_to_40": 119731581
+      },
+      "branch": {
+        "probe_20": 16416393502,
+        "probe_40": 19984704954,
+        "from_none": 111773361,
+        "from_20_to_40": 89207786
+      },
+      "from_none_ratio": 0.8461558977003526,
+      "from_20_to_40_ratio": 0.7450647962294927
+    },
+    "outputs": {
+      "invocations_per_unit": 1,
+      "base": {
+        "probe_20": 21939611227,
+        "probe_40": 25983767927,
+        "from_none": 481536049,
+        "from_20_to_40": 202207835
+      },
+      "branch": {
+        "probe_20": 21097470088,
+        "probe_40": 24062130135,
+        "from_none": 457600552,
+        "from_20_to_40": 148233002
+      },
+      "from_none_ratio": 0.9502934472928734,
+      "from_20_to_40_ratio": 0.7330724944461228
+    },
+    "fields": {
+      "invocations_per_unit": 2,
+      "base": {
+        "probe_20": 23442926574,
+        "probe_40": 30376244204,
+        "from_none": 278350908,
+        "from_20_to_40": 173332941
+      },
+      "branch": {
+        "probe_20": 20973945495,
+        "probe_40": 24884689748,
+        "from_none": 225712161,
+        "from_20_to_40": 97768606
+      },
+      "from_none_ratio": 0.81089069413059,
+      "from_20_to_40_ratio": 0.5640509267075783
+    },
+    "source-host": {
+      "invocations_per_unit": 1,
+      "base": {
+        "probe_20": 20681716665,
+        "probe_40": 23893217146,
+        "from_none": 418641321,
+        "from_20_to_40": 160575024
+      },
+      "branch": {
+        "probe_20": 19567579515,
+        "probe_40": 21617595584,
+        "from_none": 381106023,
+        "from_20_to_40": 102500803
+      },
+      "from_none_ratio": 0.9103401978802756,
+      "from_20_to_40_ratio": 0.6383359033469613
+    }
+  }
+}

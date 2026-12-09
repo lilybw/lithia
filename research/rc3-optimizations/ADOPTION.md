@@ -64,6 +64,15 @@ complete once the round's combined experiment is measured.
   first load, the writer's last store). Kept mutations V1–V3.
 - **heavy-spread (O8):** sound, nothing moves on two CPUs; judged by the maintainer's 16-core run
   (command in its README).
+- **erased-bodies (O22):** measured; for the maintainer. The premise was wrong: bodies were already behind
+  `dyn` at `BASE`, and what each `node!` compiled again was the creation entry points, made distinct by the
+  default comparator's closure type. Comparators are now function pointers, and each entry point erases
+  its body into a core generic over the value type only. The compiler's instructions per invocation fall
+  24–44% for forms with a body and 81% for a source node; whole probes cost 1–12% less at 20 copies, 6–20%
+  at 40. The first copies of a value type cost more than at `BASE` (`derived`: about 550 M instructions over
+  the first 20, against 100 M), so a crate with few nodes per value type gains less. Run time unchanged
+  (instructions −0.5% to +0.2%, every timing within noise). The timed compile stage was too noisy here to
+  decide any form but `source` (−87%): re-time it on a quiet machine with `--repeats 5` before adoption.
 - **To check before adoption:** at `BASE`, an output's value becomes readable before its stamp is taken,
   the order the commit-stamp fix corrected for a node's own value; it may give an output's reader an older
   stamp than the value it read.
