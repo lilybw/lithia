@@ -50,6 +50,13 @@ case, not an edge case, and no topological order may be assumed to find it.
   without a lock: a crossing makes its ±1s before it releases its node's lock, and a rise crosses the
   lagging nodes below what it raised before its handle is the caller's. Every counted model then keeps
   every property; the rise's walk can reach as far as today's sweep region, which is the cost to narrow.
+- `counted-support/`: option B in the engine (branch `research/ownership/counted-support`), unsound,
+  measurement only: it lacks the repair above. Stage 1, counting: `create` −69% instructions (0.28× at one
+  CPU), controls unchanged, but graphs with loops cost more (`write-loop` +36%, `mesh-create` +50%), and
+  more than one fall in ten starts a trial there. Stage 2, drops where the thread first holds no lithia
+  lock, no drop threads: `hub-drop` 0.50×, `store-create` 0.37× at one CPU. Open: two test gaps its
+  mutations showed (a scoped writer's targets; a trial's loop beyond an older trial's walk), and why a
+  body that only reads `user.id` gets a writer edge to it.
 
 ## Decided (the maintainer, 2026-12-05, evening)
 
