@@ -595,13 +595,17 @@ commits after the item is kept until the next emit.
   down, is handled by that teardown: disposed of with it if all its parents are ghosts, swept as a
   survivor otherwise;
 - with `Counted`, design option B of `research/ownership` in place of sweeps: a support count per node,
-  changed atomically, and crossings of zero made under the node's own lock, which gather a ±1 for each
-  node the node's edges reach, made after the lock; the marks *written above* and *writes below*,
+  changed atomically, and crossings of zero made under the node's own lock, which make a ±1 on each node
+  the node's edges reach before they release it, so a cascade not yet done shows as lagging nodes; a
+  fall that first walks up through the nodes that are down and crosses the lagging ones; a rise, creation
+  or lease's end that crosses the lagging nodes below what it raised before its handle is the caller's;
+  the marks *written above* and *writes below*,
   spread at a writer's registration and inherited at creation; candidates, and trials at the end of an
   operation that claim looped nodes by their marks, read their counts twice and let go of what only the
   walk counts; increments into claimed nodes that leave a flag for the trial to carry out. A handle from
   a rise, a creation or a lease's end is the caller's once that operation's crossings are made, and an
-  anchor added onto a rise not done waits for it. Off in the models above `MCTrialRise` in the table,
+  anchor added onto a rise not done waits for it; a writer's edges count from when its creation returns.
+  Off in the models above `MCTrialRise` in the table,
   which keep their counts. What it found is in `research/ownership/counted-model/README.md`.
 
 A sweep reads anchor counts while other threads drop handles, so it may count any anchor that fell
@@ -641,9 +645,10 @@ tests cover those.
 | `MCFastRise` | A source `a` and an effect `e` on it that only support holds: `a`'s last handle drops while two threads clone `a` from `e`'s body, one rising from zero without the lock and one adding onto that rise. | 1 211 |
 | `MCSkip` | A source `a`, an effect `p` on it and an effect `m` on `p`: `a`'s and `m`'s last handles drop on two threads, so `m`'s fall may skip its sweep while `a`'s sweep lets go of `p`. | 2 840 |
 | `MC…Fast` | Each model above `MCFastRise` with `FastRise` and `SkipSupported` on: `MCReturnFast` 36 236, `MCWriterFast` 91 167, `MCGenerationFast` 101 780, `MCScopedFast` 117 418, `MCKeyedFast` 87 730, `MCDisposalFast` 93 074, `MCLateChildFast` 12 695. | 540 100 |
-| `MCTrialRise` | With `Counted`: a source `a` and an effect `e` on `a` that writes `a`, a support loop; one thread drops `a`'s last handle and runs the trial, the other clones `a` out of `e`'s body or creates an effect on `a` at any point of it. | 11 662 |
-| `MCTrialTrial` | With `Counted`: the same loop, `a`'s and `e`'s last handles dropped on two threads, so two trials meet. | 2 175 |
-| `MC…Counted` | Each graph above `MC…Fast` with `Counted`: `MCSkipCounted` 1 958, `MCLateChildCounted` 13 843, `MCKeyedCounted` 46 078. `MCFastRiseCounted` and `MCDisposalCounted` fail `LetGoSound`; `MCReturnCounted`, `MCWriterCounted`, `MCGenerationCounted` and `MCScopedCounted` fail `LastRefSound` (not recorded; see below). | 61 879 |
+| `MCTrialRise` | With `Counted`: a source `a` and an effect `e` on `a` that writes `a`, a support loop; one thread drops `a`'s last handle and runs the trial, the other clones `a` out of `e`'s body or creates an effect on `a` at any point of it. | 5 672 |
+| `MCTrialTrial` | With `Counted`: the same loop, `a`'s and `e`'s last handles dropped on two threads, so two trials meet. | 1 732 |
+| `MCTrialWriter` | With `Counted`: the same loop made by `e`'s registration on one thread while the other drops `a`'s last handle. | 870 |
+| `MC…Counted` | Each graph above `MC…Fast` with `Counted`: `MCReturnCounted` 56 543, `MCWriterCounted` 120 220, `MCGenerationCounted` 83 529, `MCScopedCounted` 134 852, `MCKeyedCounted` 68 290, `MCDisposalCounted` 59 113, `MCLateChildCounted` 13 483, `MCFastRiseCounted` 3 507, `MCSkipCounted` 2 325. | 541 892 |
 
 ### Findings
 
@@ -726,9 +731,24 @@ Modelling counted support (option B of `research/ownership`, 2026-12-09) before 
 it loses nodes: a rise and a fall of one node on two threads can leave the rise's ±1s on the falling
 thread's worklist after the rising operation has returned its handle, and a later fall frees an effect the
 rise reaches (`LastRefSound`, `MCReturnCounted`, 18 states; also `MCWriterCounted`,
-`MCGenerationCounted`, `MCScopedCounted`). Rules that read or wait on one node do not close it; the
-sweep lock does. Five rules the model needed on the way, and the trace, are in
-`research/ownership/counted-model/README.md`.
+`MCGenerationCounted`, `MCScopedCounted`). Helping repairs it without a lock: a crossing makes its ±1s
+before it releases its node's lock, and a rise crosses the lagging nodes below what it raised before its
+handle is the caller's. Every model then keeps every property. The traces, the rules the model needed,
+and what the walks cost are in `research/ownership/counted-model/README.md`. Undoing each rule:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A crossing makes its ±1s before it releases its node's lock | `LetGoSound` | `MCFastRiseCounted` | 1 475, 5 s |
+| A rise finishes the lagging cascades below it before its handle is the caller's | `LastRefSound` | `MCReturnCounted` | 58 192, 68 s |
+| A decrement that leaves a looped node above zero makes it a candidate | `NoLeak` | `MCTrialRise` | 2, 1 s |
+| A writer's registration spreads the marks | `NoLeak` | `MCTrialWriter` | 177, 2 s |
+| A crossing reads the count under the node's lock | `LetGoSound` | `MCFastRiseCounted` | 1 374, 4 s |
+| A trial cut short by a flag makes its candidates candidates again | `NoLeak` | `MCTrialWriter` | 850, 3 s |
+
+A fall's help (walking up through down nodes and crossing the lagging ones, and walking again when a
+count it read moved) and a trial's second read of the counts fail nothing on any counted model: once a
+rise finishes below itself, a fall has nothing to help, and a flag covers every increment after a
+trial's first read. They are kept as L24, L25 and L27, not caught.
 
 A creator's next run sweeping the members it releases fails nothing in `MCGeneration` or
 `MCGenerationFast` (68 491 and 90 428 states): the released node's parent is its creator's parent,
@@ -785,7 +805,7 @@ instead, which counted the unfair `Tell` and outside actions as steps.)
 Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S63 but S56, which went into S42 with `MCPortsTold`, and L1–L20: every model has at least one),
+(S1–S63 but S56, which went into S42 with `MCPortsTold`, L1–L20 and L23–L31: every model has at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 fails its own model by the property its row names,
 and the quick tier catches 70, all those it caught before the merged steps among them, the four that

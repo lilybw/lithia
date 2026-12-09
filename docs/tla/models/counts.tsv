@@ -47,6 +47,7 @@ MCDiamond/22	17821	22	quick
 MCDisposal	71693	24	ci
 MCDisposal/6	4769	6	quick
 MCDisposalCounted	59113	24	ci
+MCDisposalCounted/10	30038	10	quick
 MCDisposalFast	93074	24	ci
 MCDisposalFast/6	3981	6	quick
 MCDispose	39329	55	ci
@@ -56,6 +57,7 @@ MCFastRiseCounted	3507	22	quick
 MCGeneration	78358	24	ci
 MCGeneration/8	6455	8	quick
 MCGenerationCounted	83529	33	ci
+MCGenerationCounted/13	26158	13	quick
 MCGenerationFast	101780	24	ci
 MCGenerationFast/8	5953	8	quick
 MCGenerator	60329	50	ci
@@ -63,7 +65,7 @@ MCGenerator/25	22079	25	quick
 MCKeyed	53870	24	ci
 MCKeyed/8	6228	8	quick
 MCKeyedCounted	68290	32	ci
-MCKeyedCounted/14	27929	14	quick
+MCKeyedCounted/13	27436	13	quick
 MCKeyedFast	87730	24	ci
 MCKeyedFast/8	5996	8	quick
 MCKeyedRerun	16689	51	ci
@@ -104,11 +106,13 @@ MCResilience/25	10527	25	quick
 MCReturn	23240	19	ci
 MCReturn/6	4903	6	quick
 MCReturnCounted	56543	33	ci
+MCReturnCounted/12	30054	12	quick
 MCReturnFast	36236	21	ci
 MCReturnFast/6	3864	6	quick
 MCScoped	77166	23	ci
 MCScoped/6	4969	6	quick
 MCScopedCounted	134852	37	ci
+MCScopedCounted/11	25844	11	quick
 MCScopedFast	117418	24	ci
 MCScopedFast/6	3725	6	quick
 MCSharedTarget	180238	52	ci
@@ -125,5 +129,6 @@ MCWriteBack	335	50	quick
 MCWriter	66731	26	ci
 MCWriter/6	6085	6	quick
 MCWriterCounted	120220	39	ci
+MCWriterCounted/10	32266	10	quick
 MCWriterFast	91167	25	ci
 MCWriterFast/6	4484	6	quick
