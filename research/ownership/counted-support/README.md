@@ -8,6 +8,14 @@ built and measured against BASE `af703d4` (`research-and-development`). Branch
 `research/ownership/counted-support`. Written before any engine code; the sections after Guarantees are
 added as the stages land.
 
+**Status: unsound, measurement only.** The TLA+ model of B (`research/ownership/counted-model`, its
+README's "The race that remains", `MCReturnCounted`, 18 states) found a race in the counting itself, not in
+the trials: a rise absorbed by a crossing that another thread made returns its handle while the crossings
+that crossing's ±1s cause are still on that thread's worklist, and a fall elsewhere then frees an effect the
+risen node reaches. The same shape fails with writers, generations and scoped nodes, and no per-node rule
+closes it. This prototype has it as built (Soundness, below). It was not fixed here: how to close it is a
+design question. What follows measures B's uncontended path against `af703d4`.
+
 ## Hypothesis
 
 Support decided by a count per node, with a local trial deletion for nodes that may lie on a support loop,
@@ -104,3 +112,35 @@ outside any run's batch.
   and §10.1's consequence that a node held only by another body is freed "shortly after that body".
 - **As today:** a node a trial lets go of may be held again at once by a rise the trial did not see, as a
   sweep's let-go is today; value cycles (Cases AF, W) and self-support (AW) are leaks `live_nodes` catches.
+
+## Soundness
+
+**The race the model found is in this engine.** `settle_one` applies a crossing's ±1s to the counts under the
+node's own lock, so the model's pending ±1s (its `todo`) are never pending here; but the crossings those ±1s
+cause are queued on the worklist of the thread that made the first, and nothing makes a rise wait for them.
+`MCReturnCounted` in this engine's terms, with `a` and `y` sources, `e` an effect on `a` and `c` an effect on
+`e` and `y`:
+
+1. T1 drops `a`'s last handle inside an operation: `a.anchors` 1 → 0, and `a`'s settling is queued on T1.
+2. T2 clones `a` out of `e`'s body: 0 → 1. `a`'s flags still say supported, so `add_anchors` settles nothing.
+   T2 drops the clone: 1 → 0; T2 settles `a` down, takes 1 from `e.edges` and settles `e` down.
+3. T2 clones `a` again: 0 → 1; `a`'s flags now lag, so T2 queues `a`'s settling.
+4. T1's queued settling of `a` runs first: it reads the anchor, brings `a` up, adds 1 to `e.edges` under `a`'s
+   lock and queues `e`'s settling on T1.
+5. T2's settling finds `a` in line and returns; the clone is T2's.
+6. T2 drops `y`: `c.edges` falls to zero, `c` is let go and, held by nothing else, freed.
+7. T1 settles `e` up: `c` is gone, though an anchor on `a` reaches it.
+
+A writer's registration, a generation's join and a scoped parent's blocked count give the same shape. No loom
+model, validation case or edge test of the gate has it, and none was left out of the gate; the three loom
+models added here (a trial racing an anchor's return, a new child, and another trial) and the 72 others pass.
+Closing it needs the rise to wait for every cascade its increment joined, across threads, which is the
+sweep lock's job today; that is the design question this prototype leaves open.
+
+**What the gate covers.** Everything else the design asks: counts exact under concurrent falls, rises,
+creations and registrations (loom `a_parent_and_its_child_drop_their_last_handles_at_once`,
+`a_last_handle_drop_races_a_creation` and the rest of `lifetime.rs`); trials against a rise, a new child and
+another trial; and every validation case and edge test, whose `live_nodes` checks find no leak. Loom treats a
+`SeqCst` access as acquire-release, so every count change is followed by a `SeqCst` fence before the reads
+that decide whether to settle (`derive`, `stale`); without it loom finds both threads reading each other's
+counts stale and a parent and its child both leaked (kept mutation R1).
