@@ -4,10 +4,12 @@
 # Counted support in the lifetimes model
 
 Option B of `research/ownership/design/options.md` (§2, "Option B"; §7, "The model, first") modelled in
-`docs/tla/Lifetimes.tla` before it is built. **Verdict: B as designed loses nodes.** A rise and a fall of the
-same node, on two threads, can leave a rise's increments on the falling thread's worklist after the rising
-thread's operation has ended; a later fall then frees an effect that the rise reaches. No rule that reads or
-waits on one node closes it; today's sweep lock does. Details below, with the trace.
+`docs/tla/Lifetimes.tla` before it is built. **Verdict: B as first designed loses nodes; B with helping keeps
+every property.** A rise and a fall of the same node, on two threads, can leave a rise's increments on the
+falling thread's worklist after the rising thread's operation has ended; a later fall then frees an effect
+that the rise reaches ("The race that remains"). The repair ("The repair: helping") makes a crossing's
+increments visible at once and has a rise finish what it finds unfinished below it before its handle is the
+caller's: no process-wide lock or state, one node lock at a time. Every model then keeps every property.
 
 ## What is modelled
 
@@ -94,28 +96,94 @@ is disproved. The race is not the trial's: it is in the counting, and loops play
 where the domain could end: a fall whose cascade meets a node with a rise in flight (state behind its count,
 or ±1s not yet made) is the one place that needs the lock; every other fall is a count.
 
+## The repair: helping
+
+No process-wide lock or state, and one node lock at a time. A cascade's work is made visible, and whoever
+meets it unfinished finishes it.
+
+- **H1, eager edges.** A crossing makes the ±1s it gathers, atomic adds without the targets' locks, before
+  it releases its own node's lock (`Gathered`). Releases, freeing, teardown and a trial's let-go do the
+  same. A cascade not yet done is then never only an entry on some thread's list: it shows as *lagging*
+  nodes, whose state is behind their count (`Lagging`). Whoever crosses one does so in line with the count
+  it reads, so crossings stay idempotent.
+- **H2, a fall helps before letting go.** A crossing that would let `n` go first walks up from `n` through
+  the nodes that are down (`Ups`), crosses each lagging one it met (`HelpCross`), then, under `n`'s lock
+  and after a fence, reads the counts it walked again: if one moved it walks again, otherwise it lets `n` go
+  (`HelpDone`).
+- **The rise side.** Before its handle is the caller's, a rise, a creation or a lease's end walks down from
+  the nodes it raised through supported nodes and crosses each lagging node it meets (`RiseHelp`,
+  `Below`). H2 alone is not enough: the losses TLC found after it are not falls but a node's last
+  reference going (a freed node's body dropped, a stale list entry consumed), which no crossing sees.
+  Each was below a node another thread had made lagging while this thread's rise passed through it in
+  line.
+
+What TLC required beyond that starting design, each with the failure it gave without it:
+
+| Rule | Without it | Model |
+| --- | --- | --- |
+| The walk does not cross a node a trial has claimed: the trial carries out what reaches it | `NoLeak`: a node the trial has let go still counts its loop edges, looks lagging, and the walk raises the loop again | `MCTrialRise` |
+| A crossing whose node no longer needs to go goes back to being an ordinary crossing, rather than being dropped | `SupportHolds`: the node's count had risen meanwhile, and nobody crosses it up | `MCReturnCounted` |
+| A rise finishes the lagging cascades below what it raised before its handle is the caller's (the rise side) | `LastRefSound`: the rise is absorbed by another thread's crossing; a node below, held by a stale list entry or a freed node's body, loses its last reference before that crossing reaches it | `MCReturnCounted`, `MCWriterCounted` |
+| A trial whose let-go a flag cut short makes its candidates candidates again | `NoLeak`: a stale crossing raises a node the trial has let go, whose count still has the loop's edge; the trial stops, carries out, and the loop holds itself up with no candidate left | `MCTrialWriter` |
+| A writer's edges support from when its creation returns, as its handle does (rule 3) | `LastRefSound`, as the property read it: a node below the writer's target dies while the creation that registered the writer is still finishing its rise | `MCWriterCounted` |
+
+The last row changes what the properties mean, not what the engine does: under `Counted`, `TrueSup`
+counts a writer's edges once its creation has returned (`RegDone`), as it already counts a handle once
+its operation has returned. Until then nothing outside holds the writer and its body has not run.
+
+### What the walks cost
+
+Measured over every reachable state of each model (a scratch wrapper records the largest walk with
+`TLCSet`; `N` is the model's node count). A let-go walk counts `n` and the down nodes it walked; a rise's
+walk counts the nodes `Below` gives.
+
+| Model | `N` | Largest let-go walk | States where it would walk again | Largest rise walk | States where a rise crosses a lagging node |
+| --- | --: | --: | --: | --: | --: |
+| `MCTrialRise` | 3 | 3 | 116 | 3 | 9 |
+| `MCTrialTrial` | 2 | 2 | 12 | 2 | 0 |
+| `MCTrialWriter` | 2 | 2 | 0 | 2 | 0 |
+| `MCFastRiseCounted` | 2 | 2 | 48 | 2 | 28 |
+| `MCSkipCounted` | 3 | 3 | 8 | 3 | 4 |
+| `MCLateChildCounted` | 4 | 3 | 6 | 3 | 0 |
+| `MCReturnCounted` | 4 | 4 | 320 | 3 | 715 |
+| `MCDisposalCounted` | 4 | 4 | 283 | 3 | 46 |
+| `MCKeyedCounted` | 4 | 4 | 1 006 | 4 | 286 |
+| `MCGenerationCounted` | 4 | 4 | 1 043 | 4 | 601 |
+| `MCWriterCounted` | 5 | 5 | 648 | 5 | 1 911 |
+| `MCScopedCounted` | 4 | 4 | 3 222 | 4 | 1 902 |
+
+- **Walks reach the whole region.** In every model some walk covers every node that can be in it: a let-go
+  walks all of `n`'s ancestors that are down, and a rise all of its supported downstream. The models are
+  too small to give a bound better than that. For the prototype: during a cascade that lets a chain of
+  `k` nodes go, each fall walks up through the nodes already let go above it, about `k²/2` visits in all;
+  a rise of a hub walks every supported node below it, as large as today's sweep region.
+- **Walks repeat.** Every model but `MCTrialWriter` has states where a let-go walk would walk again,
+  because a count it read moved. Yet no model needs the repeat (L25), nor the help itself (L24).
+- **What to build.** H1 and the rise side are needed (L23, L26); H2 is not. The rise side's walk is the
+  cost to measure. A narrower walk is likely enough and is not modelled: a per-node bit set by a crossing
+  up and cleared once its targets are in line, with the rise walking only through nodes that have it.
+
 ## Models
 
-| Model | Graph and load | States | Verdict |
+| Model | Graph and load | States, depth | Before the repair |
 | --- | --- | --: | --- |
-| `MCTrialRise` | `a` and `e` on `a` writing `a`; T1 drops `a`'s last handle and runs the trial; T2 clones `a` out or creates `c` on `a` at any point | 11 662 | all properties hold |
-| `MCTrialTrial` | the same loop; `a`'s and `e`'s last handles drop on two threads, two candidates, two trials | 2 175 | all properties hold |
-| `MCSkipCounted` | `MCSkip`'s graph | 1 958 | all properties hold |
-| `MCLateChildCounted` | `MCLateChild`'s | 13 843 | all properties hold |
-| `MCKeyedCounted` | `MCKeyed`'s | 46 078 | all properties hold |
-| `MCFastRiseCounted` | `MCFastRise`'s, three threads | 1 668 | `LetGoSound` fails (13 states): the same absorbed rise; the node let go is held by the pending +1 and taken back, so `LastRefSound` holds |
-| `MCDisposalCounted` | `MCDisposal`'s | 56 845 | `LetGoSound` fails (16 states), as `MCFastRiseCounted`; `LastRefSound` holds |
-| `MCReturnCounted` | `MCReturn`'s | | `LastRefSound` fails, 18 states: the trace above |
-| `MCWriterCounted` | `MCWriter`'s | | `LastRefSound` fails, 16 states: a writer's registration absorbed by another thread's crossing |
-| `MCGenerationCounted` | `MCGeneration`'s | | `LastRefSound` fails, 20 states |
-| `MCScopedCounted` | `MCScoped`'s | | `LastRefSound` fails |
+| `MCTrialRise` | `a`, and `e` on `a` writing `a`: T1 drops `a`'s last handle and runs the trial; T2 clones `a` out or creates `c` on `a` at any point | 5 672, 25 | held (11 662) |
+| `MCTrialTrial` | the same loop; `a`'s and `e`'s last handles drop on two threads, two trials | 1 732, 22 | held (2 175) |
+| `MCTrialWriter` | the same loop made by `e`'s registration on one thread while the other drops `a`'s last handle | 870, 22 | new |
+| `MCSkipCounted` | `MCSkip`'s graph | 2 325, 18 | held |
+| `MCLateChildCounted` | `MCLateChild`'s | 13 483, 17 | held |
+| `MCKeyedCounted` | `MCKeyed`'s | 68 290, 32 | held |
+| `MCFastRiseCounted` | `MCFastRise`'s, three threads | 3 507, 22 | `LetGoSound` failed |
+| `MCDisposalCounted` | `MCDisposal`'s | 59 113, 24 | `LetGoSound` failed |
+| `MCReturnCounted` | `MCReturn`'s | 56 543, 33 | `LastRefSound` failed: the trace above |
+| `MCWriterCounted` | `MCWriter`'s | 120 220, 39 | `LastRefSound` failed |
+| `MCGenerationCounted` | `MCGeneration`'s | 83 529, 33 | `LastRefSound` failed |
+| `MCScopedCounted` | `MCScoped`'s | 134 852, 37 | `LastRefSound` failed |
 
-States are the full search's; the two that fail only `LetGoSound` were counted with that property set
-aside, and the four that lose a node are not recorded in `counts.tsv`. The five that pass are, in the quick
-tier (`MCKeyedCounted` in ci, with `MCKeyedCounted/14` in quick).
-
-Each `…Counted` model checks the properties of its graph and `CountsMatch`, `SupportExact` and
-`LastRefSound`.
+Every model keeps every property of its graph and `CountsMatch`, `SupportExact` and `LastRefSound`,
+`LetGoSound` included; the 16 sweep models keep their counts. The largest takes 3 minutes on one worker.
+The trial models and `MCFastRiseCounted`, `MCSkipCounted` and `MCLateChildCounted` are in the quick tier
+whole; the six others in ci, each with a depth-bounded quick row of 26 000 to 32 000 states.
 
 ## Properties added
 
@@ -129,6 +197,31 @@ Each `…Counted` model checks the properties of its graph and `CountsMatch`, `S
 
 ## Mutations
 
-Not run: with the counting itself losing nodes, the four rules `options.md` names (the second read, the
-candidate rule, the spread of marks, the crossing under the node's lock) would be checked against a design
-that does not stand.
+Kept as code in `.github/scripts/tla_mutations.py`.
+
+| Rule undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| L23 A crossing makes its ±1s before it releases its node's lock (H1) | `LetGoSound` | `MCFastRiseCounted` (also `MCReturnCounted`) | 1 475, 5 s |
+| L24 A fall walks up through down nodes and crosses the lagging ones (H2) | nothing | all 13 counted models | |
+| L25 A fall reads the walked counts again and walks again if one moved (H2) | nothing | `MCFastRiseCounted`, `MCSkipCounted`, `MCDisposalCounted`, `MCReturnCounted` | |
+| L26 A rise finishes the lagging cascades below it before its handle is the caller's | `LastRefSound` | `MCReturnCounted` (also `MCWriterCounted`) | 58 192, 68 s |
+| L27 A trial reads the counts again before letting go | nothing | `MCTrialRise`, `MCTrialTrial`, `MCTrialWriter` | |
+| L28 A decrement that leaves a looped node above zero makes it a candidate | `NoLeak` | `MCTrialRise` (also `MCTrialTrial`, `MCTrialWriter`) | 2, 1 s |
+| L29 A writer's registration spreads the marks | `NoLeak` | `MCTrialWriter` | 177, 2 s |
+| L30 A crossing reads the count under the node's lock | `LetGoSound` | `MCFastRiseCounted` (`CountsMatch` on `MCReturnCounted`) | 1 374, 4 s |
+| L31 A trial cut short by a flag makes its candidates candidates again | `NoLeak` | `MCTrialWriter` | 850, 3 s |
+
+The quick tier (`tla_mutations.py --tier quick`) catches L23 and L30, and the trial rules on the trial models it runs whole, but not L26, whose
+`LastRefSound` lies deeper than `MCReturnCounted/12` goes; the full models catch it.
+
+Three rules fail nothing. Each is redundant rather than under-checked:
+
+- **H2's help (L24, L25).** Once every rise finishes the lagging cascades below what it raised before its
+  handle is the caller's, everything a finished anchor reaches is in line: a node it reaches can fall only
+  if one above it falls, and an edge added later comes with its own rise. A fall then finds nothing to
+  help. Every model passes without H2, with fewer states. H2 stays in the spec as the starting design had
+  it; the prototype can leave it out, keeping H1 and the rise side.
+- **The trial's second read (L27).** The walk reads a count right after its compare-and-swap claims the
+  node, so any increment after the read finds the mark and leaves a flag, and a flag stops the let-go
+  (rule 1). Only loops of two nodes were checked; a larger loop, or a creation edge released inside the
+  walk before a node's first read, is where it could still matter.

@@ -46,7 +46,10 @@ case, not an edge case, and no topological order may be assumed to find it.
   needs; a recommendation, for the maintainer to decide.
 - `counted-model/`: option B in `Lifetimes.tla` (branch `research/ownership/counted-model`). B as designed
   loses nodes: a rise absorbed by another thread's crossing returns its handle before that thread's ±1s
-  arrive, and a fall frees an effect the risen node reaches (`MCReturnCounted`, 18 states).
+  arrive, and a fall frees an effect the risen node reaches (`MCReturnCounted`, 18 states). Repaired
+  without a lock: a crossing makes its ±1s before it releases its node's lock, and a rise crosses the
+  lagging nodes below what it raised before its handle is the caller's. Every counted model then keeps
+  every property; the rise's walk can reach as far as today's sweep region, which is the cost to narrow.
 
 ## Decided (the maintainer, 2026-12-05, evening)
 
