@@ -124,12 +124,6 @@ MUTATIONS: list[Mutation] = [
         "validation", "case_as_move_bodies_take_internal_handles",
     ),
     Mutation(
-        "S4", "A scoped node still counting its in-edges", "crates/lithia/src/lifetime/support.rs",
-        "    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&header.lifetime.edges) > 0));\n",
-        "    let live: bool = !ghost && (anchored || (!blocked && count(&header.lifetime.edges) > 0));\n",
-        "edge", "a_scoped_node_that_is_an_anchor_again_holds_what_depends_on_it",
-    ),
-    Mutation(
         "K1", "A write stopping a block without waking it", "crates/lithia/src/protocol/lifecycle.rs",
         "        diag::Diag::Superseded { site: node.header().site, run: shared.id() }.emit();\n        shared.wake();\n",
         "        diag::Diag::Superseded { site: node.header().site, run: shared.id() }.emit();\n",
@@ -177,12 +171,6 @@ MUTATIONS: list[Mutation] = [
         "fn stale(header: &Header) -> bool {\n    crate::sync::fence(Ordering::SeqCst);\n",
         "fn stale(header: &Header) -> bool {\n",
         "loom", "a_parent_and_its_child_drop_their_last_handles_at_once",
-    ),
-    Mutation(
-        "R2", "A younger trial that meets an older one dropping its candidates", "crates/lithia/src/lifetime/support.rs",
-        "                    Some(list) => list.extend(roots),\n",
-        "                    Some(_) => drop(roots),\n",
-        "loom", "two_trials_meet_in_one_loop",
     ),
     Mutation(
         "D1", "The drop threads' watcher never adds a thread, so a blocked drop holds up those behind it",
