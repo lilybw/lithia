@@ -1,0 +1,246 @@
+{
+ "schema": 1,
+ "meta": {
+  "label": "counted-compile",
+  "engine": "ad56066",
+  "commit": "ad5606603e53984d2046a4e058e3c6bdc6444181",
+  "machine": "vm",
+  "cpu": "x86_64",
+  "os": "Linux-6.18.44-fc-v1422-x86_64-with-glibc2.39",
+  "allocator": "system",
+  "logical_cores": 2,
+  "rustc": "",
+  "date": "2026-12-09 23:32 UTC",
+  "cases": [
+   "deep"
+  ],
+  "cpus": [
+   1,
+   2
+  ],
+  "repeats": 3,
+  "stages": [
+   "compile"
+  ],
+  "skipped": {}
+ },
+ "cases": {
+  "deep": {}
+ },
+ "compile": {
+  "units": 200,
+  "forms": {
+   "source": {
+    "what": "a source node of a value",
+    "invocations": 1,
+    "check_ms": 1.229128334998677,
+    "check_passes_ms": {
+     "type check": 0.48,
+     "expand": 0.28500000000000003,
+     "borrow check": 0.265
+    },
+    "expansion_lines": 40.0,
+    "expansion_bytes": 1551.03,
+    "release_ms": 7.53905315999873,
+    "release_passes_ms": {
+     "type check": 0.4700000000000001,
+     "code generation": 1.5950000000000002,
+     "borrow check": 0.215,
+     "LLVM": 1.6199999999999992,
+     "expand": 0.285
+    }
+   },
+   "derived": {
+    "what": "a derived node of one parent",
+    "invocations": 1,
+    "check_ms": 3.1610081350004293,
+    "check_passes_ms": {
+     "type check": 0.715,
+     "expand": 0.5950000000000001,
+     "borrow check": 1.5949999999999998
+    },
+    "expansion_lines": 53.0,
+    "expansion_bytes": 2057.03,
+    "release_ms": 11.15622257999803,
+    "release_passes_ms": {
+     "type check": 0.65,
+     "code generation": 1.5950000000000002,
+     "borrow check": 1.545,
+     "LLVM": 1.5500000000000003,
+     "expand": 0.5049999999999999
+    }
+   },
+   "derived-4": {
+    "what": "a derived node of four parents",
+    "invocations": 1,
+    "check_ms": 4.31197651499815,
+    "check_passes_ms": {
+     "type check": 0.9,
+     "expand": 1.04,
+     "borrow check": 1.83
+    },
+    "expansion_lines": 88.0,
+    "expansion_bytes": 3613.03,
+    "release_ms": 17.34510775999979,
+    "release_passes_ms": {
+     "type check": 0.915,
+     "code generation": 3.3850000000000007,
+     "borrow check": 1.895,
+     "LLVM": 3.245,
+     "expand": 0.985
+    }
+   },
+   "options": {
+    "what": "a derived node with `equals`",
+    "invocations": 1,
+    "check_ms": 3.0176359899996896,
+    "check_passes_ms": {
+     "type check": 0.675,
+     "expand": 0.6200000000000001,
+     "borrow check": 1.49
+    },
+    "expansion_lines": 46.0,
+    "expansion_bytes": 1887.03,
+    "release_ms": 12.366365220000262,
+    "release_passes_ms": {
+     "type check": 0.68,
+     "code generation": 2.2800000000000002,
+     "borrow check": 1.475,
+     "LLVM": 2.26,
+     "expand": 0.6000000000000001
+    }
+   },
+   "async": {
+    "what": "an async derived node",
+    "invocations": 1,
+    "check_ms": 5.250901565000277,
+    "check_passes_ms": {
+     "type check": 1.085,
+     "expand": 0.895,
+     "borrow check": 2.89
+    },
+    "expansion_lines": 59.0,
+    "expansion_bytes": 2405.03,
+    "release_ms": 19.192694015000598,
+    "release_passes_ms": {
+     "type check": 1.0599999999999998,
+     "code generation": 3.6000000000000005,
+     "borrow check": 3.05,
+     "LLVM": 3.2499999999999996,
+     "expand": 0.945
+    }
+   },
+   "generator": {
+    "what": "a generator",
+    "invocations": 1,
+    "check_ms": 4.788276730000689,
+    "check_passes_ms": {
+     "type check": 1.01,
+     "expand": 0.7650000000000001,
+     "borrow check": 2.64
+    },
+    "expansion_lines": 58.0,
+    "expansion_bytes": 2376.03,
+    "release_ms": 21.157713674997467,
+    "release_passes_ms": {
+     "type check": 1.0250000000000001,
+     "code generation": 4.455000000000001,
+     "borrow check": 2.98,
+     "LLVM": 4.1,
+     "expand": 0.7150000000000002
+    }
+   },
+   "keyed": {
+    "what": "a keyed node made in a body",
+    "invocations": 2,
+    "check_ms": 8.920841879998989,
+    "check_passes_ms": {
+     "type check": 2.055,
+     "expand": 2.01,
+     "borrow check": 3.77
+    },
+    "expansion_lines": 73.5,
+    "expansion_bytes": 3132.76,
+    "release_ms": 33.41357546499921,
+    "release_passes_ms": {
+     "type check": 2.025,
+     "code generation": 6.695,
+     "borrow check": 4.075,
+     "LLVM": 6.315000000000001,
+     "expand": 1.89
+    }
+   },
+   "outputs": {
+    "what": "a derived node with two outputs it emits",
+    "invocations": 1,
+    "check_ms": 8.912884965000103,
+    "check_passes_ms": {
+     "type check": 3.66,
+     "expand": 1.7500000000000002,
+     "borrow check": 2.58
+    },
+    "expansion_lines": 147.0,
+    "expansion_bytes": 7175.48,
+    "release_ms": 29.63577867999902,
+    "release_passes_ms": {
+     "type check": 3.630000000000001,
+     "code generation": 6.51,
+     "borrow check": 2.82,
+     "LLVM": 6.714999999999999,
+     "expand": 1.7250000000000003
+    }
+   },
+   "fields": {
+    "what": "two source fields and a derived one",
+    "invocations": 2,
+    "check_ms": 13.207898374998877,
+    "check_passes_ms": {
+     "type check": 3.8249999999999993,
+     "expand": 3.0,
+     "borrow check": 4.475
+    },
+    "expansion_lines": 133.5,
+    "expansion_bytes": 5497.545,
+    "release_ms": 48.749831130000985,
+    "release_passes_ms": {
+     "type check": 3.6650000000000005,
+     "code generation": 10.979999999999997,
+     "borrow check": 5.155000000000001,
+     "LLVM": 10.819999999999999,
+     "expand": 2.619999999999999
+    }
+   },
+   "source-host": {
+    "what": "a source node with two outputs",
+    "invocations": 1,
+    "check_ms": 6.336363195000558,
+    "check_passes_ms": {
+     "type check": 3.3999999999999995,
+     "expand": 1.22,
+     "borrow check": 0.97
+    },
+    "expansion_lines": 118.0,
+    "expansion_bytes": 5647.03,
+    "release_ms": 25.095878094998625,
+    "release_passes_ms": {
+     "type check": 3.125,
+     "code generation": 6.624999999999999,
+     "borrow check": 1.17,
+     "LLVM": 6.825,
+     "expand": 1.1550000000000002
+    }
+   }
+  }
+ },
+ "derived": {
+  "phases": {},
+  "kinds": {},
+  "functions": [],
+  "per_case": {
+   "deep": {}
+  },
+  "look_here": [
+   "node! takes 1.23\u20138.91 ms to check an invocation; outputs costs most, its largest share in type check (3.66 ms)."
+  ]
+ }
+}

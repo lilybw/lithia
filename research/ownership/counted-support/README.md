@@ -274,7 +274,8 @@ The drop threads' wakes were most of the time the lifetime cases spent beyond th
 gone, `hub-drop` takes half the base's time and `write-loop` falls below it, though it still runs a third more
 instructions. Allocations do not fall: a payload is still boxed to be gathered, which placement 1 could
 spare for drops that run at once. The compile stage, which builds `node!`'s forms against each engine and which
-neither stage changes, is `profile/cloud-compile`.
+neither stage changes, is `profile/cloud-compile`: every form checks and builds within the machine's noise of
+the base (`fields` 13.2 against 14.3 ms to check a unit, the others within 0.4 ms).
 
 `change.diff` is `git diff af703d4 ad56066 -- crates/`: both stages, the cases and the tests.
 
