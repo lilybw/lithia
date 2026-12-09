@@ -128,10 +128,13 @@ counts agree to 0.2% (`derived` from none: 103.05 and 103.24 M).
 | source-host | 160.6 → 102.5 | −36% | 418.6 → 381.1 | −9% |
 
 - Each invocation costs a quarter to two fifths less to build with a body, four fifths less without one.
-- What a form's first use instantiates moved: the probe without copies, whose eight plain sources
-  instantiated `source_async` and the run machinery at BASE, costs 3% less (12 309 → 11 945 M), and the
-  first derived node of a value type now brings them in, about 450 M once. Every probe still costs less
-  in all than at BASE; `options` from none is the one form where 20 copies do not yet repay it.
+- The first copies cost more than the next ones on the branch: from none exceeds from 20 to 40 by
+  28 M an invocation for `derived` (about 550 M over the first 20), against 5 M at BASE. Part of it is
+  what the first derived node instantiates once (`derived_node`, and `new_node` out of line, which LLVM
+  inlines into `source_node` while that is its one caller); the rest was not split out. The probe
+  without copies, whose eight plain source nodes compile no engine function of their own now, costs 3%
+  less (12 309 → 11 945 M), and every probe costs less in all than at BASE: 0.8% (`options`) to 12%
+  (`source`) at 20 copies, 6–20% at 40.
 - Not marking the shims `#[inline]` (a scratch build, not committed) gave `derived` 75.9 M and `options`
   86.0 M from 20 to 40, against 75.4 and 77.7 marked.
 
@@ -224,9 +227,9 @@ For the maintainer:
 
 - Time the compile stage again on a quiet machine before the adoption pull request; this run cannot
   stand as the timing.
-- A crate whose first derived node of a value type is its only one pays about 450 M instructions more
-  once than at BASE (the run machinery, which BASE's plain source nodes had instantiated already); a
-  crate with source nodes of that type pays less in all.
+- The first derived nodes of a value type cost more than the next ones, more so than at BASE (above);
+  every probe measured still costs less in all, but a crate with only a few nodes of a type gains less
+  than the marginal figures say.
 - `lithia::__private` loses type parameters (`derived`, `source`, `output_decl`, `Reclaimed::derived`
   and the rest take `fn(Implicit<K>) -> Option<Equals<K>>`), so `lithia-macro` and `lithia-core` must
   move together, as they do.
