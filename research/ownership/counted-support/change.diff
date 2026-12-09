@@ -1,0 +1,3228 @@
+diff --git a/crates/bench/Cargo.toml b/crates/bench/Cargo.toml
+index f81b78b..d83570b 100644
+--- a/crates/bench/Cargo.toml
++++ b/crates/bench/Cargo.toml
+@@ -16,6 +16,8 @@ lithia = { workspace = true, features = ["lithion-access"] }
+ mimalloc = { workspace = true, optional = true }
+ serde_json = { workspace = true }
+ tokio = { workspace = true }
++tracing = { workspace = true, optional = true }
++tracing-subscriber = { workspace = true, optional = true }
+ 
+ [target.'cfg(target_os = "linux")'.dependencies]
+ libc = { workspace = true }
+@@ -57,3 +59,5 @@ outputs = []
+ # tokio with every feature, as lithia-compare runs lithia: `enable_all` then starts the I/O driver too, which
+ # changes how workers park. The runner requires it, so its figures are compare's; the benchmarks run without.
+ tokio-full = ["tokio/full"]
++# The runner's `--counters`: lithia's trace events about letting go, counted per case. Any engine emits them.
++counters = ["dep:tracing", "dep:tracing-subscriber"]
+diff --git a/crates/bench/src/cases.rs b/crates/bench/src/cases.rs
+index 775c9b0..ee0349a 100644
+--- a/crates/bench/src/cases.rs
++++ b/crates/bench/src/cases.rs
+@@ -27,6 +27,14 @@ pub const FIELDS: usize = 32;
+ pub const READERS: u64 = 4;
+ /// Fields in each point of the `fields` series, one reader each; 62 is lithia's most value ports.
+ pub const FIELD_COUNTS: [u64; 7] = [1, 2, 4, 8, 16, 32, 62];
++/// Stores, each with its synchronizer, made and let go of per iteration in `write-loop`.
++pub const STORES: u64 = 1_000;
++/// Handle-less watchers of the hub in `hub-drop`.
++pub const HUB: u64 = 10_000;
++/// Children each run of the creator makes in `rerun-children`.
++pub const CHILDREN: u64 = 10_000;
++/// Sources bound to each other in `mesh-create`.
++pub const MESH: u64 = 16;
+ 
+ /// One case: its name, what one iteration does, and the value it must observe after iteration `i`.
+ pub struct Case {
+@@ -113,6 +121,40 @@ pub static CASES: [Case; 15] = [
+     },
+ ];
+ 
++/// lithia's own cases, which only its runner runs: lifetimes whose shapes the others' cases leave out.
++pub static ENGINE_CASES: [Case; 5] = [
++    Case {
++        name: "write-loop",
++        what: "Create 1 000 stores of three fields, each with a handle-less synchronizer reading its id: even ones write its name (a path), odd ones its name and, when it differs, its id (a loop); read the names and drop the stores, which lets all of it go.",
++        expected: |i: u64| -> u64 { (0..STORES).map(|k: u64| synced(i + k)).sum() },
++    },
++    Case {
++        name: "hub-drop",
++        what: "Create a hub and 10 000 handle-less watchers of it, let them run, and drop the hub, which lets them all go.",
++        expected: |i: u64| -> u64 { HUB * i },
++    },
++    Case {
++        name: "rerun-children",
++        what: "Write the parent of a node whose every run creates 10 000 handle-less children, releasing the 10 000 of its last run, and let the new ones run.",
++        expected: |_: u64| -> u64 { CHILDREN },
++    },
++    Case {
++        name: "create-writer",
++        what: "As create, with a store and its write-loop synchronizer alive elsewhere in the process.",
++        expected: |i: u64| -> u64 { i + CREATE },
++    },
++    Case {
++        name: "mesh-create",
++        what: "Create 16 sources bound to each other by effects that write all the others through a captured Vec, write one, read them all, and drop it all.",
++        expected: |i: u64| -> u64 { MESH * i },
++    },
++];
++
++/// The name a `write-loop` synchronizer fetches for `id`.
++pub fn synced(id: u64) -> u64 {
++    id + 1
++}
++
+ /// The reader in `avoidable`: a threshold no written value crosses, so its value stays 0.
+ pub fn cut(x: u64) -> u64 {
+     u64::from(x > u64::MAX / 2)
+diff --git a/crates/bench/src/harness.rs b/crates/bench/src/harness.rs
+index 01fb6f7..d76ac51 100644
+--- a/crates/bench/src/harness.rs
++++ b/crates/bench/src/harness.rs
+@@ -4,7 +4,7 @@
+ //! The comparison harness: its command line, the cases and series it runs on a library, and the
+ //! results it prints and writes, `OUT/<library>/<os>.json`, for lithia-bench's runner and lithia-compare.
+ 
+-use crate::cases::{CASES, Case, SERIES, Series};
++use crate::cases::{CASES, Case, ENGINE_CASES, SERIES, Series};
+ use crate::cpus;
+ use crate::measure::environment::{self, Build};
+ use crate::measure::{self, Stats, Tail};
+@@ -28,6 +28,8 @@ pub struct Options {
+     /// Worker threads for a library that starts its own, when `--cpus` limits the run.
+     pub workers: Option<usize>,
+     pub environment: Value,
++    /// Whether lithia's own cases run too: lithia-bench's runner sets it, lithia-compare does not.
++    pub engine_cases: bool,
+ }
+ 
+ impl Options {
+@@ -45,7 +47,7 @@ impl Options {
+         }
+         let workers: Option<usize> = limit.as_ref().map(|l: &cpus::Limit| l.cpus.len());
+         let environment: Value = environment::record(limit.as_ref(), machine, build);
+-        Options { out, only, case, workers, environment }
++        Options { out, only, case, workers, environment, engine_cases: false }
+     }
+ 
+     /// Whether `--only` leaves `library` in.
+@@ -63,8 +65,9 @@ pub fn write(
+     mut point: impl FnMut(&'static Series, u64, u64) -> Stats,
+ ) {
+     let chosen: Option<&str> = options.case.as_deref();
++    let own: &[Case] = if options.engine_cases { &ENGINE_CASES } else { &[] };
+     let mut results: Vec<Value> = Vec::new();
+-    for case in CASES.iter().filter(|c: &&Case| chosen.is_none_or(|n: &str| n == c.name)) {
++    for case in CASES.iter().chain(own).filter(|c: &&Case| chosen.is_none_or(|n: &str| n == c.name)) {
+         let stats: Stats = run(case);
+         report(library.name, case.name, &stats);
+         results.push(json!({ "name": case.name, "what": case.what, "stats": timings(&stats) }));
+diff --git a/crates/bench/src/main.rs b/crates/bench/src/main.rs
+index 1cc9c4c..e8fa17a 100644
+--- a/crates/bench/src/main.rs
++++ b/crates/bench/src/main.rs
+@@ -2,7 +2,8 @@
+ // SPDX-License-Identifier: MPL-2.0
+ 
+ //! Runs the harness's cases and series on lithia and writes their timings and the environment, as
+-//! lithia-compare does: `lithia-bench [--out DIR] [--only lithia] [--case NAME] [--cpus N] [--fixed N]`.
++//! lithia-compare does: `lithia-bench [--out DIR] [--only lithia] [--case NAME] [--cpus N] [--fixed N]`; built
++//! with the `counters` feature, `--counters` also counts the events of letting go in each case.
+ 
+ use lithia_bench::harness::{self, Options};
+ use lithia_bench::measure::environment::BUILD;
+@@ -14,16 +15,32 @@ static GLOBAL: Allocator = ALLOCATOR;
+ 
+ fn main() {
+     let args: Vec<String> = std::env::args().skip(1).collect();
+-    let options: Options = Options::parse(&args, "target/bench", &BUILD);
++    let mut options: Options = Options::parse(&args, "target/bench", &BUILD);
++    options.engine_cases = true;
+     if !options.runs(LIBRARY.name) {
+         eprintln!("lithia-bench runs lithia only; lithia-compare runs the other libraries");
+         std::process::exit(2);
+     }
+     let workers: Option<usize> = options.workers;
++    #[cfg(feature = "counters")]
++    let counting: bool = args.iter().any(|a: &String| a == "--counters");
++    #[cfg(feature = "counters")]
++    if counting {
++        lithia_bench::measure::counters::install();
++    }
+     harness::write(
+         &options,
+         &LIBRARY,
+-        |case: &'static lithia_bench::cases::Case| workloads::run(case, workers),
++        |case: &'static lithia_bench::cases::Case| {
++            #[cfg(feature = "counters")]
++            let _ = lithia_bench::measure::counters::take();
++            let stats: lithia_bench::measure::Stats = workloads::run(case, workers);
++            #[cfg(feature = "counters")]
++            if counting {
++                println!("{}", lithia_bench::measure::counters::take().line(case.name));
++            }
++            stats
++        },
+         |series: &'static lithia_bench::cases::Series, width: u64, rounds: u64| {
+             workloads::point(series, width, rounds, workers)
+         },
+diff --git a/crates/bench/src/measure/counters.rs b/crates/bench/src/measure/counters.rs
+new file mode 100644
+index 0000000..20f5807
+--- /dev/null
++++ b/crates/bench/src/measure/counters.rs
+@@ -0,0 +1,136 @@
++// SPDX-FileCopyrightText: 2026 lithia Authors
++// SPDX-License-Identifier: MPL-2.0
++
++//! Counts lithia's trace events about letting go, for the runner's `--counters`: sweeps and what they
++//! walk, falls of support, the ones that become candidates, and the trials they start.
++
++use std::sync::Mutex;
++use tracing::field::{Field, Visit};
++use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
++
++/// What one case's events added up to.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct Counts {
++    pub sweeps: u64,
++    /// Starting points the sweeps were raised from.
++    pub sweep_starts: u64,
++    pub sweep_walked: u64,
++    pub sweep_released: u64,
++    /// Support counts that fell, and of those, the ones that left a node a candidate for a trial.
++    pub falls: u64,
++    pub candidates: u64,
++    pub trials: u64,
++    pub trial_walked: u64,
++    pub trial_released: u64,
++    /// Trials that met an older one and handed it their candidates.
++    pub trials_stopped: u64,
++}
++
++static COUNTS: Mutex<Counts> = Mutex::new(Counts {
++    sweeps: 0,
++    sweep_starts: 0,
++    sweep_walked: 0,
++    sweep_released: 0,
++    falls: 0,
++    candidates: 0,
++    trials: 0,
++    trial_walked: 0,
++    trial_released: 0,
++    trials_stopped: 0,
++});
++
++/// Counts lithia's events from now on; call once, before any node exists.
++pub fn install() {
++    let only: tracing_subscriber::filter::Targets =
++        tracing_subscriber::filter::Targets::new().with_target("lithia", tracing::Level::TRACE);
++    let subscriber = tracing_subscriber::registry().with(Counting.with_filter(only));
++    tracing::subscriber::set_global_default(subscriber).expect("no other subscriber");
++}
++
++/// What was counted since the last call, which starts the count again.
++pub fn take() -> Counts {
++    std::mem::take(&mut *COUNTS.lock().unwrap())
++}
++
++impl Counts {
++    /// One line for the runner's output: `counters deep: …`.
++    pub fn line(&self, case: &str) -> String {
++        let per = |total: u64, count: u64| -> f64 { if count == 0 { 0.0 } else { total as f64 / count as f64 } };
++        format!(
++            "counters {case}: sweeps {} from {} starting points, {} walked ({:.1} each), {} let go; falls {}, \
++             candidates {} ({:.2}% of falls); trials {}, {} walked ({:.1} each), {} let go, {} stopped by another",
++            self.sweeps,
++            self.sweep_starts,
++            self.sweep_walked,
++            per(self.sweep_walked, self.sweeps),
++            self.sweep_released,
++            self.falls,
++            self.candidates,
++            100.0 * per(self.candidates, self.falls),
++            self.trials,
++            self.trial_walked,
++            per(self.trial_walked, self.trials),
++            self.trial_released,
++            self.trials_stopped,
++        )
++    }
++}
++
++struct Counting;
++
++impl<S: tracing::Subscriber> Layer<S> for Counting {
++    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
++        let mut fields: Fields = Fields::default();
++        event.record(&mut fields);
++        let value = |name: &str| -> u64 {
++            fields.values.iter().find(|(n, _): &&(&str, u64)| *n == name).map_or(0, |(_, v): &(&str, u64)| *v)
++        };
++        let mut counts: std::sync::MutexGuard<'_, Counts> = COUNTS.lock().unwrap();
++        match fields.message.as_str() {
++            "lithia: sweep" => {
++                counts.sweeps += 1;
++                counts.sweep_starts += value("raised");
++                counts.sweep_walked += value("walked");
++                counts.sweep_released += value("released");
++            }
++            "lithia: falls" => {
++                counts.falls += value("falls");
++                counts.candidates += value("candidates");
++            }
++            "lithia: trial" => {
++                counts.trials += 1;
++                counts.trial_walked += value("walked");
++                counts.trial_released += value("released");
++                counts.trials_stopped += value("stopped");
++            }
++            _ => {}
++        }
++    }
++}
++
++/// An event's message and its numeric fields.
++#[derive(Default)]
++struct Fields {
++    message: String,
++    values: Vec<(&'static str, u64)>,
++}
++
++impl Visit for Fields {
++    fn record_u64(&mut self, field: &Field, value: u64) {
++        self.values.push((field.name(), value));
++    }
++
++    fn record_i64(&mut self, field: &Field, value: i64) {
++        self.values.push((field.name(), value.max(0) as u64));
++    }
++
++    fn record_bool(&mut self, field: &Field, value: bool) {
++        self.values.push((field.name(), u64::from(value)));
++    }
++
++    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
++        if field.name() == "message" {
++            self.message = format!("{value:?}");
++        }
++    }
++}
+diff --git a/crates/bench/src/measure/mod.rs b/crates/bench/src/measure/mod.rs
+index b9f8caf..e659ba5 100644
+--- a/crates/bench/src/measure/mod.rs
++++ b/crates/bench/src/measure/mod.rs
+@@ -5,6 +5,8 @@
+ //! then iterations timed one by one for the tail, and iterations whose allocations are counted.
+ 
+ pub mod allocations;
++#[cfg(feature = "counters")]
++pub mod counters;
+ pub mod environment;
+ 
+ pub use allocations::{ALLOCATOR, Allocator, Counting};
+diff --git a/crates/bench/src/workloads/creation.rs b/crates/bench/src/workloads/creation.rs
+index d2db546..fdd64e0 100644
+--- a/crates/bench/src/workloads/creation.rs
++++ b/crates/bench/src/workloads/creation.rs
+@@ -7,10 +7,11 @@
+ use super::graphs::{chain, follow};
+ use super::lifetimes::watcher;
+ use super::{Node, source};
+-use crate::cases::{CREATE, Case};
++use crate::cases::{CHILDREN, CREATE, Case};
+ use crate::measure::{self, Stats};
+ use lithia::{DerivedNode, SourceNode, node};
+ use std::sync::Arc;
++use std::sync::atomic::{AtomicU64, Ordering};
+ 
+ /// Case `create`: a source and a chain of 1 000 nodes created, the end read, and all of it dropped.
+ pub async fn create(case: &'static Case) -> Stats {
+@@ -117,3 +118,30 @@ impl Printers {
+         Printers { version, _printers: printers }
+     }
+ }
++
++/// Case `rerun-children`: a write to the parent of a node whose every run creates 10 000 handle-less
++/// children reading `k`, which releases the last run's; the new children's first runs are counted.
++pub async fn rerun_children(case: &'static Case) -> Stats {
++    let tick: SourceNode<u64> = node!(0u64);
++    let k: SourceNode<u64> = node!(0u64);
++    let runs: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
++    let counter: Arc<AtomicU64> = runs.clone();
++    let _creator: DerivedNode<()> = node!(|tick| {
++        let _ = tick.get();
++        for _ in 0..CHILDREN {
++            let counter: Arc<AtomicU64> = counter.clone();
++            node!(|k| {
++                let _ = k.get();
++                counter.fetch_add(1, Ordering::Relaxed);
++            });
++        }
++    });
++    lithia::flush().await;
++    runs.store(0, Ordering::Relaxed);
++    measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
++        tick.set(i);
++        lithia::flush().await;
++        runs.swap(0, Ordering::Relaxed)
++    })
++    .await
++}
+diff --git a/crates/bench/src/workloads/lifetimes.rs b/crates/bench/src/workloads/lifetimes.rs
+index 5854547..a56f7de 100644
+--- a/crates/bench/src/workloads/lifetimes.rs
++++ b/crates/bench/src/workloads/lifetimes.rs
+@@ -4,8 +4,10 @@
+ //! Lifetimes (spec §10): effects held by their handles or by support, the sweep that lets go of a
+ //! hub's effects when its last handle drops, last-handle drops on supported nodes, and freeing.
+ 
+-use super::graphs::copy;
++use super::graphs::{Mesh, copy};
+ use super::{Node, source};
++use crate::cases::{self, Case, HUB, MESH, STORES};
++use crate::measure::{self, Stats};
+ use lithia::{DerivedNode, SourceNode, node};
+ use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::{Arc, Mutex};
+@@ -141,3 +143,84 @@ pub async fn churn(cycles: u64) {
+         drop(hub);
+     }
+ }
++
++/// Case `write-loop`: 1 000 stores, each with a handle-less synchronizer on its `id` that writes its
++/// `name` (a path, for even ones) or its `name` and `id` (a loop), read and then let go of.
++pub async fn write_loop(case: &'static Case) -> Stats {
++    measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
++        let mut stores = Vec::with_capacity(STORES as usize);
++        for k in 0..STORES {
++            let user = node!(id: i + k, name: 0u64, age: 0u64);
++            if k % 2 == 0 {
++                node!(|user.id| {
++                    let id: u64 = *user.id.get();
++                    user.name.set(cases::synced(id));
++                });
++            } else {
++                // The server's id is the one asked for, so the write-back never happens; the edge is there.
++                node!(|user.id| {
++                    let id: u64 = *user.id.get();
++                    let (server, name): (u64, u64) = (id, cases::synced(id));
++                    if server != id {
++                        user.id.set(server);
++                    }
++                    user.name.set(name);
++                });
++            }
++            stores.push(user);
++        }
++        lithia::flush().await;
++        let mut names: u64 = 0;
++        for user in &stores {
++            names += *user.name.get();
++        }
++        names
++    })
++    .await
++}
++
++/// Case `hub-drop`: a hub and 10 000 handle-less watchers of it, run once, then let go of with the hub.
++pub async fn hub_drop(case: &'static Case) -> Stats {
++    let seen: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
++    measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
++        let hub: SourceNode<u64> = source(i);
++        for _ in 0..HUB {
++            let seen: Arc<AtomicU64> = seen.clone();
++            node!(|hub| {
++                seen.fetch_add(*hub.get(), Ordering::Relaxed);
++            });
++        }
++        lithia::flush().await;
++        drop(hub);
++        seen.swap(0, Ordering::Relaxed)
++    })
++    .await
++}
++
++/// Case `create-writer`: `create`, with a store and its loop synchronizer alive beside it.
++pub async fn create_writer(case: &'static Case) -> Stats {
++    let user = node!(id: 0u64, name: 0u64, age: 0u64);
++    node!(|user.id| {
++        let id: u64 = *user.id.get();
++        if id == u64::MAX {
++            user.id.set(0);
++        }
++        user.name.set(cases::synced(id));
++    });
++    lithia::flush().await;
++    let stats: Stats = super::creation::create(case).await;
++    drop(user);
++    stats
++}
++
++/// Case `mesh-create`: 16 sources bound to each other through captured `Vec`s, written once, read
++/// and dropped.
++pub async fn mesh_create(case: &'static Case) -> Stats {
++    measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
++        let mesh: Mesh = Mesh::new(MESH as usize);
++        mesh.nodes[0].set(i);
++        lithia::flush().await;
++        mesh.nodes.iter().map(|node: &SourceNode<u64>| *node.get()).sum()
++    })
++    .await
++}
+diff --git a/crates/bench/src/workloads/mod.rs b/crates/bench/src/workloads/mod.rs
+index 5a12770..6280bf7 100644
+--- a/crates/bench/src/workloads/mod.rs
++++ b/crates/bench/src/workloads/mod.rs
+@@ -64,6 +64,11 @@ async fn harness_case(case: &'static Case) -> Stats {
+         #[cfg(feature = "outputs")]
+         "cell-outputs" => outputs::cell_outputs(case).await,
+         "parallel" => work::parallel_case().await,
++        "write-loop" => lifetimes::write_loop(case).await,
++        "hub-drop" => lifetimes::hub_drop(case).await,
++        "rerun-children" => creation::rerun_children(case).await,
++        "create-writer" => lifetimes::create_writer(case).await,
++        "mesh-create" => lifetimes::mesh_create(case).await,
+         other => unreachable!("no case {other}"),
+     }
+ }
+diff --git a/crates/lithia/src/context.rs b/crates/lithia/src/context.rs
+index 77bb2d2..7f748a6 100644
+--- a/crates/lithia/src/context.rs
++++ b/crates/lithia/src/context.rs
+@@ -246,6 +246,11 @@ impl Drop for ClosureGuard {
+     }
+ }
+ 
++/// Whether this thread is running an `update`, `modify`, `equals` or read closure.
++pub(crate) fn in_closure() -> bool {
++    CLOSURE_DEPTH.try_with(Cell::get).unwrap_or(0) > 0
++}
++
+ /// Panics if called inside an `update`, `modify` or `equals` closure.
+ #[track_caller]
+ pub(crate) fn assert_not_in_closure(operation: &str) {
+@@ -258,7 +263,8 @@ pub(crate) fn assert_not_in_closure(operation: &str) {
+     }
+ }
+ 
+-/// Delivers node creations made inside a closure once the write lock is released.
++/// Delivers node creations made inside a closure, and runs the drops it gathered, once the write
++/// lock is released.
+ pub(crate) struct ClosureCreations(());
+ 
+ impl ClosureCreations {
+@@ -272,6 +278,8 @@ impl Drop for ClosureCreations {
+         if CLOSURE_DEPTH.try_with(Cell::get).unwrap_or(0) != 0 {
+             return;
+         }
++        // Drops the closure's operations gathered, now that the write lock is released (spec §10.3).
++        crate::lifetime::drops::run_gathered();
+         let creations: Vec<WeakNodeRef> = CLOSURE_CREATIONS
+             .try_with(|list: &RefCell<Vec<WeakNodeRef>>| std::mem::take(&mut *list.borrow_mut()))
+             .unwrap_or_default();
+diff --git a/crates/lithia/src/diag.rs b/crates/lithia/src/diag.rs
+index 6e2b16f..a31ce77 100644
+--- a/crates/lithia/src/diag.rs
++++ b/crates/lithia/src/diag.rs
+@@ -251,7 +251,13 @@ pub(crate) fn defer_panicked(message: &str) {
+     emit(|| tracing::warn!(message, "lithia: a deferred function panicked"));
+ }
+ 
+-/// Counts of one support sweep.
+-pub(crate) fn sweep(raised: usize, walked: usize, released: usize) {
+-    emit(|| tracing::trace!(raised, walked, released, "lithia: sweep"));
++/// Counts of one trial deletion: the candidates it started from, the nodes it claimed and let go of,
++/// and whether an older trial stopped it (spec §10.1).
++pub(crate) fn trial(candidates: usize, walked: usize, released: usize, stopped: bool) {
++    emit(|| tracing::trace!(candidates, walked, released, stopped, "lithia: trial"));
++}
++
++/// Support counts that fell on this thread since the last report, and the candidates they made.
++pub(crate) fn falls(falls: u64, candidates: u64) {
++    emit(|| tracing::trace!(falls, candidates, "lithia: falls"));
+ }
+diff --git a/crates/lithia/src/exec/fast_path.rs b/crates/lithia/src/exec/fast_path.rs
+index 772c870..ef81ce3 100644
+--- a/crates/lithia/src/exec/fast_path.rs
++++ b/crates/lithia/src/exec/fast_path.rs
+@@ -614,7 +614,7 @@ impl Future for Runner {
+ 
+     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+         let this: &mut Runner = self.get_mut();
+-        // Its runs' deferred drops are queued together when the poll ends (spec §10.3).
++        // Its runs' deferred drops run together when the poll ends (spec §10.3).
+         let _drops: crate::lifetime::drops::DropBatch = crate::lifetime::drops::gather();
+         match open(this.runtime) {
+             Some(open) => open.run(cx, &mut this.queue, None),
+diff --git a/crates/lithia/src/expand/create.rs b/crates/lithia/src/expand/create.rs
+index 244b914..5ee1876 100644
+--- a/crates/lithia/src/expand/create.rs
++++ b/crates/lithia/src/expand/create.rs
+@@ -7,7 +7,7 @@ use std::future::Future;
+ use std::sync::Arc;
+ use std::sync::atomic::Ordering;
+ 
+-use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicUsize, Mutex, MutexGuard};
++use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex, MutexGuard};
+ use tokio::runtime::Handle;
+ 
+ use crate::access::ports::PortSet;
+@@ -319,13 +319,15 @@ pub(super) fn new_node<K: NodeValue>(
+                 anchors: AtomicUsize::new(1),
+                 captured: AtomicUsize::new(0),
+                 support: Mutex::new(None),
+-                let_go: AtomicBool::new(false),
++                edges: AtomicU64::new(0),
++                blocked: AtomicU64::new(0),
++                // Its handle anchors it until `node!` returns.
++                flags: AtomicU32::new(crate::lifetime::support::flags::LIVE),
+                 scoped: AtomicBool::new(false),
+                 supportable,
+                 held_by: Mutex::new(None),
+                 writers: Mutex::new(Vec::new()),
+                 lease: Mutex::new(if kind == Kind::AsyncSource { captured.2.clone() } else { None }),
+-                mark: crate::lifetime::support::Mark::default(),
+             },
+             keyed: KeyedState { key, inputs: Mutex::new(inputs), undecided: AtomicBool::new(false) },
+             diag: DiagState::new(warn_first_run),
+@@ -349,6 +351,7 @@ pub(super) fn new_node<K: NodeValue>(
+         let mut guard: SchedGuard<'_> = creator.header().lock_sched();
+         if !guard.closed {
+             *erased.header().lifetime.held_by.lock() = Some(Arc::downgrade(creator));
++            crate::lifetime::support::joined(erased.header(), creator.header());
+         }
+         let alike: Vec<NodeRef> = guard.note_created(&erased, keyed);
+         drop(guard);
+diff --git a/crates/lithia/src/expand/keyed.rs b/crates/lithia/src/expand/keyed.rs
+index 0568fa3..7bde0d7 100644
+--- a/crates/lithia/src/expand/keyed.rs
++++ b/crates/lithia/src/expand/keyed.rs
+@@ -490,8 +490,11 @@ fn reclaim(key: &KeyRef<'_>, kind: Kind, value_type: TypeId, shape: &Shape, pare
+ /// Gives a reclaimed node back: its creator's generation lets go of it at once.
+ pub(crate) fn unclaim(node: &NodeRef) {
+     let creator: Option<NodeRef> = creator();
+-    let released: Option<NodeRef> =
+-        creator.as_ref().and_then(|creator: &NodeRef| creator.header().lock_sched().keyed.remove(node.header().id));
++    let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
++        let mut guard: crate::graph::node::SchedGuard<'_> = creator.header().lock_sched();
++        guard.lose_creations();
++        guard.keyed.remove(node.header().id)
++    });
+     if let Some(released) = released {
+         crate::lifetime::support::release_generation(vec![released]);
+     }
+diff --git a/crates/lithia/src/graph/header.rs b/crates/lithia/src/graph/header.rs
+index 1927750..700eb13 100644
+--- a/crates/lithia/src/graph/header.rs
++++ b/crates/lithia/src/graph/header.rs
+@@ -7,7 +7,7 @@ use std::any::TypeId;
+ use std::sync::Arc;
+ use std::sync::atomic::Ordering;
+ 
+-use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicUsize, Mutex};
++use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex};
+ use tokio::runtime::Handle;
+ 
+ #[allow(unused_imports)]
+@@ -153,8 +153,12 @@ pub(crate) struct Lifetime {
+     pub(crate) captured: AtomicUsize,
+     /// Self-reference while support holds the node.
+     pub(crate) support: Mutex<Option<NodeRef>>,
+-    /// Support let go of the node, which an anchor's return or a new writer may hold again.
+-    pub(crate) let_go: AtomicBool,
++    /// Support edges into the node from supported nodes, as a signed count (spec §10.1).
++    pub(crate) edges: AtomicU64,
++    /// Parents that block the node: scoped or blocked, with no outside handle (spec §10.2); signed.
++    pub(crate) blocked: AtomicU64,
++    /// `crate::lifetime::support::flags`: whether it is supported and blocks, and its loop marks.
++    pub(crate) flags: AtomicU32,
+     /// Set by `.scoped()`: only the node's own handles support it.
+     pub(crate) scoped: AtomicBool,
+     /// Whether support holds the node while an anchor reaches it: a top-level node with parents.
+@@ -165,8 +169,6 @@ pub(crate) struct Lifetime {
+     pub(crate) writers: Mutex<Vec<WeakNodeRef>>,
+     /// The lease of an async source block's `move` captures, ended once the block stops for good.
+     pub(crate) lease: Mutex<Option<SharedLease>>,
+-    /// What the last search under the sweep lock found of the node, and which search it was.
+-    pub(crate) mark: crate::lifetime::support::Mark,
+ }
+ 
+ /// A keyed node's identity beyond its shape, and the state its creator decides it by.
+diff --git a/crates/lithia/src/graph/node.rs b/crates/lithia/src/graph/node.rs
+index 566b561..8bcce53 100644
+--- a/crates/lithia/src/graph/node.rs
++++ b/crates/lithia/src/graph/node.rs
+@@ -408,6 +408,7 @@ impl<K: NodeValue> Drop for Node<K> {
+         sched.subscribers.clear();
+         sched.trace.clear();
+         let generation: Vec<NodeRef> = sched.release_all();
++        let registered: bool = sched.registered;
+         tokens.close();
+         // Taken, not cloned: its count is one every thread on the runtime changes.
+         let runtime: Option<Handle> = header.runtime.take();
+@@ -428,11 +429,8 @@ impl<K: NodeValue> Drop for Node<K> {
+             inputs.release(runtime.as_ref());
+         }
+         // A freed writer no longer supports its targets; its generation loses its creation edges.
+-        for target in self.header.targets.iter().filter_map(WeakNodeRef::upgrade) {
+-            crate::lifetime::support::raise(target);
+-        }
++        crate::lifetime::support::writer_freed(&self.header, registered);
+         detached.release(generation);
+-        crate::lifetime::support::freed(&self.header);
+         crate::testing::progress::bump();
+     }
+ }
+diff --git a/crates/lithia/src/graph/sched.rs b/crates/lithia/src/graph/sched.rs
+index 2760ed0..555ca0d 100644
+--- a/crates/lithia/src/graph/sched.rs
++++ b/crates/lithia/src/graph/sched.rs
+@@ -67,6 +67,12 @@ pub(crate) struct Sched {
+     pub(crate) waves: Vec<Wave>,
+     /// Length of `waves` after its last prune; it is pruned whole again once twice as long.
+     waves_floor: usize,
++    /// The trial deletion that has claimed the node; its settling waits for the trial (spec §10.1).
++    pub(crate) claim: Option<std::sync::Arc<crate::lifetime::support::Trial>>,
++    /// What a claimed node's settling left for its trial: `crate::lifetime::support::OWED_*`.
++    pub(crate) owed: u8,
++    /// Its writer edges count on its targets: set once it registered as their writer.
++    pub(crate) registered: bool,
+ }
+ 
+ /// A write delivered without framing: its epoch and the stamp its release carried (spec §7.2).
+@@ -169,6 +175,9 @@ impl Sched {
+             solo: true,
+             waves: Vec::new(),
+             waves_floor: 0,
++            claim: None,
++            owed: 0,
++            registered: false,
+         }
+     }
+ 
+@@ -229,6 +238,9 @@ impl Sched {
+         if self.generation.is_empty() && self.keyed.is_empty() {
+             return;
+         }
++        if !self.generation.is_empty() {
++            self.lose_creations();
++        }
+         // Undecided until the release lands: a run of theirs must not start in between.
+         for node in &self.generation {
+             node.header().keyed.undecided.store(true, Ordering::SeqCst);
+@@ -243,24 +255,36 @@ impl Sched {
+ 
+     /// Releases everything the node's runs hold: generation, keyed nodes and holdover.
+     pub(crate) fn release_all(&mut self) -> Vec<NodeRef> {
++        self.lose_creations();
+         let mut out: Vec<NodeRef> = std::mem::take(&mut self.generation);
+         self.keyed.drain_into(&mut out);
+         self.holdover.drain_into(&mut out);
+         out
+     }
+ 
+-    /// Whether the node's runs hold any node.
+-    pub(crate) fn holds_creations(&self) -> bool {
+-        !self.generation.is_empty() || !self.keyed.is_empty() || !self.holdover.is_empty()
+-    }
+-
+     /// Every node the node's runs hold.
+     pub(crate) fn creations(&self) -> impl Iterator<Item = &NodeRef> {
+         self.generation.iter().chain(self.keyed.iter()).chain(self.holdover.iter())
+     }
+ 
++    /// Lets go of the holdover's keyed nodes into `out`.
++    pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) {
++        if !self.holdover.is_empty() {
++            self.lose_creations();
++            self.holdover.drain_into(out);
++        }
++    }
++
++    /// Records that creation edges go: a trial that claimed this node may have counted them (spec §10.1).
++    pub(crate) fn lose_creations(&self) {
++        if let Some(trial) = &self.claim {
++            trial.lost_edges();
++        }
++    }
++
+     /// Removes one held node, wherever it is held.
+     pub(crate) fn remove_creation(&mut self, id: NodeId) -> Option<NodeRef> {
++        self.lose_creations();
+         if let Some(at) = self.generation.iter().position(|member: &NodeRef| member.header().id == id) {
+             return Some(self.generation.swap_remove(at));
+         }
+diff --git a/crates/lithia/src/handles.rs b/crates/lithia/src/handles.rs
+index 9b024db..5901162 100644
+--- a/crates/lithia/src/handles.rs
++++ b/crates/lithia/src/handles.rs
+@@ -133,11 +133,16 @@ impl<K: NodeValue> Node<K> {
+             }
+             diag::ghost_read(header.site, header.shape.disposed);
+         }
+-        let _guard: ClosureGuard = ClosureGuard::enter();
+-        self.value.with(|value: Option<&K>| match value {
+-            Some(value) => f(value),
+-            None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
+-        })
++        let read: R = {
++            let _guard: ClosureGuard = ClosureGuard::enter();
++            self.value.with(|value: Option<&K>| match value {
++                Some(value) => f(value),
++                None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
++            })
++        };
++        // What the closure let go of drops once the value is no longer borrowed (spec §10.3).
++        crate::lifetime::drops::run_gathered();
++        read
+     }
+ 
+     /// Applies a write to a source node: a run whose only item is the new value (spec §6.1).
+diff --git a/crates/lithia/src/lib.rs b/crates/lithia/src/lib.rs
+index b2d0804..660bcb0 100644
+--- a/crates/lithia/src/lib.rs
++++ b/crates/lithia/src/lib.rs
+@@ -91,10 +91,6 @@ pub mod __private {
+     pub use crate::site::{SiteCounter, fn_path};
+     pub use tokio;
+ 
+-    /// The sweep lock's figures; only under `--cfg lithia_lock_stats`.
+-    #[cfg(all(lithia_lock_stats, not(lithia_loom)))]
+-    pub use crate::lifetime::sweep_lock::stats as sweep_lock_stats;
+-
+     /// Executor and harness for loom models; only under `--cfg lithia_loom`.
+     #[cfg(lithia_loom)]
+     pub mod model {
+diff --git a/crates/lithia/src/lifetime/dispose.rs b/crates/lithia/src/lifetime/dispose.rs
+index fc242aa..68d3c9c 100644
+--- a/crates/lithia/src/lifetime/dispose.rs
++++ b/crates/lithia/src/lifetime/dispose.rs
+@@ -63,6 +63,8 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
+ 
+     for node in &freed {
+         mark_ghost(node);
++        // A ghost supports nothing: its children, targets and creations lose its edges (spec §10.4).
++        crate::lifetime::support::settle_later(node.clone(), false);
+     }
+     // Children linked after the walk but before their parent closed are handled here, as the
+     // walk would have; a child linked later finds the parent closed and handles itself.
+@@ -82,15 +84,6 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
+             .all(|parent: &NodeId| freed_ids.contains(parent) || is_ghost_parent(node, *parent))
+     });
+     survivors.extend(late);
+-    // Support may be lost downstream: by the freed nodes' targets, generations and surviving children.
+-    for node in &freed {
+-        for target in node.header().targets.iter().filter_map(WeakNodeRef::upgrade) {
+-            crate::lifetime::support::raise(target);
+-        }
+-    }
+-    for node in &survivors {
+-        crate::lifetime::support::raise(node.clone());
+-    }
+     let reruns: Vec<WeakNodeRef> = survivors
+         .iter()
+         .filter(|node: &&NodeRef| node.header().parent_ids.iter().any(|parent: &NodeId| freed_ids.contains(parent)))
+diff --git a/crates/lithia/src/lifetime/drops.rs b/crates/lithia/src/lifetime/drops.rs
+index 575ef55..83e7871 100644
+--- a/crates/lithia/src/lifetime/drops.rs
++++ b/crates/lithia/src/lifetime/drops.rs
+@@ -1,7 +1,9 @@
+ // SPDX-FileCopyrightText: 2026 lithia Authors
+ // SPDX-License-Identifier: MPL-2.0
+ 
+-//! Deferred drops: values and bodies never drop inside the scheduling protocol (spec §10.3).
++//! Deferred drops: values and bodies never drop inside the scheduling protocol. They drop on the thread
++//! that let them go, where it first holds no lithia lock: at the end of its outermost operation or step,
++//! or of the `update`, `modify` or `equals` closure that operation ran in (spec §10.3).
+ 
+ use std::any::{Any, TypeId};
+ use std::cell::{Cell, RefCell};
+@@ -15,14 +17,15 @@ use crate::run::PanicPayload;
+ crate::sync::thread_local! {
+     static RELEASING: Cell<bool> = const { Cell::new(false) };
+     static PENDING_PARENTS: RefCell<Vec<NodeRef>> = const { RefCell::new(Vec::new()) };
++    static BAG: RefCell<Bag> = const { RefCell::new(Bag { depth: 0, parcels: Vec::new(), dropping: false }) };
+ }
+ 
+-/// Payload drops queued on the drop threads and not yet run.
+-#[allow(clippy::disallowed_types)] // counts for test support; loom models drop inline
++/// Payload drops gathered and not yet run, on any thread.
++#[allow(clippy::disallowed_types)] // counts for test support only
+ static QUEUED: crate::sync::Padded<std::sync::atomic::AtomicUsize> =
+     crate::sync::Padded(std::sync::atomic::AtomicUsize::new(0));
+ 
+-/// Number of payload drops queued and not yet run.
++/// Number of payload drops gathered and not yet run.
+ pub(crate) fn queued() -> usize {
+     QUEUED.load(std::sync::atomic::Ordering::SeqCst)
+ }
+@@ -62,126 +65,126 @@ pub(crate) fn drops_inline<K: 'static>() -> bool {
+     .contains(&id)
+ }
+ 
+-/// Drops `payload` on lithia's drop threads, in its node's runtime context.
+-pub(crate) fn drop_later<T: Send + 'static>(payload: T, runtime: Option<&Handle>) {
+-    // Loom models have no drop threads: drops run inline, still outside every lock.
+-    #[cfg(lithia_loom)]
+-    {
+-        let _ = runtime;
+-        run_drop(Some(Box::new(payload)));
+-    }
+-    #[cfg(not(lithia_loom))]
+-    drop_on_pool(payload, runtime);
+-}
+-
+ /// A value or body on its way to be dropped, type-erased.
+ type Payload = Box<dyn Any + Send>;
+ 
+-/// Deferred drops gathered on this thread while a gather is open, as one parcel per runtime, so a
+-/// runtime's handle is cloned once per parcel rather than once per payload.
+-#[cfg(not(lithia_loom))]
++/// Deferred drops gathered on this thread, as one parcel per runtime, so a runtime's handle is cloned
++/// once per parcel rather than once per payload.
+ struct Bag {
+     depth: u32,
+     parcels: Vec<Parcel>,
+-    held: usize,
++    /// Gathered drops are running on this thread: what they gather joins the run.
++    dropping: bool,
+ }
+ 
+-#[cfg(not(lithia_loom))]
+-std::thread_local! {
+-    static BAG: RefCell<Bag> = const { RefCell::new(Bag { depth: 0, parcels: Vec::new(), held: 0 }) };
++/// Payloads of one runtime on their way to be dropped, each under its own `catch_unwind`.
++struct Parcel {
++    runtime: Option<Handle>,
++    payloads: Vec<Payload>,
+ }
+ 
+-/// Most payloads a gather holds before handing them on, so a long step keeps its garbage bounded.
+-#[cfg(not(lithia_loom))]
+-const BAG_LIMIT: usize = 64;
++/// Drops `payload` on this thread, in its node's runtime context, once the thread holds no lithia
++/// lock: at once outside every gather and closure, otherwise where the last of them ends.
++pub(crate) fn drop_later<T: Send + 'static>(payload: T, runtime: Option<&Handle>) {
++    QUEUED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
++    let mut loose: Option<Payload> = Some(Box::new(payload));
++    let _ = BAG.try_with(|bag: &RefCell<Bag>| {
++        let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
++        let Some(payload) = loose.take() else {
++            return;
++        };
++        let id: Option<tokio::runtime::Id> = runtime.map(Handle::id);
++        match bag.parcels.iter_mut().find(|parcel: &&mut Parcel| parcel.runtime.as_ref().map(Handle::id) == id) {
++            Some(parcel) => parcel.payloads.push(payload),
++            None => bag.parcels.push(Parcel { runtime: runtime.cloned(), payloads: vec![payload] }),
++        }
++    });
++    match loose {
++        // This thread is shutting down: its gathers are gone with it.
++        Some(payload) => Parcel { runtime: runtime.cloned(), payloads: vec![payload] }.run(),
++        None => run_gathered(),
++    }
++}
+ 
+-/// Gathers this thread's deferred drops while alive, then queues them as one task per runtime;
+-/// counts on this thread, so it is not `Send`.
++/// Gathers this thread's deferred drops while alive, then runs them; counts on this thread, so it is
++/// not `Send`.
+ pub(crate) struct DropBatch {
+-    #[cfg(not(lithia_loom))]
+     counted: bool,
+     _thread: std::marker::PhantomData<*const ()>,
+ }
+ 
+-/// Opens a drop gather on this thread; batches nest, and the outermost one hands the drops on.
++/// Opens a drop gather on this thread; gathers nest, and the outermost one runs the drops.
+ pub(crate) fn gather() -> DropBatch {
+-    #[cfg(not(lithia_loom))]
+-    return DropBatch {
++    DropBatch {
+         counted: BAG.try_with(|bag: &RefCell<Bag>| bag.borrow_mut().depth += 1).is_ok(),
+         _thread: std::marker::PhantomData,
+-    };
+-    #[cfg(lithia_loom)]
+-    return DropBatch { _thread: std::marker::PhantomData };
++    }
+ }
+ 
+ impl Drop for DropBatch {
+     fn drop(&mut self) {
+-        #[cfg(not(lithia_loom))]
+-        if self.counted {
+-            let parcels: Vec<Parcel> = BAG
+-                .try_with(|bag: &RefCell<Bag>| {
+-                    let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
+-                    bag.depth -= 1;
+-                    if bag.depth > 0 {
+-                        return Vec::new();
+-                    }
+-                    bag.held = 0;
+-                    std::mem::take(&mut bag.parcels)
+-                })
+-                .unwrap_or_default();
+-            parcels.into_iter().for_each(pool::post);
++        if !self.counted {
++            return;
++        }
++        let outermost: bool = BAG
++            .try_with(|bag: &RefCell<Bag>| {
++                let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
++                bag.depth -= 1;
++                bag.depth == 0
++            })
++            .unwrap_or(false);
++        if outermost {
++            run_gathered();
+         }
+     }
+ }
+ 
+-#[cfg(not(lithia_loom))]
+-fn drop_on_pool<T: Send + 'static>(payload: T, runtime: Option<&Handle>) {
+-    QUEUED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+-    let mut loose: Option<Payload> = Some(Box::new(payload));
+-    let full: Option<Vec<Parcel>> = BAG
++/// Runs the drops this thread gathered, unless a gather or a closure is still open, or they are
++/// running already; what they gather in turn runs in the same loop, so drops never recurse.
++pub(crate) fn run_gathered() {
++    if crate::context::in_closure() {
++        // The closure's caller holds the node's write lock or its value: its end runs them.
++        return;
++    }
++    let started: bool = BAG
+         .try_with(|bag: &RefCell<Bag>| {
+             let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
+-            if bag.depth == 0 {
+-                return None;
++            if bag.depth > 0 || bag.dropping || bag.parcels.is_empty() {
++                return false;
+             }
+-            let payload: Payload = loose.take()?;
+-            let id: Option<tokio::runtime::Id> = runtime.map(Handle::id);
+-            match bag.parcels.iter_mut().find(|parcel: &&mut Parcel| parcel.runtime.as_ref().map(Handle::id) == id) {
+-                Some(parcel) => parcel.payloads.push(payload),
+-                None => bag.parcels.push(Parcel { runtime: runtime.cloned(), payloads: vec![payload] }),
+-            }
+-            bag.held += 1;
+-            (bag.held >= BAG_LIMIT).then(|| {
+-                bag.held = 0;
+-                std::mem::take(&mut bag.parcels)
+-            })
++            bag.dropping = true;
++            true
+         })
+-        .ok()
+-        .flatten();
+-    if let Some(payload) = loose {
+-        pool::post(Parcel { runtime: runtime.cloned(), payloads: vec![payload] });
++        .unwrap_or(false);
++    if !started {
++        return;
++    }
++    struct Reset;
++    impl Drop for Reset {
++        fn drop(&mut self) {
++            let _ = BAG.try_with(|bag: &RefCell<Bag>| bag.borrow_mut().dropping = false);
++        }
++    }
++    let _reset: Reset = Reset;
++    loop {
++        let parcels: Vec<Parcel> =
++            BAG.try_with(|bag: &RefCell<Bag>| std::mem::take(&mut bag.borrow_mut().parcels)).unwrap_or_default();
++        if parcels.is_empty() {
++            break;
++        }
++        parcels.into_iter().for_each(Parcel::run);
+     }
+-    full.into_iter().flatten().for_each(pool::post);
+-}
+-
+-/// Payloads of one runtime on their way to be dropped, each under its own `catch_unwind`.
+-#[cfg(not(lithia_loom))]
+-struct Parcel {
+-    runtime: Option<Handle>,
+-    payloads: Vec<Payload>,
+ }
+ 
+-#[cfg(not(lithia_loom))]
+ impl Parcel {
+     fn run(self) {
+         // In the runtime's context, so a `Drop` may spawn tasks on it (spec §10.3).
+         let _context: Option<tokio::runtime::EnterGuard<'_>> = self.runtime.as_ref().map(Handle::enter);
+-        // What these drops free in turn, such as nodes whose last handle a value held, goes together.
+-        let _drops: DropBatch = gather();
+         for payload in self.payloads {
+-            run_drop(Some(payload));
++            // Outside any run's batch: a `Drop` that writes nodes is detached work (spec §7.4).
++            crate::context::unframed(|| run_drop(Some(payload)));
+             let before: usize = QUEUED.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+-            debug_assert!(before > 0, "lithia: more deferred drops ran than were queued");
++            debug_assert!(before > 0, "lithia: more deferred drops ran than were gathered");
+         }
+     }
+ }
+@@ -193,144 +196,6 @@ fn run_drop(payload: Option<Payload>) {
+     }
+ }
+ 
+-/// lithia's drop threads: one at first, and another whenever the queue has made no progress for
+-/// `STALL` or outgrows them, so a `Drop` that blocks holds up only the drops queued behind it (spec §10.3).
+-#[cfg(not(lithia_loom))]
+-#[allow(clippy::disallowed_types)] // lithia's own threads, absent from loom builds
+-mod pool {
+-    use std::collections::VecDeque;
+-    use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
+-    use std::time::Duration;
+-
+-    use super::Parcel;
+-
+-    /// How long a queue may wait with no parcel taken before another thread joins.
+-    const STALL: Duration = Duration::from_millis(10);
+-    /// How long a drop thread beyond the first waits for work before it ends.
+-    const KEEP_ALIVE: Duration = Duration::from_secs(10);
+-    /// Parcels queued per drop thread beyond which another joins.
+-    const BACKLOG: usize = 4;
+-    /// Most drop threads at once.
+-    const MOST: usize = 64;
+-
+-    struct State {
+-        queue: VecDeque<Parcel>,
+-        threads: usize,
+-        idle: usize,
+-        /// Parcels taken so far, which the watcher reads as progress.
+-        taken: u64,
+-        watching: bool,
+-        watcher: bool,
+-    }
+-
+-    struct Pool {
+-        state: Mutex<State>,
+-        work: Condvar,
+-        watch: Condvar,
+-    }
+-
+-    static POOL: LazyLock<Pool> = LazyLock::new(|| Pool {
+-        state: Mutex::new(State {
+-            queue: VecDeque::new(),
+-            threads: 0,
+-            idle: 0,
+-            taken: 0,
+-            watching: false,
+-            watcher: false,
+-        }),
+-        work: Condvar::new(),
+-        watch: Condvar::new(),
+-    });
+-
+-    fn lock() -> MutexGuard<'static, State> {
+-        POOL.state.lock().unwrap_or_else(PoisonError::into_inner)
+-    }
+-
+-    /// Queues `parcel`; wakes an idle thread, or, with none, starts the first or watches the queue.
+-    pub(super) fn post(parcel: Parcel) {
+-        let mut state: MutexGuard<'static, State> = lock();
+-        state.queue.push_back(parcel);
+-        if state.idle > 0 {
+-            POOL.work.notify_one();
+-        } else if state.threads == 0 {
+-            start_worker(&mut state);
+-        } else {
+-            arm(&mut state);
+-        }
+-    }
+-
+-    /// Has the watcher watch the queue, which no idle thread will take from.
+-    fn arm(state: &mut State) {
+-        if state.watching {
+-            return;
+-        }
+-        state.watching = true;
+-        if state.watcher {
+-            POOL.watch.notify_one();
+-        } else {
+-            let started: std::io::Result<std::thread::JoinHandle<()>> =
+-                std::thread::Builder::new().name("lithia-drop-watch".to_string()).spawn(watch);
+-            // Without a watcher the running threads carry on; the next backlog tries again.
+-            state.watcher = started.is_ok();
+-            state.watching = state.watcher;
+-        }
+-    }
+-
+-    fn start_worker(state: &mut State) {
+-        match std::thread::Builder::new().name("lithia-drop".to_string()).spawn(work) {
+-            Ok(_) => state.threads += 1,
+-            Err(error) if state.threads == 0 => panic!("lithia: cannot start a drop thread: {error}"),
+-            // The threads running carry on; the watcher tries again after the next stall.
+-            Err(_) => {}
+-        }
+-    }
+-
+-    fn work() {
+-        let mut state: MutexGuard<'static, State> = lock();
+-        loop {
+-            if let Some(parcel) = state.queue.pop_front() {
+-                state.taken += 1;
+-                if !state.queue.is_empty() && state.idle == 0 {
+-                    arm(&mut state);
+-                }
+-                drop(state);
+-                parcel.run();
+-                state = lock();
+-                continue;
+-            }
+-            state.idle += 1;
+-            let waited: std::sync::WaitTimeoutResult;
+-            (state, waited) = POOL.work.wait_timeout(state, KEEP_ALIVE).unwrap_or_else(PoisonError::into_inner);
+-            state.idle -= 1;
+-            if waited.timed_out() && state.queue.is_empty() && state.threads > 1 {
+-                state.threads -= 1;
+-                return;
+-            }
+-        }
+-    }
+-
+-    /// Starts a drop thread whenever a backlog makes no progress for `STALL`, or outgrows the threads.
+-    fn watch() {
+-        let mut state: MutexGuard<'static, State> = lock();
+-        loop {
+-            while !state.watching {
+-                state = POOL.watch.wait(state).unwrap_or_else(PoisonError::into_inner);
+-            }
+-            let taken: u64 = state.taken;
+-            (state, _) = POOL.watch.wait_timeout(state, STALL).unwrap_or_else(PoisonError::into_inner);
+-            if state.queue.is_empty() {
+-                state.watching = false;
+-                continue;
+-            }
+-            let stuck: bool = state.taken == taken && state.idle == 0;
+-            let behind: bool = state.queue.len() > state.threads * BACKLOG;
+-            if (stuck || behind) && state.threads < MOST {
+-                start_worker(&mut state);
+-            }
+-        }
+-    }
+-}
+-
+ /// Drops a freed node's parents iteratively, so a long chain cannot overflow the stack.
+ pub(crate) fn release_parents(parents: Parents) {
+     let mut parents: Option<Parents> = Some(parents);
+diff --git a/crates/lithia/src/lifetime/mod.rs b/crates/lithia/src/lifetime/mod.rs
+index 233a56a..a4be52f 100644
+--- a/crates/lithia/src/lifetime/mod.rs
++++ b/crates/lithia/src/lifetime/mod.rs
+@@ -1,11 +1,10 @@
+ // SPDX-FileCopyrightText: 2026 lithia Authors
+ // SPDX-License-Identifier: MPL-2.0
+ 
+-//! How long nodes live: operations, support and sweeps, disposal and teardown, and deferred drops (spec §10).
++//! How long nodes live: operations, support and trials, disposal and teardown, and deferred drops (spec §10).
+ 
+ pub(crate) mod dispose;
+ pub(crate) mod drops;
+ pub(crate) mod op;
+ pub(crate) mod support;
+-pub(crate) mod sweep_lock;
+ pub(crate) mod teardown;
+diff --git a/crates/lithia/src/lifetime/op.rs b/crates/lithia/src/lifetime/op.rs
+index c5c9bb2..cd7c41c 100644
+--- a/crates/lithia/src/lifetime/op.rs
++++ b/crates/lithia/src/lifetime/op.rs
+@@ -1,33 +1,49 @@
+ // SPDX-FileCopyrightText: 2026 lithia Authors
+ // SPDX-License-Identifier: MPL-2.0
+ 
+-//! The operation context: steps that drop references nest in one operation per thread, whose sweeps
+-//! run, and whose freed payloads are queued together, when the outermost one ends (spec §10.1).
++//! The operation context: steps that drop references nest in one operation per thread, which settles
++//! the support they changed, runs the trials its falls asked for, and queues the payloads they free
++//! together, when the outermost one ends (spec §10.1).
+ 
+ use std::cell::RefCell;
+ 
+ use crate::graph::node::{NodeRef, WeakNodeRef};
+ 
+-/// Starting points raised on this thread, and references to drop, handled when the outermost
+-/// operation ends.
++/// Nodes to settle and trials to run on this thread, and references to drop, handled when the
++/// outermost operation ends.
+ struct OperationState {
+     depth: u32,
+     running: bool,
+-    starts: Vec<NodeRef>,
++    /// Nodes whose support counts changed, each with whether one fell.
++    settles: Vec<(NodeRef, bool)>,
++    /// Supported nodes on possible loops that a fall left counted only from inside loops.
++    candidates: Vec<NodeRef>,
+     /// References a walk took, dropped once the caller's locks are released.
+     keep: Vec<NodeRef>,
+     /// Nodes no creator holds any more, started again once released references are dropped.
+     resumes: Vec<WeakNodeRef>,
++    /// Falls and candidates since they were last reported.
++    falls: u64,
++    noted: u64,
+ }
+ 
+ crate::sync::thread_local! {
+     static OP: RefCell<OperationState> = const {
+-        RefCell::new(OperationState { depth: 0, running: false, starts: Vec::new(), keep: Vec::new(), resumes: Vec::new() })
++        RefCell::new(OperationState {
++            depth: 0,
++            running: false,
++            settles: Vec::new(),
++            candidates: Vec::new(),
++            keep: Vec::new(),
++            resumes: Vec::new(),
++            falls: 0,
++            noted: 0,
++        })
+     };
+ }
+ 
+-/// An operation that drops references; its sweeps run when the outermost one ends, and the
+-/// payloads they free are queued together once they have run.
++/// An operation that drops references; its support settles when the outermost one ends, and the
++/// payloads that frees drop together once it has.
+ pub(crate) struct Operation {
+     _drops: crate::lifetime::drops::DropBatch,
+ }
+@@ -51,32 +67,37 @@ impl Drop for Operation {
+             })
+             .unwrap_or(false);
+         if outermost {
+-            run_sweeps();
++            run();
+         }
+         #[cfg(lithia_loom)]
+         crate::exec::model::idle();
+     }
+ }
+ 
+-/// Records a starting point for the operation's sweeps, which run at once outside an operation.
+-/// Returns the node if this thread is shutting down, for the caller to sweep inline.
+-pub(crate) fn raise(node: NodeRef) -> Option<NodeRef> {
+-    let mut node: Option<NodeRef> = Some(node);
++/// Queues `node` to be settled, at once outside an operation. Returns it if this thread is shutting
++/// down, for the caller to settle inline.
++pub(crate) fn settle_later(node: NodeRef, fell: bool) -> Option<(NodeRef, bool)> {
++    let mut node: Option<(NodeRef, bool)> = Some((node, fell));
+     let now: Option<bool> = OP
+         .try_with(|op: &RefCell<OperationState>| {
+             let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
+-            if let Some(node) = node.take() {
+-                op.starts.push(node);
++            if let Some(entry) = node.take() {
++                op.settles.push(entry);
+             }
+             op.depth == 0 && !op.running
+         })
+         .ok();
+     if now == Some(true) {
+-        run_sweeps();
++        run();
+     }
+     node
+ }
+ 
++/// Counts support counts that fell, for the trace event that reports them.
++pub(crate) fn count_falls(falls: u64) {
++    let _ = OP.try_with(|op: &RefCell<OperationState>| op.borrow_mut().falls += falls);
++}
++
+ /// Holds `keep` until the operation under way ends, so it is never dropped under a caller's lock;
+ /// returns it when no operation is under way.
+ pub(crate) fn keep_to_end(keep: Vec<NodeRef>) -> Option<Vec<NodeRef>> {
+@@ -92,8 +113,17 @@ pub(crate) fn keep_to_end(keep: Vec<NodeRef>) -> Option<Vec<NodeRef>> {
+     keep
+ }
+ 
+-/// Sweeps until no starting point is left; references are dropped outside the sweep lock.
+-fn run_sweeps() {
++/// What the loop below does next, in order: references go first, then settling, then trials, which
++/// need the counts settled, and resumptions last, so that a node freed meanwhile gets no task.
++enum Next {
++    Drop(Vec<NodeRef>),
++    Settle(Vec<(NodeRef, bool)>),
++    Trials(Vec<NodeRef>),
++    Resume(Vec<WeakNodeRef>),
++}
++
++/// Settles, tries and resumes until nothing is left; references are dropped outside any lock.
++fn run() {
+     let entered: bool = OP
+         .try_with(|op: &RefCell<OperationState>| {
+             let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
+@@ -116,26 +146,60 @@ fn run_sweeps() {
+     }
+     let _reset: Reset = Reset;
+     loop {
+-        let (keep, starts, resumes): (Vec<NodeRef>, Vec<NodeRef>, Vec<WeakNodeRef>) = OP
++        let next: Option<Next> = OP
+             .try_with(|op: &RefCell<OperationState>| {
+                 let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
+-                (std::mem::take(&mut op.keep), std::mem::take(&mut op.starts), std::mem::take(&mut op.resumes))
++                if !op.keep.is_empty() {
++                    Some(Next::Drop(std::mem::take(&mut op.keep)))
++                } else if !op.settles.is_empty() {
++                    Some(Next::Settle(std::mem::take(&mut op.settles)))
++                } else if !op.candidates.is_empty() {
++                    Some(Next::Trials(std::mem::take(&mut op.candidates)))
++                } else if !op.resumes.is_empty() {
++                    Some(Next::Resume(std::mem::take(&mut op.resumes)))
++                } else {
++                    None
++                }
+             })
+-            .unwrap_or_default();
+-        if keep.is_empty() && starts.is_empty() && resumes.is_empty() {
+-            break;
+-        }
+-        drop(keep);
+-        if !starts.is_empty() {
+-            drop(crate::lifetime::support::sweep(starts));
+-        }
+-        // Last, so that a node the sweeps freed gets no task.
+-        for weak in resumes {
+-            if let Some(node) = weak.upgrade() {
+-                crate::protocol::resume(&node);
++            .ok()
++            .flatten();
++        match next {
++            None => break,
++            Some(Next::Drop(keep)) => drop(keep),
++            Some(Next::Settle(settles)) => {
++                let mut reached: Vec<(NodeRef, bool)> = Vec::new();
++                let mut candidates: Vec<NodeRef> = Vec::new();
++                for (node, fell) in settles {
++                    if crate::lifetime::support::settle_one(&node, fell, &mut reached) {
++                        candidates.push(node);
++                    }
++                }
++                let _ = OP.try_with(|op: &RefCell<OperationState>| {
++                    let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
++                    op.settles.append(&mut reached);
++                    op.noted += candidates.len() as u64;
++                    op.candidates.append(&mut candidates);
++                });
++            }
++            Some(Next::Trials(candidates)) => crate::lifetime::support::trials(candidates),
++            Some(Next::Resume(resumes)) => {
++                for weak in resumes {
++                    if let Some(node) = weak.upgrade() {
++                        crate::protocol::resume(&node);
++                    }
++                }
+             }
+         }
+     }
++    let (falls, noted): (u64, u64) = OP
++        .try_with(|op: &RefCell<OperationState>| {
++            let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
++            (std::mem::take(&mut op.falls), std::mem::take(&mut op.noted))
++        })
++        .unwrap_or_default();
++    if falls > 0 {
++        crate::diag::falls(falls, noted);
++    }
+ }
+ 
+ /// Starts `node` again once the current operation has dropped what it released: no creator gates
+@@ -150,6 +214,6 @@ pub(crate) fn defer_resume(node: &NodeRef) {
+         })
+         .unwrap_or(false);
+     if queued {
+-        run_sweeps();
++        run();
+     }
+ }
+diff --git a/crates/lithia/src/lifetime/support.rs b/crates/lithia/src/lifetime/support.rs
+index d3c8e2f..5a2b03e 100644
+--- a/crates/lithia/src/lifetime/support.rs
++++ b/crates/lithia/src/lifetime/support.rs
+@@ -1,368 +1,365 @@
+ // SPDX-FileCopyrightText: 2026 lithia Authors
+ // SPDX-License-Identifier: MPL-2.0
+ 
+-//! Support: what keeps top-level nodes alive without a handle, and the sweeps that let go of them.
++//! Support: what keeps top-level nodes alive without a handle. Each node counts the support edges into
++//! it from supported nodes; a loop that lost its last anchor is let go by a local trial deletion (spec §10.1).
+ 
+-use std::collections::VecDeque;
++use std::collections::HashMap;
++use std::sync::Arc;
+ use std::sync::atomic::Ordering;
+ 
+ use crate::graph::ids::NodeId;
+ use crate::graph::node::{ChangeSender, Header, NodeRef, Parents, SchedGuard, WeakNodeRef};
+ use crate::lifetime::op::Operation;
+-use crate::lifetime::sweep_lock::Held;
+-
+-#[cfg(not(lithia_loom))]
+-static SWEEP: crate::sync::Padded<crate::lifetime::sweep_lock::SweepLock> =
+-    crate::sync::Padded(crate::lifetime::sweep_lock::SweepLock::new());
+-/// Set once any node is scoped; until then no node can be blocked by a scoped parent.
+-#[cfg(not(lithia_loom))]
+-static ANY_SCOPED: crate::sync::Padded<crate::sync::AtomicBool> =
+-    crate::sync::Padded(crate::sync::AtomicBool::new(false));
+-/// Nodes support let go of that still live. A walk can hold something again only while there are some.
+-#[cfg(not(lithia_loom))]
+-static LET_GO: crate::sync::Padded<crate::sync::AtomicUsize> = crate::sync::Padded(crate::sync::AtomicUsize::new(0));
+-/// Sweeps under way; a rise from zero without the lock reads it after its count (spec §10.1).
+-#[cfg(not(lithia_loom))]
+-static SWEEPING: crate::sync::Padded<crate::sync::AtomicUsize> = crate::sync::Padded(crate::sync::AtomicUsize::new(0));
+-// Each loom execution starts from fresh statics, so models running side by side stay deterministic.
+-#[cfg(lithia_loom)]
+-loom::lazy_static! {
+-    static ref SWEEP: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
+-    static ref ANY_SCOPED: crate::sync::AtomicBool = crate::sync::AtomicBool::new(false);
+-    static ref LET_GO: crate::sync::AtomicUsize = crate::sync::AtomicUsize::new(0);
+-    static ref SWEEPING: crate::sync::AtomicUsize = crate::sync::AtomicUsize::new(0);
+-}
+-
+-/// Nodes an exact check of a starting point visits before it leaves the question to the walk.
+-const START_BUDGET: usize = 64;
+-
+-// Ids of searches and walk steps, which a node's `Mark` names. They are unique and order nothing,
+-// and marks are read and written only under the sweep lock, which loom sees.
+-#[allow(clippy::disallowed_types)]
+-static MARKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+-
+-/// A new search or walk step's id.
+-fn next_mark() -> u64 {
+-    MARKS.fetch_add(1, Ordering::Relaxed)
++use crate::sync::{AtomicBool, AtomicU64, Mutex};
++
++/// Bits of a node's `flags` word. `LIVE`, `BLOCKS` and a member's `BY_CREATOR` change only under the
++/// scheduling lock of the node whose edges they count; the marks are set once and never cleared.
++pub(crate) mod flags {
++    /// Supported: an anchor reaches it (spec §10.1).
++    pub(crate) const LIVE: u32 = 1;
++    /// It blocks its children: scoped or blocked, with no outside handle (spec §10.2).
++    pub(crate) const BLOCKS: u32 = 2;
++    /// Its creator holds it and is supported, which its edge count includes.
++    pub(crate) const BY_CREATOR: u32 = 4;
++    /// Downstream, by parent and creation edges, of a node a body may write.
++    pub(crate) const ABOVE: u32 = 8;
++    /// `ABOVE` has reached everything downstream of the node.
++    pub(crate) const ABOVE_DONE: u32 = 16;
++    /// Upstream, by parent and creation edges, of a body that may write.
++    pub(crate) const BELOW: u32 = 32;
++    /// `BELOW` has reached everything upstream of the node.
++    pub(crate) const BELOW_DONE: u32 = 64;
++    /// Both marks: only such a node can lie on a support loop.
++    pub(crate) const LOOPED: u32 = ABOVE | BELOW;
+ }
++use flags::{ABOVE, ABOVE_DONE, BELOW, BELOW_DONE, BLOCKS, BY_CREATOR, LIVE, LOOPED};
+ 
+-/// What one search under the sweep lock found of a node, in place of a map from ids (spec §10.1).
+-#[derive(Default)]
+-#[allow(clippy::disallowed_types)] // read and written only under the sweep lock
+-pub(crate) struct Mark {
+-    /// The search's id above eight bits of what it found.
+-    found: std::sync::atomic::AtomicU64,
+-    /// The last walk step that reached the node.
+-    visit: std::sync::atomic::AtomicU64,
++/// A claimed node's settling waited for its trial.
++pub(crate) const OWED_SETTLE: u8 = 1;
++/// A support count of a claimed node fell meanwhile.
++pub(crate) const OWED_FALL: u8 = 2;
++
++/// A signed count kept in an atomic word; a decrement may land before the increment it undoes.
++fn count(cell: &AtomicU64) -> i64 {
++    cell.load(Ordering::SeqCst) as i64
+ }
+ 
+-/// In the region a sweep walked.
+-const REGION: u8 = 1;
+-const SUPPORTED: u8 = 2;
+-const UNSUPPORTED: u8 = 4;
+-const BLOCKED: u8 = 8;
+-const UNBLOCKED: u8 = 16;
++fn add(cell: &AtomicU64, delta: i64) {
++    cell.fetch_add(delta as u64, Ordering::SeqCst);
++}
+ 
+-impl Mark {
+-    /// What `search` found, or nothing if another search marked the node last.
+-    fn get(&self, search: u64) -> u8 {
+-        let word: u64 = self.found.load(Ordering::Relaxed);
+-        if word >> 8 == search { (word & 0xff) as u8 } else { 0 }
+-    }
++fn flags_of(header: &Header) -> u32 {
++    header.lifetime.flags.load(Ordering::SeqCst)
++}
+ 
+-    /// Adds `flags` to what `search` found.
+-    fn set(&self, search: u64, flags: u8) {
+-        let flags: u8 = self.get(search) | flags;
+-        self.found.store(search << 8 | u64::from(flags), Ordering::Relaxed);
+-    }
++/// Whether `header`'s node is an anchor: not a ghost, with an anchoring outside handle.
++pub(crate) fn is_anchor(header: &Header) -> bool {
++    !header.is_ghost() && header.lifetime.anchors.load(Ordering::SeqCst) > 0
++}
+ 
+-    /// Records that walk step `visit` reached the node; false if it had already.
+-    fn visit(&self, visit: u64) -> bool {
+-        self.visit.swap(visit, Ordering::Relaxed) != visit
+-    }
++/// Whether the node may lie on a support loop.
++fn looped(header: &Header) -> bool {
++    flags_of(header) & LOOPED == LOOPED
+ }
+ 
+-/// Set in an anchor count while the rise from zero that set it is not done (spec §10.1).
+-pub(crate) const RISING: usize = 1 << (usize::BITS - 1);
++/// Whether support reaches the node, and whether it blocks its children, from its counts now. The
++/// fence pairs a count's change with the reads after it: of two threads that each change a count of
++/// one node and then derive, at least one sees both changes.
++fn derive(header: &Header) -> (bool, bool) {
++    crate::sync::fence(Ordering::SeqCst);
++    derive_now(header)
++}
+ 
+-/// Whether a walk may find something to hold again.
+-fn any_let_go() -> bool {
+-    LET_GO.load(Ordering::SeqCst) != 0
++/// `derive` for a caller that has fenced already.
++fn derive_now(header: &Header) -> (bool, bool) {
++    let ghost: bool = header.is_ghost();
++    let anchored: bool = !ghost && header.lifetime.anchors.load(Ordering::SeqCst) > 0;
++    let scoped: bool = header.lifetime.scoped.load(Ordering::SeqCst);
++    let blocked: bool = count(&header.lifetime.blocked) > 0;
++    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&header.lifetime.edges) > 0));
++    (live, !anchored && (scoped || blocked))
+ }
+ 
+-/// Whether `header`'s node is an anchor: not a ghost, with an anchoring outside handle.
+-pub(crate) fn is_anchor(header: &Header) -> bool {
+-    !header.is_ghost() && header.lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0
++/// Whether the node's flags lag its counts, read after the change that asks.
++fn stale(header: &Header) -> bool {
++    crate::sync::fence(Ordering::SeqCst);
++    let flags: u32 = flags_of(header);
++    let (live, blocks): (bool, bool) = derive_now(header);
++    live != (flags & LIVE != 0) || blocks != (flags & BLOCKS != 0)
+ }
+ 
+-/// Counts `count` more anchors on `node`. A count rises from zero without the sweep lock: either a
+-/// sweep that starts later reads it, or the rise reads `SWEEPING` after it and, with a sweep under way
+-/// or a node support let go of still alive, finishes under the lock, holding again what that node
+-/// reaches. Adding onto a rise not finished takes the lock too (spec §10.1).
++/// Counts `count` more anchors on `node`; a rise from zero settles it if that changes its support.
+ pub(crate) fn add_anchors(header: &Header, count: usize, node: impl FnOnce() -> NodeRef) {
+-    let anchors: &crate::sync::AtomicUsize = &header.lifetime.anchors;
+-    let seen: usize = add_to_risen(anchors, count);
+-    if seen == usize::MAX {
+-        return;
+-    }
+-    if seen == 0 && anchors.compare_exchange(0, count | RISING, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+-        // Pairs with the sweep's fence: this rise reads the sweep's `SWEEPING`, or the sweep reads the count.
+-        crate::sync::fence(Ordering::SeqCst);
+-        if SWEEPING.load(Ordering::SeqCst) == 0 && !any_let_go() {
+-            anchors.fetch_and(!RISING, Ordering::SeqCst);
+-            return;
+-        }
+-        let mut keep: Vec<NodeRef> = Vec::new();
+-        let mut held: Vec<&'static crate::Site> = Vec::new();
+-        {
+-            let _lock: Held<'_> = Held::take(|| SWEEP.lock());
+-            if !header.is_ghost() && any_let_go() {
+-                rehold(node(), &mut keep, &mut held);
+-            }
+-            anchors.fetch_and(!RISING, Ordering::SeqCst);
+-        }
+-        release_walk(keep, held);
+-        return;
++    let before: usize = header.lifetime.anchors.fetch_add(count, Ordering::SeqCst);
++    if before == 0 && stale(header) {
++        settle_later(node(), false);
+     }
+-    add_locked(header, count, node);
+ }
+ 
+-/// Counts `count` more anchors on `node` as a block's lease ends: a rise from zero always takes the
+-/// sweep lock (spec §10.1).
++/// Counts `count` more anchors on `node` as a block's lease ends.
+ pub(crate) fn add_lease_anchors(header: &Header, count: usize, node: impl FnOnce() -> NodeRef) {
+-    if add_to_risen(&header.lifetime.anchors, count) != usize::MAX {
+-        add_locked(header, count, node);
+-    }
++    add_anchors(header, count, node);
+ }
+ 
+-/// Adds `count` to a count that is not zero and not rising, and returns `usize::MAX`; otherwise adds
+-/// nothing and returns the count it saw.
+-fn add_to_risen(anchors: &crate::sync::AtomicUsize, count: usize) -> usize {
+-    let mut seen: usize = anchors.load(Ordering::SeqCst);
+-    while seen != 0 && seen & RISING == 0 {
+-        match anchors.compare_exchange_weak(seen, seen + count, Ordering::SeqCst, Ordering::SeqCst) {
+-            Ok(_) => return usize::MAX,
+-            Err(now) => seen = now,
+-        }
++/// Records that `node`'s last anchor fell. A node that stays supported and lies on no loop needs
++/// nothing more; one on a loop may now be held only by the loop, so it is settled (spec §10.1).
++pub(crate) fn raise_fallen(node: NodeRef) {
++    crate::lifetime::op::count_falls(1);
++    let header: &Header = node.header();
++    if !stale(header) && !looped(header) {
++        // What the sweep's check would have warned of: a memo support keeps running unread.
++        check_unread(header);
++        return;
+     }
+-    seen
++    settle_later(node, true);
+ }
+ 
+-/// Adds under the sweep lock; from zero, or onto a rise not finished, it walks as that rise would.
+-fn add_locked(header: &Header, count: usize, node: impl FnOnce() -> NodeRef) {
+-    let mut keep: Vec<NodeRef> = Vec::new();
+-    let mut held: Vec<&'static crate::Site> = Vec::new();
+-    {
+-        let _lock: Held<'_> = Held::take(|| SWEEP.lock());
+-        let before: usize = header.lifetime.anchors.fetch_add(count, Ordering::SeqCst);
+-        if (before == 0 || before & RISING != 0) && !header.is_ghost() && any_let_go() {
+-            rehold(node(), &mut keep, &mut held);
++/// Settles `node` in this thread's operation, or here while the thread shuts down.
++pub(crate) fn settle_later(node: NodeRef, fell: bool) {
++    if let Some((node, fell)) = crate::lifetime::op::settle_later(node, fell) {
++        let mut stack: Vec<(NodeRef, bool)> = vec![(node, fell)];
++        let mut candidates: Vec<NodeRef> = Vec::new();
++        while let Some((node, fell)) = stack.pop() {
++            if settle_one(&node, fell, &mut stack) {
++                candidates.push(node);
++            }
++        }
++        if !candidates.is_empty() {
++            trials(candidates);
+         }
+     }
+-    release_walk(keep, held);
+ }
+ 
+-/// Adds `node` to the writer lists of `targets` under the sweep lock; a supported writer then holds
+-/// again what support let go of downstream (spec §10.1).
+-pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
+-    let mut keep: Vec<NodeRef> = Vec::new();
+-    let mut held: Vec<&'static crate::Site> = Vec::new();
++/// Brings `node`'s flags in line with its counts, appending the nodes whose counts that changed;
++/// true if a fall left it supported on a possible loop with nothing outside every loop counting it.
++pub(crate) fn settle_one(node: &NodeRef, fell: bool, reached: &mut Vec<(NodeRef, bool)>) -> bool {
++    let header: &Header = node.header();
++    let mut change: Change = Change::default();
+     {
+-        let _lock: Held<'_> = Held::take(|| SWEEP.lock());
+-        for target in targets {
+-            target.header().lifetime.writers.lock().push(std::sync::Arc::downgrade(node));
++        let mut sched: SchedGuard<'_> = header.lock_sched();
++        if sched.claim.is_some() {
++            // Its trial settles it when it lets go of its claim.
++            sched.owed |= OWED_SETTLE | if fell { OWED_FALL } else { 0 };
++            return false;
+         }
+-        if any_let_go() && !node.header().is_ghost() && Search::new(false, None).supported(node, &mut keep) {
+-            rehold(node.clone(), &mut keep, &mut held);
++        loop {
++            let (live, blocks): (bool, bool) = derive(header);
++            if !apply(node, &mut sched, live, blocks, reached) {
++                break;
++            }
+         }
++        hold(node, &mut change);
+     }
+-    release_walk(keep, held);
++    change.finish(header);
++    fell && flags_of(header) & (LIVE | LOOPED) == LIVE | LOOPED && !is_anchor(header)
+ }
+ 
+-/// Under the sweep lock, holds again `from` and what support let go of downstream of it, stopping
+-/// at nodes support holds; a scoped node or one a scoped node blocks is not held.
+-fn rehold(from: NodeRef, keep: &mut Vec<NodeRef>, held: &mut Vec<&'static crate::Site>) {
+-    let mut search: Search = Search::new(false, None);
+-    let visit: u64 = next_mark();
+-    let start: NodeId = from.header().id;
+-    let mut stack: Vec<NodeRef> = vec![from];
+-    let mut next: Vec<NodeRef> = Vec::new();
+-    while let Some(current) = stack.pop() {
+-        let header: &Header = current.header();
+-        if !header.lifetime.mark.visit(visit) || header.is_ghost() {
+-            keep.push(current);
+-            continue;
+-        }
+-        // A node support holds holds what hangs off it already, unless a scoped node blocks that.
+-        let stop: bool =
+-            header.lifetime.scoped.load(Ordering::SeqCst) || is_held(header) || search.blocked(&current, keep);
+-        if !stop && header.lifetime.supportable {
+-            *header.lifetime.support.lock() = Some(current.clone());
+-            if header.lifetime.let_go.swap(false, Ordering::SeqCst) {
+-                let before: usize = LET_GO.fetch_sub(1, Ordering::SeqCst);
+-                debug_assert!(before > 0, "lithia: more let-go nodes held again than let go");
+-            }
+-            held.push(header.site);
++/// What settling changed of a node's self-reference, reported once its lock is released.
++#[derive(Default)]
++struct Change {
++    held: bool,
++    released: Option<NodeRef>,
++}
++
++impl Change {
++    fn finish(self, header: &Header) {
++        if self.held {
++            crate::diag::support_held(header.site);
+         }
+-        if !stop || header.id == start {
+-            successors(&current, &mut next);
+-            stack.append(&mut next);
++        if let Some(me) = self.released {
++            crate::diag::support_released(header.site);
++            drop(crate::lifetime::op::keep_to_end(vec![me]));
+         }
+-        keep.push(current);
+     }
+ }
+ 
+-/// Reports what a walk held again and drops its references, at the end of the operation if one is
+-/// under way, so never under a caller's lock.
+-fn release_walk(keep: Vec<NodeRef>, held: Vec<&'static crate::Site>) {
+-    for site in held {
+-        crate::diag::support_held(site);
+-    }
+-    if keep.is_empty() {
++/// Takes or drops support's self-reference to match the node's flags; under its scheduling lock.
++fn hold(node: &NodeRef, change: &mut Change) {
++    let header: &Header = node.header();
++    if !header.lifetime.supportable {
+         return;
+     }
+-    drop(crate::lifetime::op::keep_to_end(keep));
+-}
+-
+-/// Forgets a freed node that support had let go of.
+-pub(crate) fn freed(header: &Header) {
+-    if header.lifetime.let_go.swap(false, Ordering::SeqCst) {
+-        let before: usize = LET_GO.fetch_sub(1, Ordering::SeqCst);
+-        debug_assert!(before > 0, "lithia: more let-go nodes freed than let go");
++    let want: bool = flags_of(header) & LIVE != 0 && !header.lifetime.scoped.load(Ordering::SeqCst);
++    let mut slot: crate::sync::MutexGuard<'_, Option<NodeRef>> = header.lifetime.support.lock();
++    if want && slot.is_none() && !header.is_ghost() {
++        *slot = Some(node.clone());
++        change.held = true;
++    } else if !want && slot.is_some() {
++        change.released = slot.take();
+     }
+ }
+ 
+-/// Whether support currently holds the node.
+-pub(crate) fn is_held(header: &Header) -> bool {
+-    header.lifetime.support.lock().is_some()
+-}
+-
+-/// Records that `node`'s last anchor fell. While a parent of it is an anchor, support reaches it, and
+-/// since support flows only downstream nothing lost support through it: no sweep (spec §10.1).
+-pub(crate) fn raise_fallen(node: NodeRef) {
+-    // Pairs with the sweep's fence: a parent's sweep reads this node's fall, or this reads the parent's.
+-    crate::sync::fence(Ordering::SeqCst);
+-    // A scoped node, or a node below one without handles, may lose support whatever its parents do.
+-    if !ANY_SCOPED.load(Ordering::SeqCst) && has_anchored_parent(&node) {
+-        // What the sweep's check would have warned of: a memo support keeps running unread.
+-        check_unread(node.header());
+-        return;
++/// Sets the node's flags to `live` and `blocks`, counting the change on every node its edges reach;
++/// false if they were so already. Under its scheduling lock, so a new edge reads the flags as they are.
++fn apply(
++    node: &NodeRef,
++    sched: &mut SchedGuard<'_>,
++    live: bool,
++    blocks: bool,
++    reached: &mut Vec<(NodeRef, bool)>,
++) -> bool {
++    let header: &Header = node.header();
++    let flags: u32 = flags_of(header);
++    let (was_live, was_blocking): (bool, bool) = (flags & LIVE != 0, flags & BLOCKS != 0);
++    if live == was_live && blocks == was_blocking {
++        return false;
++    }
++    if live != was_live {
++        if live {
++            header.lifetime.flags.fetch_or(LIVE, Ordering::SeqCst);
++        } else {
++            header.lifetime.flags.fetch_and(!LIVE, Ordering::SeqCst);
++        }
++        let delta: i64 = if live { 1 } else { -1 };
++        let before: usize = reached.len();
++        for child in sched.children() {
++            add(&child.header().lifetime.edges, delta);
++            reached.push((child, !live));
++        }
++        for member in sched.creations() {
++            let had: bool = flags_of(member.header()) & BY_CREATOR != 0;
++            if had != live {
++                if live {
++                    member.header().lifetime.flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
++                } else {
++                    member.header().lifetime.flags.fetch_and(!BY_CREATOR, Ordering::SeqCst);
++                }
++                add(&member.header().lifetime.edges, delta);
++                reached.push((member.clone(), !live));
++            }
++        }
++        if sched.registered {
++            for target in header.targets.iter().filter_map(WeakNodeRef::upgrade) {
++                add(&target.header().lifetime.edges, delta);
++                reached.push((target, !live));
++            }
++        }
++        if !live {
++            crate::lifetime::op::count_falls((reached.len() - before) as u64);
++        }
+     }
+-    raise(node);
+-}
+-
+-/// Whether a parent of `node` is an anchor, read after `node`'s own count fell: a parent whose last
+-/// anchor falls meanwhile is raised, and its sweep walks through `node` and sees that fall.
+-fn has_anchored_parent(node: &NodeRef) -> bool {
+-    node.header()
+-        .parents
+-        .lock()
+-        .as_ref()
+-        .is_some_and(|parents: &Parents| parents.iter().any(|parent: &NodeRef| is_anchor(parent.header())))
++    if blocks != was_blocking {
++        if blocks {
++            header.lifetime.flags.fetch_or(BLOCKS, Ordering::SeqCst);
++        } else {
++            header.lifetime.flags.fetch_and(!BLOCKS, Ordering::SeqCst);
++        }
++        let delta: i64 = if blocks { 1 } else { -1 };
++        for child in sched.children() {
++            add(&child.header().lifetime.blocked, delta);
++            reached.push((child, false));
++        }
++    }
++    true
+ }
+ 
+-/// Records that `node` may have lost support; sweeps at once unless an operation is under way.
+-pub(crate) fn raise(node: NodeRef) {
+-    if !needs_sweep(&node) {
+-        return;
++/// Counts a new child's edge from `parent`, read under the parent's scheduling lock as the child
++/// subscribes (spec §11.4 step 7), and passes on the parent's mark.
++pub(crate) fn linked(child: &Header, parent: &Header) {
++    let flags: u32 = flags_of(parent);
++    if flags & LIVE != 0 {
++        add(&child.lifetime.edges, 1);
++    }
++    if flags & BLOCKS != 0 {
++        add(&child.lifetime.blocked, 1);
+     }
+-    if let Some(node) = crate::lifetime::op::raise(node) {
+-        // This thread is shutting down: sweep inline.
+-        drop(sweep(vec![node]));
++    if flags & ABOVE != 0 {
++        child.lifetime.flags.fetch_or(ABOVE | ABOVE_DONE, Ordering::SeqCst);
+     }
+ }
+ 
+-/// A node that support does not hold and that has no outgoing edges needs no sweep.
+-fn needs_sweep(node: &NodeRef) -> bool {
+-    let header: &Header = node.header();
+-    if is_held(header) || !header.targets.is_empty() {
+-        return true;
++/// Counts a new node's creation edge from `creator`, read under the creator's scheduling lock as the
++/// node joins its generation, and passes on the creator's mark.
++pub(crate) fn joined(node: &Header, creator: &Header) {
++    let flags: u32 = flags_of(creator);
++    if flags & LIVE != 0 {
++        node.lifetime.flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
++        add(&node.lifetime.edges, 1);
++    }
++    if flags & ABOVE != 0 {
++        node.lifetime.flags.fetch_or(ABOVE | ABOVE_DONE, Ordering::SeqCst);
+     }
+-    let guard: crate::graph::node::SchedGuard<'_> = header.lock_sched();
+-    guard.has_subscribers() || guard.holds_creations()
+ }
+ 
+-/// Lets go of every node held by support that no anchor reaches any more; returns the
+-/// references taken, for the caller to drop after the sweep lock is released.
+-pub(crate) fn sweep(starts: Vec<NodeRef>) -> Vec<NodeRef> {
+-    let mut keep: Vec<NodeRef> = Vec::new();
+-    let raised: usize = starts.len();
+-    let lock: Held<'_> = Held::take(|| SWEEP.lock());
+-    // Before any count is read: a rise without the lock sees this sweep, or this sweep sees the rise.
+-    SWEEPING.fetch_add(1, Ordering::SeqCst);
+-    crate::sync::fence(Ordering::SeqCst);
+-    // A starting point an anchor still reaches loses nothing downstream, since support flows
+-    // only forward. The check trusts nothing and gives up after a few nodes.
+-    let mut lost: Vec<NodeRef> = Vec::new();
+-    let mut still: Vec<NodeRef> = Vec::new();
+-    let mut exact: Search = Search::new(false, Some(START_BUDGET));
+-    for node in starts {
+-        exact.restart(Some(START_BUDGET));
+-        if exact.supported(&node, &mut keep) {
+-            still.push(node);
+-        } else {
+-            lost.push(node);
++/// Registers `node` as a writer of `targets`: the marks first, so a fall on the loop the new edges may
++/// close sees them, then the edges, counted under the writer's own lock (spec §10.1, §11.4 step 1).
++pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
++    let mut seen: Vec<NodeRef> = Vec::new();
++    spread(node, BELOW, BELOW_DONE, &mut seen);
++    for target in targets {
++        spread(target, ABOVE, ABOVE_DONE, &mut seen);
++    }
++    drop(seen);
++    let mut reached: Vec<NodeRef> = Vec::new();
++    {
++        let mut sched: SchedGuard<'_> = node.header().lock_sched();
++        sched.registered = true;
++        let live: bool = flags_of(node.header()) & LIVE != 0;
++        for target in targets {
++            target.header().lifetime.writers.lock().push(Arc::downgrade(node));
++            if live {
++                add(&target.header().lifetime.edges, 1);
++                reached.push(target.clone());
++            }
+         }
+     }
+-    // The region: everything downstream of the starting points that lost support, up to
+-    // anchors. Outside it, a node support holds still counts as supported, since only nodes
+-    // downstream of a starting point can have lost support.
+-    let mut search: Search = Search::new(true, None);
+-    let mut order: Vec<NodeRef> = Vec::new();
+-    let mut stack: Vec<NodeRef> = lost;
++    for target in reached {
++        settle_later(target, false);
++    }
++}
++
++/// Sets `mark` on `from` and on everything downstream of it (`ABOVE`) or upstream (`BELOW`) by parent
++/// and creation edges, which never form a loop. A node is `done` once all it reaches is marked, so a
++/// spread that meets one under way walks on instead of trusting it.
++fn spread(from: &NodeRef, mark: u32, done: u32, seen: &mut Vec<NodeRef>) {
++    let mut stack: Vec<(NodeRef, bool)> = vec![(from.clone(), false)];
+     let mut next: Vec<NodeRef> = Vec::new();
+-    while let Some(node) = stack.pop() {
+-        if search.in_region(node.header()) {
+-            keep.push(node);
++    while let Some((node, finished)) = stack.pop() {
++        let header: &Header = node.header();
++        if finished {
++            header.lifetime.flags.fetch_or(done, Ordering::SeqCst);
++            seen.push(node);
+             continue;
+         }
+-        search.mark(node.header(), REGION);
+-        successors(&node, &mut next);
+-        for after in next.drain(..) {
+-            if is_anchor(after.header()) || search.in_region(after.header()) {
+-                keep.push(after);
+-            } else {
+-                stack.push(after);
+-            }
++        if flags_of(header) & done != 0 {
++            seen.push(node);
++            continue;
+         }
+-        order.push(node);
+-    }
+-    let walked: usize = order.len();
+-    // Counts every thread shares are changed once per sweep, or after the lock, never per node under it.
+-    let mut let_go: usize = 0;
+-    let mut sites: Vec<&'static crate::Site> = Vec::new();
+-    for node in &order {
+-        let header: &Header = node.header();
+-        if is_held(header)
+-            && !search.supported(node, &mut keep)
+-            && let Some(me) = header.lifetime.support.lock().take()
+-        {
+-            if !header.lifetime.let_go.swap(true, Ordering::SeqCst) {
+-                let_go += 1;
++        // Set before the edges are read, under the lock a new child or creation reads it under.
++        header.lifetime.flags.fetch_or(mark, Ordering::SeqCst);
++        if mark == ABOVE {
++            let mut sched: SchedGuard<'_> = header.lock_sched();
++            next.extend(sched.children());
++            next.extend(sched.creations().cloned());
++        } else {
++            if let Some(parents) = header.parents.lock().as_ref() {
++                next.extend(parents.iter().cloned());
++            }
++            if let Some(creator) = header.lifetime.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade) {
++                next.push(creator);
+             }
+-            sites.push(header.site);
+-            keep.push(me);
+         }
++        stack.push((node, true));
++        stack.extend(next.drain(..).map(|after: NodeRef| (after, false)));
+     }
+-    // Before the lock goes, so no node let go of here is freed before it counts.
+-    if let_go > 0 {
+-        LET_GO.fetch_add(let_go, Ordering::SeqCst);
+-    }
+-    let released: usize = sites.len();
+-    let unread: Vec<&'static crate::Site> =
+-        still.iter().chain(&order).filter_map(|node: &NodeRef| unread(node.header())).collect();
+-    keep.extend(still);
+-    keep.extend(order);
+-    SWEEPING.fetch_sub(1, Ordering::SeqCst);
+-    drop(lock);
+-    for site in sites {
+-        crate::diag::support_released(site);
+-    }
+-    for site in unread {
+-        crate::diag::unread_memo(site);
++}
++
++/// Takes back a writer's edges as it is freed: its targets lose its support.
++pub(crate) fn writer_freed(header: &Header, registered: bool) {
++    if !registered || flags_of(header) & LIVE == 0 {
++        return;
++    }
++    for target in header.targets.iter().filter_map(WeakNodeRef::upgrade) {
++        add(&target.header().lifetime.edges, -1);
++        crate::lifetime::op::count_falls(1);
++        settle_later(target, true);
+     }
+-    crate::diag::sweep(raised, walked, released);
+-    keep
++}
++
++/// Whether support currently holds the node.
++pub(crate) fn is_held(header: &Header) -> bool {
++    header.lifetime.support.lock().is_some()
+ }
+ 
+ /// Warns if support keeps the node running as a memo that nothing reads; for when it loses a reader.
+@@ -386,251 +383,309 @@ fn unread(header: &Header) -> Option<&'static crate::Site> {
+     (!readers && !header.lock_sched().has_subscribers()).then_some(header.site)
+ }
+ 
+-/// Appends the nodes support flows to from `node`: children, its generation, and the nodes it may write.
+-fn successors(node: &NodeRef, out: &mut Vec<NodeRef>) {
++/// Marks `node` scoped: support and its run's generation let go of it, and only its own
++/// handles support it from now on (spec §10.2).
++pub(crate) fn scope(node: &NodeRef) {
++    let _op: Operation = crate::lifetime::op::enter();
+     let header: &Header = node.header();
+-    {
+-        let mut sched: SchedGuard<'_> = header.lock_sched();
+-        out.extend(sched.children());
+-        out.extend(sched.creations().cloned());
++    header.lifetime.scoped.store(true, Ordering::SeqCst);
++    let creator: Option<NodeRef> = header.lifetime.held_by.lock().take().and_then(|weak: WeakNodeRef| weak.upgrade());
++    let released: Option<NodeRef> =
++        creator.as_ref().and_then(|creator: &NodeRef| creator.header().lock_sched().remove_creation(header.id));
++    if released.is_some() {
++        lose_creator(header);
+     }
+-    out.extend(header.targets.iter().filter_map(|weak: &WeakNodeRef| weak.upgrade()));
++    crate::lifetime::op::defer_resume(node);
++    settle_later(node.clone(), true);
++    drop(released);
++    drop(creator);
+ }
+ 
+-/// Appends the nodes support flows from into `node`: parents, writers, and the run that holds it.
+-fn predecessors(node: &NodeRef, out: &mut Vec<NodeRef>) {
+-    let header: &Header = node.header();
+-    // Under the parent list's own lock, never beside a scheduling lock.
+-    if let Some(parents) = header.parents.lock().as_ref() {
+-        out.extend(parents.iter().cloned());
+-    }
+-    header.lifetime.writers.lock().retain(|weak: &WeakNodeRef| match weak.upgrade() {
+-        Some(writer) => {
+-            out.push(writer);
+-            true
+-        }
+-        None => false,
+-    });
+-    if let Some(creator) = header.lifetime.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade) {
+-        out.push(creator);
+-    }
+-}
+-
+-/// Backward reachability from anchors for one search under the sweep lock, remembered in the
+-/// nodes' marks; its work lists outlive each question, so a search allocates once.
+-struct Search {
+-    /// The id its marks carry.
+-    id: u64,
+-    /// Whether any node support holds outside the marked region counts as supported.
+-    trust: bool,
+-    /// Nodes left to visit; once spent, every answer is "unsupported".
+-    budget: Option<usize>,
+-    queue: VecDeque<NodeRef>,
+-    visited: Vec<usize>,
+-    before: Vec<NodeRef>,
+-    stack: Vec<NodeRef>,
+-    parents: Vec<NodeRef>,
+-}
+-
+-impl Search {
+-    fn new(trust: bool, budget: Option<usize>) -> Search {
+-        Search {
+-            id: next_mark(),
+-            trust,
+-            budget,
+-            queue: VecDeque::new(),
+-            visited: Vec::new(),
+-            before: Vec::new(),
+-            stack: Vec::new(),
+-            parents: Vec::new(),
+-        }
++/// Takes back the creation edge of a node its creator no longer holds; true if it counted.
++fn lose_creator(header: &Header) -> bool {
++    let counted: bool = header.lifetime.flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0;
++    if counted {
++        add(&header.lifetime.edges, -1);
++        crate::lifetime::op::count_falls(1);
+     }
++    counted
++}
+ 
+-    /// Starts a new search with the same work lists, forgetting every answer.
+-    fn restart(&mut self, budget: Option<usize>) {
+-        self.id = next_mark();
+-        self.budget = budget;
++/// Releases a run's generation: each member loses its creation edge.
++pub(crate) fn release_generation(members: Vec<NodeRef>) {
++    if members.is_empty() {
++        return;
+     }
++    let _op: Operation = crate::lifetime::op::enter();
++    for member in members {
++        *member.header().lifetime.held_by.lock() = None;
++        crate::lifetime::op::defer_resume(&member);
++        if lose_creator(member.header()) {
++            settle_later(member, true);
++        }
++    }
++}
+ 
+-    fn flags(&self, header: &Header) -> u8 {
+-        header.lifetime.mark.get(self.id)
++// Ages of trials, which decide which of two that meet goes on. Unique and only compared, never
++// waited on, so loom need not see them.
++#[allow(clippy::disallowed_types)]
++static AGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
++
++/// A trial deletion under way: the nodes it claimed leave their settling to it (spec §10.1).
++pub(crate) struct Trial {
++    /// Of two trials that meet, the older goes on.
++    age: u64,
++    /// Candidates younger trials handed over; `None` once it takes no more.
++    handed: Mutex<Option<Vec<NodeRef>>>,
++    /// A claimed creator let go of creations since the walk read its edges.
++    dirty: AtomicBool,
++}
++
++impl Trial {
++    fn new() -> Trial {
++        Trial {
++            age: AGES.fetch_add(1, Ordering::Relaxed),
++            handed: Mutex::new(Some(Vec::new())),
++            dirty: AtomicBool::new(false),
++        }
+     }
+ 
+-    fn mark(&self, header: &Header, flags: u8) {
+-        header.lifetime.mark.set(self.id, flags);
++    /// Records that a claimed node let go of creation edges the walk may have counted.
++    pub(crate) fn lost_edges(&self) {
++        self.dirty.store(true, Ordering::SeqCst);
+     }
++}
++
++/// A node a trial claimed, with what it read under the node's lock.
++struct Member {
++    node: NodeRef,
++    anchored: bool,
++    edges: i64,
++    /// The looped nodes its supported out-edges reach; none for an anchor, which keeps them anyway.
++    out: Vec<NodeRef>,
++}
++
++enum Claim {
++    Took(Member),
++    Skip,
++    Older(Arc<Trial>),
++}
++
++enum Outcome {
++    Done,
++    /// A claimed creator let go of edges the trial counted: walk again.
++    Again,
++    /// An older trial holds a node it reached.
++    Stopped(Arc<Trial>),
++}
+ 
+-    fn in_region(&self, header: &Header) -> bool {
+-        self.flags(header) & REGION != 0
++/// Runs trial deletions from `candidates` until none is left: each lets go of the loops that nothing
++/// outside them counts, Bacon and Rajan's synchronous collection run on support edges (spec §10.1).
++pub(crate) fn trials(candidates: Vec<NodeRef>) {
++    let mut pending: Vec<NodeRef> = candidates;
++    while !pending.is_empty() {
++        let mut roots: Vec<NodeRef> = Vec::with_capacity(pending.len());
++        for node in pending.drain(..) {
++            let id: NodeId = node.header().id;
++            if !roots.iter().any(|known: &NodeRef| known.header().id == id) && needs_trial(&node) {
++                roots.push(node);
++            }
++        }
++        if roots.is_empty() {
++            break;
++        }
++        let trial: Arc<Trial> = Arc::new(Trial::new());
++        let outcome: Outcome = attempt(&trial, &roots);
++        let handed: Vec<NodeRef> = trial.handed.lock().take().unwrap_or_default();
++        pending.extend(handed);
++        match outcome {
++            Outcome::Done => {}
++            Outcome::Again => pending.extend(roots),
++            Outcome::Stopped(older) => {
++                let mut taken: crate::sync::MutexGuard<'_, Option<Vec<NodeRef>>> = older.handed.lock();
++                match taken.as_mut() {
++                    Some(list) => list.extend(roots),
++                    // It has finished: try again with a trial of its own.
++                    None => pending.extend(roots),
++                }
++            }
++        }
+     }
++}
+ 
+-    /// A node support holds outside the region, which this search may count as supported.
+-    fn trusted(&self, header: &Header) -> bool {
+-        self.trust && !self.in_region(header) && is_held(header)
++/// Whether a candidate still needs a trial: supported, possibly on a loop, and counted by nothing
++/// outside every loop, which costs its in-degree to check.
++fn needs_trial(node: &NodeRef) -> bool {
++    let header: &Header = node.header();
++    let flags: u32 = flags_of(header);
++    if flags & (LIVE | LOOPED) != LIVE | LOOPED || is_anchor(header) {
++        return false;
++    }
++    let outside = |other: &NodeRef| -> bool { flags_of(other.header()) & (LIVE | LOOPED) != LIVE | LOOPED };
++    let supported = |other: &NodeRef| -> bool { flags_of(other.header()) & LIVE != 0 };
++    if header
++        .parents
++        .lock()
++        .as_ref()
++        .is_some_and(|parents: &Parents| parents.iter().any(|p: &NodeRef| supported(p) && outside(p)))
++    {
++        return false;
+     }
++    if flags & BY_CREATOR != 0
++        && let Some(creator) = header.lifetime.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade)
++        && outside(&creator)
++    {
++        return false;
++    }
++    let writers: Vec<NodeRef> = header.lifetime.writers.lock().iter().filter_map(WeakNodeRef::upgrade).collect();
++    !writers.iter().any(|w: &NodeRef| supported(w) && outside(w))
++}
+ 
+-    /// Whether an anchor reaches `node` (the least fixpoint of support).
+-    fn supported(&mut self, node: &NodeRef, keep: &mut Vec<NodeRef>) -> bool {
+-        let start: &Header = node.header();
+-        let known: u8 = self.flags(start);
+-        if known & (SUPPORTED | UNSUPPORTED) != 0 {
+-            return known & SUPPORTED != 0;
++/// One trial from `roots`: claims the supported looped nodes they reach, subtracts the edges between
++/// them, keeps what is still counted from outside and what that reaches, and lets go of the rest.
++fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> Outcome {
++    let mut members: Vec<Member> = Vec::new();
++    let mut index: HashMap<NodeId, usize> = HashMap::new();
++    let mut stack: Vec<NodeRef> = roots.to_vec();
++    while let Some(node) = stack.pop() {
++        let id: NodeId = node.header().id;
++        if index.contains_key(&id) {
++            continue;
+         }
+-        let visit: u64 = next_mark();
+-        let mut queue: VecDeque<NodeRef> = std::mem::take(&mut self.queue);
+-        let mut visited: Vec<usize> = std::mem::take(&mut self.visited);
+-        let mut before: Vec<NodeRef> = std::mem::take(&mut self.before);
+-        queue.push_back(node.clone());
+-        let mut found: bool = false;
+-        while let Some(current) = queue.pop_front() {
+-            let header: &Header = current.header();
+-            if !header.lifetime.mark.visit(visit) {
+-                keep.push(current);
+-                continue;
++        match claim(&node, trial) {
++            Claim::Skip => {}
++            Claim::Older(older) => {
++                release(&members);
++                crate::diag::trial(roots.len(), members.len(), 0, true);
++                return Outcome::Stopped(older);
+             }
+-            let spent: bool = !self.spend();
+-            if !spent {
+-                if is_anchor(header) || (self.trusted(header) && header.id != start.id) {
+-                    found = true;
+-                } else if !header.lifetime.scoped.load(Ordering::SeqCst) && !self.blocked(&current, keep) {
+-                    predecessors(&current, &mut before);
+-                    for prior in before.drain(..) {
+-                        let flags: u8 = self.flags(prior.header());
+-                        if flags & SUPPORTED != 0 {
+-                            found = true;
+-                        }
+-                        if flags & (SUPPORTED | UNSUPPORTED) != 0 {
+-                            keep.push(prior);
+-                        } else {
+-                            queue.push_back(prior);
+-                        }
++            Claim::Took(member) => {
++                for after in &member.out {
++                    if !index.contains_key(&after.header().id) {
++                        stack.push(after.clone());
+                     }
+                 }
+-            }
+-            visited.push(keep.len());
+-            keep.push(current);
+-            if spent || found {
+-                break;
++                index.insert(id, members.len());
++                members.push(member);
+             }
+         }
+-        keep.extend(queue.drain(..));
+-        if found {
+-            self.mark(start, SUPPORTED);
+-        } else {
+-            for &index in &visited {
+-                self.mark(keep[index].header(), UNSUPPORTED);
++    }
++    let mut internal: Vec<i64> = vec![0; members.len()];
++    for member in &members {
++        for after in &member.out {
++            if let Some(&at) = index.get(&after.header().id) {
++                internal[at] += 1;
+             }
+         }
+-        visited.clear();
+-        self.queue = queue;
+-        self.visited = visited;
+-        self.before = before;
+-        found
+-    }
+-
+-    /// Takes one visit from the budget; false once it is spent.
+-    fn spend(&mut self) -> bool {
+-        match &mut self.budget {
+-            Some(0) => false,
+-            Some(left) => {
+-                *left -= 1;
+-                true
++    }
++    let mut kept: Vec<bool> =
++        members.iter().zip(&internal).map(|(m, inside): (&Member, &i64)| m.anchored || m.edges > *inside).collect();
++    keep_reached(&members, &index, &mut kept);
++    // The Δ-test: counts read again after a fence, so a rise either shows here or, coming later, is
++    // carried out as the claims are released (spec §10.1).
++    crate::sync::fence(Ordering::SeqCst);
++    loop {
++        let mut more: bool = false;
++        for (at, member) in members.iter().enumerate() {
++            let header: &Header = member.node.header();
++            if !kept[at] && (is_anchor(header) || count(&header.lifetime.edges) > internal[at]) {
++                kept[at] = true;
++                more = true;
+             }
+-            None => true,
+         }
++        if !more {
++            break;
++        }
++        keep_reached(&members, &index, &mut kept);
+     }
+-
+-    /// Whether `node` depends on a scoped node without handles, directly or through nodes without handles.
+-    fn blocked(&mut self, node: &NodeRef, keep: &mut Vec<NodeRef>) -> bool {
+-        if !ANY_SCOPED.load(Ordering::SeqCst) {
+-            return false;
++    if trial.dirty.load(Ordering::SeqCst) {
++        release(&members);
++        crate::diag::trial(roots.len(), members.len(), 0, false);
++        return Outcome::Again;
++    }
++    let mut reached: Vec<(NodeRef, bool)> = Vec::new();
++    let mut let_go: usize = 0;
++    for (member, _) in members.iter().zip(&kept).filter(|(_, kept): &(&Member, &bool)| !**kept) {
++        let header: &Header = member.node.header();
++        let mut change: Change = Change::default();
++        {
++            let mut sched: SchedGuard<'_> = header.lock_sched();
++            let blocks: bool = flags_of(header) & BLOCKS != 0;
++            apply(&member.node, &mut sched, false, blocks, &mut reached);
++            hold(&member.node, &mut change);
+         }
+-        let mut stack: Vec<NodeRef> = std::mem::take(&mut self.stack);
+-        let mut parents: Vec<NodeRef> = std::mem::take(&mut self.parents);
+-        stack.push(node.clone());
+-        let mut spent: bool = false;
+-        while let Some(top) = stack.pop() {
+-            if !self.spend() {
+-                // Spent: counting the node as blocked keeps the answer "unsupported".
+-                keep.push(top);
+-                spent = true;
+-                break;
+-            }
+-            let header: &Header = top.header();
+-            if self.flags(header) & (BLOCKED | UNBLOCKED) != 0 {
+-                keep.push(top);
+-                continue;
+-            }
+-            // A node support holds outside the region was decided unblocked, and only nodes
+-            // downstream of a starting point can have become blocked since, as with `supported`.
+-            if is_anchor(header) || self.trusted(header) {
+-                self.mark(header, UNBLOCKED);
+-                keep.push(top);
+-                continue;
+-            }
+-            let mut direct: bool = false;
+-            if let Some(list) = header.parents.lock().as_ref() {
+-                for parent in list {
+-                    let above: &Header = parent.header();
+-                    let flags: u8 = self.flags(above);
+-                    if (above.lifetime.scoped.load(Ordering::SeqCst) && !is_anchor(above)) || flags & BLOCKED != 0 {
+-                        direct = true;
+-                        break;
+-                    }
+-                    if flags & UNBLOCKED == 0 {
+-                        parents.push(parent.clone());
+-                    }
+-                }
+-            }
+-            if direct {
+-                self.mark(header, BLOCKED);
+-                keep.append(&mut parents);
+-                keep.push(top);
+-            } else if parents.is_empty() {
+-                self.mark(header, UNBLOCKED);
+-                keep.push(top);
+-            } else {
+-                stack.push(top);
+-                stack.append(&mut parents);
++        change.finish(header);
++        let_go += 1;
++    }
++    for (node, fell) in reached {
++        settle_later(node, fell);
++    }
++    release(&members);
++    crate::diag::trial(roots.len(), members.len(), let_go, false);
++    Outcome::Done
++}
++
++/// Marks kept everything a kept member reaches among the members.
++fn keep_reached(members: &[Member], index: &HashMap<NodeId, usize>, kept: &mut [bool]) {
++    let mut stack: Vec<usize> = (0..members.len()).filter(|at: &usize| kept[*at]).collect();
++    while let Some(at) = stack.pop() {
++        for after in &members[at].out {
++            if let Some(&next) = index.get(&after.header().id)
++                && !kept[next]
++            {
++                kept[next] = true;
++                stack.push(next);
+             }
+         }
+-        keep.append(&mut stack);
+-        self.stack = stack;
+-        self.parents = parents;
+-        spent || self.flags(node.header()) & BLOCKED != 0
+     }
+ }
+ 
+-/// Marks `node` scoped: support and its run's generation let go of it, and only its own
+-/// handles support it from now on (spec §10.2).
+-pub(crate) fn scope(node: &NodeRef) {
+-    let _op: Operation = crate::lifetime::op::enter();
++/// Claims `node` for `trial` under its scheduling lock, reading its counts and out-edges there; waits
++/// while a younger trial holds it, and gives way to an older one.
++fn claim(node: &NodeRef, trial: &Arc<Trial>) -> Claim {
+     let header: &Header = node.header();
+-    ANY_SCOPED.store(true, Ordering::SeqCst);
+-    header.lifetime.scoped.store(true, Ordering::SeqCst);
+-    let me: Option<NodeRef> = header.lifetime.support.lock().take();
+-    if me.is_some() {
+-        crate::diag::support_released(header.site);
++    loop {
++        let mut sched: SchedGuard<'_> = header.lock_sched();
++        match sched.claim.as_ref() {
++            None => {
++                if flags_of(header) & LIVE == 0 {
++                    return Claim::Skip;
++                }
++                sched.claim = Some(trial.clone());
++                let anchored: bool = is_anchor(header);
++                let edges: i64 = count(&header.lifetime.edges);
++                let mut out: Vec<NodeRef> = Vec::new();
++                if !anchored {
++                    out.extend(sched.children());
++                    out.extend(
++                        sched.creations().filter(|m: &&NodeRef| flags_of(m.header()) & BY_CREATOR != 0).cloned(),
++                    );
++                    if sched.registered {
++                        out.extend(header.targets.iter().filter_map(WeakNodeRef::upgrade));
++                    }
++                    out.retain(|after: &NodeRef| looped(after.header()));
++                }
++                return Claim::Took(Member { node: node.clone(), anchored, edges, out });
++            }
++            Some(other) if Arc::ptr_eq(other, trial) => return Claim::Skip,
++            Some(other) if other.age < trial.age => return Claim::Older(other.clone()),
++            Some(_) => {
++                drop(sched);
++                crate::sync::yield_now();
++            }
++        }
+     }
+-    let creator: Option<NodeRef> = header.lifetime.held_by.lock().take().and_then(|weak: WeakNodeRef| weak.upgrade());
+-    let released: Option<NodeRef> =
+-        creator.as_ref().and_then(|creator: &NodeRef| creator.header().lock_sched().remove_creation(header.id));
+-    crate::lifetime::op::defer_resume(node);
+-    raise(node.clone());
+-    drop(released);
+-    drop(creator);
+-    drop(me);
+ }
+ 
+-/// Releases a run's generation: each member loses its creation edge and is a starting point.
+-pub(crate) fn release_generation(members: Vec<NodeRef>) {
+-    if members.is_empty() {
+-        return;
+-    }
+-    let _op: Operation = crate::lifetime::op::enter();
++/// Lets go of a trial's claims, then settles each member as its owed settling, or the trial's own
++/// let-go, asks: a rise the trial did not see holds again what it reaches.
++fn release(members: &[Member]) {
+     for member in members {
+-        *member.header().lifetime.held_by.lock() = None;
+-        crate::lifetime::op::defer_resume(&member);
+-        raise(member);
++        let owed: u8 = {
++            let mut sched: SchedGuard<'_> = member.node.header().lock_sched();
++            sched.claim = None;
++            std::mem::take(&mut sched.owed)
++        };
++        settle_later(member.node.clone(), owed & OWED_FALL != 0);
+     }
+ }
+diff --git a/crates/lithia/src/lifetime/sweep_lock.rs b/crates/lithia/src/lifetime/sweep_lock.rs
+deleted file mode 100644
+index 8b7ab6e..0000000
+--- a/crates/lithia/src/lifetime/sweep_lock.rs
++++ /dev/null
+@@ -1,242 +0,0 @@
+-// SPDX-FileCopyrightText: 2026 lithia Authors
+-// SPDX-License-Identifier: MPL-2.0
+-
+-//! The sweep lock (spec §10.1). A build with `--cfg lithia_sweep_lock="…"` swaps it for another lock,
+-//! so `.github/scripts/lock_bench.py` can compare them on the scaling benchmark; loom models keep loom's.
+-
+-// The locks compared are the point here; loom models take the sweep lock from `crate::sync`.
+-#![allow(clippy::disallowed_types)]
+-
+-#[cfg(lithia_loom)]
+-pub(crate) type SweepGuard<'a> = crate::sync::MutexGuard<'a, ()>;
+-
+-/// The sweep lock's acquisitions and the time spent waiting for it and holding it, in a build with
+-/// `--cfg lithia_lock_stats`, for the scaling benchmark.
+-#[cfg(all(lithia_lock_stats, not(lithia_loom)))]
+-pub mod stats {
+-    use std::sync::atomic::{AtomicU64, Ordering};
+-    use std::time::Duration;
+-
+-    static ACQUIRED: AtomicU64 = AtomicU64::new(0);
+-    static WAITED_NS: AtomicU64 = AtomicU64::new(0);
+-    static HELD_NS: AtomicU64 = AtomicU64::new(0);
+-    static LONGEST_NS: AtomicU64 = AtomicU64::new(0);
+-
+-    /// What the lock went through since the last `take`.
+-    #[derive(Clone, Copy, Debug, Default)]
+-    pub struct LockStats {
+-        /// Times the lock was taken.
+-        pub acquired: u64,
+-        /// Time spent waiting to take it, over all acquisitions.
+-        pub waited: Duration,
+-        /// Time it was held, over all acquisitions.
+-        pub held: Duration,
+-        /// The longest single hold.
+-        pub longest: Duration,
+-    }
+-
+-    /// Returns the figures gathered since the last call and starts again from zero.
+-    pub fn take() -> LockStats {
+-        LockStats {
+-            acquired: ACQUIRED.swap(0, Ordering::Relaxed),
+-            waited: Duration::from_nanos(WAITED_NS.swap(0, Ordering::Relaxed)),
+-            held: Duration::from_nanos(HELD_NS.swap(0, Ordering::Relaxed)),
+-            longest: Duration::from_nanos(LONGEST_NS.swap(0, Ordering::Relaxed)),
+-        }
+-    }
+-
+-    pub(crate) fn acquired(waited: Duration) {
+-        ACQUIRED.fetch_add(1, Ordering::Relaxed);
+-        WAITED_NS.fetch_add(waited.as_nanos() as u64, Ordering::Relaxed);
+-    }
+-
+-    pub(crate) fn released(held: Duration) {
+-        let nanos: u64 = held.as_nanos() as u64;
+-        HELD_NS.fetch_add(nanos, Ordering::Relaxed);
+-        LONGEST_NS.fetch_max(nanos, Ordering::Relaxed);
+-    }
+-}
+-
+-/// The sweep lock as held, timed in a build with `--cfg lithia_lock_stats`.
+-pub(crate) struct Held<'a> {
+-    _guard: SweepGuard<'a>,
+-    #[cfg(all(lithia_lock_stats, not(lithia_loom)))]
+-    since: std::time::Instant,
+-}
+-
+-impl<'a> Held<'a> {
+-    /// Takes `lock` with `take`, timing the wait when stats are on.
+-    #[inline]
+-    pub(crate) fn take(take: impl FnOnce() -> SweepGuard<'a>) -> Held<'a> {
+-        #[cfg(all(lithia_lock_stats, not(lithia_loom)))]
+-        {
+-            let start: std::time::Instant = std::time::Instant::now();
+-            let guard: SweepGuard<'a> = take();
+-            let since: std::time::Instant = std::time::Instant::now();
+-            stats::acquired(since - start);
+-            Held { _guard: guard, since }
+-        }
+-        #[cfg(not(all(lithia_lock_stats, not(lithia_loom))))]
+-        Held { _guard: take() }
+-    }
+-}
+-
+-#[cfg(all(lithia_lock_stats, not(lithia_loom)))]
+-impl Drop for Held<'_> {
+-    fn drop(&mut self) {
+-        stats::released(self.since.elapsed());
+-    }
+-}
+-
+-#[cfg(not(lithia_loom))]
+-pub(crate) use imp::{SweepGuard, SweepLock};
+-
+-/// `parking_lot`'s mutex, which unlocks unfairly: the default.
+-#[cfg(all(
+-    not(lithia_loom),
+-    not(any(
+-        lithia_sweep_lock = "fair",
+-        lithia_sweep_lock = "std",
+-        lithia_sweep_lock = "spin",
+-        lithia_sweep_lock = "ticket"
+-    ))
+-))]
+-mod imp {
+-    pub(crate) type SweepGuard<'a> = parking_lot::MutexGuard<'a, ()>;
+-
+-    pub(crate) struct SweepLock(parking_lot::Mutex<()>);
+-
+-    impl SweepLock {
+-        pub(crate) const fn new() -> SweepLock {
+-            SweepLock(parking_lot::Mutex::new(()))
+-        }
+-
+-        #[inline]
+-        pub(crate) fn lock(&self) -> SweepGuard<'_> {
+-            self.0.lock()
+-        }
+-    }
+-}
+-
+-/// `parking_lot`'s mutex, handed straight to the next waiter on every unlock.
+-#[cfg(all(not(lithia_loom), lithia_sweep_lock = "fair"))]
+-mod imp {
+-    pub(crate) struct SweepGuard<'a>(Option<parking_lot::MutexGuard<'a, ()>>);
+-
+-    impl Drop for SweepGuard<'_> {
+-        fn drop(&mut self) {
+-            if let Some(guard) = self.0.take() {
+-                parking_lot::MutexGuard::unlock_fair(guard);
+-            }
+-        }
+-    }
+-
+-    pub(crate) struct SweepLock(parking_lot::Mutex<()>);
+-
+-    impl SweepLock {
+-        pub(crate) const fn new() -> SweepLock {
+-            SweepLock(parking_lot::Mutex::new(()))
+-        }
+-
+-        #[inline]
+-        pub(crate) fn lock(&self) -> SweepGuard<'_> {
+-            SweepGuard(Some(self.0.lock()))
+-        }
+-    }
+-}
+-
+-/// The standard library's mutex: a futex on Linux, an SRW lock on Windows.
+-#[cfg(all(not(lithia_loom), lithia_sweep_lock = "std"))]
+-mod imp {
+-    pub(crate) type SweepGuard<'a> = std::sync::MutexGuard<'a, ()>;
+-
+-    pub(crate) struct SweepLock(std::sync::Mutex<()>);
+-
+-    impl SweepLock {
+-        pub(crate) const fn new() -> SweepLock {
+-            SweepLock(std::sync::Mutex::new(()))
+-        }
+-
+-        #[inline]
+-        pub(crate) fn lock(&self) -> SweepGuard<'_> {
+-            // A panic under the lock leaves nothing half-done that the next holder must know of.
+-            self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+-        }
+-    }
+-}
+-
+-/// `parking_lot`'s mutex, tried for about ten microseconds before the thread parks.
+-#[cfg(all(not(lithia_loom), lithia_sweep_lock = "spin"))]
+-mod imp {
+-    pub(crate) type SweepGuard<'a> = parking_lot::MutexGuard<'a, ()>;
+-
+-    pub(crate) struct SweepLock(parking_lot::Mutex<()>);
+-
+-    /// Tries before parking; with the backoff below, roughly ten microseconds on a desktop core.
+-    const TRIES: u32 = 200;
+-
+-    impl SweepLock {
+-        pub(crate) const fn new() -> SweepLock {
+-            SweepLock(parking_lot::Mutex::new(()))
+-        }
+-
+-        #[inline]
+-        pub(crate) fn lock(&self) -> SweepGuard<'_> {
+-            for attempt in 0..TRIES {
+-                if let Some(guard) = self.0.try_lock() {
+-                    return guard;
+-                }
+-                for _ in 0..(1u32 << attempt.min(6)) {
+-                    std::hint::spin_loop();
+-                }
+-            }
+-            self.0.lock()
+-        }
+-    }
+-}
+-
+-/// A ticket lock: first come, first served, spinning on a line of its own and yielding when a wait
+-/// grows long; it never parks.
+-#[cfg(all(not(lithia_loom), lithia_sweep_lock = "ticket"))]
+-mod imp {
+-    use std::sync::atomic::{AtomicU32, Ordering};
+-
+-    use crate::sync::Padded;
+-
+-    pub(crate) struct SweepLock {
+-        next: Padded<AtomicU32>,
+-        serving: Padded<AtomicU32>,
+-    }
+-
+-    pub(crate) struct SweepGuard<'a>(&'a SweepLock);
+-
+-    impl Drop for SweepGuard<'_> {
+-        fn drop(&mut self) {
+-            self.0.serving.fetch_add(1, Ordering::Release);
+-        }
+-    }
+-
+-    /// Spins before a waiter starts yielding its thread between checks.
+-    const SPINS: u32 = 1 << 12;
+-
+-    impl SweepLock {
+-        pub(crate) const fn new() -> SweepLock {
+-            SweepLock { next: Padded(AtomicU32::new(0)), serving: Padded(AtomicU32::new(0)) }
+-        }
+-
+-        #[inline]
+-        pub(crate) fn lock(&self) -> SweepGuard<'_> {
+-            let ticket: u32 = self.next.fetch_add(1, Ordering::Relaxed);
+-            let mut spins: u32 = 0;
+-            while self.serving.load(Ordering::Acquire) != ticket {
+-                if spins < SPINS {
+-                    spins += 1;
+-                    std::hint::spin_loop();
+-                } else {
+-                    std::thread::yield_now();
+-                }
+-            }
+-            SweepGuard(self)
+-        }
+-    }
+-}
+diff --git a/crates/lithia/src/place.rs b/crates/lithia/src/place.rs
+index ed3319c..695de2e 100644
+--- a/crates/lithia/src/place.rs
++++ b/crates/lithia/src/place.rs
+@@ -92,11 +92,16 @@ impl<K: NodeValue> Place<K> {
+                 if ghost_check(header).is_err() {
+                     panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site);
+                 }
+-                let _guard: ClosureGuard = ClosureGuard::enter();
+-                cell.value.with(|value: Option<&K>| match value {
+-                    Some(value) => f(value),
+-                    None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
+-                })
++                let read: R = {
++                    let _guard: ClosureGuard = ClosureGuard::enter();
++                    cell.value.with(|value: Option<&K>| match value {
++                        Some(value) => f(value),
++                        None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
++                    })
++                };
++                // What the closure let go of drops once the value is no longer borrowed (spec §10.3).
++                crate::lifetime::drops::run_gathered();
++                read
+             }
+         }
+     }
+diff --git a/crates/lithia/src/protocol/lifecycle.rs b/crates/lithia/src/protocol/lifecycle.rs
+index 47b6c50..667e440 100644
+--- a/crates/lithia/src/protocol/lifecycle.rs
++++ b/crates/lithia/src/protocol/lifecycle.rs
+@@ -324,7 +324,7 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
+         }
+         address_releases(sched, &mut work, released);
+         // As `finalize` for a run that ended without a successor (spec §7.4).
+-        sched.holdover.drain_into(&mut work.released);
++        sched.drain_holdover(&mut work.released);
+         let_go = header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
+         if !work.released.is_empty() {
+             sched.releasing = true;
+@@ -418,7 +418,7 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
+         if !restart {
+             // The run ended without a successor: keyed nodes it did not reclaim are let go, and its
+             // creations' lineages are the ones the next run finds (spec §7.4).
+-            sched.holdover.drain_into(&mut work.released);
++            sched.drain_holdover(&mut work.released);
+             let_go =
+                 header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
+         }
+diff --git a/crates/lithia/src/protocol/link.rs b/crates/lithia/src/protocol/link.rs
+index 2e83494..7774aeb 100644
+--- a/crates/lithia/src/protocol/link.rs
++++ b/crates/lithia/src/protocol/link.rs
+@@ -83,6 +83,7 @@ fn link_entries(node: &NodeRef, parents: &[NodeRef]) -> bool {
+             let parent_sched: &mut Sched = &mut parent_guard;
+             all_closed &= parent_sched.closed;
+             parent_sched.subscribers.insert(header.id, weak.clone());
++            crate::lifetime::support::linked(header, parent_header);
+             // An uncounted obligation releases this node anyway; the write's wave is framed again.
+             let mut list: Epochs = parent_sched
+                 .entries
+diff --git a/crates/lithia/src/run/future.rs b/crates/lithia/src/run/future.rs
+index 858eb70..e6a1fb8 100644
+--- a/crates/lithia/src/run/future.rs
++++ b/crates/lithia/src/run/future.rs
+@@ -126,7 +126,7 @@ impl<K: NodeValue> RunFuture<K> {
+     /// Polls the run once; `held`, a strong reference to its node that the caller holds across the
+     /// poll, spares it an upgrade (spec §10.1).
+     pub(crate) fn poll_with(&mut self, cx: &mut Context<'_>, held: Option<&NodeRef>) -> Poll<()> {
+-        // The poll's deferred drops are queued together when it ends (spec §10.3).
++        // The poll's deferred drops run together when it ends (spec §10.3).
+         let _drops: crate::lifetime::drops::DropBatch = crate::lifetime::drops::gather();
+         // A run task runs the ready runs its step hands it next (spec §11.4, step 4); a run it
+         // polls that way opens nothing of its own.
+diff --git a/crates/lithia/src/sync.rs b/crates/lithia/src/sync.rs
+index e01feee..08d9779 100644
+--- a/crates/lithia/src/sync.rs
++++ b/crates/lithia/src/sync.rs
+@@ -119,6 +119,11 @@ macro_rules! atomic {
+                 self.0.fetch_and(value, order)
+             }
+ 
++            #[inline]
++            pub(crate) fn fetch_or(&self, value: $value, order: Ordering) -> $value {
++                self.0.fetch_or(value, order)
++            }
++
+             #[inline]
+             pub(crate) fn fetch_max(&self, value: $value, order: Ordering) -> $value {
+                 self.0.fetch_max(value, order)
+@@ -284,3 +289,11 @@ macro_rules! thread_local_shim {
+ }
+ 
+ pub(crate) use thread_local_shim as thread_local;
++
++/// Lets other threads run while this one waits for one of them: std's, or loom's under `--cfg lithia_loom`.
++pub(crate) fn yield_now() {
++    #[cfg(not(lithia_loom))]
++    std::thread::yield_now();
++    #[cfg(lithia_loom)]
++    loom::thread::yield_now();
++}
+diff --git a/crates/test/tests/edge/diagnostics.rs b/crates/test/tests/edge/diagnostics.rs
+index 9526d92..99fe9c4 100644
+--- a/crates/test/tests/edge/diagnostics.rs
++++ b/crates/test/tests/edge/diagnostics.rs
+@@ -329,7 +329,7 @@ async fn parent_failures_and_ghost_reads_report_at_debug() {
+ }
+ 
+ #[lithia::test]
+-async fn superseded_runs_and_sweeps_report_at_trace() {
++async fn superseded_runs_and_falls_of_support_report_at_trace() {
+     let _ = events();
+     let input: SourceNode<u32> = node!(0);
+     let line: String = format!("diagnostics.rs:{}", line!() + 1);
+@@ -359,14 +359,14 @@ async fn superseded_runs_and_sweeps_report_at_trace() {
+     }
+     lithia::flush().await;
+     let before: usize = events().lock().unwrap().len();
+-    drop(hub); // the last anchor goes: a sweep lets go of the hub and its watchers
++    drop(hub); // the last anchor goes: the hub's support falls, and each watcher's with it
+     let _ = lithia::test::live_nodes().await;
+-    let released: Vec<usize> = events().lock().unwrap()[before..]
++    let falls: Vec<usize> = events().lock().unwrap()[before..]
+         .iter()
+-        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: sweep"))
+-        .filter_map(|event: &Captured| event.text.split("released=").nth(1)?.split(' ').next()?.parse().ok())
++        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: falls"))
++        .filter_map(|event: &Captured| event.text.split("falls=").nth(1)?.split(' ').next()?.parse().ok())
+         .collect();
+-    assert!(released.iter().any(|count: &usize| *count >= WATCHERS), "sweeps let go of {released:?}");
++    assert!(falls.iter().any(|count: &usize| *count > WATCHERS), "falls reported: {falls:?}");
+ }
+ 
+ /// The rerun-rate threshold the tests run with, from `.cargo/config.toml`; `None` if another one is set.
+diff --git a/crates/test/tests/edge/keyed.rs b/crates/test/tests/edge/keyed.rs
+index 894dc5a..67816c4 100644
+--- a/crates/test/tests/edge/keyed.rs
++++ b/crates/test/tests/edge/keyed.rs
+@@ -540,8 +540,9 @@ impl Drop for KeyDropsWhere {
+     }
+ }
+ 
++/// A released key drops on the thread that runs its creator, once that thread holds no lithia lock (spec §10.3).
+ #[lithia::test(flavor = "current_thread")]
+-async fn keys_drop_off_the_thread_that_runs_their_creator() {
++async fn keys_drop_on_the_thread_that_runs_their_creator() {
+     let threads: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+     let keys: SourceNode<u32> = node!(0);
+     let noted: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = threads.clone();
+@@ -563,7 +564,7 @@ async fn keys_drop_off_the_thread_that_runs_their_creator() {
+     let here: std::thread::ThreadId = std::thread::current().id();
+     let dropped: Vec<std::thread::ThreadId> = threads.lock().unwrap().clone();
+     assert!(dropped.len() >= 5, "{dropped:?}");
+-    assert!(dropped.iter().all(|thread: &std::thread::ThreadId| *thread != here), "{dropped:?}");
++    assert!(dropped.iter().all(|thread: &std::thread::ThreadId| *thread == here), "{dropped:?}");
+ }
+ 
+ #[lithia::test]
+diff --git a/crates/test/tests/edge/lifetime.rs b/crates/test/tests/edge/lifetime.rs
+index 0f35518..e68e321 100644
+--- a/crates/test/tests/edge/lifetime.rs
++++ b/crates/test/tests/edge/lifetime.rs
+@@ -325,8 +325,10 @@ impl Drop for DropsWhere {
+     }
+ }
+ 
++/// Replaced, discarded and freed values drop on the thread that let them go, once it holds no lithia
++/// lock: here, the only worker (spec §10.3).
+ #[lithia::test(flavor = "current_thread")]
+-async fn a_replaced_value_drops_off_the_writing_thread() {
++async fn a_replaced_value_drops_on_the_thread_that_let_it_go() {
+     let threads: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+     let n: SourceNode<DropsWhere> = node!(DropsWhere(threads.clone()));
+     n.set(DropsWhere(threads.clone()));
+@@ -349,7 +351,7 @@ async fn a_replaced_value_drops_off_the_writing_thread() {
+     let here: std::thread::ThreadId = std::thread::current().id();
+     let dropped: Vec<std::thread::ThreadId> = threads.lock().unwrap().clone();
+     assert_eq!(dropped.len(), 4, "the written-over and the discarded value, the init value and the first item");
+-    assert!(dropped.iter().all(|thread: &std::thread::ThreadId| *thread != here), "{dropped:?}");
++    assert!(dropped.iter().all(|thread: &std::thread::ThreadId| *thread == here), "{dropped:?}");
+     drop((n, same, derived));
+ }
+ 
+@@ -369,18 +371,56 @@ impl Drop for Blocks {
+     }
+ }
+ 
++/// A `Drop` that blocks blocks the thread that let its value go, and no other: a value another thread
++/// lets go of meanwhile drops there at once (spec §10.3).
+ #[lithia::test]
+-async fn a_drop_that_blocks_holds_up_no_later_drop() {
++async fn a_drop_that_blocks_holds_up_no_drop_on_another_thread() {
+     let gate: Gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+     let blocked: SourceNode<Blocks> = node!(Blocks(gate.clone()));
+     let drops: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+     let later: SourceNode<Counted> = node!(Counted(drops.clone()));
+-    drop(blocked); // its value's drop blocks a drop thread until the gate opens
++    let started: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
++    let entered: Arc<AtomicUsize> = started.clone();
++    // Its value's drop blocks that thread until the gate opens.
++    let blocking: std::thread::JoinHandle<()> = std::thread::spawn(move || {
++        entered.store(1, Ordering::SeqCst);
++        drop(blocked);
++    });
++    lithia_test::until(|| started.load(Ordering::SeqCst) == 1).await;
+     drop(later);
+-    let dropped: Result<(), tokio::time::error::Elapsed> =
+-        tokio::time::timeout(Duration::from_secs(5), lithia_test::until(|| drops.load(Ordering::SeqCst) == 1)).await;
++    let dropped: bool = drops.load(Ordering::SeqCst) == 1;
+     let (open, opened): &(std::sync::Mutex<bool>, std::sync::Condvar) = &gate;
+     *open.lock().unwrap() = true;
+     opened.notify_all();
+-    assert!(dropped.is_ok(), "the later value dropped while the first drop was blocked");
++    blocking.join().unwrap();
++    assert!(dropped, "the later value dropped while the first drop was blocked");
++}
++
++/// A value whose drop writes 7 to the node it holds.
++struct WritesOnDrop(SourceNode<u32>);
++
++impl Drop for WritesOnDrop {
++    fn drop(&mut self) {
++        self.0.set(7);
++    }
++}
++
++impl PartialEq for WritesOnDrop {
++    fn eq(&self, _: &WritesOnDrop) -> bool {
++        true
++    }
++}
++
++/// A value let go of inside an `update` closure drops once the closure's write lock is released, so
++/// its `Drop` may write the node being updated (spec §10.3).
++#[lithia::test]
++async fn a_drop_inside_an_update_closure_runs_once_its_write_lock_is_released() {
++    let x: SourceNode<u32> = node!(0);
++    let mut holder: Option<SourceNode<WritesOnDrop>> = Some(node!(WritesOnDrop(x.clone())));
++    x.update(move |v: &u32| {
++        drop(holder.take()); // the last handle: its value's drop writes `x`
++        *v + 1
++    });
++    lithia::flush().await;
++    assert_eq!(*x.get(), 7);
+ }
+diff --git a/crates/test/tests/loom/lifetime.rs b/crates/test/tests/loom/lifetime.rs
+index bb861df..1157417 100644
+--- a/crates/test/tests/loom/lifetime.rs
++++ b/crates/test/tests/loom/lifetime.rs
+@@ -454,3 +454,109 @@ fn case_at_a_scoped_nodes_last_handle_races_an_upstream_sweep() {
+         drop(rates);
+     });
+ }
++
++/// A loop `s → d → w ⇒ s` loses its last anchor on the main thread, whose trial races a body on the
++/// worker that anchors `d` again. The trial sees the rise, or lets go and the rise holds again what
++/// it reaches: `w`, which a capture keeps in memory meanwhile, ends held by support (spec §10.1).
++#[test]
++fn a_trial_races_an_anchor_s_return() {
++    check(|| {
++        with_worker(|| {
++            let scope: ModelScope = ModelScope::new();
++            let slot: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
++            let kept: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = slot.clone();
++            let (s, go, keeper_input): (SourceNode<u32>, SourceNode<bool>, SourceNode<u32>) = scope.batch(|| {
++                let s: SourceNode<u32> = node!(1, equals = lithia::eq);
++                let d: DerivedNode<u32> = node!(|s| *s.get());
++                let w: DerivedNode<()> = node!(|d| {
++                    if *d.get() > 5 {
++                        s.set(5);
++                    }
++                });
++                let keeper_input: SourceNode<u32> = node!(0);
++                node!(|keeper_input| {
++                    let _ = (keeper_input.get(), w.get());
++                });
++                let go: SourceNode<bool> = node!(false);
++                node!(|go| {
++                    if *go.get() {
++                        *kept.lock().unwrap() = Some(d.accessor());
++                    }
++                });
++                (s, go, keeper_input)
++            });
++            scope.flush();
++            scope.batch(|| go.set(true));
++            drop(s); // the loop's last anchor: a trial from `s`
++            scope.flush();
++            drop(keeper_input); // only support can keep `w` now
++            scope.flush();
++            // s, d, w, the riser and its input; the keeper and its input are gone.
++            assert_eq!(scope.live(), 5);
++            drop(slot.lock().unwrap().take());
++            drop(go);
++            scope.flush();
++            assert_eq!(scope.live(), 0);
++        });
++    });
++}
++
++/// The same loop loses its last anchor while a body on the worker creates a child of `d`: the
++/// child counts `d` as it is, and its creator keeps it whatever the trial decides (spec §10.1).
++#[test]
++fn a_trial_races_a_new_child() {
++    check(|| {
++        with_worker(|| {
++            let scope: ModelScope = ModelScope::new();
++            let (s, go): (SourceNode<u32>, SourceNode<bool>) = scope.batch(|| {
++                let s: SourceNode<u32> = node!(1, equals = lithia::eq);
++                let d: DerivedNode<u32> = node!(|s| *s.get());
++                node!(|d| {
++                    if *d.get() > 5 {
++                        s.set(5);
++                    }
++                });
++                let go: SourceNode<bool> = node!(false);
++                node!(|go| {
++                    if *go.get() {
++                        node!(|d| *d.get());
++                    }
++                });
++                (s, go)
++            });
++            scope.flush();
++            scope.batch(|| go.set(true));
++            drop(s);
++            scope.flush();
++            // The writer is let go of; the child, held by its creator's run, holds `d`, which holds `s`.
++            assert_eq!(scope.live(), 5);
++            drop(go);
++            scope.flush();
++            assert_eq!(scope.live(), 0);
++        });
++    });
++}
++
++/// A two-way binding loses both anchors at once on two threads: two trials meet in one loop, the
++/// younger hands its candidates to the older, and the loop is let go of once (spec §10.1, Case AS).
++#[test]
++fn two_trials_meet_in_one_loop() {
++    check(|| {
++        let scope: ModelScope = ModelScope::new();
++        let (a, b): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
++            let a: SourceNode<u32> = node!(0, equals = lithia::eq);
++            let b: SourceNode<u32> = node!(0, equals = lithia::eq);
++            let (from_a, to_b): (SourceNode<u32>, SourceNode<u32>) = (a.clone(), b.clone());
++            node!(move |from_a| to_b.set(*from_a.get()));
++            let (from_b, to_a): (SourceNode<u32>, SourceNode<u32>) = (b.clone(), a.clone());
++            node!(move |from_b| to_a.set(*from_b.get()));
++            (a, b)
++        });
++        scope.flush();
++        let other: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop(b));
++        drop(a);
++        other.join().unwrap();
++        scope.flush();
++        assert_eq!(scope.live(), 0);
++    });
++}
