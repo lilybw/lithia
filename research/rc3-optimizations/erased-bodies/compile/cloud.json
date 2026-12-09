@@ -81,9 +81,9 @@
       "invocations_per_unit": 1,
       "base": {
         "probe_20": 15534923831,
-        "probe_40": null,
+        "probe_40": 18745910419,
         "from_none": 161301679,
-        "from_20_to_40": null
+        "from_20_to_40": 160549329
       },
       "branch": {
         "probe_20": 14981295021,
@@ -92,7 +92,7 @@
         "from_20_to_40": 121477282
       },
       "from_none_ratio": 0.941042888958397,
-      "from_20_to_40_ratio": null
+      "from_20_to_40_ratio": 0.7566352519604738
     },
     "generator": {
       "invocations_per_unit": 1,
