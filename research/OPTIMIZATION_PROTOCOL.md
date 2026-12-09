@@ -15,7 +15,8 @@ tools.
 |---|---|
 | target | what is improved, at one commit: a library, a program, a build, a model checker's run |
 | goal variable | the continuous quantity a round improves, with its unit and direction: time per iteration, instructions, build time per invocation, states per second |
-| guard variables | what must not get worse: correctness (tests, models), the target's stated guarantees, every other quantity measured |
+| project boundaries | hard rules no change may cross: the target's API, its stated behaviour, its design decisions; each passes or fails, by a check or by review |
+| guard variables | the other measured quantities, which should not get worse; a worsening counts against adoption, but doesn't rule it out |
 | instrument | what measures both: the benchmarks, the scripts, the machine |
 | base | the commit a round starts from; every experiment branches from it and is measured against it |
 | hub | the branch, folder and documents a round lives in |
@@ -28,7 +29,8 @@ tools.
 
 ## Roles
 
-- **The maintainer** sets the goal variable and the guards, approves the cull (step 4) and decides adoption
+- **The maintainer** sets the goal variable, the project boundaries and the guard variables, approves the
+  cull (step 4) and decides adoption
   (step 8). Nothing is adopted on a worker's verdict alone.
 - **The coordinator** keeps the hub: writes the hypotheses and the bundles, starts the workers, takes their
   folders onto the hub, keeps the index and backs up the branches.
@@ -38,13 +40,18 @@ tools.
 
 ### 1. Survey the target and set up the hub
 
-- Name the goal variable, its unit and its direction, and the guard variables. A round may track several
-  quantities, but one leads; the others are guards.
+- Name the goal variable, its unit and its direction. A round may track several quantities, but one leads;
+  the others are guard variables.
+- Name the project boundaries, and for each the check that enforces it, or that review does. Say which
+  checks an experiment runs (the quick ones, on one platform, chosen per experiment by what it touches)
+  and which wait for adoption (all of them, on every platform). The target's standing boundaries and guard
+  variables are written down once, as lithia's are [below](#in-lithia), and each round adds its own.
 - Fix the instrument and the decision rule before any result exists: what counts as a difference (for
   example, fastest-to-slowest ranges that don't overlap over interleaved repeats, with a second measure
   moving the same way). Measure the base against itself to learn the noise floor: an effect below it
   can't be seen, so a hypothesis that expects less is not worth running.
-- Record the base. Create the hub with a README (the question, the goal variable, the guards), a protocol
+- Record the base. Create the hub with a README (the question, the goal variable, the boundaries and guard
+  variables), a protocol
   (this procedure as the round applies it: the instrument, the decision rule, the shared resources), the
   hypotheses and the adoption record.
 - Freeze the instrument on the hub. Experiments never change it. A new measure is added on the hub, for the
@@ -66,7 +73,7 @@ Each in the same shape, numbered, and cited by number from then on:
 - **Idea:** the change, in a sentence or two.
 - **Evidence:** the survey's figure that points at it, and the literature behind it.
 - **Expected effect:** which cases move and by roughly how much, and the result that would disprove it.
-- **Guarantees at risk:** which promises it keeps, weakens or drops.
+- **At risk:** the project boundaries it comes near, and the guard variables it may worsen.
 - **Cost:** small, medium or large.
 
 ### 4. Cull
@@ -89,8 +96,8 @@ Each in the same shape, numbered, and cited by number from then on:
 - **5.1 Baseline.** Run the instrument on the base and keep the result on the hub. Each bundle quotes the
   part of it that bears on its experiment.
 - Each bundle holds at least the hypothesis with its disproof condition, the literature it rests on, the
-  sought outcome, the baseline's figures, the procedure of step 6, the files the worker owns, the shared
-  resources and how to take turns on them, and what to report.
+  sought outcome, the baseline's figures, the procedure of step 6, the checks it runs, the files the
+  worker owns, the shared resources and how to take turns on them, and what to report.
 - A bundle stands alone: a worker that reads only it, and the hub it points to, can run the experiment.
 
 ### 6. Run the swarm
@@ -100,9 +107,9 @@ One worker per experiment, in parallel, each on its own branch and in its own wo
 1. **Pre-registers:** commits the folder's README (hypothesis, design, guarantees) before changing the
    target, so the hypothesis can't be fitted to its result.
 2. **Changes the target only**, never the instrument.
-3. **Passes the correctness gate:** the target's tests and models. An experiment that has to break a
-   guarantee to measure what it costs says so and is marked *unsound, measurement only*; it can't be
-   adopted as it is.
+3. **Stays within the project boundaries,** by the checks its bundle names: the quick ones, on one
+   platform. An experiment that has to cross a boundary to measure what it costs says so and is marked
+   *unsound, measurement only*; it can't be adopted as it is.
 4. **Measures against the base** with the frozen instrument, taking turns on a shared machine (one lock,
    held only for the measurement).
 5. **Writes up:** the diff against the base (how the target must change), the results with the result
@@ -121,20 +128,23 @@ its report, not into its branch.
 - Verdicts: **adopt**, **reject**, **combine** (worth it only with another), **within noise**,
   **unsound** (measurement only), **awaiting** (needs a machine or a run the hub lacks).
 - The summary put to the maintainer gives, for each experiment, its effect on the goal variable with its
-  range, the guard variables, the size of the change and the risks to guarantees.
+  range, each guard variable that moved, the size of the change, and the boundaries it came near.
 - Hypotheses a wave raised go through steps 3 and 4 and may start another wave.
 
 ### 8. Evaluate
 
 - The maintainer accepts or rejects each experiment, weighing its risks against the target's purpose and
-  design as well as its numbers. Each decision goes into the adoption record with its reason.
+  design as well as its numbers. A guard variable that got worse beyond noise counts against it, weighed by
+  how much, in which cases and at how many CPUs. Each decision goes into the adoption record with its
+  reason.
 - Accepted experiments that interact (the same code, overlapping effects) are measured together, as a
   combination from the base, before they are carried over: effects don't always add.
 
 ### 9. Apply
 
 - The accepted changes go onto the target together, on one branch, from the target as it is now.
-- The correctness gate runs again, in full: the combination is new code even where each part passed.
+- The full verification runs: every boundary's check, on every platform, the long runs included. The
+  combination is new code even where each part passed, and the checks an experiment skipped run here.
 - What the target keeps in step with its behaviour follows: specification, changelog, documentation.
 
 ### 10. Measure again
@@ -166,14 +176,62 @@ its report, not into its branch.
 
 ## In lithia
 
+### Project boundaries
+
+Enforced by a check. An experiment runs the quick tiers on Linux x86-64: `check.py`, and where it touches
+scheduling or lifetimes, `check.py full` and `tlc.py --tier quick`. Adoption runs the full verification,
+as every merge into `research-and-development` does: CI on every platform and `extended.yml`.
+
+| boundary | checked by | in an experiment | upon adoption |
+|---|---|---|---|
+| stated behaviour holds (spec) | validation cases A–CH (§13), edge tests, the random differential test | `check.py` | CI, stress runs |
+| each misuse §4.6 lists fails to compile | the compile-error tests and the expansion snapshots | `check.py` | CI |
+| the access module's surface is unchanged | `access.py --check` | `check.py` | CI |
+| nothing leaks | `live_nodes` in the validation cases | `check.py` | CI |
+| concurrency holds | loom, with and without the fast path | bound 3, `check.py full` | bound 4, `extended.yml` |
+| unsafe code is sound | `#![deny(unsafe_code)]`; each exception allowed by name, with its reason; Miri | the lint | Miri, `extended.yml` |
+| the TLA+ models hold, each at its recorded state count unless the change means it to move | `tlc.py` | quick tier | every model in full |
+| every kept mutation is still caught; one is dropped only with a reason | `mutations.py`, `tla_mutations.py` | those the change touches | all, `extended.yml` |
+| it builds and passes everywhere | the CI matrix: Linux x86-64 and ARM, Windows, macOS | Linux x86-64 | every platform |
+| stable Rust only: the pinned toolchain, and no older than the minimum version | `rust-toolchain.toml`, `rust-version` | the build | CI |
+| clean lints, formatting and docs | clippy with warnings denied, rustfmt, rustdoc | `check.py` | CI |
+
+Enforced by review, the maintainer's decisions:
+
+- **The public API is unchanged.** A change to what users write or call is a design change, not an
+  optimization.
+- **No constraints on `node!`.** What only restricted bodies would allow belongs in a layer above lithia,
+  such as lita's `process!` (spec §1, Usage Limitations).
+- **No assumed order.** The graph may be any graph: no topological order is assumed or imposed, cycles
+  are allowed, and every cycle lithia can attribute terminates (spec §1, Goals).
+- **No new global state.** Process-wide locks, modes and registries may go; none may come.
+- **The same rule everywhere.** A fast path may take a shortcut inside, never a different rule outside
+  (spec §1, Behavioural Consistency).
+
+### Guard variables
+
+Measured by the [profiling](profiling/README.md) suite and the round's instruments, against the base. A
+worsening beyond noise counts against adoption (step 8), weighed by how much, in which cases and at how
+many CPUs.
+
+- Each case's time at 1 CPU and at every count measured up to N, with the fastest and the slowest.
+- The tail: the 99th and 99.9th percentiles and the slowest single iteration, which bound what lita can
+  promise for real-time work.
+- Instructions per iteration, under callgrind.
+- Allocations and bytes per iteration, and the size of a node's record.
+- `node!`'s compile time per invocation, to check and to build.
+- The longest single call on one thread, such as one letting go of a large graph.
+
+### Where each step happens
+
 | step | in lithia |
 |---|---|
 | 1 | the hub `research/<round>/main` and its `BASE` file; the instrument is lithia-bench and [profiling](profiling/README.md), whose `run.py --label base --publish research/<round>/survey/profile/<machine>` is the survey |
 | 2 | the hub's `survey/` and `design/`, with sources |
 | 3, 4 | the hub's `HYPOTHESES.md` |
-| 5, 6 | branches `research/<round>/<name>`; `run.py --against <BASE> --publish research/<round>/<name>/profile/<machine>`; the gate is `check.py full`, and `tlc.py` for scheduling or lifetimes |
+| 5, 6 | branches `research/<round>/<name>`; `run.py --against <BASE> --publish research/<round>/<name>/profile/<machine>`; the quick checks above |
 | 7, 8 | the index in the hub's `PROTOCOL.md`; `ADOPTION.md` |
-| 9 | a `verify/` branch onto `research-and-development`, with the spec, `CHANGELOG.md` and the PDF |
+| 9 | a `verify/` branch onto `research-and-development`, through the full verification above, with the spec, `CHANGELOG.md` and the PDF |
 | 10 | `run.py` on the merged engine, published as the next round's base |
 | 11 | `research/<round>/experiments/`, and the round's row in [the README](README.md) |
 
