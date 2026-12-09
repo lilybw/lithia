@@ -16,7 +16,8 @@ target/tla2tools.jar, fetched if missing; TLC runs with one worker.
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the ports
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
-none of those names (no S56: it duplicated S42), and S60-S63 the outputs table.
+none of those names (no S56: it duplicated S42), S60-S63 the outputs table, and L23-L31 the
+counted-support table.
 """
 
 from __future__ import annotations
@@ -535,6 +536,64 @@ MUTATIONS: list[SpecMutation] = [
         "L20", "A teardown disposes of a late child whose parents are all ghosts (L5)", "Lifetimes.tla",
         r"O == {c \in late[t] \cap live : c \notin ghost /\ Parents[c] \subseteq ghost}", r"O == {}",
         "MCLateChildFast", "OrphansDisposed",
+    ),
+    # Lifetimes: counted support (Counted) with helping. Numbered from L23: L21-L22 are TrustStarts'
+    # rows on research/rc3-optimizations.
+    SpecMutation(
+        "L23", "A crossing makes its +-1s before it releases its node's lock (H1)", "Lifetimes.tla",
+        r"Gathered(t, S, d, sp, xr) == ApplyK(t, Delta(S, d), sp, xr) /\ UNCHANGED todo",
+        r"Gathered(t, S, d, sp, xr) == /\ todo' = [todo EXCEPT ![t] = Push(@, S, d > 0)]"
+        "\n" r"                              /\ xing' = [xing EXCEPT ![t] = @ \ xr] /\ UNCHANGED <<cnt, fl, cand>>",
+        "MCFastRiseCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L24", "A fall walks up through down nodes and crosses the lagging ones before it lets go (H2)",
+        "Lifetimes.tla",
+        r"Ups(n) == UpsF({n}, {}) \ {n}", r"Ups(n) == {}",
+        "MCReturnCounted", "-",
+        caught=False, reason="redundant beside the rise side: every finished rise leaves nothing lagging below what it raised, so a fall finds no help to give (missed on all 13 counted models)",
+    ),
+    SpecMutation(
+        "L25", "A fall reads the counts it walked again and walks again if one moved (H2)", "Lifetimes.tla",
+        r"[] \E m \in hp[t].U \cup {n} : cnt[m] # hp[t].rd[m] ->", r"[] FALSE ->",
+        "MCReturnCounted", "-",
+        caught=False, reason="never taken: no model makes a let-go walk again, and the help it guards is redundant beside the rise side",
+    ),
+    SpecMutation(
+        "L26", "A rise finishes the lagging cascades below it before its handle is the caller's",
+        "Lifetimes.tla",
+        r"Below(S) == BelowF(S, S)", r"Below(S) == {}",
+        "MCReturnCounted", "LastRefSound",
+    ),
+    SpecMutation(
+        "L27", "A trial reads the counts again before letting go", "Lifetimes.tla",
+        r"\E D \in {{n \in W : cnt[n] # tr[t].rd[n]}} :", r"\E D \in {{}} :",
+        "MCTrialRise", "-",
+        caught=False, reason="redundant: the first read follows the claim, so an increment after it finds the mark and leaves a flag, which stops the let-go",
+    ),
+    SpecMutation(
+        "L28", "A decrement that leaves a looped node above zero makes it a candidate", "Lifetimes.tla",
+        r"IsCand(n, an, sp) == n \in Looped /\ an[n] = 0 /\ ~\E p \in InE(n) : p \in sp /\ p \notin Looped",
+        r"IsCand(n, an, sp) == FALSE",
+        "MCTrialRise", "NoLeak",
+    ),
+    SpecMutation(
+        "L29", "A writer's registration spreads the marks", "Lifetimes.tla",
+        lines(r"       /\ wb' = wb \cup AncF[n]",
+              r"       /\ wa' = wa \cup ((UNION {DescF[x] : x \in Targets[n]}) \cap made)"),
+        lines(r"       /\ wb' = wb \cup {n}", r"       /\ wa' = wa \cup Targets[n]"),
+        "MCTrialWriter", "NoLeak",
+    ),
+    SpecMutation(
+        "L30", "A crossing reads the count under the node's lock", "Lifetimes.tla",
+        lines(r"SyncUp(n, d) == Want(n) /\ n \notin supd", r"SyncDown(n, d) == ~Want(n) /\ n \in supd"),
+        lines(r"SyncUp(n, d) == d = 1 /\ n \notin supd", r"SyncDown(n, d) == d = -1 /\ n \in supd"),
+        "MCFastRiseCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L31", "A trial cut short by a flag makes its candidates candidates again", "Lifetimes.tla",
+        r"    /\ cand' = [cand EXCEPT ![t] = @ \cup tr[t].roots]", r"    /\ cand' = cand",
+        "MCTrialWriter", "NoLeak",
     ),
 ]
 
