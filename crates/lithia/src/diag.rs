@@ -251,7 +251,13 @@ pub(crate) fn defer_panicked(message: &str) {
     emit(|| tracing::warn!(message, "lithia: a deferred function panicked"));
 }
 
-/// Counts of one support sweep.
-pub(crate) fn sweep(raised: usize, walked: usize, released: usize) {
-    emit(|| tracing::trace!(raised, walked, released, "lithia: sweep"));
+/// Counts of one trial deletion: the candidates it started from, the nodes it claimed and let go of,
+/// and whether an older trial stopped it (spec §10.1).
+pub(crate) fn trial(candidates: usize, walked: usize, released: usize, stopped: bool) {
+    emit(|| tracing::trace!(candidates, walked, released, stopped, "lithia: trial"));
+}
+
+/// Support counts that fell on this thread since the last report, and the candidates they made.
+pub(crate) fn falls(falls: u64, candidates: u64) {
+    emit(|| tracing::trace!(falls, candidates, "lithia: falls"));
 }

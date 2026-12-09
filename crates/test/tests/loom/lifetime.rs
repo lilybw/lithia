@@ -454,3 +454,109 @@ fn case_at_a_scoped_nodes_last_handle_races_an_upstream_sweep() {
         drop(rates);
     });
 }
+
+/// A loop `s → d → w ⇒ s` loses its last anchor on the main thread, whose trial races a body on the
+/// worker that anchors `d` again. The trial sees the rise, or lets go and the rise holds again what
+/// it reaches: `w`, which a capture keeps in memory meanwhile, ends held by support (spec §10.1).
+#[test]
+fn a_trial_races_an_anchor_s_return() {
+    check(|| {
+        with_worker(|| {
+            let scope: ModelScope = ModelScope::new();
+            let slot: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
+            let kept: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = slot.clone();
+            let (s, go, keeper_input): (SourceNode<u32>, SourceNode<bool>, SourceNode<u32>) = scope.batch(|| {
+                let s: SourceNode<u32> = node!(1, equals = lithia::eq);
+                let d: DerivedNode<u32> = node!(|s| *s.get());
+                let w: DerivedNode<()> = node!(|d| {
+                    if *d.get() > 5 {
+                        s.set(5);
+                    }
+                });
+                let keeper_input: SourceNode<u32> = node!(0);
+                node!(|keeper_input| {
+                    let _ = (keeper_input.get(), w.get());
+                });
+                let go: SourceNode<bool> = node!(false);
+                node!(|go| {
+                    if *go.get() {
+                        *kept.lock().unwrap() = Some(d.accessor());
+                    }
+                });
+                (s, go, keeper_input)
+            });
+            scope.flush();
+            scope.batch(|| go.set(true));
+            drop(s); // the loop's last anchor: a trial from `s`
+            scope.flush();
+            drop(keeper_input); // only support can keep `w` now
+            scope.flush();
+            // s, d, w, the riser and its input; the keeper and its input are gone.
+            assert_eq!(scope.live(), 5);
+            drop(slot.lock().unwrap().take());
+            drop(go);
+            scope.flush();
+            assert_eq!(scope.live(), 0);
+        });
+    });
+}
+
+/// The same loop loses its last anchor while a body on the worker creates a child of `d`: the
+/// child counts `d` as it is, and its creator keeps it whatever the trial decides (spec §10.1).
+#[test]
+fn a_trial_races_a_new_child() {
+    check(|| {
+        with_worker(|| {
+            let scope: ModelScope = ModelScope::new();
+            let (s, go): (SourceNode<u32>, SourceNode<bool>) = scope.batch(|| {
+                let s: SourceNode<u32> = node!(1, equals = lithia::eq);
+                let d: DerivedNode<u32> = node!(|s| *s.get());
+                node!(|d| {
+                    if *d.get() > 5 {
+                        s.set(5);
+                    }
+                });
+                let go: SourceNode<bool> = node!(false);
+                node!(|go| {
+                    if *go.get() {
+                        node!(|d| *d.get());
+                    }
+                });
+                (s, go)
+            });
+            scope.flush();
+            scope.batch(|| go.set(true));
+            drop(s);
+            scope.flush();
+            // The writer is let go of; the child, held by its creator's run, holds `d`, which holds `s`.
+            assert_eq!(scope.live(), 5);
+            drop(go);
+            scope.flush();
+            assert_eq!(scope.live(), 0);
+        });
+    });
+}
+
+/// A two-way binding loses both anchors at once on two threads: two trials meet in one loop, the
+/// younger hands its candidates to the older, and the loop is let go of once (spec §10.1, Case AS).
+#[test]
+fn two_trials_meet_in_one_loop() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (a, b): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
+            let a: SourceNode<u32> = node!(0, equals = lithia::eq);
+            let b: SourceNode<u32> = node!(0, equals = lithia::eq);
+            let (from_a, to_b): (SourceNode<u32>, SourceNode<u32>) = (a.clone(), b.clone());
+            node!(move |from_a| to_b.set(*from_a.get()));
+            let (from_b, to_a): (SourceNode<u32>, SourceNode<u32>) = (b.clone(), a.clone());
+            node!(move |from_b| to_a.set(*from_b.get()));
+            (a, b)
+        });
+        scope.flush();
+        let other: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop(b));
+        drop(a);
+        other.join().unwrap();
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}

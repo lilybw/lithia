@@ -490,8 +490,11 @@ fn reclaim(key: &KeyRef<'_>, kind: Kind, value_type: TypeId, shape: &Shape, pare
 /// Gives a reclaimed node back: its creator's generation lets go of it at once.
 pub(crate) fn unclaim(node: &NodeRef) {
     let creator: Option<NodeRef> = creator();
-    let released: Option<NodeRef> =
-        creator.as_ref().and_then(|creator: &NodeRef| creator.header().lock_sched().keyed.remove(node.header().id));
+    let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
+        let mut guard: crate::graph::node::SchedGuard<'_> = creator.header().lock_sched();
+        guard.lose_creations();
+        guard.keyed.remove(node.header().id)
+    });
     if let Some(released) = released {
         crate::lifetime::support::release_generation(vec![released]);
     }

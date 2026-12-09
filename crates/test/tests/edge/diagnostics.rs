@@ -329,7 +329,7 @@ async fn parent_failures_and_ghost_reads_report_at_debug() {
 }
 
 #[lithia::test]
-async fn superseded_runs_and_sweeps_report_at_trace() {
+async fn superseded_runs_and_falls_of_support_report_at_trace() {
     let _ = events();
     let input: SourceNode<u32> = node!(0);
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
@@ -359,14 +359,14 @@ async fn superseded_runs_and_sweeps_report_at_trace() {
     }
     lithia::flush().await;
     let before: usize = events().lock().unwrap().len();
-    drop(hub); // the last anchor goes: a sweep lets go of the hub and its watchers
+    drop(hub); // the last anchor goes: the hub's support falls, and each watcher's with it
     let _ = lithia::test::live_nodes().await;
-    let released: Vec<usize> = events().lock().unwrap()[before..]
+    let falls: Vec<usize> = events().lock().unwrap()[before..]
         .iter()
-        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: sweep"))
-        .filter_map(|event: &Captured| event.text.split("released=").nth(1)?.split(' ').next()?.parse().ok())
+        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: falls"))
+        .filter_map(|event: &Captured| event.text.split("falls=").nth(1)?.split(' ').next()?.parse().ok())
         .collect();
-    assert!(released.iter().any(|count: &usize| *count >= WATCHERS), "sweeps let go of {released:?}");
+    assert!(falls.iter().any(|count: &usize| *count > WATCHERS), "falls reported: {falls:?}");
 }
 
 /// The rerun-rate threshold the tests run with, from `.cargo/config.toml`; `None` if another one is set.

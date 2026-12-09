@@ -7,7 +7,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicUsize, Mutex, MutexGuard};
+use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex, MutexGuard};
 use tokio::runtime::Handle;
 
 use crate::access::ports::PortSet;
@@ -319,13 +319,15 @@ pub(super) fn new_node<K: NodeValue>(
                 anchors: AtomicUsize::new(1),
                 captured: AtomicUsize::new(0),
                 support: Mutex::new(None),
-                let_go: AtomicBool::new(false),
+                edges: AtomicU64::new(0),
+                blocked: AtomicU64::new(0),
+                // Its handle anchors it until `node!` returns.
+                flags: AtomicU32::new(crate::lifetime::support::flags::LIVE),
                 scoped: AtomicBool::new(false),
                 supportable,
                 held_by: Mutex::new(None),
                 writers: Mutex::new(Vec::new()),
                 lease: Mutex::new(if kind == Kind::AsyncSource { captured.2.clone() } else { None }),
-                mark: crate::lifetime::support::Mark::default(),
             },
             keyed: KeyedState { key, inputs: Mutex::new(inputs), undecided: AtomicBool::new(false) },
             diag: DiagState::new(warn_first_run),
@@ -349,6 +351,7 @@ pub(super) fn new_node<K: NodeValue>(
         let mut guard: SchedGuard<'_> = creator.header().lock_sched();
         if !guard.closed {
             *erased.header().lifetime.held_by.lock() = Some(Arc::downgrade(creator));
+            crate::lifetime::support::joined(erased.header(), creator.header());
         }
         let alike: Vec<NodeRef> = guard.note_created(&erased, keyed);
         drop(guard);

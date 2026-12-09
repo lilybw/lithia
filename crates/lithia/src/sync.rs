@@ -120,6 +120,11 @@ macro_rules! atomic {
             }
 
             #[inline]
+            pub(crate) fn fetch_or(&self, value: $value, order: Ordering) -> $value {
+                self.0.fetch_or(value, order)
+            }
+
+            #[inline]
             pub(crate) fn fetch_max(&self, value: $value, order: Ordering) -> $value {
                 self.0.fetch_max(value, order)
             }
@@ -284,3 +289,11 @@ macro_rules! thread_local_shim {
 }
 
 pub(crate) use thread_local_shim as thread_local;
+
+/// Lets other threads run while this one waits for one of them: std's, or loom's under `--cfg lithia_loom`.
+pub(crate) fn yield_now() {
+    #[cfg(not(lithia_loom))]
+    std::thread::yield_now();
+    #[cfg(lithia_loom)]
+    loom::thread::yield_now();
+}
