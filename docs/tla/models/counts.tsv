@@ -59,6 +59,8 @@ MCGenerator	60329	50	ci
 MCGenerator/25	22079	25	quick
 MCKeyed	53870	24	ci
 MCKeyed/8	6228	8	quick
+MCKeyedCounted	46078	33	ci
+MCKeyedCounted/14	27929	14	quick
 MCKeyedFast	87730	24	ci
 MCKeyedFast/8	5996	8	quick
 MCKeyedRerun	16689	51	ci
@@ -67,6 +69,7 @@ MCLanding	11202	37	ci
 MCLanding/30	10048	30	quick
 MCLateChild	13842	19	ci
 MCLateChild/8	7999	8	quick
+MCLateChildCounted	13843	16	quick
 MCLateChildFast	12695	17	ci
 MCLateChildFast/8	7152	8	quick
 MCOutputsFail	2352	27	quick
@@ -107,6 +110,9 @@ MCSharedTarget	180238	52	ci
 MCSharedTarget/30	24948	30	quick
 MCShutdown	398	32	quick
 MCSkip	2840	16	quick
+MCSkipCounted	1958	16	quick
+MCTrialRise	11662	53	quick
+MCTrialTrial	2175	33	quick
 MCWhole	580831	70	ci
 MCWhole/25	21859	25	quick
 MCWriteBack	335	50	quick

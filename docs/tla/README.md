@@ -593,7 +593,16 @@ commits after the item is kept until the next emit.
   torn-down ghosts for parents is disposed of at once, and one created under a torn-down creator is held
   by neither its creator nor support; a node linked to a ghost after the walk, before the ghost was torn
   down, is handled by that teardown: disposed of with it if all its parents are ghosts, swept as a
-  survivor otherwise.
+  survivor otherwise;
+- with `Counted`, design option B of `research/ownership` in place of sweeps: a support count per node,
+  changed atomically, and crossings of zero made under the node's own lock, which gather a ±1 for each
+  node the node's edges reach, made after the lock; the marks *written above* and *writes below*,
+  spread at a writer's registration and inherited at creation; candidates, and trials at the end of an
+  operation that claim looped nodes by their marks, read their counts twice and let go of what only the
+  walk counts; increments into claimed nodes that leave a flag for the trial to carry out. A handle from
+  a rise, a creation or a lease's end is the caller's once that operation's crossings are made, and an
+  anchor added onto a rise not done waits for it. Off in the models above `MCTrialRise` in the table,
+  which keep their counts. What it found is in `research/ownership/counted-model/README.md`.
 
 A sweep reads anchor counts while other threads drop handles, so it may count any anchor that fell
 during it. Not modelled: values and scheduling (in `Scheduling.tla`). The loom models and the edge
@@ -613,6 +622,9 @@ tests cover those.
 | `OrphansDisposed` | Once lithia has nothing left to do, a node whose parents are all ghosts is a ghost too. |
 | `Terminates` | Under weak fairness, every behaviour reaches a state with nothing left to do. Checked as `Progress` and `Acyclic` together, which imply it. |
 | `Progress` | Every state is quiescent or lithia has a step left (`ENABLED <<Internal>>_vars`; outside steps are not fair, so they do not count). |
+| `CountsMatch` | With `Counted`: once lithia has nothing left to do, every count is its anchor plus its in-edges from supported nodes, and every node's state follows its count. |
+| `SupportExact` | With `Counted`: once lithia has nothing left to do, the supported nodes are exactly those an anchor reaches. |
+| `LastRefSound` | A node support's self-reference would hold loses its last strong reference only when no anchor reaches it. |
 | `Acyclic` | Under `Unfair`, the spec without fairness, no behaviour changes the state forever: the state graph has no cycle. With `Progress`, a fair behaviour ends quiescent and stays so. |
 
 ### Models
@@ -629,6 +641,9 @@ tests cover those.
 | `MCFastRise` | A source `a` and an effect `e` on it that only support holds: `a`'s last handle drops while two threads clone `a` from `e`'s body, one rising from zero without the lock and one adding onto that rise. | 1 211 |
 | `MCSkip` | A source `a`, an effect `p` on it and an effect `m` on `p`: `a`'s and `m`'s last handles drop on two threads, so `m`'s fall may skip its sweep while `a`'s sweep lets go of `p`. | 2 840 |
 | `MC…Fast` | Each model above `MCFastRise` with `FastRise` and `SkipSupported` on: `MCReturnFast` 36 236, `MCWriterFast` 91 167, `MCGenerationFast` 101 780, `MCScopedFast` 117 418, `MCKeyedFast` 87 730, `MCDisposalFast` 93 074, `MCLateChildFast` 12 695. | 540 100 |
+| `MCTrialRise` | With `Counted`: a source `a` and an effect `e` on `a` that writes `a`, a support loop; one thread drops `a`'s last handle and runs the trial, the other clones `a` out of `e`'s body or creates an effect on `a` at any point of it. | 11 662 |
+| `MCTrialTrial` | With `Counted`: the same loop, `a`'s and `e`'s last handles dropped on two threads, so two trials meet. | 2 175 |
+| `MC…Counted` | Each graph above `MC…Fast` with `Counted`: `MCSkipCounted` 1 958, `MCLateChildCounted` 13 843, `MCKeyedCounted` 46 078. `MCFastRiseCounted` and `MCDisposalCounted` fail `LetGoSound`; `MCReturnCounted`, `MCWriterCounted`, `MCGenerationCounted` and `MCScopedCounted` fail `LastRefSound` (not recorded; see below). | 61 879 |
 
 ### Findings
 
@@ -706,6 +721,14 @@ and each base model's rule on its `…Fast` twin, which exists to show that `Fas
 | A run's end sweeps the holdover it releases | `NoLeak` | `MCKeyedFast` | 37 575, 19 s |
 | Creation holds no ghost | `GhostsReleased` | `MCDisposalFast` | 9 623, 5 s |
 | A teardown disposes of a late child whose parents are all ghosts | `OrphansDisposed` | `MCLateChildFast` | 725, 2 s |
+
+Modelling counted support (option B of `research/ownership`, 2026-12-09) before it is built found that
+it loses nodes: a rise and a fall of one node on two threads can leave the rise's ±1s on the falling
+thread's worklist after the rising operation has returned its handle, and a later fall frees an effect the
+rise reaches (`LastRefSound`, `MCReturnCounted`, 18 states; also `MCWriterCounted`,
+`MCGenerationCounted`, `MCScopedCounted`). Rules that read or wait on one node do not close it; the
+sweep lock does. Five rules the model needed on the way, and the trace, are in
+`research/ownership/counted-model/README.md`.
 
 A creator's next run sweeping the members it releases fails nothing in `MCGeneration` or
 `MCGenerationFast` (68 491 and 90 428 states): the released node's parent is its creator's parent,
