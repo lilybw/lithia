@@ -43,7 +43,7 @@ crate::sync::thread_local! {
 }
 
 /// An operation that drops references; its support settles when the outermost one ends, and the
-/// payloads that frees are queued together once it has.
+/// payloads that frees drop together once it has.
 pub(crate) struct Operation {
     _drops: crate::lifetime::drops::DropBatch,
 }

@@ -614,7 +614,7 @@ impl Future for Runner {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this: &mut Runner = self.get_mut();
-        // Its runs' deferred drops are queued together when the poll ends (spec §10.3).
+        // Its runs' deferred drops run together when the poll ends (spec §10.3).
         let _drops: crate::lifetime::drops::DropBatch = crate::lifetime::drops::gather();
         match open(this.runtime) {
             Some(open) => open.run(cx, &mut this.queue, None),

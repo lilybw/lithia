@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Deferred drops: values and bodies never drop inside the scheduling protocol (spec §10.3).
+//! Deferred drops: values and bodies never drop inside the scheduling protocol. They drop on the thread
+//! that let them go, where it first holds no lithia lock: at the end of its outermost operation or step,
+//! or of the `update`, `modify` or `equals` closure that operation ran in (spec §10.3).
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
@@ -15,14 +17,15 @@ use crate::run::PanicPayload;
 crate::sync::thread_local! {
     static RELEASING: Cell<bool> = const { Cell::new(false) };
     static PENDING_PARENTS: RefCell<Vec<NodeRef>> = const { RefCell::new(Vec::new()) };
+    static BAG: RefCell<Bag> = const { RefCell::new(Bag { depth: 0, parcels: Vec::new(), dropping: false }) };
 }
 
-/// Payload drops queued on the drop threads and not yet run.
-#[allow(clippy::disallowed_types)] // counts for test support; loom models drop inline
+/// Payload drops gathered and not yet run, on any thread.
+#[allow(clippy::disallowed_types)] // counts for test support only
 static QUEUED: crate::sync::Padded<std::sync::atomic::AtomicUsize> =
     crate::sync::Padded(std::sync::atomic::AtomicUsize::new(0));
 
-/// Number of payload drops queued and not yet run.
+/// Number of payload drops gathered and not yet run.
 pub(crate) fn queued() -> usize {
     QUEUED.load(std::sync::atomic::Ordering::SeqCst)
 }
@@ -62,126 +65,126 @@ pub(crate) fn drops_inline<K: 'static>() -> bool {
     .contains(&id)
 }
 
-/// Drops `payload` on lithia's drop threads, in its node's runtime context.
-pub(crate) fn drop_later<T: Send + 'static>(payload: T, runtime: Option<&Handle>) {
-    // Loom models have no drop threads: drops run inline, still outside every lock.
-    #[cfg(lithia_loom)]
-    {
-        let _ = runtime;
-        run_drop(Some(Box::new(payload)));
-    }
-    #[cfg(not(lithia_loom))]
-    drop_on_pool(payload, runtime);
-}
-
 /// A value or body on its way to be dropped, type-erased.
 type Payload = Box<dyn Any + Send>;
 
-/// Deferred drops gathered on this thread while a gather is open, as one parcel per runtime, so a
-/// runtime's handle is cloned once per parcel rather than once per payload.
-#[cfg(not(lithia_loom))]
+/// Deferred drops gathered on this thread, as one parcel per runtime, so a runtime's handle is cloned
+/// once per parcel rather than once per payload.
 struct Bag {
     depth: u32,
     parcels: Vec<Parcel>,
-    held: usize,
-}
-
-#[cfg(not(lithia_loom))]
-std::thread_local! {
-    static BAG: RefCell<Bag> = const { RefCell::new(Bag { depth: 0, parcels: Vec::new(), held: 0 }) };
-}
-
-/// Most payloads a gather holds before handing them on, so a long step keeps its garbage bounded.
-#[cfg(not(lithia_loom))]
-const BAG_LIMIT: usize = 64;
-
-/// Gathers this thread's deferred drops while alive, then queues them as one task per runtime;
-/// counts on this thread, so it is not `Send`.
-pub(crate) struct DropBatch {
-    #[cfg(not(lithia_loom))]
-    counted: bool,
-    _thread: std::marker::PhantomData<*const ()>,
-}
-
-/// Opens a drop gather on this thread; batches nest, and the outermost one hands the drops on.
-pub(crate) fn gather() -> DropBatch {
-    #[cfg(not(lithia_loom))]
-    return DropBatch {
-        counted: BAG.try_with(|bag: &RefCell<Bag>| bag.borrow_mut().depth += 1).is_ok(),
-        _thread: std::marker::PhantomData,
-    };
-    #[cfg(lithia_loom)]
-    return DropBatch { _thread: std::marker::PhantomData };
-}
-
-impl Drop for DropBatch {
-    fn drop(&mut self) {
-        #[cfg(not(lithia_loom))]
-        if self.counted {
-            let parcels: Vec<Parcel> = BAG
-                .try_with(|bag: &RefCell<Bag>| {
-                    let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
-                    bag.depth -= 1;
-                    if bag.depth > 0 {
-                        return Vec::new();
-                    }
-                    bag.held = 0;
-                    std::mem::take(&mut bag.parcels)
-                })
-                .unwrap_or_default();
-            parcels.into_iter().for_each(pool::post);
-        }
-    }
-}
-
-#[cfg(not(lithia_loom))]
-fn drop_on_pool<T: Send + 'static>(payload: T, runtime: Option<&Handle>) {
-    QUEUED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let mut loose: Option<Payload> = Some(Box::new(payload));
-    let full: Option<Vec<Parcel>> = BAG
-        .try_with(|bag: &RefCell<Bag>| {
-            let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
-            if bag.depth == 0 {
-                return None;
-            }
-            let payload: Payload = loose.take()?;
-            let id: Option<tokio::runtime::Id> = runtime.map(Handle::id);
-            match bag.parcels.iter_mut().find(|parcel: &&mut Parcel| parcel.runtime.as_ref().map(Handle::id) == id) {
-                Some(parcel) => parcel.payloads.push(payload),
-                None => bag.parcels.push(Parcel { runtime: runtime.cloned(), payloads: vec![payload] }),
-            }
-            bag.held += 1;
-            (bag.held >= BAG_LIMIT).then(|| {
-                bag.held = 0;
-                std::mem::take(&mut bag.parcels)
-            })
-        })
-        .ok()
-        .flatten();
-    if let Some(payload) = loose {
-        pool::post(Parcel { runtime: runtime.cloned(), payloads: vec![payload] });
-    }
-    full.into_iter().flatten().for_each(pool::post);
+    /// Gathered drops are running on this thread: what they gather joins the run.
+    dropping: bool,
 }
 
 /// Payloads of one runtime on their way to be dropped, each under its own `catch_unwind`.
-#[cfg(not(lithia_loom))]
 struct Parcel {
     runtime: Option<Handle>,
     payloads: Vec<Payload>,
 }
 
-#[cfg(not(lithia_loom))]
+/// Drops `payload` on this thread, in its node's runtime context, once the thread holds no lithia
+/// lock: at once outside every gather and closure, otherwise where the last of them ends.
+pub(crate) fn drop_later<T: Send + 'static>(payload: T, runtime: Option<&Handle>) {
+    QUEUED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let mut loose: Option<Payload> = Some(Box::new(payload));
+    let _ = BAG.try_with(|bag: &RefCell<Bag>| {
+        let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
+        let Some(payload) = loose.take() else {
+            return;
+        };
+        let id: Option<tokio::runtime::Id> = runtime.map(Handle::id);
+        match bag.parcels.iter_mut().find(|parcel: &&mut Parcel| parcel.runtime.as_ref().map(Handle::id) == id) {
+            Some(parcel) => parcel.payloads.push(payload),
+            None => bag.parcels.push(Parcel { runtime: runtime.cloned(), payloads: vec![payload] }),
+        }
+    });
+    match loose {
+        // This thread is shutting down: its gathers are gone with it.
+        Some(payload) => Parcel { runtime: runtime.cloned(), payloads: vec![payload] }.run(),
+        None => run_gathered(),
+    }
+}
+
+/// Gathers this thread's deferred drops while alive, then runs them; counts on this thread, so it is
+/// not `Send`.
+pub(crate) struct DropBatch {
+    counted: bool,
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+/// Opens a drop gather on this thread; gathers nest, and the outermost one runs the drops.
+pub(crate) fn gather() -> DropBatch {
+    DropBatch {
+        counted: BAG.try_with(|bag: &RefCell<Bag>| bag.borrow_mut().depth += 1).is_ok(),
+        _thread: std::marker::PhantomData,
+    }
+}
+
+impl Drop for DropBatch {
+    fn drop(&mut self) {
+        if !self.counted {
+            return;
+        }
+        let outermost: bool = BAG
+            .try_with(|bag: &RefCell<Bag>| {
+                let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
+                bag.depth -= 1;
+                bag.depth == 0
+            })
+            .unwrap_or(false);
+        if outermost {
+            run_gathered();
+        }
+    }
+}
+
+/// Runs the drops this thread gathered, unless a gather or a closure is still open, or they are
+/// running already; what they gather in turn runs in the same loop, so drops never recurse.
+pub(crate) fn run_gathered() {
+    if crate::context::in_closure() {
+        // The closure's caller holds the node's write lock or its value: its end runs them.
+        return;
+    }
+    let started: bool = BAG
+        .try_with(|bag: &RefCell<Bag>| {
+            let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
+            if bag.depth > 0 || bag.dropping || bag.parcels.is_empty() {
+                return false;
+            }
+            bag.dropping = true;
+            true
+        })
+        .unwrap_or(false);
+    if !started {
+        return;
+    }
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            let _ = BAG.try_with(|bag: &RefCell<Bag>| bag.borrow_mut().dropping = false);
+        }
+    }
+    let _reset: Reset = Reset;
+    loop {
+        let parcels: Vec<Parcel> =
+            BAG.try_with(|bag: &RefCell<Bag>| std::mem::take(&mut bag.borrow_mut().parcels)).unwrap_or_default();
+        if parcels.is_empty() {
+            break;
+        }
+        parcels.into_iter().for_each(Parcel::run);
+    }
+}
+
 impl Parcel {
     fn run(self) {
         // In the runtime's context, so a `Drop` may spawn tasks on it (spec §10.3).
         let _context: Option<tokio::runtime::EnterGuard<'_>> = self.runtime.as_ref().map(Handle::enter);
-        // What these drops free in turn, such as nodes whose last handle a value held, goes together.
-        let _drops: DropBatch = gather();
         for payload in self.payloads {
-            run_drop(Some(payload));
+            // Outside any run's batch: a `Drop` that writes nodes is detached work (spec §7.4).
+            crate::context::unframed(|| run_drop(Some(payload)));
             let before: usize = QUEUED.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-            debug_assert!(before > 0, "lithia: more deferred drops ran than were queued");
+            debug_assert!(before > 0, "lithia: more deferred drops ran than were gathered");
         }
     }
 }
@@ -190,144 +193,6 @@ fn run_drop(payload: Option<Payload>) {
     let outcome: Result<(), PanicPayload> = catch_unwind(AssertUnwindSafe(move || drop(payload)));
     if let Err(panic) = outcome {
         crate::diag::drop_panicked(&crate::run::panic_message(&*panic));
-    }
-}
-
-/// lithia's drop threads: one at first, and another whenever the queue has made no progress for
-/// `STALL` or outgrows them, so a `Drop` that blocks holds up only the drops queued behind it (spec §10.3).
-#[cfg(not(lithia_loom))]
-#[allow(clippy::disallowed_types)] // lithia's own threads, absent from loom builds
-mod pool {
-    use std::collections::VecDeque;
-    use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
-    use std::time::Duration;
-
-    use super::Parcel;
-
-    /// How long a queue may wait with no parcel taken before another thread joins.
-    const STALL: Duration = Duration::from_millis(10);
-    /// How long a drop thread beyond the first waits for work before it ends.
-    const KEEP_ALIVE: Duration = Duration::from_secs(10);
-    /// Parcels queued per drop thread beyond which another joins.
-    const BACKLOG: usize = 4;
-    /// Most drop threads at once.
-    const MOST: usize = 64;
-
-    struct State {
-        queue: VecDeque<Parcel>,
-        threads: usize,
-        idle: usize,
-        /// Parcels taken so far, which the watcher reads as progress.
-        taken: u64,
-        watching: bool,
-        watcher: bool,
-    }
-
-    struct Pool {
-        state: Mutex<State>,
-        work: Condvar,
-        watch: Condvar,
-    }
-
-    static POOL: LazyLock<Pool> = LazyLock::new(|| Pool {
-        state: Mutex::new(State {
-            queue: VecDeque::new(),
-            threads: 0,
-            idle: 0,
-            taken: 0,
-            watching: false,
-            watcher: false,
-        }),
-        work: Condvar::new(),
-        watch: Condvar::new(),
-    });
-
-    fn lock() -> MutexGuard<'static, State> {
-        POOL.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Queues `parcel`; wakes an idle thread, or, with none, starts the first or watches the queue.
-    pub(super) fn post(parcel: Parcel) {
-        let mut state: MutexGuard<'static, State> = lock();
-        state.queue.push_back(parcel);
-        if state.idle > 0 {
-            POOL.work.notify_one();
-        } else if state.threads == 0 {
-            start_worker(&mut state);
-        } else {
-            arm(&mut state);
-        }
-    }
-
-    /// Has the watcher watch the queue, which no idle thread will take from.
-    fn arm(state: &mut State) {
-        if state.watching {
-            return;
-        }
-        state.watching = true;
-        if state.watcher {
-            POOL.watch.notify_one();
-        } else {
-            let started: std::io::Result<std::thread::JoinHandle<()>> =
-                std::thread::Builder::new().name("lithia-drop-watch".to_string()).spawn(watch);
-            // Without a watcher the running threads carry on; the next backlog tries again.
-            state.watcher = started.is_ok();
-            state.watching = state.watcher;
-        }
-    }
-
-    fn start_worker(state: &mut State) {
-        match std::thread::Builder::new().name("lithia-drop".to_string()).spawn(work) {
-            Ok(_) => state.threads += 1,
-            Err(error) if state.threads == 0 => panic!("lithia: cannot start a drop thread: {error}"),
-            // The threads running carry on; the watcher tries again after the next stall.
-            Err(_) => {}
-        }
-    }
-
-    fn work() {
-        let mut state: MutexGuard<'static, State> = lock();
-        loop {
-            if let Some(parcel) = state.queue.pop_front() {
-                state.taken += 1;
-                if !state.queue.is_empty() && state.idle == 0 {
-                    arm(&mut state);
-                }
-                drop(state);
-                parcel.run();
-                state = lock();
-                continue;
-            }
-            state.idle += 1;
-            let waited: std::sync::WaitTimeoutResult;
-            (state, waited) = POOL.work.wait_timeout(state, KEEP_ALIVE).unwrap_or_else(PoisonError::into_inner);
-            state.idle -= 1;
-            if waited.timed_out() && state.queue.is_empty() && state.threads > 1 {
-                state.threads -= 1;
-                return;
-            }
-        }
-    }
-
-    /// Starts a drop thread whenever a backlog makes no progress for `STALL`, or outgrows the threads.
-    fn watch() {
-        let mut state: MutexGuard<'static, State> = lock();
-        loop {
-            while !state.watching {
-                state = POOL.watch.wait(state).unwrap_or_else(PoisonError::into_inner);
-            }
-            let taken: u64 = state.taken;
-            (state, _) = POOL.watch.wait_timeout(state, STALL).unwrap_or_else(PoisonError::into_inner);
-            if state.queue.is_empty() {
-                state.watching = false;
-                continue;
-            }
-            let stuck: bool = state.taken == taken && state.idle == 0;
-            let behind: bool = state.queue.len() > state.threads * BACKLOG;
-            if (stuck || behind) && state.threads < MOST {
-                start_worker(&mut state);
-            }
-        }
     }
 }
 

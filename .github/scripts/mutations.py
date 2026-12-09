@@ -173,11 +173,11 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_parent_and_its_child_drop_their_last_handles_at_once",
     ),
     Mutation(
-        "D1", "The drop threads' watcher never adds a thread, so a blocked drop holds up those behind it",
+        "D1", "Drops a closure's operations gathered running under its write lock",
         "crates/lithia/src/lifetime/drops.rs",
-        "            if (stuck || behind) && state.threads < MOST {\n",
-        "            if false && (stuck || behind) && state.threads < MOST {\n",
-        "edge", "a_drop_that_blocks_holds_up_no_later_drop",
+        "    if crate::context::in_closure() {\n",
+        "    if false {\n",
+        "edge", "a_drop_inside_an_update_closure_runs_once_its_write_lock_is_released",
     ),
     Mutation(
         "D2", "A plain source whose values have drop glue taking no runtime", "crates/lithia/src/expand/create.rs",
