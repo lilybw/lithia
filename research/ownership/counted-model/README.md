@@ -211,6 +211,9 @@ Kept as code in `.github/scripts/tla_mutations.py`.
 | L30 A crossing reads the count under the node's lock | `LetGoSound` | `MCFastRiseCounted` (`CountsMatch` on `MCReturnCounted`) | 1 374, 4 s |
 | L31 A trial cut short by a flag makes its candidates candidates again | `NoLeak` | `MCTrialWriter` | 850, 3 s |
 
+The quick tier (`tla_mutations.py --tier quick`) catches L23 and L30, and the trial rules on the trial models it runs whole, but not L26, whose
+`LastRefSound` lies deeper than `MCReturnCounted/12` goes; the full models catch it.
+
 Three rules fail nothing. Each is redundant rather than under-checked:
 
 - **H2's help (L24, L25).** Once every rise finishes the lagging cascades below what it raised before its
