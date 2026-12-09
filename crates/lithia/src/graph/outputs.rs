@@ -200,17 +200,13 @@ pub struct OutputDecl(pub(crate) Arc<dyn AnyOutput>, pub(crate) u32);
 /// Declares the output `out`: its first value `init`, none where its body's creation run emits
 /// it; `never_pending` where every run emits it; its comparator from `options` (spec §3.7).
 #[doc(hidden)]
-pub fn output_decl<T, I>(
+pub fn output_decl<T: NodeValue>(
     out: Out<T>,
     init: Option<T>,
     never_pending: bool,
     options: crate::options::Options<T>,
-    implicit: I,
-) -> OutputDecl
-where
-    T: NodeValue,
-    I: FnOnce(crate::options::Implicit<T>) -> Option<Equals<T>>,
-{
+    implicit: crate::options::PickEquals<T>,
+) -> OutputDecl {
     let options: crate::options::Options<T> = options.or_implicit(implicit);
     let cell: OutputCell<T> = OutputCell {
         value: ArcCell::new(init.map(Arc::new)),
