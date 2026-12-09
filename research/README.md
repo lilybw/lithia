@@ -19,6 +19,9 @@ Running: rc.3's optimizations, on `research/rc3-optimizations/main`.
 
 ## Starting a round
 
+An optimization round follows [the optimization protocol](OPTIMIZATION_PROTOCOL.md), from the survey of
+its base to the summaries that close it.
+
 [profiling](profiling/README.md) is not a round but every round's start: one command that profiles an
 engine on lithia-bench's cases, draws where its time goes, and compares two engines.
 
