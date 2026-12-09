@@ -44,6 +44,9 @@ case, not an edge case, and no topological order may be assumed to find it.
   rounds decided.
 - `design/options.md`: the options for both questions, against lithia's guarantees, its cases and lita's
   needs; a recommendation, for the maintainer to decide.
+- `counted-model/`: option B in `Lifetimes.tla` (branch `research/ownership/counted-model`). B as designed
+  loses nodes: a rise absorbed by another thread's crossing returns its handle before that thread's ±1s
+  arrive, and a fall frees an effect the risen node reaches (`MCReturnCounted`, 18 states).
 
 ## Decided (the maintainer, 2026-12-05, evening)
 
