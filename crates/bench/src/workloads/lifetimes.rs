@@ -4,8 +4,10 @@
 //! Lifetimes (spec §10): effects held by their handles or by support, the sweep that lets go of a
 //! hub's effects when its last handle drops, last-handle drops on supported nodes, and freeing.
 
-use super::graphs::copy;
+use super::graphs::{Mesh, copy};
 use super::{Node, source};
+use crate::cases::{self, Case, HUB, MESH, STORES};
+use crate::measure::{self, Stats};
 use lithia::{DerivedNode, SourceNode, node};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -140,4 +142,85 @@ pub async fn churn(cycles: u64) {
         lithia::flush().await;
         drop(hub);
     }
+}
+
+/// Case `write-loop`: 1 000 stores, each with a handle-less synchronizer on its `id` that writes its
+/// `name` (a path, for even ones) or its `name` and `id` (a loop), read and then let go of.
+pub async fn write_loop(case: &'static Case) -> Stats {
+    measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
+        let mut stores = Vec::with_capacity(STORES as usize);
+        for k in 0..STORES {
+            let user = node!(id: i + k, name: 0u64, age: 0u64);
+            if k % 2 == 0 {
+                node!(|user.id| {
+                    let id: u64 = *user.id.get();
+                    user.name.set(cases::synced(id));
+                });
+            } else {
+                // The server's id is the one asked for, so the write-back never happens; the edge is there.
+                node!(|user.id| {
+                    let id: u64 = *user.id.get();
+                    let (server, name): (u64, u64) = (id, cases::synced(id));
+                    if server != id {
+                        user.id.set(server);
+                    }
+                    user.name.set(name);
+                });
+            }
+            stores.push(user);
+        }
+        lithia::flush().await;
+        let mut names: u64 = 0;
+        for user in &stores {
+            names += *user.name.get();
+        }
+        names
+    })
+    .await
+}
+
+/// Case `hub-drop`: a hub and 10 000 handle-less watchers of it, run once, then let go of with the hub.
+pub async fn hub_drop(case: &'static Case) -> Stats {
+    let seen: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
+        let hub: SourceNode<u64> = source(i);
+        for _ in 0..HUB {
+            let seen: Arc<AtomicU64> = seen.clone();
+            node!(|hub| {
+                seen.fetch_add(*hub.get(), Ordering::Relaxed);
+            });
+        }
+        lithia::flush().await;
+        drop(hub);
+        seen.swap(0, Ordering::Relaxed)
+    })
+    .await
+}
+
+/// Case `create-writer`: `create`, with a store and its loop synchronizer alive beside it.
+pub async fn create_writer(case: &'static Case) -> Stats {
+    let user = node!(id: 0u64, name: 0u64, age: 0u64);
+    node!(|user.id| {
+        let id: u64 = *user.id.get();
+        if id == u64::MAX {
+            user.id.set(0);
+        }
+        user.name.set(cases::synced(id));
+    });
+    lithia::flush().await;
+    let stats: Stats = super::creation::create(case).await;
+    drop(user);
+    stats
+}
+
+/// Case `mesh-create`: 16 sources bound to each other through captured `Vec`s, written once, read
+/// and dropped.
+pub async fn mesh_create(case: &'static Case) -> Stats {
+    measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
+        let mesh: Mesh = Mesh::new(MESH as usize);
+        mesh.nodes[0].set(i);
+        lithia::flush().await;
+        mesh.nodes.iter().map(|node: &SourceNode<u64>| *node.get()).sum()
+    })
+    .await
 }

@@ -5,6 +5,8 @@
 //! then iterations timed one by one for the tail, and iterations whose allocations are counted.
 
 pub mod allocations;
+#[cfg(feature = "counters")]
+pub mod counters;
 pub mod environment;
 
 pub use allocations::{ALLOCATOR, Allocator, Counting};

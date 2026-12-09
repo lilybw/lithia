@@ -9,19 +9,22 @@ share grows, or a phase stops meaning what its name says, update them here.
 
 # Every case the harness has, in its order; `--cases` picks others.
 CASES: list[str] = ["deep", "broad", "diamonds", "tree", "avoidable", "create", "parallel", "store", "store-all",
-                    "store-split", "store-projections", "store-create", "cell", "store-outputs", "cell-outputs"]
+                    "store-split", "store-projections", "store-create", "cell", "store-outputs", "cell-outputs",
+                    "write-loop", "hub-drop", "rerun-children", "create-writer", "mesh-create"]
 # A sample of every kind of work, for `--quick`.
 QUICK: list[str] = ["deep", "broad", "avoidable", "create", "store", "cell-outputs"]
 # Timed only: their point is several cores, which one traced core cannot show.
 TIMED_ONLY: set[str] = {"parallel"}
 # Short and long fixed iterations under callgrind, DHAT and the thread count; one iteration is their
 # difference, set-up and tear-down cancelled.
-COUNTS: dict[str, tuple[int, int]] = {"create": (5, 25), "store-create": (5, 25)}
+COUNTS: dict[str, tuple[int, int]] = {"create": (5, 25), "store-create": (5, 25), "create-writer": (5, 25),
+                                      "write-loop": (3, 13), "hub-drop": (2, 7), "rerun-children": (2, 7)}
 DEFAULT_COUNTS: tuple[int, int] = (10, 110)
 # Groups of cases the report weighs alike, by the kind of work each does.
 GROUPS: dict[str, list[str]] = {
     "runs along a graph": ["deep", "broad", "diamonds", "tree", "avoidable", "store-all", "store-projections"],
-    "creation and freeing": ["create", "store-create"],
+    "creation and freeing": ["create", "store-create", "create-writer"],
+    "letting go": ["write-loop", "hub-drop", "rerun-children", "mesh-create"],
     "ports and outputs": ["store", "store-split", "cell", "store-outputs", "cell-outputs"],
 }
 

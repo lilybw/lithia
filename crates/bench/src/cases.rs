@@ -27,6 +27,14 @@ pub const FIELDS: usize = 32;
 pub const READERS: u64 = 4;
 /// Fields in each point of the `fields` series, one reader each; 62 is lithia's most value ports.
 pub const FIELD_COUNTS: [u64; 7] = [1, 2, 4, 8, 16, 32, 62];
+/// Stores, each with its synchronizer, made and let go of per iteration in `write-loop`.
+pub const STORES: u64 = 1_000;
+/// Handle-less watchers of the hub in `hub-drop`.
+pub const HUB: u64 = 10_000;
+/// Children each run of the creator makes in `rerun-children`.
+pub const CHILDREN: u64 = 10_000;
+/// Sources bound to each other in `mesh-create`.
+pub const MESH: u64 = 16;
 
 /// One case: its name, what one iteration does, and the value it must observe after iteration `i`.
 pub struct Case {
@@ -112,6 +120,40 @@ pub static CASES: [Case; 15] = [
         expected: |i: u64| -> u64 { cell_sum(i, FIELDS as u64, READERS) },
     },
 ];
+
+/// lithia's own cases, which only its runner runs: lifetimes whose shapes the others' cases leave out.
+pub static ENGINE_CASES: [Case; 5] = [
+    Case {
+        name: "write-loop",
+        what: "Create 1 000 stores of three fields, each with a handle-less synchronizer reading its id: even ones write its name (a path), odd ones its name and, when it differs, its id (a loop); read the names and drop the stores, which lets all of it go.",
+        expected: |i: u64| -> u64 { (0..STORES).map(|k: u64| synced(i + k)).sum() },
+    },
+    Case {
+        name: "hub-drop",
+        what: "Create a hub and 10 000 handle-less watchers of it, let them run, and drop the hub, which lets them all go.",
+        expected: |i: u64| -> u64 { HUB * i },
+    },
+    Case {
+        name: "rerun-children",
+        what: "Write the parent of a node whose every run creates 10 000 handle-less children, releasing the 10 000 of its last run, and let the new ones run.",
+        expected: |_: u64| -> u64 { CHILDREN },
+    },
+    Case {
+        name: "create-writer",
+        what: "As create, with a store and its write-loop synchronizer alive elsewhere in the process.",
+        expected: |i: u64| -> u64 { i + CREATE },
+    },
+    Case {
+        name: "mesh-create",
+        what: "Create 16 sources bound to each other by effects that write all the others through a captured Vec, write one, read them all, and drop it all.",
+        expected: |i: u64| -> u64 { MESH * i },
+    },
+];
+
+/// The name a `write-loop` synchronizer fetches for `id`.
+pub fn synced(id: u64) -> u64 {
+    id + 1
+}
 
 /// The reader in `avoidable`: a threshold no written value crosses, so its value stays 0.
 pub fn cut(x: u64) -> u64 {
