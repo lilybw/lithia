@@ -116,6 +116,15 @@ complete once the round's combined experiment is measured.
   Guard variables worse: `cell` +2.4% instructions (O13's whole-read compare +384, R4's test +384,
   O11 +194), time within noise. Merging O12 into O11 made a plain source's write always filter; the models'
   telling delivery of a source is now wider than the engine's (noted in `docs/tla/README.md`).
+- **combine-children:** adopt subscriber-list (O20) on children-reserve and subnode-readers. On P (O16 + O11)
+  it saves 1 137 instructions a write in the filtered walk: `store` −4.6%, `cell` and `store-create` −3.4%,
+  `store-outputs` −2.3%, `cell-outputs` −2.0%, beyond noise; no case rises; `store-create` 19 allocations
+  fewer; time within noise. It meets its own 3% threshold but not its −4% to −8% estimate (15.5
+  instructions a skipped entry, not 5–8). The whole against `BASE`: `store` −40.0% (8.8 → 5.6 µs),
+  `store-outputs` −43.8% (8.9 → 5.5 µs), p99 at one CPU 21.3 → 7.2 and 11.6 → 6.8 µs. Not measured: the
+  list never shrinks (a node that once had 10 000 children keeps about 320 KB until freed), and compaction
+  is one O(n) pass. Merged with O11, O16's reserve reaches only `live`, so `store-all` keeps `BASE`'s 27
+  allocations a write; entries are 32 bytes, not 24.
 - **heavy-spread (O8):** rejected after the 16-core run: `parallel` at 8 CPUs ≈1.10×, within BASE's spread;
   no case moves beyond noise at any count (`heavy-spread/README.md`, On 16 cores).
 - **combine-subnode-path:** adopt tell-on-change (O12) and reader-stamp (R4), both, on subnode-readers and

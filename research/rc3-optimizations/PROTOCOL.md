@@ -213,4 +213,4 @@ changed, and run here first in round 1's dry run.
 | `heavy-spread` | measured on `cloud` and `minas-tirith` | reject | O8: the heavy mark spreads steps of any size (judged on many cores) |
 | `erased-bodies` | measured on `cloud` | adopted; re-time on a quiet machine | O22: a node's body type-erased early, compiled once |
 | `combine-subnode-path` | measured on `cloud` | adopt O12 and R4 | O12 then R4 on O11 and O13: telling only on change, a reader's told slot, on filtered releases and one version per node |
-| `combine-children` | running | — | O20 on O16 and O11: a subscriber list sized and walked once |
+| `combine-children` | measured on `cloud` | adopt O20 | O20 on O16 and O11: a subscriber list sized and walked once |
