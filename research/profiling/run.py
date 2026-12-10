@@ -122,7 +122,7 @@ def prepare(argv: list[str], chosen: Plan, ref: str | None, label: str, out: Pat
     (out / "raw").mkdir(parents=True, exist_ok=True)
     print(f"profile: {label} ({commit[:12]}), cases {', '.join(chosen.cases)}, CPUs {chosen.cpus}, "
           f"stages {', '.join(chosen.stages)}", flush=True)
-    binary: Path = harness(tree, name, work, "--mimalloc" in argv, chosen.lock)
+    binary: Path = harness(tree, name, work, "--mimalloc" in argv, chosen.lock, out / "bin")
     return Engine(label, ref, tree, commit, out, binary)
 
 

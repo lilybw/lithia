@@ -60,23 +60,24 @@ def workspace(tree: Path) -> str:
     return re.sub(r'path = "(crates/[\w-]+)"(?:, version = "[^"]*")?', engine_path, text)
 
 
-def harness(tree: Path, name: str, work: Path, mimalloc: bool, lock: Path | None) -> Path:
-    """lithia-bench's runner from this checkout, built in release with line tables on the engine at `tree`."""
+def harness(tree: Path, name: str, work: Path, mimalloc: bool, lock: Path | None, dest: Path) -> Path:
+    """lithia-bench's runner from this checkout, built in release with line tables on the engine at `tree`,
+    as `dest/name`. Runs sharing `work` take turns on `lock`, which covers the copy, the build and the binary."""
     copy: Path = work / "harness" / name
-    shutil.rmtree(copy, ignore_errors=True)
-    shutil.copytree(ROOT / "crates/bench", copy / "bench", ignore=shutil.ignore_patterns("target"))
-    (copy / "Cargo.toml").write_text(workspace(tree), encoding="utf-8", newline="\n")
-    # lithia-compare's lock, so lithia runs on the versions compare measures it with; Cargo drops the rest.
-    shutil.copy2(ROOT / "crates/compare/Cargo.lock", copy / "Cargo.lock")
     env: dict[str, str] = {**os.environ, "CARGO_TARGET_DIR": str(work / "build"),
                            "CARGO_PROFILE_RELEASE_DEBUG": "line-tables-only"}
     command: list[str] = ["cargo", "build", "--release", "-q", "-p", "lithia-bench", "--bin", "lithia-bench",
                           "--features", "tokio-full,mimalloc" if mimalloc else "tokio-full",
                           "--manifest-path", str(copy / "Cargo.toml")]
+    binary: Path = dest / f"{name}{EXE}"
     with held(lock):
+        shutil.rmtree(copy, ignore_errors=True)
+        shutil.copytree(ROOT / "crates/bench", copy / "bench", ignore=shutil.ignore_patterns("target"))
+        (copy / "Cargo.toml").write_text(workspace(tree), encoding="utf-8", newline="\n")
+        # lithia-compare's lock, so lithia runs on the versions compare measures it with; Cargo drops the rest.
+        shutil.copy2(ROOT / "crates/compare/Cargo.lock", copy / "Cargo.lock")
         if subprocess.run(command, cwd=copy, env=env).returncode != 0:
             sys.exit(f"profile: the harness failed to build on {tree}")
-    binary: Path = work / "bin" / f"{name}{EXE}"
-    binary.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(work / "build" / "release" / f"lithia-bench{EXE}", binary)
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(work / "build" / "release" / f"lithia-bench{EXE}", binary)
     return binary

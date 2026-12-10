@@ -201,5 +201,55 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(lines[-1].startswith("deep: 9.0 of its 10.0 allocations"), lines)
 
 
+class HarnessTest(unittest.TestCase):
+    def test_runs_sharing_work_touch_it_only_under_the_lock(self) -> None:
+        import contextlib
+        import shutil
+        import subprocess
+        from collections.abc import Iterator
+        from typing import Any
+        from unittest import mock
+
+        from suite import build
+
+        holding: list[bool] = [False]
+        outside: list[str] = []
+
+        @contextlib.contextmanager
+        def held(lock: Path | None) -> Iterator[None]:
+            holding[0] = True
+            try:
+                yield
+            finally:
+                holding[0] = False
+
+        def watched(name: str, real: Any) -> Any:
+            def call(*args: Any, **kwargs: Any) -> Any:
+                if not holding[0]:
+                    outside.append(name)
+                return real(*args, **kwargs)
+            return call
+
+        def built(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+            if not holding[0]:
+                outside.append("cargo")
+            work.joinpath("build", "release").mkdir(parents=True, exist_ok=True)
+            work.joinpath("build", "release", f"lithia-bench{build.EXE}").write_bytes(b"runner")
+            return subprocess.CompletedProcess([], 0)
+
+        with tempfile.TemporaryDirectory() as temp:
+            work: Path = Path(temp) / "work"
+            dest: Path = Path(temp) / "out" / "bin"
+            with mock.patch.object(build, "held", held), \
+                    mock.patch.object(subprocess, "run", built), \
+                    mock.patch.object(shutil, "rmtree", watched("rmtree", shutil.rmtree)), \
+                    mock.patch.object(shutil, "copytree", watched("copytree", shutil.copytree)), \
+                    mock.patch.object(shutil, "copy2", watched("copy2", shutil.copy2)):
+                binary: Path = build.harness(build.ROOT, "against-base", work, False, None, dest)
+            self.assertEqual(outside, [])
+            self.assertEqual(binary.parent, dest)
+            self.assertEqual(binary.read_bytes(), b"runner")
+
+
 if __name__ == "__main__":
     unittest.main()
