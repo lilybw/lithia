@@ -338,18 +338,18 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_change_read_as_it_lands_reaches_the_end_of_the_chain",
     ),
     Mutation(
-        "P1", "A release to a port reader carrying the parent's change whatever ports it changed (spec §7.6)",
+        "P1", "A release of a derived node to a port reader carrying the parent's change whatever ports it changed (spec §7.6)",
         "crates/lithia/src/graph/ports.rs",
         "                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }\n",
         "                if newest < carry && newest <= ran_at { carry } else { carry }\n",
-        "edge", "a_child_of_one_port_reruns_only_when_that_port_changes",
+        "edge", "a_child_of_a_derived_node_with_ports_reruns_only_when_its_port_changes",
     ),
     Mutation(
-        "P2", "Racing writes to two ports, the same: each port's reader runs again for the other's write",
+        "P2", "Racing writes into a derived node with two ports, the same: each port's reader runs again for the other's change",
         "crates/lithia/src/graph/ports.rs",
         "                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }\n",
         "                if newest < carry && newest <= ran_at { carry } else { carry }\n",
-        "loom", "racing_writes_to_two_ports_run_each_reader_once",
+        "loom", "racing_writes_into_a_derived_node_with_ports_run_each_reader_once",
     ),
     Mutation(
         "P3", "A port reader recovering from its parents' failure rerunning for a change of a port it does not read",
@@ -359,11 +359,12 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_recovered_child_ignores_changes_to_ports_it_does_not_read",
     ),
     Mutation(
-        "P4", "A release that changed no port a reader reads handing it the older change it saw, so its epoch joins the reader's run",
+        "P4", "A derived node's release that changed no port a reader reads handing it the older change it saw, so its epoch joins "
+        "the reader's run",
         "crates/lithia/src/graph/ports.rs",
         "                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }\n",
         "                newest.min(carry)\n",
-        "edge", "a_write_to_one_port_does_not_wait_for_a_reader_of_another",
+        "edge", "a_change_of_one_port_of_a_derived_node_does_not_wait_for_a_reader_of_another",
     ),
     Mutation(
         "P5", "A node with ports never stamping its reserved ports, so no status or failure reaches their readers",

@@ -73,6 +73,38 @@ async fn a_child_of_one_port_reruns_only_when_that_port_changes() {
     assert_eq!((count(&a), count(&b), count(&both)), (2, 2, 3), "no port changed");
 }
 
+/// A derived node's releases reach every child, so each child of it filters by the ports it reads
+/// (spec §7.6, Filtered releases).
+#[lithia::test]
+async fn a_child_of_a_derived_node_with_ports_reruns_only_when_its_port_changes() {
+    let input: SourceNode<(u32, u32)> = node!((0, 0));
+    let pair: DerivedNode<(u32, u32)> = node!(|input| *input.get(), __layer = two_ports);
+    let (a, b): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
+    let first: DerivedNode<u32> = node!(
+        |pair| {
+            a.fetch_add(1, Ordering::SeqCst);
+            pair.get().0
+        },
+        __layer = first_port
+    );
+    let second: DerivedNode<u32> = node!(
+        |pair| {
+            b.fetch_add(1, Ordering::SeqCst);
+            pair.get().1
+        },
+        __layer = second_port
+    );
+    lithia::flush().await;
+    assert_eq!((count(&a), count(&b)), (1, 1), "first runs");
+    input.set((0, 7));
+    lithia::flush().await;
+    assert_eq!((*first.get(), *second.get()), (0, 7));
+    assert_eq!((count(&a), count(&b)), (1, 2), "only the second port changed");
+    input.set((3, 7));
+    lithia::flush().await;
+    assert_eq!((count(&a), count(&b)), (2, 2), "only the first port changed");
+}
+
 #[lithia::test]
 async fn ports_filter_framed_releases_below_a_join() {
     // A join below the pair makes its region framed, not solo (spec §7.2, Framing).
@@ -232,6 +264,40 @@ async fn a_write_to_one_port_does_not_wait_for_a_reader_of_another() {
     open(&gate);
     lithia::flush().await;
     assert!(flushed, "the first port's write waited for the second port's reader");
+    assert_eq!((*pair.get(), *slow.get()), ((5, 1), 1));
+}
+
+/// As above, through a derived node with ports, whose releases reach every child: the reader of the
+/// other port settles its entry unchanged instead of joining its run (spec §7.6, Filtered releases).
+#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_of_one_port_of_a_derived_node_does_not_wait_for_a_reader_of_another() {
+    let input: SourceNode<(u32, u32)> = node!((0, 0));
+    let pair: DerivedNode<(u32, u32)> = node!(|input| *input.get(), __layer = two_ports);
+    let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let gate: Gate = Default::default();
+    let slow: DerivedNode<u32> = node!(
+        |pair| {
+            let value: u32 = pair.get().1;
+            if value > 0 {
+                started.store(true, Ordering::SeqCst);
+                tokio::task::block_in_place(|| wait(gate));
+            }
+            value
+        },
+        __layer = second_port
+    );
+    lithia::flush().await;
+    input.update(|(a, _): &(u32, u32)| (*a, 1));
+    lithia_test::until(|| started.load(Ordering::SeqCst)).await;
+    let other: SourceNode<(u32, u32)> = input.clone();
+    let written: tokio::task::JoinHandle<()> = tokio::spawn(async move {
+        other.update(|(_, b): &(u32, u32)| (5, *b));
+        lithia::flush().await;
+    });
+    let flushed: bool = tokio::time::timeout(Duration::from_secs(5), written).await.is_ok();
+    open(&gate);
+    lithia::flush().await;
+    assert!(flushed, "the first port's change waited for the second port's reader");
     assert_eq!((*pair.get(), *slow.get()), ((5, 1), 1));
 }
 
