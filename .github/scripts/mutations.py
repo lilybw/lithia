@@ -431,8 +431,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E5", "A source host-node comparing an emit as it is made, before a write that commits ahead of it",
         "crates/lithia/src/run/future.rs",
-        "                let derived: bool = typed.header.kind == crate::graph::node::Kind::Derived;\n",
-        "                let derived: bool = true;\n",
+        "            let derived: bool = typed.header.kind == crate::graph::node::Kind::Derived;\n",
+        "            let derived: bool = true;\n",
         "edge", "an_emit_replaces_a_write_made_before_its_poll_ended",
     ),
     Mutation(

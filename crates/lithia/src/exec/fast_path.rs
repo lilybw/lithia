@@ -99,9 +99,16 @@ crate::sync::thread_local! {
     static INLINE: RefCell<Inline> = const { RefCell::new(Inline::CLOSED) };
 }
 
+/// What a host holds on its fast path: the runs it runs next and the tokens it closes when its poll ends.
+type Aside = (VecDeque<WeakNodeRef>, Tokens);
+
 /// The fast path, open while a run or runner task is polled or a writer runs its own write; closes
 /// when dropped.
-pub(crate) struct Open(());
+pub(crate) struct Open {
+    /// What a host paused while its body polls holds, set aside until this one closes; none unless
+    /// this one opened inside such a body.
+    aside: Option<Aside>,
+}
 
 /// Opens the fast path for the task polled on this thread, which runs on `runtime`; `None`
 /// while one already is.
@@ -114,7 +121,10 @@ pub(crate) fn open(runtime: RuntimeKey) -> Option<Open> {
             }
             inline.open = true;
             inline.runtime = runtime;
-            Some(Open(()))
+            // Opened inside a body whose host's fast path is paused (`pause`): what that host holds waits aside.
+            let aside: Option<Aside> = (!(inline.next.is_empty() && inline.closes.is_empty()))
+                .then(|| (std::mem::take(&mut inline.next), std::mem::take(&mut inline.closes)));
+            Some(Open { aside })
         })
         .ok()
         .flatten()
@@ -319,13 +329,25 @@ fn spread(node: &NodeRef, held: usize, beats: usize) -> Option<usize> {
 
 impl Drop for Open {
     fn drop(&mut self) {
-        let (next, closes): (VecDeque<WeakNodeRef>, Tokens) = INLINE
+        let mut aside: Option<Aside> = self.aside.take();
+        let (mut next, mut closes): Aside = INLINE
             .try_with(|cell: &RefCell<Inline>| {
                 let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
                 inline.open = false;
-                (std::mem::take(&mut inline.next), std::mem::take(&mut inline.closes))
+                let own: Aside = (std::mem::take(&mut inline.next), std::mem::take(&mut inline.closes));
+                // The paused host's, back for when its body returns.
+                if let Some((next, closes)) = aside.take() {
+                    inline.next = next;
+                    inline.closes = closes;
+                }
+                own
             })
             .unwrap_or_default();
+        // This thread's fast path gone, the paused host's go on as if it had closed too.
+        if let Some((more, tokens)) = aside {
+            next.extend(more);
+            closes.append(tokens);
+        }
         // Runs still handed here, as after a panic, get tasks of their own.
         for weak in next {
             if let Some(node) = weak.upgrade() {
@@ -339,17 +361,22 @@ impl Drop for Open {
 /// The fast path closed while user code polls, so a body that blocks until runs finish never waits
 /// for runs only its own poll's end would start; reopened as it was when dropped.
 pub(crate) struct Paused {
-    saved: Option<Inline>,
+    /// The runtime of the host whose fast path it closed, if one was open.
+    saved: Option<RuntimeKey>,
     _thread: std::marker::PhantomData<*const ()>,
 }
 
 /// Closes the fast path of this thread, if open, until the guard drops. The runs the host holds
 /// wait for the body: bodies never wait on each other outside the graph (spec §11).
 pub(crate) fn pause() -> Paused {
-    let saved: Option<Inline> = INLINE
+    let saved: Option<RuntimeKey> = INLINE
         .try_with(|cell: &RefCell<Inline>| {
             let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
-            inline.open.then(|| std::mem::take(&mut *inline))
+            // Only the flag: what the host holds stays, set aside by any host opened meanwhile (`open`).
+            inline.open.then(|| {
+                inline.open = false;
+                inline.runtime
+            })
         })
         .ok()
         .flatten();
@@ -358,14 +385,12 @@ pub(crate) fn pause() -> Paused {
 
 impl Drop for Paused {
     fn drop(&mut self) {
-        if let Some(saved) = self.saved.take() {
+        if let Some(runtime) = self.saved.take() {
             let _ = INLINE.try_with(|cell: &RefCell<Inline>| {
                 let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
-                debug_assert!(
-                    !inline.open && inline.next.is_empty() && inline.closes.is_empty(),
-                    "lithia: the fast path was left open or holding runs while paused"
-                );
-                *inline = saved;
+                debug_assert!(!inline.open, "lithia: the fast path was left open while paused");
+                inline.open = true;
+                inline.runtime = runtime;
             });
         }
     }
@@ -409,6 +434,8 @@ impl Future for Writer {
             hand_over(&mut this.held);
             return Poll::Ready(());
         };
+        // Its runs' deferred drops are queued together when the poll ends, as a runner's are (spec §10.3).
+        let _drops: crate::lifetime::drops::DropBatch = crate::lifetime::drops::gather();
         let done: bool = crate::context::unframed(|| {
             let done: bool = open.run_writer(cx, &mut this.held);
             // Closes the runs' tokens, their nodes' references gone (spec §10.1).
@@ -505,7 +532,11 @@ fn keep(nodes: &[NodeRef]) -> bool {
                 let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
                 let fits: bool = inline.open && same_runtime(inline.runtime, runtime_of(&nodes[0]));
                 if fits {
-                    inline.next.extend(nodes.iter().map(Arc::downgrade));
+                    // Most steps ready one run, pushed as it is; more are sized for at once.
+                    match nodes {
+                        [node] => inline.next.push_back(Arc::downgrade(node)),
+                        _ => inline.next.extend(nodes.iter().map(Arc::downgrade)),
+                    }
                 }
                 fits
             })

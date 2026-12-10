@@ -84,7 +84,12 @@ impl Frame {
 
     /// Takes the batch, if anything was recorded; unlike `take_batch`, builds none otherwise.
     pub(crate) fn take_recorded(&self) -> Option<Batch> {
-        self.batch.borrow_mut().take()
+        let mut batch: RefMut<'_, Option<Batch>> = self.batch.borrow_mut();
+        // Tested first, so a frame that recorded nothing moves no batch out.
+        if batch.is_none() {
+            return None;
+        }
+        batch.take()
     }
 
     /// The batch being collected, made if nothing was recorded yet.
