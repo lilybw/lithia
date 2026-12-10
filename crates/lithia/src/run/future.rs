@@ -217,7 +217,12 @@ impl<K: NodeValue> RunFuture<K> {
         let host: bool = !typed.outputs.is_empty();
         let outcome: Outcome = context::entered(frame, || {
             // A host-node's emits are collected over the poll and publish at its end (spec §3.7 rule 2).
-            let sink: Option<crate::graph::outputs::Sink> = host.then(crate::graph::outputs::Sink::enter);
+            // A derived host-node's emits are compared as they are made, a source host-node's at the land,
+            // where a write from outside may have come before them (spec §3.7 rules 3, 4).
+            let sink: Option<crate::graph::outputs::Sink> = host.then(|| -> crate::graph::outputs::Sink {
+                let derived: bool = typed.header.kind == crate::graph::node::Kind::Derived;
+                crate::graph::outputs::Sink::enter(derived.then(|| node.clone()))
+            });
             let polled: Result<Polled<K>, PanicPayload> = {
                 let _paused: crate::exec::fast_path::Paused = crate::exec::fast_path::pause();
                 // A panic in the body ends the run and fails its node (spec §9.1).

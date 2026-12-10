@@ -421,6 +421,20 @@ MUTATIONS: list[Mutation] = [
         "        if false {",
         "edge", "an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached",
     ),
+    Mutation(
+        "E4", "A second emit of an output in one poll compared with the output's value, not with the emit before it",
+        "crates/lithia/src/graph/outputs.rs",
+        "            && collected.recorded & bit == 0\n",
+        "",
+        "edge", "the_later_of_two_emits_of_an_output_in_a_run_is_kept",
+    ),
+    Mutation(
+        "E5", "A source host-node comparing an emit as it is made, before a write that commits ahead of it",
+        "crates/lithia/src/run/future.rs",
+        "                let derived: bool = typed.header.kind == crate::graph::node::Kind::Derived;\n",
+        "                let derived: bool = true;\n",
+        "edge", "an_emit_replaces_a_write_made_before_its_poll_ended",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
