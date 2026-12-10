@@ -137,3 +137,13 @@ complete once the round's combined experiment is measured.
 - **record-size (R3):** adopt with its 1 000-byte bound ignored: on the combined branch the record is 1 024
   bytes (subnode-readers' wider subscriber entries, lock-free-reads' value cell). Node size is a round of its
   own, `research/node-size`.
+
+## Adopted (2026-12-10)
+
+`verify/rc3-adoption` merged into `research-and-development` as `4242d12`, after the full verification: CI on
+every platform, the extended run (loom at bound 4 with and without the fast path, Miri, stress, the kept
+mutations), every TLA+ model at its recorded count (61 of 61) and every TLA+ mutation as expected (102),
+the TLA+ runs on the maintainer's machine. It carries every adopted experiment above, ownership's counted
+support with its repair and cascade mark, drops made inline, and the fixes found on the way (an output's
+stamp order, the output stream's flag, a primitive's lock-free write against a new stream, a dependency
+used only through field paths). The new baseline follows (step 10).
