@@ -22,6 +22,8 @@ struct OperationState {
     keep: Vec<NodeRef>,
     /// Nodes no creator holds any more, started again once released references are dropped.
     resumes: Vec<WeakNodeRef>,
+    /// Nodes this thread's crossings marked with a cascade in flight, lifted once its cascades are done.
+    marked: Vec<WeakNodeRef>,
     /// Falls, candidates and rises, and the nodes the rises walked, since they were last reported.
     falls: u64,
     noted: u64,
@@ -39,6 +41,7 @@ crate::sync::thread_local! {
             candidates: Vec::new(),
             keep: Vec::new(),
             resumes: Vec::new(),
+            marked: Vec::new(),
             falls: 0,
             noted: 0,
             rises: 0,
@@ -99,6 +102,12 @@ pub(crate) fn settle_later(node: NodeRef, fell: bool) -> Option<(NodeRef, bool)>
     node
 }
 
+/// Records a node this thread's crossing marked with a cascade in flight, for its operation to lift once
+/// its cascades are done; a thread shutting down leaves it to the walks that pass it (spec §10.1).
+pub(crate) fn note_marked(node: WeakNodeRef) {
+    let _ = OP.try_with(|op: &RefCell<OperationState>| op.borrow_mut().marked.push(node));
+}
+
 /// Counts support counts that fell, for the trace event that reports them.
 pub(crate) fn count_falls(falls: u64) {
     let _ = OP.try_with(|op: &RefCell<OperationState>| op.borrow_mut().falls += falls);
@@ -155,6 +164,7 @@ enum Next {
     Settle(Vec<(NodeRef, bool)>),
     Trials(Vec<NodeRef>),
     Resume(Vec<WeakNodeRef>),
+    Lift(Vec<WeakNodeRef>),
 }
 
 /// Settles, tries and resumes until nothing is left; references are dropped outside any lock.
@@ -192,6 +202,8 @@ fn run() {
                     Some(Next::Trials(std::mem::take(&mut op.candidates)))
                 } else if !op.resumes.is_empty() {
                     Some(Next::Resume(std::mem::take(&mut op.resumes)))
+                } else if !op.marked.is_empty() {
+                    Some(Next::Lift(std::mem::take(&mut op.marked)))
                 } else {
                     None
                 }
@@ -224,6 +236,7 @@ fn run() {
                     }
                 }
             }
+            Some(Next::Lift(marked)) => crate::lifetime::support::lift_marks(marked),
         }
     }
     let (falls, noted, rises, rise_walked, rise_most): (u64, u64, u64, u64, u64) = OP

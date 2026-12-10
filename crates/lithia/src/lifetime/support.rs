@@ -35,10 +35,12 @@ pub(crate) mod flags {
     pub(crate) const CLAIMED: u32 = 128;
     /// Its creator let go of it and took back its edge under the creator's lock; it has yet to settle.
     pub(crate) const LOST_CREATOR: u32 = 256;
+    /// A crossing up of it left a node its edges reach behind: a cascade may be in flight below it.
+    pub(crate) const INFLIGHT: u32 = 512;
     /// Both marks: only such a node can lie on a support loop.
     pub(crate) const LOOPED: u32 = ABOVE | BELOW;
 }
-use flags::{ABOVE, ABOVE_DONE, BELOW, BELOW_DONE, BLOCKS, BY_CREATOR, CLAIMED, LIVE, LOOPED, LOST_CREATOR};
+use flags::{ABOVE, ABOVE_DONE, BELOW, BELOW_DONE, BLOCKS, BY_CREATOR, CLAIMED, INFLIGHT, LIVE, LOOPED, LOST_CREATOR};
 
 /// Set in an anchor count while the rise from zero that set it is not done: an add onto it waits.
 pub(crate) const RISING: usize = 1 << (usize::BITS - 1);
@@ -177,14 +179,15 @@ impl Seen {
     }
 }
 
-/// Walks down from `raised` through supported nodes and crosses each lagging one it meets that no trial has
-/// claimed, again until a walk crosses nothing and flags no trial; returns the nodes it visited.
+/// Walks from `raised`, crossing each lagging node it meets that no trial has claimed, and below a node only
+/// while it is supported and marked; again until a pass crosses nothing and flags no trial (spec §10.1).
 fn rise_walk(raised: &[NodeRef]) -> usize {
     let mut walked: usize = 0;
     let mut next: Vec<NodeRef> = Vec::new();
     loop {
         let mut seen: Seen = Seen::default();
         let mut stack: Vec<NodeRef> = raised.to_vec();
+        let mut marked: Vec<NodeRef> = Vec::new();
         let mut crossed: bool = false;
         while let Some(node) = stack.pop() {
             let header: &Header = node.header();
@@ -196,24 +199,91 @@ fn rise_walk(raised: &[NodeRef]) -> usize {
                 settle_now(&node, false);
                 crossed = true;
             }
-            if flags_of(header) & LIVE == 0 {
+            // Only a crossing up that left a node behind marks its node: elsewhere nothing below lags.
+            if flags_of(header) & (LIVE | INFLIGHT) != LIVE | INFLIGHT {
                 continue;
             }
-            let registered: bool = {
+            {
                 let mut sched: SchedGuard<'_> = header.lock_sched();
-                next.extend(sched.children());
-                next.extend(sched.creations().cloned());
-                sched.registered
-            };
-            if registered {
-                next.extend(header.targets.iter().filter_map(WeakNodeRef::upgrade));
+                out_edges(header, &mut sched, &mut next);
             }
             stack.append(&mut next);
+            marked.push(node);
         }
         let flagged: bool = wait_flagged();
         if !crossed && !flagged {
+            // Any thread may lift a mark once nothing below it lags or is marked: the lowest first.
+            for node in marked.iter().rev() {
+                lift(node);
+            }
             return walked;
         }
+    }
+}
+
+/// Appends the nodes `header`'s edges reach that support can reach through them, so not scoped ones;
+/// under its scheduling lock.
+fn out_edges(header: &Header, sched: &mut SchedGuard<'_>, out: &mut Vec<NodeRef>) {
+    let from: usize = out.len();
+    out.extend(sched.children());
+    out.extend(sched.creations().cloned());
+    if sched.registered {
+        out.extend(header.targets.iter().filter_map(WeakNodeRef::upgrade));
+    }
+    let mut at: usize = from;
+    while at < out.len() {
+        if out[at].header().lifetime.scoped.load(Ordering::SeqCst) {
+            out.swap_remove(at);
+        } else {
+            at += 1;
+        }
+    }
+}
+
+/// Lifts `node`'s mark if nothing its edges reach lags or is marked, under its scheduling lock, so no
+/// crossing of it marks it again meanwhile; true if it lifted it (spec §10.1).
+fn lift(node: &NodeRef) -> bool {
+    let header: &Header = node.header();
+    if flags_of(header) & INFLIGHT == 0 {
+        return false;
+    }
+    let mut out: Vec<NodeRef> = Vec::new();
+    let settled: bool = {
+        let mut sched: SchedGuard<'_> = header.lock_sched();
+        out_edges(header, &mut sched, &mut out);
+        crate::sync::fence(Ordering::SeqCst);
+        let settled: bool = out.iter().all(|after: &NodeRef| {
+            let below: &Header = after.header();
+            flags_of(below) & INFLIGHT == 0 && !(flags_of(below) & LIVE == 0 && derive_now(below).0)
+        });
+        if settled {
+            header.lifetime.flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
+        }
+        settled
+    };
+    // Dropped once the lock is released.
+    drop(out);
+    settled
+}
+
+/// Lifts the marks this thread's crossings set, once its cascades are done, the last set first; a lift
+/// looks again at the marked nodes with edges into the node, whose marks waited for it (spec §10.1).
+pub(crate) fn lift_marks(marked: Vec<WeakNodeRef>) {
+    let mut stack: Vec<NodeRef> = marked.iter().filter_map(WeakNodeRef::upgrade).collect();
+    while let Some(node) = stack.pop() {
+        if !lift(&node) {
+            continue;
+        }
+        let header: &Header = node.header();
+        let mut above: Vec<NodeRef> = Vec::new();
+        if let Some(parents) = header.parents.lock().as_ref() {
+            above.extend(parents.iter().cloned());
+        }
+        if let Some(creator) = header.lifetime.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade) {
+            above.push(creator);
+        }
+        above.extend(header.lifetime.writers.lock().iter().filter_map(WeakNodeRef::upgrade));
+        stack.extend(above.into_iter().filter(|up: &NodeRef| flags_of(up.header()) & INFLIGHT != 0));
     }
 }
 
@@ -371,6 +441,7 @@ fn apply(
     if live == was_live && blocks == was_blocking {
         return false;
     }
+    let first: usize = reached.len();
     if live != was_live {
         if live {
             header.lifetime.flags.fetch_or(LIVE, Ordering::SeqCst);
@@ -421,6 +492,19 @@ fn apply(
         for child in sched.children() {
             add(&child.header().lifetime.blocked, delta);
             reached.push((child, false));
+        }
+    }
+    if live && !was_live {
+        // A crossing up that leaves a node it reaches still down marks its node until that cascade is
+        // done, so a rise walks below it only then (spec §10.1).
+        crate::sync::fence(Ordering::SeqCst);
+        let behind: bool = reached[first..].iter().any(|(after, _): &(NodeRef, bool)| {
+            let below: &Header = after.header();
+            !below.lifetime.scoped.load(Ordering::SeqCst) && flags_of(below) & LIVE == 0
+        });
+        if behind {
+            header.lifetime.flags.fetch_or(INFLIGHT, Ordering::SeqCst);
+            crate::lifetime::op::note_marked(Arc::downgrade(node));
         }
     }
     true

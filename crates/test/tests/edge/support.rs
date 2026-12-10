@@ -494,7 +494,6 @@ async fn a_sweep_inside_an_update_closure() {
 }
 
 #[lithia::test]
-#[ignore = "a rise walks all a supported node reaches; docs/known_bugs.md, Performance"]
 async fn a_temporary_anchor_on_a_supported_node_walks_little() {
     let _ = events();
     let s: SourceNode<u32> = node!(0);

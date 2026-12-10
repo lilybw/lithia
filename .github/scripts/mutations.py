@@ -185,10 +185,32 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_younger_trial_hands_over_a_loop_beyond_the_older_one",
     ),
     Mutation(
-        "R3", "A rise that returns without walking below what it raised", "crates/lithia/src/lifetime/support.rs",
+        "R3", "A rise's walk that stops at what it raised, though a node it raised is marked",
+        "crates/lithia/src/lifetime/support.rs",
         "            stack.append(&mut next);\n",
         "            next.clear();\n",
         "loom", "an_absorbed_rise_finishes_the_cascade_below_it",
+    ),
+    Mutation(
+        "R4", "A rise's walk that goes below every supported node, marked or not", "crates/lithia/src/lifetime/support.rs",
+        "            if flags_of(header) & (LIVE | INFLIGHT) != LIVE | INFLIGHT {\n",
+        "            if flags_of(header) & LIVE == 0 {\n",
+        "edge", "a_temporary_anchor_on_a_supported_node_walks_little",
+    ),
+    Mutation(
+        "R5", "A crossing up that leaves a node behind marking nothing", "crates/lithia/src/lifetime/support.rs",
+        "            header.lifetime.flags.fetch_or(INFLIGHT, Ordering::SeqCst);\n",
+        "",
+        "loom", "an_absorbed_rise_finishes_the_cascade_below_it",
+    ),
+    # Survives: only a lift through a node below, on a third thread, meets a mark whose cascade still
+    # lags, and a rise's own walk crosses what lags below the marks it meets; the TLA+ model's L34 is
+    # caught only by the full MCReturnCounted.
+    Mutation(
+        "R6", "A mark lifted while a node below it lags", "crates/lithia/src/lifetime/support.rs",
+        "            flags_of(below) & INFLIGHT == 0 && !(flags_of(below) & LIVE == 0 && derive_now(below).0)\n",
+        "            flags_of(below) & INFLIGHT == 0\n",
+        "loom", "an_absorbed_rise_finishes_the_cascade_below_it", caught=False,
     ),
     Mutation(
         "D1", "Drops a closure's operations gathered running under its write lock",

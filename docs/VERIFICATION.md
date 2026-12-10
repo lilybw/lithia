@@ -170,13 +170,16 @@ the test named for it, which must fail; `--list` names them. W1–W21 cover the 
 them the walk cut-off, W10 the one-step end, W16–W18 the pruning of an unframed write's waves, W19–W20 the
 changes a run absorbed and W21 a commit's stamp; F1–F5 and F7 the fast path and the runs a `flush` keeps,
 C1 a reused run control, B1–B2 tokens held inline, S1–S4 counted support (a rise's settling, a writer's marks,
-candidates and scoped nodes), R1–R3 its fences, trials that meet and a rise's walk, K1–K3 the wakes that end a
+candidates and scoped nodes), R1–R6 its fences, trials that meet, a rise's walk and the cascade marks that bound it, K1–K3 the wakes that end a
 stopped, retired or freed run, Q1–Q3 the comparator a node takes by default, D1–D2 where drops run and the
 runtime they run in, and P1–P8 ports: the filtered releases, readers of some ports, and the status and
-failure the reserved ports tell; N1 the parentheses `node!` drops from a value it keeps. Two survive,
+failure the reserved ports tell; N1–N2 what `node!` keeps of a value and its field paths. Two survive,
 both equivalent to the original: W3 releases a write to a child linked after the write's framing, which
 waits on the written node only through an entry, run or handover of that node that releases it as well, so
-the child reads the same value whichever release comes first; F5 runs the kept share once either way.
+the child reads the same value whichever release comes first; F5 runs the kept share once either way. R6,
+a mark lifted while a node below it lags, survives as well: a rise's walk crosses what lags below the marks it
+meets, so only a lift through a node below, on a third thread, meets such a mark; the TLA+ model catches it
+(L34).
 
 ### cargo-mutants
 
