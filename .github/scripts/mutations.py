@@ -397,6 +397,13 @@ MUTATIONS: list[Mutation] = [
         "compile", "compile_errors",
     ),
     Mutation(
+        "N2", "A dependency used only through field paths captured whole, as if the body wrote every field",
+        "crates/macro/src/node/emit.rs",
+        "    if let (Class::Paths { all, written }, false) = (class, moved) {\n",
+        "    if let (Class::Paths { all, written }, false, false) = (class, moved, dependency) {\n",
+        "edge", "a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes",
+    ),
+    Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
         "crates/lithia/src/protocol/lifecycle.rs",
         "matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some())",
