@@ -328,9 +328,11 @@ impl Header {
 
     /// Notifies `changes()` streams of a new value.
     pub(crate) fn notify_changes(&self) {
-        // A stream set this before its first read of the value, which the value cell's lock orders
-        // against this change: either that read sees the change or this load sees the stream.
-        if !self.streamed.load(Ordering::Acquire) {
+        // A stream sets this, then fences, then reads the value; a write takes the cell (a word's count by
+        // a SeqCst exchange, any other value's lock) before this SeqCst load. Either that read sees the
+        // change or this load sees the stream: a word is read without a lock, so release and acquire alone
+        // would let both miss.
+        if !self.streamed.load(Ordering::SeqCst) {
             return;
         }
         if let Some(sender) = self.changes.lock().as_ref() {

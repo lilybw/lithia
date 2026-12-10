@@ -63,7 +63,9 @@ impl<K: NodeValue> Changes<K> {
             let sender: &ChangeSender = slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0);
             let receiver: tokio::sync::watch::Receiver<ChangeSeq> = sender.subscribe();
             if let Some(streamed) = streamed {
-                streamed.store(true, std::sync::atomic::Ordering::Release);
+                // Before the stream's first read of the value: see `Header::notify_changes`.
+                streamed.store(true, std::sync::atomic::Ordering::SeqCst);
+                crate::sync::fence(std::sync::atomic::Ordering::SeqCst);
             }
             Some(receiver)
         };
