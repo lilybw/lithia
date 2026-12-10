@@ -7,6 +7,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::access::ports::PortSet;
 use crate::changes::Changes;
 use crate::context::{self, ClosureCreations, ClosureGuard};
 use crate::expand::capture::SharedLease;
@@ -151,7 +152,7 @@ impl<K: NodeValue> Node<K> {
         }
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
-        let stamp: Option<Stamp> = {
+        let change: Option<(Stamp, PortSet)> = {
             let _write: MutexGuard<'_, ()> = header.write.lock();
             if header.is_ghost() {
                 return Err(Ghosted);
@@ -169,14 +170,14 @@ impl<K: NodeValue> Node<K> {
             self.commit(Some(current), next, Commit::Write, &mut displaced)
         };
         displaced.release(header.runtime.as_ref());
-        if let Some(stamp) = stamp {
+        if let Some((stamp, ports)) = change {
             let erased: NodeRef = self.clone();
             // A plain source node is never framed or seeded, so it never has a run to stop; a
             // host-node's body is never stopped by a write (spec §3.7 rule 4).
             if header.kind != Kind::Source && self.outputs.is_empty() {
                 protocol::kill_run(&erased);
             }
-            context::record_write(&erased, stamp);
+            context::record_write(&erased, stamp, ports);
         }
         Ok(())
     }
