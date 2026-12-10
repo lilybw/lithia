@@ -8,13 +8,13 @@ built and measured against BASE `af703d4` (`research-and-development`). Branch
 `research/ownership/counted-support`. Written before any engine code; the sections after Guarantees are
 added as the stages land.
 
-**Status: unsound, measurement only.** The TLA+ model of B (`research/ownership/counted-model`, its
-README's "The race that remains", `MCReturnCounted`, 18 states) found a race in the counting itself, not in
-the trials: a rise absorbed by a crossing that another thread made returns its handle while the crossings
-that crossing's ±1s cause are still on that thread's worklist, and a fall elsewhere then frees an effect the
-risen node reaches. The same shape fails with writers, generations and scoped nodes. This prototype has it as
-built (Soundness, below); the model branch's later repair, "helping", is not built here. What follows
-measures B's uncontended path against `af703d4`.
+**Status: stage 3 builds the model's repair; no known race.** The TLA+ model of B
+(`research/ownership/counted-model`, `MCReturnCounted`) found a race in the counting itself, not in the
+trials: a rise absorbed by a crossing another thread made returns its handle while the crossings that
+crossing's ±1s cause are still to come, and a fall elsewhere then frees an effect the risen node reaches.
+Stages 1 and 2 have it and were measured as unsound. Stage 3 builds the repair the model keeps every property
+with, and a loom model of the race that fails on stage 2 passes on stage 3 (Soundness). What follows measures
+B's uncontended path against `af703d4`, and stage 3's walk against stage 2.
 
 ## Hypothesis
 
@@ -98,6 +98,11 @@ Stage 2 removes the drop threads and their watcher: a payload is dropped where t
 lithia lock, at the end of its operation or step, under `catch_unwind`, in its node's runtime context and
 outside any run's batch.
 
+Stage 3 builds the model's repair (Soundness): every ±1 made under the lock of the node it comes from; a rise,
+a lease's end and a writer's registration walking down through what they raised and crossing every lagging
+node before the handle is the caller's; and trials flagged, not crossed, by increments that reach their
+claims. The trial's second read of the counts goes.
+
 ## Guarantees
 
 - **Kept:** §10's rule, every holder, letting go as one reference, and support as the least fixpoint at the end
@@ -110,16 +115,18 @@ outside any run's batch.
   the two above.
 - **Changed, stage 2:** §10.3 (no drop threads; a `Drop` that blocks blocks the thread that let the value go)
   and §10.1's consequence that a node held only by another body is freed "shortly after that body".
+- **Changed, stage 3:** nothing the rules promise. A rise from zero now returns once what its anchor reaches is
+  in line, so §10.1's "supported when an anchor reaches it" holds from the moment the handle is the caller's.
 - **As today:** a node a trial lets go of may be held again at once by a rise the trial did not see, as a
   sweep's let-go is today; value cycles (Cases AF, W) and self-support (AW) are leaks `live_nodes` catches.
 
 ## Soundness
 
-**The race the model found is in this engine.** `settle_one` applies a crossing's ±1s to the counts under the
-node's own lock, so the model's pending ±1s (its `todo`) are never pending here; but the crossings those ±1s
-cause are queued on the worklist of the thread that made the first, and nothing makes a rise wait for them.
-`MCReturnCounted` in this engine's terms, with `a` and `y` sources, `e` an effect on `a` and `c` an effect on
-`e` and `y`:
+**The race the model found was in stages 1 and 2.** `settle_one` applies a crossing's ±1s to the counts under
+the node's own lock, so the model's pending ±1s (its `todo`) are never pending here; but the crossings those
+±1s cause were queued on the worklist of the thread that made the first, and nothing made a rise wait for
+them. `MCReturnCounted` in this engine's terms, with `a` and `y` sources, `e` an effect on `a` and `c` an
+effect on `e` and `y`:
 
 1. T1 drops `a`'s last handle inside an operation: `a.anchors` 1 → 0, and `a`'s settling is queued on T1.
 2. T2 clones `a` out of `e`'s body: 0 → 1. `a`'s flags still say supported, so `add_anchors` settles nothing.
@@ -131,22 +138,44 @@ cause are queued on the worklist of the thread that made the first, and nothing 
 6. T2 drops `y`: `c.edges` falls to zero, `c` is let go and, held by nothing else, freed.
 7. T1 settles `e` up: `c` is gone, though an anchor on `a` reaches it.
 
-A writer's registration, a generation's join and a scoped parent's blocked count give the same shape. No loom
-model, validation case or edge test of the gate has it, and none was left out of the gate; the three loom
-models added here (a trial racing an anchor's return, a new child, and another trial) and the 72 others pass.
-**The repair this engine lacks.** The model branch has since found one that keeps every property on every
-counted model (its README, "The repair: helping"), in two rules:
+A writer's registration, a generation's join and a scoped parent's blocked count give the same shape.
 
-- **H1:** a crossing, a release, a free, a teardown or a trial's let-go makes its ±1s, as atomic adds, before it
-  releases its node's lock. This engine does so for crossings and a trial's let-go (`apply`), but not for a
-  generation's release (`lose_creator`, after the creator's lock), a freed writer's targets (`writer_freed`)
-  or a ghost's teardown.
-- **The rise side:** a rise, a creation or a lease's end walks down from what it raised through supported
-  nodes, crossing every lagging node, before its handle is the caller's. This engine has no such walk: a rise
-  settles its own node, and what that reaches settles from the worklist of whichever thread made the crossing.
+**The repair (stage 3)** is the model's (its README, "The repair: helping", and the rules in `Lifetimes.tla`):
 
-The model found the fall side's help and the trial's second read redundant once these hold. Until both are
-built and modelled again, this engine is **unsound, measurement only**.
+- **H1.** Every ±1 is an atomic add made before the lock of the node it comes from is released. Crossings and
+  a trial's let-go did so already; a generation's release, a run's release of everything it created, a
+  holdover's drain, a creation removed and a key unclaimed now take the creation edge back under the
+  creator's lock (`creation_lost`), and settle the member afterwards. A freed writer's targets were already
+  counted down at once, the writer being past every lock.
+- **The rise side.** A rise from zero (`add_anchors`), a lease's end and a writer's registration bring what
+  they raised in line, then walk down from it through supported nodes, crossing every lagging node they meet
+  (flags behind the count), until a walk crosses nothing; only then is the handle the caller's (`rise`,
+  `rise_walk`). A rise sets a bit in the anchor count while it is under way, and an add onto it waits for it
+  to clear, as an add onto a rise not done must.
+- **Trials meet rises by flags.** A trial marks each node it claims (`CLAIMED`, and the trial in a leaf lock)
+  before reading its counts. An increment that lands on a claimed node does not cross it: after a fence it
+  flags the trial, which lets go of nothing more, brings every node it claimed in line as it releases them,
+  and puts its candidates back; the rise waits for that carry-out before its walk, and walks again if its
+  increments flagged another.
+- **Left out, as the model found them redundant once these hold:** the fall side's help (H2) and the trial's
+  second read of the counts after a fence (the Δ-test of stage 1).
+
+**The race in loom.** `an_absorbed_rise_finishes_the_cascade_below_it` builds the trace above: a gate value's
+`Drop` holds T1's operation open after it drops `a`'s last handle, and a second gate, freed between T1's
+crossings of `a` and `e`, waits for T2's drop of `y`. The second is needed because loom does not see
+reference counts, and whether `c` is freed turns on them: with the first gate alone loom never orders T2's fall
+between the two crossings on stage 2 (21 362 interleavings at a preemption bound of 3), nor did an earlier form
+without gates (2.4 million at a bound of 5). With both, the model fails on stage 2 (`ad56066`: 5 nodes live
+where 7 belong) and on stage 3 without the walk (kept mutation R3), and passes on stage 3 (27 907
+interleavings at the bound of 3).
+
+**The two kept mutations `6854c05` dropped** come back with the tests they lacked. S4 (a scoped node still
+counting its in-edges) shows only through a scoped writer's targets, which no test had:
+`a_scoped_writer_without_handles_supports_none_of_its_targets` drops a scoped writer's handle while a body
+keeps it in memory, and its target's watcher must go. R2 (a younger trial dropping its candidates) matters only
+when the younger trial's loop lies beyond the older trial's walk, which no loom model built:
+`a_younger_trial_hands_over_a_loop_beyond_the_older_one` has two loops lose their anchors on two threads,
+`x ⇄ z` also writing into `a ⇄ b`.
 
 **What the gate covers.** Everything else the design asks: counts exact under concurrent falls, rises,
 creations and registrations (loom `a_parent_and_its_child_drop_their_last_handles_at_once`,
@@ -173,7 +202,8 @@ S1 (a rise that never settles), S2 (a writer spreading no mark up) and S3 (a loo
 caught by Case AS and an edge test, and R1 (no fence after a count's change), caught by loom. Two more were
 tried and dropped, as no test catches them: a scoped node still counting its in-edges shows only through a
 scoped writer's targets, which no test has, and a younger trial dropping its candidates matters only when its
-loop lies beyond the older trial's walk, which no loom model builds (`6854c05`).
+loop lies beyond the older trial's walk, which no loom model builds (`6854c05`). Both are back at stage 3, with
+the tests they lacked.
 
 **Times and work** (`profile/cloud/diff.md`, `summary.json`):
 
@@ -214,7 +244,8 @@ What the counters show:
 - **Every write-loop store is a loop.** Even the path synchronizer, `node!(|user.id| user.name.set(…))`, has a
   writer edge to `id` as built, beside the one to `name` (its trials list `id` among its targets), so `id`
   and the synchronizer are both looped: the "marks too broad" risk of options.md §2, met in the round's own
-  example. Each store then costs two trials:
+  example. The edge was `node!`'s doing, and stage 3 removes it (Results, Stage 3). Each store then costs two
+  trials:
   one when the handle-less synchronizer's own handle drops at its creation, whose walk ends at `id`'s anchor,
   and one when the bundle drops, which lets both go. That is one fall in five, and 4 nodes walked per store
   against the sweeps' 3. Counting an anchored in-neighbour as support from outside every loop (an anchor
@@ -277,17 +308,86 @@ spare for drops that run at once. The compile stage, which builds `node!`'s form
 neither stage changes, is `profile/cloud-compile`: every form checks and builds within the machine's noise of
 the base (`fields` 13.2 against 14.3 ms to check a unit, the others within 0.4 ms).
 
-`change.diff` is `git diff af703d4 ad56066 -- crates/`: both stages, the cases and the tests.
+### Stage 3: the model's repair (`4975979`, its tests `84d246a`, field paths `b3f27f6`)
 
-## Conclusion: unsound, measurement only
+**Gate.** `check.py full` passes: 354 tests and 74 loom models with and without the fast path. New are the
+loom models `an_absorbed_rise_finishes_the_cascade_below_it` and
+`a_younger_trial_hands_over_a_loop_beyond_the_older_one`, and the edge tests
+`a_scoped_writer_without_handles_supports_none_of_its_targets` and
+`a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes`. `tlc.py --tier quick` passes its 63
+models, which this branch leaves as BASE has them. The kept mutations of counted support are eight, each
+caught: S1 (a rise from zero that does not rise), S2, S3, S4 and R2 (back, Soundness), R1, R3 (a rise that does
+not walk below what it raised, which only the absorbed-rise model catches) and N2 (the field-path fix, below).
+
+**The walk's cost** (`profile/cloud-repaired`: `4975979` against stage 2, timed together; before the field-path
+fix, so the walk is all that differs; instructions, locked instructions and allocations one iteration's):
+
+| case | time, 1 CPU | time, 2 CPUs | instructions | of them, lifetime and support | locked | allocations |
+| --- | ---: | ---: | ---: | --- | ---: | ---: |
+| create | ≈1.04× | ≈1.00× | +0.1% | | +0.0% | 15 087 → 15 086 |
+| create-writer | ≈0.81× | ≈1.00× | +0.2% | | −0.0% | 15 086 → 15 087 |
+| store-create | ≈0.94× | ≈1.00× | +0.4% | | −0.0% | 2 255 → 2 255 |
+| write-loop | ≈1.07× | ≈1.28× | +5.4% | 41.32 M → 45.91 M | +10.0% | 83 092 → 85 092 |
+| hub-drop | ≈1.05× | ≈0.97× | +0.2% | | +0.0% | 132 297 → 132 296 |
+| rerun-children | ≈1.01× | ≈1.11× | −0.1% | | +1.9% | 102 303 → 102 303 |
+| mesh-create | ≈1.08× | ≈0.99× | +9.6% | 2.88 M → 3.52 M | +21.4% | 5 769 → 5 625 |
+| deep (control) | ≈1.04× | ≈1.00× | −0.1% | | +0.0% | 16.3 → 16.3 |
+| broad (control) | ≈1.04× | ≈0.99× | −0.1% | | −0.0% | 85.6 → 85.3 |
+| store (control) | ≈1.02× | ≈1.07× | +0.1% | | +0.0% | 17.0 → 17.0 |
+
+**Rises** (`lithia-bench --counters --fixed 10 --cpus 1`, 11 iterations; falls, candidates and trials as at
+stage 1): a rise here is a writer's registration, the only rise from zero these cases make.
+
+| case | rises | nodes walked | each, mean | each, most |
+| --- | ---: | ---: | ---: | ---: |
+| create-writer | 1 | 5 | 5.0 | 5 |
+| write-loop | 11 000 | 55 000 | 5.0 | 5 |
+| mesh-create | 176 | 4 290 | 24.4 | 32 |
+| every other case | 0 | | | |
+
+What they show:
+
+- **No time moved** beyond the machine's noise, and only the cases with writers moved in instructions: by 3.86 M
+  per `write-loop` iteration (1 000 rises) and 0.60 M per `mesh-create` one (16).
+- **The walk costs as much as the sweeps it replaced**, where writers register. In `write-loop` its functions
+  take 3.9 M instructions an iteration: `rise` 1.52 M, its set of visited nodes 1.81 M (`HashSet` insertions
+  and growth, two allocations a rise), the crossings it makes 0.29 M, about 780 for each node it visits. BASE's
+  sweeps in the same case (`sweep`, `run_sweeps` and `Search`, traced on `af703d4` with this branch's
+  lithia-bench) take 3.6 M. In `mesh-create` the walk takes 0.61 M against the sweeps' 0.30 M. Part of the walk
+  is work moved, not added: a rise now crosses the nodes it raised on the spot, and `op::run` and the worklist
+  do 0.99 M less.
+- **What would narrow it.** Half the walk is its visited set, which a walk of five nodes does not need as a
+  hashed set. Beyond that, a per-node "cascade in flight" bit, so a rise walks only below nodes whose cascade
+  is under way, would spare the walk wherever no other thread is letting go, which is every case here.
+
+**The field-path fix** (`profile/cloud-paths`: `b3f27f6` against `4975979`). Stage 1's counters found every
+`write-loop` store a loop, even the path synchronizer `node!(|user.id| user.name.set(…))`, which only reads
+`id`. The cause was `node!`: a dependency used only through field paths was captured whole, as if the body
+might write every field, so the synchronizer had a writer edge to `id` and made `id` and itself a loop. A
+dependency is now classified by its paths, as a captured value already was (spec §4.2, "Field paths classify;
+they do not split"); the edge test fails without it (kept mutation N2). A `move` body's dependency is still
+flagged whole. On `write-loop` (counters over 11 iterations; instructions and allocations one iteration's):
+
+| | falls | candidates (share of falls) | trials, nodes walked (each) | rises, nodes walked (each, most) | instructions | of them, lifetime and support | allocations |
+| --- | ---: | ---: | --- | --- | ---: | --- | ---: |
+| before (`4975979`) | 110 000 | 22 000 (20.0%) | 22 000, 44 000 (2.0) | 11 000, 55 000 (5.0, 5) | 75.68 M | 45.91 M | 85 094 |
+| after (`b3f27f6`) | 82 500 | 11 000 (13.3%) | 11 000, 22 000 (2.0) | 11 000, 22 000 (2.0, 3) | 60.34 M | 31.10 M | 64 593 |
+
+That is −20.3% instructions and −26.1% locked against stage 3 without it, and +12.2% against BASE (53.78 M),
+where stage 2 was +33.6%; its time is ≈0.78× stage 3's at one CPU and ≈0.85× at two, within noise. No other case
+moves. The walk shrinks with the loops: two nodes a rise, at most three.
+
+`change.diff` is `git diff af703d4 b3f27f6 -- crates/`: the three stages, the cases and the tests.
+
+## Conclusion
 
 | threshold (options.md §7) | verdict | evidence |
 | --- | --- | --- |
-| 1. A race between a trial and an increment that only a process-wide lock closes | **a race, in the counting; closable per node by the model, not here** | The model's `MCReturnCounted` race is in the counts, not the trials, and this engine has it (Soundness). The model branch's repair, helping, closes it with per-node rules, so by the model the design survives this threshold; this engine lacks the repair and is unsound |
+| 1. A race between a trial and an increment that only a process-wide lock closes | not met, at stage 3 | The model's `MCReturnCounted` race was in the counts, not the trials, and stages 1 and 2 had it. Stage 3 builds the model's repair, per node and with no process-wide lock or state; the loom model of the race fails on stage 2 and without the walk, and passes on stage 3 (Soundness). The cost: a walk per rise that costs, where writers register, what the sweeps did |
 | 2. `create` falls by less than 61% of its instructions with a writer elsewhere | not met | −68.8% (`create`) and −68.7% (`create-writer`) at stage 1, −69.1% and −69.0% at stage 2; 0.28× the time at one CPU |
-| 3. With feedback loops and captures through containers, more than one fall in ten starts a trial, or trials walk more than sweeps | **met** | `write-loop`: 20% of falls start a trial, 4 nodes walked per store against the sweeps' 3; `mesh-create`: 11%, 17 nodes per trial against the sweeps' 1.5 per sweep, and 1.5–1.6× the time at one CPU. Half of `write-loop`'s trials end at an anchored neighbour and would go with one more rule (Results); the mesh's would not |
+| 3. With feedback loops and captures through containers, more than one fall in ten starts a trial, or trials walk more than sweeps | **met** | `write-loop`: 20% of falls started a trial at stages 1 and 2, 13.3% once `node!` classifies a dependency's field paths (stage 3), whose trials walk 2 nodes a store and rises 2 more, against the sweeps' 3; `mesh-create`: 11%, 17 nodes per trial against the sweeps' 1.5 per sweep, and 1.5–1.6× the time at one CPU. Half of `write-loop`'s remaining trials end at an anchored neighbour and would go with one more rule (Results); the mesh's would not |
 | 4. 32 threads letting go of independent hubs wait for more than a tenth of their time | not measured | needs 16 cores; command above |
-| 5. A validation case leaks under `live_nodes` | not met | none does, at either stage |
+| 5. A validation case leaks under `live_nodes` | not met | none does, at any stage |
 
 Without loops B does what it promised: letting go is a count, `create` does a third of the work, a hub's
 watchers go for a decrement each, and nothing in it is process-wide. With loops it pays more than the sweeps it
@@ -295,8 +395,9 @@ replaces wherever a loop's nodes lose their handles one at a time, as a store's 
 or a mesh's when its vector does: each loss starts a trial over what is still held. By the round's own rule
 that points at C for such graphs. Independently of B, stage 2's inline drops remove the drop threads' cost:
 they are what makes `hub-drop` and `store-create` faster here, and they would serve today's sweeps as well.
+Stage 3 makes B sound by the model's rules at no cost in time on these cases; its rise-side walk does about
+the work the sweeps did wherever a writer registers, and is the next thing to narrow.
 
-What remains: build the model's two rules (H1 everywhere a ±1 is made, and the rise-side walk) and model the
-engine again; spare the trial a candidate whose in-neighbour is an anchor; find why a field path the body only
-reads (`user.id`) gives the synchronizer a writer edge; spare inline drops their box; and run the scaling rows
-on 16 cores.
+What remains: narrow the walk (a visited set that is not hashed, then a per-node "cascade in flight" bit);
+spare the trial a candidate whose in-neighbour is an anchor; classify a `move` body's dependency by its field
+paths too; spare inline drops their box; and run the scaling rows on 16 cores.
