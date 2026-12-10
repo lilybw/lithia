@@ -246,6 +246,24 @@ impl<T> ArcCell<T> {
         Ok((old, then()))
     }
 
+    /// Overwrites the current value with `value`, if this cell holds the only reference to it, and
+    /// returns what `then` returns, called before the lock is released; else `value`. For a `T` without drop glue.
+    #[inline]
+    pub(crate) fn overwrite_unique_then<R>(&self, value: T, then: impl FnOnce() -> R) -> Result<R, T> {
+        debug_assert!(!std::mem::needs_drop::<T>(), "lithia: the old value would drop under the cell's lock");
+        #[cfg(not(lithia_loom))]
+        let mut slot: parking_lot::RecursiveRwLockWriteGuard<'_, Slot<T>> = self.0.write();
+        #[cfg(lithia_loom)]
+        let mut slot: MutexGuard<'_, Slot<T>> = self.0.lock();
+        match slot.as_mut().and_then(std::sync::Arc::get_mut) {
+            Some(current) => {
+                *current = value;
+                Ok(then())
+            }
+            None => Err(value),
+        }
+    }
+
     /// Replaces the value, returning the previous one with what `then` returns, called before the
     /// lock is released.
     #[inline]

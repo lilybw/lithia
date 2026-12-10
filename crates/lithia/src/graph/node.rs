@@ -216,8 +216,9 @@ impl<K: NodeValue> Displaced<K> {
     }
 }
 
-/// Largest value replaced inside its `Arc`, so the write lock is held about as long as a pointer swap.
-const IN_PLACE_LIMIT: usize = 32;
+/// Largest value replaced inside its `Arc`: two moves of 1 KiB under the cell's lock cost about what a new
+/// `Arc` costs outside it, and cover a store of 62 `u64` fields (spec §6.1, §11.4 step 1).
+const IN_PLACE_LIMIT: usize = 1024;
 
 /// Takes a change's stamp and makes it the version of the node and of its `changed` ports; called
 /// with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
@@ -299,6 +300,15 @@ impl<K: NodeValue> Node<K> {
             ValueCell::Shared(cell) => cell,
             // No reader holds a word: it is stored in place, and readers wait for its stamp (spec §11.4 step 5).
             ValueCell::Word(cell) => return cell.store_then(Some(crate::word::to_bits(&next)), &stamp),
+        };
+        // A value without drop glue is overwritten: one move, and nothing of the old one to drop.
+        let next: K = if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && !std::mem::needs_drop::<K>() {
+            match cell.overwrite_unique_then(next, &stamp) {
+                Ok(taken) => return taken,
+                Err(next) => next,
+            }
+        } else {
+            next
         };
         let next: K =
             if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && crate::lifetime::drops::drops_inline::<K>() {

@@ -19,6 +19,7 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 11, 11.4 | A value of at most 1 KiB that no reader holds and that drops inline is replaced inside its `Arc` under the value cell's lock, where up to 32 bytes were, and one without drop glue is overwritten there; a larger or shared value still takes a new `Arc`. §11.4 step 1 and §11 say the lock covers that copy | the rc.3 optimization round, in-place |
 | 3.3, 11, 11.4 | A value of one of the 14 primitive types of at most eight bytes lives in one atomic word under a sequence count, which a read copies without a lock, retrying only while a write's store and stamp are under way; `Ref` holds such a value itself and any other value's `Arc`, 16 bytes either way, and no longer gives out an `Arc`: `into_arc`, `as_arc` and the conversion into `Arc<K>` are gone, `ptr_eq` compares a primitive's bits, and its impls ask `K: 'static`. `lithia::test::settled` checks its nodes' locks after their waves, since a read no longer takes a lock that orders it after a commit | the rc.3 optimization round, lock-free-reads |
 | 3.3 | A read inlines through its place, an output's read and the panic of a read under `disposed = FAIL` kept out of line; no change in behaviour | the rc.3 optimization round, inline-reads |
 | 3.7 | A stream of an output no longer marks its host-node as streamed, so the host-node's own changes take no stream sender's lock for it | the rc.3 optimization round, stream-flag |
