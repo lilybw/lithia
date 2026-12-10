@@ -229,3 +229,26 @@ async fn a_body_passed_through_a_macro_captures_and_yields() {
     lithia::test::settled(&n).await;
     assert_eq!(*items.get(), 21);
 }
+
+/// A body that depends on one field and writes another classifies each by its own uses, as a capture does:
+/// it writes `name` alone, so `id`'s watcher lives no longer than `id` can change (spec §4.2).
+#[lithia::test]
+async fn a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes() {
+    let other: SourceNode<u32> = node!(0);
+    let base: usize = lithia::test::live_nodes().await;
+    let user = node!(id: 1u32, name: 0u32);
+    node!(|user.id, other| {
+        let _ = other.get();
+        user.name.set(*user.id.get() + 1);
+    });
+    node!(|user.id| {
+        let _ = user.id.get();
+    });
+    lithia::flush().await;
+    assert_eq!(*user.name.get(), 2);
+    let watcher_and_store: usize = lithia::test::live_nodes().await - base;
+    drop(user);
+    // The synchronizer, which `other` keeps, still holds the fields it captured; the watcher of `id`,
+    // which nothing can change now, is let go and freed.
+    assert_eq!(lithia::test::live_nodes().await, base + watcher_and_store - 1);
+}
