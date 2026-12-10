@@ -19,6 +19,7 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 4.5 | Each creation entry point with a body erases it and hands the rest to a function generic over the value type only, and the comparator `node!` picks is passed as a function pointer, so each `node!` compiles less again; no change in behaviour | the rc.3 optimization round, erased-bodies |
 | 10.3 | A drop thread that drained the queue twice within 1 ms waits 1 ms for more before it sleeps, and drops queued meanwhile wake no thread, so frees one after another cost a wake per millisecond rather than one each; a backlog adds drop threads only while none waits for work and fewer run than the cores the process may use | the rc.3 optimization round, drop-wakes |
 | 10.1, 11.4 | Until a node that writes another is first created in the process, a sweep's check of a starting point counts a node support holds, other than the starting point, as supported, so building a chain no longer searches back to an anchor for each handle dropped; once a writer exists the check trusts nothing, as before. Modelled in TLA+ (`TrustStarts`) | the rc.3 optimization round, creation-sweeps |
 | 11.4 | Tokens a step appends to its list join the entry of the same epoch among the list's last four, so a step's list of tokens to close stays inline; no change in behaviour | the rc.3 optimization round, token-lists |

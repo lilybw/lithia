@@ -22,9 +22,10 @@ use crate::graph::node::{
     Body, BodySlot, BoxFut, ChainRoot, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched, SchedGuard,
     TypedNodeRef, WeakNodeRef, phase,
 };
+use crate::graph::outputs::Outputs;
 use crate::graph::ports::{PortVersions, Ports, Read, Reads};
 use crate::handles::{DerivedNode, NodeHandle, SourceNode};
-use crate::options::{Equals, Implicit, Options};
+use crate::options::{Equals, Options, PickEquals};
 use crate::run::{RunControl, Yielder};
 use crate::site::SiteKey;
 use crate::{NodeValue, Readable, Site, protocol, testing::progress};
@@ -414,78 +415,107 @@ impl Drop for EndsLease {
     }
 }
 
+/// A source node with a new outside handle; generic over its value only, so every `node!` shares it.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(super) fn source_node<K: NodeValue>(
+    site: &'static Site,
+    kind: Kind,
+    captured: &Captured,
+    value: K,
+    body: BodySlot<K>,
+    options: Options<K>,
+    implicit: PickEquals<K>,
+    outputs: Outputs,
+) -> SourceNode<K> {
+    SourceNode {
+        node: crate::place::Place::Node(new_node(
+            site,
+            kind,
+            &[],
+            captured,
+            value,
+            body,
+            options.or_implicit(implicit),
+            outputs,
+        )),
+        internal: crate::handles::HandleCount::new(false),
+    }
+}
+
+/// A derived node with a new outside handle; generic over its value only, so every `node!` shares it.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(super) fn derived_node<K: NodeValue>(
+    site: &'static Site,
+    deps: &[NodeHandle],
+    captured: &Captured,
+    init: K,
+    body: Body<K>,
+    options: Options<K>,
+    implicit: PickEquals<K>,
+    outputs: Outputs,
+) -> DerivedNode<K> {
+    DerivedNode {
+        node: crate::place::Place::Node(new_node(
+            site,
+            Kind::Derived,
+            deps,
+            captured,
+            init,
+            Some(body),
+            options.or_implicit(implicit),
+            outputs,
+        )),
+        internal: crate::handles::HandleCount::new(false),
+    }
+}
+
 /// Creates a source node holding `value` (spec §3.1).
 #[doc(hidden)]
 pub fn source<K: NodeValue>(
     site: &'static Site,
     value: K,
     options: Options<K>,
-    implicit: impl FnOnce(Implicit<K>) -> Option<Equals<K>>,
+    implicit: PickEquals<K>,
 ) -> SourceNode<K> {
-    SourceNode {
-        node: crate::place::Place::Node(new_node(
-            site,
-            Kind::Source,
-            &[],
-            &Captured::default(),
-            value,
-            None,
-            options.or_implicit(implicit),
-            Box::new([]),
-        )),
-        internal: crate::handles::HandleCount::new(false),
-    }
+    source_node(site, Kind::Source, &Captured::default(), value, None, options, implicit, Box::new([]))
 }
 
 /// Creates a source node fed by an async block, pending with `init` until its first item (spec §8).
 #[doc(hidden)]
-pub fn source_async<K, F, I>(
+#[inline]
+pub fn source_async<K, F>(
     site: &'static Site,
     captured: &Captured,
     init: K,
     block: F,
     options: Options<K>,
-    implicit: I,
+    implicit: PickEquals<K>,
 ) -> SourceNode<K>
 where
     K: NodeValue,
     F: Future<Output = K> + Send + 'static,
-    I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
 {
-    let body: Body<K> = Body::Once(match captured.2.clone() {
-        Some(lease) => Box::pin(LeasedBlock { block, lease: EndsLease(lease) }),
-        None => Box::pin(block),
-    });
-    SourceNode {
-        node: crate::place::Place::Node(new_node(
-            site,
-            Kind::AsyncSource,
-            &[],
-            captured,
-            init,
-            Some(body),
-            options.or_implicit(implicit),
-            Box::new([]),
-        )),
-        internal: crate::handles::HandleCount::new(false),
-    }
+    let body: Body<K> = Body::Once(leased(captured, block));
+    source_node(site, Kind::AsyncSource, captured, init, Some(body), options, implicit, Box::new([]))
 }
 
 /// Creates a source node fed by an async block that yields (spec §3.6).
 #[doc(hidden)]
-pub fn source_gen<K, G, F, I>(
+#[inline]
+pub fn source_gen<K, G, F>(
     site: &'static Site,
     captured: &Captured,
     init: K,
     block: G,
     options: Options<K>,
-    implicit: I,
+    implicit: PickEquals<K>,
 ) -> SourceNode<K>
 where
     K: NodeValue,
     G: FnOnce(Yielder<K>) -> F + Send + 'static,
     F: Future<Output = ()> + Send + 'static,
-    I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
 {
     let lease: Option<SharedLease> = captured.2.clone();
     let start: Box<dyn FnOnce(Yielder<K>) -> BoxFut<()> + Send> = Box::new(move |yielder: Yielder<K>| -> BoxFut<()> {
@@ -495,115 +525,67 @@ where
         }
     });
     let body: Body<K> = Body::OnceGen(start);
-    SourceNode {
-        node: crate::place::Place::Node(new_node(
-            site,
-            Kind::AsyncSource,
-            &[],
-            captured,
-            init,
-            Some(body),
-            options.or_implicit(implicit),
-            Box::new([]),
-        )),
-        internal: crate::handles::HandleCount::new(false),
-    }
+    source_node(site, Kind::AsyncSource, captured, init, Some(body), options, implicit, Box::new([]))
 }
 
 /// Creates a derived node with a synchronous body (spec §3.1).
 #[doc(hidden)]
-pub fn derived<K, B, I>(
+#[inline]
+pub fn derived<K, B>(
     site: &'static Site,
     deps: &[NodeHandle],
     captured: &Captured,
     init: K,
     body: B,
     options: Options<K>,
-    implicit: I,
+    implicit: PickEquals<K>,
 ) -> DerivedNode<K>
 where
     K: NodeValue,
     B: Fn() -> K + Send + Sync + 'static,
-    I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
 {
     let body: Body<K> = Body::Sync(Arc::new(body));
-    DerivedNode {
-        node: crate::place::Place::Node(new_node(
-            site,
-            Kind::Derived,
-            deps,
-            captured,
-            init,
-            Some(body),
-            options.or_implicit(implicit),
-            Box::new([]),
-        )),
-        internal: crate::handles::HandleCount::new(false),
-    }
+    derived_node(site, deps, captured, init, body, options, implicit, Box::new([]))
 }
 
 /// Creates a derived node with an async body (spec §8).
 #[doc(hidden)]
-pub fn derived_async<K, B, F, I>(
+#[inline]
+pub fn derived_async<K, B, F>(
     site: &'static Site,
     deps: &[NodeHandle],
     captured: &Captured,
     init: K,
     body: B,
     options: Options<K>,
-    implicit: I,
+    implicit: PickEquals<K>,
 ) -> DerivedNode<K>
 where
     K: NodeValue,
     B: Fn() -> F + Send + Sync + 'static,
     F: Future<Output = K> + Send + 'static,
-    I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
 {
     let body: Body<K> = Body::Async(Arc::new(move || -> BoxFut<K> { Box::pin(body()) }));
-    DerivedNode {
-        node: crate::place::Place::Node(new_node(
-            site,
-            Kind::Derived,
-            deps,
-            captured,
-            init,
-            Some(body),
-            options.or_implicit(implicit),
-            Box::new([]),
-        )),
-        internal: crate::handles::HandleCount::new(false),
-    }
+    derived_node(site, deps, captured, init, body, options, implicit, Box::new([]))
 }
 
 /// Creates a derived node with a generator body (spec §3.6).
 #[doc(hidden)]
-pub fn derived_gen<K, B, F, I>(
+#[inline]
+pub fn derived_gen<K, B, F>(
     site: &'static Site,
     deps: &[NodeHandle],
     captured: &Captured,
     init: K,
     body: B,
     options: Options<K>,
-    implicit: I,
+    implicit: PickEquals<K>,
 ) -> DerivedNode<K>
 where
     K: NodeValue,
     B: Fn(Yielder<K>) -> F + Send + Sync + 'static,
     F: Future<Output = ()> + Send + 'static,
-    I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
 {
     let body: Body<K> = Body::Gen(Arc::new(move |yielder: Yielder<K>| -> BoxFut<()> { Box::pin(body(yielder)) }));
-    DerivedNode {
-        node: crate::place::Place::Node(new_node(
-            site,
-            Kind::Derived,
-            deps,
-            captured,
-            init,
-            Some(body),
-            options.or_implicit(implicit),
-            Box::new([]),
-        )),
-        internal: crate::handles::HandleCount::new(false),
-    }
+    derived_node(site, deps, captured, init, body, options, implicit, Box::new([]))
 }

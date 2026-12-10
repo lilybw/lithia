@@ -261,7 +261,7 @@ impl<K> Options<K> {
     }
 
     /// Takes the comparator `pick` chooses by type when no `equals` was given (spec §6.4).
-    pub(crate) fn or_implicit(mut self, pick: impl FnOnce(Implicit<K>) -> Option<Equals<K>>) -> Self {
+    pub(crate) fn or_implicit(mut self, pick: PickEquals<K>) -> Self {
         let implicit: Option<Equals<K>> = pick(Implicit(PhantomData));
         if self.equals.is_none() {
             self.equals = implicit;
@@ -279,6 +279,10 @@ pub fn layer<K>(options: Options<K>, apply: impl FnOnce(Options<K>) -> Options<K
 /// What `node!` probes, once the value type is known, for the comparator a node takes by default (spec §6.4).
 #[doc(hidden)]
 pub struct Implicit<K>(PhantomData<fn() -> K>);
+
+/// Chooses a node's default comparator once its value type is known; a pointer, so creation is not
+/// compiled again per `node!` (spec §6.4).
+pub(crate) type PickEquals<K> = fn(Implicit<K>) -> Option<Equals<K>>;
 
 /// A value type `node!` compares with `PartialEq` unless told otherwise (spec §6.4).
 #[doc(hidden)]
