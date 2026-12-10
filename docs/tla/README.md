@@ -108,9 +108,11 @@ reached that bound without an error or finished the search, whose figures it the
   port-readers): a source keeps each subscriber's read mask, and a write frames and releases only the
   children reading a sub-node it changed (`Reach`, `Kids`), through the same list for its framing and
   its release, first or framed again by a link or a seed. A delivery of a write of a source that tells
-  may tell a status first (`W_Deliver`, `T_Rec`, `T_Child`, as `deliver_framed` calls `Header::tell`
-  before it frames): its carry is then the told stamp (`Told`) and it reaches every child; one that
-  told nothing filters. `Tell` then never raises the plan of a source's write, which the engine's
+  may tell a status first (`W_Deliver`, `T_Rec`, `T_Child`, where `deliver_framed` would call
+  `Header::tell` before it frames): its carry is then the told stamp (`Told`) and it reaches every
+  child; one that told nothing filters. The engine's plain source tells nothing at a write, its status
+  being `Ready` until its disposal, so it always filters: the models' telling delivery is a superset of
+  it. `Tell` then never raises the plan of a source's write, which the engine's
   delivery never raises after framing. Derived nodes' releases are not filtered. Off in every model
   but the `MCPortsReach…` ones.
 

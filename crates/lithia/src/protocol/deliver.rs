@@ -122,11 +122,12 @@ fn deliver_framed(
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Vec<(NodeRef, Stamp, PortSet)> = upgrade_writes(writes);
     // A written node with ports tells a changed status with its release (spec §7.6, Reserved ports).
-    // A plain source's write reaches the readers of the ports it changed; one that tells, every child.
+    // A plain source's status is `Ready` until its disposal, which tells it: its writes tell nothing and
+    // reach the readers of the sub-nodes they changed. Any other node's write tells, and reaches every child.
     for (node, stamp, ports) in writes.iter_mut() {
-        let told: Stamp = node.header().tell(|| true);
-        *stamp = (*stamp).max(told);
-        if told.is_some() || node.header().kind != Kind::Source {
+        let header: &Header = node.header();
+        if header.kind != Kind::Source {
+            *stamp = (*stamp).max(header.tell(|| true));
             *ports = PortSet::ALL;
         }
     }
