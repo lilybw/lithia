@@ -17,7 +17,8 @@ IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersed
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the ports
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter table,
-L21-L22 the TrustStarts table and L23-L31 the counted-support table.
+L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24, L25: the fall's help
+they undid is gone) and L32-L35 the cascade mark's.
 """
 
 from __future__ import annotations
@@ -599,23 +600,10 @@ MUTATIONS: list[SpecMutation] = [
         "MCFastRiseCounted", "LetGoSound",
     ),
     SpecMutation(
-        "L24", "A fall walks up through down nodes and crosses the lagging ones before it lets go (H2)",
-        "Lifetimes.tla",
-        r"Ups(n) == UpsF({n}, {}) \ {n}", r"Ups(n) == {}",
-        "MCReturnCounted", "-",
-        caught=False, reason="redundant beside the rise side: every finished rise leaves nothing lagging below what it raised, so a fall finds no help to give (missed on all 13 counted models)",
-    ),
-    SpecMutation(
-        "L25", "A fall reads the counts it walked again and walks again if one moved (H2)", "Lifetimes.tla",
-        r"[] \E m \in hp[t].U \cup {n} : cnt[m] # hp[t].rd[m] ->", r"[] FALSE ->",
-        "MCReturnCounted", "-",
-        caught=False, reason="never taken: no model makes a let-go walk again, and the help it guards is redundant beside the rise side",
-    ),
-    SpecMutation(
         "L26", "A rise finishes the lagging cascades below it before its handle is the caller's",
         "Lifetimes.tla",
         r"Below(S) == BelowF(S, S)", r"Below(S) == {}",
-        "MCReturnCounted", "LastRefSound",
+        "MCReturnCounted", "LetGoSound",
     ),
     SpecMutation(
         "L27", "A trial reads the counts again before letting go", "Lifetimes.tla",
@@ -646,6 +634,30 @@ MUTATIONS: list[SpecMutation] = [
         "L31", "A trial cut short by a flag makes its candidates candidates again", "Lifetimes.tla",
         r"    /\ cand' = [cand EXCEPT ![t] = @ \cup tr[t].roots]", r"    /\ cand' = cand",
         "MCTrialWriter", "NoLeak",
+    ),
+    # Lifetimes: the mark of a cascade in flight, which bounds a rise's walk.
+    SpecMutation(
+        "L32", "A rise walks below a node marked with a cascade in flight", "Lifetimes.tla",
+        r"Below(S) == BelowF(S, S)", r"Below(S) == S",
+        "MCReturnCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L33", "A mark stays while a node below it is marked", "Lifetimes.tla",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c)",
+        "MCReturnCounted", "-",
+        caught=False, reason="conservative: needs two cascades in flight on other threads below a third rise, past these models' size",
+    ),
+    SpecMutation(
+        "L34", "A mark stays while a node below it lags", "Lifetimes.tla",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : c \notin inflt",
+        "MCReturnCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L35", "A crossing up that leaves a node behind marks its node", "Lifetimes.tla",
+        r"              /\ inflt' = MarkIf(n, OutE(n))", r"              /\ inflt' = inflt",
+        "MCReturnCounted", "LetGoSound",
     ),
 ]
 
