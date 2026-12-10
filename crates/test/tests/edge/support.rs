@@ -803,3 +803,26 @@ async fn a_capture_that_panics_while_cloned_leaves_later_handles_outside() {
     lithia::flush().await;
     assert_eq!(*seen.get(), 5);
 }
+
+/// A scoped writer with no outside handle supports nothing, so the watcher of what it writes lives only
+/// while something else can change it, though a body keeps the writer itself in memory (spec §10.2).
+#[lithia::test]
+async fn a_scoped_writer_without_handles_supports_none_of_its_targets() {
+    let input: SourceNode<u32> = node!(0);
+    let held: SourceNode<u32> = node!(0);
+    let base: usize = lithia::test::live_nodes().await;
+    let target: SourceNode<u32> = node!(0);
+    node!(|target| {
+        let _ = target.get();
+    });
+    let written: SourceNode<u32> = target.clone();
+    let writer: DerivedNode<()> = node!(|input| written.set(*input.get())).scoped();
+    // Its body reads the writer, which keeps it in memory without anchoring it.
+    node!(|held| {
+        let _ = (held.get(), writer.get());
+    });
+    lithia::flush().await;
+    assert_eq!(lithia::test::live_nodes().await, base + 4);
+    drop((target, written, writer)); // the writer is scoped with no handle: support stops at it
+    assert_eq!(lithia::test::live_nodes().await, base + 3);
+}

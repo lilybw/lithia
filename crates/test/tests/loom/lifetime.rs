@@ -560,3 +560,127 @@ fn two_trials_meet_in_one_loop() {
         assert_eq!(scope.live(), 0);
     });
 }
+
+/// Drops what it holds inside the operation that frees it, then holds that operation open until
+/// `released` is set, so the crossings the drop caused wait.
+struct Gate<T> {
+    held: Option<T>,
+    dropped: Arc<AtomicBool>,
+    released: Arc<AtomicBool>,
+}
+
+impl<T> Drop for Gate<T> {
+    fn drop(&mut self) {
+        drop(self.held.take());
+        self.dropped.store(true, Ordering::SeqCst);
+        wait_for(&self.released);
+    }
+}
+
+/// The absorbed rise (the lifetimes model's `MCReturnCounted`): the main thread's crossing of `a` raises
+/// it for the worker's rise, which must not return before `e`, below it, is in line, or `y`'s fall frees
+/// `c`, an effect on `e` and `y` that `a`'s anchor still reaches. The rise walks down first (spec §10.1).
+#[test]
+fn an_absorbed_rise_finishes_the_cascade_below_it() {
+    // The main thread drops `a`'s last handle in an operation the gate holds open, so its crossing waits,
+    // while the worker anchors `a`, lets go, anchors it again and drops `y`. A second gate, freed between
+    // the main thread's crossings of `a` and `e`, waits for `y`'s fall: whether `c` is freed turns on
+    // reference counts loom does not see, so it would not reach that order by itself.
+    check(|| {
+        with_worker(|| {
+            let scope: ModelScope = ModelScope::new();
+            let flag = || -> Arc<AtomicBool> { Arc::new(AtomicBool::new(false)) };
+            let (dropped, released, y_fell): (Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) =
+                (flag(), flag(), flag());
+            let (dropped_seen, released_set, y_fell_set): (Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) =
+                (dropped.clone(), released.clone(), y_fell.clone());
+            let slot: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
+            let y_slot: Arc<loom::sync::Mutex<Option<SourceNode<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
+            let (kept, y_kept): (
+                Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>>,
+                Arc<loom::sync::Mutex<Option<SourceNode<u32>>>>,
+            ) = (slot.clone(), y_slot.clone());
+            let (go, trigger): (SourceNode<bool>, SourceNode<u32>) = scope.batch(|| {
+                let s: SourceNode<u32> = node!(1);
+                let a: DerivedNode<u32> = node!(|s| *s.get());
+                let e: DerivedNode<u32> = node!(|a| *a.get());
+                let y: SourceNode<u32> = node!(0);
+                node!(|e, y| {
+                    let _ = (e.get(), y.get());
+                });
+                *y_kept.lock().unwrap() = Some(y);
+                let go: SourceNode<bool> = node!(false);
+                node!(|go| {
+                    if *go.get() {
+                        wait_for(dropped_seen);
+                        drop(a.accessor()); // a rise from zero, then a fall that lets go of `a` and `e`
+                        released_set.store(true, Ordering::SeqCst);
+                        *kept.lock().unwrap() = Some(a.accessor()); // a rise the main thread's crossing may absorb
+                        drop(y_kept.lock().unwrap().take()); // y falls
+                        y_fell_set.store(true, Ordering::SeqCst);
+                    }
+                });
+                // Settled with `a` and let go, so freed before the crossings `a`'s reaches.
+                let between: Gate<()> = Gate { held: None, dropped: flag(), released: y_fell };
+                let from_s: SourceNode<u32> = s.clone();
+                let z: DerivedNode<u32> = node!(move |from_s| {
+                    let _ = &between;
+                    *from_s.get()
+                });
+                let trigger: SourceNode<u32> = node!(0);
+                let gate: Gate<(DerivedNode<u32>, DerivedNode<u32>)> = Gate { held: Some((a, z)), dropped, released };
+                let watched: SourceNode<u32> = trigger.clone();
+                node!(move |watched| {
+                    let _ = (watched.get(), &gate);
+                });
+                (go, trigger)
+            });
+            scope.flush();
+            scope.batch(|| go.set(true));
+            // The gate's effect is freed in the operation `trigger`'s fall runs, and drops `a` there.
+            drop(trigger);
+            scope.flush();
+            // An anchor on `a` reaches `c`: s, a, e, c, y, go and its effect, whatever the order.
+            assert_eq!(scope.live(), 7);
+            drop(slot.lock().unwrap().take());
+            drop(go);
+            scope.flush();
+            assert_eq!(scope.live(), 0);
+        });
+    });
+}
+
+/// Two loops lose their anchors on two threads, `x ⇄ z` writing into `a ⇄ b` and nothing back. A trial
+/// from `a` keeps its loop, which `x`'s side still writes; a trial from `x` meets it, and if it is the
+/// younger it hands its candidates over, so the older tries them once it is done (spec §10.1).
+#[test]
+fn a_younger_trial_hands_over_a_loop_beyond_the_older_one() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (a, b, x, z): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
+            let a: SourceNode<u32> = node!(0, equals = lithia::eq);
+            let b: SourceNode<u32> = node!(0, equals = lithia::eq);
+            let x: SourceNode<u32> = node!(0, equals = lithia::eq);
+            let z: SourceNode<u32> = node!(0, equals = lithia::eq);
+            let (from_a, to_b): (SourceNode<u32>, SourceNode<u32>) = (a.clone(), b.clone());
+            node!(move |from_a| to_b.set(*from_a.get()));
+            let (from_b, to_a): (SourceNode<u32>, SourceNode<u32>) = (b.clone(), a.clone());
+            node!(move |from_b| to_a.set(*from_b.get()));
+            let (from_x, to_z, also_a): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) =
+                (x.clone(), z.clone(), a.clone());
+            node!(move |from_x| {
+                to_z.set(*from_x.get());
+                also_a.set(*from_x.get());
+            });
+            let (from_z, to_x): (SourceNode<u32>, SourceNode<u32>) = (z.clone(), x.clone());
+            node!(move |from_z| to_x.set(*from_z.get()));
+            (a, b, x, z)
+        });
+        scope.flush();
+        let other: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop((x, z)));
+        drop((a, b));
+        other.join().unwrap();
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}

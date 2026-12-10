@@ -105,8 +105,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "S1", "A rise from zero that never settles its node", "crates/lithia/src/lifetime/support.rs",
-        "    if before == 0 && stale(header) {\n",
-        "    if false && before == 0 && stale(header) {\n",
+        "                    rise(&[node()]);\n",
+        "",
         "edge", "an_anchor_that_returns_holds_again_what_support_let_go_of",
     ),
     Mutation(
@@ -122,6 +122,12 @@ MUTATIONS: list[Mutation] = [
         "    fell && flags_of(header) & (LIVE | LOOPED) == LIVE | LOOPED && !is_anchor(header)\n",
         "    false && fell\n",
         "validation", "case_as_move_bodies_take_internal_handles",
+    ),
+    Mutation(
+        "S4", "A scoped node still counting its in-edges", "crates/lithia/src/lifetime/support.rs",
+        "    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&header.lifetime.edges) > 0));\n",
+        "    let live: bool = !ghost && (anchored || (!blocked && count(&header.lifetime.edges) > 0));\n",
+        "edge", "a_scoped_writer_without_handles_supports_none_of_its_targets",
     ),
     Mutation(
         "K1", "A write stopping a block without waking it", "crates/lithia/src/protocol/lifecycle.rs",
@@ -171,6 +177,18 @@ MUTATIONS: list[Mutation] = [
         "fn stale(header: &Header) -> bool {\n    crate::sync::fence(Ordering::SeqCst);\n",
         "fn stale(header: &Header) -> bool {\n",
         "loom", "a_parent_and_its_child_drop_their_last_handles_at_once",
+    ),
+    Mutation(
+        "R2", "A younger trial that meets an older one dropping its candidates", "crates/lithia/src/lifetime/support.rs",
+        "                    Some(list) => list.extend(roots),\n",
+        "                    Some(_) => drop(roots),\n",
+        "loom", "a_younger_trial_hands_over_a_loop_beyond_the_older_one",
+    ),
+    Mutation(
+        "R3", "A rise that returns without walking below what it raised", "crates/lithia/src/lifetime/support.rs",
+        "            stack.append(&mut next);\n",
+        "            next.clear();\n",
+        "loom", "an_absorbed_rise_finishes_the_cascade_below_it",
     ),
     Mutation(
         "D1", "Drops a closure's operations gathered running under its write lock",
