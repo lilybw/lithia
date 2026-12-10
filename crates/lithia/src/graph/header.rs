@@ -69,8 +69,8 @@ pub(crate) struct Header {
     pub(crate) parents: Mutex<Option<Parents>>,
     /// Parent ids, sorted; a parent's index is its position here.
     pub(crate) parent_ids: Box<[NodeId]>,
-    /// Its ports and the ports it reads of its parents, if it has or reads fewer than all of any;
-    /// `version` is the newest of its ports' (spec §7.6).
+    /// Its ports and the ports it reads of its parents, if it has or reads fewer than all of any, and
+    /// a host-node's outputs; `version` is the newest of its ports' (spec §3.7, §7.6).
     pub(crate) ports: Option<Box<crate::graph::ports::Ports>>,
     /// Nodes this node's body may write.
     pub(crate) targets: Box<[WeakNodeRef]>,
@@ -256,6 +256,15 @@ impl Header {
     pub(crate) fn fail(&self, failure: Failure) {
         self.failure.store(Some(Arc::new(failure)));
         self.transition(phase::FAILED, phase::PENDING);
+    }
+
+    /// Its outputs, empty unless it is a host-node (spec §3.7, §7.6).
+    #[inline]
+    pub(crate) fn outputs(&self) -> &[std::sync::Arc<dyn crate::graph::outputs::AnyOutput>] {
+        match self.ports.as_deref() {
+            Some(ports) => &ports.outputs,
+            None => &[],
+        }
     }
 
     /// Its port versions, for a node with ports (spec §7.6).

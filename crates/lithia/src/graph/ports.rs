@@ -5,19 +5,22 @@
 
 use crate::access::ports::{Port, PortSet};
 use crate::graph::ids::{Atomic, Stamp};
+use crate::graph::outputs::Outputs;
 use crate::status::Failure;
 use crate::sync::{AtomicU32, Mutex};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-/// A node's port versions and those it reads of its parents, boxed apart from its header so a node
-/// with neither pays one pointer there.
+/// A node's port versions and those it reads of its parents, and a host-node's outputs, boxed apart
+/// from its header so a node with none of them pays one pointer there.
 pub(crate) struct Ports {
     /// Each port's last change and the status last told, for a node with ports; children reading
     /// some of them share it.
     pub(crate) versions: Option<Arc<PortVersions>>,
     /// By parent index: the ports read of a parent with ports; one parent's inline.
     pub(crate) reads: Reads,
+    /// A host-node's outputs, ports 1 and up of its value; empty for any other node (spec §3.7, §7.6).
+    pub(crate) outputs: Outputs,
 }
 
 /// The ports a node reads of each parent, by parent index; one parent's kept inline.
@@ -53,9 +56,10 @@ pub(crate) struct Read {
 }
 
 impl Ports {
-    /// The box for a node with `versions` or `reads`, or none when it has neither.
-    pub(crate) fn boxed(versions: Option<Arc<PortVersions>>, reads: Reads) -> Option<Box<Ports>> {
-        (versions.is_some() || reads.iter().any(Option::is_some)).then(|| Box::new(Ports { versions, reads }))
+    /// The box for a node with `versions`, `reads` or `outputs`, or none when it has none of them.
+    pub(crate) fn boxed(versions: Option<Arc<PortVersions>>, reads: Reads, outputs: Outputs) -> Option<Box<Ports>> {
+        (versions.is_some() || reads.iter().any(Option::is_some) || !outputs.is_empty())
+            .then(|| Box::new(Ports { versions, reads, outputs }))
     }
 
     /// The change a release carrying `carry` from the parent at `index` hands this node, last run at
@@ -248,7 +252,7 @@ mod tests {
     fn a_release_hands_a_reader_only_changes_of_its_ports() {
         let versions: Arc<PortVersions> = PortVersions::new(2, false);
         let read: Read = Read { mask: Port::value(1).into(), versions: versions.clone() };
-        let ports: Ports = Ports { versions: None, reads: smallvec::smallvec![Some(read)] };
+        let ports: Ports = Ports { versions: None, reads: smallvec::smallvec![Some(read)], outputs: Box::new([]) };
         let (one, two, three): (Stamp, Stamp, Stamp) =
             (crate::graph::ids::stamp(), crate::graph::ids::stamp(), crate::graph::ids::stamp());
         versions.set(Port::value(1).into(), one);

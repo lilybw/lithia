@@ -225,7 +225,7 @@ pub(super) fn new_node<K: NodeValue>(
             let mask: PortSet = match (given, dep.1) {
                 (Some(masks), _) => masks[at],
                 (None, Some(output)) => crate::graph::outputs::port_of(output).union(PortSet::RESERVED),
-                (None, None) if !dep.0.outputs().is_empty() => {
+                (None, None) if !dep.0.header().outputs().is_empty() => {
                     crate::graph::outputs::own_port().union(PortSet::RESERVED)
                 }
                 (None, None) => read.versions.all(),
@@ -245,7 +245,7 @@ pub(super) fn new_node<K: NodeValue>(
         if outputs.is_empty() { options.ports } else { Some(crate::graph::outputs::port_count(outputs.len())) };
     let versions: Option<Arc<PortVersions>> =
         ports_count.map(|count: u8| -> Arc<PortVersions> { PortVersions::new(count, kind != Kind::Source) });
-    let ports: Option<Box<Ports>> = Ports::boxed(versions, reads);
+    let ports: Option<Box<Ports>> = Ports::boxed(versions, reads, outputs);
     let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
     let run: Option<Arc<RunControl>> = context::creating_run();
     let scope: Arc<Scope> = context::current_scope();
@@ -328,7 +328,6 @@ pub(super) fn new_node<K: NodeValue>(
         value: crate::word::ValueCell::new(Some(value)),
         body: Mutex::new(body),
         equals: options.equals.map(Mutex::new),
-        outputs,
     });
     let erased: NodeRef = node.clone();
     // A new child of ghosts is linked as disposal leaves a surviving one; with only ghosts for

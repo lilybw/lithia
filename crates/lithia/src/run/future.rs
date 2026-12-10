@@ -282,7 +282,7 @@ fn poll_body<K: NodeValue>(
     shared: &RunControl,
     poll: impl FnOnce() -> Polled<K>,
 ) -> Outcome {
-    let host: bool = !typed.outputs.is_empty();
+    let host: bool = !typed.header.outputs().is_empty();
     context::entered(frame, || {
         // A host-node's emits are collected over the poll and publish at its end (spec §3.7 rule 2).
         // A derived host-node's emits are compared as they are made, a source host-node's at the land,
@@ -440,7 +440,7 @@ impl<K: NodeValue> Node<K> {
             crate::lifetime::drops::drop_later(superseded, header.runtime.as_ref());
         }
         displaced.release(header.runtime.as_ref());
-        crate::graph::outputs::release(&self.outputs, left, header.runtime.as_ref());
+        crate::graph::outputs::release(header.outputs(), left, header.runtime.as_ref());
     }
 
     /// Publishes an item of `run`, unless the run was superseded (spec §6.4, §7.3 item 4).

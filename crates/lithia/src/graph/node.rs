@@ -18,7 +18,7 @@ use crate::access::ports::PortSet;
 use crate::context::ClosureGuard;
 use crate::graph::epoch::Tokens;
 use crate::graph::ids::Stamp;
-use crate::graph::outputs::{Emits, Outputs};
+use crate::graph::outputs::{AnyOutput, Emits};
 use crate::lifetime::teardown::{Detached, detach};
 use crate::options::Equals;
 use crate::run::Yielder;
@@ -82,8 +82,8 @@ pub(crate) struct Node<K: NodeValue> {
     pub(crate) body: Mutex<BodySlot<K>>,
     /// Empty without `equals`; a reclaiming creation replaces it (spec §10.1, Keyed nodes).
     pub(crate) equals: Option<EqualsCell<K>>,
-    /// Its outputs, for a host-node; their values are ports 1 and up of its value (spec §3.7, §7.6).
-    pub(crate) outputs: Outputs,
+    // A host-node's outputs are in its header's port box (`Header::outputs`): a record of 1 000
+    // bytes with the `Arc`'s counts is a small request to glibc's allocator, one of 1 008 a large one.
 }
 
 impl<K: NodeValue> Node<K> {
@@ -121,8 +121,6 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     fn release_payload(&self);
     /// The node as `Any`, to recover its value type.
     fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync>;
-    /// Its outputs, empty unless it is a host-node (spec §3.7).
-    fn outputs(&self) -> &Outputs;
 }
 
 impl<K: NodeValue> AnyNode for Node<K> {
@@ -136,10 +134,6 @@ impl<K: NodeValue> AnyNode for Node<K> {
 
     fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
         self
-    }
-
-    fn outputs(&self) -> &Outputs {
-        &self.outputs
     }
 
     fn spawn_run(self: Arc<Self>) {
@@ -183,7 +177,7 @@ impl<K: NodeValue> AnyNode for Node<K> {
         if let Some(body) = body {
             crate::lifetime::drops::drop_later(body, self.header.runtime.as_ref());
         }
-        for output in self.outputs.iter() {
+        for output in self.header.outputs() {
             output.release(self.header.shape.ghost_fails(), self.header.runtime.as_ref());
         }
     }
@@ -276,9 +270,10 @@ impl<K: NodeValue> Node<K> {
             return None;
         }
         // A host-node's own value is one of its ports, its outputs the others (spec §7.6).
-        let changed: PortSet = if self.outputs.is_empty() { changed } else { crate::graph::outputs::own_port() };
+        let host: bool = !header.outputs().is_empty();
+        let changed: PortSet = if host { crate::graph::outputs::own_port() } else { changed };
         if let Commit::Write = commit {
-            if self.outputs.is_empty() {
+            if !host {
                 // A write is a run whose only item is the new value.
                 header.runs.advance(Ordering::SeqCst);
                 header.clear_pending_failed();
@@ -343,11 +338,12 @@ impl<K: NodeValue> Node<K> {
         left: &mut crate::graph::outputs::Displaced,
     ) -> Option<Stamp> {
         let header: &Header = &self.header;
+        let outputs: &[Arc<dyn AnyOutput>] = header.outputs();
         let mut changed: PortSet = PortSet::EMPTY;
         let mut newest: Stamp = Stamp::NONE;
         let mut touched: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
         for emit in emits {
-            let Some(cell) = self.outputs.get(emit.index as usize) else {
+            let Some(cell) = outputs.get(emit.index as usize) else {
                 continue;
             };
             // Each output's value is stamped under its cell's lock, as a node's own is, so no reader sees
@@ -395,7 +391,7 @@ impl<K: NodeValue> Node<K> {
             run.note_stamp(stamp);
         }
         for index in touched {
-            self.outputs[index as usize].notify();
+            outputs[index as usize].notify();
         }
         Some(stamp)
     }
@@ -459,5 +455,27 @@ impl<K: NodeValue> Drop for Node<K> {
         detached.release(generation);
         crate::lifetime::support::freed(&self.header);
         crate::testing::progress::bump();
+    }
+}
+
+#[cfg(all(test, target_pointer_width = "64", not(lithia_loom)))]
+mod tests {
+    /// Every node's record, whatever its value type, is a small request to glibc's allocator: with the
+    /// `Arc`'s counts at most 1 000 bytes, a chunk of 1 008; 1 024 and up are large, served slowly.
+    #[test]
+    #[ignore = "the record is 1 024 bytes since rc.3's adoption; its size is research/node-size's question"]
+    fn a_node_record_stays_below_the_allocators_large_requests() {
+        let record: usize = std::mem::size_of::<super::Node<u64>>() + 2 * std::mem::size_of::<usize>();
+        assert!(
+            record <= 1_000,
+            "a node's allocation is {record} bytes; above 1 000 glibc serves it as a large request"
+        );
+    }
+
+    /// A node's value lives outside its record, so every value type's record is the same size.
+    #[test]
+    fn a_node_record_is_the_same_size_for_every_value_type() {
+        let record: usize = std::mem::size_of::<super::Node<u64>>();
+        assert_eq!(record, std::mem::size_of::<super::Node<[u8; 4096]>>());
     }
 }

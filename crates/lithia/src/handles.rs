@@ -175,7 +175,7 @@ impl<K: NodeValue> Node<K> {
             let erased: NodeRef = self.clone();
             // A plain source node is never framed or seeded, so it never has a run to stop; a
             // host-node's body is never stopped by a write (spec §3.7 rule 4).
-            if header.kind != Kind::Source && self.outputs.is_empty() {
+            if header.kind != Kind::Source && header.outputs().is_empty() {
                 protocol::kill_run(&erased);
             }
             context::record_write(&erased, stamp, ports);
@@ -654,6 +654,7 @@ impl NodeHandle {
             (Some(index), Status::Ready)
                 if self
                     .0
+                    .header()
                     .outputs()
                     .get(index as usize)
                     .is_some_and(|output: &Arc<dyn crate::graph::outputs::AnyOutput>| !output.is_emitted()) =>

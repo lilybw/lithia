@@ -139,7 +139,7 @@ where
 /// The output cell `out` of the host-node `host` refers to.
 fn cell_of<K: NodeValue, T: NodeValue>(host: &Place<K>, out: Out<T>) -> (NodeRef, Arc<OutputCell<T>>) {
     let erased: NodeRef = host.erased();
-    let cell: Arc<OutputCell<T>> = typed_cell(erased.outputs(), out);
+    let cell: Arc<OutputCell<T>> = typed_cell(erased.header().outputs(), out);
     (erased, cell)
 }
 
