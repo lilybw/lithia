@@ -126,12 +126,143 @@ Three commits on `BASE`, each one step:
   every child when it told or was not a plain source; O12 skipped telling for a plain source. Merged: a
   written node that is not a plain source tells and is widened to every child; a plain source neither
   tells nor widens. This drops O11's branch for a plain source whose delivery told, which by O12's
-  argument never happens (its status is `Ready` until disposal, told by `close_served`). Under O11 alone
-  that branch was the only way a told status reached the readers of a source's other sub-nodes; here
-  it relies on O12's argument instead. `docs/tla/README.md` now says the models' telling delivery of a
-  source is a superset of the engine; no model changed.
+  argument never happens (its status is `Ready` until disposal, told by `close_served`): the change of
+  logic on O11's side is that a plain source's write now filters without asking. `docs/tla/README.md`
+  now says the models' telling delivery of a source is a superset of the engine; no model changed.
 - **R4 on P + O12, `PortVersions`.** O13 and R4 each added one slot after the status sub-nodes' and named
   it the last. Merged: `EXTRA` is 4, the version's slot second to last and the told stamp's last; `set`
   writes the version when a change names a value sub-node and the told stamp when it names a status one
   (R4 tested `changed`, here `known`, the same bits for status sub-nodes); `newest` returns the version
   for a `WHOLE` read before R4's loop, which otherwise runs as R4 built it. Neither side's rule changed.
+
+## Results
+
+**Correctness.** `check.py full` passed at every step: P 353 tests, loom 69 and 69 with and without the
+fast path; P + O12 353, loom 70 and 70 (O12's model); P + O12 + R4 354 (R4's unit test), loom 70 and 70.
+TLC `--tier quick`: 69 of 69 at their recorded counts on P and on P + O12 + R4. The run on P + O12 was lost
+to a restart of the machine; its `docs/tla` is the same as the last step's, which R4 does not touch. No
+count moved and no model changed beyond O11's.
+
+The machine was shared with another experiment's measurements throughout, taking turns on its CPU lock
+run by run, so timings at two CPUs are noisier than the round's earlier ones.
+
+**Each increment against the step before**, from the profiling suite (`run.py --stages times,trace`,
+three interleaved repeats; [P against `BASE`](profile/p-vs-base/diff.md),
+[O12 against P](profile/o12-on-p/diff.md), [R4 against P + O12](profile/r4-on-o12/diff.md)). Instructions
+are the trace's per iteration; time is the ratio of medians, ≈ where the fastest-to-slowest ranges
+overlap:
+
+| case | P vs `BASE`: instructions, time 1 / 2 CPUs | O12 on P | R4 on P + O12 |
+|---|---|---|---|
+| store | −38.6%, 0.50× / ≈0.72× | −1.0%, ≈0.83× / ≈1.50× | −2.8%, ≈0.99× / ≈1.30× |
+| store-outputs | −41.4%, 0.63× / ≈0.63× | −0.8%, ≈1.01× / ≈1.08× | +1.1%, ≈0.99× / ≈1.03× |
+| cell | −0.5%, ≈0.98× / ≈0.99× | −1.4%, ≈1.01× / ≈1.03× | +0.6%, ≈1.02× / ≈0.87× |
+| cell-outputs | +0.9%, ≈1.04× / ≈1.02× | −0.4%, ≈1.02× / ≈0.45× | −2.9%, ≈0.93× / ≈1.78× |
+| store-all | +0.4%, ≈0.85× / ≈0.89× | −0.1%, ≈0.91× / ≈0.86× | −0.0%, ≈0.95× / ≈1.00× |
+| create | −5.6%, ≈0.98× / ≈0.99× | −0.3%, ≈1.29× / ≈0.91× | −0.2%, ≈1.13× / ≈1.07× |
+
+Every other case is within noise in time at each step, and within ±1% in instructions but for
+`store-split` (+2.2%, O12) and `store-create` (+1.3%, P). Allocations move only at P: `store` and
+`store-outputs` 17 → 12 a write. A whole case's trace carries ±500 to 900 instructions an iteration of
+lock contention and timer calls that differ between runs (`Mutex::lock_contended` alone: −903 in `store`
+at R4, +560 in `store-split` at O12, −554 in `cell` at O12), so the increments are read from the engine's
+own functions, exclusive instructions per iteration:
+
+- **P:** as O11 alone in the cases it filters: `store`'s `Ports::stamp_for` 7 168 → 236 and
+  `release_children` 10 517 → 721, `store-outputs`' `stamp_for` 10 752 → 348, the subscriber walk 6 837 →
+  3 236. In the cases it does not filter, `stamp_for` rises by 384 (`cell` 7 174 → 7 558, `cell-outputs`
+  10 758 → 11 142): 3 instructions a release of each of the 128 readers, O13's compare of the mask with
+  `WHOLE`, which `whole-version`'s whole-case counts could not resolve. `deliver_framed` +208 (O11's
+  sub-nodes per write).
+- **O12 on P:** `Ports::tell` (59) leaves `store`, `store-outputs`, `cell` and `cell-outputs`;
+  `deliver_framed` falls by 26 in the store cases and 14 in the cell cases; the deliver loop's collect
+  moves out of `from_iter_in_place` (−135) into `upgrade_nodes` (+90) in every case that writes. About
+  −130 instructions a write of a source with sub-nodes and −120 a release of a derived node with them, as
+  predicted. Nothing moved in the engine's functions of a case without sub-nodes; `store-split`'s +2.2% is
+  `lock_contended` (+560) and the timer.
+- **R4 on P + O12:** `stamp_for` in `cell-outputs` 11 142 → 9 094 (−2 048; 87 → 71 a reader of an output),
+  in `cell` 7 558 → 7 942 (+384; 59 → 62 a reader of one sub-node), in `store-outputs` 348 → 284 (−64), in
+  `store` 236 → 248 (+12); `PortVersions::set` +10 in `store-outputs`. Each within the predicted range.
+
+**The whole combination against `BASE`**, the round's harness ([instructions/cloud.json](instructions/cloud.json),
+counted on the engine of `b1f3d51`, and two recounts of the cases that moved):
+
+| case | three counts | median |
+|---|---|---:|
+| store | −38.1%, −37.0%, −39.1% | −38.1% |
+| store-outputs | −42.8%, −42.6%, −42.7% | −42.7% |
+| create | −5.4% | −5.4% |
+| cell-outputs | −0.6%, −2.4%, −1.6% | −1.6% |
+| cell | +3.0%, +1.3%, +2.4% | +2.4% |
+| store-split | +2.0%, +0.0%, +0.3% | +0.3% |
+| store-create | +1.3%, +0.3%, −0.2% | +0.3% |
+
+Every other case −0.4% to +0.5% (one count). Attributed (`survey/profile_run.py`, `survey/callgrind_cost.py`
+on the two binaries): `cell` 66 204 → 67 117 (+913), of which `stamp_for` 7 174 → 7 942 (+768, O13's and R4's
+384 each) and `deliver_framed` 648 → 842 (+194); `cell-outputs` 92 156 → 89 534 (−2 622), `stamp_for`
+10 758 → 9 094.
+
+**Time** ([cloud/ab.json](cloud/ab.json), five interleaved repeats): `store` 8.8 → 5.7 µs at one CPU (0.65,
+beyond noise) and 8.9 → 5.8 µs at two (0.65, overlapping); `store-outputs` 8.9 → 5.9 µs (0.66) and 11.3 →
+5.7 µs (0.51), both beyond noise. Every other case within noise at one and two CPUs (`cell` 10.1 → 10.2 and
+10.9 → 11.1 µs, `cell-outputs` 12.8 → 12.7 and 16.3 → 14.6 µs, `store-all` 66.5 → 66.5 and 138.9 → 139.9 µs).
+The 99th percentile of `store` 12.0 → 8.2 µs and of `store-outputs` 16.1 → 8.0 µs at one CPU; allocations
+of both 17 → 12 a write.
+
+**Guard variables.**
+
+- *Instructions:* `cell` rises, +2.4% (median of three counts, +1.3% to +3.0%; attributed +913, 1.4%): every
+  release of a reader of some sub-nodes of a derived node now pays O13's compare and R4's test, 56 → 62
+  instructions in `stamp_for`, and O11's `deliver_framed` 194 more. Its time does not move beyond noise.
+- *Tail:* at two CPUs the 99th percentile of `cell` (26.2 → 33.3 µs), `cell-outputs` (84.0 → 116.3 µs) and
+  `store-projections` (71.0 → 102.4 µs) rose, each inside `BASE`'s own range over the round's 21 timed runs
+  (24–90, 63–149 and 48–196 µs); `deep`'s (88.6 → 96.9 µs) is just above its range (68–88 µs), in a case
+  with no sub-nodes whose instructions moved −0.1%. `create`'s at one CPU, 7.5 → 9.5 ms, is inside
+  `BASE`'s 6.8–10.3 ms.
+- *Allocations:* unchanged at one CPU but for the store cases; at two CPUs `broad` 317.8 → 373.9 and
+  `cell-outputs` 89.1 → 91.8, just above `BASE`'s range over the round (303–365 and 89.0–91.4), counts that
+  depend on which thread frees.
+- *Sizes:* the node record is unchanged; a node with sub-nodes keeps two more slots (16 bytes) in its
+  versions' allocation and one `AtomicU32` more in its `Ports` box; a subscriber entry is 24 bytes (O11).
+- Compile time and the longest single call were not measured: none of the four changes `node!`'s
+  expansion (O13 adds one compare to `new_node`) or what letting go of a graph frees.
+
+## Conclusion
+
+**P** composes as its partners measured alone: `store` −38.6% and `store-outputs` −41.4% in instructions,
+0.50 and 0.63 in time at one CPU, nothing else beyond noise. Found: O13's mark is not free for other
+readers; its compare costs 3 instructions a release of every reader of a node with sub-nodes where O11
+filters nothing (`cell`, `cell-outputs` +384 each).
+
+**tell-on-change (O12) on P: adopt.** Its hypothesis held where it can be seen: `Ports::tell` leaves the
+paths of all four sub-node cases, about −130 instructions a write and −120 a release, no case without
+sub-nodes moves in the engine's functions, and nothing moves in time, which this machine cannot resolve
+at that size. On top of O11 it also settles O11's rule for a plain source: its write never tells, so it
+always filters, which rests on O12's argument that a plain source's status changes only at disposal. The
+TLA+ models still let a source's delivery tell (a superset); they need no change.
+
+**reader-stamp (R4) on P + O12: adopt, by its pre-registered rule; within noise in time.** Its retry held
+by its own measure (`cell-outputs` −2 048 in `stamp_for`, required 1 k; `store-outputs` −64, under 1 k),
+and its saving on readers of outputs outweighs its cost on readers of value sub-nodes (+384 in `cell`, +12
+in `store`). But the premise of the retry did not: O11 takes away R4's saving on a plain source's outputs
+(`store-outputs` releases 4 readers a write, not 128) and leaves its cost and saving on derived nodes,
+which O11 does not filter, as they were alone. What R4 gains in the combination is the derived host-node
+reading through outputs; what it costs is the derived node read through some sub-nodes. Its own question
+remains the cheaper route: if an output's reader needed only the failure sub-node (spec §3.7 rules 5 and
+7), it would load two stamps with no slot and no test.
+
+**The combination against `BASE`:** `store` −38% and `store-outputs` −43% in instructions, 0.65 and
+0.51–0.66 in time, the 99th percentile down by a third and a half, five allocations fewer a write; `cell-outputs` −1.6%,
+`create` −5.4%; `cell` +2.4% in instructions, within noise in time. No case is slower beyond noise.
+Guard variables worse: `cell`'s instructions (O13's compare and R4's test in `stamp_for`, O11's
+`deliver_framed`); the two-CPU tail figures above, inside `BASE`'s own range but for `deep`'s, which has no
+sub-nodes.
+
+Found on the way:
+
+- A derived node's releases are where the remaining costs and savings of the sub-node path sit, since O11
+  filters only a plain source's writes; filtering a derived node's uncounted releases (O11's second step)
+  would shrink R4's saving and O13's and R4's costs alike.
+- The profiling suite's whole-case traces differ between runs by the lock contention callgrind's thread
+  schedule produces (±500 to 900 instructions an iteration here); an increment of a few hundred
+  instructions is read from the engine's own functions.
