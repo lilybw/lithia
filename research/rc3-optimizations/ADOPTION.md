@@ -107,4 +107,5 @@ complete once the round's combined experiment is measured.
   builds on, so their increments are known before adoption: `combine-subnode-path` (tell-on-change O12,
   then reader-stamp R4, on subnode-readers O11 and whole-version O13) and `combine-children`
   (subscriber-list O20 on children-reserve O16 and subnode-readers O11).
-- **heavy-spread (O8):** measured on the maintainer's 16-core machine.
+- **heavy-spread (O8):** rejected after the 16-core run: `parallel` at 8 CPUs ≈1.10×, within BASE's spread;
+  no case moves beyond noise at any count (`heavy-spread/README.md`, On 16 cores).

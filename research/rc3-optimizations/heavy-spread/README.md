@@ -138,13 +138,32 @@ command to `parallel` and the `work` series. A research-and-development checkout
 with `python3 research/profiling/run.py --engine research/rc3-optimizations/heavy-spread --against 8ecc78c
 --stages times --cases parallel,broad,create,deep --cpus 1,2,4,8,16`.
 
+### On 16 cores (`minas-tirith`)
+
+AMD Ryzen 9 7950X3D, 16 cores and 32 threads, Windows 11, mimalloc, rustc 1.97.0; the comparison is
+[`comparisons/minas-tirith`](../comparisons/minas-tirith/README.md), the runs `heavy-spread/minas-tirith/`
+and `baseline/minas-tirith/`. Speed-up over BASE (BASE's median time over the branch's); every cell is
+within noise, the two ranges overlapping:
+
+| case | 1 CPU | 2 CPUs | 4 CPUs | 8 CPUs | 16 CPUs |
+|---|---:|---:|---:|---:|---:|
+| `parallel` | ≈1.00× | ≈1.04× | ≈0.99× | ≈1.10× | ≈1.07× |
+| `width` at 10 000 | ≈1.01× | ≈1.01× | ≈1.00× | ≈1.01× | ≈1.01× |
+| `work` at 0 | ≈0.97× | ≈0.98× | ≈0.98× | ≈1.00× | ≈0.95× |
+| `broad` | ≈1.00× | ≈0.95× | ≈1.00× | ≈0.99× | ≈1.01× |
+| `create` | ≈1.00× | ≈1.00× | ≈0.97× | ≈1.00× | ≈0.99× |
+| `deep` | ≈1.00× | ≈0.99× | ≈0.92× | ≈0.95× | ≈0.97× |
+
+`parallel`'s median falls 10% at 8 CPUs (304 → 276 µs) and 6% at 16 (239 → 225 µs), as predicted, but
+inside BASE's own spread on this machine; no light case moves beyond noise either.
+
 ## Conclusion
 
-**Awaiting a many-core run.** On two vCPUs the change is sound and costs nothing: the gate passes, no case
-moves in time at one or two CPUs, allocations are BASE's, and instructions move only within callgrind's
-spread. What it is for, `parallel` and the heavy fan-outs at 4 to 16 CPUs back to rc.1's times, needs the
-run above; the hypothesis is disproved if `parallel` at 8 CPUs is not faster beyond the overlap rule there,
-or any case of light nodes moves.
+**Reject.** Disproved by its own measure: on 16 cores `parallel` at 8 CPUs is not faster beyond the overlap
+rule (≈1.10×), and neither is any heavy fan-out at any count. The medians lean the predicted way at 8 and 16
+CPUs, but by less than BASE's spread there, so the change buys nothing this round can show. It stays sound
+and free on the light cases, so it is worth trying again only with a case whose heavy steps are wide enough,
+or many enough, to lift the gain above that spread.
 
 Found on the way: under callgrind, nodes whose runs are light natively are marked heavy, because valgrind
 runs them about 50 times slower. Any measurement of the fast path's placement under valgrind sees spreads

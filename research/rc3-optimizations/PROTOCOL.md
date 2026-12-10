@@ -210,7 +210,7 @@ changed, and run here first in round 1's dry run.
 | `subnode-readers` | measured on `cloud` | adopt | O11: a write reaches only the readers of the sub-nodes it changed |
 | `creation-sweeps` | measured on `cloud` | adopt | O1: no support sweep per handle dropped while a chain is built |
 | `lock-free-reads` | measured on `cloud` | adopt, with inline-reads | O19: reads without a lock round trip |
-| `heavy-spread` | measured on `cloud` | awaiting a many-core run | O8: the heavy mark spreads steps of any size (judged on many cores) |
+| `heavy-spread` | measured on `cloud` and `minas-tirith` | reject | O8: the heavy mark spreads steps of any size (judged on many cores) |
 | `erased-bodies` | measured on `cloud` | adopted; re-time on a quiet machine | O22: a node's body type-erased early, compiled once |
 | `combine-subnode-path` | running | — | O12 then R4 on O11 and O13: telling only on change, a reader's told slot, on filtered releases and one version per node |
 | `combine-children` | running | — | O20 on O16 and O11: a subscriber list sized and walked once |
