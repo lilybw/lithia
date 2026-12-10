@@ -118,3 +118,5 @@ complete once the round's combined experiment is measured.
   telling delivery of a source is now wider than the engine's (noted in `docs/tla/README.md`).
 - **heavy-spread (O8):** rejected after the 16-core run: `parallel` at 8 CPUs ≈1.10×, within BASE's spread;
   no case moves beyond noise at any count (`heavy-spread/README.md`, On 16 cores).
+- **combine-subnode-path:** adopt tell-on-change (O12) and reader-stamp (R4), both, on subnode-readers and
+  whole-version.
