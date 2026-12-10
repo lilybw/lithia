@@ -32,3 +32,13 @@ shared vCPUs; `node!`'s check time per invocation for source and options (+15%),
 Found on the way: a handle taken from zero on a node support holds walks everything supported below it,
 whether or not a cascade is under way (`docs/known_bugs.md`; a derived hub of 20 000 children walks 20 001
 nodes each time). A mark on a node with a cascade in flight would bound the walk; it needs modelling first.
+
+## The cascade mark
+
+Fixed before the full verification: a crossing up that leaves a node below it behind marks its node, and a
+rise's walk goes below a node only while it is marked (`dd33def`; TLA+ `MCHubRise`). The hub's accessor
+walks 50 nodes over 50 rises, not 1 000 050. Against the commit before (`c02e6b4`), every time within noise;
+`mesh-create` −6.8% instructions, `write-loop` −0.6%, the rest within +0.6% (the mark's test, about 17
+instructions a crossing up). The suite's report is [`profile/cascade-mark`](profile/cascade-mark/report.md).
+Kept mutation R6 (a mark lifted while a node below lags) survives every test, as its TLA+ twin L34 needs the
+full `MCReturnCounted`.
