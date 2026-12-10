@@ -1,0 +1,20 @@
+# The spec bench's freeing rows under callgrind (valgrind --tool=callgrind, every thread), one row per run,
+# each engine's own build: BASE 8ecc78c, P ac657d4, P + O20 28480af. Fields: row, engine, count, instructions.
+creation base 1 528597117
+creation p 1 513667886
+creation o20 1 512280440
+creation base 2 520653669
+creation p 2 531049203
+creation o20 2 509785935
+wide-creation base 1 1006962425
+wide-creation p 1 1016527203
+wide-creation o20 1 976577334
+wide-creation base 2 1006862561
+wide-creation p 2 1022821072
+wide-creation o20 2 980259206
+rebuild base 1 79304599
+rebuild p 1 80864206
+rebuild o20 1 78188881
+rebuild base 2 79404407
+rebuild p 2 80324755
+rebuild o20 2 78478848
