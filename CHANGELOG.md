@@ -19,6 +19,7 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 11.4 | Tokens a step appends to its list join the entry of the same epoch among the list's last four, so a step's list of tokens to close stays inline; no change in behaviour | the rc.3 optimization round, token-lists |
 | 7.3 | A write from outside lithia allocates only its epoch: a batch holds one write inline, a delivery counts one written node's children inline, a written node the step does not hold the last reference to is let go of at once, a thread keeps its last run's reset control for the next run it starts, and an emptied fast-path queue keeps a buffer of up to 64 entries | the rc.3 optimization round, outside-write-allocs |
 | 10.3, 11.4 | A synchronous body the fast path holds is called as a plain function, not polled as a future, with the same start, publish and end; the runs a paused host holds wait in the closed fast path; drops are gathered per poll of the host that runs the bodies, gathers nesting. No change in behaviour | the rc.3 optimization round, plain-call |
 | 11, 11.4 | A value of at most 1 KiB that no reader holds and that drops inline is replaced inside its `Arc` under the value cell's lock, where up to 32 bytes were, and one without drop glue is overwritten there; a larger or shared value still takes a new `Arc`. §11.4 step 1 and §11 say the lock covers that copy | the rc.3 optimization round, in-place |
