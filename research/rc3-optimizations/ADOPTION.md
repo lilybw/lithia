@@ -134,3 +134,6 @@ complete once the round's combined experiment is measured.
   its repair (eager edges and the rise side, `research/ownership/counted-model`) and drops made inline by the
   thread that lets go, with no drop threads, go onto it, replacing creation-sweeps' trust and drop-wakes' pool;
   then the full verification, which the maintainer may run locally, before the merge.
+- **record-size (R3):** adopt with its 1 000-byte bound ignored: on the combined branch the record is 1 024
+  bytes (subnode-readers' wider subscriber entries, lock-free-reads' value cell). Node size is a round of its
+  own, `research/node-size`.
