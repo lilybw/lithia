@@ -98,3 +98,13 @@ complete once the round's combined experiment is measured.
   a filtered wave (MCPortsReachReflow; S70); old counts held, no engine change. Still unmodelled: a body's
   write changing only some sub-nodes of a source that tells (the model's body writes change all), a
   generator writing a source that tells, and filtered releases of derived nodes (not built). Ready to adopt.
+
+## The maintainer's review (2026-12-10)
+
+- **erased-bodies (O22):** adopt. Its compile stage is timed again on a quiet machine before the combined
+  branch is checked in full.
+- **The combines are measured as experiments of their own,** each on top of the adopted experiments it
+  builds on, so their increments are known before adoption: `combine-subnode-path` (tell-on-change O12,
+  then reader-stamp R4, on subnode-readers O11 and whole-version O13) and `combine-children`
+  (subscriber-list O20 on children-reserve O16 and subnode-readers O11).
+- **heavy-spread (O8):** measured on the maintainer's 16-core machine.
