@@ -215,8 +215,9 @@ pub struct Options<K> {
     pub(crate) keyed: Option<Keyed>,
     /// The node's value port count; its comparator tells them apart (spec §7.6).
     pub(crate) ports: Option<u8>,
-    /// The ports read of each dependency, in the order the dependencies are given (spec §7.6).
-    pub(crate) reads: Option<Vec<PortSet>>,
+    /// The ports read of each dependency, in the order the dependencies are given (spec §7.6); two
+    /// kept inline, so a reader of one or two dependencies copies them without allocating.
+    pub(crate) reads: Option<smallvec::SmallVec<[PortSet; 2]>>,
 }
 
 impl<K> Options<K> {
@@ -237,7 +238,7 @@ impl<K> Options<K> {
 
     /// Reads only the ports in `reads[i]` of the `i`-th dependency (spec §7.6; `access::lithion::reads`).
     pub(crate) fn reads(mut self, reads: &[PortSet]) -> Self {
-        self.reads = Some(reads.to_vec());
+        self.reads = Some(smallvec::SmallVec::from_slice(reads));
         self
     }
 

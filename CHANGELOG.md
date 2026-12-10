@@ -19,6 +19,7 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 7.6 | A node's port stamps and what it last told its children are one allocation, which its readers share, and a reader of one parent with ports keeps that read in its own record; no change in behaviour | the rc.3 optimization round, subnode-allocs |
 | 11.4 | A node's subscribers are one list in id order, a removed one marked and pruned by the next walk, the list compacted once half its entries are removed; no change in behaviour | the rc.3 optimization round, subscriber-list |
 | 11.4 | The children a release gathers from every subscriber are allocated once, at the count of subscribers listed; no change in behaviour | the rc.3 optimization round, children-reserve |
 | 7.6, 11.4 | A write to a source node with sub-nodes frames and releases only the children that read a sub-node it changed, first and when framed again, so a write to one of many sub-nodes no longer visits every reader; a write to any other node with sub-nodes tells its status and reaches every child. Modelled in TLA+ (`ParentFilter`, `WritesReachReaders`) | the rc.3 optimization round, subnode-readers |

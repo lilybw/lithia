@@ -268,20 +268,20 @@ impl Header {
     /// A kind unchanged since it was last told, and not failed, is tested without the lock.
     #[inline(always)]
     pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
-        match self.ports.as_deref() {
-            Some(ports) if ports.told.is_some() => {
+        match self.port_versions() {
+            Some(versions) => {
                 let kind: u8 = self.told_kind(pending());
-                if ports.told_already(kind) { Stamp::NONE } else { self.tell_ports(ports, kind) }
+                if versions.told_already(kind) { Stamp::NONE } else { self.tell_ports(versions, kind) }
             }
-            _ => Stamp::NONE,
+            None => Stamp::NONE,
         }
     }
 
     #[inline(never)]
-    fn tell_ports(&self, ports: &crate::graph::ports::Ports, kind: u8) -> Stamp {
+    fn tell_ports(&self, versions: &crate::graph::ports::PortVersions, kind: u8) -> Stamp {
         use crate::graph::ports::Told;
         let failure: Option<Arc<Failure>> = if kind == Told::FAILED { self.failure.load_full() } else { None };
-        ports.tell(Told { kind, failure })
+        versions.tell(Told { kind, failure })
     }
 
     /// The kind of status its children are told; `pending` if a `PENDING` bit is not a run's passing one.
