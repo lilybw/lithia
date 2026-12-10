@@ -30,18 +30,15 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tlc import NAME, read_counts, shallow  # noqa: E402  (tlc.py beside this script)
+from tlc import NAME, jar, read_counts, shallow  # noqa: E402  (tlc.py beside this script)
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 TLA: Path = ROOT / "docs/tla"
-# The release docs/tla/tlc.sh fetches.
-JAR_URL: str = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
 VIOLATED: re.Pattern[str] = re.compile(
     r"^Error: (?:Invariant (\w+) is violated|Action property (\w+) is violated|Temporal property (\w+) was violated)", re.M
 )
@@ -705,25 +702,6 @@ def temporal_names(models: Path, model: str) -> list[str]:
     return [name for name in found.group(1).split()
             if not re.search(rf"^{name}\s*==\s*\[\]\[", specs, re.M)]
 
-
-def jar() -> Path:
-    """TLA_TOOLS, or target/tla2tools.jar, fetched as docs/tla/tlc.sh does if missing."""
-    path: Path = Path(os.environ.get("TLA_TOOLS", str(ROOT / "target/tla2tools.jar")))
-    if not path.is_file():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        part: Path = path.with_name(f"{path.name}.part.{os.getpid()}")
-        # GitHub's release downloads fail now and then (HTTP 618), so a failed fetch is retried.
-        for attempt in range(5):
-            try:
-                with urllib.request.urlopen(JAR_URL) as response:
-                    part.write_bytes(response.read())
-                break
-            except OSError:
-                if attempt == 4:
-                    raise
-                time.sleep(2 ** attempt)
-        part.replace(path)
-    return path
 
 
 def tlc(models: Path, model: str, minutes: float | None, heap: int) -> tuple[str, float]:
