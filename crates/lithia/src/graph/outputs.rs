@@ -13,6 +13,7 @@ use tokio::runtime::Handle;
 
 use crate::Ref;
 use crate::access::ports::{Port, PortSet};
+use crate::graph::ids::Stamp;
 use crate::graph::node::{ChangeSender, NodeRef};
 use crate::options::Equals;
 use crate::sync::{AtomicBool, Mutex};
@@ -100,32 +101,33 @@ impl<T: NodeValue> OutputCell<T> {
         }
     }
 
-    /// Lands `next` unless its comparator finds it equal; the value it displaced, or `next` when
-    /// equal, is returned to drop off the protocol. Called under the host-node's write lock.
-    pub(crate) fn land(&self, next: T) -> (bool, Option<Arc<T>>) {
+    /// Lands `next` unless its comparator finds it equal, taking its stamp with `stamp` before any reader
+    /// can see it (spec §11.4 step 5); the stamp, none if equal, and the value it displaced, or `next` when
+    /// equal, to drop off the protocol. Called under the host-node's write lock.
+    pub(crate) fn land(&self, next: T, stamp: impl FnOnce() -> Stamp) -> (Option<Stamp>, Option<Arc<T>>) {
         let current: Option<Ref<T>> = self.value.load();
         let first: bool = self.first.swap(false, Ordering::AcqRel);
         if !first && !self.differs(current.as_ref(), &next) {
             // A word's value needs no dropping off the protocol.
-            return (false, (!crate::word::is_word::<T>()).then(|| Arc::new(next)));
+            return (None, (!crate::word::is_word::<T>()).then(|| Arc::new(next)));
         }
         drop(current);
-        let previous: Option<Arc<T>> = self.value.replace(Some(next));
+        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_then(Some(next), stamp);
         self.emitted.store(true, Ordering::Release);
-        (true, previous)
+        (Some(taken), previous)
     }
 
     /// `land` for a value already in its `Arc`, as an emit boxes it: it lands in that box.
-    fn land_shared(&self, next: Arc<T>) -> (bool, Option<Arc<T>>) {
+    fn land_shared(&self, next: Arc<T>, stamp: impl FnOnce() -> Stamp) -> (Option<Stamp>, Option<Arc<T>>) {
         let current: Option<Ref<T>> = self.value.load();
         let first: bool = self.first.swap(false, Ordering::AcqRel);
         if !first && !self.differs(current.as_ref(), &next) {
-            return (false, Some(next));
+            return (None, Some(next));
         }
         drop(current);
-        let previous: Option<Arc<T>> = self.value.replace_shared(next);
+        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_shared_then(next, stamp);
         self.emitted.store(true, Ordering::Release);
-        (true, previous)
+        (Some(taken), previous)
     }
 
     /// Whether an emit of `next` would change nothing: its comparator finds it equal to the value,
@@ -164,9 +166,9 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;
     /// The cell as `Any`, borrowed, to reach its value type.
     fn as_any(&self) -> &(dyn Any + Send + Sync);
-    /// Lands an emitted value; whether it changed the output. The value it displaced, or the
-    /// emitted one when equal, goes to `displaced`, to drop once the write lock is released.
-    fn land_any(&self, value: AnyValue, displaced: &mut Displaced) -> bool;
+    /// Lands an emitted value, stamped with `stamp` before any reader can see it; the stamp, or none if
+    /// it changed nothing. The value it displaced, or the emitted one when equal, goes to `displaced`.
+    fn land_any(&self, value: AnyValue, displaced: &mut Displaced, stamp: &dyn Fn() -> Stamp) -> Option<Stamp>;
     /// Drops a value `land_any` displaced, off the protocol where its drop may run user code.
     fn drop_displaced(&self, value: AnyValue, runtime: Option<&Handle>);
     /// Lands the value a creation run emitted, or the output's init when it emitted none.
@@ -188,17 +190,17 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         self
     }
 
-    fn land_any(&self, value: AnyValue, displaced: &mut Displaced) -> bool {
+    fn land_any(&self, value: AnyValue, displaced: &mut Displaced, stamp: &dyn Fn() -> Stamp) -> Option<Stamp> {
         // The emit's box is the output's from now on: it is not unwrapped and boxed again.
         let value: Arc<T> = match value.downcast::<T>() {
             Ok(value) => value,
             Err(_) => panic!("lithia: an emit of output {} has the wrong type", self.index),
         };
-        let (changed, left): (bool, Option<Arc<T>>) = self.land_shared(value);
+        let (taken, left): (Option<Stamp>, Option<Arc<T>>) = self.land_shared(value, stamp);
         if let Some(left) = left {
             displaced.push((self.index, left));
         }
-        changed
+        taken
     }
 
     fn drop_displaced(&self, value: AnyValue, runtime: Option<&Handle>) {

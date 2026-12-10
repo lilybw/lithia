@@ -180,10 +180,9 @@ fn write_output<K: NodeValue>(
             compute(&current)
         };
         drop(current);
-        let (changed, displaced): (bool, Option<Arc<K>>) = cell.land(next);
-        let stamp: Option<Stamp> =
-            changed.then(|| crate::graph::node::stamp_version(header, crate::graph::outputs::port_of(cell.index)));
-        (stamp, displaced)
+        // Stamped before any reader can see the value, as a node's own write is (spec §11.4 step 5).
+        let port: crate::access::ports::PortSet = crate::graph::outputs::port_of(cell.index);
+        cell.land(next, || -> Stamp { crate::graph::node::stamp_version(header, port) })
     };
     if let Some(displaced) = displaced {
         crate::lifetime::drops::drop_value(displaced, header.runtime.as_ref());

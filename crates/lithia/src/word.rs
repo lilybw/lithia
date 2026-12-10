@@ -48,24 +48,23 @@ impl<K: NodeValue> ValueCell<K> {
 
     /// Stores `next`; the `Arc` it replaced, which a word never has.
     pub(crate) fn replace(&self, next: Option<K>) -> Option<Arc<K>> {
+        self.replace_then(next, || ()).0
+    }
+
+    /// Stores `next` and calls `then` before any reader can see it (spec §11.4 step 5); the `Arc` it
+    /// replaced, which a word never has, and what `then` returned.
+    pub(crate) fn replace_then<R>(&self, next: Option<K>, then: impl FnOnce() -> R) -> (Option<Arc<K>>, R) {
         match self {
-            ValueCell::Shared(cell) => cell.swap(next.map(Arc::new)),
-            ValueCell::Word(cell) => {
-                cell.store_then(next.map(|next: K| -> u64 { to_bits(&next) }), || ());
-                None
-            }
+            ValueCell::Shared(cell) => cell.swap_then(next.map(Arc::new), then),
+            ValueCell::Word(cell) => (None, cell.store_then(next.map(|next: K| -> u64 { to_bits(&next) }), then)),
         }
     }
 
-    /// Stores `next`, already in its `Arc`, keeping that `Arc` unless the value is a word; the `Arc` it
-    /// replaced, which a word never has.
-    pub(crate) fn replace_shared(&self, next: Arc<K>) -> Option<Arc<K>> {
+    /// `replace_then` for a value already in its `Arc`, which it keeps unless the value is a word.
+    pub(crate) fn replace_shared_then<R>(&self, next: Arc<K>, then: impl FnOnce() -> R) -> (Option<Arc<K>>, R) {
         match self {
-            ValueCell::Shared(cell) => cell.swap(Some(next)),
-            ValueCell::Word(cell) => {
-                cell.store_then(Some(to_bits(&*next)), || ());
-                None
-            }
+            ValueCell::Shared(cell) => cell.swap_then(Some(next), then),
+            ValueCell::Word(cell) => (None, cell.store_then(Some(to_bits(&*next)), then)),
         }
     }
 }

@@ -332,8 +332,8 @@ impl<K: NodeValue> Node<K> {
         taken
     }
 
-    /// Lands an item of a host-node: the outputs it emits first, then its own value if it has one,
-    /// all under one stamp; the stamp, or none if nothing changed (spec §3.7 rule 2, §7.6).
+    /// Lands an item of a host-node: the outputs it emits first, then its own value if it has one, each
+    /// stamped before a reader can see it; the newest stamp, or none if nothing changed (spec §3.7 rule 2, §7.6).
     pub(crate) fn land_item(
         &self,
         own: Option<K>,
@@ -344,13 +344,18 @@ impl<K: NodeValue> Node<K> {
     ) -> Option<Stamp> {
         let header: &Header = &self.header;
         let mut changed: PortSet = PortSet::EMPTY;
+        let mut newest: Stamp = Stamp::NONE;
         let mut touched: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
         for emit in emits {
             let Some(cell) = self.outputs.get(emit.index as usize) else {
                 continue;
             };
-            if cell.land_any(emit.value, left) {
-                changed = changed.union(crate::graph::outputs::port_of(emit.index));
+            // Each output's value is stamped under its cell's lock, as a node's own is, so no reader sees
+            // it before its stamp exists (spec §11.4 step 5).
+            let port: PortSet = crate::graph::outputs::port_of(emit.index);
+            if let Some(stamp) = cell.land_any(emit.value, left, &|| -> Stamp { stamp_version(header, port) }) {
+                changed = changed.union(port);
+                newest = stamp;
                 touched.push(emit.index);
             }
         }
@@ -375,16 +380,16 @@ impl<K: NodeValue> Node<K> {
                     if changed.is_empty() {
                         return None;
                     }
-                    stamp_version(header, changed)
+                    newest
                 } else {
-                    let all: PortSet = changed.union(crate::graph::outputs::own_port());
-                    let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, all));
+                    let own: PortSet = crate::graph::outputs::own_port();
+                    let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, own));
                     header.notify_changes();
                     stamp
                 }
             }
             None if changed.is_empty() => return None,
-            None => stamp_version(header, changed),
+            None => newest,
         };
         if let Commit::Item(run) = commit {
             run.note_stamp(stamp);

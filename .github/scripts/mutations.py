@@ -443,6 +443,13 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_stream_of_an_output_flags_only_the_output",
     ),
     Mutation(
+        "E7", "An output's write stamped after its value lands, so a run reads the value before its stamp",
+        "crates/lithia/src/graph/outputs.rs",
+        "        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_then(Some(next), stamp);\n",
+        "        let previous: Option<Arc<T>> = self.value.replace(Some(next));\n        let taken: Stamp = stamp();\n",
+        "loom", "a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain",
+    ),
+    Mutation(
         "V1", "A word cell's write leaving its count even, so a reader takes the word before its stamp",
         "crates/lithia/src/sync.rs",
         "                        before | WRITING,\n",

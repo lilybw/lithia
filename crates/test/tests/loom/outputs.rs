@@ -159,3 +159,47 @@ fn a_reader_of_an_output_is_told_its_hosts_last_status() {
         assert_eq!(*told.get(), failed, "the reader was told a status the node no longer has");
     });
 }
+
+/// A run that reads a write of an output as it lands publishes under a newer stamp than the write's,
+/// and the equal rerun still releases the end of the chain (spec §7.2 Settling unchanged, §11.4 step 5).
+#[test]
+fn a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        // Set until the first runs are done, so they do not wait.
+        let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
+        let (x, d): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
+            let s = node!((x { init: 0i32 }) { emit { x: 0 } });
+            let started: Arc<AtomicBool> = started.clone();
+            let c: DerivedNode<i32> = node!(|s.x| {
+                // The run for `x = 1`, the first since the mark was cleared, waits to read `x = 2`.
+                if !started.swap(true, Ordering::SeqCst) {
+                    while *s.x.get() != 2 {
+                        loom::thread::yield_now();
+                    }
+                }
+                *s.x.get() * 2
+            });
+            let d: DerivedNode<i32> = node!(|c| *c.get() + 1);
+            (s.x.clone(), d)
+        });
+        scope.flush();
+        // Cleared for the run the first write starts.
+        started.store(false, Ordering::SeqCst);
+        let other: loom::thread::JoinHandle<()> = {
+            let (x, d, started): (SourceNode<i32>, DerivedNode<i32>, Arc<AtomicBool>) =
+                (x.clone(), d.clone(), started.clone());
+            loom::thread::spawn(move || {
+                // Written once that run has started.
+                ModelScope::new().flush_batch(|| {
+                    wait_for(&started);
+                    x.set(2);
+                });
+                assert_eq!(*d.get(), 5, "flush returned before the chain's end saw the run that read x = 2");
+            })
+        };
+        scope.flush_batch(|| x.set(1));
+        other.join().unwrap();
+        assert_eq!(*d.get(), 5);
+    });
+}

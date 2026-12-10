@@ -102,7 +102,8 @@ fn source_host_node<K: NodeValue>(
     let mut displaced: Displaced = Vec::new();
     for emit in emits {
         if let Some(cell) = outputs.get(emit.index as usize) {
-            cell.land_any(emit.value, &mut displaced);
+            // Before the node exists, so no reader can see it yet and no stamp is due.
+            cell.land_any(emit.value, &mut displaced, &|| crate::graph::ids::Stamp::NONE);
         }
     }
     crate::graph::outputs::release(&outputs, displaced, None);
