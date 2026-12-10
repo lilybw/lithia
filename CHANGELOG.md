@@ -19,6 +19,7 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 7.6 | A diff names only the node's own sub-nodes: a bit it names past them changes no sub-node and reruns no reader, now that a whole reader tests the version slot its sub-nodes' changes set | the rc.3 optimization round, whole-version |
 | 3.7, 11.4 | An output's value is stamped under its own cell before any reader can see it, as a node's own value is; an item that changes several outputs takes a stamp for each, and its release carries the newest. An output's value was readable before its stamp was taken, so a reader could publish under an older stamp than the change it read, and a writer's `flush` could return before the nodes below had run on that reader's value | loom, checking the rc.3 optimization round's finding in lock-free-reads |
 | 4.5 | Each creation entry point with a body erases it and hands the rest to a function generic over the value type only, and the comparator `node!` picks is passed as a function pointer, so each `node!` compiles less again; no change in behaviour | the rc.3 optimization round, erased-bodies |
 | 10.3 | A drop thread that drained the queue twice within 1 ms waits 1 ms for more before it sleeps, and drops queued meanwhile wake no thread, so frees one after another cost a wake per millisecond rather than one each; a backlog adds drop threads only while none waits for work and fewer run than the cores the process may use | the rc.3 optimization round, drop-wakes |
