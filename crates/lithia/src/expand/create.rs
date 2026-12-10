@@ -324,7 +324,7 @@ pub(super) fn new_node<K: NodeValue>(
             diag: DiagState::new(warn_first_run),
             chain_root,
         },
-        value: ArcCell::new(Some(Arc::new(value))),
+        value: crate::word::ValueCell::new(Some(value)),
         body: Mutex::new(body),
         equals: options.equals.map(Mutex::new),
         outputs,

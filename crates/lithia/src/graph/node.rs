@@ -10,10 +10,10 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
 use crate::sync::{ArcCell, Mutex};
+use crate::word::ValueCell;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
-use crate::NodeValue;
 use crate::access::ports::PortSet;
 use crate::context::ClosureGuard;
 use crate::graph::epoch::Tokens;
@@ -22,6 +22,7 @@ use crate::graph::outputs::{Emits, Outputs};
 use crate::lifetime::teardown::{Detached, detach};
 use crate::options::Equals;
 use crate::run::Yielder;
+use crate::{NodeValue, Ref};
 
 pub(crate) use super::header::*;
 pub(crate) use super::sched::*;
@@ -76,7 +77,7 @@ pub(crate) enum Body<K: NodeValue> {
 pub(crate) struct Node<K: NodeValue> {
     pub(crate) header: Header,
     /// Emptied only by disposal under `disposed = FAIL` (spec §5.2, §10.5).
-    pub(crate) value: ArcCell<K>,
+    pub(crate) value: ValueCell<K>,
     /// Empty for source nodes; taken on disposal.
     pub(crate) body: Mutex<BodySlot<K>>,
     /// Empty without `equals`; a reclaiming creation replaces it (spec §10.1, Keyed nodes).
@@ -170,7 +171,7 @@ impl<K: NodeValue> AnyNode for Node<K> {
 
     fn release_payload(&self) {
         if self.header.shape.ghost_fails()
-            && let Some(value) = self.value.swap(None)
+            && let Some(value) = self.value.replace(None)
         {
             crate::lifetime::drops::drop_value(value, self.header.runtime.as_ref());
         }
@@ -238,7 +239,7 @@ impl<K: NodeValue> Node<K> {
     /// lock, unless the comparator finds them equal; returns the change's stamp and ports (spec §6.1, §6.4).
     pub(crate) fn commit(
         &self,
-        held: Option<Arc<K>>,
+        held: Option<Ref<K>>,
         next: K,
         commit: Commit<'_>,
         displaced: &mut Displaced<K>,
@@ -248,12 +249,12 @@ impl<K: NodeValue> Node<K> {
         // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
         // A node with ports learns which changed, and a value is equal when none did (spec §7.6).
         let (equal, shared, changed): (bool, bool, PortSet) = match self.comparator() {
-            Some(equals) => match held.or_else(|| self.value.load_full()) {
+            Some(equals) => match held.or_else(|| self.value.load()) {
                 Some(current) => {
                     let _guard: ClosureGuard = ClosureGuard::enter();
                     let changed: PortSet = equals.changed(&current, &next);
                     // Held by the cell and this clone, unless a reader shares it.
-                    (changed.is_empty(), Arc::strong_count(&current) > 2, changed)
+                    (changed.is_empty(), Ref::shared(&current), changed)
                 }
                 None => (false, true, PortSet::ALL),
             },
@@ -294,9 +295,14 @@ impl<K: NodeValue> Node<K> {
     // Inlined into `commit`, its one caller, so the stamp's closure costs no call.
     #[inline(always)]
     fn replace(&self, next: K, shared: bool, displaced: &mut Displaced<K>, stamp: impl Fn() -> Stamp) -> Stamp {
+        let cell: &ArcCell<K> = match &self.value {
+            ValueCell::Shared(cell) => cell,
+            // No reader holds a word: it is stored in place, and readers wait for its stamp (spec §11.4 step 5).
+            ValueCell::Word(cell) => return cell.store_then(Some(crate::word::to_bits(&next)), &stamp),
+        };
         let next: K =
             if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && crate::lifetime::drops::drops_inline::<K>() {
-                match self.value.replace_unique_then(next, &stamp) {
+                match cell.replace_unique_then(next, &stamp) {
                     Ok((old, taken)) => {
                         displaced.discarded = Some(old);
                         return taken;
@@ -307,7 +313,7 @@ impl<K: NodeValue> Node<K> {
                 next
             };
         // Allocated before the lock is taken; the old value drops after it is released.
-        let (previous, taken): (Option<Arc<K>>, Stamp) = self.value.swap_then(Some(Arc::new(next)), &stamp);
+        let (previous, taken): (Option<Arc<K>>, Stamp) = cell.swap_then(Some(Arc::new(next)), &stamp);
         displaced.previous = previous;
         taken
     }
@@ -340,11 +346,11 @@ impl<K: NodeValue> Node<K> {
         let stamp: Stamp = match own {
             Some(next) => {
                 let (equal, shared): (bool, bool) = match self.comparator() {
-                    Some(equals) => match self.value.load_full() {
+                    Some(equals) => match self.value.load() {
                         Some(current) => {
                             let _guard: ClosureGuard = ClosureGuard::enter();
                             let equal: bool = equals.changed(&current, &next).is_empty();
-                            (equal, Arc::strong_count(&current) > 2)
+                            (equal, Ref::shared(&current))
                         }
                         None => (false, true),
                     },
@@ -411,7 +417,7 @@ impl<K: NodeValue> Drop for Node<K> {
         tokens.close();
         // Taken, not cloned: its count is one every thread on the runtime changes.
         let runtime: Option<Handle> = header.runtime.take();
-        if let Some(value) = self.value.swap(None) {
+        if let Some(value) = self.value.replace(None) {
             crate::lifetime::drops::drop_value(value, runtime.as_ref());
         }
         if let Some(body) = self.body.get_mut().take() {

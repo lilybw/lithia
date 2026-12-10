@@ -536,8 +536,8 @@ fn reclaim_or_create<K: NodeValue>(
     let node: TypedNodeRef<K> = typed(node);
     let same: bool = if kind == Kind::Source {
         node.value
-            .load_full()
-            .is_some_and(|current: Arc<K>| probes.iter().all(|probe: &&dyn Probe| probe.matches(&*current)))
+            .load()
+            .is_some_and(|current: crate::Ref<K>| probes.iter().all(|probe: &&dyn Probe| probe.matches(&*current)))
     } else {
         node.header.keyed.inputs.lock().as_ref().is_some_and(|inputs: &Inputs| inputs.matches(probes))
     };

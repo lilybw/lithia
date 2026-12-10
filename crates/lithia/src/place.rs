@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use crate::Ref;
 use crate::changes::Changes;
 use crate::context::{self, ClosureCreations, ClosureGuard};
 use crate::graph::ids::Stamp;
@@ -64,21 +65,21 @@ impl<K: NodeValue> Place<K> {
     }
 
     /// Current value, honouring the `disposed` option (spec §10.5).
-    pub(crate) fn read(&self) -> Result<Arc<K>, Ghosted> {
+    // Inlined into `get()`, as a node's read was before places; an output's read stays out of line.
+    #[inline]
+    pub(crate) fn read(&self) -> Result<Ref<K>, Ghosted> {
         match self {
             Place::Node(node) => node.read(),
-            Place::Output(host, cell) => {
-                ghost_check(host.header())?;
-                cell.value.load_full().ok_or(Ghosted)
-            }
+            Place::Output(host, cell) => read_output(host, cell),
         }
     }
 
+    #[inline]
     #[track_caller]
-    pub(crate) fn read_or_panic(&self) -> Arc<K> {
+    pub(crate) fn read_or_panic(&self) -> Ref<K> {
         match self.read() {
             Ok(value) => value,
-            Err(Ghosted) => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", self.header().site),
+            Err(Ghosted) => ghost_read_panic(self.header()),
         }
     }
 
@@ -122,6 +123,21 @@ impl<K: NodeValue> Place<K> {
     }
 }
 
+/// Current value of output `cell` of `host`, honouring the host-node's `disposed` option (spec §10.5).
+#[inline(never)]
+fn read_output<K: NodeValue>(host: &NodeRef, cell: &OutputCell<K>) -> Result<Ref<K>, Ghosted> {
+    ghost_check(host.header())?;
+    cell.value.load().ok_or(Ghosted)
+}
+
+/// Panics for a read of a disposed node under `disposed = FAIL` (spec §10.5).
+#[cold]
+#[inline(never)]
+#[track_caller]
+fn ghost_read_panic(header: &Header) -> ! {
+    panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site)
+}
+
 /// `Err(Ghosted)` where a disposed node's `disposed` option makes reads fail (spec §10.5).
 fn ghost_check(header: &Header) -> Result<(), Ghosted> {
     if header.is_ghost() {
@@ -154,7 +170,7 @@ fn write_output<K: NodeValue>(
         if header.is_ghost() {
             return Err(Ghosted);
         }
-        let Some(current) = cell.value.load_full() else {
+        let Some(current) = cell.value.load() else {
             return Err(Ghosted);
         };
         let next: K = if guarded {

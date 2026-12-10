@@ -32,18 +32,18 @@ enum Watched<K: NodeValue> {
 
 impl<K: NodeValue> Watched<K> {
     /// The current value, unless the node is gone or a ghost.
-    fn value(&self) -> Option<Arc<K>> {
+    fn value(&self) -> Option<Ref<K>> {
         match self {
             Watched::Node(node) => node
                 .upgrade()
                 .filter(|node: &TypedNodeRef<K>| !node.header.is_ghost())
-                .and_then(|node: TypedNodeRef<K>| node.value.load_full()),
+                .and_then(|node: TypedNodeRef<K>| node.value.load()),
             Watched::Output(host, cell) => {
                 let host: crate::graph::node::NodeRef = host.upgrade()?;
                 if host.header().is_ghost() {
                     return None;
                 }
-                cell.upgrade()?.value.load_full()
+                cell.upgrade()?.value.load()
             }
         }
     }
@@ -104,11 +104,11 @@ impl<K: NodeValue> Stream for Changes<K> {
                 Poll::Ready(None)
             }
             Poll::Ready(Some(_)) => {
-                let value: Option<Arc<K>> = this.watched.value();
+                let value: Option<Ref<K>> = this.watched.value();
                 if value.is_none() {
                     this.inner = None;
                 }
-                Poll::Ready(value.map(Ref::new))
+                Poll::Ready(value)
             }
         }
     }

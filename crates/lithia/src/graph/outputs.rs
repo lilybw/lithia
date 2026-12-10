@@ -11,11 +11,13 @@ use std::sync::atomic::Ordering;
 
 use tokio::runtime::Handle;
 
+use crate::Ref;
 use crate::access::ports::{Port, PortSet};
 use crate::graph::node::{ChangeSender, NodeRef};
 use crate::options::Equals;
-use crate::sync::{ArcCell, AtomicBool, Mutex};
+use crate::sync::{AtomicBool, Mutex};
 use crate::value::NodeValue;
+use crate::word::ValueCell;
 
 /// An emitted value, before it lands in its output.
 pub(crate) type AnyValue = Arc<dyn Any + Send + Sync>;
@@ -77,7 +79,7 @@ pub(crate) fn port_count(outputs: usize) -> u8 {
 /// One output's cell: its value in an `Arc` of its own, its comparator, its streams and whether it
 /// has been emitted yet (spec §3.7 rules 1, 3, 5).
 pub(crate) struct OutputCell<T: NodeValue> {
-    pub(crate) value: ArcCell<T>,
+    pub(crate) value: ValueCell<T>,
     equals: Option<Equals<T>>,
     pub(crate) changes: Mutex<Option<ChangeSender>>,
     emitted: AtomicBool,
@@ -88,7 +90,7 @@ pub(crate) struct OutputCell<T: NodeValue> {
 
 impl<T: NodeValue> OutputCell<T> {
     /// Whether `next` differs from the current value; a cell with no value yet always differs.
-    fn differs(&self, current: Option<&Arc<T>>, next: &T) -> bool {
+    fn differs(&self, current: Option<&Ref<T>>, next: &T) -> bool {
         match (current, &self.equals) {
             (Some(current), Some(equals)) => {
                 let _guard: crate::context::ClosureGuard = crate::context::ClosureGuard::enter();
@@ -101,18 +103,27 @@ impl<T: NodeValue> OutputCell<T> {
     /// Lands `next` unless its comparator finds it equal; the value it displaced, or `next` when
     /// equal, is returned to drop off the protocol. Called under the host-node's write lock.
     pub(crate) fn land(&self, next: T) -> (bool, Option<Arc<T>>) {
-        self.land_shared(Arc::new(next))
+        let current: Option<Ref<T>> = self.value.load();
+        let first: bool = self.first.swap(false, Ordering::AcqRel);
+        if !first && !self.differs(current.as_ref(), &next) {
+            // A word's value needs no dropping off the protocol.
+            return (false, (!crate::word::is_word::<T>()).then(|| Arc::new(next)));
+        }
+        drop(current);
+        let previous: Option<Arc<T>> = self.value.replace(Some(next));
+        self.emitted.store(true, Ordering::Release);
+        (true, previous)
     }
 
     /// `land` for a value already in its `Arc`, as an emit boxes it: it lands in that box.
     fn land_shared(&self, next: Arc<T>) -> (bool, Option<Arc<T>>) {
-        let current: Option<Arc<T>> = self.value.load_full();
+        let current: Option<Ref<T>> = self.value.load();
         let first: bool = self.first.swap(false, Ordering::AcqRel);
         if !first && !self.differs(current.as_ref(), &next) {
             return (false, Some(next));
         }
         drop(current);
-        let previous: Option<Arc<T>> = self.value.swap(Some(next));
+        let previous: Option<Arc<T>> = self.value.replace_shared(next);
         self.emitted.store(true, Ordering::Release);
         (true, previous)
     }
@@ -127,7 +138,7 @@ impl<T: NodeValue> OutputCell<T> {
             return false;
         }
         // Compared on a clone, as the land compares, so no user code runs under the cell's lock (spec §11.4 step 1).
-        let Some(current) = self.value.load_full() else {
+        let Some(current) = self.value.load() else {
             return false;
         };
         let _guard: crate::context::ClosureGuard = crate::context::ClosureGuard::enter();
@@ -197,7 +208,7 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
     }
 
     fn settle_first(&self) {
-        if self.value.load_full().is_none() {
+        if self.value.load().is_none() {
             panic!("lithia: output {} was neither emitted by its body nor given an init", self.index);
         }
     }
@@ -212,7 +223,7 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
 
     fn release(&self, drop_value: bool, runtime: Option<&Handle>) {
         self.changes.lock().take();
-        if drop_value && let Some(value) = self.value.swap(None) {
+        if drop_value && let Some(value) = self.value.replace(None) {
             crate::lifetime::drops::drop_value(value, runtime);
         }
     }
@@ -238,7 +249,7 @@ where
 {
     let options: crate::options::Options<T> = options.or_implicit(implicit);
     let cell: OutputCell<T> = OutputCell {
-        value: ArcCell::new(init.map(Arc::new)),
+        value: ValueCell::new(init),
         equals: options.equals,
         changes: Mutex::new(None),
         emitted: AtomicBool::new(never_pending),

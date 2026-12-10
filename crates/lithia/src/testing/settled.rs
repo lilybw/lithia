@@ -65,7 +65,7 @@ pub async fn live_nodes() -> usize {
 }
 
 /// Whether `root`, its descendants and the nodes their runs created or wrote have no work left and
-/// no unframed write on its way, checked parents first so an idle parent has delivered (spec §7.2).
+/// no unframed write on its way: waves first, then nodes parents first, each lock after its run (spec §7.2).
 fn subtree_quiet(root: &NodeRef) -> bool {
     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
     let mut stack: Vec<NodeRef> = vec![root.clone()];
@@ -80,6 +80,7 @@ fn subtree_quiet(root: &NodeRef) -> bool {
         stack.extend(header.targets.iter().filter_map(WeakNodeRef::upgrade));
         closure.insert(header.id, node);
     }
-    closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
-        && !closure.values().any(crate::graph::header::wave_under_way)
+    // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.
+    !closure.values().any(crate::graph::header::wave_under_way)
+        && closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
 }
