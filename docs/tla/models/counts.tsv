@@ -137,14 +137,14 @@ MCSkip	2840	16	quick
 MCSkipCounted	1431	14	quick
 MCTrialRise	6192	34	quick
 MCTrialTrial	1596	24	quick
-MCTrialWriter	724	22	quick
+MCTrialWriter	685	22	quick
 MCTrustWriter	5470	18	quick
 MCWhole	580831	70	ci
 MCWhole/25	21859	25	quick
 MCWriteBack	335	50	quick
 MCWriter	66731	26	ci
 MCWriter/6	6085	6	quick
-MCWriterCounted	83510	31	ci
+MCWriterCounted	69203	31	ci
 MCWriterCounted/11	35567	11	quick
 MCWriterFast	91167	25	ci
 MCWriterFast/6	4484	6	quick
