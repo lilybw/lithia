@@ -130,3 +130,7 @@ complete once the round's combined experiment is measured.
 - **combine-subnode-path:** adopt tell-on-change (O12) and reader-stamp (R4), both, on subnode-readers and
   whole-version.
 - **combine-children:** adopt subscriber-list (O20) on children-reserve and subnode-readers.
+- **Ownership (option B and inline drops):** fold into this round. Once the combined branch is built, B with
+  its repair (eager edges and the rise side, `research/ownership/counted-model`) and drops made inline by the
+  thread that lets go, with no drop threads, go onto it, replacing creation-sweeps' trust and drop-wakes' pool;
+  then the full verification, which the maintainer may run locally, before the merge.
