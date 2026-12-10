@@ -110,12 +110,12 @@ impl Ports {
     }
 }
 
-/// The stamp of each port's last change, the value ports' then the reserved ones', then the newest
-/// value port's, which is the node's version (spec §7.6); a port never changed holds `Stamp::NONE`.
+/// The stamp of each port's last change, the value ports' then the reserved ones', then the node's
+/// version (spec §7.6) and the newest told stamp; a port never changed holds `Stamp::NONE`.
 pub(crate) struct PortVersions(Box<[Atomic<Stamp>]>);
 
-/// Slots after the value ports': the two reserved ports' and the version's.
-const EXTRA: usize = 3;
+/// Slots after the value ports': the two reserved ports', the version's and the newest told stamp's.
+const EXTRA: usize = 4;
 
 /// The mask of a read of every value port and no reserved one, which tests the version alone: every
 /// value port a node may have, so no mask a crate names for fewer of its ports equals it.
@@ -145,8 +145,13 @@ impl PortVersions {
         }
     }
 
-    /// The version's slot, the last.
+    /// The version's slot, after the reserved ports'.
     fn version(&self) -> &Atomic<Stamp> {
+        &self.0[self.0.len() - 2]
+    }
+
+    /// The newest told stamp's slot, the last.
+    fn told(&self) -> &Atomic<Stamp> {
         &self.0[self.0.len() - 1]
     }
 
@@ -156,7 +161,7 @@ impl PortVersions {
     }
 
     /// Records `stamp` as the last change of every port in `changed`, in time linear in their number,
-    /// and as the version if it names a value port.
+    /// as the version if it names a value port, and as the newest told stamp if it names a reserved one.
     pub(crate) fn set(&self, changed: PortSet, stamp: Stamp) {
         let known: PortSet = self.known(changed);
         for port in known.iter() {
@@ -167,16 +172,26 @@ impl PortVersions {
         if !known.intersection(PortSet::VALUES).is_empty() {
             self.version().store(stamp, Ordering::Release);
         }
+        // After the reserved ports' own; only `Ports::tell` names them, under its lock, so it only rises.
+        if !known.intersection(PortSet::RESERVED).is_empty() {
+            self.told().store(stamp, Ordering::Release);
+        }
     }
 
-    /// The newest change among the ports in `reads`, or `Stamp::NONE`: for a whole read (`WHOLE`), the
-    /// version's, which is the newest value port's (spec §7.6); else one load per port read.
+    /// The newest change among the ports in `reads`, or `Stamp::NONE`: a whole read's (`WHOLE`) from the
+    /// version, both reserved ports' from the told stamp, any other port's from its own slot (spec §7.6).
     pub(crate) fn newest(&self, reads: PortSet) -> Stamp {
         if reads == WHOLE {
             return self.version().load(Ordering::Acquire);
         }
+        let known: PortSet = self.known(reads);
         let mut newest: Stamp = Stamp::NONE;
-        for port in self.known(reads).iter() {
+        for port in known.iter() {
+            // The reserved ports come last, status first; tested only there, so a read of value ports
+            // alone pays nothing for it.
+            if port.is_reserved() && port == Port::STATUS && known.contains(Port::FAILURE) {
+                return newest.max(self.told().load(Ordering::Acquire));
+            }
             newest = newest.max(self.0[self.slot(port)].load(Ordering::Acquire));
         }
         newest
@@ -231,5 +246,29 @@ mod tests {
         // Some of the ports: their own slots.
         assert_eq!(versions.newest(Port::value(2).into()), one);
         assert_eq!(versions.newest(Port::value(1).into()), Stamp::NONE);
+    }
+
+    #[test]
+    fn a_reader_of_both_reserved_ports_takes_the_newest_told_stamp() {
+        let versions: PortVersions = PortVersions::new(2);
+        let output: PortSet = PortSet::from(Port::value(1)).union(PortSet::RESERVED);
+        let (one, two, three, four): (Stamp, Stamp, Stamp, Stamp) = (
+            crate::graph::ids::stamp(),
+            crate::graph::ids::stamp(),
+            crate::graph::ids::stamp(),
+            crate::graph::ids::stamp(),
+        );
+        versions.set(Port::value(1).into(), one);
+        assert_eq!(versions.newest(output), one);
+        versions.set(Port::STATUS.into(), two);
+        versions.set(Port::FAILURE.into(), three);
+        assert_eq!(versions.newest(output), three);
+        // One reserved port alone loads its own slot.
+        assert_eq!(versions.newest(Port::STATUS.into()), two);
+        // A value port newer than the told stamp, and one the read does not name.
+        versions.set(Port::value(1).into(), four);
+        assert_eq!(versions.newest(output), four);
+        versions.set(Port::value(0).into(), crate::graph::ids::stamp());
+        assert_eq!(versions.newest(output), four);
     }
 }
