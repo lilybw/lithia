@@ -647,8 +647,9 @@ commits after the item is kept until the next emit.
 - with `Counted`, design option B of `research/ownership` in place of sweeps: a support count per node,
   changed atomically, and crossings of zero made under the node's own lock, which make a ±1 on each node
   the node's edges reach before they release it, so a cascade not yet done shows as lagging nodes; a
-  fall that first walks up through the nodes that are down and crosses the lagging ones; a rise, creation
-  or lease's end that crosses the lagging nodes below what it raised before its handle is the caller's;
+  mark on a node whose crossing up, or registration, left a node below it behind, lifted once nothing its
+  edges reach lags or is marked; a rise, creation or lease's end that crosses the lagging nodes below what
+  it raised before its handle is the caller's, walking below a node only while it is marked;
   the marks *written above* and *writes below*,
   spread at a writer's registration and inherited at creation; candidates, and trials at the end of an
   operation that claim looped nodes by their marks, read their counts twice and let go of what only the
@@ -682,6 +683,7 @@ tests cover those.
 | `Progress` | Every state is quiescent or lithia has a step left (`ENABLED <<Internal>>_vars`; outside steps are not fair, so they do not count). |
 | `CountsMatch` | With `Counted`: once lithia has nothing left to do, every count is its anchor plus its in-edges from supported nodes, and every node's state follows its count. |
 | `SupportExact` | With `Counted`: once lithia has nothing left to do, the supported nodes are exactly those an anchor reaches. |
+| `MarksLift` | With `Counted`: once lithia has nothing left to do, some mark of a cascade in flight can be lifted, so none is stuck and every behaviour ends with none. |
 | `LastRefSound` | A node support's self-reference would hold loses its last strong reference only when no anchor reaches it. |
 | `Acyclic` | Under `Unfair`, the spec without fairness, no behaviour changes the state forever: the state graph has no cycle. With `Progress`, a fair behaviour ends quiescent and stays so. |
 
@@ -701,10 +703,11 @@ tests cover those.
 | `MC…Fast` | Each model above `MCFastRise` with `FastRise` and `SkipSupported` on: `MCReturnFast` 36 236, `MCWriterFast` 91 167, `MCGenerationFast` 101 780, `MCScopedFast` 117 418, `MCKeyedFast` 87 730, `MCDisposalFast` 93 074, `MCLateChildFast` 12 695. | 540 100 |
 | `MC…Trust` | Each `…Fast` model with `TrustStarts` on: `MCReturnTrust` 36 236, `MCWriterTrust` 91 167, `MCGenerationTrust` 101 792, `MCScopedTrust` 117 418, `MCKeyedTrust` 87 735, `MCDisposalTrust` 93 074, `MCLateChildTrust` 12 695. | 540 117 |
 | `MCTrustWriter` | A source `x`, an effect `d` on it and an effect `w` on `d` that writes `x`: support flows round the cycle, so once `x`'s last handle drops, the node behind its starting point, `w`, owes its support to `x`. | 5 470 |
-| `MCTrialRise` | With `Counted`: a source `a` and an effect `e` on `a` that writes `a`, a support loop; one thread drops `a`'s last handle and runs the trial, the other clones `a` out of `e`'s body or creates an effect on `a` at any point of it. | 5 672 |
-| `MCTrialTrial` | With `Counted`: the same loop, `a`'s and `e`'s last handles dropped on two threads, so two trials meet. | 1 732 |
-| `MCTrialWriter` | With `Counted`: the same loop made by `e`'s registration on one thread while the other drops `a`'s last handle. | 870 |
-| `MC…Counted` | Each graph above `MC…Fast` with `Counted`: `MCReturnCounted` 56 543, `MCWriterCounted` 120 220, `MCGenerationCounted` 83 529, `MCScopedCounted` 134 852, `MCKeyedCounted` 68 290, `MCDisposalCounted` 59 113, `MCLateChildCounted` 13 483, `MCFastRiseCounted` 3 507, `MCSkipCounted` 2 325. | 541 892 |
+| `MCTrialRise` | With `Counted`: a source `a` and an effect `e` on `a` that writes `a`, a support loop; one thread drops `a`'s last handle and runs the trial, the other clones `a` out of `e`'s body or creates an effect on `a` at any point of it. | 6 192 |
+| `MCTrialTrial` | With `Counted`: the same loop, `a`'s and `e`'s last handles dropped on two threads, so two trials meet. | 1 596 |
+| `MCTrialWriter` | With `Counted`: the same loop made by `e`'s registration on one thread while the other drops `a`'s last handle. | 685 |
+| `MCHubRise` | With `Counted`: a derived hub `h` on a source `a`, which only support holds, with two effects on it; one thread takes a handle on `h` from zero out of an effect's body, the other may drop `a`'s last handle. | 3 197 |
+| `MC…Counted` | Each graph above `MC…Fast` with `Counted`: `MCReturnCounted` 35 848, `MCWriterCounted` 69 203, `MCGenerationCounted` 40 275, `MCScopedCounted` 51 838, `MCKeyedCounted` 36 579, `MCDisposalCounted` 42 478, `MCLateChildCounted` 10 818, `MCFastRiseCounted` 1 496, `MCSkipCounted` 1 431. | 289 966 |
 
 ### Findings
 
@@ -795,28 +798,35 @@ without it). Undoing each part of the rule:
 | A starting point's check trusts what support holds, but not itself | `NoLeak` | `MCReturnTrust` | 25 913, 12 s |
 | A starting point's check trusts nothing while a writer is registered | `NoLeak` | `MCTrustWriter` | 184, 1 s |
 
-Modelling counted support (option B of `research/ownership`, 2026-12-09) before it is built found that
-it loses nodes: a rise and a fall of one node on two threads can leave the rise's ±1s on the falling
-thread's worklist after the rising operation has returned its handle, and a later fall frees an effect the
-rise reaches (`LastRefSound`, `MCReturnCounted`, 18 states; also `MCWriterCounted`,
+Modelling counted support (option B of `research/ownership`, 2026-12-09) before it is built found that it
+loses nodes: a rise and a fall of one node on two threads can leave the rise's ±1s on the falling
+thread's worklist after the rising operation has returned its handle, and a later fall frees an effect
+the rise reaches (`LastRefSound`, `MCReturnCounted`, 18 states; also `MCWriterCounted`,
 `MCGenerationCounted`, `MCScopedCounted`). Helping repairs it without a lock: a crossing makes its ±1s
 before it releases its node's lock, and a rise crosses the lagging nodes below what it raised before its
-handle is the caller's. Every model then keeps every property. The traces, the rules the model needed,
-and what the walks cost are in `research/ownership/counted-model/README.md`. Undoing each rule:
+handle is the caller's. Every model then keeps every property. A mark on each node whose crossing left a
+node below it behind, lifted once nothing below lags or is marked, bounds that walk to where a cascade is
+in flight: with nothing marked a rise walks the node it raised alone, in every model (`MCHubRise` is the
+hub of the known bug in `docs/known_bugs.md`). The traces, the rules the model needed, and what the walks
+cost are in `research/ownership/counted-model/README.md`. Undoing each rule:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
 | A crossing makes its ±1s before it releases its node's lock | `LetGoSound` | `MCFastRiseCounted` | 1 475, 5 s |
-| A rise finishes the lagging cascades below it before its handle is the caller's | `LastRefSound` | `MCReturnCounted` | 58 192, 68 s |
+| A rise finishes the lagging cascades below it before its handle is the caller's | `LetGoSound` | `MCReturnCounted` | 30 674, 45 s |
 | A decrement that leaves a looped node above zero makes it a candidate | `NoLeak` | `MCTrialRise` | 2, 1 s |
 | A writer's registration spreads the marks | `NoLeak` | `MCTrialWriter` | 177, 2 s |
 | A crossing reads the count under the node's lock | `LetGoSound` | `MCFastRiseCounted` | 1 374, 4 s |
-| A trial cut short by a flag makes its candidates candidates again | `NoLeak` | `MCTrialWriter` | 850, 3 s |
+| A trial cut short by a flag makes its candidates candidates again | `NoLeak` | `MCTrialWriter` | 672, 3 s |
+| A rise walks below a node marked with a cascade in flight | `LetGoSound` | `MCReturnCounted` | 30 674, 71 s |
+| A mark stays while a node below it lags | `LetGoSound` | `MCReturnCounted` | 35 285, 86 s |
+| A crossing up that leaves a node behind marks its node | `LetGoSound` | `MCReturnCounted` | 23 651, 58 s |
 
-A fall's help (walking up through down nodes and crossing the lagging ones, and walking again when a
-count it read moved) and a trial's second read of the counts fail nothing on any counted model: once a
-rise finishes below itself, a fall has nothing to help, and a flag covers every increment after a
-trial's first read. They are kept as L24, L25 and L27, not caught.
+A trial's second read of the counts fails nothing on any counted model: a flag covers every increment
+after its first read (L27, kept as not caught). Neither does a mark that stays while a node below it is
+marked (L33, kept): it needs two cascades in flight on other threads below a third rise. A fall that
+helped the cascades above it before letting go (the repair's first form) failed nothing once rises finish
+below themselves, and is gone, as the engine never had it.
 
 A creator's next run sweeping the members it releases fails nothing in `MCGeneration` or
 `MCGenerationFast` (68 491 and 90 428 states): the released node's parent is its creator's parent,
