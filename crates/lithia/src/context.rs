@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, Weak};
 
+use crate::access::ports::PortSet;
 use crate::graph::epoch::{Epoch, Scope, ScopeToken};
 use crate::graph::ids::{NodeId, Stamp};
 use crate::graph::node::{NodeRef, WeakNodeRef};
@@ -21,11 +22,15 @@ pub(crate) struct Deferred {
     pub(crate) runtime: Option<tokio::runtime::Handle>,
 }
 
+/// Nodes a batch wrote, each with the stamp it took and the ports it changed; one is held inline, so
+/// a write from outside lithia, a batch of its own, allocates nothing for it.
+pub(crate) type Changed = smallvec::SmallVec<[(WeakNodeRef, NodeId, Stamp, PortSet); 1]>;
+
 /// Writes, node creations, reflows and deferrals made between two batch boundaries.
 #[derive(Default)]
 pub(crate) struct Batch {
-    /// Written source nodes and the stamp each write took.
-    pub(crate) writes: Vec<(WeakNodeRef, NodeId, Stamp)>,
+    /// Written source nodes, the stamp each write took and the ports it changed.
+    pub(crate) writes: Changed,
     /// Reflow targets and the stamp each reflow took.
     pub(crate) reflows: Vec<(WeakNodeRef, NodeId, Stamp)>,
     /// New derived and async source nodes.
@@ -83,7 +88,12 @@ impl Frame {
 
     /// Takes the batch, if anything was recorded; unlike `take_batch`, builds none otherwise.
     pub(crate) fn take_recorded(&self) -> Option<Batch> {
-        self.batch.borrow_mut().take()
+        let mut batch: RefMut<'_, Option<Batch>> = self.batch.borrow_mut();
+        // Tested first, so a frame that recorded nothing moves no batch out.
+        if batch.is_none() {
+            return None;
+        }
+        batch.take()
     }
 
     /// The batch being collected, made if nothing was recorded yet.
@@ -246,6 +256,11 @@ impl Drop for ClosureGuard {
     }
 }
 
+/// Whether this thread is running an `update`, `modify`, `equals` or read closure.
+pub(crate) fn in_closure() -> bool {
+    CLOSURE_DEPTH.try_with(Cell::get).unwrap_or(0) > 0
+}
+
 /// Panics if called inside an `update`, `modify` or `equals` closure.
 #[track_caller]
 pub(crate) fn assert_not_in_closure(operation: &str) {
@@ -258,7 +273,8 @@ pub(crate) fn assert_not_in_closure(operation: &str) {
     }
 }
 
-/// Delivers node creations made inside a closure once the write lock is released.
+/// Delivers node creations made inside a closure, and runs the drops it gathered, once the write
+/// lock is released.
 pub(crate) struct ClosureCreations(());
 
 impl ClosureCreations {
@@ -272,6 +288,8 @@ impl Drop for ClosureCreations {
         if CLOSURE_DEPTH.try_with(Cell::get).unwrap_or(0) != 0 {
             return;
         }
+        // Drops the closure's operations gathered, now that the write lock is released (spec §10.3).
+        crate::lifetime::drops::run_gathered();
         let creations: Vec<WeakNodeRef> = CLOSURE_CREATIONS
             .try_with(|list: &RefCell<Vec<WeakNodeRef>>| std::mem::take(&mut *list.borrow_mut()))
             .unwrap_or_default();
@@ -282,10 +300,10 @@ impl Drop for ClosureCreations {
     }
 }
 
-/// Records a change to a source node in the current batch, or delivers it at once.
-pub(crate) fn record_write(node: &NodeRef, stamp: Stamp) {
+/// Records a change to a source node, and the ports it changed, in the current batch, or delivers it at once.
+pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, ports: PortSet) {
     note_written(node);
-    record(|batch: &mut Batch| batch.writes.push((Arc::downgrade(node), node.header().id, stamp)));
+    record(|batch: &mut Batch| batch.writes.push((Arc::downgrade(node), node.header().id, stamp, ports)));
 }
 
 /// Notes, on the running node, a node it writes without an edge, so `lithia::test::settled`

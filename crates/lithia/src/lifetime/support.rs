@@ -1,93 +1,71 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Support: what keeps top-level nodes alive without a handle, and the sweeps that let go of them.
+//! Support: what keeps top-level nodes alive without a handle. Each node counts the support edges into
+//! it from supported nodes; a loop that lost its last anchor is let go by a local trial deletion (spec §10.1).
 
-use std::collections::VecDeque;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::graph::ids::NodeId;
 use crate::graph::node::{ChangeSender, Header, NodeRef, Parents, SchedGuard, WeakNodeRef};
 use crate::lifetime::op::Operation;
-use crate::lifetime::sweep_lock::Held;
+use crate::sync::{AtomicBool, AtomicU64, Mutex};
 
-#[cfg(not(lithia_loom))]
-static SWEEP: crate::sync::Padded<crate::lifetime::sweep_lock::SweepLock> =
-    crate::sync::Padded(crate::lifetime::sweep_lock::SweepLock::new());
-/// Set once any node is scoped; until then no node can be blocked by a scoped parent.
-#[cfg(not(lithia_loom))]
-static ANY_SCOPED: crate::sync::Padded<crate::sync::AtomicBool> =
-    crate::sync::Padded(crate::sync::AtomicBool::new(false));
-/// Nodes support let go of that still live. A walk can hold something again only while there are some.
-#[cfg(not(lithia_loom))]
-static LET_GO: crate::sync::Padded<crate::sync::AtomicUsize> = crate::sync::Padded(crate::sync::AtomicUsize::new(0));
-/// Sweeps under way; a rise from zero without the lock reads it after its count (spec §10.1).
-#[cfg(not(lithia_loom))]
-static SWEEPING: crate::sync::Padded<crate::sync::AtomicUsize> = crate::sync::Padded(crate::sync::AtomicUsize::new(0));
-// Each loom execution starts from fresh statics, so models running side by side stay deterministic.
-#[cfg(lithia_loom)]
-loom::lazy_static! {
-    static ref SWEEP: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
-    static ref ANY_SCOPED: crate::sync::AtomicBool = crate::sync::AtomicBool::new(false);
-    static ref LET_GO: crate::sync::AtomicUsize = crate::sync::AtomicUsize::new(0);
-    static ref SWEEPING: crate::sync::AtomicUsize = crate::sync::AtomicUsize::new(0);
+/// Bits of a node's `flags` word. `LIVE`, `BLOCKS` and a member's `BY_CREATOR` change only under the
+/// scheduling lock of the node whose edges they count; the marks are set once and never cleared.
+pub(crate) mod flags {
+    /// Supported: an anchor reaches it (spec §10.1).
+    pub(crate) const LIVE: u32 = 1;
+    /// It blocks its children: scoped or blocked, with no outside handle (spec §10.2).
+    pub(crate) const BLOCKS: u32 = 2;
+    /// Its creator holds it and is supported, which its edge count includes.
+    pub(crate) const BY_CREATOR: u32 = 4;
+    /// Downstream, by parent and creation edges, of a node a body may write.
+    pub(crate) const ABOVE: u32 = 8;
+    /// `ABOVE` has reached everything downstream of the node.
+    pub(crate) const ABOVE_DONE: u32 = 16;
+    /// Upstream, by parent and creation edges, of a body that may write.
+    pub(crate) const BELOW: u32 = 32;
+    /// `BELOW` has reached everything upstream of the node.
+    pub(crate) const BELOW_DONE: u32 = 64;
+    /// A trial has claimed it: an increment flags the trial instead of crossing it.
+    pub(crate) const CLAIMED: u32 = 128;
+    /// Its creator let go of it and took back its edge under the creator's lock; it has yet to settle.
+    pub(crate) const LOST_CREATOR: u32 = 256;
+    /// A crossing up of it left a node its edges reach behind: a cascade may be in flight below it.
+    pub(crate) const INFLIGHT: u32 = 512;
+    /// Both marks: only such a node can lie on a support loop.
+    pub(crate) const LOOPED: u32 = ABOVE | BELOW;
 }
+use flags::{ABOVE, ABOVE_DONE, BELOW, BELOW_DONE, BLOCKS, BY_CREATOR, CLAIMED, INFLIGHT, LIVE, LOOPED, LOST_CREATOR};
 
-/// Nodes an exact check of a starting point visits before it leaves the question to the walk.
-const START_BUDGET: usize = 64;
-
-// Ids of searches and walk steps, which a node's `Mark` names. They are unique and order nothing,
-// and marks are read and written only under the sweep lock, which loom sees.
-#[allow(clippy::disallowed_types)]
-static MARKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-/// A new search or walk step's id.
-fn next_mark() -> u64 {
-    MARKS.fetch_add(1, Ordering::Relaxed)
-}
-
-/// What one search under the sweep lock found of a node, in place of a map from ids (spec §10.1).
-#[derive(Default)]
-#[allow(clippy::disallowed_types)] // read and written only under the sweep lock
-pub(crate) struct Mark {
-    /// The search's id above eight bits of what it found.
-    found: std::sync::atomic::AtomicU64,
-    /// The last walk step that reached the node.
-    visit: std::sync::atomic::AtomicU64,
-}
-
-/// In the region a sweep walked.
-const REGION: u8 = 1;
-const SUPPORTED: u8 = 2;
-const UNSUPPORTED: u8 = 4;
-const BLOCKED: u8 = 8;
-const UNBLOCKED: u8 = 16;
-
-impl Mark {
-    /// What `search` found, or nothing if another search marked the node last.
-    fn get(&self, search: u64) -> u8 {
-        let word: u64 = self.found.load(Ordering::Relaxed);
-        if word >> 8 == search { (word & 0xff) as u8 } else { 0 }
-    }
-
-    /// Adds `flags` to what `search` found.
-    fn set(&self, search: u64, flags: u8) {
-        let flags: u8 = self.get(search) | flags;
-        self.found.store(search << 8 | u64::from(flags), Ordering::Relaxed);
-    }
-
-    /// Records that walk step `visit` reached the node; false if it had already.
-    fn visit(&self, visit: u64) -> bool {
-        self.visit.swap(visit, Ordering::Relaxed) != visit
-    }
-}
-
-/// Set in an anchor count while the rise from zero that set it is not done (spec §10.1).
+/// Set in an anchor count while the rise from zero that set it is not done: an add onto it waits.
 pub(crate) const RISING: usize = 1 << (usize::BITS - 1);
 
-/// Whether a walk may find something to hold again.
-fn any_let_go() -> bool {
-    LET_GO.load(Ordering::SeqCst) != 0
+crate::sync::thread_local! {
+    /// Trials this thread's increments flagged since its rise began; the rise waits for their carry-out.
+    static FLAGGED: RefCell<Vec<Arc<Trial>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A claimed node's settling waited for its trial.
+pub(crate) const OWED_SETTLE: u8 = 1;
+/// A support count of a claimed node fell meanwhile.
+pub(crate) const OWED_FALL: u8 = 2;
+
+/// A signed count kept in an atomic word; a decrement may land before the increment it undoes.
+fn count(cell: &AtomicU64) -> i64 {
+    cell.load(Ordering::SeqCst) as i64
+}
+
+fn add(cell: &AtomicU64, delta: i64) {
+    cell.fetch_add(delta as u64, Ordering::SeqCst);
+}
+
+fn flags_of(header: &Header) -> u32 {
+    header.lifetime.flags.load(Ordering::SeqCst)
 }
 
 /// Whether `header`'s node is an anchor: not a ghost, with an anchoring outside handle.
@@ -95,274 +73,549 @@ pub(crate) fn is_anchor(header: &Header) -> bool {
     !header.is_ghost() && header.lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0
 }
 
-/// Counts `count` more anchors on `node`. A count rises from zero without the sweep lock: either a
-/// sweep that starts later reads it, or the rise reads `SWEEPING` after it and, with a sweep under way
-/// or a node support let go of still alive, finishes under the lock, holding again what that node
-/// reaches. Adding onto a rise not finished takes the lock too (spec §10.1).
+/// Whether the node may lie on a support loop.
+fn looped(header: &Header) -> bool {
+    flags_of(header) & LOOPED == LOOPED
+}
+
+/// Whether support reaches the node, and whether it blocks its children, from its counts now; the
+/// fence makes one of two threads that each change a count and then derive see both changes.
+fn derive(header: &Header) -> (bool, bool) {
+    crate::sync::fence(Ordering::SeqCst);
+    derive_now(header)
+}
+
+/// `derive` for a caller that has fenced already.
+fn derive_now(header: &Header) -> (bool, bool) {
+    let ghost: bool = header.is_ghost();
+    let anchored: bool = !ghost && header.lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0;
+    let scoped: bool = header.lifetime.scoped.load(Ordering::SeqCst);
+    let blocked: bool = count(&header.lifetime.blocked) > 0;
+    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&header.lifetime.edges) > 0));
+    (live, !anchored && (scoped || blocked))
+}
+
+/// Whether the node's flags lag its counts, read after the change that asks.
+fn stale(header: &Header) -> bool {
+    crate::sync::fence(Ordering::SeqCst);
+    let flags: u32 = flags_of(header);
+    let (live, blocks): (bool, bool) = derive_now(header);
+    live != (flags & LIVE != 0) || blocks != (flags & BLOCKS != 0)
+}
+
+/// Counts `count` more anchors on `node`. A rise from zero is done, and the handle the caller's, once
+/// it has brought the node and what lags below it in line; an add onto a rise not done waits for it (spec §10.1).
 pub(crate) fn add_anchors(header: &Header, count: usize, node: impl FnOnce() -> NodeRef) {
     let anchors: &crate::sync::AtomicUsize = &header.lifetime.anchors;
-    let seen: usize = add_to_risen(anchors, count);
-    if seen == usize::MAX {
-        return;
-    }
-    if seen == 0 && anchors.compare_exchange(0, count | RISING, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
-        // Pairs with the sweep's fence: this rise reads the sweep's `SWEEPING`, or the sweep reads the count.
-        crate::sync::fence(Ordering::SeqCst);
-        if SWEEPING.load(Ordering::SeqCst) == 0 && !any_let_go() {
-            anchors.fetch_and(!RISING, Ordering::SeqCst);
-            return;
-        }
-        let mut keep: Vec<NodeRef> = Vec::new();
-        let mut held: Vec<&'static crate::Site> = Vec::new();
-        {
-            let _lock: Held<'_> = Held::take(|| SWEEP.lock());
-            if !header.is_ghost() && any_let_go() {
-                rehold(node(), &mut keep, &mut held);
-            }
-            anchors.fetch_and(!RISING, Ordering::SeqCst);
-        }
-        release_walk(keep, held);
-        return;
-    }
-    add_locked(header, count, node);
-}
-
-/// Counts `count` more anchors on `node` as a block's lease ends: a rise from zero always takes the
-/// sweep lock (spec §10.1).
-pub(crate) fn add_lease_anchors(header: &Header, count: usize, node: impl FnOnce() -> NodeRef) {
-    if add_to_risen(&header.lifetime.anchors, count) != usize::MAX {
-        add_locked(header, count, node);
-    }
-}
-
-/// Adds `count` to a count that is not zero and not rising, and returns `usize::MAX`; otherwise adds
-/// nothing and returns the count it saw.
-fn add_to_risen(anchors: &crate::sync::AtomicUsize, count: usize) -> usize {
     let mut seen: usize = anchors.load(Ordering::SeqCst);
-    while seen != 0 && seen & RISING == 0 {
+    loop {
+        if seen == 0 {
+            match anchors.compare_exchange(0, count | RISING, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => {
+                    rise(&[node()]);
+                    anchors.fetch_and(!RISING, Ordering::SeqCst);
+                    return;
+                }
+                Err(now) => seen = now,
+            }
+            continue;
+        }
         match anchors.compare_exchange_weak(seen, seen + count, Ordering::SeqCst, Ordering::SeqCst) {
-            Ok(_) => return usize::MAX,
+            Ok(_) => {
+                while seen & RISING != 0 {
+                    crate::sync::yield_now();
+                    seen = anchors.load(Ordering::SeqCst);
+                }
+                return;
+            }
             Err(now) => seen = now,
         }
     }
-    seen
 }
 
-/// Adds under the sweep lock; from zero, or onto a rise not finished, it walks as that rise would.
-fn add_locked(header: &Header, count: usize, node: impl FnOnce() -> NodeRef) {
-    let mut keep: Vec<NodeRef> = Vec::new();
-    let mut held: Vec<&'static crate::Site> = Vec::new();
-    {
-        let _lock: Held<'_> = Held::take(|| SWEEP.lock());
-        let before: usize = header.lifetime.anchors.fetch_add(count, Ordering::SeqCst);
-        if (before == 0 || before & RISING != 0) && !header.is_ghost() && any_let_go() {
-            rehold(node(), &mut keep, &mut held);
-        }
+/// The rise side: brings each raised node in line, waits for the trials its increments flagged, then
+/// walks down through supported nodes crossing each lagging one, until a walk finds none (spec §10.1).
+fn rise(raised: &[NodeRef]) {
+    let _op: Operation = crate::lifetime::op::enter();
+    let _ = FLAGGED.try_with(|flagged: &RefCell<Vec<Arc<Trial>>>| flagged.borrow_mut().clear());
+    // Pairs the increments with the claims a trial reads counts after.
+    crate::sync::fence(Ordering::SeqCst);
+    for node in raised {
+        flag_if_claimed(node.header());
+        settle_now(node, false);
     }
-    release_walk(keep, held);
+    wait_flagged();
+    let walked: usize = rise_walk(raised);
+    crate::lifetime::op::count_rise(walked);
 }
 
-/// Adds `node` to the writer lists of `targets` under the sweep lock; a supported writer then holds
-/// again what support let go of downstream (spec §10.1).
-pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
-    let mut keep: Vec<NodeRef> = Vec::new();
-    let mut held: Vec<&'static crate::Site> = Vec::new();
-    {
-        let _lock: Held<'_> = Held::take(|| SWEEP.lock());
-        for target in targets {
-            target.header().lifetime.writers.lock().push(std::sync::Arc::downgrade(node));
+/// Nodes a rise's walk keeps inline before it spills into an ordered set.
+const SEEN_INLINE: usize = 32;
+
+/// The nodes a walk has visited: a list it scans while short, an ordered set past `SEEN_INLINE`.
+#[derive(Default)]
+struct Seen {
+    few: smallvec::SmallVec<[NodeId; SEEN_INLINE]>,
+    many: Option<BTreeSet<NodeId>>,
+}
+
+impl Seen {
+    /// Records `id`; false if the walk visited it already.
+    fn insert(&mut self, id: NodeId) -> bool {
+        if let Some(many) = self.many.as_mut() {
+            return many.insert(id);
         }
-        if any_let_go() && !node.header().is_ghost() && Search::new(false, None).supported(node, &mut keep) {
-            rehold(node.clone(), &mut keep, &mut held);
+        if self.few.contains(&id) {
+            return false;
         }
+        if self.few.len() < SEEN_INLINE {
+            self.few.push(id);
+        } else {
+            let mut many: BTreeSet<NodeId> = self.few.drain(..).collect();
+            many.insert(id);
+            self.many = Some(many);
+        }
+        true
     }
-    release_walk(keep, held);
 }
 
-/// Under the sweep lock, holds again `from` and what support let go of downstream of it, stopping
-/// at nodes support holds; a scoped node or one a scoped node blocks is not held.
-fn rehold(from: NodeRef, keep: &mut Vec<NodeRef>, held: &mut Vec<&'static crate::Site>) {
-    let mut search: Search = Search::new(false, None);
-    let visit: u64 = next_mark();
-    let start: NodeId = from.header().id;
-    let mut stack: Vec<NodeRef> = vec![from];
+/// Walks from `raised`, crossing each lagging node it meets that no trial has claimed, and below a node only
+/// while it is supported and marked; again until a pass crosses nothing and flags no trial (spec §10.1).
+fn rise_walk(raised: &[NodeRef]) -> usize {
+    let mut walked: usize = 0;
     let mut next: Vec<NodeRef> = Vec::new();
-    while let Some(current) = stack.pop() {
-        let header: &Header = current.header();
-        if !header.lifetime.mark.visit(visit) || header.is_ghost() {
-            keep.push(current);
+    loop {
+        let mut seen: Seen = Seen::default();
+        let mut stack: Vec<NodeRef> = raised.to_vec();
+        let mut marked: Vec<NodeRef> = Vec::new();
+        let mut crossed: bool = false;
+        while let Some(node) = stack.pop() {
+            let header: &Header = node.header();
+            if !seen.insert(header.id) {
+                continue;
+            }
+            walked += 1;
+            if flags_of(header) & (LIVE | CLAIMED) == 0 && lagging(header) {
+                settle_now(&node, false);
+                crossed = true;
+            }
+            // Only a crossing up that left a node behind marks its node: elsewhere nothing below lags.
+            if flags_of(header) & (LIVE | INFLIGHT) != LIVE | INFLIGHT {
+                continue;
+            }
+            {
+                let mut sched: SchedGuard<'_> = header.lock_sched();
+                out_edges(header, &mut sched, &mut next);
+            }
+            stack.append(&mut next);
+            marked.push(node);
+        }
+        let flagged: bool = wait_flagged();
+        if !crossed && !flagged {
+            // Any thread may lift a mark once nothing below it lags or is marked: the lowest first.
+            for node in marked.iter().rev() {
+                lift(node);
+            }
+            return walked;
+        }
+    }
+}
+
+/// Appends the nodes `header`'s edges reach that support can reach through them, so not scoped ones;
+/// under its scheduling lock.
+fn out_edges(header: &Header, sched: &mut SchedGuard<'_>, out: &mut Vec<NodeRef>) {
+    let from: usize = out.len();
+    out.extend(sched.children());
+    out.extend(sched.creations().cloned());
+    if sched.registered {
+        out.extend(header.targets.iter().filter_map(WeakNodeRef::upgrade));
+    }
+    let mut at: usize = from;
+    while at < out.len() {
+        if out[at].header().lifetime.scoped.load(Ordering::SeqCst) {
+            out.swap_remove(at);
+        } else {
+            at += 1;
+        }
+    }
+}
+
+/// Lifts `node`'s mark if nothing its edges reach lags or is marked, under its scheduling lock, so no
+/// crossing of it marks it again meanwhile; true if it lifted it (spec §10.1).
+fn lift(node: &NodeRef) -> bool {
+    let header: &Header = node.header();
+    if flags_of(header) & INFLIGHT == 0 {
+        return false;
+    }
+    let mut out: Vec<NodeRef> = Vec::new();
+    let settled: bool = {
+        let mut sched: SchedGuard<'_> = header.lock_sched();
+        out_edges(header, &mut sched, &mut out);
+        crate::sync::fence(Ordering::SeqCst);
+        let settled: bool = out.iter().all(|after: &NodeRef| {
+            let below: &Header = after.header();
+            flags_of(below) & INFLIGHT == 0 && !(flags_of(below) & LIVE == 0 && derive_now(below).0)
+        });
+        if settled {
+            header.lifetime.flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
+        }
+        settled
+    };
+    // Dropped once the lock is released.
+    drop(out);
+    settled
+}
+
+/// Lifts the marks this thread's crossings set, once its cascades are done, the last set first; a lift
+/// looks again at the marked nodes with edges into the node, whose marks waited for it (spec §10.1).
+pub(crate) fn lift_marks(marked: Vec<WeakNodeRef>) {
+    let mut stack: Vec<NodeRef> = marked.iter().filter_map(WeakNodeRef::upgrade).collect();
+    while let Some(node) = stack.pop() {
+        if !lift(&node) {
             continue;
         }
-        // A node support holds holds what hangs off it already, unless a scoped node blocks that.
-        let stop: bool =
-            header.lifetime.scoped.load(Ordering::SeqCst) || is_held(header) || search.blocked(&current, keep);
-        if !stop && header.lifetime.supportable {
-            *header.lifetime.support.lock() = Some(current.clone());
-            if header.lifetime.let_go.swap(false, Ordering::SeqCst) {
-                let before: usize = LET_GO.fetch_sub(1, Ordering::SeqCst);
-                debug_assert!(before > 0, "lithia: more let-go nodes held again than let go");
-            }
-            held.push(header.site);
+        let header: &Header = node.header();
+        let mut above: Vec<NodeRef> = Vec::new();
+        if let Some(parents) = header.parents.lock().as_ref() {
+            above.extend(parents.iter().cloned());
         }
-        if !stop || header.id == start {
-            successors(&current, &mut next);
-            stack.append(&mut next);
+        if let Some(creator) = header.lifetime.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade) {
+            above.push(creator);
         }
-        keep.push(current);
+        above.extend(header.lifetime.writers.lock().iter().filter_map(WeakNodeRef::upgrade));
+        stack.extend(above.into_iter().filter(|up: &NodeRef| flags_of(up.header()) & INFLIGHT != 0));
     }
 }
 
-/// Reports what a walk held again and drops its references, at the end of the operation if one is
-/// under way, so never under a caller's lock.
-fn release_walk(keep: Vec<NodeRef>, held: Vec<&'static crate::Site>) {
-    for site in held {
-        crate::diag::support_held(site);
+/// Whether the node's state is behind its count: a crossing up counted and not made yet.
+fn lagging(header: &Header) -> bool {
+    crate::sync::fence(Ordering::SeqCst);
+    flags_of(header) & LIVE == 0 && derive_now(header).0
+}
+
+/// Settles `node` on this thread now; what that reaches is settled in its operation.
+fn settle_now(node: &NodeRef, fell: bool) {
+    let mut reached: Vec<(NodeRef, bool)> = Vec::new();
+    let candidate: bool = settle_one(node, fell, &mut reached);
+    for (after, fell) in reached {
+        settle_later(after, fell);
     }
-    if keep.is_empty() {
+    if candidate {
+        crate::lifetime::op::note_candidate(node.clone());
+    }
+}
+
+/// After an increment and a fence: if a trial has claimed the node, flags the trial, which then lets go of
+/// nothing more and carries the increment out; a rise waits for that. True if it flagged one.
+fn flag_if_claimed(header: &Header) -> bool {
+    if flags_of(header) & CLAIMED == 0 {
+        return false;
+    }
+    let trial: Option<Arc<Trial>> = header.lifetime.trial.lock().clone();
+    let Some(trial) = trial else {
+        return false;
+    };
+    trial.flagged.store(true, Ordering::SeqCst);
+    let _ = FLAGGED.try_with(|flagged: &RefCell<Vec<Arc<Trial>>>| flagged.borrow_mut().push(trial));
+    true
+}
+
+/// Waits until every trial this thread flagged has carried out its increments; true if there was one.
+fn wait_flagged() -> bool {
+    let flagged: Vec<Arc<Trial>> = FLAGGED
+        .try_with(|flagged: &RefCell<Vec<Arc<Trial>>>| std::mem::take(&mut *flagged.borrow_mut()))
+        .unwrap_or_default();
+    for trial in &flagged {
+        while !trial.carried.load(Ordering::SeqCst) {
+            crate::sync::yield_now();
+        }
+    }
+    !flagged.is_empty()
+}
+
+/// Counts `count` more anchors on `node` as a block's lease ends.
+pub(crate) fn add_lease_anchors(header: &Header, count: usize, node: impl FnOnce() -> NodeRef) {
+    add_anchors(header, count, node);
+}
+
+/// Records that `node`'s last anchor fell. A node that stays supported and lies on no loop needs
+/// nothing more; one on a loop may now be held only by the loop, so it is settled (spec §10.1).
+pub(crate) fn raise_fallen(node: NodeRef) {
+    crate::lifetime::op::count_falls(1);
+    let header: &Header = node.header();
+    if !stale(header) && !looped(header) {
+        // A fall that changes nothing still warns of a memo support keeps running unread.
+        check_unread(header);
         return;
     }
-    drop(crate::lifetime::op::keep_to_end(keep));
+    settle_later(node, true);
 }
 
-/// Forgets a freed node that support had let go of.
-pub(crate) fn freed(header: &Header) {
-    if header.lifetime.let_go.swap(false, Ordering::SeqCst) {
-        let before: usize = LET_GO.fetch_sub(1, Ordering::SeqCst);
-        debug_assert!(before > 0, "lithia: more let-go nodes freed than let go");
+/// Settles `node` in this thread's operation, or here while the thread shuts down.
+pub(crate) fn settle_later(node: NodeRef, fell: bool) {
+    if let Some((node, fell)) = crate::lifetime::op::settle_later(node, fell) {
+        let mut stack: Vec<(NodeRef, bool)> = vec![(node, fell)];
+        let mut candidates: Vec<NodeRef> = Vec::new();
+        while let Some((node, fell)) = stack.pop() {
+            if settle_one(&node, fell, &mut stack) {
+                candidates.push(node);
+            }
+        }
+        if !candidates.is_empty() {
+            trials(candidates);
+        }
+    }
+}
+
+/// Brings `node`'s flags in line with its counts, appending the nodes whose counts that changed;
+/// true if a fall left it supported on a possible loop with nothing outside every loop counting it.
+pub(crate) fn settle_one(node: &NodeRef, fell: bool, reached: &mut Vec<(NodeRef, bool)>) -> bool {
+    let header: &Header = node.header();
+    let mut change: Change = Change::default();
+    {
+        let mut sched: SchedGuard<'_> = header.lock_sched();
+        if sched.claim.is_some() {
+            // Its trial settles it when it lets go of its claim.
+            sched.owed |= OWED_SETTLE | if fell { OWED_FALL } else { 0 };
+            return false;
+        }
+        loop {
+            let (live, blocks): (bool, bool) = derive(header);
+            if !apply(node, &mut sched, live, blocks, reached) {
+                break;
+            }
+        }
+        hold(node, &mut change);
+    }
+    change.finish(header);
+    fell && flags_of(header) & (LIVE | LOOPED) == LIVE | LOOPED && !is_anchor(header)
+}
+
+/// What settling changed of a node's self-reference, reported once its lock is released.
+#[derive(Default)]
+struct Change {
+    held: bool,
+    released: Option<NodeRef>,
+}
+
+impl Change {
+    fn finish(self, header: &Header) {
+        if self.held {
+            crate::diag::support_held(header.site);
+        }
+        if let Some(me) = self.released {
+            crate::diag::support_released(header.site);
+            drop(crate::lifetime::op::keep_to_end(vec![me]));
+        }
+    }
+}
+
+/// Takes or drops support's self-reference to match the node's flags; under its scheduling lock.
+fn hold(node: &NodeRef, change: &mut Change) {
+    let header: &Header = node.header();
+    if !header.lifetime.supportable {
+        return;
+    }
+    let want: bool = flags_of(header) & LIVE != 0 && !header.lifetime.scoped.load(Ordering::SeqCst);
+    let mut slot: crate::sync::MutexGuard<'_, Option<NodeRef>> = header.lifetime.support.lock();
+    if want && slot.is_none() && !header.is_ghost() {
+        *slot = Some(node.clone());
+        change.held = true;
+    } else if !want && slot.is_some() {
+        change.released = slot.take();
+    }
+}
+
+/// Sets the node's flags to `live` and `blocks`, counting the change on every node its edges reach;
+/// false if they were so already. Under its scheduling lock, so a new edge reads the flags as they are.
+fn apply(
+    node: &NodeRef,
+    sched: &mut SchedGuard<'_>,
+    live: bool,
+    blocks: bool,
+    reached: &mut Vec<(NodeRef, bool)>,
+) -> bool {
+    let header: &Header = node.header();
+    let flags: u32 = flags_of(header);
+    let (was_live, was_blocking): (bool, bool) = (flags & LIVE != 0, flags & BLOCKS != 0);
+    if live == was_live && blocks == was_blocking {
+        return false;
+    }
+    let first: usize = reached.len();
+    if live != was_live {
+        if live {
+            header.lifetime.flags.fetch_or(LIVE, Ordering::SeqCst);
+        } else {
+            header.lifetime.flags.fetch_and(!LIVE, Ordering::SeqCst);
+        }
+        let delta: i64 = if live { 1 } else { -1 };
+        let before: usize = reached.len();
+        for child in sched.children() {
+            add(&child.header().lifetime.edges, delta);
+            reached.push((child, !live));
+        }
+        for member in sched.creations() {
+            let had: bool = flags_of(member.header()) & BY_CREATOR != 0;
+            if had != live {
+                if live {
+                    member.header().lifetime.flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
+                } else {
+                    member.header().lifetime.flags.fetch_and(!BY_CREATOR, Ordering::SeqCst);
+                }
+                add(&member.header().lifetime.edges, delta);
+                reached.push((member.clone(), !live));
+            }
+        }
+        if sched.registered {
+            for target in header.targets.iter().filter_map(WeakNodeRef::upgrade) {
+                add(&target.header().lifetime.edges, delta);
+                reached.push((target, !live));
+            }
+        }
+        if live {
+            // H1: the increments are made under this lock; a claimed target's trial learns of its own.
+            crate::sync::fence(Ordering::SeqCst);
+            for (after, _) in &reached[before..] {
+                flag_if_claimed(after.header());
+            }
+        } else {
+            crate::lifetime::op::count_falls((reached.len() - before) as u64);
+        }
+    }
+    if blocks != was_blocking {
+        if blocks {
+            header.lifetime.flags.fetch_or(BLOCKS, Ordering::SeqCst);
+        } else {
+            header.lifetime.flags.fetch_and(!BLOCKS, Ordering::SeqCst);
+        }
+        let delta: i64 = if blocks { 1 } else { -1 };
+        for child in sched.children() {
+            add(&child.header().lifetime.blocked, delta);
+            reached.push((child, false));
+        }
+    }
+    if live && !was_live {
+        // A crossing up that leaves a node it reaches still down marks its node until that cascade is
+        // done, so a rise walks below it only then (spec §10.1).
+        crate::sync::fence(Ordering::SeqCst);
+        let behind: bool = reached[first..].iter().any(|(after, _): &(NodeRef, bool)| {
+            let below: &Header = after.header();
+            !below.lifetime.scoped.load(Ordering::SeqCst) && flags_of(below) & LIVE == 0
+        });
+        if behind {
+            header.lifetime.flags.fetch_or(INFLIGHT, Ordering::SeqCst);
+            crate::lifetime::op::note_marked(Arc::downgrade(node));
+        }
+    }
+    true
+}
+
+/// Counts a new child's edge from `parent`, read under the parent's scheduling lock as the child
+/// subscribes (spec §11.4 step 7), and passes on the parent's mark.
+pub(crate) fn linked(child: &Header, parent: &Header) {
+    let flags: u32 = flags_of(parent);
+    if flags & LIVE != 0 {
+        add(&child.lifetime.edges, 1);
+    }
+    if flags & BLOCKS != 0 {
+        add(&child.lifetime.blocked, 1);
+    }
+    if flags & ABOVE != 0 {
+        child.lifetime.flags.fetch_or(ABOVE | ABOVE_DONE, Ordering::SeqCst);
+    }
+}
+
+/// Counts a new node's creation edge from `creator`, read under the creator's scheduling lock as the
+/// node joins its generation, and passes on the creator's mark.
+pub(crate) fn joined(node: &Header, creator: &Header) {
+    let flags: u32 = flags_of(creator);
+    if flags & LIVE != 0 {
+        node.lifetime.flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
+        add(&node.lifetime.edges, 1);
+    }
+    if flags & ABOVE != 0 {
+        node.lifetime.flags.fetch_or(ABOVE | ABOVE_DONE, Ordering::SeqCst);
+    }
+}
+
+/// Registers `node` as a writer of `targets`: the marks first, so a fall on the loop the new edges may
+/// close sees them, then the edges, counted under the writer's own lock (spec §10.1, §11.4 step 1).
+pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
+    let mut seen: Vec<NodeRef> = Vec::new();
+    spread(node, BELOW, BELOW_DONE, &mut seen);
+    for target in targets {
+        spread(target, ABOVE, ABOVE_DONE, &mut seen);
+    }
+    drop(seen);
+    let mut reached: Vec<NodeRef> = Vec::new();
+    {
+        let mut sched: SchedGuard<'_> = node.header().lock_sched();
+        sched.registered = true;
+        let live: bool = flags_of(node.header()) & LIVE != 0;
+        for target in targets {
+            target.header().lifetime.writers.lock().push(Arc::downgrade(node));
+            if live {
+                add(&target.header().lifetime.edges, 1);
+                reached.push(target.clone());
+            }
+        }
+    }
+    // The creation returns its handle once the targets, and what lags below them, are in line.
+    if !reached.is_empty() {
+        rise(&reached);
+    }
+}
+
+/// Sets `mark` on `from` and all it reaches down (`ABOVE`) or up (`BELOW`) by parent and creation edges;
+/// `done` once all it reaches is marked, so a spread meeting one under way walks on instead of trusting it.
+fn spread(from: &NodeRef, mark: u32, done: u32, seen: &mut Vec<NodeRef>) {
+    let mut stack: Vec<(NodeRef, bool)> = vec![(from.clone(), false)];
+    let mut next: Vec<NodeRef> = Vec::new();
+    while let Some((node, finished)) = stack.pop() {
+        let header: &Header = node.header();
+        if finished {
+            header.lifetime.flags.fetch_or(done, Ordering::SeqCst);
+            seen.push(node);
+            continue;
+        }
+        if flags_of(header) & done != 0 {
+            seen.push(node);
+            continue;
+        }
+        // Set before the edges are read, under the lock a new child or creation reads it under.
+        header.lifetime.flags.fetch_or(mark, Ordering::SeqCst);
+        if mark == ABOVE {
+            let mut sched: SchedGuard<'_> = header.lock_sched();
+            next.extend(sched.children());
+            next.extend(sched.creations().cloned());
+        } else {
+            if let Some(parents) = header.parents.lock().as_ref() {
+                next.extend(parents.iter().cloned());
+            }
+            if let Some(creator) = header.lifetime.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade) {
+                next.push(creator);
+            }
+        }
+        stack.push((node, true));
+        stack.extend(next.drain(..).map(|after: NodeRef| (after, false)));
+    }
+}
+
+/// Takes back a writer's edges as it is freed: its targets lose its support.
+pub(crate) fn writer_freed(header: &Header, registered: bool) {
+    if !registered || flags_of(header) & LIVE == 0 {
+        return;
+    }
+    for target in header.targets.iter().filter_map(WeakNodeRef::upgrade) {
+        add(&target.header().lifetime.edges, -1);
+        crate::lifetime::op::count_falls(1);
+        settle_later(target, true);
     }
 }
 
 /// Whether support currently holds the node.
 pub(crate) fn is_held(header: &Header) -> bool {
     header.lifetime.support.lock().is_some()
-}
-
-/// Records that `node`'s last anchor fell. While a parent of it is an anchor, support reaches it, and
-/// since support flows only downstream nothing lost support through it: no sweep (spec §10.1).
-pub(crate) fn raise_fallen(node: NodeRef) {
-    // Pairs with the sweep's fence: a parent's sweep reads this node's fall, or this reads the parent's.
-    crate::sync::fence(Ordering::SeqCst);
-    // A scoped node, or a node below one without handles, may lose support whatever its parents do.
-    if !ANY_SCOPED.load(Ordering::SeqCst) && has_anchored_parent(&node) {
-        // What the sweep's check would have warned of: a memo support keeps running unread.
-        check_unread(node.header());
-        return;
-    }
-    raise(node);
-}
-
-/// Whether a parent of `node` is an anchor, read after `node`'s own count fell: a parent whose last
-/// anchor falls meanwhile is raised, and its sweep walks through `node` and sees that fall.
-fn has_anchored_parent(node: &NodeRef) -> bool {
-    node.header()
-        .parents
-        .lock()
-        .as_ref()
-        .is_some_and(|parents: &Parents| parents.iter().any(|parent: &NodeRef| is_anchor(parent.header())))
-}
-
-/// Records that `node` may have lost support; sweeps at once unless an operation is under way.
-pub(crate) fn raise(node: NodeRef) {
-    if !needs_sweep(&node) {
-        return;
-    }
-    if let Some(node) = crate::lifetime::op::raise(node) {
-        // This thread is shutting down: sweep inline.
-        drop(sweep(vec![node]));
-    }
-}
-
-/// A node that support does not hold and that has no outgoing edges needs no sweep.
-fn needs_sweep(node: &NodeRef) -> bool {
-    let header: &Header = node.header();
-    if is_held(header) || !header.targets.is_empty() {
-        return true;
-    }
-    let guard: crate::graph::node::SchedGuard<'_> = header.lock_sched();
-    guard.has_subscribers() || guard.holds_creations()
-}
-
-/// Lets go of every node held by support that no anchor reaches any more; returns the
-/// references taken, for the caller to drop after the sweep lock is released.
-pub(crate) fn sweep(starts: Vec<NodeRef>) -> Vec<NodeRef> {
-    let mut keep: Vec<NodeRef> = Vec::new();
-    let raised: usize = starts.len();
-    let lock: Held<'_> = Held::take(|| SWEEP.lock());
-    // Before any count is read: a rise without the lock sees this sweep, or this sweep sees the rise.
-    SWEEPING.fetch_add(1, Ordering::SeqCst);
-    crate::sync::fence(Ordering::SeqCst);
-    // A starting point an anchor still reaches loses nothing downstream, since support flows
-    // only forward. The check trusts nothing and gives up after a few nodes.
-    let mut lost: Vec<NodeRef> = Vec::new();
-    let mut still: Vec<NodeRef> = Vec::new();
-    let mut exact: Search = Search::new(false, Some(START_BUDGET));
-    for node in starts {
-        exact.restart(Some(START_BUDGET));
-        if exact.supported(&node, &mut keep) {
-            still.push(node);
-        } else {
-            lost.push(node);
-        }
-    }
-    // The region: everything downstream of the starting points that lost support, up to
-    // anchors. Outside it, a node support holds still counts as supported, since only nodes
-    // downstream of a starting point can have lost support.
-    let mut search: Search = Search::new(true, None);
-    let mut order: Vec<NodeRef> = Vec::new();
-    let mut stack: Vec<NodeRef> = lost;
-    let mut next: Vec<NodeRef> = Vec::new();
-    while let Some(node) = stack.pop() {
-        if search.in_region(node.header()) {
-            keep.push(node);
-            continue;
-        }
-        search.mark(node.header(), REGION);
-        successors(&node, &mut next);
-        for after in next.drain(..) {
-            if is_anchor(after.header()) || search.in_region(after.header()) {
-                keep.push(after);
-            } else {
-                stack.push(after);
-            }
-        }
-        order.push(node);
-    }
-    let walked: usize = order.len();
-    // Counts every thread shares are changed once per sweep, or after the lock, never per node under it.
-    let mut let_go: usize = 0;
-    let mut sites: Vec<&'static crate::Site> = Vec::new();
-    for node in &order {
-        let header: &Header = node.header();
-        if is_held(header)
-            && !search.supported(node, &mut keep)
-            && let Some(me) = header.lifetime.support.lock().take()
-        {
-            if !header.lifetime.let_go.swap(true, Ordering::SeqCst) {
-                let_go += 1;
-            }
-            sites.push(header.site);
-            keep.push(me);
-        }
-    }
-    // Before the lock goes, so no node let go of here is freed before it counts.
-    if let_go > 0 {
-        LET_GO.fetch_add(let_go, Ordering::SeqCst);
-    }
-    let released: usize = sites.len();
-    let unread: Vec<&'static crate::Site> =
-        still.iter().chain(&order).filter_map(|node: &NodeRef| unread(node.header())).collect();
-    keep.extend(still);
-    keep.extend(order);
-    SWEEPING.fetch_sub(1, Ordering::SeqCst);
-    drop(lock);
-    for site in sites {
-        crate::diag::support_released(site);
-    }
-    for site in unread {
-        crate::diag::unread_memo(site);
-    }
-    crate::diag::sweep(raised, walked, released);
-    keep
 }
 
 /// Warns if support keeps the node running as a memo that nothing reads; for when it loses a reader.
@@ -377,7 +630,7 @@ fn unread(header: &Header) -> Option<&'static crate::Site> {
     if header.is_unit
         || !is_held(header)
         || !header.targets.is_empty()
-        || header.lifetime.anchors.load(Ordering::SeqCst) > 0
+        || header.lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0
         || header.lifetime.captured.load(Ordering::SeqCst) > 0
     {
         return None;
@@ -386,243 +639,47 @@ fn unread(header: &Header) -> Option<&'static crate::Site> {
     (!readers && !header.lock_sched().has_subscribers()).then_some(header.site)
 }
 
-/// Appends the nodes support flows to from `node`: children, its generation, and the nodes it may write.
-fn successors(node: &NodeRef, out: &mut Vec<NodeRef>) {
-    let header: &Header = node.header();
-    {
-        let mut sched: SchedGuard<'_> = header.lock_sched();
-        out.extend(sched.children());
-        out.extend(sched.creations().cloned());
-    }
-    out.extend(header.targets.iter().filter_map(|weak: &WeakNodeRef| weak.upgrade()));
-}
-
-/// Appends the nodes support flows from into `node`: parents, writers, and the run that holds it.
-fn predecessors(node: &NodeRef, out: &mut Vec<NodeRef>) {
-    let header: &Header = node.header();
-    // Under the parent list's own lock, never beside a scheduling lock.
-    if let Some(parents) = header.parents.lock().as_ref() {
-        out.extend(parents.iter().cloned());
-    }
-    header.lifetime.writers.lock().retain(|weak: &WeakNodeRef| match weak.upgrade() {
-        Some(writer) => {
-            out.push(writer);
-            true
-        }
-        None => false,
-    });
-    if let Some(creator) = header.lifetime.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade) {
-        out.push(creator);
-    }
-}
-
-/// Backward reachability from anchors for one search under the sweep lock, remembered in the
-/// nodes' marks; its work lists outlive each question, so a search allocates once.
-struct Search {
-    /// The id its marks carry.
-    id: u64,
-    /// Whether any node support holds outside the marked region counts as supported.
-    trust: bool,
-    /// Nodes left to visit; once spent, every answer is "unsupported".
-    budget: Option<usize>,
-    queue: VecDeque<NodeRef>,
-    visited: Vec<usize>,
-    before: Vec<NodeRef>,
-    stack: Vec<NodeRef>,
-    parents: Vec<NodeRef>,
-}
-
-impl Search {
-    fn new(trust: bool, budget: Option<usize>) -> Search {
-        Search {
-            id: next_mark(),
-            trust,
-            budget,
-            queue: VecDeque::new(),
-            visited: Vec::new(),
-            before: Vec::new(),
-            stack: Vec::new(),
-            parents: Vec::new(),
-        }
-    }
-
-    /// Starts a new search with the same work lists, forgetting every answer.
-    fn restart(&mut self, budget: Option<usize>) {
-        self.id = next_mark();
-        self.budget = budget;
-    }
-
-    fn flags(&self, header: &Header) -> u8 {
-        header.lifetime.mark.get(self.id)
-    }
-
-    fn mark(&self, header: &Header, flags: u8) {
-        header.lifetime.mark.set(self.id, flags);
-    }
-
-    fn in_region(&self, header: &Header) -> bool {
-        self.flags(header) & REGION != 0
-    }
-
-    /// A node support holds outside the region, which this search may count as supported.
-    fn trusted(&self, header: &Header) -> bool {
-        self.trust && !self.in_region(header) && is_held(header)
-    }
-
-    /// Whether an anchor reaches `node` (the least fixpoint of support).
-    fn supported(&mut self, node: &NodeRef, keep: &mut Vec<NodeRef>) -> bool {
-        let start: &Header = node.header();
-        let known: u8 = self.flags(start);
-        if known & (SUPPORTED | UNSUPPORTED) != 0 {
-            return known & SUPPORTED != 0;
-        }
-        let visit: u64 = next_mark();
-        let mut queue: VecDeque<NodeRef> = std::mem::take(&mut self.queue);
-        let mut visited: Vec<usize> = std::mem::take(&mut self.visited);
-        let mut before: Vec<NodeRef> = std::mem::take(&mut self.before);
-        queue.push_back(node.clone());
-        let mut found: bool = false;
-        while let Some(current) = queue.pop_front() {
-            let header: &Header = current.header();
-            if !header.lifetime.mark.visit(visit) {
-                keep.push(current);
-                continue;
-            }
-            let spent: bool = !self.spend();
-            if !spent {
-                if is_anchor(header) || (self.trusted(header) && header.id != start.id) {
-                    found = true;
-                } else if !header.lifetime.scoped.load(Ordering::SeqCst) && !self.blocked(&current, keep) {
-                    predecessors(&current, &mut before);
-                    for prior in before.drain(..) {
-                        let flags: u8 = self.flags(prior.header());
-                        if flags & SUPPORTED != 0 {
-                            found = true;
-                        }
-                        if flags & (SUPPORTED | UNSUPPORTED) != 0 {
-                            keep.push(prior);
-                        } else {
-                            queue.push_back(prior);
-                        }
-                    }
-                }
-            }
-            visited.push(keep.len());
-            keep.push(current);
-            if spent || found {
-                break;
-            }
-        }
-        keep.extend(queue.drain(..));
-        if found {
-            self.mark(start, SUPPORTED);
-        } else {
-            for &index in &visited {
-                self.mark(keep[index].header(), UNSUPPORTED);
-            }
-        }
-        visited.clear();
-        self.queue = queue;
-        self.visited = visited;
-        self.before = before;
-        found
-    }
-
-    /// Takes one visit from the budget; false once it is spent.
-    fn spend(&mut self) -> bool {
-        match &mut self.budget {
-            Some(0) => false,
-            Some(left) => {
-                *left -= 1;
-                true
-            }
-            None => true,
-        }
-    }
-
-    /// Whether `node` depends on a scoped node without handles, directly or through nodes without handles.
-    fn blocked(&mut self, node: &NodeRef, keep: &mut Vec<NodeRef>) -> bool {
-        if !ANY_SCOPED.load(Ordering::SeqCst) {
-            return false;
-        }
-        let mut stack: Vec<NodeRef> = std::mem::take(&mut self.stack);
-        let mut parents: Vec<NodeRef> = std::mem::take(&mut self.parents);
-        stack.push(node.clone());
-        let mut spent: bool = false;
-        while let Some(top) = stack.pop() {
-            if !self.spend() {
-                // Spent: counting the node as blocked keeps the answer "unsupported".
-                keep.push(top);
-                spent = true;
-                break;
-            }
-            let header: &Header = top.header();
-            if self.flags(header) & (BLOCKED | UNBLOCKED) != 0 {
-                keep.push(top);
-                continue;
-            }
-            // A node support holds outside the region was decided unblocked, and only nodes
-            // downstream of a starting point can have become blocked since, as with `supported`.
-            if is_anchor(header) || self.trusted(header) {
-                self.mark(header, UNBLOCKED);
-                keep.push(top);
-                continue;
-            }
-            let mut direct: bool = false;
-            if let Some(list) = header.parents.lock().as_ref() {
-                for parent in list {
-                    let above: &Header = parent.header();
-                    let flags: u8 = self.flags(above);
-                    if (above.lifetime.scoped.load(Ordering::SeqCst) && !is_anchor(above)) || flags & BLOCKED != 0 {
-                        direct = true;
-                        break;
-                    }
-                    if flags & UNBLOCKED == 0 {
-                        parents.push(parent.clone());
-                    }
-                }
-            }
-            if direct {
-                self.mark(header, BLOCKED);
-                keep.append(&mut parents);
-                keep.push(top);
-            } else if parents.is_empty() {
-                self.mark(header, UNBLOCKED);
-                keep.push(top);
-            } else {
-                stack.push(top);
-                stack.append(&mut parents);
-            }
-        }
-        keep.append(&mut stack);
-        self.stack = stack;
-        self.parents = parents;
-        spent || self.flags(node.header()) & BLOCKED != 0
-    }
-}
-
 /// Marks `node` scoped: support and its run's generation let go of it, and only its own
 /// handles support it from now on (spec §10.2).
 pub(crate) fn scope(node: &NodeRef) {
     let _op: Operation = crate::lifetime::op::enter();
     let header: &Header = node.header();
-    ANY_SCOPED.store(true, Ordering::SeqCst);
     header.lifetime.scoped.store(true, Ordering::SeqCst);
-    let me: Option<NodeRef> = header.lifetime.support.lock().take();
-    if me.is_some() {
-        crate::diag::support_released(header.site);
-    }
     let creator: Option<NodeRef> = header.lifetime.held_by.lock().take().and_then(|weak: WeakNodeRef| weak.upgrade());
     let released: Option<NodeRef> =
         creator.as_ref().and_then(|creator: &NodeRef| creator.header().lock_sched().remove_creation(header.id));
+    if released.is_some() {
+        lost_creator(header);
+    }
     crate::lifetime::op::defer_resume(node);
-    raise(node.clone());
+    settle_later(node.clone(), true);
     drop(released);
     drop(creator);
-    drop(me);
 }
 
-/// Releases a run's generation: each member loses its creation edge and is a starting point.
+/// Takes back the creation edge of a node its creator lets go of, under the creator's lock (H1).
+pub(crate) fn creation_lost(header: &Header) {
+    if header.lifetime.flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0 {
+        add(&header.lifetime.edges, -1);
+        header.lifetime.flags.fetch_or(LOST_CREATOR, Ordering::SeqCst);
+    }
+}
+
+/// Whether a node its creator let go of lost a counted edge with it; true once, for the release to settle.
+fn lost_creator(header: &Header) -> bool {
+    let lost: bool = header.lifetime.flags.fetch_and(!LOST_CREATOR, Ordering::SeqCst) & LOST_CREATOR != 0;
+    // A release that took no edge back under the creator's lock takes it back here.
+    let late: bool = header.lifetime.flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0;
+    if late {
+        add(&header.lifetime.edges, -1);
+    }
+    if lost || late {
+        crate::lifetime::op::count_falls(1);
+    }
+    lost || late
+}
+
+/// Releases a run's generation: each member settles the creation edge it lost.
 pub(crate) fn release_generation(members: Vec<NodeRef>) {
     if members.is_empty() {
         return;
@@ -631,6 +688,278 @@ pub(crate) fn release_generation(members: Vec<NodeRef>) {
     for member in members {
         *member.header().lifetime.held_by.lock() = None;
         crate::lifetime::op::defer_resume(&member);
-        raise(member);
+        if lost_creator(member.header()) {
+            settle_later(member, true);
+        }
     }
+}
+
+// Ages of trials, which decide which of two that meet goes on. Unique and only compared, never
+// waited on, so loom need not see them.
+#[allow(clippy::disallowed_types)]
+static AGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A trial deletion under way: the nodes it claimed leave their settling to it (spec §10.1).
+pub(crate) struct Trial {
+    /// Of two trials that meet, the older goes on.
+    age: u64,
+    /// Candidates younger trials handed over; `None` once it takes no more.
+    handed: Mutex<Option<Vec<NodeRef>>>,
+    /// A claimed creator let go of creations since the walk read its edges.
+    dirty: AtomicBool,
+    /// An increment reached a node it claimed: it lets go of nothing more and carries the increment out.
+    flagged: AtomicBool,
+    /// Its claims are gone and every node it claimed is in line: the rises it was flagged by are done.
+    carried: AtomicBool,
+}
+
+impl Trial {
+    fn new() -> Trial {
+        Trial {
+            age: AGES.fetch_add(1, Ordering::Relaxed),
+            handed: Mutex::new(Some(Vec::new())),
+            dirty: AtomicBool::new(false),
+            flagged: AtomicBool::new(false),
+            carried: AtomicBool::new(false),
+        }
+    }
+
+    /// Records that a claimed node let go of creation edges the walk may have counted.
+    pub(crate) fn lost_edges(&self) {
+        self.dirty.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A node a trial claimed, with what it read under the node's lock.
+struct Member {
+    node: NodeRef,
+    anchored: bool,
+    edges: i64,
+    /// The looped nodes its supported out-edges reach; none for an anchor, which keeps them anyway.
+    out: Vec<NodeRef>,
+}
+
+enum Claim {
+    Took(Member),
+    Skip,
+    Older(Arc<Trial>),
+}
+
+enum Outcome {
+    /// Done; flagged if an increment cut its let-go short, so its candidates are candidates again.
+    Done { flagged: bool },
+    /// A claimed creator let go of edges the trial counted: walk again.
+    Again,
+    /// An older trial holds a node it reached.
+    Stopped(Arc<Trial>),
+}
+
+/// Runs trial deletions from `candidates` until none is left: each lets go of the loops that nothing
+/// outside them counts, Bacon and Rajan's synchronous collection run on support edges (spec §10.1).
+pub(crate) fn trials(candidates: Vec<NodeRef>) {
+    let mut pending: Vec<NodeRef> = candidates;
+    while !pending.is_empty() {
+        let mut roots: Vec<NodeRef> = Vec::with_capacity(pending.len());
+        for node in pending.drain(..) {
+            let id: NodeId = node.header().id;
+            if !roots.iter().any(|known: &NodeRef| known.header().id == id) && needs_trial(&node) {
+                roots.push(node);
+            }
+        }
+        if roots.is_empty() {
+            break;
+        }
+        let trial: Arc<Trial> = Arc::new(Trial::new());
+        let outcome: Outcome = attempt(&trial, &roots);
+        let handed: Vec<NodeRef> = trial.handed.lock().take().unwrap_or_default();
+        pending.extend(handed);
+        match outcome {
+            Outcome::Done { flagged: false } => {}
+            Outcome::Done { flagged: true } | Outcome::Again => pending.extend(roots),
+            Outcome::Stopped(older) => {
+                let mut taken: crate::sync::MutexGuard<'_, Option<Vec<NodeRef>>> = older.handed.lock();
+                match taken.as_mut() {
+                    Some(list) => list.extend(roots),
+                    // It has finished: try again with a trial of its own.
+                    None => pending.extend(roots),
+                }
+            }
+        }
+    }
+}
+
+/// Whether a candidate still needs a trial: supported, possibly on a loop, and counted by nothing
+/// outside every loop, which costs its in-degree to check.
+fn needs_trial(node: &NodeRef) -> bool {
+    let header: &Header = node.header();
+    let flags: u32 = flags_of(header);
+    if flags & (LIVE | LOOPED) != LIVE | LOOPED || is_anchor(header) {
+        return false;
+    }
+    let outside = |other: &NodeRef| -> bool { flags_of(other.header()) & (LIVE | LOOPED) != LIVE | LOOPED };
+    let supported = |other: &NodeRef| -> bool { flags_of(other.header()) & LIVE != 0 };
+    if header
+        .parents
+        .lock()
+        .as_ref()
+        .is_some_and(|parents: &Parents| parents.iter().any(|p: &NodeRef| supported(p) && outside(p)))
+    {
+        return false;
+    }
+    if flags & BY_CREATOR != 0
+        && let Some(creator) = header.lifetime.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade)
+        && outside(&creator)
+    {
+        return false;
+    }
+    let writers: Vec<NodeRef> = header.lifetime.writers.lock().iter().filter_map(WeakNodeRef::upgrade).collect();
+    !writers.iter().any(|w: &NodeRef| supported(w) && outside(w))
+}
+
+/// One trial from `roots`: claims the supported looped nodes they reach, subtracts the edges between
+/// them, keeps what is still counted from outside and what that reaches, and lets go of the rest.
+fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> Outcome {
+    let mut members: Vec<Member> = Vec::new();
+    let mut index: HashMap<NodeId, usize> = HashMap::new();
+    let mut stack: Vec<NodeRef> = roots.to_vec();
+    while let Some(node) = stack.pop() {
+        let id: NodeId = node.header().id;
+        if index.contains_key(&id) {
+            continue;
+        }
+        match claim(&node, trial) {
+            Claim::Skip => {}
+            Claim::Older(older) => {
+                release(trial, &members);
+                crate::diag::trial(roots.len(), members.len(), 0, true);
+                return Outcome::Stopped(older);
+            }
+            Claim::Took(member) => {
+                for after in &member.out {
+                    if !index.contains_key(&after.header().id) {
+                        stack.push(after.clone());
+                    }
+                }
+                index.insert(id, members.len());
+                members.push(member);
+            }
+        }
+    }
+    let mut internal: Vec<i64> = vec![0; members.len()];
+    for member in &members {
+        for after in &member.out {
+            if let Some(&at) = index.get(&after.header().id) {
+                internal[at] += 1;
+            }
+        }
+    }
+    let mut kept: Vec<bool> =
+        members.iter().zip(&internal).map(|(m, inside): (&Member, &i64)| m.anchored || m.edges > *inside).collect();
+    keep_reached(&members, &index, &mut kept);
+    // An increment that lands on a claimed node after its count was read flags the trial instead of
+    // crossing it; the counts are not read again.
+    if trial.dirty.load(Ordering::SeqCst) {
+        release(trial, &members);
+        crate::diag::trial(roots.len(), members.len(), 0, false);
+        return Outcome::Again;
+    }
+    let mut reached: Vec<(NodeRef, bool)> = Vec::new();
+    let mut let_go: usize = 0;
+    for (member, _) in members.iter().zip(&kept).filter(|(_, kept): &(&Member, &bool)| !**kept) {
+        let header: &Header = member.node.header();
+        let mut change: Change = Change::default();
+        {
+            let mut sched: SchedGuard<'_> = header.lock_sched();
+            // Once a flag is up the trial lets go of nothing more.
+            if trial.flagged.load(Ordering::SeqCst) {
+                break;
+            }
+            let blocks: bool = flags_of(header) & BLOCKS != 0;
+            // H1: the decrements are made before the lock is released.
+            apply(&member.node, &mut sched, false, blocks, &mut reached);
+            hold(&member.node, &mut change);
+        }
+        change.finish(header);
+        let_go += 1;
+    }
+    for (node, fell) in reached {
+        settle_later(node, fell);
+    }
+    release(trial, &members);
+    let flagged: bool = trial.flagged.load(Ordering::SeqCst);
+    crate::diag::trial(roots.len(), members.len(), let_go, false);
+    Outcome::Done { flagged }
+}
+
+/// Marks kept everything a kept member reaches among the members.
+fn keep_reached(members: &[Member], index: &HashMap<NodeId, usize>, kept: &mut [bool]) {
+    let mut stack: Vec<usize> = (0..members.len()).filter(|at: &usize| kept[*at]).collect();
+    while let Some(at) = stack.pop() {
+        for after in &members[at].out {
+            if let Some(&next) = index.get(&after.header().id)
+                && !kept[next]
+            {
+                kept[next] = true;
+                stack.push(next);
+            }
+        }
+    }
+}
+
+/// Claims `node` for `trial` under its scheduling lock, reading its counts and out-edges there; waits
+/// while a younger trial holds it, and gives way to an older one.
+fn claim(node: &NodeRef, trial: &Arc<Trial>) -> Claim {
+    let header: &Header = node.header();
+    loop {
+        let mut sched: SchedGuard<'_> = header.lock_sched();
+        match sched.claim.as_ref() {
+            None => {
+                if flags_of(header) & LIVE == 0 {
+                    return Claim::Skip;
+                }
+                sched.claim = Some(trial.clone());
+                *header.lifetime.trial.lock() = Some(trial.clone());
+                // Before the counts are read: an increment after the read sees the claim and flags the trial.
+                header.lifetime.flags.fetch_or(CLAIMED, Ordering::SeqCst);
+                let anchored: bool = is_anchor(header);
+                let edges: i64 = count(&header.lifetime.edges);
+                let mut out: Vec<NodeRef> = Vec::new();
+                if !anchored {
+                    out.extend(sched.children());
+                    out.extend(
+                        sched.creations().filter(|m: &&NodeRef| flags_of(m.header()) & BY_CREATOR != 0).cloned(),
+                    );
+                    if sched.registered {
+                        out.extend(header.targets.iter().filter_map(WeakNodeRef::upgrade));
+                    }
+                    out.retain(|after: &NodeRef| looped(after.header()));
+                }
+                return Claim::Took(Member { node: node.clone(), anchored, edges, out });
+            }
+            Some(other) if Arc::ptr_eq(other, trial) => return Claim::Skip,
+            Some(other) if other.age < trial.age => return Claim::Older(other.clone()),
+            Some(_) => {
+                drop(sched);
+                crate::sync::yield_now();
+            }
+        }
+    }
+}
+
+/// Carries out the trial: lets go of its claims, then brings every node it claimed in line with its count
+/// on this thread, so a rise it was flagged by holds again what it reaches; only then are those rises done.
+fn release(trial: &Trial, members: &[Member]) {
+    let mut owed: Vec<u8> = Vec::with_capacity(members.len());
+    for member in members {
+        let header: &Header = member.node.header();
+        let mut sched: SchedGuard<'_> = header.lock_sched();
+        sched.claim = None;
+        *header.lifetime.trial.lock() = None;
+        header.lifetime.flags.fetch_and(!CLAIMED, Ordering::SeqCst);
+        owed.push(std::mem::take(&mut sched.owed));
+    }
+    for (member, owed) in members.iter().zip(owed) {
+        settle_now(&member.node, owed & OWED_FALL != 0);
+    }
+    trial.carried.store(true, Ordering::SeqCst);
 }

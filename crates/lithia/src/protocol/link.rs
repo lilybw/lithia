@@ -4,6 +4,7 @@
 //! Linking a new node to its parents and opening the entries they owe it (spec §7.1, §10.1).
 
 use super::*;
+use crate::access::ports::PortSet;
 
 /// Links a new node to its parents and frames again the unframed writes under way at their chain
 /// roots (spec §7.2, §11.4 step 7). Returns whether every parent had been torn down as a ghost.
@@ -17,16 +18,15 @@ pub(crate) fn link(node: &NodeRef, parents: &[NodeRef]) -> bool {
         let Some(root) = chain_root(parent) else {
             continue;
         };
-        let (waves, children): (Vec<Wave>, Children) = {
+        let waves: Vec<(Wave, Children)> = {
             let mut guard: SchedGuard<'_> = root.header().lock_sched();
             if joins {
                 guard.solo = false;
             }
             let waves: Vec<Wave> = guard.take_waves(None);
-            let children: Children = if waves.is_empty() { Children::new() } else { guard.children() };
-            (waves, children)
+            with_readers(&mut guard, waves)
         };
-        for wave in waves {
+        for (wave, children) in waves {
             reframe(&root, &children, wave);
         }
     }
@@ -56,18 +56,38 @@ pub(super) fn reframe_for_seed(node: &NodeRef, epoch: &Arc<Epoch>, work: &mut Wo
     let Some(root) = chain_root(node) else {
         return Vec::new();
     };
-    let (waves, children): (Vec<Wave>, Children) = {
+    let waves: Vec<(Wave, Children)> = {
         let mut guard: SchedGuard<'_> = root.header().lock_sched();
         let waves: Vec<Wave> = guard.take_waves(Some(epoch.id));
-        let children: Children = if waves.is_empty() { Children::new() } else { guard.children() };
-        (waves, children)
+        with_readers(&mut guard, waves)
     };
     let mut out: Vec<(NodeRef, Children, Stamp)> = Vec::new();
-    for wave in waves {
+    for (wave, children) in waves {
         frame(root.header(), &children, epoch, work);
-        out.push((root.clone(), children.clone(), wave.stamp));
+        out.push((root.clone(), children, wave.stamp));
     }
     out
+}
+
+/// Each wave with the subscribers its write reached: those reading a port it changed (spec §7.6).
+fn with_readers(sched: &mut Sched, waves: Vec<Wave>) -> Vec<(Wave, Children)> {
+    waves
+        .into_iter()
+        .map(|wave: Wave| -> (Wave, Children) {
+            let children: Children = sched.children_reading(wave.ports);
+            (wave, children)
+        })
+        .collect()
+}
+
+/// The ports `child` reads of `parent`: those it names of a parent with ports, else every port (spec §7.6).
+fn reads_of(child: &Header, parent: NodeId) -> PortSet {
+    let read: Option<&crate::graph::ports::Read> = child
+        .ports
+        .as_deref()
+        .zip(child.parent_index(parent))
+        .and_then(|(ports, index): (&crate::graph::ports::Ports, usize)| ports.reads.get(index)?.as_ref());
+    read.map_or(PortSet::ALL, |read: &crate::graph::ports::Read| read.mask)
 }
 
 /// Subscribes `node` to `parents` and opens its entries; true if every parent was closed.
@@ -82,7 +102,8 @@ fn link_entries(node: &NodeRef, parents: &[NodeRef]) -> bool {
             let mut parent_guard: SchedGuard<'_> = parent_header.lock_sched();
             let parent_sched: &mut Sched = &mut parent_guard;
             all_closed &= parent_sched.closed;
-            parent_sched.subscribers.insert(header.id, weak.clone());
+            parent_sched.subscribers.insert(header.id, weak.clone(), reads_of(header, parent_header.id));
+            crate::lifetime::support::linked(header, parent_header);
             // An uncounted obligation releases this node anyway; the write's wave is framed again.
             let mut list: Epochs = parent_sched
                 .entries

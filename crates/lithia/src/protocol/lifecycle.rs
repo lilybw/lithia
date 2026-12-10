@@ -324,7 +324,7 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         }
         address_releases(sched, &mut work, released);
         // As `finalize` for a run that ended without a successor (spec §7.4).
-        sched.holdover.drain_into(&mut work.released);
+        sched.drain_holdover(&mut work.released);
         let_go = header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
         if !work.released.is_empty() {
             sched.releasing = true;
@@ -418,7 +418,7 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
         if !restart {
             // The run ended without a successor: keyed nodes it did not reclaim are let go, and its
             // creations' lineages are the ones the next run finds (spec §7.4).
-            sched.holdover.drain_into(&mut work.released);
+            sched.drain_holdover(&mut work.released);
             let_go =
                 header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
         }

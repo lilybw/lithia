@@ -7,173 +7,139 @@ use std::future::Future;
 use std::sync::Arc;
 
 use crate::expand::capture::Captured;
-use crate::expand::create::new_node;
+use crate::expand::create::{derived_node, source_node};
 use crate::graph::node::{Body, BoxFut, Kind, NodeRef};
 use crate::graph::outputs::{Displaced, Emits, Out, OutputCell, OutputDecl, Outputs, Sink, outputs_of, typed_cell};
-use crate::handles::{DerivedNode, HandleCount, NodeHandle, SourceNode};
-use crate::options::{Equals, Implicit, Options};
+use crate::handles::{DerivedNode, NodeHandle, SourceNode};
+use crate::options::{Options, PickEquals};
 use crate::place::Place;
 use crate::{NodeValue, Site};
 
 /// Creates a derived host-node with a synchronous body, whose emits feed `outputs` (spec §3.7).
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
-pub fn derived_host<K, B, I, O>(
+#[inline]
+pub fn derived_host<K, B, O>(
     site: &'static Site,
     deps: &[NodeHandle],
     captured: &Captured,
     init: K,
     body: B,
     options: Options<K>,
-    implicit: I,
+    implicit: PickEquals<K>,
     outputs: O,
 ) -> DerivedNode<K>
 where
     K: NodeValue,
     B: Fn() -> K + Send + Sync + 'static,
-    I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
     O: FnOnce() -> Vec<OutputDecl>,
 {
     let body: Body<K> = Body::Sync(Arc::new(body));
     let outputs: Outputs = outputs_of(outputs());
-    DerivedNode {
-        node: Place::Node(new_node(
-            site,
-            Kind::Derived,
-            deps,
-            captured,
-            init,
-            Some(body),
-            options.or_implicit(implicit),
-            outputs,
-        )),
-        internal: HandleCount::new(false),
-    }
+    derived_node(site, deps, captured, init, body, options, implicit, outputs)
 }
 
 /// Creates a derived host-node with an async body; each poll's emits publish at its end (spec §3.7 rule 2).
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
-pub fn derived_host_async<K, B, F, I, O>(
+#[inline]
+pub fn derived_host_async<K, B, F, O>(
     site: &'static Site,
     deps: &[NodeHandle],
     captured: &Captured,
     init: K,
     body: B,
     options: Options<K>,
-    implicit: I,
+    implicit: PickEquals<K>,
     outputs: O,
 ) -> DerivedNode<K>
 where
     K: NodeValue,
     B: Fn() -> F + Send + Sync + 'static,
     F: Future<Output = K> + Send + 'static,
-    I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
     O: FnOnce() -> Vec<OutputDecl>,
 {
     let body: Body<K> = Body::Async(Arc::new(move || -> BoxFut<K> { Box::pin(body()) }));
     let outputs: Outputs = outputs_of(outputs());
-    DerivedNode {
-        node: Place::Node(new_node(
-            site,
-            Kind::Derived,
-            deps,
-            captured,
-            init,
-            Some(body),
-            options.or_implicit(implicit),
-            outputs,
-        )),
-        internal: HandleCount::new(false),
-    }
+    derived_node(site, deps, captured, init, body, options, implicit, outputs)
 }
 
 /// Creates a source host-node, running its synchronous body now: its value and emits are where
 /// the node and its outputs start (spec §3.7 rule 4).
 #[doc(hidden)]
-pub fn source_host<K, B, I, O>(
+#[inline]
+pub fn source_host<K, B, O>(
     site: &'static Site,
     body: B,
     options: Options<K>,
-    implicit: I,
+    implicit: PickEquals<K>,
     outputs: O,
 ) -> SourceNode<K>
 where
     K: NodeValue,
     B: FnOnce() -> K,
-    I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
     O: FnOnce() -> Vec<OutputDecl>,
 {
     let outputs: Outputs = outputs_of(outputs());
     let (own, emits): (K, Emits) = {
-        let sink: Sink = Sink::enter();
+        let sink: Sink = Sink::enter(None);
         let own: K = body();
         (own, sink.take())
     };
+    source_host_node(site, own, emits, outputs, options, implicit)
+}
+
+/// The rest of `source_host` once its body has run: its emits land, then the node is made.
+#[inline(never)]
+fn source_host_node<K: NodeValue>(
+    site: &'static Site,
+    own: K,
+    emits: Emits,
+    outputs: Outputs,
+    options: Options<K>,
+    implicit: PickEquals<K>,
+) -> SourceNode<K> {
     let mut displaced: Displaced = Vec::new();
     for emit in emits {
         if let Some(cell) = outputs.get(emit.index as usize) {
-            cell.land_any(emit.value, &mut displaced);
+            // Before the node exists, so no reader can see it yet and no stamp is due.
+            cell.land_any(emit.value, &mut displaced, &|| crate::graph::ids::Stamp::NONE);
         }
     }
     crate::graph::outputs::release(&outputs, displaced, None);
     for cell in outputs.iter() {
         cell.settle_first();
     }
-    SourceNode {
-        node: Place::Node(new_node(
-            site,
-            Kind::Source,
-            &[],
-            &Captured::default(),
-            own,
-            None,
-            options.or_implicit(implicit),
-            outputs,
-        )),
-        internal: HandleCount::new(false),
-    }
+    source_node(site, Kind::Source, &Captured::default(), own, None, options, implicit, outputs)
 }
 
 /// Creates a source host-node fed by an async block: its first run, which writes from outside
 /// never stop; pending with `init` until its first item (spec §3.7 rule 4, §8).
 #[doc(hidden)]
-pub fn source_host_async<K, F, I, O>(
+#[inline]
+pub fn source_host_async<K, F, O>(
     site: &'static Site,
     captured: &Captured,
     init: K,
     block: F,
     options: Options<K>,
-    implicit: I,
+    implicit: PickEquals<K>,
     outputs: O,
 ) -> SourceNode<K>
 where
     K: NodeValue,
     F: Future<Output = K> + Send + 'static,
-    I: FnOnce(Implicit<K>) -> Option<Equals<K>>,
     O: FnOnce() -> Vec<OutputDecl>,
 {
     let body: Body<K> = Body::Once(crate::expand::create::leased(captured, block));
     let outputs: Outputs = outputs_of(outputs());
-    SourceNode {
-        node: Place::Node(new_node(
-            site,
-            Kind::AsyncSource,
-            &[],
-            captured,
-            init,
-            Some(body),
-            options.or_implicit(implicit),
-            outputs,
-        )),
-        internal: HandleCount::new(false),
-    }
+    source_node(site, Kind::AsyncSource, captured, init, Some(body), options, implicit, outputs)
 }
 
 /// The output cell `out` of the host-node `host` refers to.
 fn cell_of<K: NodeValue, T: NodeValue>(host: &Place<K>, out: Out<T>) -> (NodeRef, Arc<OutputCell<T>>) {
     let erased: NodeRef = host.erased();
-    let cell: Arc<OutputCell<T>> = typed_cell(erased.outputs(), out);
+    let cell: Arc<OutputCell<T>> = typed_cell(erased.header().outputs(), out);
     (erased, cell)
 }
 

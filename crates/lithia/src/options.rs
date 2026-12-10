@@ -215,8 +215,9 @@ pub struct Options<K> {
     pub(crate) keyed: Option<Keyed>,
     /// The node's value port count; its comparator tells them apart (spec §7.6).
     pub(crate) ports: Option<u8>,
-    /// The ports read of each dependency, in the order the dependencies are given (spec §7.6).
-    pub(crate) reads: Option<Vec<PortSet>>,
+    /// The ports read of each dependency, in the order the dependencies are given (spec §7.6); two
+    /// kept inline, so a reader of one or two dependencies copies them without allocating.
+    pub(crate) reads: Option<smallvec::SmallVec<[PortSet; 2]>>,
 }
 
 impl<K> Options<K> {
@@ -237,7 +238,7 @@ impl<K> Options<K> {
 
     /// Reads only the ports in `reads[i]` of the `i`-th dependency (spec §7.6; `access::lithion::reads`).
     pub(crate) fn reads(mut self, reads: &[PortSet]) -> Self {
-        self.reads = Some(reads.to_vec());
+        self.reads = Some(smallvec::SmallVec::from_slice(reads));
         self
     }
 
@@ -260,7 +261,7 @@ impl<K> Options<K> {
     }
 
     /// Takes the comparator `pick` chooses by type when no `equals` was given (spec §6.4).
-    pub(crate) fn or_implicit(mut self, pick: impl FnOnce(Implicit<K>) -> Option<Equals<K>>) -> Self {
+    pub(crate) fn or_implicit(mut self, pick: PickEquals<K>) -> Self {
         let implicit: Option<Equals<K>> = pick(Implicit(PhantomData));
         if self.equals.is_none() {
             self.equals = implicit;
@@ -278,6 +279,10 @@ pub fn layer<K>(options: Options<K>, apply: impl FnOnce(Options<K>) -> Options<K
 /// What `node!` probes, once the value type is known, for the comparator a node takes by default (spec §6.4).
 #[doc(hidden)]
 pub struct Implicit<K>(PhantomData<fn() -> K>);
+
+/// Chooses a node's default comparator once its value type is known; a pointer, so creation is not
+/// compiled again per `node!` (spec §6.4).
+pub(crate) type PickEquals<K> = fn(Implicit<K>) -> Option<Equals<K>>;
 
 /// A value type `node!` compares with `PartialEq` unless told otherwise (spec §6.4).
 #[doc(hidden)]

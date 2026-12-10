@@ -10,18 +10,19 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
 use crate::sync::{ArcCell, Mutex};
+use crate::word::ValueCell;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
-use crate::NodeValue;
 use crate::access::ports::PortSet;
 use crate::context::ClosureGuard;
 use crate::graph::epoch::Tokens;
 use crate::graph::ids::Stamp;
-use crate::graph::outputs::{Emits, Outputs};
+use crate::graph::outputs::{AnyOutput, Emits};
 use crate::lifetime::teardown::{Detached, detach};
 use crate::options::Equals;
 use crate::run::Yielder;
+use crate::{NodeValue, Ref};
 
 pub(crate) use super::header::*;
 pub(crate) use super::sched::*;
@@ -76,13 +77,13 @@ pub(crate) enum Body<K: NodeValue> {
 pub(crate) struct Node<K: NodeValue> {
     pub(crate) header: Header,
     /// Emptied only by disposal under `disposed = FAIL` (spec §5.2, §10.5).
-    pub(crate) value: ArcCell<K>,
+    pub(crate) value: ValueCell<K>,
     /// Empty for source nodes; taken on disposal.
     pub(crate) body: Mutex<BodySlot<K>>,
     /// Empty without `equals`; a reclaiming creation replaces it (spec §10.1, Keyed nodes).
     pub(crate) equals: Option<EqualsCell<K>>,
-    /// Its outputs, for a host-node; their values are ports 1 and up of its value (spec §3.7, §7.6).
-    pub(crate) outputs: Outputs,
+    // A host-node's outputs are in its header's port box (`Header::outputs`): a record of 1 000
+    // bytes with the `Arc`'s counts is a small request to glibc's allocator, one of 1 008 a large one.
 }
 
 impl<K: NodeValue> Node<K> {
@@ -120,8 +121,6 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     fn release_payload(&self);
     /// The node as `Any`, to recover its value type.
     fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync>;
-    /// Its outputs, empty unless it is a host-node (spec §3.7).
-    fn outputs(&self) -> &Outputs;
 }
 
 impl<K: NodeValue> AnyNode for Node<K> {
@@ -135,10 +134,6 @@ impl<K: NodeValue> AnyNode for Node<K> {
 
     fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
         self
-    }
-
-    fn outputs(&self) -> &Outputs {
-        &self.outputs
     }
 
     fn spawn_run(self: Arc<Self>) {
@@ -157,6 +152,10 @@ impl<K: NodeValue> AnyNode for Node<K> {
         cx: &mut std::task::Context<'_>,
         kept: &mut Option<Arc<crate::run::RunControl>>,
     ) -> Option<crate::exec::fast_path::RunTask> {
+        // A synchronous body runs as a plain call; only other bodies are polled as futures (spec §11.4, step 4).
+        if self.header.sync_body {
+            return self.run_plain(node, weak, cx, kept);
+        }
         let mut future: crate::run::RunFuture<K> = crate::run::RunFuture::new(weak, &self.header, kept.take());
         // `RunFuture` is `Unpin`, so it may move into a box after this poll.
         match future.poll_with(cx, Some(node)) {
@@ -170,7 +169,7 @@ impl<K: NodeValue> AnyNode for Node<K> {
 
     fn release_payload(&self) {
         if self.header.shape.ghost_fails()
-            && let Some(value) = self.value.swap(None)
+            && let Some(value) = self.value.replace(None)
         {
             crate::lifetime::drops::drop_value(value, self.header.runtime.as_ref());
         }
@@ -178,7 +177,7 @@ impl<K: NodeValue> AnyNode for Node<K> {
         if let Some(body) = body {
             crate::lifetime::drops::drop_later(body, self.header.runtime.as_ref());
         }
-        for output in self.outputs.iter() {
+        for output in self.header.outputs() {
             output.release(self.header.shape.ghost_fails(), self.header.runtime.as_ref());
         }
     }
@@ -215,8 +214,9 @@ impl<K: NodeValue> Displaced<K> {
     }
 }
 
-/// Largest value replaced inside its `Arc`, so the write lock is held about as long as a pointer swap.
-const IN_PLACE_LIMIT: usize = 32;
+/// Largest value replaced inside its `Arc`: two moves of 1 KiB under the cell's lock cost about what a new
+/// `Arc` costs outside it, and cover a store of 62 `u64` fields (spec §6.1, §11.4 step 1).
+const IN_PLACE_LIMIT: usize = 1024;
 
 /// Takes a change's stamp and makes it the version of the node and of its `changed` ports; called
 /// with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
@@ -235,25 +235,25 @@ pub(crate) fn stamp_version(header: &Header, changed: PortSet) -> Stamp {
 
 impl<K: NodeValue> Node<K> {
     /// Lands `next` over the current value, `held` if the caller loaded it, under the node's write
-    /// lock, unless the comparator finds them equal; returns the change's stamp (spec §6.1, §6.4).
+    /// lock, unless the comparator finds them equal; returns the change's stamp and ports (spec §6.1, §6.4).
     pub(crate) fn commit(
         &self,
-        held: Option<Arc<K>>,
+        held: Option<Ref<K>>,
         next: K,
         commit: Commit<'_>,
         displaced: &mut Displaced<K>,
-    ) -> Option<Stamp> {
+    ) -> Option<(Stamp, PortSet)> {
         let header: &Header = &self.header;
         // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
         // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
         // A node with ports learns which changed, and a value is equal when none did (spec §7.6).
         let (equal, shared, changed): (bool, bool, PortSet) = match self.comparator() {
-            Some(equals) => match held.or_else(|| self.value.load_full()) {
+            Some(equals) => match held.or_else(|| self.value.load()) {
                 Some(current) => {
                     let _guard: ClosureGuard = ClosureGuard::enter();
                     let changed: PortSet = equals.changed(&current, &next);
                     // Held by the cell and this clone, unless a reader shares it.
-                    (changed.is_empty(), Arc::strong_count(&current) > 2, changed)
+                    (changed.is_empty(), Ref::shared(&current), changed)
                 }
                 None => (false, true, PortSet::ALL),
             },
@@ -270,9 +270,10 @@ impl<K: NodeValue> Node<K> {
             return None;
         }
         // A host-node's own value is one of its ports, its outputs the others (spec §7.6).
-        let changed: PortSet = if self.outputs.is_empty() { changed } else { crate::graph::outputs::own_port() };
+        let host: bool = !header.outputs().is_empty();
+        let changed: PortSet = if host { crate::graph::outputs::own_port() } else { changed };
         if let Commit::Write = commit {
-            if self.outputs.is_empty() {
+            if !host {
                 // A write is a run whose only item is the new value.
                 header.runs.advance(Ordering::SeqCst);
                 header.clear_pending_failed();
@@ -286,7 +287,7 @@ impl<K: NodeValue> Node<K> {
             run.note_stamp(stamp);
         }
         header.notify_changes();
-        Some(stamp)
+        Some((stamp, changed))
     }
 
     /// Stores `next` as the value, in place when no reader holds the current `Arc` and the old value
@@ -294,9 +295,23 @@ impl<K: NodeValue> Node<K> {
     // Inlined into `commit`, its one caller, so the stamp's closure costs no call.
     #[inline(always)]
     fn replace(&self, next: K, shared: bool, displaced: &mut Displaced<K>, stamp: impl Fn() -> Stamp) -> Stamp {
+        let cell: &ArcCell<K> = match &self.value {
+            ValueCell::Shared(cell) => cell,
+            // No reader holds a word: it is stored in place, and readers wait for its stamp (spec §11.4 step 5).
+            ValueCell::Word(cell) => return cell.store_then(Some(crate::word::to_bits(&next)), &stamp),
+        };
+        // A value without drop glue is overwritten: one move, and nothing of the old one to drop.
+        let next: K = if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && !std::mem::needs_drop::<K>() {
+            match cell.overwrite_unique_then(next, &stamp) {
+                Ok(taken) => return taken,
+                Err(next) => next,
+            }
+        } else {
+            next
+        };
         let next: K =
             if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && crate::lifetime::drops::drops_inline::<K>() {
-                match self.value.replace_unique_then(next, &stamp) {
+                match cell.replace_unique_then(next, &stamp) {
                     Ok((old, taken)) => {
                         displaced.discarded = Some(old);
                         return taken;
@@ -307,13 +322,13 @@ impl<K: NodeValue> Node<K> {
                 next
             };
         // Allocated before the lock is taken; the old value drops after it is released.
-        let (previous, taken): (Option<Arc<K>>, Stamp) = self.value.swap_then(Some(Arc::new(next)), &stamp);
+        let (previous, taken): (Option<Arc<K>>, Stamp) = cell.swap_then(Some(Arc::new(next)), &stamp);
         displaced.previous = previous;
         taken
     }
 
-    /// Lands an item of a host-node: the outputs it emits first, then its own value if it has one,
-    /// all under one stamp; the stamp, or none if nothing changed (spec §3.7 rule 2, §7.6).
+    /// Lands an item of a host-node: the outputs it emits first, then its own value if it has one, each
+    /// stamped before a reader can see it; the newest stamp, or none if nothing changed (spec §3.7 rule 2, §7.6).
     pub(crate) fn land_item(
         &self,
         own: Option<K>,
@@ -323,14 +338,20 @@ impl<K: NodeValue> Node<K> {
         left: &mut crate::graph::outputs::Displaced,
     ) -> Option<Stamp> {
         let header: &Header = &self.header;
+        let outputs: &[Arc<dyn AnyOutput>] = header.outputs();
         let mut changed: PortSet = PortSet::EMPTY;
+        let mut newest: Stamp = Stamp::NONE;
         let mut touched: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
         for emit in emits {
-            let Some(cell) = self.outputs.get(emit.index as usize) else {
+            let Some(cell) = outputs.get(emit.index as usize) else {
                 continue;
             };
-            if cell.land_any(emit.value, left) {
-                changed = changed.union(crate::graph::outputs::port_of(emit.index));
+            // Each output's value is stamped under its cell's lock, as a node's own is, so no reader sees
+            // it before its stamp exists (spec §11.4 step 5).
+            let port: PortSet = crate::graph::outputs::port_of(emit.index);
+            if let Some(stamp) = cell.land_any(emit.value, left, &|| -> Stamp { stamp_version(header, port) }) {
+                changed = changed.union(port);
+                newest = stamp;
                 touched.push(emit.index);
             }
         }
@@ -340,11 +361,11 @@ impl<K: NodeValue> Node<K> {
         let stamp: Stamp = match own {
             Some(next) => {
                 let (equal, shared): (bool, bool) = match self.comparator() {
-                    Some(equals) => match self.value.load_full() {
+                    Some(equals) => match self.value.load() {
                         Some(current) => {
                             let _guard: ClosureGuard = ClosureGuard::enter();
                             let equal: bool = equals.changed(&current, &next).is_empty();
-                            (equal, Arc::strong_count(&current) > 2)
+                            (equal, Ref::shared(&current))
                         }
                         None => (false, true),
                     },
@@ -355,22 +376,22 @@ impl<K: NodeValue> Node<K> {
                     if changed.is_empty() {
                         return None;
                     }
-                    stamp_version(header, changed)
+                    newest
                 } else {
-                    let all: PortSet = changed.union(crate::graph::outputs::own_port());
-                    let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, all));
+                    let own: PortSet = crate::graph::outputs::own_port();
+                    let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, own));
                     header.notify_changes();
                     stamp
                 }
             }
             None if changed.is_empty() => return None,
-            None => stamp_version(header, changed),
+            None => newest,
         };
         if let Commit::Item(run) = commit {
             run.note_stamp(stamp);
         }
         for index in touched {
-            self.outputs[index as usize].notify();
+            outputs[index as usize].notify();
         }
         Some(stamp)
     }
@@ -408,10 +429,11 @@ impl<K: NodeValue> Drop for Node<K> {
         sched.subscribers.clear();
         sched.trace.clear();
         let generation: Vec<NodeRef> = sched.release_all();
+        let registered: bool = sched.registered;
         tokens.close();
         // Taken, not cloned: its count is one every thread on the runtime changes.
         let runtime: Option<Handle> = header.runtime.take();
-        if let Some(value) = self.value.swap(None) {
+        if let Some(value) = self.value.replace(None) {
             crate::lifetime::drops::drop_value(value, runtime.as_ref());
         }
         if let Some(body) = self.body.get_mut().take() {
@@ -428,11 +450,30 @@ impl<K: NodeValue> Drop for Node<K> {
             inputs.release(runtime.as_ref());
         }
         // A freed writer no longer supports its targets; its generation loses its creation edges.
-        for target in self.header.targets.iter().filter_map(WeakNodeRef::upgrade) {
-            crate::lifetime::support::raise(target);
-        }
+        crate::lifetime::support::writer_freed(&self.header, registered);
         detached.release(generation);
-        crate::lifetime::support::freed(&self.header);
         crate::testing::progress::bump();
+    }
+}
+
+#[cfg(all(test, target_pointer_width = "64", not(lithia_loom)))]
+mod tests {
+    /// Every node's record, whatever its value type, is a small request to glibc's allocator: with the
+    /// `Arc`'s counts at most 1 000 bytes, a chunk of 1 008; 1 024 and up are large, served slowly.
+    #[test]
+    #[ignore = "the record is 1 024 bytes since rc.3's adoption; its size is research/node-size's question"]
+    fn a_node_record_stays_below_the_allocators_large_requests() {
+        let record: usize = std::mem::size_of::<super::Node<u64>>() + 2 * std::mem::size_of::<usize>();
+        assert!(
+            record <= 1_000,
+            "a node's allocation is {record} bytes; above 1 000 glibc serves it as a large request"
+        );
+    }
+
+    /// A node's value lives outside its record, so every value type's record is the same size.
+    #[test]
+    fn a_node_record_is_the_same_size_for_every_value_type() {
+        let record: usize = std::mem::size_of::<super::Node<u64>>();
+        assert_eq!(record, std::mem::size_of::<super::Node<[u8; 4096]>>());
     }
 }

@@ -7,6 +7,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::access::ports::PortSet;
 use crate::changes::Changes;
 use crate::context::{self, ClosureCreations, ClosureGuard};
 use crate::expand::capture::SharedLease;
@@ -112,7 +113,8 @@ pub trait Dispose: sealed::Sealed + Send + Sync {
 
 impl<K: NodeValue> Node<K> {
     /// Current value, honouring the `disposed` option (spec §10.5).
-    pub(crate) fn read(&self) -> Result<Arc<K>, Ghosted> {
+    #[inline]
+    pub(crate) fn read(&self) -> Result<Ref<K>, Ghosted> {
         let header: &Header = &self.header;
         if header.is_ghost() {
             if header.shape.ghost_fails() {
@@ -120,7 +122,7 @@ impl<K: NodeValue> Node<K> {
             }
             diag::ghost_read(header.site, header.shape.disposed);
         }
-        self.value.load_full().ok_or(Ghosted)
+        self.value.load().ok_or(Ghosted)
     }
 
     /// Calls `f` with the current value, borrowed, under a closure guard, so it cannot write.
@@ -133,11 +135,16 @@ impl<K: NodeValue> Node<K> {
             }
             diag::ghost_read(header.site, header.shape.disposed);
         }
-        let _guard: ClosureGuard = ClosureGuard::enter();
-        self.value.with(|value: Option<&K>| match value {
-            Some(value) => f(value),
-            None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
-        })
+        let read: R = {
+            let _guard: ClosureGuard = ClosureGuard::enter();
+            self.value.with(|value: Option<&K>| match value {
+                Some(value) => f(value),
+                None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
+            })
+        };
+        // What the closure let go of drops once the value is no longer borrowed (spec §10.3).
+        crate::lifetime::drops::run_gathered();
+        read
     }
 
     /// Applies a write to a source node: a run whose only item is the new value (spec §6.1).
@@ -151,12 +158,12 @@ impl<K: NodeValue> Node<K> {
         }
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
-        let stamp: Option<Stamp> = {
+        let change: Option<(Stamp, PortSet)> = {
             let _write: MutexGuard<'_, ()> = header.write.lock();
             if header.is_ghost() {
                 return Err(Ghosted);
             }
-            let Some(current) = self.value.load_full() else {
+            let Some(current) = self.value.load() else {
                 return Err(Ghosted);
             };
             let next: K = if guarded {
@@ -169,14 +176,14 @@ impl<K: NodeValue> Node<K> {
             self.commit(Some(current), next, Commit::Write, &mut displaced)
         };
         displaced.release(header.runtime.as_ref());
-        if let Some(stamp) = stamp {
+        if let Some((stamp, ports)) = change {
             let erased: NodeRef = self.clone();
             // A plain source node is never framed or seeded, so it never has a run to stop; a
             // host-node's body is never stopped by a write (spec §3.7 rule 4).
-            if header.kind != Kind::Source && self.outputs.is_empty() {
+            if header.kind != Kind::Source && header.outputs().is_empty() {
                 protocol::kill_run(&erased);
             }
-            context::record_write(&erased, stamp);
+            context::record_write(&erased, stamp, ports);
         }
         Ok(())
     }
@@ -190,10 +197,10 @@ macro_rules! readable {
             type Value = K;
             #[track_caller]
             fn get(&self) -> Ref<K> {
-                Ref::new(self.node.read_or_panic())
+                self.node.read_or_panic()
             }
             fn try_get(&self) -> Result<Ref<K>, Ghosted> {
-                self.node.read().map(Ref::new)
+                self.node.read()
             }
             fn changes(&self) -> Changes<K> {
                 self.node.changes()
@@ -214,7 +221,7 @@ macro_rules! readable {
             /// Current value. Panics if the node is a ghost under `disposed = FAIL`.
             #[track_caller]
             pub fn get(&self) -> Ref<K> {
-                Ref::new(self.node.read_or_panic())
+                self.node.read_or_panic()
             }
 
             /// Calls `f` with the current value, borrowed; `f` may not write nodes. Panics like `get`.
@@ -226,7 +233,7 @@ macro_rules! readable {
             /// Current value, or `Err(Ghosted)` where the `disposed` option would make `get` panic.
             #[must_use = "a read has no effect; use the value or drop the call"]
             pub fn try_get(&self) -> Result<Ref<K>, Ghosted> {
-                self.node.read().map(Ref::new)
+                self.node.read()
             }
 
             /// Stream of this node's values from now on: the current value first, then each change.
@@ -393,8 +400,8 @@ fn take_moved<K: NodeValue>(node: &Place<K>, count: &HandleCount, writes: bool, 
     }
 }
 
-/// Releases a handle; dropping the last anchoring handle starts a sweep, and the last captured
-/// one may leave a memo unread (spec §12).
+/// Releases a handle; dropping the last anchoring handle may settle its node (spec §10.1), and the
+/// last captured one may leave a memo unread (spec §12).
 fn drop_ref<K: NodeValue>(node: &Place<K>, count: &HandleCount, anchoring: bool) {
     let header: &Header = node.header();
     if count.internal.load(Ordering::Relaxed) {
@@ -410,8 +417,11 @@ fn drop_ref<K: NodeValue>(node: &Place<K>, count: &HandleCount, anchoring: bool)
     }
     let last: bool = anchoring && {
         let before: usize = header.lifetime.anchors.fetch_sub(1, Ordering::SeqCst);
-        debug_assert!(before > 0, "lithia: a handle dropped an anchor it did not hold");
-        before == 1
+        debug_assert!(
+            before & !crate::lifetime::support::RISING > 0,
+            "lithia: a handle dropped an anchor it did not hold"
+        );
+        before & !crate::lifetime::support::RISING == 1
     };
     if last {
         crate::lifetime::support::raise_fallen(node.erased());
@@ -652,6 +662,7 @@ impl NodeHandle {
             (Some(index), Status::Ready)
                 if self
                     .0
+                    .header()
                     .outputs()
                     .get(index as usize)
                     .is_some_and(|output: &Arc<dyn crate::graph::outputs::AnyOutput>| !output.is_emitted()) =>

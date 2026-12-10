@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +45,8 @@ MODELS: Path = ROOT / "docs/tla/models"
 COUNTS: Path = MODELS / "counts.tsv"
 LOGS: Path = ROOT / "target/tlc"
 TIERS: tuple[str, ...] = ("quick", "ci", "extended")
+# The release TLC runs from, as `docs/tla/tlc.sh` fetches it.
+JAR_URL: str = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
 NAME: re.Pattern[str] = re.compile(r"(MC\w+?)(?:/(\d+))?")
 ERRORS: re.Pattern[str] = re.compile(r"^Error:|is violated|Deadlock reached|Temporal properties were violated|^TLC threw")
 # TLC's own lines once it has explored every state the model (or its depth bound) allows.
@@ -99,6 +102,26 @@ def shallow(base: str, depth: str, models: Path = MODELS) -> str:
     return name
 
 
+def jar() -> Path:
+    """TLA_TOOLS, or target/tla2tools.jar, fetched if missing."""
+    path: Path = Path(os.environ.get("TLA_TOOLS", str(ROOT / "target/tla2tools.jar")))
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part: Path = path.with_name(f"{path.name}.part.{os.getpid()}")
+        # GitHub's release downloads fail now and then (HTTP 618), so a failed fetch is retried.
+        for attempt in range(5):
+            try:
+                with urllib.request.urlopen(JAR_URL) as response:
+                    part.write_bytes(response.read())
+                break
+            except OSError:
+                if attempt == 4:
+                    raise
+                time.sleep(2 ** attempt)
+        part.replace(path)
+    return path
+
+
 def run(model: str, workers: str, minutes: int | None, models: Path = MODELS, fpmem: str | None = None) -> Ran:
     """TLC's whole output for `model`, its time and exit status; stops it after `minutes` if given."""
     LOGS.mkdir(parents=True, exist_ok=True)
@@ -108,9 +131,14 @@ def run(model: str, workers: str, minutes: int | None, models: Path = MODELS, fp
     module: str = shallow(found[1], found[2], models) if found[2] else model
     # Workers in parallel may reach a state first by a longer path, which would move the bound's cut.
     workers = "1" if found[2] else workers
-    # Through bash, which Windows has with Git for Windows; tlc.sh fetches the jar and starts Java.
-    command: list[str] = ["bash", (ROOT / "docs/tla/tlc.sh").as_posix(), module, "-workers", workers]
+    # Java directly, as tlc.sh would start it: on Windows `bash` may be WSL's launcher, not Git's.
+    states: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory(prefix="tlc-states-")
+    command: list[str] = [
+        "java", "-XX:+UseParallelGC", "-XX:MaxRAMPercentage=75", "-DTLA-Library=..", "-cp", str(jar()),
+        "tlc2.TLC", "-workers", workers, "-checkpoint", "0", "-metadir", states.name,
+    ]
     command += ["-fpmem", fpmem] if fpmem else []
+    command.append(module)
     tlc: subprocess.Popen[str]
     # A process group of its own, so a timeout stops Java with the script that started it.
     if sys.platform == "win32":
@@ -135,6 +163,7 @@ def run(model: str, workers: str, minutes: int | None, models: Path = MODELS, fp
             os.killpg(tlc.pid, signal.SIGTERM)
         output = tlc.communicate()[0] + f"\n(stopped after {minutes} minutes)\n"
     finally:
+        states.cleanup()
         if module != model:
             for suffix in (".tla", ".cfg"):
                 (models / f"{module}{suffix}").unlink(missing_ok=True)

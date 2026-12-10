@@ -4,7 +4,7 @@
 //! The comparison harness: its command line, the cases and series it runs on a library, and the
 //! results it prints and writes, `OUT/<library>/<os>.json`, for lithia-bench's runner and lithia-compare.
 
-use crate::cases::{CASES, Case, SERIES, Series};
+use crate::cases::{CASES, Case, ENGINE_CASES, SERIES, Series};
 use crate::cpus;
 use crate::measure::environment::{self, Build};
 use crate::measure::{self, Stats, Tail};
@@ -28,6 +28,8 @@ pub struct Options {
     /// Worker threads for a library that starts its own, when `--cpus` limits the run.
     pub workers: Option<usize>,
     pub environment: Value,
+    /// Whether lithia's own cases run too: lithia-bench's runner sets it, lithia-compare does not.
+    pub engine_cases: bool,
 }
 
 impl Options {
@@ -45,7 +47,7 @@ impl Options {
         }
         let workers: Option<usize> = limit.as_ref().map(|l: &cpus::Limit| l.cpus.len());
         let environment: Value = environment::record(limit.as_ref(), machine, build);
-        Options { out, only, case, workers, environment }
+        Options { out, only, case, workers, environment, engine_cases: false }
     }
 
     /// Whether `--only` leaves `library` in.
@@ -63,8 +65,9 @@ pub fn write(
     mut point: impl FnMut(&'static Series, u64, u64) -> Stats,
 ) {
     let chosen: Option<&str> = options.case.as_deref();
+    let own: &[Case] = if options.engine_cases { &ENGINE_CASES } else { &[] };
     let mut results: Vec<Value> = Vec::new();
-    for case in CASES.iter().filter(|c: &&Case| chosen.is_none_or(|n: &str| n == c.name)) {
+    for case in CASES.iter().chain(own).filter(|c: &&Case| chosen.is_none_or(|n: &str| n == c.name)) {
         let stats: Stats = run(case);
         report(library.name, case.name, &stats);
         results.push(json!({ "name": case.name, "what": case.what, "stats": timings(&stats) }));

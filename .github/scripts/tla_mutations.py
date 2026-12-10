@@ -16,7 +16,9 @@ target/tla2tools.jar, fetched if missing; TLC runs with one worker.
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the ports
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
-none of those names (no S56: it duplicated S42), and S60-S63 the outputs table.
+none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter table,
+L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24, L25: the fall's help
+they undid is gone) and L32-L35 the cascade mark's.
 """
 
 from __future__ import annotations
@@ -28,18 +30,15 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tlc import NAME, read_counts, shallow  # noqa: E402  (tlc.py beside this script)
+from tlc import NAME, jar, read_counts, shallow  # noqa: E402  (tlc.py beside this script)
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 TLA: Path = ROOT / "docs/tla"
-# The release docs/tla/tlc.sh fetches.
-JAR_URL: str = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
 VIOLATED: re.Pattern[str] = re.compile(
     r"^Error: (?:Invariant (\w+) is violated|Action property (\w+) is violated|Temporal property (\w+) was violated)", re.M
 )
@@ -72,7 +71,7 @@ def lines(*parts: str) -> str:
 SEED_REFRAME: tuple[tuple[str, str], ...] = (
     (r"/\ plan' = [plan EXCEPT ![p] = @ \cup {[f |-> w.s, e |-> e, ca |-> w.ca, wr |-> {}] : w \in RS}]",
      r"/\ plan' = plan"),
-    (r"LET again == UNION {{<<w.s, c, e>> : c \in Children(w.s)} : w \in RS} IN", r"LET again == {} IN"),
+    (r"LET again == UNION {{<<w.s, c, e>> : c \in Kids(w.s, w.ca)} : w \in RS} IN", r"LET again == {} IN"),
 )
 
 MUTATIONS: list[SpecMutation] = [
@@ -401,8 +400,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S48", "A later poll's item reaches the epochs the run served through child epochs", "Scheduling.tla",
-        r"/\ ChildDel(p, loc[p].snap, loc[p].ws, loc[p].cs, loc[p].own, loc[p].fl)",
-        r"/\ ChildDel(p, loc[p].snap, loc[p].ws, loc[p].cs, 0, loc[p].fl)",
+        r"/\ ChildDel(p, loc[p].snap, Raised(loc[p].ws, TS, t), loc[p].cs, loc[p].own, loc[p].fl, ch)",
+        r"/\ ChildDel(p, loc[p].snap, Raised(loc[p].ws, TS, t), loc[p].cs, 0, loc[p].fl, ch)",
         "MCAsyncChain", "ScopeConsistent",
     ),
     SpecMutation(
@@ -478,6 +477,48 @@ MUTATIONS: list[SpecMutation] = [
         r"IN IF ~(en0.fo \/ en0.rf \/ (en0.nw > ranAt[n] /\ ~s.run.on))",
         "MCOutputsWhole", "AbsorbedReleased",
     ),
+    # Scheduling: the ParentFilter table (research/rc3-optimizations/port-readers).
+    SpecMutation(
+        "S64", "A write frames and releases only the readers of the sub-nodes it changed", "Scheduling.tla",
+        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Told(q, t, cs) \/ SeesChange(c, q, t)",
+        r"ReachIn(c, q, t, cs) == TRUE",
+        "MCPortsReachCut", "WritesReachReaders",
+    ),
+    SpecMutation(
+        "S65", "A write frames the list its release goes to", "Scheduling.tla",
+        r"DelivFrIn(ws, tg, cs) == UNION {{<<x[1], c, y[1]>> : c \in KidsIn(x[1], x[2], cs)} : x \in Wrote(ws), y \in tg}",
+        r"DelivFrIn(ws, tg, cs) == UNION {{<<x[1], c, y[1]>> : c \in Children(x[1])} : x \in Wrote(ws), y \in tg}",
+        "MCPortsReach", "NoStuckWait",
+    ),
+    SpecMutation(
+        "S66", "A framed write releases the list its framing counted", "Scheduling.tla",
+        r"UNION {RelToW(x.f, x.e, x.ca, x.wr, TRUE) : x \in plan[p]}",
+        r"UNION {RelTo(x.f, x.e, x.ca, x.wr) : x \in plan[p]}",
+        "MCPortsReach", "WritesReachReaders",
+    ),
+    SpecMutation(
+        "S67", "A link frames a wave again through the readers its write reached", "Scheduling.tla",
+        r"c \in {x \in made \cup NewN : w.s \in Parents[x] /\ Reach(x, w.s, w.ca)}",
+        r"c \in {x \in made \cup NewN : w.s \in Parents[x]}",
+        "MCPortsReachLink", "NoStuckWait",
+    ),
+    SpecMutation(
+        "S68", "A delivery that told a status reaches every child", "Scheduling.tla",
+        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Told(q, t, cs) \/ SeesChange(c, q, t)",
+        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ SeesChange(c, q, t)",
+        "MCPortsReachTold", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "S69", "A delivery tells before it frames", "Scheduling.tla",
+        r"\/ /\ ~(ParentFilter /\ n \in Sources)", r"\/ /\ TRUE",
+        "MCPortsReachTold", "ScopeConsistent",
+    ),
+    SpecMutation(
+        "S70", "A seed frames a wave again through the readers its write reached", "Scheduling.tla",
+        r"LET again == UNION {{<<w.s, c, e>> : c \in Kids(w.s, w.ca)} : w \in RS} IN",
+        r"LET again == UNION {{<<w.s, c, e>> : c \in Children(w.s)} : w \in RS} IN",
+        "MCPortsReachReflow", "NoStuckWait",
+    ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
         r"\E re \in {IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}}", r"\E re \in {{}}",
@@ -536,6 +577,85 @@ MUTATIONS: list[SpecMutation] = [
         r"O == {c \in late[t] \cap live : c \notin ghost /\ Parents[c] \subseteq ghost}", r"O == {}",
         "MCLateChildFast", "OrphansDisposed",
     ),
+    # Lifetimes: the TrustStarts table (research/rc3-optimizations/creation-sweeps).
+    SpecMutation(
+        "L21", "A starting point's check trusts what support holds, but not itself", "Lifetimes.tla",
+        r"s \in FixIn(A \cup ((support \cap V) \ {s}), Elig, V)", r"s \in FixIn(A \cup (support \cap V), Elig, V)",
+        "MCReturnTrust", "NoLeak",
+    ),
+    SpecMutation(
+        "L22", "A starting point's check trusts nothing while a writer is registered", "Lifetimes.tla",
+        r"still == IF TrustStarts /\ reg = {}", r"still == IF TrustStarts",
+        "MCTrustWriter", "NoLeak",
+    ),
+    # Lifetimes: counted support (Counted) with helping.
+    SpecMutation(
+        "L23", "A crossing makes its +-1s before it releases its node's lock (H1)", "Lifetimes.tla",
+        r"Gathered(t, S, d, sp, xr) == ApplyK(t, Delta(S, d), sp, xr) /\ UNCHANGED todo",
+        r"Gathered(t, S, d, sp, xr) == /\ todo' = [todo EXCEPT ![t] = Push(@, S, d > 0)]"
+        "\n" r"                              /\ xing' = [xing EXCEPT ![t] = @ \ xr] /\ UNCHANGED <<cnt, fl, cand>>",
+        "MCFastRiseCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L26", "A rise finishes the lagging cascades below it before its handle is the caller's",
+        "Lifetimes.tla",
+        r"Below(S) == BelowF(S, S)", r"Below(S) == {}",
+        "MCReturnCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L27", "A trial reads the counts again before letting go", "Lifetimes.tla",
+        r"\E D \in {{n \in W : cnt[n] # tr[t].rd[n]}} :", r"\E D \in {{}} :",
+        "MCTrialRise", "-",
+        caught=False, reason="redundant: the first read follows the claim, so an increment after it finds the mark and leaves a flag, which stops the let-go",
+    ),
+    SpecMutation(
+        "L28", "A decrement that leaves a looped node above zero makes it a candidate", "Lifetimes.tla",
+        r"IsCand(n, an, sp) == n \in Looped /\ an[n] = 0 /\ ~\E p \in InE(n) : p \in sp /\ p \notin Looped",
+        r"IsCand(n, an, sp) == FALSE",
+        "MCTrialRise", "NoLeak",
+    ),
+    SpecMutation(
+        "L29", "A writer's registration spreads the marks", "Lifetimes.tla",
+        lines(r"       /\ wb' = wb \cup AncF[n]",
+              r"       /\ wa' = wa \cup ((UNION {DescF[x] : x \in Targets[n]}) \cap made)"),
+        lines(r"       /\ wb' = wb \cup {n}", r"       /\ wa' = wa \cup Targets[n]"),
+        "MCTrialWriter", "NoLeak",
+    ),
+    SpecMutation(
+        "L30", "A crossing reads the count under the node's lock", "Lifetimes.tla",
+        lines(r"SyncUp(n, d) == Want(n) /\ n \notin supd", r"SyncDown(n, d) == ~Want(n) /\ n \in supd"),
+        lines(r"SyncUp(n, d) == d = 1 /\ n \notin supd", r"SyncDown(n, d) == d = -1 /\ n \in supd"),
+        "MCFastRiseCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L31", "A trial cut short by a flag makes its candidates candidates again", "Lifetimes.tla",
+        r"    /\ cand' = [cand EXCEPT ![t] = @ \cup tr[t].roots]", r"    /\ cand' = cand",
+        "MCTrialWriter", "NoLeak",
+    ),
+    # Lifetimes: the mark of a cascade in flight, which bounds a rise's walk.
+    SpecMutation(
+        "L32", "A rise walks below a node marked with a cascade in flight", "Lifetimes.tla",
+        r"Below(S) == BelowF(S, S)", r"Below(S) == S",
+        "MCReturnCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L33", "A mark stays while a node below it is marked", "Lifetimes.tla",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c)",
+        "MCReturnCounted", "-",
+        caught=False, reason="conservative: needs two cascades in flight on other threads below a third rise, past these models' size",
+    ),
+    SpecMutation(
+        "L34", "A mark stays while a node below it lags", "Lifetimes.tla",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : c \notin inflt",
+        "MCReturnCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L35", "A crossing up that leaves a node behind marks its node", "Lifetimes.tla",
+        r"              /\ inflt' = MarkIf(n, OutE(n))", r"              /\ inflt' = inflt",
+        "MCReturnCounted", "LetGoSound",
+    ),
 ]
 
 
@@ -582,25 +702,6 @@ def temporal_names(models: Path, model: str) -> list[str]:
     return [name for name in found.group(1).split()
             if not re.search(rf"^{name}\s*==\s*\[\]\[", specs, re.M)]
 
-
-def jar() -> Path:
-    """TLA_TOOLS, or target/tla2tools.jar, fetched as docs/tla/tlc.sh does if missing."""
-    path: Path = Path(os.environ.get("TLA_TOOLS", str(ROOT / "target/tla2tools.jar")))
-    if not path.is_file():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        part: Path = path.with_name(f"{path.name}.part.{os.getpid()}")
-        # GitHub's release downloads fail now and then (HTTP 618), so a failed fetch is retried.
-        for attempt in range(5):
-            try:
-                with urllib.request.urlopen(JAR_URL) as response:
-                    part.write_bytes(response.read())
-                break
-            except OSError:
-                if attempt == 4:
-                    raise
-                time.sleep(2 ** attempt)
-        part.replace(path)
-    return path
 
 
 def tlc(models: Path, model: str, minutes: float | None, heap: int) -> tuple[str, float]:

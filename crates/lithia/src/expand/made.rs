@@ -11,7 +11,7 @@ use crate::expand::capture::Captured;
 use crate::expand::create::{source, source_async};
 use crate::expand::traits::InitDefault;
 use crate::handles::{Readable, SourceNode};
-use crate::options::{Equals, Implicit, Options};
+use crate::options::{Options, PickEquals};
 use crate::{NodeValue, Site};
 
 /// A source node's first value: ready now, or the output of a future, pending with an initial value.
@@ -219,7 +219,7 @@ impl<K> Made<K> {
         site: &'static Site,
         _given: O,
         options: Options<K>,
-        implicit: impl FnOnce(Implicit<K>) -> Option<Equals<K>>,
+        implicit: PickEquals<K>,
     ) -> SourceNode<K>
     where
         K: NodeValue,
@@ -235,7 +235,7 @@ impl<N: Readable> NodeMade<N> {
         _site: &'static Site,
         _given: O,
         _options: Options<N::Value>,
-        _implicit: impl FnOnce(Implicit<N::Value>) -> Option<Equals<N::Value>>,
+        _implicit: PickEquals<N::Value>,
     ) -> N {
         self.0
     }
@@ -273,7 +273,7 @@ pub fn source_made<K: NodeValue>(
     site: &'static Site,
     made: Made<K>,
     options: Options<K>,
-    implicit: impl FnOnce(Implicit<K>) -> Option<Equals<K>>,
+    implicit: PickEquals<K>,
 ) -> SourceNode<K> {
     match made {
         Made::Ready(value) => source(site, value, options, implicit),

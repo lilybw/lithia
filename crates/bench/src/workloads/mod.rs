@@ -64,6 +64,11 @@ async fn harness_case(case: &'static Case) -> Stats {
         #[cfg(feature = "outputs")]
         "cell-outputs" => outputs::cell_outputs(case).await,
         "parallel" => work::parallel_case().await,
+        "write-loop" => lifetimes::write_loop(case).await,
+        "hub-drop" => lifetimes::hub_drop(case).await,
+        "rerun-children" => creation::rerun_children(case).await,
+        "create-writer" => lifetimes::create_writer(case).await,
+        "mesh-create" => lifetimes::mesh_create(case).await,
         other => unreachable!("no case {other}"),
     }
 }

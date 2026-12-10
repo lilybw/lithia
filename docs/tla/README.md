@@ -104,6 +104,17 @@ reached that bound without an error or finished the search, whose figures it the
   fails with the node through any output; with `Items`, a run notes each item of a parent published
   while it ran that changed two or more of the ports it reads, of which its body may have read part
   (`PartRead`). All three are off (`{}`, `FALSE`) in every model but the `MCOutputs…` ones.
+- writes filtered at the parent (constant `ParentFilter`, spec 7.6; research/rc3-optimizations,
+  subnode-readers): a source keeps each subscriber's read mask, and a write frames and releases only the
+  children reading a sub-node it changed (`Reach`, `Kids`), through the same list for its framing and
+  its release, first or framed again by a link or a seed. A delivery of a write of a source that tells
+  may tell a status first (`W_Deliver`, `T_Rec`, `T_Child`, where `deliver_framed` would call
+  `Header::tell` before it frames): its carry is then the told stamp (`Told`) and it reaches every
+  child; one that told nothing filters. The engine's plain source tells nothing at a write, its status
+  being `Ready` until its disposal, so it always filters: the models' telling delivery is a superset of
+  it. `Tell` then never raises the plan of a source's write, which the engine's
+  delivery never raises after framing. Derived nodes' releases are not filtered. Off in every model
+  but the `MCPortsReach…` ones.
 
 The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
 `Landing` is off in every model but `MCLanding`: under `ReadsStamped` the step that lands a value
@@ -177,6 +188,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `ReadsWhole` | With `Items`, when the scope's count is zero, no node's last run may have read part of a parent's item, unless that item is still to be delivered: a run that may have is always followed by another (3.7 rule 2). |
 | `OutputsFail` | When the scope's count is zero and every failure is delivered, a reader under `resilience = NONE` of any output of a failed node, or of a node disposed of under `disposed = FAIL`, is failed through it, the output emitted or not (3.7 rule 5). |
 | `PortsPrecise` | A node reading only some ports of a parent, or any child of a node that tells, never starts a run unless a port it reads, or a parent read whole, changed since its last run started, or it runs for another reason (its first run, a reflow, a disposal's or cut's rerun, a reclaim with new captures). A told change thus reruns only readers of a reserved port. |
+| `WritesReachReaders` | With `ParentFilter`, a write's release reaches only children reading a sub-node it changed, unless its delivery told a status (7.6). |
 | `FirstRuns` | When the scope's count is zero, every created node whose creation is delivered has run, unless its parents fail it or a write stopped it, as a block, before it started. |
 | `RefreshRan` | When the scope's count is zero, every keyed node reclaimed with new captures has run since. |
 | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
@@ -232,6 +244,13 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `MCPortsRecover` | A child (`resilience = NONE`) of a node that may panic and of one port of a source, under a write and one its batch defers: once the failing parent recovers unchanged, the child reruns only if its port changed. | 1 137 |
 | `MCPortsToldFail` | A derived node with two ports that tells and may panic, under a write: a reader of its status port and a child reading its value ports by default; failures are delivered beside told changes. | 5 210 |
 | `MCPortsToldSource` | A source with two ports that tells, its status reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 1 954 |
+| `MCPortsReach` | `MCPorts` with `ParentFilter`: a framed write frames and releases only the readers of the sub-nodes it changed. | 6 575 |
+| `MCPortsReachCut` | `MCPortsCut` with `ParentFilter`: an unframed write's uncounted release reaches only the readers of its sub-nodes. | 44 665 |
+| `MCPortsReachRecover` | `MCPortsRecover` with `ParentFilter`: a child under `resilience = NONE` that a write to the other sub-node no longer reaches still fails and recovers with its other parent. | 1 102 |
+| `MCPortsReachLink` | `MCCutOutside` with sub-nodes and `ParentFilter`: a source with two sub-nodes, a reader of each and their join, created from outside while an unframed write's wave is on its way, which the link frames again through the readers it reached. | 277 236 |
+| `MCPortsReachTold` | `MCPortsReach` with a source that tells, read through one value sub-node and its status by one child and through the other by the second: a framed write whose delivery told reaches every child, one that told nothing only the readers of what it changed. | 17 297 |
+| `MCPortsReachToldBody` | The source of `MCPortsReachTold` written by a body (a child of a second source): the run's delivery tells first, or filters. | 912 |
+| `MCPortsReachReflow` | `MCCutReflow` with sub-nodes and `ParentFilter`: a reader of the second sub-node reflows the reader of the first in the epoch of an unframed write that reached only it, and the seed frames the wave again through that write's readers alone. | 14 842 |
 | `MCPortsToldAsync` | An async node with a port that tells, whose runs suspend: a reader of its status port and a reader of its value port and status port. | 110 908 |
 | `MCOutputsFeed` | A feed with two outputs, created from outside, and a reader of each, under a write to one output: the block keeps running and emitting, and each write or item reruns only the readers of what it names. | 613 346 |
 | `MCOutputsWhole` | A derived node with two outputs over a source, and a reader of both, under two racing writes: each run's emits publish as one item, a superseded run's are discarded, and a reader's run that may have read part of an item is never its last. | 45 073 |
@@ -483,6 +502,33 @@ holds. The cap is kept so a port reader takes from each write exactly what a pla
 minus writes that change none of its ports. `MCPorts` with its writes racing instead of deferred ran
 28 minutes without finishing or failing; it is a candidate for `extended.yml`.
 
+Filtering writes at the parent (`ParentFilter`, 2026-12-05; research/rc3-optimizations, subnode-readers)
+found no fault. Its models explore fewer states than their twins without it (`MCPortsReachCut` 44 665
+against `MCPortsCut`'s 105 321): the releases to readers of unchanged sub-nodes are gone. Undoing its rules:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A write frames and releases only the readers of the sub-nodes it changed | `WritesReachReaders` | `MCPortsReachCut` | 8, 1 s |
+| A write frames the list its release goes to | `NoStuckWait` | `MCPortsReach` | 32, 1 s |
+| A framed write releases the list its framing counted | `WritesReachReaders` | `MCPortsReach` | 17, 1 s |
+| A link frames a wave again through the readers its write reached | `NoStuckWait` | `MCPortsReachLink` | 466, 2 s |
+| A delivery that told a status reaches every child | `AbsorbedReleased` | `MCPortsReachTold` | 27, 1 s |
+| A delivery tells before it frames | `ScopeConsistent` | `MCPortsReachTold` | 5 901, 4 s |
+| A seed frames a wave again through the readers its write reached | `NoStuckWait` | `MCPortsReachReflow` | 312, 1 s |
+
+The order of telling and framing matters: with `Tell` free to raise a framed write's carry after its
+framing (the order undone), the write of sub-node 2 frames only its reader, the told carry then
+releases both children, and the status reader, never framed, drops its counted release and misses the
+status (`MCPortsReachTold`, depth 29). The engine tells in `deliver_framed` before
+`written_children`, so the list it frames is the list it releases. A seed frames a wave again in
+`MCPortsReachReflow`: the write changes sub-node 2, reaching node 4 alone, whose run reflows node 2 in
+the wave's epoch; framing node 2 from the source there (the seed's rule undone) leaves it waiting on a
+release that goes only to node 4. Undoing the told rule on `MCPortsReachToldBody` fails
+`ScopeConsistent` (70 states); undoing the order there fails nothing, since a body's write changes
+every sub-node of a source in the model, so its framing and release lists are the same either way. A later poll's delivery
+(`T_Child`) tells the same way, but no `MCPortsReach…` model has a generator writing a source that
+tells, so that step is not reached.
+
 `NoGlitch` has two forms. Under `CutOff` a wave framed again releases stamps already published, so
 the obligation form (no run starts on an entry while a parent still owes the epoch) flags runs that
 are right; the value form takes its place there: a run that publishes its first item for an epoch it
@@ -587,13 +633,35 @@ commits after the item is kept until the next emit.
   the lock. With `SkipSupported`, a count that falls to zero raises no
   starting point while a parent anchors and no node has been scoped. Both are off in the models above
   them in the table, which keep their counts, and on in the others;
+- with `TrustStarts` (research/rc3-optimizations, creation-sweeps), a sweep's check of a starting point
+  counts a node support holds, other than the starting point, as supported, while no writer is
+  registered (the engine, while it swept: while none ever was, `ANY_WRITER`): without writer edges support
+  flows from older nodes to newer ones only. Off in every model but the `MC…Trust` ones and `MCTrustWriter`;
 - disposal: the freed branch becomes ghosts, which are never anchors, then is torn down in one
   operation: support's references, bodies and generations are released, the ghosts leave their parents,
   and their members, targets and surviving descendants are swept once it ends; a node created with only
   torn-down ghosts for parents is disposed of at once, and one created under a torn-down creator is held
   by neither its creator nor support; a node linked to a ghost after the walk, before the ghost was torn
   down, is handled by that teardown: disposed of with it if all its parents are ghosts, swept as a
-  survivor otherwise.
+  survivor otherwise;
+- with `Counted`, design option B of `research/ownership` in place of sweeps: a support count per node,
+  changed atomically, and crossings of zero made under the node's own lock, which make a ±1 on each node
+  the node's edges reach before they release it, so a cascade not yet done shows as lagging nodes; a
+  mark on a node whose crossing up, or registration, left a node below it behind, lifted once nothing its
+  edges reach lags or is marked; a rise, creation or lease's end that crosses the lagging nodes below what
+  it raised before its handle is the caller's, walking below a node only while it is marked;
+  the marks *written above* and *writes below*,
+  spread at a writer's registration and inherited at creation; candidates, and trials at the end of an
+  operation that claim looped nodes by their marks, read their counts twice and let go of what only the
+  walk counts; increments into claimed nodes that leave a flag for the trial to carry out. A handle from
+  a rise, a creation or a lease's end is the caller's once that operation's crossings are made, and an
+  anchor added onto a rise not done waits for it; a writer's edges count from when its creation returns.
+  Off in the models above `MCTrialRise` in the table,
+  which keep their counts. What it found is in `research/ownership/counted-model/README.md`.
+
+The engine follows `Counted` (spec §10.1): `MCTrialRise`, `MCTrialTrial`, `MCTrialWriter` and the
+`MC…Counted` models describe its lifetimes. The models without it, the `MC…Trust` ones among them, describe
+the sweeps counted support replaced and keep their counts as their record.
 
 A sweep reads anchor counts while other threads drop handles, so it may count any anchor that fell
 during it. Not modelled: values and scheduling (in `Scheduling.tla`). The loom models and the edge
@@ -613,6 +681,10 @@ tests cover those.
 | `OrphansDisposed` | Once lithia has nothing left to do, a node whose parents are all ghosts is a ghost too. |
 | `Terminates` | Under weak fairness, every behaviour reaches a state with nothing left to do. Checked as `Progress` and `Acyclic` together, which imply it. |
 | `Progress` | Every state is quiescent or lithia has a step left (`ENABLED <<Internal>>_vars`; outside steps are not fair, so they do not count). |
+| `CountsMatch` | With `Counted`: once lithia has nothing left to do, every count is its anchor plus its in-edges from supported nodes, and every node's state follows its count. |
+| `SupportExact` | With `Counted`: once lithia has nothing left to do, the supported nodes are exactly those an anchor reaches. |
+| `MarksLift` | With `Counted`: once lithia has nothing left to do, some mark of a cascade in flight can be lifted, so none is stuck and every behaviour ends with none. |
+| `LastRefSound` | A node support's self-reference would hold loses its last strong reference only when no anchor reaches it. |
 | `Acyclic` | Under `Unfair`, the spec without fairness, no behaviour changes the state forever: the state graph has no cycle. With `Progress`, a fair behaviour ends quiescent and stays so. |
 
 ### Models
@@ -629,6 +701,13 @@ tests cover those.
 | `MCFastRise` | A source `a` and an effect `e` on it that only support holds: `a`'s last handle drops while two threads clone `a` from `e`'s body, one rising from zero without the lock and one adding onto that rise. | 1 211 |
 | `MCSkip` | A source `a`, an effect `p` on it and an effect `m` on `p`: `a`'s and `m`'s last handles drop on two threads, so `m`'s fall may skip its sweep while `a`'s sweep lets go of `p`. | 2 840 |
 | `MC…Fast` | Each model above `MCFastRise` with `FastRise` and `SkipSupported` on: `MCReturnFast` 36 236, `MCWriterFast` 91 167, `MCGenerationFast` 101 780, `MCScopedFast` 117 418, `MCKeyedFast` 87 730, `MCDisposalFast` 93 074, `MCLateChildFast` 12 695. | 540 100 |
+| `MC…Trust` | Each `…Fast` model with `TrustStarts` on: `MCReturnTrust` 36 236, `MCWriterTrust` 91 167, `MCGenerationTrust` 101 792, `MCScopedTrust` 117 418, `MCKeyedTrust` 87 735, `MCDisposalTrust` 93 074, `MCLateChildTrust` 12 695. | 540 117 |
+| `MCTrustWriter` | A source `x`, an effect `d` on it and an effect `w` on `d` that writes `x`: support flows round the cycle, so once `x`'s last handle drops, the node behind its starting point, `w`, owes its support to `x`. | 5 470 |
+| `MCTrialRise` | With `Counted`: a source `a` and an effect `e` on `a` that writes `a`, a support loop; one thread drops `a`'s last handle and runs the trial, the other clones `a` out of `e`'s body or creates an effect on `a` at any point of it. | 6 192 |
+| `MCTrialTrial` | With `Counted`: the same loop, `a`'s and `e`'s last handles dropped on two threads, so two trials meet. | 1 596 |
+| `MCTrialWriter` | With `Counted`: the same loop made by `e`'s registration on one thread while the other drops `a`'s last handle. | 685 |
+| `MCHubRise` | With `Counted`: a derived hub `h` on a source `a`, which only support holds, with two effects on it; one thread takes a handle on `h` from zero out of an effect's body, the other may drop `a`'s last handle. | 3 197 |
+| `MC…Counted` | Each graph above `MC…Fast` with `Counted`: `MCReturnCounted` 35 848, `MCWriterCounted` 69 203, `MCGenerationCounted` 40 275, `MCScopedCounted` 51 838, `MCKeyedCounted` 36 579, `MCDisposalCounted` 42 478, `MCLateChildCounted` 10 818, `MCFastRiseCounted` 1 496, `MCSkipCounted` 1 431. | 289 966 |
 
 ### Findings
 
@@ -707,6 +786,48 @@ and each base model's rule on its `…Fast` twin, which exists to show that `Fas
 | Creation holds no ghost | `GhostsReleased` | `MCDisposalFast` | 9 623, 5 s |
 | A teardown disposes of a late child whose parents are all ghosts | `OrphansDisposed` | `MCLateChildFast` | 725, 2 s |
 
+Trusting what support holds in a starting point's check (2026-12-05; research/rc3-optimizations,
+creation-sweeps) found no fault. It adds states only where a creator's generation is swept
+(`MCGenerationTrust` 12 more than `MCGenerationFast`, `MCKeyedTrust` 5 more); elsewhere what a trusting
+check decides is what an exact one decides had it run before the fall still to be swept, so the states are
+the same (a chain `a`, `d1`, `d2` whose `a` and `d2` fall on two threads explores 4 695 states with and
+without it). Undoing each part of the rule:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A starting point's check trusts what support holds, but not itself | `NoLeak` | `MCReturnTrust` | 25 913, 12 s |
+| A starting point's check trusts nothing while a writer is registered | `NoLeak` | `MCTrustWriter` | 184, 1 s |
+
+Modelling counted support (option B of `research/ownership`, 2026-12-09) before it is built found that it
+loses nodes: a rise and a fall of one node on two threads can leave the rise's ±1s on the falling
+thread's worklist after the rising operation has returned its handle, and a later fall frees an effect
+the rise reaches (`LastRefSound`, `MCReturnCounted`, 18 states; also `MCWriterCounted`,
+`MCGenerationCounted`, `MCScopedCounted`). Helping repairs it without a lock: a crossing makes its ±1s
+before it releases its node's lock, and a rise crosses the lagging nodes below what it raised before its
+handle is the caller's. Every model then keeps every property. A mark on each node whose crossing left a
+node below it behind, lifted once nothing below lags or is marked, bounds that walk to where a cascade is
+in flight: with nothing marked a rise walks the node it raised alone, in every model (`MCHubRise` is the
+hub of the known bug in `docs/known_bugs.md`). The traces, the rules the model needed, and what the walks
+cost are in `research/ownership/counted-model/README.md`. Undoing each rule:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A crossing makes its ±1s before it releases its node's lock | `LetGoSound` | `MCFastRiseCounted` | 1 475, 5 s |
+| A rise finishes the lagging cascades below it before its handle is the caller's | `LetGoSound` | `MCReturnCounted` | 30 674, 45 s |
+| A decrement that leaves a looped node above zero makes it a candidate | `NoLeak` | `MCTrialRise` | 2, 1 s |
+| A writer's registration spreads the marks | `NoLeak` | `MCTrialWriter` | 177, 2 s |
+| A crossing reads the count under the node's lock | `LetGoSound` | `MCFastRiseCounted` | 1 374, 4 s |
+| A trial cut short by a flag makes its candidates candidates again | `NoLeak` | `MCTrialWriter` | 672, 3 s |
+| A rise walks below a node marked with a cascade in flight | `LetGoSound` | `MCReturnCounted` | 30 674, 71 s |
+| A mark stays while a node below it lags | `LetGoSound` | `MCReturnCounted` | 35 285, 86 s |
+| A crossing up that leaves a node behind marks its node | `LetGoSound` | `MCReturnCounted` | 23 651, 58 s |
+
+A trial's second read of the counts fails nothing on any counted model: a flag covers every increment
+after its first read (L27, kept as not caught). Neither does a mark that stays while a node below it is
+marked (L33, kept): it needs two cascades in flight on other threads below a third rise. A fall that
+helped the cascades above it before letting go (the repair's first form) failed nothing once rises finish
+below themselves, and is gone, as the engine never had it.
+
 A creator's next run sweeping the members it releases fails nothing in `MCGeneration` or
 `MCGenerationFast` (68 491 and 90 428 states): the released node's parent is its creator's parent,
 the only anchor there, so a creator that can run is reached through it and the node it releases is
@@ -762,7 +883,7 @@ instead, which counted the unfair `Tell` and outside actions as steps.)
 Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S63 but S56, which went into S42 with `MCPortsTold`, and L1–L20: every model has at least one),
+(S1–S63 but S56, which went into S42 with `MCPortsTold`, L1–L20 and L23–L31: every model has at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 fails its own model by the property its row names,
 and the quick tier catches 70, all those it caught before the merged steps among them, the four that

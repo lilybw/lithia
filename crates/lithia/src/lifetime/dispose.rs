@@ -63,6 +63,8 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
 
     for node in &freed {
         mark_ghost(node);
+        // A ghost supports nothing: its children, targets and creations lose its edges (spec §10.4).
+        crate::lifetime::support::settle_later(node.clone(), false);
     }
     // Children linked after the walk but before their parent closed are handled here, as the
     // walk would have; a child linked later finds the parent closed and handles itself.
@@ -82,15 +84,6 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
             .all(|parent: &NodeId| freed_ids.contains(parent) || is_ghost_parent(node, *parent))
     });
     survivors.extend(late);
-    // Support may be lost downstream: by the freed nodes' targets, generations and surviving children.
-    for node in &freed {
-        for target in node.header().targets.iter().filter_map(WeakNodeRef::upgrade) {
-            crate::lifetime::support::raise(target);
-        }
-    }
-    for node in &survivors {
-        crate::lifetime::support::raise(node.clone());
-    }
     let reruns: Vec<WeakNodeRef> = survivors
         .iter()
         .filter(|node: &&NodeRef| node.header().parent_ids.iter().any(|parent: &NodeId| freed_ids.contains(parent)))

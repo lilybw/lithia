@@ -90,7 +90,7 @@ Inside `crates/lithia/src`:
 | `graph/` | The node record: ids and the clock, header, scheduler state, sets, epochs, lineages |
 | `protocol/` | The scheduling protocol (§7, §11.4): work done after unlocking, propagation, delivery, the run lifecycle, linking, defers |
 | `run/` | A run's future and control block, the yielder, tasks |
-| `lifetime/` | Operations, support and sweeps, disposal, teardown, deferred drops (§10) |
+| `lifetime/` | Operations, counted support and trials, disposal, teardown, drops (§10) |
 | `exec/` | Spawning, the fast path, and the loom executor |
 | `testing/` | What `lithia::test` reads: settledness, its trace of created and written nodes, progress |
 | `context.rs`, `diag.rs`, `sync.rs` | The run context, diagnostics, and the lock and atomic types every module uses |

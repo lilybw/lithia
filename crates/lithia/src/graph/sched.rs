@@ -3,7 +3,6 @@
 
 //! A node's scheduling state and its lock: entries, the run slot, the epochs it owes (spec §7, §11.4).
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -12,6 +11,7 @@ use crate::sync::MutexGuard;
 #[allow(unused_imports)]
 use super::node::*;
 use crate::Site;
+use crate::access::ports::PortSet;
 use crate::expand::keyed::KeyedSet;
 use crate::graph::epoch::{Epoch, Epochs};
 use crate::graph::ids::{EpochId, NodeId, RunId, Stamp};
@@ -67,6 +67,12 @@ pub(crate) struct Sched {
     pub(crate) waves: Vec<Wave>,
     /// Length of `waves` after its last prune; it is pruned whole again once twice as long.
     waves_floor: usize,
+    /// The trial deletion that has claimed the node; its settling waits for the trial (spec §10.1).
+    pub(crate) claim: Option<std::sync::Arc<crate::lifetime::support::Trial>>,
+    /// What a claimed node's settling left for its trial: `crate::lifetime::support::OWED_*`.
+    pub(crate) owed: u8,
+    /// Its writer edges count on its targets: set once it registered as their writer.
+    pub(crate) registered: bool,
 }
 
 /// A write delivered without framing: its epoch and the stamp its release carried (spec §7.2).
@@ -74,6 +80,8 @@ pub(crate) struct Wave {
     pub(crate) epoch: std::sync::Weak<Epoch>,
     pub(crate) id: EpochId,
     pub(crate) stamp: Stamp,
+    /// The ports the write changed: framed again, it reaches the readers its release reached.
+    pub(crate) ports: PortSet,
     /// A link or a seed framed it again: never again, though it stays listed while under way.
     pub(crate) reframed: bool,
 }
@@ -169,6 +177,9 @@ impl Sched {
             solo: true,
             waves: Vec::new(),
             waves_floor: 0,
+            claim: None,
+            owed: 0,
+            registered: false,
         }
     }
 
@@ -205,7 +216,13 @@ impl Sched {
                 // Taken once; still listed until its epoch settles, so `settled` waits for the write
                 // while it is framed again (spec §7.2, Framing).
                 wave.reframed = true;
-                taken.push(Wave { epoch: wave.epoch.clone(), id: wave.id, stamp: wave.stamp, reframed: true });
+                taken.push(Wave {
+                    epoch: wave.epoch.clone(),
+                    id: wave.id,
+                    stamp: wave.stamp,
+                    ports: wave.ports,
+                    reframed: true,
+                });
             }
         }
         taken
@@ -229,6 +246,12 @@ impl Sched {
         if self.generation.is_empty() && self.keyed.is_empty() {
             return;
         }
+        if !self.generation.is_empty() {
+            self.lose_creations();
+            for node in &self.generation {
+                crate::lifetime::support::creation_lost(node.header());
+            }
+        }
         // Undecided until the release lands: a run of theirs must not start in between.
         for node in &self.generation {
             node.header().keyed.undecided.store(true, Ordering::SeqCst);
@@ -243,15 +266,14 @@ impl Sched {
 
     /// Releases everything the node's runs hold: generation, keyed nodes and holdover.
     pub(crate) fn release_all(&mut self) -> Vec<NodeRef> {
+        self.lose_creations();
         let mut out: Vec<NodeRef> = std::mem::take(&mut self.generation);
         self.keyed.drain_into(&mut out);
         self.holdover.drain_into(&mut out);
+        for node in &out {
+            crate::lifetime::support::creation_lost(node.header());
+        }
         out
-    }
-
-    /// Whether the node's runs hold any node.
-    pub(crate) fn holds_creations(&self) -> bool {
-        !self.generation.is_empty() || !self.keyed.is_empty() || !self.holdover.is_empty()
     }
 
     /// Every node the node's runs hold.
@@ -259,12 +281,37 @@ impl Sched {
         self.generation.iter().chain(self.keyed.iter()).chain(self.holdover.iter())
     }
 
+    /// Lets go of the holdover's keyed nodes into `out`.
+    pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) {
+        if !self.holdover.is_empty() {
+            self.lose_creations();
+            let from: usize = out.len();
+            self.holdover.drain_into(out);
+            for node in &out[from..] {
+                crate::lifetime::support::creation_lost(node.header());
+            }
+        }
+    }
+
+    /// Records that creation edges go: a trial that claimed this node may have counted them (spec §10.1).
+    pub(crate) fn lose_creations(&self) {
+        if let Some(trial) = &self.claim {
+            trial.lost_edges();
+        }
+    }
+
     /// Removes one held node, wherever it is held.
     pub(crate) fn remove_creation(&mut self, id: NodeId) -> Option<NodeRef> {
-        if let Some(at) = self.generation.iter().position(|member: &NodeRef| member.header().id == id) {
-            return Some(self.generation.swap_remove(at));
+        self.lose_creations();
+        let removed: Option<NodeRef> =
+            match self.generation.iter().position(|member: &NodeRef| member.header().id == id) {
+                Some(at) => Some(self.generation.swap_remove(at)),
+                None => self.keyed.remove(id).or_else(|| self.holdover.remove(id)),
+            };
+        if let Some(node) = removed.as_ref() {
+            crate::lifetime::support::creation_lost(node.header());
         }
-        self.keyed.remove(id).or_else(|| self.holdover.remove(id))
+        removed
     }
 
     /// The unreleased record a run, or the handover to the next run, holds for `epoch`.
@@ -281,6 +328,11 @@ impl Sched {
     /// the caller drops them after unlocking.
     pub(crate) fn children(&mut self) -> Children {
         self.subscribers.live()
+    }
+
+    /// The live subscribers reading any of `changed`, as `children` gathers them (spec §7.6).
+    pub(crate) fn children_reading(&mut self, changed: PortSet) -> Children {
+        if changed == PortSet::ALL { self.subscribers.live() } else { self.subscribers.reading(changed) }
     }
 
     /// Whether any run work is pending or in flight.
@@ -562,79 +614,133 @@ pub(crate) fn merge_served(list: &mut ServedList, incoming: Served) {
     }
 }
 
-/// Most subscribers kept inline before they spill into a map.
-const SPILL: usize = 32;
+/// A node's subscribers by id, held weakly and kept in id order in one list, which a release walks
+/// densely. A removal marks its entry; marks are dropped at once when they reach half the list.
+pub(crate) struct Subscribers {
+    /// In id order; `None` marks a removed subscriber.
+    list: smallvec::SmallVec<[(NodeId, Option<Subscriber>); 2]>,
+    /// How many entries are marked removed.
+    removed: usize,
+}
 
-/// A node's subscribers by id, held weakly and kept in id order: a sorted vector while few, a map
-/// once many, so a hub's thousands of children leave in logarithmic time.
-pub(crate) enum Subscribers {
-    Few(smallvec::SmallVec<[(NodeId, WeakNodeRef); 2]>),
-    Many(BTreeMap<NodeId, WeakNodeRef>),
+/// A subscriber, and the ports it reads of this node: every port unless it reads only some (spec §7.6).
+pub(crate) struct Subscriber {
+    pub(crate) child: WeakNodeRef,
+    pub(crate) reads: PortSet,
 }
 
 impl Subscribers {
     pub(crate) const fn new() -> Subscribers {
-        Subscribers::Few(smallvec::SmallVec::new_const())
+        Subscribers { list: smallvec::SmallVec::new_const(), removed: 0 }
     }
 
-    pub(crate) fn insert(&mut self, id: NodeId, child: WeakNodeRef) {
-        match self {
-            Subscribers::Few(few) => match few.binary_search_by_key(&id, |(known, _): &(NodeId, WeakNodeRef)| *known) {
-                Ok(at) => few[at].1 = child,
-                Err(_) if few.len() >= SPILL => {
-                    let mut many: BTreeMap<NodeId, WeakNodeRef> = few.drain(..).collect();
-                    many.insert(id, child);
-                    *self = Subscribers::Many(many);
+    pub(crate) fn insert(&mut self, id: NodeId, child: WeakNodeRef, reads: PortSet) {
+        let child: Subscriber = Subscriber { child, reads };
+        // Children are linked as they are created, so ids mostly arrive in order and go last.
+        if self.list.last().is_none_or(|(last, _): &(NodeId, Option<Subscriber>)| *last < id) {
+            self.list.push((id, Some(child)));
+            return;
+        }
+        match self.list.binary_search_by_key(&id, |(known, _): &(NodeId, Option<Subscriber>)| *known) {
+            Ok(at) => {
+                if self.list[at].1.replace(child).is_none() {
+                    self.removed -= 1;
                 }
-                Err(at) => few.insert(at, (id, child)),
-            },
-            Subscribers::Many(many) => {
-                many.insert(id, child);
             }
+            Err(at) => self.list.insert(at, (id, Some(child))),
         }
     }
 
     /// Removes `id`; true if it was there.
     pub(crate) fn remove(&mut self, id: NodeId) -> bool {
-        match self {
-            Subscribers::Few(few) => match few.binary_search_by_key(&id, |(known, _): &(NodeId, WeakNodeRef)| *known) {
-                Ok(at) => {
-                    few.remove(at);
-                    true
-                }
-                Err(_) => false,
-            },
-            Subscribers::Many(many) => many.remove(&id).is_some(),
+        let Ok(at) = self.list.binary_search_by_key(&id, |(known, _): &(NodeId, Option<Subscriber>)| *known) else {
+            return false;
+        };
+        if self.list[at].1.take().is_none() {
+            return false;
         }
+        self.removed += 1;
+        if self.removed * 2 >= self.list.len() {
+            self.compact();
+        }
+        true
+    }
+
+    /// Drops the marked entries.
+    fn compact(&mut self) {
+        self.keep(|entry: &mut Option<Subscriber>| -> bool { entry.is_some() });
+    }
+
+    /// Keeps the entries `f` accepts, in order, in one pass over the list; `f` must drop every marked one.
+    #[inline(always)]
+    fn keep(&mut self, mut f: impl FnMut(&mut Option<Subscriber>) -> bool) {
+        let entries: &mut [(NodeId, Option<Subscriber>)] = self.list.as_mut_slice();
+        let mut kept: usize = 0;
+        for at in 0..entries.len() {
+            if f(&mut entries[at].1) {
+                if kept != at {
+                    entries.swap(kept, at);
+                }
+                kept += 1;
+            }
+        }
+        self.list.truncate(kept);
+        self.removed = 0;
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        match self {
-            Subscribers::Few(few) => few.is_empty(),
-            Subscribers::Many(many) => many.is_empty(),
-        }
+        self.list.len() == self.removed
     }
 
     pub(crate) fn clear(&mut self) {
         *self = Subscribers::new();
     }
 
-    /// The live subscribers in id order; freed ones are pruned.
+    /// How many subscribers are held: freed ones not yet pruned included, removed ones not.
+    pub(crate) fn len(&self) -> usize {
+        self.list.len() - self.removed
+    }
+
+    /// The live subscribers in id order; freed and removed ones are pruned in the same walk.
     pub(crate) fn live(&mut self) -> Children {
+        // Sized once: a list of more than two children allocates once instead of doubling; one that
+        // fits inline skips the reserve call.
         let mut out: Children = Children::new();
-        let mut keep = |_: &NodeId, child: &mut WeakNodeRef| -> bool {
-            match child.upgrade() {
+        let count: usize = self.len();
+        if count > out.inline_size() {
+            out.reserve_exact(count);
+        }
+        self.keep(|entry: &mut Option<Subscriber>| -> bool {
+            match entry.as_ref().and_then(|subscriber: &Subscriber| subscriber.child.upgrade()) {
                 Some(node) => {
                     out.push(node);
                     true
                 }
                 None => false,
             }
-        };
-        match self {
-            Subscribers::Few(few) => few.retain(|(id, child): &mut (NodeId, WeakNodeRef)| keep(id, child)),
-            Subscribers::Many(many) => many.retain(|id: &NodeId, child: &mut WeakNodeRef| keep(id, child)),
-        }
+        });
+        out
+    }
+
+    /// The live subscribers in id order that read any of `changed`, tested before they are upgraded;
+    /// freed ones among them and removed ones are pruned (spec §7.6). Not sized: the readers are not counted.
+    pub(crate) fn reading(&mut self, changed: PortSet) -> Children {
+        let mut out: Children = Children::new();
+        self.keep(|entry: &mut Option<Subscriber>| -> bool {
+            let Some(subscriber) = entry else {
+                return false;
+            };
+            if subscriber.reads.intersection(changed).is_empty() {
+                return true;
+            }
+            match subscriber.child.upgrade() {
+                Some(node) => {
+                    out.push(node);
+                    true
+                }
+                None => false,
+            }
+        });
         out
     }
 }
@@ -659,7 +765,13 @@ mod tests {
     fn written(sched: &mut Sched, scope: &Arc<Scope>, count: usize) -> Vec<Arc<Epoch>> {
         let epochs: Vec<Arc<Epoch>> = (0..count).map(|_: usize| Epoch::root(scope)).collect();
         for epoch in &epochs {
-            sched.add_wave(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp: Stamp::NONE, reframed: false });
+            sched.add_wave(Wave {
+                epoch: Arc::downgrade(epoch),
+                id: epoch.id,
+                stamp: Stamp::NONE,
+                ports: PortSet::ALL,
+                reframed: false,
+            });
         }
         epochs
     }
@@ -709,33 +821,104 @@ mod tests {
         weak
     }
 
-    #[test]
-    fn subscribers_spill_into_a_map_and_keep_every_id() {
-        let mut subscribers: Subscribers = Subscribers::new();
-        let ids: Vec<NodeId> = (0..2 * SPILL).map(|_: usize| crate::graph::ids::next_node_id()).collect();
-        // Out of order, so the inline part sorts and the spill carries them over.
-        for id in ids.iter().rev() {
-            subscribers.insert(*id, dangling());
-        }
-        assert!(matches!(subscribers, Subscribers::Many(_)));
-        assert!(ids.iter().step_by(2).all(|id: &NodeId| subscribers.remove(*id)));
-        assert!(!subscribers.remove(ids[0]), "removed twice");
-        assert!(!subscribers.is_empty());
-        // Freed children are pruned as the live ones are taken.
-        assert!(subscribers.live().is_empty());
-        assert!(subscribers.is_empty());
+    /// The ids the list holds, removed ones not yet dropped included.
+    fn ids(subscribers: &Subscribers) -> Vec<NodeId> {
+        subscribers.list.iter().map(|(id, _): &(NodeId, Option<Subscriber>)| *id).collect()
     }
 
     #[test]
-    fn few_subscribers_stay_in_id_order() {
+    fn subscribers_freed_in_any_order_leave_a_short_list() {
+        const COUNT: usize = 1_000;
+        let mut subscribers: Subscribers = Subscribers::new();
+        let ids: Vec<NodeId> = (0..COUNT).map(|_: usize| crate::graph::ids::next_node_id()).collect();
+        for id in &ids {
+            subscribers.insert(*id, dangling(), PortSet::ALL);
+        }
+        // Every other one, from the end: marked, and compacted before marks outnumber the rest.
+        for id in ids.iter().rev().step_by(2) {
+            assert!(subscribers.remove(*id));
+            assert!(subscribers.removed * 2 < subscribers.list.len().max(1));
+        }
+        assert!(!subscribers.remove(ids[COUNT - 1]), "removed twice");
+        assert!(subscribers.list.len() <= COUNT, "{} entries", subscribers.list.len());
+        // A removed id linked again takes its place back.
+        subscribers.insert(ids[COUNT - 1], dangling(), PortSet::ALL);
+        assert!(subscribers.remove(ids[COUNT - 1]));
+        assert!(!subscribers.is_empty());
+        // Freed children are pruned as the live ones are taken.
+        assert!(subscribers.live().is_empty());
+        assert!(subscribers.is_empty() && subscribers.list.is_empty());
+    }
+
+    #[test]
+    fn a_change_visits_only_the_subscribers_reading_it() {
+        use crate::access::ports::Port;
+        let mut subscribers: Subscribers = Subscribers::new();
+        let [a, b, c, d]: [NodeId; 4] = std::array::from_fn(|_: usize| crate::graph::ids::next_node_id());
+        subscribers.insert(a, dangling(), Port::value(0).into());
+        subscribers.insert(b, dangling(), Port::value(1).into());
+        subscribers.insert(c, dangling(), PortSet::ALL);
+        subscribers.insert(d, dangling(), Port::value(1).into());
+        assert!(subscribers.remove(d) && ids(&subscribers).contains(&d), "marked, not yet dropped");
+        // Visiting prunes a freed subscriber; one reading only unchanged ports is not visited, so it stays;
+        // a removed one goes in the same walk.
+        assert!(subscribers.reading(Port::value(0).into()).is_empty());
+        assert_eq!(ids(&subscribers), vec![b]);
+        assert!(!subscribers.is_empty());
+        assert!(subscribers.live().is_empty() && subscribers.is_empty());
+    }
+
+    #[test]
+    fn subscribers_stay_in_id_order() {
         let mut subscribers: Subscribers = Subscribers::new();
         let (a, b, c): (NodeId, NodeId, NodeId) =
             (crate::graph::ids::next_node_id(), crate::graph::ids::next_node_id(), crate::graph::ids::next_node_id());
         for id in [c, a, b] {
-            subscribers.insert(id, dangling());
+            subscribers.insert(id, dangling(), PortSet::ALL);
         }
-        let Subscribers::Few(few) = &subscribers else { panic!("three subscribers spilled") };
-        assert_eq!(few.iter().map(|(id, _): &(NodeId, WeakNodeRef)| *id).collect::<Vec<NodeId>>(), vec![a, b, c]);
+        assert_eq!(ids(&subscribers), vec![a, b, c]);
         assert!(subscribers.remove(b) && !subscribers.remove(b));
+        assert!(subscribers.remove(a) && subscribers.remove(c) && subscribers.is_empty());
+    }
+
+    fn here() -> &'static str {
+        "tests"
+    }
+
+    static HELD: crate::site::SiteCounter = crate::site::SiteCounter::new();
+    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", &HELD);
+
+    /// A source node, which needs no runtime.
+    fn source() -> crate::handles::SourceNode<u32> {
+        use crate::options::{Implicit, Options, Shape};
+        crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None)
+    }
+
+    #[test]
+    fn live_children_are_gathered_into_a_list_sized_once() {
+        use crate::handles::Readable;
+        const MOST: usize = 64;
+        let nodes: Vec<crate::handles::SourceNode<u32>> = (0..MOST).map(|_: usize| source()).collect();
+        for count in [1, 2, 3, MOST / 2, MOST] {
+            let mut subscribers: Subscribers = Subscribers::new();
+            for node in &nodes[..count] {
+                let strong: NodeRef = node.__lithia_node().0;
+                subscribers.insert(crate::graph::ids::next_node_id(), Arc::downgrade(&strong), PortSet::ALL);
+            }
+            let live: Children = subscribers.live();
+            assert_eq!(live.len(), count);
+            // Inline up to two; past that, exactly the count, never a doubled guess.
+            assert_eq!(live.capacity(), count.max(2), "{count} children");
+        }
+        // Removed subscribers still listed are not counted: 8 linked, 3 removed, 5 gathered into 5.
+        let mut subscribers: Subscribers = Subscribers::new();
+        let linked: Vec<NodeId> = (0..8).map(|_: usize| crate::graph::ids::next_node_id()).collect();
+        for (id, node) in linked.iter().zip(&nodes) {
+            subscribers.insert(*id, Arc::downgrade(&node.__lithia_node().0), PortSet::ALL);
+        }
+        assert!(linked[..3].iter().all(|id: &NodeId| subscribers.remove(*id)));
+        assert_eq!((subscribers.list.len(), subscribers.len()), (8, 5));
+        let live: Children = subscribers.live();
+        assert_eq!((live.len(), live.capacity()), (5, 5));
     }
 }

@@ -299,7 +299,7 @@ async fn a_handle_moved_out_of_a_finished_move_block_anchors_a_scoped_node() {
     lithia::test::settled(&block).await;
     node!(|back| seen.set(*back.get()));
     lithia::flush().await;
-    // A sweep starts at `t` if its anchor count crosses zero; `back` keeps it above.
+    // `t` falls if its anchor count crosses zero; `back` keeps it above.
     drop(back.clone());
     back.set(5);
     lithia::flush().await;
@@ -406,6 +406,24 @@ async fn a_new_writer_holds_again_what_support_let_go_of() {
 }
 
 #[lithia::test]
+async fn a_writer_cycle_is_let_go_once_its_source_loses_its_last_handle() {
+    let base: usize = lithia::test::live_nodes().await;
+    let x: SourceNode<u32> = node!(0);
+    let d: DerivedNode<u32> = node!(|x| *x.get() + 1);
+    // Writes `x`: support flows round `x`, `d`, `w`, so the check at `x` meets `w`, which `x` supports.
+    let w: DerivedNode<()> = node!(|d| {
+        if *d.get() > 5 {
+            x.set(0);
+        }
+    });
+    lithia::flush().await;
+    drop((d, w));
+    assert_eq!(lithia::test::live_nodes().await, base + 3, "support let go of what the source reaches");
+    drop(x); // nothing anchors the cycle: support lets go of `d` and `w`, which frees them all (spec §10.1)
+    assert_eq!(lithia::test::live_nodes().await, base);
+}
+
+#[lithia::test]
 async fn a_scoped_node_that_is_an_anchor_again_holds_what_depends_on_it() {
     let base: usize = lithia::test::live_nodes().await;
     let a: SourceNode<u32> = node!(1);
@@ -476,7 +494,7 @@ async fn a_sweep_inside_an_update_closure() {
 }
 
 #[lithia::test]
-async fn a_supported_starting_point_ends_its_sweep_at_once() {
+async fn a_temporary_anchor_on_a_supported_node_walks_little() {
     let _ = events();
     let s: SourceNode<u32> = node!(0);
     let trigger: SourceNode<u32> = node!(0);
@@ -503,14 +521,14 @@ async fn a_supported_starting_point_ends_its_sweep_at_once() {
     }
     let walked: usize = events().lock().unwrap()[before..]
         .iter()
-        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: sweep"))
+        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: falls"))
         .map(|event: &Captured| {
-            let at: usize = event.text.find("walked=").unwrap() + "walked=".len();
+            let at: usize = event.text.find("rise_walked=").unwrap() + "rise_walked=".len();
             event.text[at..].split(' ').next().unwrap().parse::<usize>().unwrap()
         })
         .sum();
-    // Walking the hub's downstream would take `children` nodes per drop; other tests' sweeps add a few.
-    assert!(walked < children, "sweeps walked {walked} nodes");
+    // Walking the hub's downstream would take `children` nodes per rise; other tests' rises add a few.
+    assert!(walked < children, "rises walked {walked} nodes");
 }
 
 #[lithia::test]
@@ -574,7 +592,7 @@ async fn live_nodes_drains_the_drops_it_raised() {
     );
     lithia::flush().await;
     assert_eq!(lithia::test::live_nodes().await, base + 20);
-    rows.set(Vec::new()); // the old value drops on a drop thread, and its nodes with it
+    rows.set(Vec::new()); // the old value drops, and its nodes with it
     assert_eq!(lithia::test::live_nodes().await, base);
 }
 
@@ -802,4 +820,27 @@ async fn a_capture_that_panics_while_cloned_leaves_later_handles_outside() {
     copy.set(5);
     lithia::flush().await;
     assert_eq!(*seen.get(), 5);
+}
+
+/// A scoped writer with no outside handle supports nothing, so the watcher of what it writes lives only
+/// while something else can change it, though a body keeps the writer itself in memory (spec §10.2).
+#[lithia::test]
+async fn a_scoped_writer_without_handles_supports_none_of_its_targets() {
+    let input: SourceNode<u32> = node!(0);
+    let held: SourceNode<u32> = node!(0);
+    let base: usize = lithia::test::live_nodes().await;
+    let target: SourceNode<u32> = node!(0);
+    node!(|target| {
+        let _ = target.get();
+    });
+    let written: SourceNode<u32> = target.clone();
+    let writer: DerivedNode<()> = node!(|input| written.set(*input.get())).scoped();
+    // Its body reads the writer, which keeps it in memory without anchoring it.
+    node!(|held| {
+        let _ = (held.get(), writer.get());
+    });
+    lithia::flush().await;
+    assert_eq!(lithia::test::live_nodes().await, base + 4);
+    drop((target, written, writer)); // the writer is scoped with no handle: support stops at it
+    assert_eq!(lithia::test::live_nodes().await, base + 3);
 }

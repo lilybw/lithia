@@ -7,7 +7,7 @@ use std::any::TypeId;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicUsize, Mutex};
+use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex};
 use tokio::runtime::Handle;
 
 #[allow(unused_imports)]
@@ -69,8 +69,8 @@ pub(crate) struct Header {
     pub(crate) parents: Mutex<Option<Parents>>,
     /// Parent ids, sorted; a parent's index is its position here.
     pub(crate) parent_ids: Box<[NodeId]>,
-    /// Its ports and the ports it reads of its parents, if it has or reads fewer than all of any;
-    /// `version` is the newest of its ports' (spec §7.6).
+    /// Its ports and the ports it reads of its parents, if it has or reads fewer than all of any, and
+    /// a host-node's outputs; `version` is the newest of its ports' (spec §3.7, §7.6).
     pub(crate) ports: Option<Box<crate::graph::ports::Ports>>,
     /// Nodes this node's body may write.
     pub(crate) targets: Box<[WeakNodeRef]>,
@@ -153,8 +153,14 @@ pub(crate) struct Lifetime {
     pub(crate) captured: AtomicUsize,
     /// Self-reference while support holds the node.
     pub(crate) support: Mutex<Option<NodeRef>>,
-    /// Support let go of the node, which an anchor's return or a new writer may hold again.
-    pub(crate) let_go: AtomicBool,
+    /// Support edges into the node from supported nodes, as a signed count (spec §10.1).
+    pub(crate) edges: AtomicU64,
+    /// Parents that block the node: scoped or blocked, with no outside handle (spec §10.2); signed.
+    pub(crate) blocked: AtomicU64,
+    /// `crate::lifetime::support::flags`: whether it is supported and blocks, and its loop marks.
+    pub(crate) flags: AtomicU32,
+    /// The trial that has claimed the node, for an increment to flag; a leaf lock (spec §10.1).
+    pub(crate) trial: Mutex<Option<Arc<crate::lifetime::support::Trial>>>,
     /// Set by `.scoped()`: only the node's own handles support it.
     pub(crate) scoped: AtomicBool,
     /// Whether support holds the node while an anchor reaches it: a top-level node with parents.
@@ -165,8 +171,6 @@ pub(crate) struct Lifetime {
     pub(crate) writers: Mutex<Vec<WeakNodeRef>>,
     /// The lease of an async source block's `move` captures, ended once the block stops for good.
     pub(crate) lease: Mutex<Option<SharedLease>>,
-    /// What the last search under the sweep lock found of the node, and which search it was.
-    pub(crate) mark: crate::lifetime::support::Mark,
 }
 
 /// A keyed node's identity beyond its shape, and the state its creator decides it by.
@@ -258,6 +262,15 @@ impl Header {
         self.transition(phase::FAILED, phase::PENDING);
     }
 
+    /// Its outputs, empty unless it is a host-node (spec §3.7, §7.6).
+    #[inline]
+    pub(crate) fn outputs(&self) -> &[std::sync::Arc<dyn crate::graph::outputs::AnyOutput>] {
+        match self.ports.as_deref() {
+            Some(ports) => &ports.outputs,
+            None => &[],
+        }
+    }
+
     /// Its port versions, for a node with ports (spec §7.6).
     pub(crate) fn port_versions(&self) -> Option<&crate::graph::ports::PortVersions> {
         self.ports.as_deref().and_then(|ports: &crate::graph::ports::Ports| ports.versions.as_deref())
@@ -265,38 +278,43 @@ impl Header {
 
     /// For a node with ports, about to release its children: stamps the reserved ports where its status
     /// or failure changed since it last told them; the stamp, to raise the release's carry to, or none.
+    /// A kind unchanged since it was last told, and not failed, is tested without the lock.
     #[inline(always)]
     pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
-        match self.ports.as_deref() {
-            Some(ports) if ports.told.is_some() => self.tell_ports(ports, pending()),
-            _ => Stamp::NONE,
+        match self.port_versions() {
+            Some(versions) => {
+                let kind: u8 = self.told_kind(pending());
+                if versions.told_already(kind) { Stamp::NONE } else { self.tell_ports(versions, kind) }
+            }
+            None => Stamp::NONE,
         }
     }
 
     #[inline(never)]
-    fn tell_ports(&self, ports: &crate::graph::ports::Ports, pending: bool) -> Stamp {
-        ports.tell(self.told(pending))
+    fn tell_ports(&self, versions: &crate::graph::ports::PortVersions, kind: u8) -> Stamp {
+        use crate::graph::ports::Told;
+        let failure: Option<Arc<Failure>> = if kind == Told::FAILED { self.failure.load_full() } else { None };
+        versions.tell(Told { kind, failure })
     }
 
-    /// Its status as its children are told it; `pending` if a `PENDING` bit is not a run's passing one.
-    fn told(&self, pending: bool) -> crate::graph::ports::Told {
+    /// The kind of status its children are told; `pending` if a `PENDING` bit is not a run's passing one.
+    #[inline(always)]
+    fn told_kind(&self, pending: bool) -> u8 {
         use crate::graph::ports::Told;
         let bits: u32 = self.phase();
-        let (kind, failure): (u8, Option<Arc<Failure>>) = if bits & phase::GHOST != 0 {
-            let kind: u8 = match self.shape.disposed.0 {
+        if bits & phase::GHOST != 0 {
+            match self.shape.disposed.0 {
                 Ghost::Fail => Told::GHOST,
                 Ghost::Mask => Told::READY,
                 Ghost::Pend => Told::PENDING,
-            };
-            (kind, None)
+            }
         } else if bits & phase::FAILED != 0 {
-            (Told::FAILED, self.failure.load_full())
+            Told::FAILED
         } else if pending && bits & phase::PENDING != 0 {
-            (Told::PENDING, None)
+            Told::PENDING
         } else {
-            (Told::READY, None)
-        };
-        Told { kind, failure }
+            Told::READY
+        }
     }
 
     /// Index of `parent` in this node's parent list.
@@ -323,9 +341,11 @@ impl Header {
 
     /// Notifies `changes()` streams of a new value.
     pub(crate) fn notify_changes(&self) {
-        // A stream set this before its first read of the value, which the value cell's lock orders
-        // against this change: either that read sees the change or this load sees the stream.
-        if !self.streamed.load(Ordering::Acquire) {
+        // A stream sets this, then fences, then reads the value; a write takes the cell (a word's count by
+        // a SeqCst exchange, any other value's lock) before this SeqCst load. Either that read sees the
+        // change or this load sees the stream: a word is read without a lock, so release and acquire alone
+        // would let both miss.
+        if !self.streamed.load(Ordering::SeqCst) {
             return;
         }
         if let Some(sender) = self.changes.lock().as_ref() {
