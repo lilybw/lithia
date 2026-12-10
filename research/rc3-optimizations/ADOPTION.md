@@ -107,5 +107,14 @@ complete once the round's combined experiment is measured.
   builds on, so their increments are known before adoption: `combine-subnode-path` (tell-on-change O12,
   then reader-stamp R4, on subnode-readers O11 and whole-version O13) and `combine-children`
   (subscriber-list O20 on children-reserve O16 and subnode-readers O11).
+- **combine-subnode-path:** adopt tell-on-change (O12) and reader-stamp (R4) on subnode-readers and
+  whole-version. O12 takes the `told` lock and its test off every sub-node path (about −130 instructions a
+  write, −120 a release); R4 passes its pre-registered rule on O11 (`cell-outputs` `stamp_for` −2 048 against
+  `cell` +384), though not for the reason the retry gave: O11 leaves it nothing to save on `store-outputs`.
+  The whole against `BASE`: `store` −38.1% instructions (0.65 at one and two CPUs), `store-outputs` −42.7%
+  (0.66 / 0.51), p99 12.0 → 8.2 and 16.1 → 8.0 µs, 17 → 12 allocations a write; no case slower beyond noise.
+  Guard variables worse: `cell` +2.4% instructions (O13's whole-read compare +384, R4's test +384,
+  O11 +194), time within noise. Merging O12 into O11 made a plain source's write always filter; the models'
+  telling delivery of a source is now wider than the engine's (noted in `docs/tla/README.md`).
 - **heavy-spread (O8):** rejected after the 16-core run: `parallel` at 8 CPUs ≈1.10×, within BASE's spread;
   no case moves beyond noise at any count (`heavy-spread/README.md`, On 16 cores).
