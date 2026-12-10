@@ -225,3 +225,93 @@ Three rules fail nothing. Each is redundant rather than under-checked:
   node, so any increment after the read finds the mark and leaves a flag, and a flag stops the let-go
   (rule 1). Only loops of two nodes were checked; a larger loop, or a creation edge released inside the
   walk before a node's first read, is where it could still matter.
+
+## The cascade mark: a rise walks only where work is pending
+
+Added to `research/ownership/counted-model/README.md` after rc.3 adopted counted support. The rise side's
+walk (above) entered every supported node below what a rise raised, so a handle taken from zero on a
+supported hub walked its whole downstream (`docs/known_bugs.md`, rc.3: `helper(&hub.accessor())` on a
+derived hub of 20 000 children walks 20 001 nodes). A mark per node now says where a cascade is in flight,
+and the walk goes below a node only while it is marked.
+
+**Rules, as modelled** (`docs/tla/Lifetimes.tla`, `MarkIf`, `Settled`, `CLift`, `Below`):
+
+1. *Set.* A crossing up of `n`, after making its +1s (H1) and under `n`'s lock, marks `n` if a node its
+   edges reach is still down after the add: a node it has left behind. One atomic OR on `n`'s flags. A
+   crossing down, a release, a free and a teardown set no mark.
+2. *Walk.* A rise, creation or lease's end walks from the nodes it raised: each is visited and crossed if
+   it lags; the walk goes on to the nodes a visited node's edges reach only if that node is supported and
+   marked, and crosses each lagging node it meets that no trial has claimed. It walks again until a pass
+   crosses nothing, as before.
+3. *Lift.* A node's mark is lifted once no node its edges reach lags or is marked. The model lets any
+   thread lift any mark whenever that holds, so every order of lifting is covered. In the engine, the
+   thread whose crossing set a mark lifts it once its own cascade is done, the nodes below first; a mark it
+   cannot lift yet, because a node below is still marked by another thread's cascade, is lifted by the
+   thread that lifts that node's mark, which then looks at the marked nodes whose edges reach it.
+
+Why that is enough: a child of a supported node can lag only if that node's own crossing up left it
+behind, since while the node is supported the child's count includes its edge. That crossing marked the
+node, and the mark stays while the child lags. So a walk that stops at unmarked nodes misses no lagging
+node it could reach.
+
+What the model no longer has: the fall's help (H2), which the engine never built and which failed nothing
+once rises finish below themselves (L24, L25 above, now gone). A writer's registration needs no mark: its
+edges count from when its creation returns, and the creation's own walk starts at the targets it
+registered on.
+
+**Checked.** Every counted model keeps every property with the mark, and the new `MarksLift` (once nothing
+is left to do, some mark can be lifted, so none is stuck, in loops included). `MCHubRise` is the bug's
+shape: a hub `h` that only support holds, with effects on it, and a handle taken on `h` from zero.
+
+| Model | States, depth | Model | States, depth |
+| --- | --: | --- | --: |
+| `MCHubRise` (new) | 3 197, 22 | `MCReturnCounted` | 35 848, 25 |
+| `MCTrialRise` | 6 192, 34 | `MCWriterCounted` | 69 203, 31 |
+| `MCTrialTrial` | 1 596, 24 | `MCGenerationCounted` | 40 275, 27 |
+| `MCTrialWriter` | 685, 22 | `MCScopedCounted` | 51 838, 28 |
+| `MCFastRiseCounted` | 1 496, 16 | `MCKeyedCounted` | 36 579, 25 |
+| `MCSkipCounted` | 1 431, 14 | `MCDisposalCounted` | 42 478, 19 |
+| `MCLateChildCounted` | 10 818, 14 | | |
+
+Fewer states than before the mark, as the fall's help is gone. The 24 sweep models keep their counts.
+
+**Mutations** (`.github/scripts/tla_mutations.py`):
+
+| Undone | Fails | Model |
+| --- | --- | --- |
+| L32 The walk goes below a marked node (it stops at what it raised) | `LetGoSound` | `MCReturnCounted` |
+| L34 A mark stays while a node below it lags (lifted too early) | `LetGoSound` | `MCReturnCounted`, `MCWriterCounted` |
+| L35 A crossing up that leaves a node behind marks its node | `LetGoSound` | `MCReturnCounted` |
+| L33 A mark stays while a node below it is marked | nothing | `MCHubRise`, `MCReturnCounted`, `MCWriterCounted`; it needs two cascades in flight on other threads below a third rise, past these models' size, and is kept as the conservative rule |
+
+The quick tier's rows catch L32 and L35 (`MCReturnCounted/14`); L34 needs the full `MCReturnCounted`.
+
+**What the walk costs.**
+
+Measured over every reachable state of each model with a scratch wrapper (`TLCSet` maxima):
+
+| Model | Most nodes a rise walks | The same walk without the mark | With nothing marked | Most marks at once |
+| --- | --: | --: | --: | --: |
+| `MCHubRise` | 4 | 4 | 1 | 2 |
+| `MCTrialRise` | 3 | 3 | 1 | 1 |
+| `MCTrialTrial` | 2 | 2 | 1 | 1 |
+| `MCTrialWriter` | 1 | 2 | 1 | 0 |
+| `MCFastRiseCounted` | 2 | 2 | 1 | 1 |
+| `MCSkipCounted` | 3 | 3 | 1 | 2 |
+| `MCLateChildCounted` | 2 | 3 | 1 | 1 |
+| `MCReturnCounted` | 3 | 3 | 1 | 3 |
+| `MCDisposalCounted` | 3 | 3 | 1 | 2 |
+| `MCKeyedCounted` | 4 | 4 | 1 | 3 |
+| `MCGenerationCounted` | 4 | 4 | 1 | 3 |
+| `MCWriterCounted` | 5 | 5 | 1 | 4 |
+| `MCScopedCounted` | 4 | 4 | 1 | 3 |
+
+A rise with nothing in flight walks the node it raised and nothing else, in every model, the hub's
+included. While a cascade is in flight the walk covers the marked region below what it raised, which in
+these graphs of at most five nodes can still be all of it; the worst case stays the region a concurrent
+cascade has left behind, as it must, since that is the work the rise finishes.
+
+**Cost of the mark.** Setting it is one atomic OR in a crossing that already holds the node's lock and makes
+its ±1s. Lifting it reads the node's out-edges once, only where a crossing left a node behind, which is
+the order of that cascade's own ±1s. In the common case, a crossing whose targets are all in line, nothing
+is marked and nothing is lifted.
