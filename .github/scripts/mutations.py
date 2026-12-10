@@ -413,7 +413,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E2", "A write to a host-node's own value is a run that supersedes its body",
         "crates/lithia/src/graph/node.rs",
-        "            if self.outputs.is_empty() {\n                // A write is a run whose only item is the new value.",
+        "            if !host {\n                // A write is a run whose only item is the new value.",
         "            if true {\n                // A write is a run whose only item is the new value.",
         "edge", "a_write_to_a_feeds_own_value_never_stops_it",
     ),

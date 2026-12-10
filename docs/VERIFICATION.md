@@ -37,9 +37,9 @@ each still fails its own model.
 
 - Models: 90, 54 of scheduling and 36 of lifetimes, 12 of those of the counted support the engine follows
   and the rest of the sweeps it replaced, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (63 rows, the small models whole and every
-  larger one to a depth bound) takes 7 minutes of one worker; the 46 models of the ci tier, 4.5 million
-  states in all, 35 minutes; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (83 rows, the small models whole and every
+  larger one to a depth bound) takes 15 minutes of one worker; the 60 models of the ci tier hold 5.8 million
+  states in all; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
   minutes).
 - Termination: each model checks the spec without fairness (`Unfair`), the invariant `Progress` (every
   state is quiet or has a step weak fairness would force) and the property `Acyclic` (the state graph
