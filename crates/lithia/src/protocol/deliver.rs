@@ -4,6 +4,7 @@
 //! Delivering a batch's writes, creations and reflows into the epochs it belongs to (spec §6.2, §7.1).
 
 use super::*;
+use crate::access::ports::PortSet;
 
 /// Epochs a run serves, each with the writer set its entry carried.
 pub(crate) type ServedEpochs = Vec<(Arc<Epoch>, WriterSet)>;
@@ -34,6 +35,28 @@ pub(super) fn upgrade_sorted(mut list: Vec<(crate::graph::node::WeakNodeRef, Nod
     out
 }
 
+/// Live written nodes of `list` by id, once each, with the newest stamp and every port their writes changed.
+fn upgrade_writes(
+    mut list: Vec<(crate::graph::node::WeakNodeRef, NodeId, Stamp, PortSet)>,
+) -> Vec<(NodeRef, Stamp, PortSet)> {
+    list.sort_by_key(|(_, id, _, _): &(crate::graph::node::WeakNodeRef, NodeId, Stamp, PortSet)| *id);
+    let mut out: Vec<(NodeRef, Stamp, PortSet)> = Vec::with_capacity(list.len());
+    for (weak, id, stamp, ports) in list {
+        match out.last_mut() {
+            Some((last, newest, changed)) if last.header().id == id => {
+                *newest = (*newest).max(stamp);
+                *changed = changed.union(ports);
+            }
+            _ => {
+                if let Some(node) = weak.upgrade() {
+                    out.push((node, stamp, ports));
+                }
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn upgrade_nodes(list: Vec<crate::graph::node::WeakNodeRef>) -> Vec<NodeRef> {
     let mut out: Vec<NodeRef> =
         list.into_iter().filter_map(|weak: crate::graph::node::WeakNodeRef| weak.upgrade()).collect();
@@ -53,15 +76,22 @@ enum Framing {
     CutOff,
 }
 
-/// The children of a written node, and whether its write goes unframed: a root of a solo region,
-/// written in a new root epoch, registers the wave in the same lock section (spec §7.2, Framing).
-fn written_children(node: &NodeRef, epoch: &Arc<Epoch>, stamp: Stamp, framing: Framing) -> (Children, bool) {
+/// The children of a written node that read a port in `ports`, and whether its write goes unframed:
+/// a root of a solo region, written in a new root epoch, registers the wave in the same lock section
+/// (spec §7.2, Framing; §7.6).
+fn written_children(
+    node: &NodeRef,
+    epoch: &Arc<Epoch>,
+    stamp: Stamp,
+    ports: PortSet,
+    framing: Framing,
+) -> (Children, bool) {
     let mut guard: SchedGuard<'_> = node.header().lock_sched();
     let unframed: bool = framing == Framing::CutOff && guard.solo;
     if unframed {
-        guard.add_wave(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp, reframed: false });
+        guard.add_wave(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp, ports, reframed: false });
     }
-    (guard.children(), unframed)
+    (guard.children_reading(ports), unframed)
 }
 
 /// Delivers a batch into `targets`, each an epoch with its base writer set (spec §7.1, §7.4);
@@ -90,10 +120,16 @@ fn deliver_framed(
     // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
     let seeds: bool = !(reflows.is_empty() && creations.is_empty() && reruns.is_empty() && refreshes.is_empty());
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
-    let mut writes: Vec<(NodeRef, Stamp)> = upgrade_sorted(writes);
+    let mut writes: Vec<(NodeRef, Stamp, PortSet)> = upgrade_writes(writes);
     // A written node with ports tells a changed status with its release (spec §7.6, Reserved ports).
-    for (node, stamp) in writes.iter_mut() {
-        *stamp = (*stamp).max(node.header().tell(|| true));
+    // A plain source's status is `Ready` until its disposal, which tells it: its writes tell nothing and
+    // reach the readers of the sub-nodes they changed. Any other node's write tells, and reaches every child.
+    for (node, stamp, ports) in writes.iter_mut() {
+        let header: &Header = node.header();
+        if header.kind != Kind::Source {
+            *stamp = (*stamp).max(header.tell(|| true));
+            *ports = PortSet::ALL;
+        }
     }
     let reflows: Vec<(NodeRef, Stamp)> = upgrade_sorted(reflows);
     let creations: Vec<NodeRef> = upgrade_nodes(creations);
@@ -102,7 +138,10 @@ fn deliver_framed(
     let mut work: Work = Work::default();
     if let Some(writer) = writer {
         for (epoch, _) in targets {
-            for (node, _) in writes.iter().chain(reflows.iter()) {
+            for node in writes.iter().map(|(node, _, _): &(NodeRef, Stamp, PortSet)| node) {
+                epoch.log_write(writer, node.header().id);
+            }
+            for (node, _) in &reflows {
                 epoch.log_write(writer, node.header().id);
             }
         }
@@ -138,8 +177,8 @@ fn deliver_framed(
             seed(node, epoch, &seed_writers, Seed::Rerun, &mut work);
             seeded(node, &mut work);
         }
-        for (node, stamp) in &writes {
-            let (children, unframed): (Children, bool) = written_children(node, epoch, *stamp, framing);
+        for (node, stamp, ports) in &writes {
+            let (children, unframed): (Children, bool) = written_children(node, epoch, *stamp, *ports, framing);
             if !unframed {
                 frame(node.header(), &children, epoch, &mut work);
             }
@@ -166,7 +205,7 @@ fn deliver_framed(
     let mut counted: std::vec::IntoIter<(Children, bool)> = counted.into_iter();
     for (epoch, base) in targets {
         let chain: WriterSet = base.with(writer);
-        for (node, stamp) in &writes {
+        for (node, stamp, _) in &writes {
             let (children, framed): (Children, bool) = counted.next().unwrap_or_default();
             // Unframed, the release holds its epoch, to open the entries its change needs (spec §7.2).
             let carry: Carry<'_> = Carry { stamp: *stamp, uncounted: (!framed).then_some(epoch) };
@@ -214,7 +253,7 @@ fn deliver_framed(
         let epochs: Epochs = targets.iter().map(|(epoch, _): &(Arc<Epoch>, WriterSet)| epoch.clone()).collect();
         attach_defers(epochs, defers);
     }
-    work.keep.extend(writes.into_iter().map(|(node, _)| node));
+    work.keep.extend(writes.into_iter().map(|(node, _, _): (NodeRef, Stamp, PortSet)| node));
     work.keep.extend(reflows.into_iter().map(|(node, _)| node));
     work.keep.extend(creations);
     work.keep.extend(reruns);

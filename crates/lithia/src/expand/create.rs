@@ -223,7 +223,7 @@ pub(super) fn new_node<K: NodeValue>(
             .iter()
             .map(|parent: &NodeRef| -> Option<Read> {
                 let versions: &Arc<PortVersions> = parent.header().ports.as_deref()?.versions.as_ref()?;
-                Some(Read { mask: versions.all(), versions: versions.clone() })
+                Some(Read { mask: crate::graph::ports::WHOLE, versions: versions.clone() })
             })
             .collect(),
         Some(masks) => {
@@ -239,10 +239,10 @@ pub(super) fn new_node<K: NodeValue>(
                 .zip(merged)
                 .map(|(parent, mask): (&NodeRef, PortSet)| -> Option<Read> {
                     let versions: &Arc<PortVersions> = parent.header().ports.as_deref()?.versions.as_ref()?;
-                    Some(Read {
-                        mask: mask.intersection(versions.all().union(PortSet::RESERVED)),
-                        versions: versions.clone(),
-                    })
+                    let mask: PortSet = mask.intersection(versions.all().union(PortSet::RESERVED));
+                    // Every value port and no reserved one: a whole read, which tests the version alone.
+                    let mask: PortSet = if mask == versions.all() { crate::graph::ports::WHOLE } else { mask };
+                    Some(Read { mask, versions: versions.clone() })
                 })
                 .collect()
         }

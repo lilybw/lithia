@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, Weak};
 
+use crate::access::ports::PortSet;
 use crate::graph::epoch::{Epoch, Scope, ScopeToken};
 use crate::graph::ids::{NodeId, Stamp};
 use crate::graph::node::{NodeRef, WeakNodeRef};
@@ -24,8 +25,8 @@ pub(crate) struct Deferred {
 /// Writes, node creations, reflows and deferrals made between two batch boundaries.
 #[derive(Default)]
 pub(crate) struct Batch {
-    /// Written source nodes and the stamp each write took.
-    pub(crate) writes: Vec<(WeakNodeRef, NodeId, Stamp)>,
+    /// Written source nodes, the stamp each write took and the ports it changed.
+    pub(crate) writes: Vec<(WeakNodeRef, NodeId, Stamp, PortSet)>,
     /// Reflow targets and the stamp each reflow took.
     pub(crate) reflows: Vec<(WeakNodeRef, NodeId, Stamp)>,
     /// New derived and async source nodes.
@@ -282,10 +283,10 @@ impl Drop for ClosureCreations {
     }
 }
 
-/// Records a change to a source node in the current batch, or delivers it at once.
-pub(crate) fn record_write(node: &NodeRef, stamp: Stamp) {
+/// Records a change to a source node, and the ports it changed, in the current batch, or delivers it at once.
+pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, ports: PortSet) {
     note_written(node);
-    record(|batch: &mut Batch| batch.writes.push((Arc::downgrade(node), node.header().id, stamp)));
+    record(|batch: &mut Batch| batch.writes.push((Arc::downgrade(node), node.header().id, stamp, ports)));
 }
 
 /// Notes, on the running node, a node it writes without an edge, so `lithia::test::settled`

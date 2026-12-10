@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Outputs: a reader settles on whole runs, and writes to different outputs race as ports do (spec §3.7).
+//! Outputs: a reader settles on whole runs, writes to different outputs race as ports do, and a reader is
+//! told its host-node's last status (spec §3.7, §7.6).
 
 use super::*;
 use loom::sync::atomic::AtomicUsize;
@@ -117,5 +118,44 @@ fn a_write_to_an_output_races_its_feeds_emits() {
         assert_eq!(*reader.get(), last);
         assert!(matches!(lithia::status(&x), Status::Ready));
         assert!(ended.load(Ordering::SeqCst), "the write stopped the body");
+    });
+}
+
+/// Two writers race a failing and a recovering input of a host-node: whichever lands last, the reader
+/// of its output is told the status the node ends with, through the reserved ports (spec §7.6).
+#[test]
+fn a_reader_of_an_output_is_told_its_hosts_last_status() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (n, out, told): (SourceNode<i32>, DerivedNode<i32>, DerivedNode<bool>) = scope.batch(|| {
+            let n: SourceNode<i32> = node!(0);
+            // An odd input divides by zero: the node fails, and recovers at the next even one.
+            let b = node!(|n| (value) { emit { value: 1 / (*n.get() % 2 - 1) } });
+            let out: DerivedNode<i32> = b.value.clone();
+            let told: DerivedNode<bool> = node!(|b.value| {
+                let _: i32 = *b.value.get();
+                matches!(lithia::status(&b.value), Status::Failed(_))
+            });
+            (n, out, told)
+        });
+        scope.flush();
+        let other: loom::thread::JoinHandle<()> = {
+            let n: SourceNode<i32> = n.clone();
+            loom::thread::spawn(move || {
+                let scope: ModelScope = ModelScope::new();
+                scope.flush_batch(|| n.set(1));
+            })
+        };
+        scope.flush_batch(|| n.set(2));
+        other.join().unwrap();
+        scope.flush();
+        while !(model::quiet(&out) && model::quiet(&told)) {
+            if !model::run_one() {
+                loom::thread::yield_now();
+            }
+        }
+        let failed: bool = matches!(lithia::status(&out), Status::Failed(_));
+        assert_eq!(failed, *n.get() == 1);
+        assert_eq!(*told.get(), failed, "the reader was told a status the node no longer has");
     });
 }

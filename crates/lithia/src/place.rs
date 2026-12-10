@@ -174,7 +174,7 @@ fn write_output<K: NodeValue>(
     }
     if let Some(stamp) = stamp {
         cell.notify();
-        context::record_write(host, stamp);
+        context::record_write(host, stamp, crate::graph::outputs::port_of(cell.index));
     }
     Ok(())
 }

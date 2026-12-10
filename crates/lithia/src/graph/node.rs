@@ -235,14 +235,14 @@ pub(crate) fn stamp_version(header: &Header, changed: PortSet) -> Stamp {
 
 impl<K: NodeValue> Node<K> {
     /// Lands `next` over the current value, `held` if the caller loaded it, under the node's write
-    /// lock, unless the comparator finds them equal; returns the change's stamp (spec §6.1, §6.4).
+    /// lock, unless the comparator finds them equal; returns the change's stamp and ports (spec §6.1, §6.4).
     pub(crate) fn commit(
         &self,
         held: Option<Arc<K>>,
         next: K,
         commit: Commit<'_>,
         displaced: &mut Displaced<K>,
-    ) -> Option<Stamp> {
+    ) -> Option<(Stamp, PortSet)> {
         let header: &Header = &self.header;
         // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
         // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
@@ -286,7 +286,7 @@ impl<K: NodeValue> Node<K> {
             run.note_stamp(stamp);
         }
         header.notify_changes();
-        Some(stamp)
+        Some((stamp, changed))
     }
 
     /// Stores `next` as the value, in place when no reader holds the current `Arc` and the old value
