@@ -108,3 +108,30 @@ adds is where they meet.
   allocation, not the node record); O11's subscriber entry grows from 16 to 24 bytes (the allocator shift
   O11 saw in `create`); the cases O11 filters nothing for (`cell`, `cell-outputs`, `store-all`) pay R4's and
   O13's tests at every release; the tail and time at two CPUs, where O11 alone overlapped in `store`.
+
+## As built
+
+Three commits on `BASE`, each one step:
+
+| step | commit | what |
+|---|---|---|
+| P | `104dfa3` | `subnode-readers` and `whole-version`, their engine and `docs/tla` changes as diffs against `BASE`, and S64–S70 |
+| P + O12 | `46249af` | `tell-on-change` merged three ways onto P, its loom model with it |
+| P + O12 + R4 | `b1f3d51` | `reader-stamp`'s `PortVersions` merged by hand onto P + O12, its unit test with it |
+
+- **P.** Applied without conflict; each file equals its experiment's. O13's `WHOLE` mask reaches O11's
+  subscriber entries through `reads_of`, unchanged: a plain reader's entry holds `PortSet::VALUES` where O11
+  alone stored the parent's own sub-nodes, and a write names only those, so both meet the same writes.
+- **O12 on P, `deliver_framed`** (the one conflict). O11 told every written node and widened the write to
+  every child when it told or was not a plain source; O12 skipped telling for a plain source. Merged: a
+  written node that is not a plain source tells and is widened to every child; a plain source neither
+  tells nor widens. This drops O11's branch for a plain source whose delivery told, which by O12's
+  argument never happens (its status is `Ready` until disposal, told by `close_served`). Under O11 alone
+  that branch was the only way a told status reached the readers of a source's other sub-nodes; here
+  it relies on O12's argument instead. `docs/tla/README.md` now says the models' telling delivery of a
+  source is a superset of the engine; no model changed.
+- **R4 on P + O12, `PortVersions`.** O13 and R4 each added one slot after the status sub-nodes' and named
+  it the last. Merged: `EXTRA` is 4, the version's slot second to last and the told stamp's last; `set`
+  writes the version when a change names a value sub-node and the told stamp when it names a status one
+  (R4 tested `changed`, here `known`, the same bits for status sub-nodes); `newest` returns the version
+  for a `WHOLE` read before R4's loop, which otherwise runs as R4 built it. Neither side's rule changed.
