@@ -415,8 +415,11 @@ fn drop_ref<K: NodeValue>(node: &Place<K>, count: &HandleCount, anchoring: bool)
     }
     let last: bool = anchoring && {
         let before: usize = header.lifetime.anchors.fetch_sub(1, Ordering::SeqCst);
-        debug_assert!(before > 0, "lithia: a handle dropped an anchor it did not hold");
-        before == 1
+        debug_assert!(
+            before & !crate::lifetime::support::RISING > 0,
+            "lithia: a handle dropped an anchor it did not hold"
+        );
+        before & !crate::lifetime::support::RISING == 1
     };
     if last {
         crate::lifetime::support::raise_fallen(node.erased());

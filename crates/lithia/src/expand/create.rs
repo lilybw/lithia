@@ -323,6 +323,7 @@ pub(super) fn new_node<K: NodeValue>(
                 blocked: AtomicU64::new(0),
                 // Its handle anchors it until `node!` returns.
                 flags: AtomicU32::new(crate::lifetime::support::flags::LIVE),
+                trial: Mutex::new(None),
                 scoped: AtomicBool::new(false),
                 supportable,
                 held_by: Mutex::new(None),

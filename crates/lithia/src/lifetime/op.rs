@@ -22,9 +22,12 @@ struct OperationState {
     keep: Vec<NodeRef>,
     /// Nodes no creator holds any more, started again once released references are dropped.
     resumes: Vec<WeakNodeRef>,
-    /// Falls and candidates since they were last reported.
+    /// Falls, candidates and rises, and the nodes the rises walked, since they were last reported.
     falls: u64,
     noted: u64,
+    rises: u64,
+    rise_walked: u64,
+    rise_most: u64,
 }
 
 crate::sync::thread_local! {
@@ -38,6 +41,9 @@ crate::sync::thread_local! {
             resumes: Vec::new(),
             falls: 0,
             noted: 0,
+            rises: 0,
+            rise_walked: 0,
+            rise_most: 0,
         })
     };
 }
@@ -96,6 +102,35 @@ pub(crate) fn settle_later(node: NodeRef, fell: bool) -> Option<(NodeRef, bool)>
 /// Counts support counts that fell, for the trace event that reports them.
 pub(crate) fn count_falls(falls: u64) {
     let _ = OP.try_with(|op: &RefCell<OperationState>| op.borrow_mut().falls += falls);
+}
+
+/// Counts a rise and the nodes its walk visited, for the same event.
+pub(crate) fn count_rise(walked: usize) {
+    let _ = OP.try_with(|op: &RefCell<OperationState>| {
+        let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
+        op.rises += 1;
+        op.rise_walked += walked as u64;
+        op.rise_most = op.rise_most.max(walked as u64);
+    });
+}
+
+/// Makes `node` a candidate for the operation's trials.
+pub(crate) fn note_candidate(node: NodeRef) {
+    let mut node: Option<NodeRef> = Some(node);
+    let now: bool = OP
+        .try_with(|op: &RefCell<OperationState>| {
+            let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
+            op.noted += 1;
+            op.candidates.extend(node.take());
+            op.depth == 0 && !op.running
+        })
+        .unwrap_or(false);
+    if now {
+        run();
+    }
+    if let Some(node) = node {
+        crate::lifetime::support::trials(vec![node]);
+    }
 }
 
 /// Holds `keep` until the operation under way ends, so it is never dropped under a caller's lock;
@@ -191,14 +226,20 @@ fn run() {
             }
         }
     }
-    let (falls, noted): (u64, u64) = OP
+    let (falls, noted, rises, rise_walked, rise_most): (u64, u64, u64, u64, u64) = OP
         .try_with(|op: &RefCell<OperationState>| {
             let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
-            (std::mem::take(&mut op.falls), std::mem::take(&mut op.noted))
+            (
+                std::mem::take(&mut op.falls),
+                std::mem::take(&mut op.noted),
+                std::mem::take(&mut op.rises),
+                std::mem::take(&mut op.rise_walked),
+                std::mem::take(&mut op.rise_most),
+            )
         })
         .unwrap_or_default();
-    if falls > 0 {
-        crate::diag::falls(falls, noted);
+    if falls > 0 || rises > 0 {
+        crate::diag::falls(falls, noted, rises, rise_walked, rise_most);
     }
 }
 

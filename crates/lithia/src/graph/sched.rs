@@ -240,6 +240,9 @@ impl Sched {
         }
         if !self.generation.is_empty() {
             self.lose_creations();
+            for node in &self.generation {
+                crate::lifetime::support::creation_lost(node.header());
+            }
         }
         // Undecided until the release lands: a run of theirs must not start in between.
         for node in &self.generation {
@@ -259,6 +262,9 @@ impl Sched {
         let mut out: Vec<NodeRef> = std::mem::take(&mut self.generation);
         self.keyed.drain_into(&mut out);
         self.holdover.drain_into(&mut out);
+        for node in &out {
+            crate::lifetime::support::creation_lost(node.header());
+        }
         out
     }
 
@@ -271,7 +277,11 @@ impl Sched {
     pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) {
         if !self.holdover.is_empty() {
             self.lose_creations();
+            let from: usize = out.len();
             self.holdover.drain_into(out);
+            for node in &out[from..] {
+                crate::lifetime::support::creation_lost(node.header());
+            }
         }
     }
 
@@ -285,10 +295,15 @@ impl Sched {
     /// Removes one held node, wherever it is held.
     pub(crate) fn remove_creation(&mut self, id: NodeId) -> Option<NodeRef> {
         self.lose_creations();
-        if let Some(at) = self.generation.iter().position(|member: &NodeRef| member.header().id == id) {
-            return Some(self.generation.swap_remove(at));
+        let removed: Option<NodeRef> =
+            match self.generation.iter().position(|member: &NodeRef| member.header().id == id) {
+                Some(at) => Some(self.generation.swap_remove(at)),
+                None => self.keyed.remove(id).or_else(|| self.holdover.remove(id)),
+            };
+        if let Some(node) = removed.as_ref() {
+            crate::lifetime::support::creation_lost(node.header());
         }
-        self.keyed.remove(id).or_else(|| self.holdover.remove(id))
+        removed
     }
 
     /// The unreleased record a run, or the handover to the next run, holds for `epoch`.
