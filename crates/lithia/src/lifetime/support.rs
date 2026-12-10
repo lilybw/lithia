@@ -18,6 +18,11 @@ static SWEEP: crate::sync::Padded<crate::lifetime::sweep_lock::SweepLock> =
 #[cfg(not(lithia_loom))]
 static ANY_SCOPED: crate::sync::Padded<crate::sync::AtomicBool> =
     crate::sync::Padded(crate::sync::AtomicBool::new(false));
+/// Set, under the sweep lock, once a node writes another; until then support flows only from older
+/// nodes to newer ones, so a node support holds behind a starting point cannot owe it its support.
+#[cfg(not(lithia_loom))]
+static ANY_WRITER: crate::sync::Padded<crate::sync::AtomicBool> =
+    crate::sync::Padded(crate::sync::AtomicBool::new(false));
 /// Nodes support let go of that still live. A walk can hold something again only while there are some.
 #[cfg(not(lithia_loom))]
 static LET_GO: crate::sync::Padded<crate::sync::AtomicUsize> = crate::sync::Padded(crate::sync::AtomicUsize::new(0));
@@ -29,6 +34,7 @@ static SWEEPING: crate::sync::Padded<crate::sync::AtomicUsize> = crate::sync::Pa
 loom::lazy_static! {
     static ref SWEEP: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
     static ref ANY_SCOPED: crate::sync::AtomicBool = crate::sync::AtomicBool::new(false);
+    static ref ANY_WRITER: crate::sync::AtomicBool = crate::sync::AtomicBool::new(false);
     static ref LET_GO: crate::sync::AtomicUsize = crate::sync::AtomicUsize::new(0);
     static ref SWEEPING: crate::sync::AtomicUsize = crate::sync::AtomicUsize::new(0);
 }
@@ -169,6 +175,10 @@ pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
     let mut held: Vec<&'static crate::Site> = Vec::new();
     {
         let _lock: Held<'_> = Held::take(|| SWEEP.lock());
+        // Before the edges exist, so no sweep sees an edge and trusts a node behind its start.
+        if !targets.is_empty() {
+            ANY_WRITER.store(true, Ordering::SeqCst);
+        }
         for target in targets {
             target.header().lifetime.writers.lock().push(std::sync::Arc::downgrade(node));
         }
@@ -292,10 +302,13 @@ pub(crate) fn sweep(starts: Vec<NodeRef>) -> Vec<NodeRef> {
     SWEEPING.fetch_add(1, Ordering::SeqCst);
     crate::sync::fence(Ordering::SeqCst);
     // A starting point an anchor still reaches loses nothing downstream, since support flows
-    // only forward. The check trusts nothing and gives up after a few nodes.
+    // only forward. The check gives up after a few nodes; while no node writes another, it counts
+    // a node support holds, other than the starting point, as supported: support then flows only
+    // from older nodes to newer ones, so nothing behind the starting point lies downstream of it,
+    // and a node it trusts wrongly lies in the region of the sweep that let it lose support (spec §10.1).
     let mut lost: Vec<NodeRef> = Vec::new();
     let mut still: Vec<NodeRef> = Vec::new();
-    let mut exact: Search = Search::new(false, Some(START_BUDGET));
+    let mut exact: Search = Search::new(!ANY_WRITER.load(Ordering::SeqCst), Some(START_BUDGET));
     for node in starts {
         exact.restart(Some(START_BUDGET));
         if exact.supported(&node, &mut keep) {

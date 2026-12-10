@@ -48,6 +48,7 @@ MCDisposal	71693	24	ci
 MCDisposal/6	4769	6	quick
 MCDisposalFast	93074	24	ci
 MCDisposalFast/6	3981	6	quick
+MCDisposalTrust	93074	24	ci
 MCDispose	39329	55	ci
 MCDispose/30	12155	30	quick
 MCFastRise	1211	15	quick
@@ -55,6 +56,7 @@ MCGeneration	78358	24	ci
 MCGeneration/8	6455	8	quick
 MCGenerationFast	101780	24	ci
 MCGenerationFast/8	5953	8	quick
+MCGenerationTrust	101792	24	ci
 MCGenerator	60329	50	ci
 MCGenerator/25	22079	25	quick
 MCKeyed	53870	24	ci
@@ -63,12 +65,14 @@ MCKeyedFast	87730	24	ci
 MCKeyedFast/8	5996	8	quick
 MCKeyedRerun	16689	51	ci
 MCKeyedRerun/28	10293	28	quick
+MCKeyedTrust	87735	24	ci
 MCLanding	11202	37	ci
 MCLanding/30	10048	30	quick
 MCLateChild	13842	19	ci
 MCLateChild/8	7999	8	quick
 MCLateChildFast	12695	17	ci
 MCLateChildFast/8	7152	8	quick
+MCLateChildTrust	12695	17	ci
 MCOutputsFail	2352	27	quick
 MCOutputsFeed	613346	49	ci
 MCOutputsFeed/25	48045	25	quick
@@ -106,14 +110,17 @@ MCReturn	23240	19	ci
 MCReturn/6	4903	6	quick
 MCReturnFast	36236	21	ci
 MCReturnFast/6	3864	6	quick
+MCReturnTrust	36236	21	ci
 MCScoped	77166	23	ci
 MCScoped/6	4969	6	quick
 MCScopedFast	117418	24	ci
 MCScopedFast/6	3725	6	quick
+MCScopedTrust	117418	24	ci
 MCSharedTarget	180238	52	ci
 MCSharedTarget/30	24948	30	quick
 MCShutdown	398	32	quick
 MCSkip	2840	16	quick
+MCTrustWriter	5470	18	quick
 MCWhole	580831	70	ci
 MCWhole/25	21859	25	quick
 MCWriteBack	335	50	quick
@@ -121,3 +128,4 @@ MCWriter	66731	26	ci
 MCWriter/6	6085	6	quick
 MCWriterFast	91167	25	ci
 MCWriterFast/6	4484	6	quick
+MCWriterTrust	91167	25	ci
