@@ -20,14 +20,13 @@ to (glibc serves 1 024 bytes and up as large requests). That test is ignored unt
   allocation a node keeps while it lives, by kind of node.
 - **Project boundaries and guard variables:** lithia's, in the protocol's [In lithia](../OPTIMIZATION_PROTOCOL.md#in-lithia);
   this round adds its own in [PROTOCOL.md](PROTOCOL.md).
-- **Base:** the commit `research-and-development` holds once rc.3's adoption is merged, written to `BASE`
-  then.
+- **Base:** `4242d12`, rc.3's adoption merged into `research-and-development` (`BASE`).
 
 ## Layout
 
 | path | holds |
 |---|---|
-| `BASE` | the round's base commit (not yet set) |
+| `BASE` | the round's base commit |
 | [PROTOCOL.md](PROTOCOL.md) | this round's instrument, decision rule and index of experiments |
 | `survey/` | step 1: where a node's bytes go, by field and by kind of node |
 | `design/` | step 2: how other engines and allocators keep such records small, with sources |
