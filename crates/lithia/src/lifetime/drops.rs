@@ -194,15 +194,13 @@ fn run_drop(payload: Option<Payload>) {
 }
 
 /// lithia's drop threads: one at first, and another whenever the queue has made no progress for
-/// `STALL`, or outgrows them while a core is free, so a `Drop` that blocks holds up only the drops queued
-/// behind it (spec §10.3). A thread that drains the queue twice within `LINGER` waits that long before
-/// it sleeps, and parcels queued meanwhile wake no one: frees one after another cost a wake per `LINGER`.
+/// `STALL` or outgrows them, so a `Drop` that blocks holds up only the drops queued behind it (spec §10.3).
 #[cfg(not(lithia_loom))]
 #[allow(clippy::disallowed_types)] // lithia's own threads, absent from loom builds
 mod pool {
     use std::collections::VecDeque;
     use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::Parcel;
 
@@ -214,18 +212,11 @@ mod pool {
     const BACKLOG: usize = 4;
     /// Most drop threads at once.
     const MOST: usize = 64;
-    /// How long a thread that drained the queue twice within it waits for more before it sleeps.
-    const LINGER: Duration = Duration::from_millis(1);
 
     struct State {
         queue: VecDeque<Parcel>,
         threads: usize,
-        /// Threads asleep until a post wakes them.
         idle: usize,
-        /// Threads waiting out `LINGER`, which take what is queued meanwhile unwoken.
-        lingering: usize,
-        /// When the queue was last drained.
-        drained: Option<Instant>,
         /// Parcels taken so far, which the watcher reads as progress.
         taken: u64,
         watching: bool,
@@ -243,8 +234,6 @@ mod pool {
             queue: VecDeque::new(),
             threads: 0,
             idle: 0,
-            lingering: 0,
-            drained: None,
             taken: 0,
             watching: false,
             watcher: false,
@@ -257,14 +246,11 @@ mod pool {
         POOL.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Queues `parcel`; wakes an idle thread unless one lingers, or, with neither, starts the first or
-    /// watches the queue.
+    /// Queues `parcel`; wakes an idle thread, or, with none, starts the first or watches the queue.
     pub(super) fn post(parcel: Parcel) {
         let mut state: MutexGuard<'static, State> = lock();
         state.queue.push_back(parcel);
-        if state.lingering > 0 {
-            // It takes the parcel within `LINGER`, unwoken.
-        } else if state.idle > 0 {
+        if state.idle > 0 {
             POOL.work.notify_one();
         } else if state.threads == 0 {
             start_worker(&mut state);
@@ -301,30 +287,15 @@ mod pool {
 
     fn work() {
         let mut state: MutexGuard<'static, State> = lock();
-        // Whether it took a parcel since it last waited, and whether that wait was a linger.
-        let (mut took, mut lingered): (bool, bool) = (false, false);
         loop {
             if let Some(parcel) = state.queue.pop_front() {
-                took = true;
                 state.taken += 1;
-                if !state.queue.is_empty() && state.idle == 0 && state.lingering == 0 {
+                if !state.queue.is_empty() && state.idle == 0 {
                     arm(&mut state);
                 }
                 drop(state);
                 parcel.run();
                 state = lock();
-                continue;
-            }
-            // Frees one after another: the queue drained twice within `LINGER`, or a linger found more.
-            let now: Instant = Instant::now();
-            let again: bool =
-                (lingered && took) || state.drained.is_some_and(|at: Instant| now.duration_since(at) < LINGER);
-            state.drained = Some(now);
-            (took, lingered) = (false, again);
-            if again {
-                state.lingering += 1;
-                (state, _) = POOL.work.wait_timeout(state, LINGER).unwrap_or_else(PoisonError::into_inner);
-                state.lingering -= 1;
                 continue;
             }
             state.idle += 1;
@@ -336,11 +307,6 @@ mod pool {
                 return;
             }
         }
-    }
-
-    /// The cores this process may run on, as its affinity allows.
-    fn cores() -> usize {
-        std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
     }
 
     /// Starts a drop thread whenever a backlog makes no progress for `STALL`, or outgrows the threads.
@@ -356,10 +322,8 @@ mod pool {
                 state.watching = false;
                 continue;
             }
-            let waiting: bool = state.idle > 0 || state.lingering > 0;
-            let stuck: bool = state.taken == taken && !waiting;
-            // A backlog adds threads only while a core is free for them; a stall always may.
-            let behind: bool = state.queue.len() > state.threads * BACKLOG && !waiting && state.threads < cores();
+            let stuck: bool = state.taken == taken && state.idle == 0;
+            let behind: bool = state.queue.len() > state.threads * BACKLOG;
             if (stuck || behind) && state.threads < MOST {
                 start_worker(&mut state);
             }
