@@ -129,3 +129,4 @@ complete once the round's combined experiment is measured.
   no case moves beyond noise at any count (`heavy-spread/README.md`, On 16 cores).
 - **combine-subnode-path:** adopt tell-on-change (O12) and reader-stamp (R4), both, on subnode-readers and
   whole-version.
+- **combine-children:** adopt subscriber-list (O20) on children-reserve and subnode-readers.
