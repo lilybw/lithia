@@ -435,6 +435,13 @@ MUTATIONS: list[Mutation] = [
         "                let derived: bool = true;\n",
         "edge", "an_emit_replaces_a_write_made_before_its_poll_ended",
     ),
+    Mutation(
+        "E6", "A stream of an output flagging its host-node's own streams, so the host's changes take their sender's lock",
+        "crates/lithia/src/changes.rs",
+        "subscribe(&mut cell.changes.lock(), None);",
+        "subscribe(&mut cell.changes.lock(), Some(&host.header().streamed));",
+        "lib", "a_stream_of_an_output_flags_only_the_output",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

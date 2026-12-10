@@ -14,6 +14,7 @@ use tokio_stream::wrappers::WatchStream;
 use crate::graph::node::{ChangeSender, ChangeSeq, Header, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef};
 use crate::graph::outputs::OutputCell;
 use crate::place::Place;
+use crate::sync::AtomicBool;
 use crate::{NodeValue, Ref};
 
 /// `Unpin` `Stream<Item = Ref<K>>` of a node's values, current value first; holds the node weakly.
@@ -51,23 +52,31 @@ impl<K: NodeValue> Watched<K> {
 impl<K: NodeValue> Changes<K> {
     pub(crate) fn new(place: &Place<K>) -> Changes<K> {
         let header: &Header = place.header();
-        let subscribe = |slot: &mut Option<ChangeSender>| -> Option<tokio::sync::watch::Receiver<ChangeSeq>> {
+        // `streamed` is set for a stream of the node's own value only: an output's change wakes its
+        // own streams, and its host-node's changes need not take the sender's lock for them.
+        let subscribe = |slot: &mut Option<ChangeSender>,
+                         streamed: Option<&AtomicBool>|
+         -> Option<tokio::sync::watch::Receiver<ChangeSeq>> {
             if header.is_ghost() {
                 return None;
             }
             let sender: &ChangeSender = slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0);
             let receiver: tokio::sync::watch::Receiver<ChangeSeq> = sender.subscribe();
-            header.streamed.store(true, std::sync::atomic::Ordering::Release);
+            if let Some(streamed) = streamed {
+                streamed.store(true, std::sync::atomic::Ordering::Release);
+            }
             Some(receiver)
         };
         let (watched, receiver): (Watched<K>, Option<tokio::sync::watch::Receiver<ChangeSeq>>) = match place {
             Place::Node(node) => {
                 let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
-                    subscribe(&mut node.header.changes.lock());
+                    subscribe(&mut node.header.changes.lock(), Some(&node.header.streamed));
                 (Watched::Node(Arc::downgrade(node)), receiver)
             }
+            // An output's stream wakes on the output's changes alone (spec §3.7 rule 1).
             Place::Output(host, cell) => {
-                let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> = subscribe(&mut cell.changes.lock());
+                let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
+                    subscribe(&mut cell.changes.lock(), None);
                 (Watched::Output(Arc::downgrade(host), Arc::downgrade(cell)), receiver)
             }
         };
@@ -128,5 +137,40 @@ impl<K: NodeValue> Drop for Changes<K> {
 impl<K: NodeValue> std::fmt::Debug for Changes<K> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Changes").field("ended", &self.inner.is_none()).finish()
+    }
+}
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use std::sync::atomic::Ordering;
+
+    use crate::SourceNode;
+    use crate::expand::hosts::{source_host, source_out};
+    use crate::graph::outputs::{Out, OutputDecl, output_decl};
+    use crate::options::{Options, Shape, no_implicit};
+    use crate::site::{Site, SiteCounter};
+
+    fn here() -> &'static str {
+        "changes::tests"
+    }
+
+    static HELD: SiteCounter = SiteCounter::new();
+    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "", &HELD);
+
+    /// A stream of an output leaves its host-node's flag unset, so the host's own changes take no
+    /// sender's lock for it; a stream of the host-node's own value sets it (spec §3.7 rule 1).
+    #[test]
+    fn a_stream_of_an_output_flags_only_the_output() {
+        let out: Out<u32> = Out::new(0);
+        let outputs =
+            || -> Vec<OutputDecl> { vec![output_decl(out, Some(1), false, Options::new(Shape::new()), no_implicit)] };
+        let host: SourceNode<u32> = source_host(&SITE, || 0, Options::new(Shape::new()), no_implicit, outputs);
+        let output: SourceNode<u32> = source_out(&host, out);
+        let streamed = |node: &SourceNode<u32>| -> bool { node.node.header().streamed.load(Ordering::Acquire) };
+        let of_output: super::Changes<u32> = output.changes();
+        assert!(!streamed(&host), "a stream of an output flagged its host-node's own streams");
+        let of_host: super::Changes<u32> = host.changes();
+        assert!(streamed(&host));
+        drop((of_output, of_host));
     }
 }

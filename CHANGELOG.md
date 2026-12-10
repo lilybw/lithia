@@ -19,6 +19,7 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 3.7 | A stream of an output no longer marks its host-node as streamed, so the host-node's own changes take no stream sender's lock for it | the rc.3 optimization round, stream-flag |
 | 3.7 | A derived host-node's `equals` runs when an emit is made, in its body's poll, so an emit it finds equal is never boxed; a source host-node's still runs where the emit commits, since a write may come in between. An emit lands in the box it was made in. An `emit` inside a comparator panics with its own message | the rc.3 optimization round, emit-once |
 | 7.6 | A node's port stamps and what it last told its children are one allocation, which its readers share, and a reader of one parent with ports keeps that read in its own record; no change in behaviour | the rc.3 optimization round, subnode-allocs |
 | 11.4 | A node's subscribers are one list in id order, a removed one marked and pruned by the next walk, the list compacted once half its entries are removed; no change in behaviour | the rc.3 optimization round, subscriber-list |
