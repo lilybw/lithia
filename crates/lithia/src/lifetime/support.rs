@@ -5,7 +5,7 @@
 //! it from supported nodes; a loop that lost its last anchor is let go by a local trial deletion (spec §10.1).
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -147,13 +147,43 @@ fn rise(raised: &[NodeRef]) {
     crate::lifetime::op::count_rise(walked);
 }
 
+/// Nodes a rise's walk keeps inline before it spills into an ordered set.
+const SEEN_INLINE: usize = 32;
+
+/// The nodes a walk has visited: a list it scans while short, an ordered set past `SEEN_INLINE`.
+#[derive(Default)]
+struct Seen {
+    few: smallvec::SmallVec<[NodeId; SEEN_INLINE]>,
+    many: Option<BTreeSet<NodeId>>,
+}
+
+impl Seen {
+    /// Records `id`; false if the walk visited it already.
+    fn insert(&mut self, id: NodeId) -> bool {
+        if let Some(many) = self.many.as_mut() {
+            return many.insert(id);
+        }
+        if self.few.contains(&id) {
+            return false;
+        }
+        if self.few.len() < SEEN_INLINE {
+            self.few.push(id);
+        } else {
+            let mut many: BTreeSet<NodeId> = self.few.drain(..).collect();
+            many.insert(id);
+            self.many = Some(many);
+        }
+        true
+    }
+}
+
 /// Walks down from `raised` through supported nodes and crosses each lagging one it meets that no trial has
 /// claimed, again until a walk crosses nothing and flags no trial; returns the nodes it visited.
 fn rise_walk(raised: &[NodeRef]) -> usize {
     let mut walked: usize = 0;
     let mut next: Vec<NodeRef> = Vec::new();
     loop {
-        let mut seen: HashSet<NodeId> = HashSet::new();
+        let mut seen: Seen = Seen::default();
         let mut stack: Vec<NodeRef> = raised.to_vec();
         let mut crossed: bool = false;
         while let Some(node) = stack.pop() {
