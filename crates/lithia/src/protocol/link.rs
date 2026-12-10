@@ -103,6 +103,7 @@ fn link_entries(node: &NodeRef, parents: &[NodeRef]) -> bool {
             let parent_sched: &mut Sched = &mut parent_guard;
             all_closed &= parent_sched.closed;
             parent_sched.subscribers.insert(header.id, weak.clone(), reads_of(header, parent_header.id));
+            crate::lifetime::support::linked(header, parent_header);
             // An uncounted obligation releases this node anyway; the write's wave is framed again.
             let mut list: Epochs = parent_sched
                 .entries

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! A 20 000-node chain, built beside a live scoped node, in a binary of its own for its size: each sweep
-//! checks only the nodes downstream of where it starts for a scoped parent, so building stays linear.
+//! A 20 000-node chain, built beside a live scoped node, in a binary of its own for its size: each node's
+//! support is a count, so building stays linear, and letting go of it all never recurses.
 
 use std::time::Duration;
 
@@ -28,8 +28,8 @@ async fn a_long_chain_propagates_and_drops_without_recursion() {
     assert_eq!(*tail.get(), 20_011);
     let base: usize = lithia::test::live_nodes().await;
     // Every node is top-level, so support holds the chain while `source` is held. Dropping the
-    // head's handle starts one sweep that lets go of all 20 002 nodes; they are freed
-    // bottom-up, parents through a worklist and bodies on the drop threads, without recursion.
+    // head's handle lets go of all 20 002 nodes, one fall after another; they are freed
+    // bottom-up, parents and settling through worklists, without recursion.
     drop(tail);
     assert_eq!(lithia::test::live_nodes().await, base, "support still holds the chain");
     // The last anchor goes on a thread with a small stack: freeing 20 002 nodes recursively would overflow it.

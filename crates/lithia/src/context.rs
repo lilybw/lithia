@@ -256,6 +256,11 @@ impl Drop for ClosureGuard {
     }
 }
 
+/// Whether this thread is running an `update`, `modify`, `equals` or read closure.
+pub(crate) fn in_closure() -> bool {
+    CLOSURE_DEPTH.try_with(Cell::get).unwrap_or(0) > 0
+}
+
 /// Panics if called inside an `update`, `modify` or `equals` closure.
 #[track_caller]
 pub(crate) fn assert_not_in_closure(operation: &str) {
@@ -268,7 +273,8 @@ pub(crate) fn assert_not_in_closure(operation: &str) {
     }
 }
 
-/// Delivers node creations made inside a closure once the write lock is released.
+/// Delivers node creations made inside a closure, and runs the drops it gathered, once the write
+/// lock is released.
 pub(crate) struct ClosureCreations(());
 
 impl ClosureCreations {
@@ -282,6 +288,8 @@ impl Drop for ClosureCreations {
         if CLOSURE_DEPTH.try_with(Cell::get).unwrap_or(0) != 0 {
             return;
         }
+        // Drops the closure's operations gathered, now that the write lock is released (spec §10.3).
+        crate::lifetime::drops::run_gathered();
         let creations: Vec<WeakNodeRef> = CLOSURE_CREATIONS
             .try_with(|list: &RefCell<Vec<WeakNodeRef>>| std::mem::take(&mut *list.borrow_mut()))
             .unwrap_or_default();

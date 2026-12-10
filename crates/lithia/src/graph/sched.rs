@@ -67,6 +67,12 @@ pub(crate) struct Sched {
     pub(crate) waves: Vec<Wave>,
     /// Length of `waves` after its last prune; it is pruned whole again once twice as long.
     waves_floor: usize,
+    /// The trial deletion that has claimed the node; its settling waits for the trial (spec §10.1).
+    pub(crate) claim: Option<std::sync::Arc<crate::lifetime::support::Trial>>,
+    /// What a claimed node's settling left for its trial: `crate::lifetime::support::OWED_*`.
+    pub(crate) owed: u8,
+    /// Its writer edges count on its targets: set once it registered as their writer.
+    pub(crate) registered: bool,
 }
 
 /// A write delivered without framing: its epoch and the stamp its release carried (spec §7.2).
@@ -171,6 +177,9 @@ impl Sched {
             solo: true,
             waves: Vec::new(),
             waves_floor: 0,
+            claim: None,
+            owed: 0,
+            registered: false,
         }
     }
 
@@ -237,6 +246,12 @@ impl Sched {
         if self.generation.is_empty() && self.keyed.is_empty() {
             return;
         }
+        if !self.generation.is_empty() {
+            self.lose_creations();
+            for node in &self.generation {
+                crate::lifetime::support::creation_lost(node.header());
+            }
+        }
         // Undecided until the release lands: a run of theirs must not start in between.
         for node in &self.generation {
             node.header().keyed.undecided.store(true, Ordering::SeqCst);
@@ -251,15 +266,14 @@ impl Sched {
 
     /// Releases everything the node's runs hold: generation, keyed nodes and holdover.
     pub(crate) fn release_all(&mut self) -> Vec<NodeRef> {
+        self.lose_creations();
         let mut out: Vec<NodeRef> = std::mem::take(&mut self.generation);
         self.keyed.drain_into(&mut out);
         self.holdover.drain_into(&mut out);
+        for node in &out {
+            crate::lifetime::support::creation_lost(node.header());
+        }
         out
-    }
-
-    /// Whether the node's runs hold any node.
-    pub(crate) fn holds_creations(&self) -> bool {
-        !self.generation.is_empty() || !self.keyed.is_empty() || !self.holdover.is_empty()
     }
 
     /// Every node the node's runs hold.
@@ -267,12 +281,37 @@ impl Sched {
         self.generation.iter().chain(self.keyed.iter()).chain(self.holdover.iter())
     }
 
+    /// Lets go of the holdover's keyed nodes into `out`.
+    pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) {
+        if !self.holdover.is_empty() {
+            self.lose_creations();
+            let from: usize = out.len();
+            self.holdover.drain_into(out);
+            for node in &out[from..] {
+                crate::lifetime::support::creation_lost(node.header());
+            }
+        }
+    }
+
+    /// Records that creation edges go: a trial that claimed this node may have counted them (spec §10.1).
+    pub(crate) fn lose_creations(&self) {
+        if let Some(trial) = &self.claim {
+            trial.lost_edges();
+        }
+    }
+
     /// Removes one held node, wherever it is held.
     pub(crate) fn remove_creation(&mut self, id: NodeId) -> Option<NodeRef> {
-        if let Some(at) = self.generation.iter().position(|member: &NodeRef| member.header().id == id) {
-            return Some(self.generation.swap_remove(at));
+        self.lose_creations();
+        let removed: Option<NodeRef> =
+            match self.generation.iter().position(|member: &NodeRef| member.header().id == id) {
+                Some(at) => Some(self.generation.swap_remove(at)),
+                None => self.keyed.remove(id).or_else(|| self.holdover.remove(id)),
+            };
+        if let Some(node) = removed.as_ref() {
+            crate::lifetime::support::creation_lost(node.header());
         }
-        self.keyed.remove(id).or_else(|| self.holdover.remove(id))
+        removed
     }
 
     /// The unreleased record a run, or the handover to the next run, holds for `epoch`.

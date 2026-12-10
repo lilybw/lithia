@@ -156,7 +156,7 @@ async fn effects_held_in_a_value_stop_with_it() {
     assert_eq!(*printed.get(), 1);
     rows.set(Vec::new()); // the old effects are dropped with the old value
     lithia::flush().await;
-    let _ = lithia::test::live_nodes().await; // waits for the replaced value's drop on a drop thread
+    let _ = lithia::test::live_nodes().await; // waits for the replaced value's drop
     first.set("b".to_string());
     lithia::flush().await;
     assert_eq!(*printed.get(), 1, "the dropped effect no longer reacts");
@@ -325,8 +325,10 @@ impl Drop for DropsWhere {
     }
 }
 
+/// Replaced, discarded and freed values drop on the thread that let them go, once it holds no lithia
+/// lock: here, the only worker (spec §10.3).
 #[lithia::test(flavor = "current_thread")]
-async fn a_replaced_value_drops_off_the_writing_thread() {
+async fn a_replaced_value_drops_on_the_thread_that_let_it_go() {
     let threads: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let n: SourceNode<DropsWhere> = node!(DropsWhere(threads.clone()));
     n.set(DropsWhere(threads.clone()));
@@ -349,7 +351,7 @@ async fn a_replaced_value_drops_off_the_writing_thread() {
     let here: std::thread::ThreadId = std::thread::current().id();
     let dropped: Vec<std::thread::ThreadId> = threads.lock().unwrap().clone();
     assert_eq!(dropped.len(), 4, "the written-over and the discarded value, the init value and the first item");
-    assert!(dropped.iter().all(|thread: &std::thread::ThreadId| *thread != here), "{dropped:?}");
+    assert!(dropped.iter().all(|thread: &std::thread::ThreadId| *thread == here), "{dropped:?}");
     drop((n, same, derived));
 }
 
@@ -369,18 +371,56 @@ impl Drop for Blocks {
     }
 }
 
+/// A `Drop` that blocks blocks the thread that let its value go, and no other: a value another thread
+/// lets go of meanwhile drops there at once (spec §10.3).
 #[lithia::test]
-async fn a_drop_that_blocks_holds_up_no_later_drop() {
+async fn a_drop_that_blocks_holds_up_no_drop_on_another_thread() {
     let gate: Gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     let blocked: SourceNode<Blocks> = node!(Blocks(gate.clone()));
     let drops: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
     let later: SourceNode<Counted> = node!(Counted(drops.clone()));
-    drop(blocked); // its value's drop blocks a drop thread until the gate opens
+    let started: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let entered: Arc<AtomicUsize> = started.clone();
+    // Its value's drop blocks that thread until the gate opens.
+    let blocking: std::thread::JoinHandle<()> = std::thread::spawn(move || {
+        entered.store(1, Ordering::SeqCst);
+        drop(blocked);
+    });
+    lithia_test::until(|| started.load(Ordering::SeqCst) == 1).await;
     drop(later);
-    let dropped: Result<(), tokio::time::error::Elapsed> =
-        tokio::time::timeout(Duration::from_secs(5), lithia_test::until(|| drops.load(Ordering::SeqCst) == 1)).await;
+    let dropped: bool = drops.load(Ordering::SeqCst) == 1;
     let (open, opened): &(std::sync::Mutex<bool>, std::sync::Condvar) = &gate;
     *open.lock().unwrap() = true;
     opened.notify_all();
-    assert!(dropped.is_ok(), "the later value dropped while the first drop was blocked");
+    blocking.join().unwrap();
+    assert!(dropped, "the later value dropped while the first drop was blocked");
+}
+
+/// A value whose drop writes 7 to the node it holds.
+struct WritesOnDrop(SourceNode<u32>);
+
+impl Drop for WritesOnDrop {
+    fn drop(&mut self) {
+        self.0.set(7);
+    }
+}
+
+impl PartialEq for WritesOnDrop {
+    fn eq(&self, _: &WritesOnDrop) -> bool {
+        true
+    }
+}
+
+/// A value let go of inside an `update` closure drops once the closure's write lock is released, so
+/// its `Drop` may write the node being updated (spec §10.3).
+#[lithia::test]
+async fn a_drop_inside_an_update_closure_runs_once_its_write_lock_is_released() {
+    let x: SourceNode<u32> = node!(0);
+    let mut holder: Option<SourceNode<WritesOnDrop>> = Some(node!(WritesOnDrop(x.clone())));
+    x.update(move |v: &u32| {
+        drop(holder.take()); // the last handle: its value's drop writes `x`
+        *v + 1
+    });
+    lithia::flush().await;
+    assert_eq!(*x.get(), 7);
 }

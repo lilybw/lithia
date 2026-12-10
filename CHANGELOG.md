@@ -12,13 +12,15 @@ releases carry part of 1.0.0's.
 
 v1.0.0 is the first release on crates.io, as `lithia-core`, since `lithia` is taken there; code names it
 `lithia`. From here lithia follows semantic versioning (README). Since v0.4.0, a TLA+ model of node
-lifetimes found five faults, all fixed; the open questions of v0.4.0 are decided; freeing and the sweep
-lock scale to many threads; and the spec is trimmed to what a reader of the design needs, with the
-validation cases, verification details, benchmark history and this changelog kept beside it. Versions
-are published from `nightly` by `publish.yml`, and pushes to `nightly` are no longer released.
+lifetimes found five faults, all fixed; the open questions of v0.4.0 are decided; support takes no
+process-wide lock; and the spec is trimmed to what a reader of the design needs, with the validation cases,
+verification details, benchmark history and this changelog kept beside it. Versions are published from
+`nightly` by `publish.yml`, and pushes to `nightly` are no longer released.
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 10.1, 11.4, 12 | Support is counted per node instead of found by sweeps. Each node counts its in-edges from supported nodes; settling a node changes its support under its own scheduling lock and counts the change on every node its edges reach before releasing it. Support loops that no anchor reaches are let go of by trial deletion, from the nodes a fall leaves counted only by loops, which two marks a writer spreads find. A rise from zero, a lease's end and a writer's registration settle what lags below what they raised before the handle is the caller's. No sweep lock and no process-wide state remain; a sweep's trace event becomes an operation's falls and rises and a trial's. Modelled in TLA+ (`Counted`), where the rise's walk closes a race in which a fall freed a node a returned handle reached | the ownership round, counted-support and counted-model |
+| 10.3 | Drops run on the thread that let the value go, at the first point where it holds no lithia lock, instead of on lithia's drop threads; a `Drop` that blocks blocks that thread only, and a value let go inside a closure drops once the closure returns | the ownership round, counted-support |
 | 7.6 | A diff names only the node's own sub-nodes: a bit it names past them changes no sub-node and reruns no reader, now that a whole reader tests the version slot its sub-nodes' changes set | the rc.3 optimization round, whole-version |
 | 3.7, 11.4 | An output's value is stamped under its own cell before any reader can see it, as a node's own value is; an item that changes several outputs takes a stamp for each, and its release carries the newest. An output's value was readable before its stamp was taken, so a reader could publish under an older stamp than the change it read, and a writer's `flush` could return before the nodes below had run on that reader's value | loom, checking the rc.3 optimization round's finding in lock-free-reads |
 | 4.5 | Each creation entry point with a body erases it and hands the rest to a function generic over the value type only, and the comparator `node!` picks is passed as a function pointer, so each `node!` compiles less again; no change in behaviour | the rc.3 optimization round, erased-bodies |

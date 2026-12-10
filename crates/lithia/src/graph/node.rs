@@ -429,6 +429,7 @@ impl<K: NodeValue> Drop for Node<K> {
         sched.subscribers.clear();
         sched.trace.clear();
         let generation: Vec<NodeRef> = sched.release_all();
+        let registered: bool = sched.registered;
         tokens.close();
         // Taken, not cloned: its count is one every thread on the runtime changes.
         let runtime: Option<Handle> = header.runtime.take();
@@ -449,11 +450,8 @@ impl<K: NodeValue> Drop for Node<K> {
             inputs.release(runtime.as_ref());
         }
         // A freed writer no longer supports its targets; its generation loses its creation edges.
-        for target in self.header.targets.iter().filter_map(WeakNodeRef::upgrade) {
-            crate::lifetime::support::raise(target);
-        }
+        crate::lifetime::support::writer_freed(&self.header, registered);
         detached.release(generation);
-        crate::lifetime::support::freed(&self.header);
         crate::testing::progress::bump();
     }
 }

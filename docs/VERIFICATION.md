@@ -35,7 +35,8 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 63, 47 of scheduling and 16 of lifetimes, each with its distinct states and depth in
+- Models: 90, 54 of scheduling and 36 of lifetimes, 12 of those of the counted support the engine follows
+  and the rest of the sweeps it replaced, each with its distinct states and depth in
   `docs/tla/models/counts.tsv` and a tier. The quick tier (63 rows, the small models whole and every
   larger one to a depth bound) takes 7 minutes of one worker; the 46 models of the ci tier, 4.5 million
   states in all, 35 minutes; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
@@ -59,17 +60,18 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 69, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 79, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
 - Bound: 3 in `ci.yml`, a minute or two on two threads, and 4 in `extended.yml`.
   `LOOM_MAX_PREEMPTIONS` sets it.
-- Determinism: sweeps walk in an order the graph fixes and keep their answers in marks on the nodes, the support hints (`SWEEPING`, `LET_GO`,
-  `ANY_SCOPED`) are loom statics that each execution starts fresh, and tokens that close together close
-  in epoch order. Models running side by side in one process therefore explore the same interleavings.
+- Determinism: trials and rises walk in an order the graph fixes, support keeps no process-wide state,
+  and tokens that close together close in epoch order. Models running side by side in one process therefore explore the same interleavings.
 - Fences: loom treats `SeqCst` accesses as `AcqRel` but checks `SeqCst` fences, so the store-then-load
-  handshakes between a rise or a fall and a sweep use fences (spec §10.1).
+  handshakes between a count's change and the reads that decide whether to settle use fences (spec §10.1).
+- Reference counts: loom does not see `Arc` counts, so a model that needs an order only they decide, such as
+  the absorbed rise's, holds a thread there with a value whose `Drop` waits for a flag.
 - Wakers: a pending task is parked until its waker moves it back to the queue. A thread waiting for a
   scope fails the model when every task stays parked while nothing else is under way, which is what a
   lost wakeup looks like.
@@ -93,7 +95,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Letting support flow from a target back to a writer that has parents | Case J |
 | Taking any incoming edge as support instead of the least fixpoint | Case AS |
 | Generations as anchors instead of creation edges | Case AX |
-| Trusting an "unsupported" answer at a sweep's border | Case AV |
 | Skipping a starting point that lost its support | Cases J, AK |
 | Writer edges for read-only captures | Cases AK, AY |
 | Classifying a captured container as read-only by method name | the `items.get(0)` edge test |
@@ -103,7 +104,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Holding only nodes with a body in a generation | Case BC |
 | Holding a scheduling lock while copying a parent list | the resilience-decision model deadlocks |
 | Taking a moved handle's count down before the edges exist | the `move` model |
-| Checking starting points before taking the sweep lock, which reads counts outside it | the parent-and-child and zero-crossing models |
 | Dropping a released generation, or the step's other strong references, after the step's spawns | the Case AO model |
 | Releasing a superseded run's generation before it stops | the supersede model |
 | Removing the `closed` check | Case AR |
@@ -122,7 +122,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Not checking failed parents again at a run start | the one-parent creation model |
 | Leaving the shape out of the reclaim conditions | Case BN |
 | Keeping the first creation's comparator | Case BN |
-| Checking an unread memo only at sweeps | the unread-memo edge tests, one per lost reader |
 | `settled` not following write edges, or writes without one | Case BW, the write edge tests |
 | Ending a lease only when its node goes | Case BP, the finished-block edge test |
 | Ending a lease only when its block is dropped | the disposed-block edge test |
@@ -157,10 +156,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 
 These make nothing fail, and are harmless:
 
-- Dropping the walk's references under the sweep lock: the operation context already defers the
-  sweeps those drops raise. The rule stays so that no teardown runs under the lock.
-- Leaving the holdover out of support's edges: a sweep then skips what lies past a held-over node,
-  which can only delay a let-go.
 - Starting a `changes()` stream on a ghost without checking: the stream's first item finds the ghost
   and ends.
 - Packing the share a task keeps into a runner task as well: the run goes to two tasks and still runs
@@ -174,11 +169,11 @@ These make nothing fail, and are harmless:
 the test named for it, which must fail; `--list` names them. W1–W21 cover the protocol, W9 and W11–W15 of
 them the walk cut-off, W10 the one-step end, W16–W18 the pruning of an unframed write's waves, W19–W20 the
 changes a run absorbed and W21 a commit's stamp; F1–F5 and F7 the fast path and the runs a `flush` keeps,
-C1 a reused run control, B1–B2 tokens held inline, S1–S3 support's walks, M1 a sweep's marks, R1–R4 rises
-and falls without the sweep lock, K1–K3 the wakes that end a stopped, retired or freed run, Q1–Q3 the
-comparator a node takes by default, D1–D2 the drop threads and the runtime drops run in, and P1–P8 ports: the
-filtered releases, readers of some ports, and the status and failure the reserved ports tell; N1 the
-parentheses `node!` drops from a value it keeps. Two survive,
+C1 a reused run control, B1–B2 tokens held inline, S1–S4 counted support (a rise's settling, a writer's marks,
+candidates and scoped nodes), R1–R3 its fences, trials that meet and a rise's walk, K1–K3 the wakes that end a
+stopped, retired or freed run, Q1–Q3 the comparator a node takes by default, D1–D2 where drops run and the
+runtime they run in, and P1–P8 ports: the filtered releases, readers of some ports, and the status and
+failure the reserved ports tell; N1 the parentheses `node!` drops from a value it keeps. Two survive,
 both equivalent to the original: W3 releases a write to a child linked after the write's framing, which
 waits on the written node only through an entry, run or handover of that node that releases it as well, so
 the child reads the same value whichever release comes first; F5 runs the kept share once either way.

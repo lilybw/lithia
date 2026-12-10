@@ -635,8 +635,8 @@ commits after the item is kept until the next emit.
   them in the table, which keep their counts, and on in the others;
 - with `TrustStarts` (research/rc3-optimizations, creation-sweeps), a sweep's check of a starting point
   counts a node support holds, other than the starting point, as supported, while no writer is
-  registered (the engine: while none ever was, `ANY_WRITER`): without writer edges support flows from
-  older nodes to newer ones only. Off in every model but the `MC…Trust` ones and `MCTrustWriter`;
+  registered (the engine, while it swept: while none ever was, `ANY_WRITER`): without writer edges support
+  flows from older nodes to newer ones only. Off in every model but the `MC…Trust` ones and `MCTrustWriter`;
 - disposal: the freed branch becomes ghosts, which are never anchors, then is torn down in one
   operation: support's references, bodies and generations are released, the ghosts leave their parents,
   and their members, targets and surviving descendants are swept once it ends; a node created with only
@@ -657,6 +657,10 @@ commits after the item is kept until the next emit.
   anchor added onto a rise not done waits for it; a writer's edges count from when its creation returns.
   Off in the models above `MCTrialRise` in the table,
   which keep their counts. What it found is in `research/ownership/counted-model/README.md`.
+
+The engine follows `Counted` (spec §10.1): `MCTrialRise`, `MCTrialTrial`, `MCTrialWriter` and the
+`MC…Counted` models describe its lifetimes. The models without it, the `MC…Trust` ones among them, describe
+the sweeps counted support replaced and keep their counts as their record.
 
 A sweep reads anchor counts while other threads drop handles, so it may count any anchor that fell
 during it. Not modelled: values and scheduling (in `Scheduling.tla`). The loom models and the edge

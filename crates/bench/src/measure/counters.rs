@@ -24,6 +24,10 @@ pub struct Counts {
     pub trial_released: u64,
     /// Trials that met an older one and handed it their candidates.
     pub trials_stopped: u64,
+    /// Counts that rose from zero, the nodes their walks down visited, and the most one walk visited.
+    pub rises: u64,
+    pub rise_walked: u64,
+    pub rise_most: u64,
 }
 
 static COUNTS: Mutex<Counts> = Mutex::new(Counts {
@@ -37,6 +41,9 @@ static COUNTS: Mutex<Counts> = Mutex::new(Counts {
     trial_walked: 0,
     trial_released: 0,
     trials_stopped: 0,
+    rises: 0,
+    rise_walked: 0,
+    rise_most: 0,
 });
 
 /// Counts lithia's events from now on; call once, before any node exists.
@@ -58,7 +65,8 @@ impl Counts {
         let per = |total: u64, count: u64| -> f64 { if count == 0 { 0.0 } else { total as f64 / count as f64 } };
         format!(
             "counters {case}: sweeps {} from {} starting points, {} walked ({:.1} each), {} let go; falls {}, \
-             candidates {} ({:.2}% of falls); trials {}, {} walked ({:.1} each), {} let go, {} stopped by another",
+             candidates {} ({:.2}% of falls); trials {}, {} walked ({:.1} each), {} let go, {} stopped by another; \
+             rises {}, {} walked ({:.1} each, at most {})",
             self.sweeps,
             self.sweep_starts,
             self.sweep_walked,
@@ -72,6 +80,10 @@ impl Counts {
             per(self.trial_walked, self.trials),
             self.trial_released,
             self.trials_stopped,
+            self.rises,
+            self.rise_walked,
+            per(self.rise_walked, self.rises),
+            self.rise_most,
         )
     }
 }
@@ -96,6 +108,9 @@ impl<S: tracing::Subscriber> Layer<S> for Counting {
             "lithia: falls" => {
                 counts.falls += value("falls");
                 counts.candidates += value("candidates");
+                counts.rises += value("rises");
+                counts.rise_walked += value("rise_walked");
+                counts.rise_most = counts.rise_most.max(value("rise_most"));
             }
             "lithia: trial" => {
                 counts.trials += 1;

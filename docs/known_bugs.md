@@ -25,10 +25,12 @@ None.
 
 ## Performance
 
-- One process-wide lock serialises sweeps that may let go of nodes: on a 16-core Ryzen 9 7950X3D, 32
-  threads each sweeping 2 000 effects that stay alive spend 24 of 29 ms waiting for each other
-  (`docs/BENCHMARKS.md`). Where a sweep frees, most of its time was tokio's blocking pool, which deferred
-  drops no longer use. Rises and falls that change nothing take no lock.
+- A rise from zero walks every supported node below what it raised, looking for nodes whose support lags
+  their count (spec §10.1), whether or not any crossing is under way. A clone or `accessor()` of a handle-less
+  node that support holds therefore walks its whole downstream: `helper(&hub.accessor())` on a derived hub
+  with 20 000 children walks 20 001 nodes each time (the ignored edge test
+  `a_temporary_anchor_on_a_supported_node_walks_little`). A mark on each node whose crossing's cascade is
+  still under way would let the walk stop where none is; it is to be modelled before it is built.
 - Creating children on one hub that many threads share grows 40 times by 32 threads: each takes the
   hub's scheduling lock to subscribe.
 - A creation costs ten times as much on each of 32 threads as on one, though it takes no lithia lock;
@@ -44,7 +46,7 @@ None.
   compiled only for loom or cannot change what lithia does (`VERIFICATION.md` names the groups). Of
   the rest, 160 survive the tests (review of 2026-11-27). Most are protocol and lifetime paths that
   only particular interleavings reach: supersession with handovers, cut reruns, creator gating and its
-  two resume paths, children linked while a parent runs or is disposed, sweeps deferred to an
+  two resume paths, children linked while a parent runs or is disposed, settling deferred to an
   operation's end, `settled`'s quiet checks between steps. The TLA+ and loom models check those paths;
   cargo-mutants runs neither. Of 11 such mutants run against the loom models at two preemptions, 5
   fail a model. The others no test tells apart: `LITHIA_RERUN_RATE` and

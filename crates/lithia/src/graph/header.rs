@@ -7,7 +7,7 @@ use std::any::TypeId;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicUsize, Mutex};
+use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex};
 use tokio::runtime::Handle;
 
 #[allow(unused_imports)]
@@ -153,8 +153,14 @@ pub(crate) struct Lifetime {
     pub(crate) captured: AtomicUsize,
     /// Self-reference while support holds the node.
     pub(crate) support: Mutex<Option<NodeRef>>,
-    /// Support let go of the node, which an anchor's return or a new writer may hold again.
-    pub(crate) let_go: AtomicBool,
+    /// Support edges into the node from supported nodes, as a signed count (spec §10.1).
+    pub(crate) edges: AtomicU64,
+    /// Parents that block the node: scoped or blocked, with no outside handle (spec §10.2); signed.
+    pub(crate) blocked: AtomicU64,
+    /// `crate::lifetime::support::flags`: whether it is supported and blocks, and its loop marks.
+    pub(crate) flags: AtomicU32,
+    /// The trial that has claimed the node, for an increment to flag; a leaf lock (spec §10.1).
+    pub(crate) trial: Mutex<Option<Arc<crate::lifetime::support::Trial>>>,
     /// Set by `.scoped()`: only the node's own handles support it.
     pub(crate) scoped: AtomicBool,
     /// Whether support holds the node while an anchor reaches it: a top-level node with parents.
@@ -165,8 +171,6 @@ pub(crate) struct Lifetime {
     pub(crate) writers: Mutex<Vec<WeakNodeRef>>,
     /// The lease of an async source block's `move` captures, ended once the block stops for good.
     pub(crate) lease: Mutex<Option<SharedLease>>,
-    /// What the last search under the sweep lock found of the node, and which search it was.
-    pub(crate) mark: crate::lifetime::support::Mark,
 }
 
 /// A keyed node's identity beyond its shape, and the state its creator decides it by.

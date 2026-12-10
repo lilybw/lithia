@@ -135,11 +135,16 @@ impl<K: NodeValue> Node<K> {
             }
             diag::ghost_read(header.site, header.shape.disposed);
         }
-        let _guard: ClosureGuard = ClosureGuard::enter();
-        self.value.with(|value: Option<&K>| match value {
-            Some(value) => f(value),
-            None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
-        })
+        let read: R = {
+            let _guard: ClosureGuard = ClosureGuard::enter();
+            self.value.with(|value: Option<&K>| match value {
+                Some(value) => f(value),
+                None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
+            })
+        };
+        // What the closure let go of drops once the value is no longer borrowed (spec §10.3).
+        crate::lifetime::drops::run_gathered();
+        read
     }
 
     /// Applies a write to a source node: a run whose only item is the new value (spec §6.1).
@@ -395,8 +400,8 @@ fn take_moved<K: NodeValue>(node: &Place<K>, count: &HandleCount, writes: bool, 
     }
 }
 
-/// Releases a handle; dropping the last anchoring handle starts a sweep, and the last captured
-/// one may leave a memo unread (spec §12).
+/// Releases a handle; dropping the last anchoring handle may settle its node (spec §10.1), and the
+/// last captured one may leave a memo unread (spec §12).
 fn drop_ref<K: NodeValue>(node: &Place<K>, count: &HandleCount, anchoring: bool) {
     let header: &Header = node.header();
     if count.internal.load(Ordering::Relaxed) {
@@ -412,8 +417,11 @@ fn drop_ref<K: NodeValue>(node: &Place<K>, count: &HandleCount, anchoring: bool)
     }
     let last: bool = anchoring && {
         let before: usize = header.lifetime.anchors.fetch_sub(1, Ordering::SeqCst);
-        debug_assert!(before > 0, "lithia: a handle dropped an anchor it did not hold");
-        before == 1
+        debug_assert!(
+            before & !crate::lifetime::support::RISING > 0,
+            "lithia: a handle dropped an anchor it did not hold"
+        );
+        before & !crate::lifetime::support::RISING == 1
     };
     if last {
         crate::lifetime::support::raise_fallen(node.erased());

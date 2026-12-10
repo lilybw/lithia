@@ -133,7 +133,7 @@ impl<K: NodeValue> RunFuture<K> {
     /// Polls the run once; `held`, a strong reference to its node that the caller holds across the
     /// poll, spares it an upgrade (spec §10.1).
     pub(crate) fn poll_with(&mut self, cx: &mut Context<'_>, held: Option<&NodeRef>) -> Poll<()> {
-        // The poll's deferred drops are queued together when it ends (spec §10.3).
+        // The poll's deferred drops run together when it ends (spec §10.3).
         let _drops: crate::lifetime::drops::DropBatch = crate::lifetime::drops::gather();
         // A run task runs the ready runs its step hands it next (spec §11.4, step 4); a run it
         // polls that way opens nothing of its own.

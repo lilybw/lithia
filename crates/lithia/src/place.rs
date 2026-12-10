@@ -93,11 +93,16 @@ impl<K: NodeValue> Place<K> {
                 if ghost_check(header).is_err() {
                     panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site);
                 }
-                let _guard: ClosureGuard = ClosureGuard::enter();
-                cell.value.with(|value: Option<&K>| match value {
-                    Some(value) => f(value),
-                    None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
-                })
+                let read: R = {
+                    let _guard: ClosureGuard = ClosureGuard::enter();
+                    cell.value.with(|value: Option<&K>| match value {
+                        Some(value) => f(value),
+                        None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
+                    })
+                };
+                // What the closure let go of drops once the value is no longer borrowed (spec §10.3).
+                crate::lifetime::drops::run_gathered();
+                read
             }
         }
     }
