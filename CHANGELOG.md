@@ -19,6 +19,8 @@ are published from `nightly` by `publish.yml`, and pushes to `nightly` are no lo
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 11.4 | A node's subscribers are one list in id order, a removed one marked and pruned by the next walk, the list compacted once half its entries are removed; no change in behaviour | the rc.3 optimization round, subscriber-list |
+| 11.4 | The children a release gathers from every subscriber are allocated once, at the count of subscribers listed; no change in behaviour | the rc.3 optimization round, children-reserve |
 | 7.6, 11.4 | A write to a source node with sub-nodes frames and releases only the children that read a sub-node it changed, first and when framed again, so a write to one of many sub-nodes no longer visits every reader; a write to any other node with sub-nodes tells its status and reaches every child. Modelled in TLA+ (`ParentFilter`, `WritesReachReaders`) | the rc.3 optimization round, subnode-readers |
 | 7.6 | A child that reads every value sub-node of its parent takes the parent's version instead of testing each sub-node's stamp; no change in behaviour | the rc.3 optimization round, whole-version |
 | 7.6, 11.4 | A source node's writes tell no status, since its status changes only at its disposal, and a status of the kind last told, other than `Failed`, is found unchanged without the lock that keeps what was told; §11.4 names that lock | the rc.3 optimization round, tell-on-change |
