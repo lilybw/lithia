@@ -208,7 +208,7 @@ fn meshes() -> Row {
     }
 }
 
-/// Per-item effects recreated on every run, each replaced value dropped on the blocking pool.
+/// Per-item effects recreated on every run; each replaced value drops on the thread that replaced it.
 fn drop_churn() -> Row {
     const ROWS: usize = 100;
     const RERUNS: u64 = 100;
@@ -286,11 +286,11 @@ fn handle_clone() -> Row {
     }
 }
 
-/// Creating effects without handles, which support holds, and one sweep letting go of all of them.
-fn creation_and_sweep() -> Row {
+/// Creating effects without handles, which support holds, and one hub drop letting go of all of them.
+fn creation_and_letting_go() -> Row {
     const COUNT: u64 = 10_000;
     let rt: tokio::runtime::Runtime = runtime(2);
-    let (bound, held, sweep, freed): (Duration, Duration, Duration, Duration) = rt.block_on(lithia_task(async {
+    let (bound, held, let_go, freed): (Duration, Duration, Duration, Duration) = rt.block_on(lithia_task(async {
         let a: SourceNode<u64> = workloads::source(0);
         let start: Instant = Instant::now();
         let kept: Vec<DerivedNode<()>> = watchers(&a, COUNT);
@@ -303,29 +303,29 @@ fn creation_and_sweep() -> Row {
         let held: Duration = start.elapsed();
         lithia::flush().await;
         let start: Instant = Instant::now();
-        drop(hub); // one sweep lets go of every watcher
-        let sweep: Duration = start.elapsed();
+        drop(hub); // its fall lets go of every watcher
+        let let_go: Duration = start.elapsed();
         let hub: SourceNode<u64> = workloads::source(0);
         let scoped: Vec<DerivedNode<()>> =
             (0..COUNT).map(|_: u64| -> DerivedNode<()> { watcher(&hub).scoped() }).collect();
         lithia::flush().await;
         let start: Instant = Instant::now();
-        drop(scoped); // the same watchers freed by their handles, with no sweep
+        drop(scoped); // the same watchers freed by their handles, with nothing for support to let go of
         let freed: Duration = start.elapsed();
         drop(hub);
-        (bound, held, sweep, freed)
+        (bound, held, let_go, freed)
     }));
     Row {
-        name: "Creation and sweeps",
+        name: "Creation and letting go",
         result: format!(
             "creating a bound effect {}, one held by support {}; dropping the hub's handle lets go of {} watchers and frees them in {}, against {} to free as many scoped watchers by their handles",
             per(bound, COUNT),
             per(held, COUNT),
             COUNT,
-            per(sweep, 1),
+            per(let_go, 1),
             per(freed, 1)
         ),
-        informs: "The cost of support at creation and of a sweep over a hub's downstream (10.1)",
+        informs: "The cost of support at creation and of letting go of a hub's downstream (10.1)",
     }
 }
 
@@ -343,7 +343,7 @@ fn rebuilding(children: usize, rounds: u64) -> Duration {
     }))
 }
 
-/// A rerun that rebuilds its children: release of the old generation and its sweep.
+/// A rerun that rebuilds its children: the release of the old generation, which frees it.
 fn rebuild_children() -> Row {
     const CHILDREN: usize = 100;
     const ROUNDS: u64 = 50;
@@ -406,7 +406,7 @@ fn last_handle_drops() -> Row {
     }
 }
 
-/// Values `equals` discards and replaced strings, which drop inline rather than on the blocking pool.
+/// Values `equals` discards and replaced strings, which drop where they are let go rather than gathered.
 fn discarded_values() -> Row {
     const ROUNDS: u64 = 2_000;
     const WRITES: u64 = 20_000;
@@ -439,7 +439,7 @@ fn discarded_values() -> Row {
             per(equal, WRITES),
             per(strings, WRITES)
         ),
-        informs: "Which drops stay off the blocking pool (10.3)",
+        informs: "Which drops run where they are let go rather than gathered (10.3)",
     }
 }
 
@@ -470,7 +470,7 @@ fn main() {
         ("drop-churn", drop_churn),
         ("rerun-rates", rerun_rates),
         ("handles", handle_clone),
-        ("creation", creation_and_sweep),
+        ("creation", creation_and_letting_go),
         ("rebuild", rebuild_children),
         ("last-handle", last_handle_drops),
         ("keyed", keyed_rows),

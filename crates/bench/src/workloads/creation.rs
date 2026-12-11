@@ -25,7 +25,7 @@ pub async fn create(case: &'static Case) -> Stats {
 }
 
 /// Makes a node, held by support alone, that creates `children` effects reading `k` on every run of
-/// `tick`: each write releases a generation of children and sweeps it.
+/// `tick`: each write releases the last run's generation of children, which frees them.
 pub fn rebuilder(tick: &SourceNode<u64>, k: &SourceNode<u64>, children: usize) {
     node!(|tick| {
         let _ = tick.get();

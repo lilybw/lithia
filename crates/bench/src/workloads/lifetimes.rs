@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Lifetimes (spec §10): effects held by their handles or by support, the sweep that lets go of a
-//! hub's effects when its last handle drops, last-handle drops on supported nodes, and freeing.
+//! Lifetimes (spec §10): effects held by their handles or by support, letting go of a hub's effects
+//! when its last handle drops, last-handle drops on supported nodes, and freeing.
 
 use super::graphs::{Mesh, copy};
 use super::{Node, source};
@@ -26,7 +26,7 @@ pub fn watchers(hub: &SourceNode<u64>, count: u64) -> Vec<DerivedNode<()>> {
 }
 
 /// `count` effects reading `hub`, and `keep` if given, whose handles are dropped at once, so support
-/// holds them: a sweep of `hub` lets go of them, unless an anchored `keep` holds them.
+/// holds them: dropping `hub` lets go of them, unless an anchored `keep` holds them.
 pub fn supported(hub: &SourceNode<u64>, keep: Option<&SourceNode<u64>>, count: u64) {
     match keep {
         Some(keep) => {
@@ -50,7 +50,7 @@ pub fn sources(count: u64) -> Vec<SourceNode<u64>> {
 }
 
 /// The mean time, per body, of `drops` last-handle drops on a node support still holds, from `bodies`
-/// bodies at once: `helper(&x.accessor())`, a sweep that ends at once.
+/// bodies at once: `helper(&x.accessor())`, a rise that visits `x` alone and a fall that settles nothing.
 pub async fn last_handle_drops(bodies: usize, drops: u64) -> Duration {
     let total: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
     let mut triggers: Vec<SourceNode<u64>> = Vec::new();
@@ -64,7 +64,7 @@ pub async fn last_handle_drops(bodies: usize, drops: u64) -> Duration {
             if *trigger.get() > 0 {
                 let start: Instant = Instant::now();
                 for _ in 0..*drops {
-                    drop(m.accessor()); // anchors `m` and lets go: a sweep that ends at once
+                    drop(m.accessor()); // anchors `m` and lets go: a rise and a fall that change nothing
                 }
                 total.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
             }
@@ -86,7 +86,7 @@ pub async fn last_handle_drops(bodies: usize, drops: u64) -> Duration {
 pub enum Drops {
     /// All at once.
     Together,
-    /// One at a time, so no two sweeps overlap.
+    /// One at a time, so no two drops overlap.
     Turns,
 }
 
@@ -114,9 +114,9 @@ pub async fn hubs(tasks: usize, watchers: u64, kept: bool, drops: Drops) -> (Vec
                     if drops == Drops::Turns { Some(turns.lock().await) } else { None };
                 let start: Instant = Instant::now();
                 drop(hub);
-                let sweep: Duration = start.elapsed();
+                let dropped: Duration = start.elapsed();
                 drop(turn);
-                times.lock().unwrap().push((create, sweep));
+                times.lock().unwrap().push((create, dropped));
                 barrier.wait().await;
                 drop(keep); // the kept effects go now, unmeasured
                 lithia::flush().await;
@@ -134,7 +134,7 @@ pub async fn hubs(tasks: usize, watchers: u64, kept: bool, drops: Drops) -> (Vec
 }
 
 /// `cycles` times: a hub and 10 effects support holds on it created, flushed, and the hub dropped,
-/// which sweeps and frees them.
+/// which lets go of them and frees them.
 pub async fn churn(cycles: u64) {
     for _ in 0..cycles {
         let hub: SourceNode<u64> = source(0);
