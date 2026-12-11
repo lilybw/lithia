@@ -11,7 +11,7 @@ use crate::sync::MutexGuard;
 #[allow(unused_imports)]
 use super::node::*;
 use crate::Site;
-use crate::access::ports::PortSet;
+use crate::access::sub_nodes::SubNodeSet;
 use crate::expand::keyed::KeyedSet;
 use crate::graph::epoch::{Epoch, Epochs};
 use crate::graph::ids::{EpochId, NodeId, RunId, Stamp};
@@ -80,8 +80,8 @@ pub(crate) struct Wave {
     pub(crate) epoch: std::sync::Weak<Epoch>,
     pub(crate) id: EpochId,
     pub(crate) stamp: Stamp,
-    /// The ports the write changed: framed again, it reaches the readers its release reached.
-    pub(crate) ports: PortSet,
+    /// The sub-nodes the write changed: framed again, it reaches the readers its release reached.
+    pub(crate) sub_nodes: SubNodeSet,
     /// A link or a seed framed it again: never again, though it stays listed while under way.
     pub(crate) reframed: bool,
 }
@@ -220,7 +220,7 @@ impl Sched {
                     epoch: wave.epoch.clone(),
                     id: wave.id,
                     stamp: wave.stamp,
-                    ports: wave.ports,
+                    sub_nodes: wave.sub_nodes,
                     reframed: true,
                 });
             }
@@ -331,8 +331,8 @@ impl Sched {
     }
 
     /// The live subscribers reading any of `changed`, as `children` gathers them (spec §7.6).
-    pub(crate) fn children_reading(&mut self, changed: PortSet) -> Children {
-        if changed == PortSet::ALL { self.subscribers.live() } else { self.subscribers.reading(changed) }
+    pub(crate) fn children_reading(&mut self, changed: SubNodeSet) -> Children {
+        if changed == SubNodeSet::ALL { self.subscribers.live() } else { self.subscribers.reading(changed) }
     }
 
     /// Whether any run work is pending or in flight.
@@ -623,10 +623,10 @@ pub(crate) struct Subscribers {
     removed: usize,
 }
 
-/// A subscriber, and the ports it reads of this node: every port unless it reads only some (spec §7.6).
+/// A subscriber, and the sub-nodes it reads of this node: every one unless it reads only some (spec §7.6).
 pub(crate) struct Subscriber {
     pub(crate) child: WeakNodeRef,
-    pub(crate) reads: PortSet,
+    pub(crate) reads: SubNodeSet,
 }
 
 impl Subscribers {
@@ -634,7 +634,7 @@ impl Subscribers {
         Subscribers { list: smallvec::SmallVec::new_const(), removed: 0 }
     }
 
-    pub(crate) fn insert(&mut self, id: NodeId, child: WeakNodeRef, reads: PortSet) {
+    pub(crate) fn insert(&mut self, id: NodeId, child: WeakNodeRef, reads: SubNodeSet) {
         let child: Subscriber = Subscriber { child, reads };
         // Children are linked as they are created, so ids mostly arrive in order and go last.
         if self.list.last().is_none_or(|(last, _): &(NodeId, Option<Subscriber>)| *last < id) {
@@ -724,7 +724,7 @@ impl Subscribers {
 
     /// The live subscribers in id order that read any of `changed`, tested before they are upgraded;
     /// freed ones among them and removed ones are pruned (spec §7.6). Not sized: the readers are not counted.
-    pub(crate) fn reading(&mut self, changed: PortSet) -> Children {
+    pub(crate) fn reading(&mut self, changed: SubNodeSet) -> Children {
         let mut out: Children = Children::new();
         self.keep(|entry: &mut Option<Subscriber>| -> bool {
             let Some(subscriber) = entry else {
@@ -769,7 +769,7 @@ mod tests {
                 epoch: Arc::downgrade(epoch),
                 id: epoch.id,
                 stamp: Stamp::NONE,
-                ports: PortSet::ALL,
+                sub_nodes: SubNodeSet::ALL,
                 reframed: false,
             });
         }
@@ -832,7 +832,7 @@ mod tests {
         let mut subscribers: Subscribers = Subscribers::new();
         let ids: Vec<NodeId> = (0..COUNT).map(|_: usize| crate::graph::ids::next_node_id()).collect();
         for id in &ids {
-            subscribers.insert(*id, dangling(), PortSet::ALL);
+            subscribers.insert(*id, dangling(), SubNodeSet::ALL);
         }
         // Every other one, from the end: marked, and compacted before marks outnumber the rest.
         for id in ids.iter().rev().step_by(2) {
@@ -842,7 +842,7 @@ mod tests {
         assert!(!subscribers.remove(ids[COUNT - 1]), "removed twice");
         assert!(subscribers.list.len() <= COUNT, "{} entries", subscribers.list.len());
         // A removed id linked again takes its place back.
-        subscribers.insert(ids[COUNT - 1], dangling(), PortSet::ALL);
+        subscribers.insert(ids[COUNT - 1], dangling(), SubNodeSet::ALL);
         assert!(subscribers.remove(ids[COUNT - 1]));
         assert!(!subscribers.is_empty());
         // Freed children are pruned as the live ones are taken.
@@ -852,17 +852,17 @@ mod tests {
 
     #[test]
     fn a_change_visits_only_the_subscribers_reading_it() {
-        use crate::access::ports::Port;
+        use crate::access::sub_nodes::SubNode;
         let mut subscribers: Subscribers = Subscribers::new();
         let [a, b, c, d]: [NodeId; 4] = std::array::from_fn(|_: usize| crate::graph::ids::next_node_id());
-        subscribers.insert(a, dangling(), Port::value(0).into());
-        subscribers.insert(b, dangling(), Port::value(1).into());
-        subscribers.insert(c, dangling(), PortSet::ALL);
-        subscribers.insert(d, dangling(), Port::value(1).into());
+        subscribers.insert(a, dangling(), SubNode::value(0).into());
+        subscribers.insert(b, dangling(), SubNode::value(1).into());
+        subscribers.insert(c, dangling(), SubNodeSet::ALL);
+        subscribers.insert(d, dangling(), SubNode::value(1).into());
         assert!(subscribers.remove(d) && ids(&subscribers).contains(&d), "marked, not yet dropped");
-        // Visiting prunes a freed subscriber; one reading only unchanged ports is not visited, so it stays;
+        // Visiting prunes a freed subscriber; one reading only unchanged sub-nodes is not visited, so it stays;
         // a removed one goes in the same walk.
-        assert!(subscribers.reading(Port::value(0).into()).is_empty());
+        assert!(subscribers.reading(SubNode::value(0).into()).is_empty());
         assert_eq!(ids(&subscribers), vec![b]);
         assert!(!subscribers.is_empty());
         assert!(subscribers.live().is_empty() && subscribers.is_empty());
@@ -874,7 +874,7 @@ mod tests {
         let (a, b, c): (NodeId, NodeId, NodeId) =
             (crate::graph::ids::next_node_id(), crate::graph::ids::next_node_id(), crate::graph::ids::next_node_id());
         for id in [c, a, b] {
-            subscribers.insert(id, dangling(), PortSet::ALL);
+            subscribers.insert(id, dangling(), SubNodeSet::ALL);
         }
         assert_eq!(ids(&subscribers), vec![a, b, c]);
         assert!(subscribers.remove(b) && !subscribers.remove(b));
@@ -903,7 +903,7 @@ mod tests {
             let mut subscribers: Subscribers = Subscribers::new();
             for node in &nodes[..count] {
                 let strong: NodeRef = node.__lithia_node().0;
-                subscribers.insert(crate::graph::ids::next_node_id(), Arc::downgrade(&strong), PortSet::ALL);
+                subscribers.insert(crate::graph::ids::next_node_id(), Arc::downgrade(&strong), SubNodeSet::ALL);
             }
             let live: Children = subscribers.live();
             assert_eq!(live.len(), count);
@@ -914,7 +914,7 @@ mod tests {
         let mut subscribers: Subscribers = Subscribers::new();
         let linked: Vec<NodeId> = (0..8).map(|_: usize| crate::graph::ids::next_node_id()).collect();
         for (id, node) in linked.iter().zip(&nodes) {
-            subscribers.insert(*id, Arc::downgrade(&node.__lithia_node().0), PortSet::ALL);
+            subscribers.insert(*id, Arc::downgrade(&node.__lithia_node().0), SubNodeSet::ALL);
         }
         assert!(linked[..3].iter().all(|id: &NodeId| subscribers.remove(*id)));
         assert_eq!((subscribers.list.len(), subscribers.len()), (8, 5));

@@ -4,7 +4,7 @@
 //! Framing, releases and deciding an entry: run, settle, join a run, or cut (spec §7.1–§7.4).
 
 use super::*;
-use crate::graph::ports::Ports;
+use crate::graph::sub_nodes::SubNodes;
 
 /// Failures of a node's parents that fail it in turn.
 pub(super) type Causes = Vec<Arc<Failure>>;
@@ -108,9 +108,9 @@ pub(super) fn release_children(
             let mut guard: SchedGuard<'_> = header.lock_sched();
             let sched: &mut Sched = &mut guard;
             let index: Option<usize> = header.parent_index(from);
-            // A child that reads only some of a parent's ports takes only their change (spec §7.6).
-            let stamp: Stamp = match (header.ports.as_deref(), index) {
-                (Some(ports), Some(index)) => ports.stamp_for(index, carry.stamp, sched.ran_at),
+            // A child that reads only some of a parent's sub-nodes takes only their change (spec §7.6).
+            let stamp: Stamp = match (header.sub_nodes.as_deref(), index) {
+                (Some(sub_nodes), Some(index)) => sub_nodes.stamp_for(index, carry.stamp, sched.ran_at),
                 _ => carry.stamp,
             };
             let entry: Option<&mut Entry> = match (index, carry.uncounted) {
@@ -192,15 +192,15 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
     holds.then_some(causes)
 }
 
-/// Whether a parent's version, or that of the ports read of it, is newer than `ran_at`, the start of
+/// Whether a parent's version, or that of the sub-nodes read of it, is newer than `ran_at`, the start of
 /// the node's last run.
 pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
     let parents: MutexGuard<'_, Option<Parents>> = node.header().parents.lock();
-    let ports: Option<&Ports> = node.header().ports.as_deref();
+    let sub_nodes: Option<&SubNodes> = node.header().sub_nodes.as_deref();
     parents.as_ref().is_some_and(|list: &Parents| {
         list.iter().enumerate().any(|(index, parent): (usize, &NodeRef)| {
             let version: Stamp = parent.header().version.load(Ordering::SeqCst);
-            ports.map_or(version, |ports: &Ports| ports.stamp_for(index, version, ran_at)) > ran_at
+            sub_nodes.map_or(version, |sub_nodes: &SubNodes| sub_nodes.stamp_for(index, version, ran_at)) > ran_at
         })
     })
 }
@@ -401,8 +401,8 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             hold: Some(node.clone()),
             children: sched.children(),
             epoch: entry.epoch.id,
-            // A node with ports tells a changed status with the release; a run in its first poll is
-            // passing through `Pending` (spec §7.6, Reserved ports).
+            // A node with sub-nodes tells a changed status with the release; a run in its first poll is
+            // passing through `Pending` (spec §7.6, Status stamps).
             carry: entry
                 .carry
                 .max(node.header().tell(|| sched.run.as_ref().is_none_or(|slot: &RunSlot| slot.shared.first_done()))),

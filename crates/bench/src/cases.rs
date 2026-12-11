@@ -21,11 +21,11 @@ pub const WORK: u64 = 20_000;
 pub const WIDTHS: [u64; 7] = [10, 30, 100, 300, 1_000, 3_000, 10_000];
 /// Rounds per node in each point of the `work` series, over `PARALLEL` nodes.
 pub const ROUNDS: [u64; 9] = [0, 2_500, 5_000, 7_500, 10_000, 12_500, 15_000, 17_500, 20_000];
-/// Fields of the store in the store cases and outputs of the node in `cell`: lithia's value ports.
+/// Fields of the store in the store cases and outputs of the node in `cell`: lithia's sub-nodes.
 pub const FIELDS: usize = 32;
 /// Nodes reading each field in the store cases and each output in `cell`.
 pub const READERS: u64 = 4;
-/// Fields in each point of the `fields` series, one reader each; 62 is lithia's most value ports.
+/// Fields in each point of the `fields` series, one reader each; 62 is lithia's most sub-nodes.
 pub const FIELD_COUNTS: [u64; 7] = [1, 2, 4, 8, 16, 32, 62];
 /// Stores, each with its synchronizer, made and let go of per iteration in `write-loop`.
 pub const STORES: u64 = 1_000;
@@ -81,7 +81,7 @@ pub static CASES: [Case; 15] = [
     },
     Case {
         name: "store",
-        what: "Write one of a store's 32 fields, a different one each time, then read the 128 nodes that each read one field (4 per field). Each library's own store: lithia's value ports, Leptos's and Dioxus's stores indexed by field, Sycamore's selectors.",
+        what: "Write one of a store's 32 fields, a different one each time, then read the 128 nodes that each read one field (4 per field). Each library's own store: lithia's sub-nodes, Leptos's and Dioxus's stores indexed by field, Sycamore's selectors.",
         expected: |i: u64| -> u64 { store_sum(i, FIELDS as u64, READERS) },
     },
     Case {
@@ -106,7 +106,7 @@ pub static CASES: [Case; 15] = [
     },
     Case {
         name: "cell",
-        what: "Write a source, then read the 128 readers of a node computing 32 outputs from it, of which one changes per write. lithia's outputs are value ports; the others project each output of a memo.",
+        what: "Write a source, then read the 128 readers of a node computing 32 outputs from it, of which one changes per write. lithia's outputs are sub-nodes; the others project each output of a memo.",
         expected: |i: u64| -> u64 { cell_sum(i, FIELDS as u64, READERS) },
     },
     Case {

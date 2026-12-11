@@ -10,7 +10,7 @@ pub mod graphs;
 pub mod lifetimes;
 #[cfg(feature = "outputs")]
 pub mod outputs;
-pub mod ports;
+pub mod sub_nodes;
 pub mod work;
 pub mod writes;
 
@@ -27,7 +27,7 @@ pub const LIBRARY: Library = Library {
     name: "lithia",
     package: "lithia-core",
     version: env!("LITHIA_BENCH_VERSION_LITHIA_CORE"),
-    api: "SourceNode and DerivedNode from node!; a store's fields and a cell's outputs are value ports (spec §7.6)",
+    api: "SourceNode and DerivedNode from node!; a store's fields and a cell's outputs are sub-nodes (spec §7.6)",
     how: "as #[lithia::main] runs it: a lithia scope in block_on on a multi-threaded tokio runtime with a worker per \
           logical core; flush() after each write, then every leaf is read",
 };
@@ -40,7 +40,7 @@ pub fn run(case: &'static Case, workers: Option<usize>) -> Stats {
 /// Runs one point of a harness series, `width` nodes and `rounds` of work, as [`run`] runs a case.
 pub fn point(series: &Series, width: u64, rounds: u64, workers: Option<usize>) -> Stats {
     match series.name {
-        "fields" => lithia::__private::block_on_main(main_runtime(workers), ports::fields_series(width)),
+        "fields" => lithia::__private::block_on_main(main_runtime(workers), sub_nodes::fields_series(width)),
         _ => lithia::__private::block_on_main(main_runtime(workers), work::parallel(width, rounds)),
     }
 }
@@ -53,12 +53,12 @@ async fn harness_case(case: &'static Case) -> Stats {
         "tree" => graphs::tree_case(case).await,
         "avoidable" => graphs::avoidable(case).await,
         "create" => creation::create(case).await,
-        "store" => ports::store::<FIELDS>(case.name, case.expected, READERS).await,
-        "store-all" => ports::store_all::<FIELDS>(case).await,
-        "store-split" => ports::store_split::<FIELDS>(case).await,
-        "store-projections" => ports::store_projections::<FIELDS>(case).await,
-        "store-create" => ports::store_create::<FIELDS>(case).await,
-        "cell" => ports::cell::<FIELDS>(case).await,
+        "store" => sub_nodes::store::<FIELDS>(case.name, case.expected, READERS).await,
+        "store-all" => sub_nodes::store_all::<FIELDS>(case).await,
+        "store-split" => sub_nodes::store_split::<FIELDS>(case).await,
+        "store-projections" => sub_nodes::store_projections::<FIELDS>(case).await,
+        "store-create" => sub_nodes::store_create::<FIELDS>(case).await,
+        "cell" => sub_nodes::cell::<FIELDS>(case).await,
         #[cfg(feature = "outputs")]
         "store-outputs" => outputs::store_outputs(case).await,
         #[cfg(feature = "outputs")]

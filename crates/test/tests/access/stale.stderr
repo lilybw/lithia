@@ -1,4 +1,4 @@
-error: lithia's lithion access is now "7aab4fe8", not "00000000": review what changed in lithia's src/access, then name the new hash
+error: lithia's lithion access is now "1333599d", not "00000000": review what changed in lithia's src/access, then name the new hash
  --> tests/access/stale.rs:5:1
   |
 5 | lithia::__lithion_access!("00000000");

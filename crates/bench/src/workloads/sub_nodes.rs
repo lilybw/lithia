@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Stores and cells on value ports (spec §7.6), reached as lithion reaches them: a write to one field
-//! reruns only that field's readers. They measure what ports save, and what they cost, against plain nodes.
+//! Stores and cells on sub-nodes (spec §7.6), reached as lithion reaches them: a write to one field
+//! reruns only that field's readers. They measure what sub-nodes save, and what they cost, against plain nodes.
 
 use super::graphs::follow;
 use super::{Node, sum};
@@ -10,47 +10,49 @@ use crate::cases::{self, Case, READERS};
 use crate::measure::{self, Stats};
 use lithia::{DerivedNode, Readable, SourceNode, node};
 
-lithia::__lithion_access!("7aab4fe8");
-use lithia_access::{Options, Port, PortSet};
+lithia::__lithion_access!("1333599d");
+use lithia_access::{Options, SubNode, SubNodeSet};
 
-/// The ports in which two stores differ: one per field.
-fn differs<const N: usize>(old: &[u64; N], new: &[u64; N]) -> PortSet {
-    (0..N).filter(|f: &usize| old[*f] != new[*f]).fold(PortSet::EMPTY, |set: PortSet, f: usize| set.with(field(f)))
+/// The sub-nodes in which two stores differ: one per field.
+fn differs<const N: usize>(old: &[u64; N], new: &[u64; N]) -> SubNodeSet {
+    (0..N)
+        .filter(|f: &usize| old[*f] != new[*f])
+        .fold(SubNodeSet::EMPTY, |set: SubNodeSet, f: usize| set.with(field(f)))
 }
 
-fn field(f: usize) -> Port {
-    Port::value(u8::try_from(f).expect("at most 62 fields"))
+fn field(f: usize) -> SubNode {
+    SubNode::value(u8::try_from(f).expect("at most 62 fields"))
 }
 
-fn ported<const N: usize>(options: Options<[u64; N]>) -> Options<[u64; N]> {
-    lithia_access::ports(options, u8::try_from(N).expect("at most 62 fields"), differs::<N>)
+fn with_sub_nodes<const N: usize>(options: Options<[u64; N]>) -> Options<[u64; N]> {
+    lithia_access::sub_nodes(options, u8::try_from(N).expect("at most 62 fields"), differs::<N>)
 }
 
-/// A store of `N` fields: a source node with a value port per field.
+/// A store of `N` fields: a source node with a sub-node per field.
 pub fn new_store<const N: usize>(value: [u64; N]) -> SourceNode<[u64; N]> {
-    node!(value, __layer = ported::<N>)
+    node!(value, __layer = with_sub_nodes::<N>)
 }
 
-/// `readers` nodes for each field of `store`, a store or a cell, the `r`-th reading only its field's port,
-/// plus `r`: `port_readers(&new_store([0; 4]), 2)` makes 8.
-pub fn port_readers<const N: usize, S>(store: &S, readers: u64) -> Vec<Node>
+/// `readers` nodes for each field of `store`, a store or a cell, the `r`-th reading only its field's sub-node,
+/// plus `r`: `sub_node_readers(&new_store([0; 4]), 2)` makes 8.
+pub fn sub_node_readers<const N: usize, S>(store: &S, readers: u64) -> Vec<Node>
 where
     S: Readable<Value = [u64; N]> + Clone + Send + Sync + 'static,
 {
     (0..N)
         .flat_map(|f: usize| (0..readers).map(move |r: u64| (f, r)))
         .map(|(f, r): (usize, u64)| -> Node {
-            let reads: [PortSet; 1] = [field(f).into()];
+            let reads: [SubNodeSet; 1] = [field(f).into()];
             node!(|store| store.get()[*f] + *r, __layer = move |o: Options<u64>| lithia_access::reads(o, &reads))
         })
         .collect()
 }
 
-/// Case `store`, and the points of `fields`: a write of one field of a store of `N` ports, a different
+/// Case `store`, and the points of `fields`: a write of one field of a store of `N` sub-nodes, a different
 /// one each time, then a read of its `readers` per field.
 pub async fn store<const N: usize>(name: &str, expected: impl Fn(u64) -> u64, readers: u64) -> Stats {
     let store: SourceNode<[u64; N]> = new_store([0; N]);
-    let nodes: Vec<Node> = port_readers(&store, readers);
+    let nodes: Vec<Node> = sub_node_readers(&store, readers);
     measure::asynchronous(name, expected, async |i: u64| -> u64 {
         store.modify(|v: &mut [u64; N]| v[cases::field_slot(i, N)] = i);
         lithia::flush().await;
@@ -62,7 +64,7 @@ pub async fn store<const N: usize>(name: &str, expected: impl Fn(u64) -> u64, re
 /// Case `store-all`: a write of all `N` fields at once, then a read of every reader.
 pub async fn store_all<const N: usize>(case: &'static Case) -> Stats {
     let store: SourceNode<[u64; N]> = new_store([0; N]);
-    let nodes: Vec<Node> = port_readers(&store, READERS);
+    let nodes: Vec<Node> = sub_node_readers(&store, READERS);
     measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
         store.set(std::array::from_fn(|f: usize| cases::all_field(i, f)));
         lithia::flush().await;
@@ -104,7 +106,7 @@ pub async fn store_projections<const N: usize>(case: &'static Case) -> Stats {
 pub async fn store_create<const N: usize>(case: &'static Case) -> Stats {
     measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
         let store: SourceNode<[u64; N]> = new_store(std::array::from_fn(|f: usize| cases::all_field(i, f)));
-        let nodes: Vec<Node> = port_readers(&store, READERS);
+        let nodes: Vec<Node> = sub_node_readers(&store, READERS);
         lithia::flush().await;
         sum(&nodes)
     })
@@ -112,15 +114,15 @@ pub async fn store_create<const N: usize>(case: &'static Case) -> Stats {
 }
 
 /// Case `cell`: a write to a source, then a read of the readers of a node computing `N` outputs from
-/// it as ports, of which one changes per write.
+/// it as sub-nodes, of which one changes per write.
 pub async fn cell<const N: usize>(case: &'static Case) -> Stats {
     let source: SourceNode<u64> = node!(0u64);
     let cell: DerivedNode<[u64; N]> = node!(
         |source| -> [u64; N] { std::array::from_fn(|f: usize| cases::output(*source.get(), N, f)) },
         init = [0; N],
-        __layer = ported::<N>
+        __layer = with_sub_nodes::<N>
     );
-    let nodes: Vec<Node> = port_readers(&cell, READERS);
+    let nodes: Vec<Node> = sub_node_readers(&cell, READERS);
     measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
         source.set(i);
         lithia::flush().await;

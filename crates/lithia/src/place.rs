@@ -56,7 +56,7 @@ impl<K: NodeValue> Place<K> {
         }
     }
 
-    /// The handle `node!` takes as a dependency: an output's names its port (spec §3.7 rule 7).
+    /// The handle `node!` takes as a dependency: an output's names its sub-node (spec §3.7 rule 7).
     pub(crate) fn handle(&self) -> NodeHandle {
         match self {
             Place::Node(node) => NodeHandle(node.clone(), None),
@@ -154,7 +154,7 @@ fn ghost_check(header: &Header) -> Result<(), Ghosted> {
     Ok(())
 }
 
-/// Writes output `cell` of `host`: the output changes alone, under its own port; the host-node's
+/// Writes output `cell` of `host`: the output changes alone, under its own change stamp; the host-node's
 /// body keeps running and its failure stays (spec §3.7 rule 4).
 #[track_caller]
 fn write_output<K: NodeValue>(
@@ -186,15 +186,15 @@ fn write_output<K: NodeValue>(
         };
         drop(current);
         // Stamped before any reader can see the value, as a node's own write is (spec §11.4 step 5).
-        let port: crate::access::ports::PortSet = crate::graph::outputs::port_of(cell.index);
-        cell.land(next, || -> Stamp { crate::graph::node::stamp_version(header, port) })
+        let sub_node: crate::access::sub_nodes::SubNodeSet = crate::graph::outputs::sub_node_of(cell.index);
+        cell.land(next, || -> Stamp { crate::graph::node::stamp_version(header, sub_node) })
     };
     if let Some(displaced) = displaced {
         crate::lifetime::drops::drop_value(displaced, header.runtime.as_ref());
     }
     if let Some(stamp) = stamp {
         cell.notify();
-        context::record_write(host, stamp, crate::graph::outputs::port_of(cell.index));
+        context::record_write(host, stamp, crate::graph::outputs::sub_node_of(cell.index));
     }
     Ok(())
 }

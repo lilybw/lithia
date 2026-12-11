@@ -4,7 +4,7 @@
 //! Linking a new node to its parents and opening the entries they owe it (spec §7.1, §10.1).
 
 use super::*;
-use crate::access::ports::PortSet;
+use crate::access::sub_nodes::SubNodeSet;
 
 /// Links a new node to its parents and frames again the unframed writes under way at their chain
 /// roots (spec §7.2, §11.4 step 7). Returns whether every parent had been torn down as a ghost.
@@ -69,25 +69,24 @@ pub(super) fn reframe_for_seed(node: &NodeRef, epoch: &Arc<Epoch>, work: &mut Wo
     out
 }
 
-/// Each wave with the subscribers its write reached: those reading a port it changed (spec §7.6).
+/// Each wave with the subscribers its write reached: those reading a sub-node it changed (spec §7.6).
 fn with_readers(sched: &mut Sched, waves: Vec<Wave>) -> Vec<(Wave, Children)> {
     waves
         .into_iter()
         .map(|wave: Wave| -> (Wave, Children) {
-            let children: Children = sched.children_reading(wave.ports);
+            let children: Children = sched.children_reading(wave.sub_nodes);
             (wave, children)
         })
         .collect()
 }
 
-/// The ports `child` reads of `parent`: those it names of a parent with ports, else every port (spec §7.6).
-fn reads_of(child: &Header, parent: NodeId) -> PortSet {
-    let read: Option<&crate::graph::ports::Read> = child
-        .ports
-        .as_deref()
-        .zip(child.parent_index(parent))
-        .and_then(|(ports, index): (&crate::graph::ports::Ports, usize)| ports.reads.get(index)?.as_ref());
-    read.map_or(PortSet::ALL, |read: &crate::graph::ports::Read| read.mask)
+/// The sub-nodes `child` reads of `parent`: those it names of a parent with sub-nodes, else all (spec §7.6).
+fn reads_of(child: &Header, parent: NodeId) -> SubNodeSet {
+    let read: Option<&crate::graph::sub_nodes::Read> =
+        child.sub_nodes.as_deref().zip(child.parent_index(parent)).and_then(
+            |(sub_nodes, index): (&crate::graph::sub_nodes::SubNodes, usize)| sub_nodes.reads.get(index)?.as_ref(),
+        );
+    read.map_or(SubNodeSet::ALL, |read: &crate::graph::sub_nodes::Read| read.mask)
 }
 
 /// Subscribes `node` to `parents` and opens its entries; true if every parent was closed.

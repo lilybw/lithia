@@ -165,7 +165,7 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(display("<alloc::vec::drain::Drain<alloc::sync::Arc<dyn lithia::graph::node::AnyNode>>"
                                  " as core::ops::drop::Drop>::drop"), "Drain::drop")
         self.assertEqual(display("lithia::context::entered::<u8, u16>"), "context::entered")
-        self.assertEqual(display("lithia_bench::workloads::ports::store::<32>::{closure#0}"), "store::{closure#0}")
+        self.assertEqual(display("lithia_bench::workloads::sub_nodes::store::<32>::{closure#0}"), "store::{closure#0}")
 
 
 class ReportTest(unittest.TestCase):

@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex, MutexGuard};
 use tokio::runtime::Handle;
 
-use crate::access::ports::PortSet;
+use crate::access::sub_nodes::SubNodeSet;
 use crate::context;
 use crate::diag::DiagState;
 use crate::expand::capture::{Captured, SharedLease};
@@ -23,7 +23,7 @@ use crate::graph::node::{
     TypedNodeRef, WeakNodeRef, phase,
 };
 use crate::graph::outputs::Outputs;
-use crate::graph::ports::{PortVersions, Ports, Read, Reads};
+use crate::graph::sub_nodes::{Read, Reads, SubNodeStamps, SubNodes};
 use crate::handles::{DerivedNode, NodeHandle, SourceNode};
 use crate::options::{Equals, Options, PickEquals};
 use crate::run::{RunControl, Yielder};
@@ -197,55 +197,55 @@ pub(super) fn new_node<K: NodeValue>(
     }
     parents.sort_by_key(|p: &NodeRef| p.header().id);
     let parent_ids: Box<[NodeId]> = parents.iter().map(|p: &NodeRef| p.header().id).collect();
-    // The ports read of each parent: dependencies on ports of one parent merge into it (spec §7.6).
-    // A child keeps the versions of each parent it reads some ports of, so a release filters on the
-    // child's side and a parent's release is the same with ports or without.
-    // A dependency on an output reads that output's port, one on a host-node its own value's;
-    // both read the reserved ports too, so a host-node's failure reaches them (spec §3.7 rules 5, 7).
-    // A plain reader of a node with ports reads its value ports: a status told with a raised carry
-    // is no change to it (spec §7.6, Reserved ports). Each mask folds into its parent's `Read` as it
+    // The sub-nodes read of each parent: dependencies on sub-nodes of one parent merge into it (spec §7.6).
+    // A child keeps the stamps of each parent it reads some sub-nodes of, so a release filters on the
+    // child's side and a parent's release is the same with sub-nodes or without.
+    // A dependency on an output reads that output's change stamp, one on a host-node its own value's;
+    // both read the status stamps too, so a host-node's failure reaches them (spec §3.7 rules 5, 7).
+    // A plain reader of a node with sub-nodes reads its values: a status told with a raised carry
+    // is no change to it (spec §7.6, Status stamps). Each mask folds into its parent's `Read` as it
     // is found, so no list of masks is built.
-    let given: Option<&[PortSet]> = options.reads.as_deref();
+    let given: Option<&[SubNodeSet]> = options.reads.as_deref();
     if let Some(masks) = given {
-        assert_eq!(masks.len(), deps.len(), "lithia: one port mask per dependency");
+        assert_eq!(masks.len(), deps.len(), "lithia: one sub-node mask per dependency");
     }
-    let reads: Reads = if parents.iter().all(|parent: &NodeRef| parent.header().port_versions().is_none()) {
+    let reads: Reads = if parents.iter().all(|parent: &NodeRef| parent.header().sub_node_stamps().is_none()) {
         Reads::new()
     } else {
         let mut reads: Reads = parents
             .iter()
             .map(|parent: &NodeRef| -> Option<Read> {
-                let versions: &Arc<PortVersions> = parent.header().ports.as_deref()?.versions.as_ref()?;
-                Some(Read { mask: PortSet::EMPTY, versions: versions.clone() })
+                let versions: &Arc<SubNodeStamps> = parent.header().sub_nodes.as_deref()?.versions.as_ref()?;
+                Some(Read { mask: SubNodeSet::EMPTY, versions: versions.clone() })
             })
             .collect();
         for (at, dep) in deps.iter().enumerate() {
             let Ok(index) = parent_ids.binary_search(&dep.0.header().id) else { continue };
             let Some(read) = reads[index].as_mut() else { continue };
-            let mask: PortSet = match (given, dep.1) {
+            let mask: SubNodeSet = match (given, dep.1) {
                 (Some(masks), _) => masks[at],
-                (None, Some(output)) => crate::graph::outputs::port_of(output).union(PortSet::RESERVED),
+                (None, Some(output)) => crate::graph::outputs::sub_node_of(output).union(SubNodeSet::STATUS_STAMPS),
                 (None, None) if !dep.0.header().outputs().is_empty() => {
-                    crate::graph::outputs::own_port().union(PortSet::RESERVED)
+                    crate::graph::outputs::own_value().union(SubNodeSet::STATUS_STAMPS)
                 }
                 (None, None) => read.versions.all(),
             };
-            read.mask = read.mask.union(mask.intersection(read.versions.all().union(PortSet::RESERVED)));
+            read.mask = read.mask.union(mask.intersection(read.versions.all().union(SubNodeSet::STATUS_STAMPS)));
         }
-        // Every value port and no reserved one: a whole read, which tests the version alone.
+        // Every sub-node and no status stamp: a whole read, which tests the version alone.
         for read in reads.iter_mut().flatten() {
             if read.mask == read.versions.all() {
-                read.mask = crate::graph::ports::WHOLE;
+                read.mask = crate::graph::sub_nodes::WHOLE;
             }
         }
         reads
     };
-    // A host-node has a port for its own value and one per output (spec §7.6).
-    let ports_count: Option<u8> =
-        if outputs.is_empty() { options.ports } else { Some(crate::graph::outputs::port_count(outputs.len())) };
-    let versions: Option<Arc<PortVersions>> =
-        ports_count.map(|count: u8| -> Arc<PortVersions> { PortVersions::new(count, kind != Kind::Source) });
-    let ports: Option<Box<Ports>> = Ports::boxed(versions, reads, outputs);
+    // A host-node has a change stamp for its own value and one per output (spec §7.6).
+    let value_count: Option<u8> =
+        if outputs.is_empty() { options.sub_nodes } else { Some(crate::graph::outputs::value_count(outputs.len())) };
+    let versions: Option<Arc<SubNodeStamps>> =
+        value_count.map(|count: u8| -> Arc<SubNodeStamps> { SubNodeStamps::new(count, kind != Kind::Source) });
+    let sub_nodes: Option<Box<SubNodes>> = SubNodes::boxed(versions, reads, outputs);
     let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
     let run: Option<Arc<RunControl>> = context::creating_run();
     let scope: Arc<Scope> = context::current_scope();
@@ -290,7 +290,7 @@ pub(super) fn new_node<K: NodeValue>(
             value_type: std::any::TypeId::of::<K>(),
             shape: options.shape,
             version: Atomic::new(Stamp::NONE),
-            ports,
+            sub_nodes,
             phase: AtomicU32::new(if pending { phase::PENDING } else { 0 }),
             failure: ArcCell::new(None),
             runs: Atomic::new(if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE }),

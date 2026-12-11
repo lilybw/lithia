@@ -201,7 +201,7 @@ async fn a_write_to_an_output_leaves_its_host_nodes_failure() {
 }
 
 #[lithia::test]
-async fn outputs_past_the_sixtieth_share_a_port() {
+async fn outputs_past_the_sixtieth_share_a_stamp() {
     let wide = node!((o0 { init: 0u32 }, o1 { init: 0u32 }, o2 { init: 0u32 }, o3 { init: 0u32 }, o4 { init: 0u32 }, o5 { init: 0u32 }, o6 { init: 0u32 }, o7 { init: 0u32 }, o8 { init: 0u32 }, o9 { init: 0u32 }, o10 { init: 0u32 }, o11 { init: 0u32 }, o12 { init: 0u32 }, o13 { init: 0u32 }, o14 { init: 0u32 }, o15 { init: 0u32 }, o16 { init: 0u32 }, o17 { init: 0u32 }, o18 { init: 0u32 }, o19 { init: 0u32 }, o20 { init: 0u32 }, o21 { init: 0u32 }, o22 { init: 0u32 }, o23 { init: 0u32 }, o24 { init: 0u32 }, o25 { init: 0u32 }, o26 { init: 0u32 }, o27 { init: 0u32 }, o28 { init: 0u32 }, o29 { init: 0u32 }, o30 { init: 0u32 }, o31 { init: 0u32 }, o32 { init: 0u32 }, o33 { init: 0u32 }, o34 { init: 0u32 }, o35 { init: 0u32 }, o36 { init: 0u32 }, o37 { init: 0u32 }, o38 { init: 0u32 }, o39 { init: 0u32 }, o40 { init: 0u32 }, o41 { init: 0u32 }, o42 { init: 0u32 }, o43 { init: 0u32 }, o44 { init: 0u32 }, o45 { init: 0u32 }, o46 { init: 0u32 }, o47 { init: 0u32 }, o48 { init: 0u32 }, o49 { init: 0u32 }, o50 { init: 0u32 }, o51 { init: 0u32 }, o52 { init: 0u32 }, o53 { init: 0u32 }, o54 { init: 0u32 }, o55 { init: 0u32 }, o56 { init: 0u32 }, o57 { init: 0u32 }, o58 { init: 0u32 }, o59 { init: 0u32 }, o60 { init: 0u32 }, o61 { init: 0u32 }, o62 { init: 0u32 }, o63 { init: 0u32 }) {});
     let (low, high): (Arc<AtomicU32>, Arc<AtomicU32>) = (Arc::default(), Arc::default());
     let _low: DerivedNode<u32> = node!(|wide.o5| {
@@ -213,10 +213,10 @@ async fn outputs_past_the_sixtieth_share_a_port() {
         *wide.o63.get()
     });
     lithia::flush().await;
-    wide.o10.set(1); // a port of its own: neither reader runs
+    wide.o10.set(1); // a change stamp of its own: neither reader runs
     lithia::flush().await;
     assert_eq!((count(&low), count(&high)), (1, 1));
-    wide.o62.set(1); // shares the last port with o63: its reader runs on an unchanged value
+    wide.o62.set(1); // shares the last change stamp with o63: its reader runs on an unchanged value
     lithia::flush().await;
     assert_eq!((count(&low), count(&high)), (1, 2));
     assert_eq!(*wide.o63.get(), 0);

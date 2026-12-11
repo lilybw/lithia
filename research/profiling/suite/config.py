@@ -25,7 +25,7 @@ GROUPS: dict[str, list[str]] = {
     "runs along a graph": ["deep", "broad", "diamonds", "tree", "avoidable", "store-all", "store-projections"],
     "creation and freeing": ["create", "store-create", "create-writer"],
     "letting go": ["write-loop", "hub-drop", "rerun-children", "mesh-create"],
-    "ports and outputs": ["store", "store-split", "cell", "store-outputs", "cell-outputs"],
+    "sub-nodes and outputs": ["store", "store-split", "cell", "store-outputs", "cell-outputs"],
 }
 
 
@@ -49,8 +49,8 @@ PHASES: list[tuple[str, str]] = [
     ("harness", r"^lithia_bench::|^<lithia_bench::workloads::"),
     ("diagnostics", r"lithia::diag::|RateWindow"),
     ("outputs: emit and land", r"lithia::graph::outputs::|OutputCell|Node<.*?>>::land_item|Node<.*?>>::publish_host"),
-    ("ports", r"lithia::graph::ports::|lithia::access::|PortVersions|PortSet|Ports>::(tell|stamp_for|boxed)|Told>::changed"
-              r"|lithia_bench::workloads::ports::differs"),
+    ("sub-nodes", r"lithia::graph::sub_nodes::|lithia::access::|SubNodeStamps|SubNodeSet|SubNodes>::(tell|stamp_for|boxed)"
+                  r"|Told>::changed|lithia_bench::workloads::sub_nodes::differs"),
     ("lifetime and support", r"lithia::lifetime::|take_generation|KeyedSet>::(merge|drain_into)|wake_gated|link::standing"
                              r"|Lineage|lineage|drop_glue::<lithia::handles::|DropBatch"),
     ("epoch tokens", r"lithia::graph::epoch::Tokens|<lithia::graph::epoch::Epoch>::(close|open|sub)|fast_path::close_later"
@@ -76,7 +76,7 @@ PHASES: list[tuple[str, str]] = [
 # Phases by the lithia file that inlined code came from, which win over the function's phase.
 FILE_PHASES: list[tuple[str, str]] = [
     ("epoch tokens", r"^lithia/src/graph/epoch\.rs"),
-    ("ports", r"^lithia/src/(graph|access)/ports\.rs"),
+    ("sub-nodes", r"^lithia/src/(graph|access)/sub_nodes\.rs"),
     ("outputs: emit and land", r"^lithia/src/graph/outputs\.rs"),
     ("lifetime and support", r"^lithia/src/lifetime/"),
     ("diagnostics", r"^lithia/src/diag"),

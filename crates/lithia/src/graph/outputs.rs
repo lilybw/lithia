@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Outputs: sub-nodes a host-node's body feeds through `emit`, kept as ports of the host-node (spec §3.7, §7.6).
+//! Outputs: sub-nodes a host-node's body feeds through `emit`, each with its change stamp (spec §3.7, §7.6).
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use tokio::runtime::Handle;
 
 use crate::Ref;
-use crate::access::ports::{Port, PortSet};
+use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::graph::ids::Stamp;
 use crate::graph::node::{ChangeSender, NodeRef};
 use crate::options::Equals;
@@ -60,21 +60,21 @@ impl<T> Clone for Out<T> {
 
 impl<T> Copy for Out<T> {}
 
-/// The port of the output at `index`: port 0 is the host-node's own value (spec §7.6).
-pub(crate) fn port_of(index: u32) -> PortSet {
-    let port: u8 = u8::try_from(index + 1).unwrap_or(Port::VALUES - 1).min(Port::VALUES - 1);
-    PortSet::from(Port::value(port))
+/// The sub-node of the output at `index`: sub-node 0 is the host-node's own value (spec §7.6).
+pub(crate) fn sub_node_of(index: u32) -> SubNodeSet {
+    let sub_node: u8 = u8::try_from(index + 1).unwrap_or(SubNode::VALUES - 1).min(SubNode::VALUES - 1);
+    SubNodeSet::from(SubNode::value(sub_node))
 }
 
-/// The port of a host-node's own value.
-pub(crate) fn own_port() -> PortSet {
-    PortSet::from(Port::value(0))
+/// The sub-node bit of a host-node's own value.
+pub(crate) fn own_value() -> SubNodeSet {
+    SubNodeSet::from(SubNode::value(0))
 }
 
-/// The value ports a host-node with `outputs` outputs has: its own value's and one per output,
-/// outputs past the last port sharing it (spec §3.7 rule 6).
-pub(crate) fn port_count(outputs: usize) -> u8 {
-    u8::try_from(outputs + 1).unwrap_or(Port::VALUES).min(Port::VALUES)
+/// The change stamps a host-node with `outputs` outputs has: its own value's and one per output,
+/// outputs past the last stamp sharing it (spec §3.7 rule 6).
+pub(crate) fn value_count(outputs: usize) -> u8 {
+    u8::try_from(outputs + 1).unwrap_or(SubNode::VALUES).min(SubNode::VALUES)
 }
 
 /// One output's cell: its value in an `Arc` of its own, its comparator, its streams and whether it
