@@ -73,7 +73,7 @@ case, not an edge case, and no topological order may be assumed to find it.
 ## After adoption (rc.3, `4242d12`)
 
 Counted support, its repair, the cascade mark and inline drops reached `research-and-development` with rc.3.
-The round's new baseline (`research/rc3-optimizations/baseline-adopted`, on its hub) leaves two questions here:
+The round's new baseline (`research/rc3-optimizations/experiments/baseline-adopted.md`, on `research-and-development`) leaves two questions here:
 
 - **`mesh-create`:** +49.7% instructions and ≈1.49× at one CPU against the rc.3 round's `BASE`. Letting the
   mesh go takes 32 trials an iteration, one per node let go, each claiming about 17 nodes (543 claims where
