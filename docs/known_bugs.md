@@ -59,7 +59,10 @@ None.
   in `new_node` and `refresh`. A reclaimed keyed node keeps its lineage in its creator's record (`keep_lineage`),
   which only a third run of the creator finds, and which names no writer any test sees. A refreshed async node's old
   block also stops by another way, so skipping the kill (`==` to `!=` in `refresh`) changes no test's result. The
-  initial told status of a node (`!=` to `==` beside `SubNodeStamps::new`) and the first-run warning of a node made
-  in a body (`delete !` in `held`) change what a status stamp or a diagnostic reports, on paths where a creator
-  and its child interleave. Those from `sync.rs` that only the loom shim or a weak-memory
-  interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
+  initial told status of a node (`!=` to `==` beside `SubNodeStamps::new`) matters only to the first comparison of
+  what the node tells its children. A derived or async node makes that comparison during its creation, before any
+  reader of its status exists, so no reader sees the stamp it takes or skips. A source makes it at its disposal,
+  which frees a reader that has no other parent and reruns any other for the reflow whatever the stamp says, so no
+  count of runs shows it. The first-run warning of a node made in a body (`delete !` in `held`) changes only a
+  diagnostic, on paths where a creator and its child interleave. Those from `sync.rs` that only the loom shim or a
+  weak-memory interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
