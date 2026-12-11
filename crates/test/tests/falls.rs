@@ -6,6 +6,8 @@
 
 use lithia::{DerivedNode, SourceNode, node};
 use lithia_test::{Captured, events};
+use std::sync::{Arc, Mutex};
+
 use tracing::Level;
 
 /// One event's fields.
@@ -45,6 +47,12 @@ fn mark() -> usize {
 
 fn sum(reports: &[Report], of: impl Fn(&Report) -> u64) -> u64 {
     reports.iter().map(of).sum()
+}
+
+/// The rises, the nodes they walked and the most one walked.
+fn rises(reports: &[Report]) -> (u64, u64, u64) {
+    let most: u64 = reports.iter().map(|r: &Report| r.rise_most).max().unwrap_or(0);
+    (sum(reports, |r: &Report| r.rises), sum(reports, |r: &Report| r.rise_walked), most)
 }
 
 #[lithia::test]
@@ -125,4 +133,56 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
         "{rose:?}"
     );
     drop(s);
+    // An anchor that returns to a node support let go of makes it live again, and its walk visits what is below.
+    let go: SourceNode<u32> = node!(0);
+    let slot: Arc<Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(Mutex::new(None));
+    let p: SourceNode<u32> = node!(1);
+    let d: DerivedNode<u32> = node!(|p| *p.get());
+    let r0: DerivedNode<u32> = node!(|d| *d.get());
+    let r1: DerivedNode<u32> = node!(|d| *d.get());
+    let w: DerivedNode<()> = node!(|go| {
+        if *go.get() > 0 {
+            *slot.lock().unwrap() = Some(d.accessor());
+        }
+        let _ = (r0.get(), r1.get());
+    })
+    .scoped();
+    lithia::flush().await;
+    drop((r0, r1, d, p));
+    let _ = lithia::test::live_nodes().await;
+    let from: usize = mark();
+    go.set(1);
+    lithia::flush().await;
+    let _ = lithia::test::live_nodes().await;
+    let back: Vec<Report> = reports(from);
+    // Two passes over the node and the two nodes it brought back, the second finding nothing to cross.
+    assert_eq!(rises(&back), (1, 6, 6), "{back:?}");
+    drop((w, go));
+    slot.lock().unwrap().take();
+
+    // The same where what is below was live already, through another parent: the walk goes no further.
+    let go: SourceNode<u32> = node!(0);
+    let slot: Arc<Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(Mutex::new(None));
+    let p: SourceNode<u32> = node!(1);
+    let other: SourceNode<u32> = node!(2);
+    let d: DerivedNode<u32> = node!(|p| *p.get());
+    let join: DerivedNode<u32> = node!(|d, other| *d.get() + *other.get());
+    let w: DerivedNode<()> = node!(|go| {
+        if *go.get() > 0 {
+            *slot.lock().unwrap() = Some(d.accessor());
+        }
+        let _ = join.get();
+    })
+    .scoped();
+    lithia::flush().await;
+    drop((join, d, p));
+    let _ = lithia::test::live_nodes().await;
+    let from: usize = mark();
+    go.set(1);
+    lithia::flush().await;
+    let _ = lithia::test::live_nodes().await;
+    let back: Vec<Report> = reports(from);
+    assert_eq!(rises(&back), (1, 1, 1), "{back:?}");
+    drop((w, go, other));
+    slot.lock().unwrap().take();
 }

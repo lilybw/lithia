@@ -196,4 +196,7 @@ exclude_re = [
     "sync\\.rs:\\d+:\\d+: replace\\ wait\\ with\\ \\(\\)$",
     "sync\\.rs:\\d+:\\d+: replace\\ [<+]=?\\ with\\ [=<>\\-\\*]=?\\ in\\ wait$",
     "sync\\.rs:\\d+:\\d+: replace\\ yield_now\\ with\\ \\(\\)$",
+    # Two marks that name different bits: `ABOVE | ABOVE_DONE` and `ABOVE ^ ABOVE_DONE` set the same ones.
+    "lifetime/support\\.rs:\\d+:45: replace\\ \\|\\ with\\ \\^\\ in\\ linked$",
+    "lifetime/support\\.rs:\\d+:44: replace\\ \\|\\ with\\ \\^\\ in\\ joined$",
 ]

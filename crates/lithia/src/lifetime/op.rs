@@ -112,6 +112,12 @@ pub(crate) fn count_falls(falls: u64) {
     let _ = OP.try_with(|op: &RefCell<OperationState>| op.borrow_mut().falls += falls);
 }
 
+/// The falls this thread's operation has counted so far.
+#[cfg(test)]
+pub(crate) fn falls() -> u64 {
+    OP.with(|op: &RefCell<OperationState>| op.borrow().falls)
+}
+
 /// Counts a rise and the nodes its walk visited, for the same event.
 pub(crate) fn count_rise(walked: usize) {
     let _ = OP.try_with(|op: &RefCell<OperationState>| {

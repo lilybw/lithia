@@ -963,3 +963,268 @@ fn release(trial: &Trial, members: &[Member]) {
     }
     trial.carried.store(true, Ordering::SeqCst);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handles::SourceNode;
+    use crate::options::{Implicit, Options, Shape};
+    use crate::site::SiteCounter;
+
+    fn here() -> &'static str {
+        "tests"
+    }
+
+    static HELD: SiteCounter = SiteCounter::new();
+    static SITE: crate::Site = crate::Site::__new(file!(), line!(), column!(), module_path!(), here, "source", &HELD);
+
+    /// A source node, which needs no runtime, anchored by its handle.
+    fn source() -> SourceNode<u32> {
+        crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None)
+    }
+
+    /// A node's counts and marks as creation left them, to put back before its handle drops.
+    struct Counts {
+        flags: u32,
+        edges: i64,
+        blocked: i64,
+        anchors: usize,
+    }
+
+    impl Counts {
+        fn of(header: &Header) -> Counts {
+            Counts {
+                flags: flags_of(header),
+                edges: count(&header.lifetime.edges),
+                blocked: count(&header.lifetime.blocked),
+                anchors: header.lifetime.anchors.load(Ordering::SeqCst),
+            }
+        }
+
+        fn restore(&self, header: &Header) {
+            header.lifetime.flags.store(self.flags, Ordering::SeqCst);
+            header.lifetime.edges.store(self.edges as u64, Ordering::SeqCst);
+            header.lifetime.blocked.store(self.blocked as u64, Ordering::SeqCst);
+            header.lifetime.anchors.store(self.anchors, Ordering::SeqCst);
+        }
+    }
+
+    /// Puts `header`'s counts to `flags` and no edges.
+    fn reset(header: &Header, flags: u32) {
+        header.lifetime.flags.store(flags, Ordering::SeqCst);
+        header.lifetime.edges.store(0, Ordering::SeqCst);
+        header.lifetime.blocked.store(0, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_new_edge_counts_what_its_parent_is_and_passes_on_its_marks() {
+        let (parent, child): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+        let (p, c): (NodeRef, NodeRef) = (parent.node.erased(), child.node.erased());
+        let (before_p, before_c): (Counts, Counts) = (Counts::of(p.header()), Counts::of(c.header()));
+        let marked: u32 = ABOVE | ABOVE_DONE;
+        // What the parent is, the edges and blocks the child counts, and the flags it ends with.
+        let cases: [(u32, i64, i64, u32); 6] = [
+            (0, 0, 0, 0),
+            (LIVE, 1, 0, 0),
+            (BLOCKS, 0, 1, 0),
+            (ABOVE, 0, 0, marked),
+            (LIVE | BLOCKS | ABOVE, 1, 1, marked),
+            (BELOW | BY_CREATOR, 0, 0, 0),
+        ];
+        for (parent_flags, edges, blocked, flags) in cases {
+            reset(p.header(), parent_flags);
+            reset(c.header(), 0);
+            linked(c.header(), p.header());
+            let counted: (i64, i64, u32) =
+                (count(&c.header().lifetime.edges), count(&c.header().lifetime.blocked), flags_of(c.header()));
+            assert_eq!(counted, (edges, blocked, flags), "a parent marked {parent_flags}");
+        }
+        before_p.restore(p.header());
+        before_c.restore(c.header());
+    }
+
+    #[test]
+    fn a_new_member_counts_what_its_creator_is_and_passes_on_its_marks() {
+        let (creator, member): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+        let (k, m): (NodeRef, NodeRef) = (creator.node.erased(), member.node.erased());
+        let (before_k, before_m): (Counts, Counts) = (Counts::of(k.header()), Counts::of(m.header()));
+        let marked: u32 = ABOVE | ABOVE_DONE;
+        // What the creator is, the edges the member counts, and the flags it ends with.
+        let cases: [(u32, i64, u32); 5] = [
+            (0, 0, 0),
+            (LIVE, 1, BY_CREATOR),
+            (ABOVE, 0, marked),
+            (LIVE | ABOVE, 1, BY_CREATOR | marked),
+            (BLOCKS | BELOW, 0, 0),
+        ];
+        for (creator_flags, edges, flags) in cases {
+            reset(k.header(), creator_flags);
+            reset(m.header(), 0);
+            joined(m.header(), k.header());
+            let counted: (i64, u32) = (count(&m.header().lifetime.edges), flags_of(m.header()));
+            assert_eq!(counted, (edges, flags), "a creator marked {creator_flags}");
+        }
+        before_k.restore(k.header());
+        before_m.restore(m.header());
+    }
+
+    #[test]
+    fn a_creation_its_creator_lets_go_of_takes_back_its_edge_once() {
+        let member: SourceNode<u32> = source();
+        let m: NodeRef = member.node.erased();
+        let before: Counts = Counts::of(m.header());
+        let header: &Header = m.header();
+        reset(header, BY_CREATOR);
+        header.lifetime.edges.store(1, Ordering::SeqCst);
+        creation_lost(header);
+        assert_eq!((count(&header.lifetime.edges), flags_of(header)), (0, LOST_CREATOR));
+        // With no creation edge counted, nothing is taken back.
+        creation_lost(header);
+        assert_eq!((count(&header.lifetime.edges), flags_of(header)), (0, LOST_CREATOR));
+        reset(header, LIVE);
+        creation_lost(header);
+        assert_eq!((count(&header.lifetime.edges), flags_of(header)), (0, LIVE));
+        before.restore(header);
+    }
+
+    #[test]
+    fn a_node_its_creator_let_go_of_settles_the_edge_it_lost_once() {
+        let member: SourceNode<u32> = source();
+        let m: NodeRef = member.node.erased();
+        let before: Counts = Counts::of(m.header());
+        let header: &Header = m.header();
+        let _op: Operation = crate::lifetime::op::enter();
+        // The flags it starts with, what it settles, the edges left of one, and what it counted.
+        let cases: [(u32, bool, i64, u64); 4] = [
+            (LOST_CREATOR, true, 1, 1),
+            (BY_CREATOR, true, 0, 1),
+            (LOST_CREATOR | BY_CREATOR, true, 0, 1),
+            (0, false, 1, 0),
+        ];
+        for (flags, settles, edges, falls) in cases {
+            reset(header, flags);
+            header.lifetime.edges.store(1, Ordering::SeqCst);
+            let falls_before: u64 = crate::lifetime::op::falls();
+            assert_eq!(lost_creator(header), settles, "flags {flags}");
+            assert_eq!(count(&header.lifetime.edges), edges, "edges after {flags}");
+            assert_eq!(flags_of(header) & (LOST_CREATOR | BY_CREATOR), 0, "flags after {flags}");
+            assert_eq!(crate::lifetime::op::falls() - falls_before, falls, "falls after {flags}");
+        }
+        before.restore(header);
+    }
+
+    #[test]
+    fn a_trial_notes_that_a_claimed_creator_let_go_of_creations() {
+        let trial: Trial = Trial::new();
+        assert!(!trial.dirty.load(Ordering::SeqCst));
+        trial.lost_edges();
+        assert!(trial.dirty.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_new_writer_counts_an_edge_on_its_targets_only_while_it_is_supported() {
+        let (writer, target): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+        let (w, t): (NodeRef, NodeRef) = (writer.node.erased(), target.node.erased());
+        let (before_w, before_t): (Counts, Counts) = (Counts::of(w.header()), Counts::of(t.header()));
+        for (writer_flags, edges) in [(0, 0), (LIVE, 1), (LIVE | BLOCKS, 1), (BLOCKS, 0)] {
+            reset(w.header(), writer_flags);
+            reset(t.header(), 0);
+            add_writer(&w, std::slice::from_ref(&t));
+            assert_eq!(count(&t.header().lifetime.edges), edges, "a writer marked {writer_flags}");
+            assert!(w.header().lock_sched().registered);
+            t.header().lifetime.writers.lock().clear();
+        }
+        before_w.restore(w.header());
+        before_t.restore(t.header());
+    }
+
+    #[test]
+    fn a_freed_writer_takes_back_its_edges_only_if_it_registered_supported() {
+        let target: SourceNode<u32> = source();
+        let t: NodeRef = target.node.erased();
+        let writer: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+        let w: NodeRef = writer.node.erased();
+        let (before_w, before_t): (Counts, Counts) = (Counts::of(w.header()), Counts::of(t.header()));
+        let _op: Operation = crate::lifetime::op::enter();
+        assert_eq!(count(&t.header().lifetime.edges), 1, "creation counted the edge");
+        // Whether it registered, the flags it was freed with, and the edges its target is left with.
+        for (registered, writer_flags, edges) in
+            [(true, LIVE, 0), (true, LIVE | BLOCKS, 0), (false, LIVE, 1), (true, 0, 1)]
+        {
+            reset(w.header(), writer_flags);
+            t.header().lifetime.edges.store(1, Ordering::SeqCst);
+            let falls_before: u64 = crate::lifetime::op::falls();
+            writer_freed(w.header(), registered);
+            let fell: u64 = crate::lifetime::op::falls() - falls_before;
+            assert_eq!(
+                (count(&t.header().lifetime.edges), fell),
+                (edges, u64::from(edges == 0)),
+                "{registered} {writer_flags}"
+            );
+            t.header().lifetime.flags.store(before_t.flags, Ordering::SeqCst);
+        }
+        before_w.restore(w.header());
+        before_t.restore(t.header());
+    }
+
+    #[test]
+    fn support_holds_a_node_while_it_keeps_a_reference_to_it() {
+        let node: SourceNode<u32> = source();
+        let n: NodeRef = node.node.erased();
+        assert!(!is_held(n.header()));
+        *n.header().lifetime.support.lock() = Some(n.clone());
+        assert!(is_held(n.header()));
+        n.header().lifetime.support.lock().take();
+        assert!(!is_held(n.header()));
+    }
+
+    /// A memo as `unread` finds it: held by support, with no anchor, capture, target or reader.
+    fn memo(node: &NodeRef) -> Counts {
+        let before: Counts = Counts::of(node.header());
+        node.header().lifetime.anchors.store(0, Ordering::SeqCst);
+        *node.header().lifetime.support.lock() = Some(node.clone());
+        before
+    }
+
+    fn unmemo(node: &NodeRef, before: &Counts) {
+        node.header().lifetime.support.lock().take();
+        node.header().lifetime.captured.store(0, Ordering::SeqCst);
+        before.restore(node.header());
+    }
+
+    #[test]
+    fn a_memo_nothing_reads_is_found_only_if_support_alone_keeps_it() {
+        let node: SourceNode<u32> = source();
+        let n: NodeRef = node.node.erased();
+        let before: Counts = memo(&n);
+        let header: &Header = n.header();
+        assert_eq!(unread(header).map(|site: &crate::Site| site.line), Some(SITE.line), "kept by support alone");
+        // An anchor or a rise under way that is not one, a capture, or a hold it lacks.
+        header.lifetime.anchors.store(RISING, Ordering::SeqCst);
+        assert!(unread(header).is_some(), "a rise not done anchors nothing yet");
+        header.lifetime.anchors.store(1, Ordering::SeqCst);
+        assert!(unread(header).is_none(), "an anchor");
+        header.lifetime.anchors.store(0, Ordering::SeqCst);
+        header.lifetime.captured.store(1, Ordering::SeqCst);
+        assert!(unread(header).is_none(), "a capture");
+        header.lifetime.captured.store(0, Ordering::SeqCst);
+        header.lifetime.support.lock().take();
+        assert!(unread(header).is_none(), "not held");
+        unmemo(&n, &before);
+
+        let unit: SourceNode<()> =
+            crate::expand::create::source(&SITE, (), Options::new(Shape::new()), |_: Implicit<()>| None);
+        let u: NodeRef = unit.node.erased();
+        let before_unit: Counts = memo(&u);
+        assert!(unread(u.header()).is_none(), "a unit node has no value to read");
+        unmemo(&u, &before_unit);
+
+        let target: SourceNode<u32> = source();
+        let t: NodeRef = target.node.erased();
+        let writer: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+        let w: NodeRef = writer.node.erased();
+        let before_writer: Counts = memo(&w);
+        assert!(unread(w.header()).is_none(), "a writer is read through its targets");
+        unmemo(&w, &before_writer);
+    }
+}
