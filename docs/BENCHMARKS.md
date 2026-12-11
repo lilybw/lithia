@@ -56,6 +56,74 @@ under `--stats`.
 
 ## Current figures
 
+Measured on 1.0.0-rc.3 (`research-and-development` at 85743e5) against 1.0.0-rc.2 (`origin/nightly`,
+e7a0f1c), each build in its own checkout and target directory, on 2026-12-11; the last column gives rc.3's
+change. The machine has two shared cores (Intel Xeon at 2.30 GHz, Ubuntu 24.04, rustc 1.97.0). Its
+run-to-run noise was wider than in earlier measurements, ±10–20% on most rows, so each figure is the
+median of fifteen `cargo bench -p lithia-bench` runs per build instead of three, alternated between the
+builds, each going first in about half the rounds; a change under 10% is "within noise". `--bench allocs`
+gave the same counts in every run. Both builds ran rc.2's `crates/bench`: rc.3's does not build on rc.2,
+since its workloads use nodes of fields, which rc.2 lacks, and lithion's access module as rc.3 names it
+(spec §7.6). rc.3's own bench crate, run five times beside it on rc.3, prints the same rows and allocation
+counts, and times within the spread of these runs.
+
+| Benchmark | What it measures | Result | Change |
+| --- | --- | --- | --- |
+| Spawn overhead | A synchronous node run on the fast path, against 1 ns for a body inline | 0.53 µs per run | −28% |
+| Protocol overhead | A node run in a 100-node diamond mesh | 0.57 µs per run | −31% |
+| Framing | A write into a 1 000-wide fan-out | 0.70 ms per write | −34% |
+| Batching | 100 writes, batched in a lithia task against one batch per write | 17 µs against 133 µs | within noise |
+| Fan-in contention | 12 800 writes into a 64-parent join | 3.57 µs per write | −21% |
+| Clock contention | Writes from 1, 2 and 4 parallel writers | 0.50, 0.32 and 0.33 µs per write | within noise; −16%; −15% |
+| Writer sets in meshes | Runs for an 8-way binding mesh, against the bound n² = 64 | 16–49 runs, median 24 (rc.2: 15–35, median 15), depending on scheduling | |
+| Drop churn | 100 per-item effects recreated on each rerun | 322 µs per rerun | −36% |
+| Rebuilding children | A rerun that creates 100 children and releases the last run's 100 | 269 µs per rerun | −35% |
+| Keyed rows | 100 rows per list rerun: rebuilt, one changed, reversed, all changed; keyed, every row changed; keyed, one changed or reversed | 291–332 µs; 297 µs; 43–44 µs | −30 to −35%; −49%; −55% and −51% |
+| Wide creation | 10 000 children created per run | 28 ms per rerun | −24% |
+| Letting go of a hub | Dropping a hub's handle, which lets go of its 10 000 handleless watchers and frees them on that thread; freeing as many scoped watchers by their handles | 6.9 ms; 6.1 ms | −82%; −82% |
+| Rerun rates | One node driven as fast as `flush` allows | about 823 000 runs/s | +28% (rc.2: 642 000) |
+| Discarded values | A run whose value `equals` keeps; an equal write; a `String` write | 1.4 µs; 55 ns; 128 ns | within noise; within noise; +10% |
+| Handles | Clone and drop of a handle, against 13 ns for a bare `Arc`; a read of a `u64` | 23 ns; 10 ns | within noise; −47% |
+| Creation | A bound effect; one held by support | 1.15 µs; 1.13 µs | within noise |
+| Last-handle drops | The `helper(&x.accessor())` idiom on a supported node, one thread; two | 0.15 µs; 0.15 µs | −73%; −67% |
+| Allocations | Per run on a chain; per child run on a fan-out; per outside write; per node created | 0.0; 0.0; 2.0; 8.0 | from 0.1; 0.1; 7.0; 9.2 |
+
+- Every row that moved beyond noise moved in rc.3's favour, except the mesh's run count below and a
+  `String` write: +10% here, and +4% in twelve more alternated runs of that row and three others, at the
+  edge of noise.
+- Letting go of a hub is no longer a sweep. When the hub's last handle drops, counted support (spec §10.1)
+  lets go of each watcher as its count of supported parents falls to zero, with no trial, since no watcher
+  writes; the freed watchers drop on that thread (§10.3), where rc.2 handed them to its drop threads.
+  rc.3's figure includes freeing them, and is still a fifth of rc.2's. It also spreads far less: 6.2–11 ms
+  over the fifteen runs, against rc.2's 15–54 ms.
+- A list rerun with no row changed, an equal write of the list that `equals` discards, takes about 0.6 µs
+  instead of 7 µs: the discarded list drops on the writing thread, where rc.2 handed it to a drop thread.
+- A read of a `u64` takes half as long: a primitive value of up to eight bytes is read from one atomic
+  word, without a lock (spec §11). The anchoring count still adds about 10 ns to a handle's clone and
+  drop, and a last-handle drop on a supported node costs a third of rc.2's, its rise visiting that node
+  alone (§10.1).
+- The mesh's run count depends on scheduling: rc.3 gave 16–49 runs, median 24, against rc.2's 15–35,
+  median 15, in these runs. rc.3 reruns the mesh more often, as rc.2 did against rc.1; it stays below
+  n² = 64.
+- Rows near 1 µs or below, such as creation, one writer's clock contention and discarded values, spread
+  by 10–20% between runs; no change under 10% is claimed for them.
+- 100 writes batched in one lithia task cost under a seventh of what 100 separate batches cost.
+- Clock contention stays mild at this scale: two and four parallel writers cost no more per write than
+  one.
+- Keys pay off when few rows change: with one row changed, a keyed rerun costs 44 µs against 332 µs to
+  rebuild the rows. When every row changes, refreshing in place now costs about as much as rebuilding
+  (297 against 291 µs), where rc.2's cost about a quarter more.
+- Not in this table: letting go of a feedback mesh costs more than with sweeps. On lithia-bench's
+  `mesh-create` case, the merged engine of the rc.3 optimization round (4242d12) takes 49.7% more
+  instructions than the round's base, which let go by sweeps (6.20 against 4.14 million), and 1.49 times
+  as long on one CPU, since each node let go of runs a trial of its own
+  ([`baseline-adopted`](../research/rc3-optimizations/experiments/baseline-adopted.md)). It is being looked
+  at for rc.4.
+
+## History
+
+### 1.0.0-rc.2 against 1.0.0-rc.1 (2026-12-01)
+
 Measured on 1.0.0-rc.2 (`verify/rc2` at 7d9be9a) against 1.0.0-rc.1 (`origin/nightly`,
 bae97ab), in separate worktrees, as medians of three `cargo bench -p lithia-bench` runs alternated between
 the builds (2026-12-01); the last column gives rc.2's change. The machine has two shared cores, so
@@ -101,7 +169,7 @@ builds.
   than rebuilding (421 against 331 µs).
 - The reader-thread row (a chain run after 64 threads have read each node) was not run again.
 
-### Cores, rc.1 against rc.2 (16-core desktop)
+#### Cores, rc.1 against rc.2 (16-core desktop)
 
 On a Ryzen 9 7950X3D (16 cores, 32 threads, Windows 11) with the system allocator, rc.2's research build
 (`research/scheduling/rc2`, d5f4709) against rc.1 over 1 to 32 CPUs, as three interleaved repeats of
@@ -116,8 +184,6 @@ in [`research/scheduling/comparisons/minas-tirith`](../research/scheduling/compa
   runs a step's runs itself until it has measured one as heavy or spent its slice.
 - A run on N CPUs is pinned to the first N logical processors. Windows numbers a core's two threads next
   to each other, so 2 CPUs are most likely one core's two threads.
-
-## History
 
 ### Fewer changes to the runtime handle's count, on the 7950X3D (2026-11-28)
 
