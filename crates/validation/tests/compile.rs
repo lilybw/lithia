@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case AH and the dedicated compile errors of spec §4.6, checked with trybuild: each program in
+//! Cases AH and CI and the dedicated compile errors of spec §4.6, checked with trybuild: each program in
 //! `compile_errors/<domain>` fails with the `.stderr` beside it, and each in `compiles` builds.
 
 #[test]

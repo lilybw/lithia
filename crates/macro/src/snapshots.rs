@@ -20,6 +20,7 @@ const CASES: &[(&str, &str)] = &[
     ("async_source", "async { lookup().await }"),
     ("async_source_move", "async move { tx.send(1) }"),
     ("derived", "|n| *n.get() + offset"),
+    ("derived_reads", "|n, b.c| n.get() + b.c.get().len() + offset"),
     ("derived_paths", "|n| self.total.set(*n.get() + self.base)"),
     ("derived_move", "move |n| tx.send(*n.get())"),
     ("derived_async", "async |n| { tokio::task::yield_now().await; *n.get() }"),

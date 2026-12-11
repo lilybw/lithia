@@ -428,6 +428,20 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes",
     ),
     Mutation(
+        "N3", "A read standing as a statement dereferenced, so a dropped read of a value that is not `Copy` moves it",
+        "crates/macro/src/node/reads.rs",
+        "            Stmt::Expr(expr, Some(_)) if self.holds_read(expr) => {}\n",
+        "",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N4", "A closure parameter named like a dependency not shadowing it, so the closure's own read is dereferenced",
+        "crates/macro/src/node/reads.rs",
+        "                for input in &closure.inputs {\n                    self.bind(input);\n                }\n",
+        "",
+        "compile", "compile_errors",
+    ),
+    Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
         "crates/lithia/src/protocol/lifecycle.rs",
         "matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some())",

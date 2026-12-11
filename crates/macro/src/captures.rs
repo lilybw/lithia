@@ -6,7 +6,8 @@
 use std::collections::{HashMap, HashSet};
 
 use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
-use syn::parse::{ParseStream, Parser};
+use quote::ToTokens;
+use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::visit_mut::VisitMut;
 use syn::{Block, Expr, Macro, Pat, Stmt, Token};
@@ -39,7 +40,7 @@ const FORMAT_MACROS: &[(&str, usize)] = &[
 ];
 
 /// `tracing`'s (and `log`'s) event and span macros, whose fields take `%` and `?` sigils.
-const TRACING_MACROS: &[&str] = &[
+pub(crate) const TRACING_MACROS: &[&str] = &[
     "trace",
     "debug",
     "info",
@@ -599,26 +600,13 @@ impl Captures {
 
     /// `matches!(value, pattern if guard)`: the guard sees the pattern's bindings.
     fn matches_mac(&mut self, mac: &Macro) -> bool {
-        let parser = |input: ParseStream<'_>| -> syn::Result<(Expr, Pat, Option<Expr>)> {
-            let value: Expr = input.parse()?;
-            input.parse::<Token![,]>()?;
-            let pat: Pat = Pat::parse_multi_with_leading_vert(input)?;
-            let guard: Option<Expr> = if input.peek(Token![if]) {
-                input.parse::<Token![if]>()?;
-                Some(input.parse()?)
-            } else {
-                None
-            };
-            input.parse::<Option<Token![,]>>()?;
-            Ok((value, pat, guard))
-        };
-        let Ok((value, pat, guard)) = parser.parse2(mac.tokens.clone()) else {
+        let Ok(matches) = syn::parse2::<Matches>(mac.tokens.clone()) else {
             return false;
         };
-        self.expr(&value);
+        self.expr(&matches.value);
         self.push();
-        self.pat(&pat);
-        if let Some(guard) = &guard {
+        self.pat(&matches.pat);
+        if let Some((_, guard)) = &matches.guard {
             self.expr(guard);
         }
         self.pop();
@@ -628,53 +616,14 @@ impl Captures {
     /// `tokio::select!` and `futures::select!`: `pattern = future [, if condition] => handler`, with
     /// `else`, `default` or `complete` arms; each handler sees its pattern's bindings.
     fn select_mac(&mut self, mac: &Macro) -> bool {
-        let parser = |input: ParseStream<'_>| -> syn::Result<Vec<SelectArm>> {
-            let mut arms: Vec<SelectArm> = Vec::new();
-            if input.peek(syn::Ident) && input.peek2(Token![;]) {
-                input.parse::<Ident>()?;
-                input.parse::<Token![;]>()?;
-            }
-            while !input.is_empty() {
-                let bare: bool = input.peek(Token![else])
-                    || input.peek(Token![default])
-                    || (input.peek(syn::Ident) && input.peek2(Token![=>]));
-                let (pat, future, condition): (Option<Pat>, Option<Expr>, Option<Expr>) = if bare {
-                    if input.peek(Token![else]) {
-                        input.parse::<Token![else]>()?;
-                    } else if input.peek(Token![default]) {
-                        input.parse::<Token![default]>()?;
-                    } else {
-                        input.parse::<Ident>()?;
-                    }
-                    (None, None, None)
-                } else {
-                    let pat: Pat = Pat::parse_single(input)?;
-                    input.parse::<Token![=]>()?;
-                    let future: Expr = input.parse()?;
-                    let condition: Option<Expr> = if input.peek(Token![,]) && input.peek2(Token![if]) {
-                        input.parse::<Token![,]>()?;
-                        input.parse::<Token![if]>()?;
-                        Some(input.parse()?)
-                    } else {
-                        None
-                    };
-                    (Some(pat), Some(future), condition)
-                };
-                input.parse::<Token![=>]>()?;
-                let handler: Expr = input.parse()?;
-                input.parse::<Option<Token![,]>>()?;
-                arms.push(SelectArm { pat, future, condition, handler });
-            }
-            Ok(arms)
-        };
-        let Ok(arms) = parser.parse2(mac.tokens.clone()) else {
+        let Ok(select) = syn::parse2::<Select>(mac.tokens.clone()) else {
             return false;
         };
-        for arm in &arms {
+        for arm in &select.arms {
             if let Some(future) = &arm.future {
                 self.expr(future);
             }
-            if let Some(condition) = &arm.condition {
+            if let Some((_, _, condition)) = &arm.condition {
                 self.expr(condition);
             }
             self.push();
@@ -690,46 +639,19 @@ impl Captures {
     /// `tracing`'s fields: `name = %value`, `?value`, `target: …`, then a format string and its
     /// arguments; everything is only read. False if a part does not parse.
     fn tracing_mac(&mut self, mac: &Macro) -> bool {
-        let mut message: bool = false;
-        for part in split_commas(mac.tokens.clone()) {
-            let trees: Vec<TokenTree> = part.into_iter().collect();
-            if trees.is_empty() {
-                continue;
-            }
-            // `target: …`, `parent: …` and `name: …` take an expression.
-            if let [TokenTree::Ident(_), TokenTree::Punct(colon), rest @ ..] = &trees[..]
-                && colon.as_char() == ':'
-                && colon.spacing() == Spacing::Alone
-                && !message
-            {
-                let Ok(value) = syn::parse2::<Expr>(rest.iter().cloned().collect()) else {
-                    return false;
-                };
-                self.read_expr(&value);
-                continue;
-            }
-            if !message
-                && let [TokenTree::Literal(_)] = &trees[..]
-                && let Ok(text) = syn::parse2::<syn::LitStr>(trees.iter().cloned().collect())
-            {
-                message = true;
-                for name in inline_args(&text.value()) {
-                    self.read_ident(&Ident::new(&name, text.span()));
+        let Some(parts) = tracing_parts(mac.tokens.clone()) else {
+            return false;
+        };
+        for part in &parts {
+            match part {
+                TracingPart::Value(_, value) => self.read_expr(value),
+                TracingPart::Message(text) => {
+                    for name in inline_args(&text.value()) {
+                        self.read_ident(&Ident::new(&name, text.span()));
+                    }
                 }
-                continue;
+                TracingPart::Empty => {}
             }
-            // A field or named argument: the name before `=` names nothing in the body.
-            let start: usize = field_value_start(&trees);
-            let mut value: &[TokenTree] = &trees[start..];
-            if let [TokenTree::Punct(sigil), rest @ ..] = value
-                && matches!(sigil.as_char(), '%' | '?')
-            {
-                value = rest;
-            }
-            let Ok(value) = syn::parse2::<Expr>(value.iter().cloned().collect()) else {
-                return false;
-            };
-            self.read_expr(&value);
         }
         true
     }
@@ -797,12 +719,192 @@ impl Captures {
     }
 }
 
-/// One arm of a `select!`.
-struct SelectArm {
-    pat: Option<Pat>,
-    future: Option<Expr>,
-    condition: Option<Expr>,
-    handler: Expr,
+/// `matches!`'s arguments, `value, pattern if guard`, kept whole so they print back as written.
+pub(crate) struct Matches {
+    pub(crate) value: Expr,
+    comma: Token![,],
+    pub(crate) pat: Pat,
+    pub(crate) guard: Option<(Token![if], Expr)>,
+    trailing: Option<Token![,]>,
+}
+
+impl Parse for Matches {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let value: Expr = input.parse()?;
+        let comma: Token![,] = input.parse()?;
+        let pat: Pat = Pat::parse_multi_with_leading_vert(input)?;
+        let guard: Option<(Token![if], Expr)> =
+            if input.peek(Token![if]) { Some((input.parse()?, input.parse()?)) } else { None };
+        let trailing: Option<Token![,]> = input.parse()?;
+        Ok(Matches { value, comma, pat, guard, trailing })
+    }
+}
+
+impl ToTokens for Matches {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        self.value.to_tokens(tokens);
+        self.comma.to_tokens(tokens);
+        self.pat.to_tokens(tokens);
+        if let Some((if_token, guard)) = &self.guard {
+            if_token.to_tokens(tokens);
+            guard.to_tokens(tokens);
+        }
+        self.trailing.to_tokens(tokens);
+    }
+}
+
+/// A `select!`'s arms after an optional `biased;`, kept whole so they print back as written.
+pub(crate) struct Select {
+    biased: Option<(Ident, Token![;])>,
+    pub(crate) arms: Vec<SelectArm>,
+}
+
+/// One arm of a `select!`: `pattern = future [, if condition] => handler`, or an `else`, `default`
+/// or `complete` arm without a future.
+pub(crate) struct SelectArm {
+    bare: Option<TokenTree>,
+    pub(crate) pat: Option<Pat>,
+    eq: Option<Token![=]>,
+    pub(crate) future: Option<Expr>,
+    pub(crate) condition: Option<(Token![,], Token![if], Expr)>,
+    arrow: Token![=>],
+    pub(crate) handler: Expr,
+    comma: Option<Token![,]>,
+}
+
+impl Parse for Select {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let biased: Option<(Ident, Token![;])> = if input.peek(syn::Ident) && input.peek2(Token![;]) {
+            Some((input.parse()?, input.parse()?))
+        } else {
+            None
+        };
+        let mut arms: Vec<SelectArm> = Vec::new();
+        while !input.is_empty() {
+            let bare: bool = input.peek(Token![else])
+                || input.peek(Token![default])
+                || (input.peek(syn::Ident) && input.peek2(Token![=>]));
+            let mut arm: SelectArm = SelectArm {
+                bare: None,
+                pat: None,
+                eq: None,
+                future: None,
+                condition: None,
+                arrow: Default::default(),
+                handler: Expr::Verbatim(TokenStream::new()),
+                comma: None,
+            };
+            if bare {
+                arm.bare = Some(input.parse()?);
+            } else {
+                arm.pat = Some(Pat::parse_single(input)?);
+                arm.eq = Some(input.parse()?);
+                arm.future = Some(input.parse()?);
+                if input.peek(Token![,]) && input.peek2(Token![if]) {
+                    arm.condition = Some((input.parse()?, input.parse()?, input.parse()?));
+                }
+            }
+            arm.arrow = input.parse()?;
+            arm.handler = input.parse()?;
+            arm.comma = input.parse()?;
+            arms.push(arm);
+        }
+        Ok(Select { biased, arms })
+    }
+}
+
+impl ToTokens for Select {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        if let Some((name, semi)) = &self.biased {
+            name.to_tokens(tokens);
+            semi.to_tokens(tokens);
+        }
+        for arm in &self.arms {
+            arm.bare.to_tokens(tokens);
+            arm.pat.to_tokens(tokens);
+            arm.eq.to_tokens(tokens);
+            arm.future.to_tokens(tokens);
+            if let Some((comma, if_token, condition)) = &arm.condition {
+                comma.to_tokens(tokens);
+                if_token.to_tokens(tokens);
+                condition.to_tokens(tokens);
+            }
+            arm.arrow.to_tokens(tokens);
+            arm.handler.to_tokens(tokens);
+            arm.comma.to_tokens(tokens);
+        }
+    }
+}
+
+/// One comma-separated part of a `tracing` macro's arguments.
+pub(crate) enum TracingPart {
+    /// A field, a named argument, `target: …` or a format argument: the tokens before its value,
+    /// such as `name = %`, and the value.
+    Value(TokenStream, Expr),
+    /// The message, whose `{name}`s are inline arguments.
+    Message(syn::LitStr),
+    /// Nothing, as after a trailing comma.
+    Empty,
+}
+
+/// The parts of a `tracing` macro's arguments, or `None` if a value does not parse.
+pub(crate) fn tracing_parts(tokens: TokenStream) -> Option<Vec<TracingPart>> {
+    let mut message: bool = false;
+    let mut parts: Vec<TracingPart> = Vec::new();
+    for part in split_commas(tokens) {
+        let trees: Vec<TokenTree> = part.into_iter().collect();
+        if trees.is_empty() {
+            parts.push(TracingPart::Empty);
+            continue;
+        }
+        // `target: …`, `parent: …` and `name: …` take an expression.
+        if let [TokenTree::Ident(_), TokenTree::Punct(colon), rest @ ..] = &trees[..]
+            && colon.as_char() == ':'
+            && colon.spacing() == Spacing::Alone
+            && !message
+        {
+            let value: Expr = syn::parse2(rest.iter().cloned().collect()).ok()?;
+            parts.push(TracingPart::Value(trees[..2].iter().cloned().collect(), value));
+            continue;
+        }
+        if !message
+            && let [TokenTree::Literal(_)] = &trees[..]
+            && let Ok(text) = syn::parse2::<syn::LitStr>(trees.iter().cloned().collect())
+        {
+            message = true;
+            parts.push(TracingPart::Message(text));
+            continue;
+        }
+        // A field or named argument: the name before `=` names nothing in the body.
+        let mut start: usize = field_value_start(&trees);
+        if let Some(TokenTree::Punct(sigil)) = trees.get(start)
+            && matches!(sigil.as_char(), '%' | '?')
+        {
+            start += 1;
+        }
+        let value: Expr = syn::parse2(trees[start..].iter().cloned().collect()).ok()?;
+        parts.push(TracingPart::Value(trees[..start].iter().cloned().collect(), value));
+    }
+    Some(parts)
+}
+
+/// The tokens of a `tracing` macro's parts, joined by commas.
+pub(crate) fn tracing_tokens(parts: &[TracingPart]) -> TokenStream {
+    let mut tokens: TokenStream = TokenStream::new();
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            <Token![,]>::default().to_tokens(&mut tokens);
+        }
+        match part {
+            TracingPart::Value(before, value) => {
+                tokens.extend(before.clone());
+                value.to_tokens(&mut tokens);
+            }
+            TracingPart::Message(text) => text.to_tokens(&mut tokens),
+            TracingPart::Empty => {}
+        }
+    }
+    tokens
 }
 
 fn string_literal(expr: &Expr) -> Option<&syn::LitStr> {

@@ -1,0 +1,32 @@
+error[E0507]: cannot move out of dereference of `lithia::Ref<String>`
+  --> tests/compile_errors/values_and_handles/read_moved_out.rs:17:28
+   |
+17 |         let text: String = name.get();
+   |                            ^^^^^^^^^^ move occurs because value has type `String`, which does not implement the `Copy` trait
+   |
+help: consider borrowing here
+   |
+17 |         let text: String = &name.get();
+   |                            +
+
+error[E0507]: cannot move out of dereference of `lithia::Ref<String>`
+  --> tests/compile_errors/values_and_handles/read_moved_out.rs:20:59
+   |
+20 |     let _passed: DerivedNode<String> = node!(|name| shown(name.get()));
+   |                                                           ^^^^^^^^^^ move occurs because value has type `String`, which does not implement the `Copy` trait
+   |
+help: you can `clone` the value and consume it, but this might not be your desired behavior
+   |
+20 |     let _passed: DerivedNode<String> = node!(|name| shown(<String as Clone>::clone(&name.get())));
+   |                                                           ++++++++++++++++++++++++++          +
+
+error[E0507]: cannot move out of dereference of `lithia::Ref<String>`
+  --> tests/compile_errors/values_and_handles/read_moved_out.rs:21:55
+   |
+21 |     let _returned: DerivedNode<String> = node!(|name| name.get());
+   |                                                       ^^^^^^^^^^ move occurs because value has type `String`, which does not implement the `Copy` trait
+   |
+help: you can `clone` the value and consume it, but this might not be your desired behavior
+   |
+21 |     let _returned: DerivedNode<String> = node!(|name| <String as Clone>::clone(&name.get()));
+   |                                                       ++++++++++++++++++++++++++          +

@@ -21,8 +21,8 @@ use lithia::{DerivedNode, SourceNode, node};
 
 #[lithia::main]
 async fn main() {
-    let count: SourceNode<u32> = node!(0);                           // source node
-    let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2); // derived node
+    let count: SourceNode<u32> = node!(0);                          // source node
+    let doubled: DerivedNode<u32> = node!(|count| count.get() * 2); // derived node
     let _log: DerivedNode<()> = node!(|doubled| println!("{doubled}")); // effect
     count.set(3);
     lithia::flush().await;

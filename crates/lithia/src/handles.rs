@@ -330,7 +330,7 @@ pub struct SourceNode<K: NodeValue> {
 }
 
 /// Node whose body produces its value from its dependencies; `DerivedNode<()>` is an effect.
-/// `let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);`
+/// `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);`
 pub struct DerivedNode<K: NodeValue> {
     pub(crate) node: Place<K>,
     pub(crate) internal: HandleCount,
