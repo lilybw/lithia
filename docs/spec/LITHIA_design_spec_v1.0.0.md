@@ -9,7 +9,8 @@ and what is known to be wrong or missing in [`docs/known_bugs.md`](https://githu
 
 On `research-and-development` this spec states 1.0.0-rc.3, which is not yet released: outputs and fields, and
 the forms of `node!` they bring (3.1, 3.7, 4.1, 4.4–4.6, 5.2, 5.3, 6.1, 7.6, 8), with their validation cases,
-BZ to CH (13); and a dependency's read in a body, dereferenced by the macro (3.1, Case CI).
+BZ to CH (13); and a dependency's read in a body, dereferenced by the macro where a `Ref` cannot stand (3.1,
+Case CI).
 
 ## 1. Overview and scope
 
@@ -164,7 +165,7 @@ let handler: SourceNode<fn() -> u32> = node!((compute));                        
 let guest: SourceNode<User> = node!(async { fetch_user(7).await }, init = User::guest()); // async source node
 let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);                 // derived node
 let id: SourceNode<u32> = node!(7);
-let user: DerivedNode<User> = node!(async |id| fetch_user(id.get()).await, init = User::guest()); // async derived node
+let user: DerivedNode<User> = node!(async |id| fetch_user(*id.get()).await, init = User::guest()); // async derived node
 let log: DerivedNode<()> = node!(|count| println!("count = {}", count.get())); // effect
 let tick: DerivedNode<u32> = node!(|count| { for i in 1..=count.get() { yield i; } }); // generator
 let view: DerivedNode<Vec<DerivedNode<String>>> = node!(|rows| rows.get().iter()
@@ -192,8 +193,9 @@ let rect = node!(w: 2, h: 3, area: node!(|w, h| w.get() * h.get()));            
 - An `async { … }` block creates a source node that stays `Pending` with its initial value until the block produces its first item (section 8).
 - A body that contains `yield` is a generator, written like Rust's `gen` blocks: each `yield` publishes an item, and the body returns `()` (3.6). A body without `yield` returns its single item.
 - An `async { … }` block that yields feeds a source node item by item.
-- `get()` returns a `Ref<K>`, which shares the value without copying it, so values need no `Clone` (3.3). In a body, the macro dereferences each read of a dependency: `node!(|count| count.get() + 1)` reads as `node!(|count| *count.get() + 1)`, so a read cannot be left undereferenced (Case CI). A read is `name.get()` for a name the parameters bring into the body, or `b.c.get()` for `|b.c|`, where the name still means the parameter: a `let`, a pattern or a closure parameter of the same name shadows it, as in Rust. A read Rust dereferences already is left as it is: one under `*`, or followed by a method call, a field, an index or a call, as in `count.get().len()`; so is a read standing as a statement, whose value is dropped. Reads in a macro's arguments are dereferenced where the macro parses them for captures (4.2); a nested `node!` dereferences its own dependencies' reads, and other handles' reads and `try_get()` are left alone. The name itself stays a handle, which the body can pass to a nested `node!`, call `.accessor()` on or keep.
-- A read is the value, so a body that takes a value that is not `Copy` by value, as `let text: String = name.get();` or `takes(name.get())` do, fails to compile at the read (4.6). It borrows the read instead, `&name.get()`, or keeps the `Ref` with `name.get().clone()`, a method call, which clones the `Ref`.
+- `get()` returns a `Ref<K>`, which shares the value without copying it, so values need no `Clone` (3.3). In a body, the macro adds `*` to a dependency's read only where a `Ref` cannot stand, since `Ref<K>` has no operators and compares only with another `Ref<K>`: an operand of an arithmetic, bitwise, logical or comparison operator, of unary `-` or `!` or of `as`; the right side of a compound assignment, as in `total += count.get()`; an `if` or `while` condition or a match guard; and a range's end beside an end that is not a read, as in `0..count.get()`. So `node!(|count| count.get() + 1)` reads as `node!(|count| *count.get() + 1)`, and code that compiles as plain Rust means the same inside `node!` (Case CI), but for a `Ref` compared with a read, as in `first == count.get()`, which needs `*first` since the read is compared as the value. A comparison takes its operands by reference, so `name.get() == "lithia"` moves nothing.
+- Elsewhere a read is the `Ref` it is outside `node!`: bound, passed, returned, matched on, formatted or borrowed, followed by a method call, a field, an index, a call, `?` or `.await`, or in a range of two reads or of one end. Where the value is wanted there, the body writes the `*`, as in `fetch_user(*id.get())`; without it rustc reports mismatched types at the read (4.6).
+- A read is `name.get()` for a name the parameters bring into the body, or `b.c.get()` for `|b.c|`, where the name still means the parameter: a `let`, a pattern or a closure parameter of the same name shadows it, as in Rust. Reads in a macro's arguments are dereferenced where the macro parses them for captures (4.2); a nested `node!` dereferences its own dependencies' reads, and other handles' reads and `try_get()` are left alone. The name itself stays a handle, which the body can pass to a nested `node!`, call `.accessor()` on or keep.
 - Inside a body, `key = …` keeps a child across its creator's runs: a rerun reclaims the node with the same key instead of creating a new one, and runs it again only if one of its captures changed (3.2, 10.1).
 
 ### 3.2 Options
@@ -564,7 +566,7 @@ Rule: a body, or an async source block, captures a clone of everything it refere
 - The body only reads it when every use is a call of `get`, `try_get`, `changes` or `accessor` on it, `lithia::status` on it, the bare name or such a call as an argument of a formatting macro, or a dependency of a nested `node!` whose body only reads it.
 - Every other use counts as a possible write: passing it to a function, any other expression inside a formatting macro, and every use inside a macro other than the formatting macros, `vec!` and `dbg!`. Every node reached through a container, such as `items.get(0)` on a captured `Vec`, a value captured whole or generic code that is not a dependency, counts as possibly written too. This errs on the safe side: a missed write would free watchers that a living writer still feeds.
 
-**Field paths classify; they do not split.** A captured value is still captured whole. A field path is a captured name, or `self`, followed by named fields only, as in `self.theme` or `app.user`. When every use of a name is such a path and every path's value is a handle, each handle is classified by its own uses, and a handle no path reaches gets no edge; a dependency is classified the same way, so `node!(|user.id| user.name.set(user.id.get()))` may write `name` alone. Any other use of the name, such as `self.notify(…)`, `&pair`, a field that is not a handle or passing it whole, makes every handle inside it a possible write. To stay precise, bind the fields the body needs before the `node!`: `let (total, theme, tx) = (&self.total, &self.theme, &self.tx);` and then `notify(&tx, …)` in the body (Case AY).
+**Field paths classify; they do not split.** A captured value is still captured whole. A field path is a captured name, or `self`, followed by named fields only, as in `self.theme` or `app.user`. When every use of a name is such a path and every path's value is a handle, each handle is classified by its own uses, and a handle no path reaches gets no edge; a dependency is classified the same way, so `node!(|user.id| user.name.set(*user.id.get()))` may write `name` alone. Any other use of the name, such as `self.notify(…)`, `&pair`, a field that is not a handle or passing it whole, makes every handle inside it a possible write. To stay precise, bind the fields the body needs before the `node!`: `let (total, theme, tx) = (&self.total, &self.theme, &self.tx);` and then `notify(&tx, …)` in the body (Case AY).
 
 **`move`** means one thing in every form, `node!(move |a| …)`, `node!(async move |a| …)`, `node!(move |a| { … yield … })` for generators and `node!(async move { … })`: the outer values a body names are moved into it instead of cloned. It opts out of cloning, not out of the analysis:
 
@@ -594,7 +596,7 @@ Rule: a body, or an async source block, captures a clone of everything it refere
 
 ### 4.5 Expansion
 
-`node!` expands into a block that declares the call site's `Site` static, gathers the dependencies through `Readable`, takes each capture inside a capture session (4.2), and calls a private constructor with the site, the dependencies, the recorded captures, the initial value, the body and the options. The body, with each read of a dependency dereferenced (3.1), is a `move` closure that rebinds each capture by reference at the top of every run; an async or generator body bundles its captures into one `Arc` that each run clones, and a generator's direct `yield x` becomes an await on a yielder that publishes the item (3.6, 16). The options that shape how a node behaves, `batches`, `resilience` and `disposed`, build a `Shape`; each value is wrapped in a block that glob-imports its own option's module (3.2), and `equals` is added to the options after it. The constructor's last argument is a closure that picks the default comparator, or `no_implicit` when `equals` or `no_equals` is given; closures are type-checked after a call's other arguments, so the closure sees the value type the body or value fixed (6.4). A source node's value is bound once and its type probed through layered references, as for comparators (6.4), to call it, await it or keep it (3.1); a value in parentheses is passed on without the probe. A node with outputs expands into a bundle type declared inside the expansion, generic over the outputs' types, which the emitted values fix; each `emit { … }` becomes a call that publishes a partial item naming the outputs it writes (7.6). A node of fields expands into one `node!` per field, in order, each binding its name for the fields after it. `cargo expand` shows the full expansion of any call.
+`node!` expands into a block that declares the call site's `Site` static, gathers the dependencies through `Readable`, takes each capture inside a capture session (4.2), and calls a private constructor with the site, the dependencies, the recorded captures, the initial value, the body and the options. The body, with a dependency's reads dereferenced where a `Ref` cannot stand (3.1), is a `move` closure that rebinds each capture by reference at the top of every run; an async or generator body bundles its captures into one `Arc` that each run clones, and a generator's direct `yield x` becomes an await on a yielder that publishes the item (3.6, 16). The options that shape how a node behaves, `batches`, `resilience` and `disposed`, build a `Shape`; each value is wrapped in a block that glob-imports its own option's module (3.2), and `equals` is added to the options after it. The constructor's last argument is a closure that picks the default comparator, or `no_implicit` when `equals` or `no_equals` is given; closures are type-checked after a call's other arguments, so the closure sees the value type the body or value fixed (6.4). A source node's value is bound once and its type probed through layered references, as for comparators (6.4), to call it, await it or keep it (3.1); a value in parentheses is passed on without the probe. A node with outputs expands into a bundle type declared inside the expansion, generic over the outputs' types, which the emitted values fix; each `emit { … }` becomes a call that publishes a partial item naming the outputs it writes (7.6). A node of fields expands into one `node!` per field, in order, each binding its name for the fields after it. `cargo expand` shows the full expansion of any call.
 
 ### 4.6 Compile errors
 
@@ -627,7 +629,7 @@ Each of these inputs gets a dedicated message instead of a generic parse or trai
 | An annotated parameter of the wrong type | rustc's mismatched-types error at the annotation |
 | A bare `node!(…).scoped();` | the `#[must_use]` lint: "a scoped node lives only while its handles do; bind this one" |
 | Moving a captured handle out of an async source block | rustc's mismatched-types error, `&SourceNode<K>` found, with its suggestion to clone (4.2) |
-| A dependency's read bound as a `Ref`, or taken by value when the value is not `Copy`, as in `let text: String = name.get();` | rustc's mismatched-types error, or "cannot move out of dereference of `Ref<T>`" at the read with its suggestion to borrow or clone; `name.get().clone()` keeps the `Ref` (3.1) |
+| A dependency's read taken as the value where a `Ref` can stand, as in `let n: u32 = count.get();` or `double(count.get())`, or a `Ref` compared with a read | rustc's mismatched-types error at the read, `Ref<u32>` found, with its suggestion to dereference it, as outside `node!`; in the comparison, `u32` found (3.1) |
 | A key whose type is not `Hash + Eq + Send + Sync + 'static` | "`T` cannot be a node key", labelled "used as `key` here" on the key expression or the closure's body, noting that a key must be `Hash + Eq + Send + Sync + 'static`, like a `HashMap` key shared across threads. rustc shows this `KeyValue` message once per key. |
 | An `async` or `move` key closure | "a `key` closure names variables in scope and runs at once; write it without `async` or `move`" |
 | A key-closure parameter that is not a plain identifier, or one named twice | "`key` parameters name variables in scope by plain identifiers, each once" |
@@ -1094,8 +1096,8 @@ node!(|rows| {
 async fn quote(State(app): State<App>, Query(req): Query<Req>) -> String {
     let rates: &SourceNode<f64> = &app.rates;
     let input: SourceNode<Req> = node!(req);
-    let price: DerivedNode<f64> = node!(|input, rates| calc(&input.get(), rates.get())).scoped();
-    node!(|price, rates| metrics::record(price.get(), rates.get())); // hangs off `price`
+    let price: DerivedNode<f64> = node!(|input, rates| calc(&input.get(), *rates.get())).scoped();
+    node!(|price, rates| metrics::record(*price.get(), *rates.get())); // hangs off `price`
     lithia::flush().await;
     format!("{:.2}", price.get())
 } // returning, or a cancelled future, frees `price`, `input` and the metrics effect
@@ -1351,7 +1353,7 @@ Case A is the agreed acceptance case. Cases B to CI pin down the rules above, an
 | CF | `\|x\| name { … }` declares an output with a body; a struct literal returned in parentheses; braces only a struct literal can hold are refused with a hint | `cf_named_output_with_body.rs`, `struct_literal_in_braces.rs` |
 | CG | An output is pending with `init`, or its type's default, until first emitted a different value, unless a top-level `emit` makes it never pending; outputs share their node's failure, emitted or not | `cg_output_pending_until_emitted.rs` |
 | CH | A node of 200 outputs: a write of one runs only that output's readers | `ch_any_number_of_outputs.rs` |
-| CI | A dependency's read is dereferenced in every body form and position, unless Rust dereferences it already or it stands as a statement; `.clone()` keeps the `Ref`, and a read of a value that is not `Copy` taken by value fails at the read | `dereferenced_reads.rs`, `read_moved_out.rs`, `read_kept_as_ref.rs` |
+| CI | A dependency's read is dereferenced where a `Ref` cannot stand, in every body form, and a comparison of values that are not `Copy` moves neither; elsewhere it is the `Ref`, and taking it as the value fails as outside `node!` | `dereferenced_reads.rs`, `read_is_a_ref.rs` |
 
 ## 14. Temporarily tolerated behavioural inconsistencies
 
