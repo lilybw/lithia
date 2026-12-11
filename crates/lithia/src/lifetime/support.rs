@@ -1485,7 +1485,8 @@ mod tests {
         let before: Counts = Counts::of(header);
         let scoped_before: bool = header.lifetime.scoped.load(Ordering::SeqCst);
         // Anchors, edges, blocked, scoped, and what support makes of them: (live, blocks).
-        let cases: [(usize, i64, i64, bool, (bool, bool)); 9] = [
+        type Case = (usize, i64, i64, bool, (bool, bool));
+        let cases: [Case; 9] = [
             (0, 0, 0, false, (false, false)),
             (1, 0, 0, false, (true, false)),
             (2, 3, 0, true, (true, false)),
