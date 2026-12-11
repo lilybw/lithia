@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="602" viewBox="0 0 960 602" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img">
+<title>rc.3 experiments on minas-tirith, windows</title>
+<rect width="100%" height="100%" fill="#0d1117"/>
+<text x="36.0" y="44.0" font-size="22" font-weight="600" fill="#e6edf3" text-anchor="start">rc.3 experiments against the baseline</text>
+<text x="36.0" y="68.0" font-size="13" font-weight="400" fill="#8b949e" text-anchor="start">minas-tirith: AMD Ryzen 9 7950X3D 16-Core Processor, 16 cores, 32 threads, 63 GiB; Microsoft Windows 11 Home 10.0.26300.</text>
+<text x="36.0" y="86.0" font-size="13" font-weight="400" fill="#8b949e" text-anchor="start">Time per write against the CPUs the run may use, median of the repeats&#x27; medians; bands span the fastest and slowest sample.</text>
+<text x="36.0" y="104.0" font-size="13" font-weight="400" fill="#8b949e" text-anchor="start">Each panel has its own time axis from zero; the CPU axis doubles at each step.</text>
+<line x1="36.0" y1="132.0" x2="54.0" y2="132.0" stroke="#e6edf3" stroke-width="2.5" stroke-dasharray="5 4"/>
+<text x="60.0" y="136.0" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">baseline</text>
+<line x1="144.0" y1="132.0" x2="162.0" y2="132.0" stroke="#338ced" stroke-width="2.5"/>
+<text x="168.0" y="136.0" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">heavy-spread</text>
+<text x="36.0" y="178.0" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">parallel</text>
+<line x1="82.0" y1="340.0" x2="307.3" y2="340.0" stroke="#30363d"/>
+<text x="76.0" y="343.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">0</text>
+<line x1="82.0" y1="302.5" x2="307.3" y2="302.5" stroke="#30363d"/>
+<text x="76.0" y="305.5" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">0.5 ms</text>
+<line x1="82.0" y1="265.0" x2="307.3" y2="265.0" stroke="#30363d"/>
+<text x="76.0" y="268.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">1 ms</text>
+<line x1="82.0" y1="227.5" x2="307.3" y2="227.5" stroke="#30363d"/>
+<text x="76.0" y="230.5" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">1.5 ms</text>
+<line x1="82.0" y1="190.0" x2="307.3" y2="190.0" stroke="#30363d"/>
+<text x="76.0" y="193.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">2 ms</text>
+<text x="82.0" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">1</text>
+<text x="138.3" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">2</text>
+<text x="194.7" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">4</text>
+<text x="251.0" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">8</text>
+<text x="307.3" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">16</text>
+<text x="194.7" y="368.0" font-size="10" font-weight="400" fill="#8b949e" text-anchor="middle">CPUs</text>
+<polygon points="82.0,219.7 138.3,272.9 194.7,295.7 251.0,315.9 307.3,320.9 307.3,326.9 251.0,321.4 194.7,307.3 138.3,279.7 82.0,225.9" fill="#338ced" opacity="0.10"/>
+<polyline points="82.0,224.9 138.3,278.4 194.7,304.7 251.0,319.3 307.3,323.2" fill="none" stroke="#338ced" stroke-width="2"/>
+<g><title>heavy-spread, 1 CPUs: median 1.53 ms, fastest 1.52 ms, slowest 1.60 ms</title><circle cx="82.0" cy="224.9" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 2 CPUs: median 821 µs, fastest 803 µs, slowest 895 µs</title><circle cx="138.3" cy="278.4" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 4 CPUs: median 471 µs, fastest 436 µs, slowest 591 µs</title><circle cx="194.7" cy="304.7" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 8 CPUs: median 276 µs, fastest 248 µs, slowest 322 µs</title><circle cx="251.0" cy="319.3" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 16 CPUs: median 225 µs, fastest 175 µs, slowest 254 µs</title><circle cx="307.3" cy="323.2" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<polygon points="82.0,221.3 138.3,269.6 194.7,300.6 251.0,314.2 307.3,319.1 307.3,324.8 251.0,319.4 194.7,306.3 138.3,278.0 82.0,225.6" fill="#e6edf3" opacity="0.10"/>
+<polyline points="82.0,224.9 138.3,276.2 194.7,304.9 251.0,317.2 307.3,322.1" fill="none" stroke="#e6edf3" stroke-width="2" stroke-dasharray="5 4"/>
+<g><title>baseline, 1 CPUs: median 1.54 ms, fastest 1.53 ms, slowest 1.58 ms</title><circle cx="82.0" cy="224.9" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 2 CPUs: median 851 µs, fastest 827 µs, slowest 938 µs</title><circle cx="138.3" cy="276.2" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 4 CPUs: median 468 µs, fastest 450 µs, slowest 525 µs</title><circle cx="194.7" cy="304.9" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 8 CPUs: median 304 µs, fastest 274 µs, slowest 344 µs</title><circle cx="251.0" cy="317.2" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 16 CPUs: median 239 µs, fastest 203 µs, slowest 279 µs</title><circle cx="307.3" cy="322.1" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<text x="341.3" y="178.0" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">broad</text>
+<line x1="387.3" y1="340.0" x2="612.7" y2="340.0" stroke="#30363d"/>
+<text x="381.3" y="343.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">0</text>
+<line x1="387.3" y1="302.5" x2="612.7" y2="302.5" stroke="#30363d"/>
+<text x="381.3" y="305.5" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">100 µs</text>
+<line x1="387.3" y1="265.0" x2="612.7" y2="265.0" stroke="#30363d"/>
+<text x="381.3" y="268.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">200 µs</text>
+<line x1="387.3" y1="227.5" x2="612.7" y2="227.5" stroke="#30363d"/>
+<text x="381.3" y="230.5" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">300 µs</text>
+<line x1="387.3" y1="190.0" x2="612.7" y2="190.0" stroke="#30363d"/>
+<text x="381.3" y="193.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">400 µs</text>
+<text x="387.3" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">1</text>
+<text x="443.7" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">2</text>
+<text x="500.0" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">4</text>
+<text x="556.3" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">8</text>
+<text x="612.7" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">16</text>
+<text x="500.0" y="368.0" font-size="10" font-weight="400" fill="#8b949e" text-anchor="middle">CPUs</text>
+<polygon points="387.3,193.4 443.7,192.6 500.0,233.0 556.3,258.2 612.7,266.0 612.7,272.5 556.3,265.5 500.0,242.8 443.7,209.5 387.3,205.3" fill="#338ced" opacity="0.10"/>
+<polyline points="387.3,202.3 443.7,202.3 500.0,239.7 556.3,263.6 612.7,270.9" fill="none" stroke="#338ced" stroke-width="2"/>
+<g><title>heavy-spread, 1 CPUs: median 367 µs, fastest 359 µs, slowest 391 µs</title><circle cx="387.3" cy="202.3" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 2 CPUs: median 367 µs, fastest 348 µs, slowest 393 µs</title><circle cx="443.7" cy="202.3" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 4 CPUs: median 268 µs, fastest 259 µs, slowest 285 µs</title><circle cx="500.0" cy="239.7" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 8 CPUs: median 204 µs, fastest 199 µs, slowest 218 µs</title><circle cx="556.3" cy="263.6" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 16 CPUs: median 184 µs, fastest 180 µs, slowest 197 µs</title><circle cx="612.7" cy="270.9" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<polygon points="387.3,195.5 443.7,190.6 500.0,237.3 556.3,259.8 612.7,268.9 612.7,272.8 556.3,265.9 500.0,243.9 443.7,212.7 387.3,207.7" fill="#e6edf3" opacity="0.10"/>
+<polyline points="387.3,202.8 443.7,208.7 500.0,239.7 556.3,264.2 612.7,270.2" fill="none" stroke="#e6edf3" stroke-width="2" stroke-dasharray="5 4"/>
+<g><title>baseline, 1 CPUs: median 366 µs, fastest 353 µs, slowest 385 µs</title><circle cx="387.3" cy="202.8" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 2 CPUs: median 350 µs, fastest 339 µs, slowest 399 µs</title><circle cx="443.7" cy="208.7" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 4 CPUs: median 268 µs, fastest 256 µs, slowest 274 µs</title><circle cx="500.0" cy="239.7" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 8 CPUs: median 202 µs, fastest 198 µs, slowest 214 µs</title><circle cx="556.3" cy="264.2" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 16 CPUs: median 186 µs, fastest 179 µs, slowest 190 µs</title><circle cx="612.7" cy="270.2" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<text x="646.7" y="178.0" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">create</text>
+<line x1="692.7" y1="340.0" x2="918.0" y2="340.0" stroke="#30363d"/>
+<text x="686.7" y="343.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">0</text>
+<line x1="692.7" y1="290.0" x2="918.0" y2="290.0" stroke="#30363d"/>
+<text x="686.7" y="293.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">2 ms</text>
+<line x1="692.7" y1="240.0" x2="918.0" y2="240.0" stroke="#30363d"/>
+<text x="686.7" y="243.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">4 ms</text>
+<line x1="692.7" y1="190.0" x2="918.0" y2="190.0" stroke="#30363d"/>
+<text x="686.7" y="193.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">6 ms</text>
+<text x="692.7" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">1</text>
+<text x="749.0" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">2</text>
+<text x="805.3" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">4</text>
+<text x="861.7" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">8</text>
+<text x="918.0" y="354.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">16</text>
+<text x="805.3" y="368.0" font-size="10" font-weight="400" fill="#8b949e" text-anchor="middle">CPUs</text>
+<polygon points="692.7,250.1 749.0,250.0 805.3,249.6 861.7,249.0 918.0,255.1 918.0,258.5 861.7,258.7 805.3,258.8 749.0,255.3 692.7,253.9" fill="#338ced" opacity="0.10"/>
+<polyline points="692.7,251.9 749.0,254.3 805.3,256.1 861.7,256.1 918.0,257.7" fill="none" stroke="#338ced" stroke-width="2"/>
+<g><title>heavy-spread, 1 CPUs: median 3.52 ms, fastest 3.45 ms, slowest 3.59 ms</title><circle cx="692.7" cy="251.9" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 2 CPUs: median 3.43 ms, fastest 3.39 ms, slowest 3.60 ms</title><circle cx="749.0" cy="254.3" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 4 CPUs: median 3.36 ms, fastest 3.25 ms, slowest 3.62 ms</title><circle cx="805.3" cy="256.1" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 8 CPUs: median 3.36 ms, fastest 3.25 ms, slowest 3.64 ms</title><circle cx="861.7" cy="256.1" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 16 CPUs: median 3.29 ms, fastest 3.26 ms, slowest 3.40 ms</title><circle cx="918.0" cy="257.7" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<polygon points="692.7,249.5 749.0,238.5 805.3,252.1 861.7,252.2 918.0,252.8 918.0,258.8 861.7,259.4 805.3,259.2 749.0,255.0 692.7,255.0" fill="#e6edf3" opacity="0.10"/>
+<polyline points="692.7,252.4 749.0,254.1 805.3,258.4 861.7,255.9 918.0,258.3" fill="none" stroke="#e6edf3" stroke-width="2" stroke-dasharray="5 4"/>
+<g><title>baseline, 1 CPUs: median 3.51 ms, fastest 3.40 ms, slowest 3.62 ms</title><circle cx="692.7" cy="252.4" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 2 CPUs: median 3.44 ms, fastest 3.40 ms, slowest 4.06 ms</title><circle cx="749.0" cy="254.1" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 4 CPUs: median 3.26 ms, fastest 3.23 ms, slowest 3.52 ms</title><circle cx="805.3" cy="258.4" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 8 CPUs: median 3.37 ms, fastest 3.22 ms, slowest 3.51 ms</title><circle cx="861.7" cy="255.9" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 16 CPUs: median 3.27 ms, fastest 3.25 ms, slowest 3.49 ms</title><circle cx="918.0" cy="258.3" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<text x="36.0" y="392.0" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">deep</text>
+<line x1="82.0" y1="554.0" x2="307.3" y2="554.0" stroke="#30363d"/>
+<text x="76.0" y="557.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">0</text>
+<line x1="82.0" y1="516.5" x2="307.3" y2="516.5" stroke="#30363d"/>
+<text x="76.0" y="519.5" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">10 µs</text>
+<line x1="82.0" y1="479.0" x2="307.3" y2="479.0" stroke="#30363d"/>
+<text x="76.0" y="482.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">20 µs</text>
+<line x1="82.0" y1="441.5" x2="307.3" y2="441.5" stroke="#30363d"/>
+<text x="76.0" y="444.5" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">30 µs</text>
+<line x1="82.0" y1="404.0" x2="307.3" y2="404.0" stroke="#30363d"/>
+<text x="76.0" y="407.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">40 µs</text>
+<text x="82.0" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">1</text>
+<text x="138.3" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">2</text>
+<text x="194.7" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">4</text>
+<text x="251.0" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">8</text>
+<text x="307.3" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">16</text>
+<text x="194.7" y="582.0" font-size="10" font-weight="400" fill="#8b949e" text-anchor="middle">CPUs</text>
+<polygon points="82.0,413.1 138.3,413.6 194.7,407.0 251.0,408.4 307.3,418.8 307.3,426.1 251.0,425.0 194.7,422.3 138.3,424.9 82.0,424.2" fill="#338ced" opacity="0.10"/>
+<polyline points="82.0,420.6 138.3,423.2 194.7,416.8 251.0,418.3 307.3,424.1" fill="none" stroke="#338ced" stroke-width="2"/>
+<g><title>heavy-spread, 1 CPUs: median 35.6 µs, fastest 34.6 µs, slowest 37.6 µs</title><circle cx="82.0" cy="420.6" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 2 CPUs: median 34.9 µs, fastest 34.4 µs, slowest 37.4 µs</title><circle cx="138.3" cy="423.2" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 4 CPUs: median 36.6 µs, fastest 35.1 µs, slowest 39.2 µs</title><circle cx="194.7" cy="416.8" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 8 CPUs: median 36.2 µs, fastest 34.4 µs, slowest 38.8 µs</title><circle cx="251.0" cy="418.3" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 16 CPUs: median 34.6 µs, fastest 34.1 µs, slowest 36.1 µs</title><circle cx="307.3" cy="424.1" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<polygon points="82.0,418.7 138.3,422.3 194.7,408.8 251.0,415.1 307.3,422.4 307.3,429.7 251.0,428.4 194.7,428.5 138.3,428.2 82.0,428.1" fill="#e6edf3" opacity="0.10"/>
+<polyline points="82.0,421.1 138.3,425.0 194.7,427.3 251.0,425.1 307.3,427.6" fill="none" stroke="#e6edf3" stroke-width="2" stroke-dasharray="5 4"/>
+<g><title>baseline, 1 CPUs: median 35.4 µs, fastest 33.6 µs, slowest 36.1 µs</title><circle cx="82.0" cy="421.1" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 2 CPUs: median 34.4 µs, fastest 33.5 µs, slowest 35.1 µs</title><circle cx="138.3" cy="425.0" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 4 CPUs: median 33.8 µs, fastest 33.5 µs, slowest 38.7 µs</title><circle cx="194.7" cy="427.3" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 8 CPUs: median 34.4 µs, fastest 33.5 µs, slowest 37.1 µs</title><circle cx="251.0" cy="425.1" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 16 CPUs: median 33.7 µs, fastest 33.1 µs, slowest 35.1 µs</title><circle cx="307.3" cy="427.6" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<text x="341.3" y="392.0" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">width at 10 000</text>
+<line x1="387.3" y1="554.0" x2="612.7" y2="554.0" stroke="#30363d"/>
+<text x="381.3" y="557.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">0</text>
+<line x1="387.3" y1="504.0" x2="612.7" y2="504.0" stroke="#30363d"/>
+<text x="381.3" y="507.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">100 ms</text>
+<line x1="387.3" y1="454.0" x2="612.7" y2="454.0" stroke="#30363d"/>
+<text x="381.3" y="457.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">200 ms</text>
+<line x1="387.3" y1="404.0" x2="612.7" y2="404.0" stroke="#30363d"/>
+<text x="381.3" y="407.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">300 ms</text>
+<text x="387.3" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">1</text>
+<text x="443.7" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">2</text>
+<text x="500.0" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">4</text>
+<text x="556.3" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">8</text>
+<text x="612.7" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">16</text>
+<text x="500.0" y="582.0" font-size="10" font-weight="400" fill="#8b949e" text-anchor="middle">CPUs</text>
+<polygon points="387.3,422.6 443.7,485.9 500.0,521.1 556.3,537.1 612.7,545.4 612.7,545.7 556.3,538.0 500.0,522.4 443.7,492.2 387.3,434.4" fill="#338ced" opacity="0.10"/>
+<polyline points="387.3,433.9 443.7,491.0 500.0,522.1 556.3,537.8 612.7,545.6" fill="none" stroke="#338ced" stroke-width="2"/>
+<g><title>heavy-spread, 1 CPUs: median 240 ms, fastest 239 ms, slowest 263 ms</title><circle cx="387.3" cy="433.9" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 2 CPUs: median 126 ms, fastest 124 ms, slowest 136 ms</title><circle cx="443.7" cy="491.0" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 4 CPUs: median 63.8 ms, fastest 63.2 ms, slowest 65.8 ms</title><circle cx="500.0" cy="522.1" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 8 CPUs: median 32.5 ms, fastest 31.9 ms, slowest 33.8 ms</title><circle cx="556.3" cy="537.8" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 16 CPUs: median 16.8 ms, fastest 16.7 ms, slowest 17.2 ms</title><circle cx="612.7" cy="545.6" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<polygon points="387.3,427.7 443.7,483.3 500.0,519.3 556.3,535.8 612.7,544.8 612.7,545.7 556.3,537.9 500.0,522.5 443.7,490.8 387.3,434.7" fill="#e6edf3" opacity="0.10"/>
+<polyline points="387.3,432.7 443.7,490.1 500.0,522.2 556.3,537.6 612.7,545.5" fill="none" stroke="#e6edf3" stroke-width="2" stroke-dasharray="5 4"/>
+<g><title>baseline, 1 CPUs: median 243 ms, fastest 239 ms, slowest 253 ms</title><circle cx="387.3" cy="432.7" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 2 CPUs: median 128 ms, fastest 126 ms, slowest 141 ms</title><circle cx="443.7" cy="490.1" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 4 CPUs: median 63.6 ms, fastest 62.9 ms, slowest 69.4 ms</title><circle cx="500.0" cy="522.2" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 8 CPUs: median 32.7 ms, fastest 32.2 ms, slowest 36.4 ms</title><circle cx="556.3" cy="537.6" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 16 CPUs: median 17.0 ms, fastest 16.7 ms, slowest 18.4 ms</title><circle cx="612.7" cy="545.5" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<text x="646.7" y="392.0" font-size="13" font-weight="600" fill="#e6edf3" text-anchor="start">work at 0</text>
+<line x1="692.7" y1="554.0" x2="918.0" y2="554.0" stroke="#30363d"/>
+<text x="686.7" y="557.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">0</text>
+<line x1="692.7" y1="504.0" x2="918.0" y2="504.0" stroke="#30363d"/>
+<text x="686.7" y="507.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">10 µs</text>
+<line x1="692.7" y1="454.0" x2="918.0" y2="454.0" stroke="#30363d"/>
+<text x="686.7" y="457.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">20 µs</text>
+<line x1="692.7" y1="404.0" x2="918.0" y2="404.0" stroke="#30363d"/>
+<text x="686.7" y="407.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="end">30 µs</text>
+<text x="692.7" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">1</text>
+<text x="749.0" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">2</text>
+<text x="805.3" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">4</text>
+<text x="861.7" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">8</text>
+<text x="918.0" y="568.0" font-size="9" font-weight="400" fill="#8b949e" text-anchor="middle">16</text>
+<text x="805.3" y="582.0" font-size="10" font-weight="400" fill="#8b949e" text-anchor="middle">CPUs</text>
+<polygon points="692.7,433.6 749.0,433.0 805.3,427.9 861.7,428.1 918.0,421.1 918.0,438.1 861.7,440.6 805.3,439.1 749.0,439.5 692.7,440.0" fill="#338ced" opacity="0.10"/>
+<polyline points="692.7,437.6 749.0,437.4 805.3,437.6 861.7,437.8 918.0,432.0" fill="none" stroke="#338ced" stroke-width="2"/>
+<g><title>heavy-spread, 1 CPUs: median 23.3 µs, fastest 22.8 µs, slowest 24.1 µs</title><circle cx="692.7" cy="437.6" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 2 CPUs: median 23.3 µs, fastest 22.9 µs, slowest 24.2 µs</title><circle cx="749.0" cy="437.4" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 4 CPUs: median 23.3 µs, fastest 23.0 µs, slowest 25.2 µs</title><circle cx="805.3" cy="437.6" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 8 CPUs: median 23.2 µs, fastest 22.7 µs, slowest 25.2 µs</title><circle cx="861.7" cy="437.8" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>heavy-spread, 16 CPUs: median 24.4 µs, fastest 23.2 µs, slowest 26.6 µs</title><circle cx="918.0" cy="432.0" r="3.5" fill="#338ced" stroke="#0d1117" stroke-width="1.5"/></g>
+<polygon points="692.7,436.5 749.0,410.6 805.3,429.7 861.7,428.1 918.0,429.1 918.0,442.4 861.7,442.5 805.3,442.4 749.0,442.4 692.7,443.3" fill="#e6edf3" opacity="0.10"/>
+<polyline points="692.7,440.6 749.0,439.4 805.3,440.0 861.7,438.0 918.0,437.9" fill="none" stroke="#e6edf3" stroke-width="2" stroke-dasharray="5 4"/>
+<g><title>baseline, 1 CPUs: median 22.7 µs, fastest 22.1 µs, slowest 23.5 µs</title><circle cx="692.7" cy="440.6" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 2 CPUs: median 22.9 µs, fastest 22.3 µs, slowest 28.7 µs</title><circle cx="749.0" cy="439.4" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 4 CPUs: median 22.8 µs, fastest 22.3 µs, slowest 24.9 µs</title><circle cx="805.3" cy="440.0" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 8 CPUs: median 23.2 µs, fastest 22.3 µs, slowest 25.2 µs</title><circle cx="861.7" cy="438.0" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+<g><title>baseline, 16 CPUs: median 23.2 µs, fastest 22.3 µs, slowest 25.0 µs</title><circle cx="918.0" cy="437.9" r="3.5" fill="#e6edf3" stroke="#0d1117" stroke-width="1.5"/></g>
+</svg>
