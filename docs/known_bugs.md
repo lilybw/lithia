@@ -71,3 +71,6 @@ None.
   a poll supersedes the run only once the poll has ended, so the run is still current when its emits publish;
   that a run another thread superseded or a disposal cancelled meanwhile loses its emits shows only in that
   interleaving, which the TLA+ models check (a superseded run's emits are never published).
+  A third, `delete !` in `end_poll`, sends a first poll's end through `after_poll` and `finalize` instead of
+  `end_first_poll`, which does both in one lock section and stands aside for any run they must treat otherwise; no
+  test tells the two routes apart, and their equivalence rests on reading the code, so it stays listed here.
