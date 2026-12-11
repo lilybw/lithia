@@ -199,4 +199,15 @@ exclude_re = [
     # Two marks that name different bits: `ABOVE | ABOVE_DONE` and `ABOVE ^ ABOVE_DONE` set the same ones.
     "lifetime/support\\.rs:\\d+:45: replace\\ \\|\\ with\\ \\^\\ in\\ linked$",
     "lifetime/support\\.rs:\\d+:44: replace\\ \\|\\ with\\ \\^\\ in\\ joined$",
+    # An ended run's control is reset for the next run only to save its allocation: a run made without one builds its own.
+    "run/future\\.rs:\\d+:\\d+: replace\\ reusable\\ \\->\\ Option<Arc<RunControl>>\\ with\\ None$",
+    # `end_first_poll` ends a poll in one lock section as `after_poll` and `finalize` would, and stands aside for any run
+    # they must treat otherwise, so which of the two ends a poll changes no result.
+    "run/future\\.rs:\\d+:46: delete\\ !\\ in\\ end_poll$",
+    # `node!` refuses `yield` in a body with outputs, so no poll of a host-node ends a generator's item stream: an end
+    # with emits, and the guard that tells it from one without, are out of its reach.
+    "run/future\\.rs:\\d+:38: replace\\ match\\ guard\\ emits\\.is_empty\\(\\)\\ with\\ (true|false)\\ in\\ poll_body$",
+    # The test helper that names the tests' site; the module is `cfg(all(test, not(lithia_loom)))`, which cargo-mutants
+    # does not read as a test module.
+    "run/future\\.rs:\\d+:\\d+: replace\\ tests::here\\ ",
 ]
