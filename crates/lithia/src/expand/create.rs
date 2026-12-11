@@ -485,6 +485,23 @@ pub fn source<K: NodeValue>(
     source_node(site, Kind::Source, &Captured::default(), value, None, options, implicit, Box::new([]))
 }
 
+/// A source node whose body may write `targets`, for the tests of support's counts.
+#[cfg(test)]
+pub(crate) fn source_writing(site: &'static Site, targets: &[NodeRef]) -> SourceNode<u32> {
+    let mut captured: Captured = Captured::default();
+    captured.0.extend(targets.iter().map(|target: &NodeRef| (target.clone(), true)));
+    source_node(
+        site,
+        Kind::Source,
+        &captured,
+        0,
+        None,
+        Options::new(crate::options::Shape::new()),
+        |_| None,
+        Box::new([]),
+    )
+}
+
 /// Creates a source node fed by an async block, pending with `init` until its first item (spec §8).
 #[doc(hidden)]
 #[inline]
