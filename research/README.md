@@ -7,7 +7,8 @@ Each folder is a concluded research round: its protocol, hypotheses and surveys,
 experiment in `experiments/`, and `ADOPTION.md`, what reached `nightly`. A round runs on its hub, the
 branch `research/<round>/main`, with one branch per experiment. When it ends, its experiment folders are
 condensed into outlines and the hub's folder moves here, on `research-and-development`, by a merge that
-keeps the hub's history, so the commits the outlines cite stay reachable after the branches are deleted.
+keeps the hub's history, so the commits the outlines cite stay reachable after the branches are deleted
+([Closing a round](OPTIMIZATION_PROTOCOL.md#closing-a-round)).
 
 | round | question | outcome |
 |---|---|---|
