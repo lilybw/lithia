@@ -10,7 +10,7 @@ MCTargets == <<{}, {}, {}>>
 MCBatches == <<{1}>>
 MCCreatedBy == {}
 MCDeferredBy == {}
-MCPortSet == {<<1, 1>>, <<1, 2>>}
+MCSubNodeSet == {<<1, 1>>, <<1, 2>>}
 MCReads == {<<2, 1, 1>>, <<3, 1, 2>>}
 MCUnemitted == {}
 ====

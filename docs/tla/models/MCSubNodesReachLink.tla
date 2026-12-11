@@ -1,14 +1,14 @@
 \* SPDX-FileCopyrightText: 2026 lithia Authors
 \* SPDX-License-Identifier: MPL-2.0
----- MODULE MCPortsReachLink ----
-\* Case N with ports and ParentFilter: a source with two ports, a reader of each, and their join,
+---- MODULE MCSubNodesReachLink ----
+\* Case N with sub-nodes and ParentFilter: a source with two sub-nodes, a reader of each, and their join,
 \* created and linked from outside while an unframed write's wave is on its way: the wave is framed
-\* again through the readers of the ports the write changed, and only they are released.
+\* again through the readers of the sub-nodes the write changed, and only they are released.
 EXTENDS Scheduling
 MCParents == <<{}, {1}, {1}, {2, 3}>>
 MCTargets == <<{}, {}, {}, {}>>
 MCBatches == <<{1}>>
 MCCreatedBy == {}
-MCPortSet == {<<1, 1>>, <<1, 2>>}
+MCSubNodeSet == {<<1, 1>>, <<1, 2>>}
 MCReads == {<<2, 1, 1>>, <<3, 1, 2>>}
 ====
