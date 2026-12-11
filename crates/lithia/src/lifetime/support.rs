@@ -1467,4 +1467,169 @@ mod tests {
             counts.restore(node.header());
         }
     }
+
+    /// A node with `anchors` anchors, `edges` and `blocked` counts, scoped or not, and no flags.
+    fn counted(header: &Header, anchors: usize, edges: i64, blocked: i64, scoped: bool, flags: u32) {
+        header.lifetime.anchors.store(anchors, Ordering::SeqCst);
+        header.lifetime.edges.store(edges as u64, Ordering::SeqCst);
+        header.lifetime.blocked.store(blocked as u64, Ordering::SeqCst);
+        header.lifetime.scoped.store(scoped, Ordering::SeqCst);
+        header.lifetime.flags.store(flags, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn support_reaches_a_node_an_anchor_or_an_unblocked_edge_holds_and_blocks_what_is_scoped_or_blocked() {
+        let node: SourceNode<u32> = source();
+        let n: NodeRef = node.node.erased();
+        let header: &Header = n.header();
+        let before: Counts = Counts::of(header);
+        let scoped_before: bool = header.lifetime.scoped.load(Ordering::SeqCst);
+        // Anchors, edges, blocked, scoped, and what support makes of them: (live, blocks).
+        let cases: [(usize, i64, i64, bool, (bool, bool)); 9] = [
+            (0, 0, 0, false, (false, false)),
+            (1, 0, 0, false, (true, false)),
+            (2, 3, 0, true, (true, false)),
+            (0, 1, 0, false, (true, false)),
+            (0, 1, 0, true, (false, true)),
+            (0, 1, 1, false, (false, true)),
+            (0, 0, 1, false, (false, true)),
+            (RISING, 1, 0, false, (true, false)),
+            (RISING | 1, 0, 0, true, (true, false)),
+        ];
+        for (anchors, edges, blocked, scoped, expected) in cases {
+            counted(header, anchors, edges, blocked, scoped, 0);
+            assert_eq!(
+                derive(header),
+                expected,
+                "{anchors} anchors, {edges} edges, {blocked} blocked, scoped {scoped}"
+            );
+            assert_eq!(is_anchor(header), anchors & !RISING > 0, "{anchors} anchors");
+        }
+        // Whether the flags lag the counts.
+        counted(header, 0, 0, 0, false, 0);
+        assert!(!stale(header));
+        counted(header, 0, 0, 0, false, LIVE);
+        assert!(stale(header), "flagged live, counts say not");
+        counted(header, 0, 1, 0, false, 0);
+        assert!(stale(header), "counts say live, not flagged");
+        counted(header, 0, 1, 0, false, LIVE);
+        assert!(!stale(header));
+        counted(header, 0, 1, 0, true, 0);
+        assert!(stale(header), "counts say blocks, not flagged");
+        counted(header, 0, 1, 0, true, BLOCKS);
+        assert!(!stale(header));
+        counted(header, 0, 0, 0, false, BLOCKS);
+        assert!(stale(header), "flagged blocks, counts say not");
+        counted(header, 0, 0, 0, false, LOOPED | CLAIMED | BY_CREATOR);
+        assert!(!stale(header), "other flags are no lag");
+        before.restore(header);
+        header.lifetime.scoped.store(scoped_before, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_ghost_is_no_anchor_and_reached_by_no_support() {
+        let node: SourceNode<u32> = source();
+        let n: NodeRef = node.node.erased();
+        let header: &Header = n.header();
+        counted(header, 1, 1, 0, false, 0);
+        assert!(is_anchor(header) && derive(header).0);
+        header.transition(crate::graph::node::phase::GHOST, crate::graph::node::phase::PENDING);
+        assert!(!is_anchor(header) && !derive(header).0);
+    }
+
+    #[test]
+    fn a_rise_from_zero_marks_the_count_until_it_is_done() {
+        let node: SourceNode<u32> = source();
+        let n: NodeRef = node.node.erased();
+        let header: &Header = n.header();
+        let before: Counts = Counts::of(header);
+        header.lifetime.anchors.store(0, Ordering::SeqCst);
+        let seen: std::cell::Cell<usize> = std::cell::Cell::new(0);
+        add_anchors(header, 2, || {
+            seen.set(header.lifetime.anchors.load(Ordering::SeqCst));
+            n.clone()
+        });
+        assert!(RISING != 0 && seen.get() & RISING != 0, "the rise is under way while the node is brought in line");
+        assert_eq!(seen.get() & !RISING, 2);
+        assert_eq!(header.lifetime.anchors.load(Ordering::SeqCst), 2, "and done once it has");
+        // Onto anchors already there, nothing rises.
+        let called: std::cell::Cell<bool> = std::cell::Cell::new(false);
+        add_anchors(header, 3, || {
+            called.set(true);
+            n.clone()
+        });
+        assert!(!called.get());
+        assert_eq!(header.lifetime.anchors.load(Ordering::SeqCst), 5);
+        before.restore(header);
+    }
+
+    #[test]
+    fn a_walk_remembers_every_node_it_visited_however_many() {
+        let mut seen: Seen = Seen::default();
+        let ids: Vec<NodeId> = (0..SEEN_INLINE * 2).map(|_: usize| crate::graph::ids::next_node_id()).collect();
+        for (at, id) in ids.iter().enumerate() {
+            assert!(seen.insert(*id), "{at} is new");
+            assert!(!seen.insert(*id), "{at} again");
+            assert!(ids[..at].iter().all(|before: &NodeId| !seen.insert(*before)), "those before {at} are known");
+        }
+    }
+
+    #[test]
+    fn a_walk_goes_below_a_node_only_through_the_nodes_support_can_reach() {
+        let (target, scoped, writer): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) =
+            (source(), source(), source());
+        let (t, s): (NodeRef, NodeRef) = (target.node.erased(), scoped.node.erased());
+        let w_handle: SourceNode<u32> = crate::expand::create::source_writing(&SITE, &[t.clone(), s.clone()]);
+        let w: NodeRef = w_handle.node.erased();
+        let _ = writer;
+        let (before_t, before_s, before_w): (Counts, Counts, Counts) =
+            (Counts::of(t.header()), Counts::of(s.header()), Counts::of(w.header()));
+        let scoped_before: bool = s.header().lifetime.scoped.load(Ordering::SeqCst);
+        let ids = |nodes: &[NodeRef]| -> Vec<NodeId> { nodes.iter().map(|node: &NodeRef| node.header().id).collect() };
+        s.header().lifetime.scoped.store(true, Ordering::SeqCst);
+        let mut out: Vec<NodeRef> = Vec::new();
+        out_edges(w.header(), &mut w.header().lock_sched(), &mut out);
+        assert_eq!(ids(&out), vec![t.header().id], "a scoped target is not reached; a plain one is");
+        // Nothing already in the list is looked at or dropped.
+        let mut kept: Vec<NodeRef> = vec![s.clone()];
+        out_edges(w.header(), &mut w.header().lock_sched(), &mut kept);
+        assert_eq!(ids(&kept), vec![s.header().id, t.header().id]);
+        s.header().lifetime.scoped.store(scoped_before, Ordering::SeqCst);
+        before_w.restore(w.header());
+        before_s.restore(s.header());
+        before_t.restore(t.header());
+    }
+
+    #[test]
+    fn a_cascade_mark_lifts_once_nothing_below_it_lags_or_is_marked() {
+        let (target, other): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+        let (t, o): (NodeRef, NodeRef) = (target.node.erased(), other.node.erased());
+        let w_handle: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+        let w: NodeRef = w_handle.node.erased();
+        let _ = &o;
+        let (before_t, before_w): (Counts, Counts) = (Counts::of(t.header()), Counts::of(w.header()));
+        // Not marked: nothing to lift.
+        reset(w.header(), LIVE);
+        reset(t.header(), LIVE);
+        assert!(!lift(&w));
+        // Marked, with what it reaches settled: the mark goes.
+        reset(w.header(), LIVE | INFLIGHT);
+        assert!(lift(&w));
+        assert_eq!(flags_of(w.header()), LIVE);
+        // Marked below too: it stays until that lifts.
+        reset(w.header(), LIVE | INFLIGHT);
+        reset(t.header(), LIVE | INFLIGHT);
+        assert!(!lift(&w));
+        assert_eq!(flags_of(w.header()), LIVE | INFLIGHT);
+        // What it reaches lags its counts: not lifted either.
+        reset(t.header(), 0);
+        t.header().lifetime.edges.store(1, Ordering::SeqCst);
+        t.header().lifetime.anchors.store(0, Ordering::SeqCst);
+        assert!(!lift(&w));
+        // Not lagging, though not supported: lifted.
+        t.header().lifetime.edges.store(0, Ordering::SeqCst);
+        assert!(lift(&w));
+        before_w.restore(w.header());
+        before_t.restore(t.header());
+    }
 }
