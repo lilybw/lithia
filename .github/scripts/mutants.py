@@ -9,17 +9,22 @@
 In place means the warm `target/` is reused, so a handful of mutants takes minutes, not hours. The
 files are saved first and put back afterwards even if cargo-mutants is interrupted. Without test
 arguments it runs the tests the weekly job runs: `--skip compile_errors` over lithia,
-lithia-validation and lithia-test. Results stay in target/mutants.out.
+lithia-validation and lithia-test. Results stay in target/mutants.out. Each mutant's outcome is
+printed as it lands. On Linux every process it starts may map at most LITHIA_MUTANTS_MEMORY_GB
+(default 10) of memory, so a mutant that leaks without bound fails its tests instead of exhausting the
+machine.
 """
 
 from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Callable
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 OUT: Path = ROOT / "target/mutants.out"
@@ -60,10 +65,10 @@ def main(argv: list[str]) -> int:
     if listing:
         return subprocess.run([*command, "--list"], cwd=ROOT).returncode
     saved: dict[str, bytes] = {f: (ROOT / f).read_bytes() for f in files}
-    command += ["--in-place", "--timeout", "600", "--test-package", PACKAGES, "--output", str(ROOT / "target"),
+    command += ["--in-place", "--caught", "--unviable", "--timeout", "600", "--test-package", PACKAGES, "--output", str(ROOT / "target"),
                 "--", *test_args]
     try:
-        subprocess.run(command, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(command, cwd=ROOT, stderr=subprocess.DEVNULL, preexec_fn=memory_cap())
     finally:
         restored: list[str] = [f for f, text in saved.items() if (ROOT / f).read_bytes() != text]
         for f in restored:
@@ -71,6 +76,18 @@ def main(argv: list[str]) -> int:
         if restored:
             print(f"put back mutated files: {', '.join(restored)}", file=sys.stderr)
     return report()
+
+
+def memory_cap() -> Callable[[], None] | None:
+    """On Linux, a hook that caps the address space of cargo-mutants and everything it starts."""
+    if not sys.platform.startswith("linux"):
+        return None
+    import resource
+    limit: int = int(float(os.environ.get("LITHIA_MUTANTS_MEMORY_GB", "10")) * 1024 ** 3)
+
+    def cap() -> None:
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    return cap
 
 
 def report() -> int:
