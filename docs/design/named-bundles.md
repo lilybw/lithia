@@ -44,8 +44,8 @@ The build script cannot know the value types. Where they come from is open:
 | written at the site: `(x: u32, y: u32)`, `node!(w: 2u32, …)` | a type per output or field, kept in step by hand |
 | a generic struct, `Pos<T0, T1>` | every leaf's type wherever `Pos` is named |
 
-The maintainer prefers types read back automatically, since they cannot drift, if the compile time it
-costs is acceptable; otherwise output types become mandatory at named sites.
+Decided (2026-12-11): reading types back is out, since it doubles check times (measured below); value
+types are written at named sites, and only there, until `impl Trait` in type aliases is stable.
 
 A prototype of the read-back (2026-12-11, a binary with 20 named sites of two outputs each, on lithia
 at 5e33f4c, 2-core cloud machine): the build script runs `cargo check` with a cfg that turns on one
@@ -73,3 +73,26 @@ around the module that declares it, such an alias is opaque, so code there sees 
 `pos.x` works only if the bound offers it. What to check when it stabilizes: how far the defining
 scope reaches (a `node!` in another module than the generated alias), whether a bound can expose the
 fields without spelling their types, and how the hidden type shows in errors and documentation.
+
+## Decided for rc.4 (2026-12-11)
+
+- **Types at named sites only.** A `node!` that is not named keeps inferring its value types. A named
+  one writes them: outputs `(x: u32, y: u32)`, a derived field as a closure's return type
+  (`area: node!(|w, h| -> u32 { … })`), and a value field in a form still to settle (`w: u32 = 2`, since
+  `w: 2` already reads as name and expression). Naming a site without its types is an error that says
+  which types are missing.
+- **One scanning macro, no build script, no crate of its own.** `lithia::nodes!();`, a proc macro in
+  lithia-macro re-exported by lithia like `node!`, reads the file it is called from (its call's
+  `Span::local_file`) with the same parser `node!` uses, and defines the types of that file's named sites
+  in place. A user adds nothing to `Cargo.toml` and writes no `build.rs`. `node!` learns that its own site
+  is named the same way, by parsing its own file (cached per file within one compilation). Cargo builds
+  are always current, since any edit recompiles the crate and every macro expands again; rust-analyzer
+  caches a macro's expansion until its call changes, so it can show stale types until a reload. That is
+  accepted, and to be documented.
+- **Types live in the site's module.** One `lithia::nodes!();` in each module that names nodes; names
+  only need to be unique within the module. How nested bundles are named (a module `pos` with `X`, or
+  `PosX` beside `Pos`) is still to settle.
+
+To do: the grammar above, nested names, the scanner and `node!`'s named path, an end-to-end suite of
+fixture crates driven by a harness (trybuild cannot express a crate of several modules), and the spec
+(§3.7, §4.6, §13, §16), README, CONTRIBUTING and CHANGELOG.
