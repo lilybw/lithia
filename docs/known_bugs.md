@@ -78,3 +78,9 @@ None.
   `apply` the blocking a trial's let-go keeps (`!=` to `==`, `&` to `|` and to `^`). A wrong value there changes
   the let-go member's mark and its children's blocked counts only until `release` settles every claimed node
   from its counts, which no test reads between the two.
+- The rc.3 review of the first 250 lines of `lifetime/support.rs` leaves six mutants alive, which no test tells
+  apart. A walk's memory of the nodes it visited (`Seen::insert`, `<` against `==`, `>` and `<=`) keeps them in an
+  inline list or a set, and both find a node already visited. The count of anchors a rise from zero starts with
+  (`count | RISING` against `count ^ RISING`) differs only for a count of the top bit. The two in `rise_walk`'s
+  test of a node's flags (`&&` to `||`, and `|` to `&` in the mask `LIVE | CLAIMED`) differ only for a node a
+  trial has claimed that lags its counts, which exists only while another thread's trial runs.
