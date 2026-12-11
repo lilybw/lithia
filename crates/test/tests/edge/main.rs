@@ -10,6 +10,7 @@ mod drops;
 mod formatting;
 mod keyed;
 mod lifetime;
+mod output_cells;
 mod outputs;
 mod propagation;
 mod random;

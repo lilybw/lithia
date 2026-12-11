@@ -375,3 +375,16 @@ pub fn emit<T: NodeValue>(out: Out<T>, value: T) {
     drop(unchanged);
     assert!(held.is_none(), "lithia: `emit` works only in the body of a node! that declares outputs");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::clone_on_copy)]
+    fn an_output_clones_to_itself() {
+        let out: Out<u32> = Out::new(5);
+        assert_eq!(out.clone().index(), 5);
+        assert_eq!(Out::<String>::new(0).clone().index(), 0);
+    }
+}

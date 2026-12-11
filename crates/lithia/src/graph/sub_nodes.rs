@@ -270,6 +270,47 @@ mod tests {
     }
 
     #[test]
+    fn a_node_with_nothing_to_box_has_no_box() {
+        let none: Option<Box<SubNodes>> = SubNodes::boxed(None, smallvec::smallvec![], Box::new([]));
+        assert!(none.is_none());
+        let only_reads: Reads = smallvec::smallvec![None];
+        assert!(SubNodes::boxed(None, only_reads, Box::new([])).is_none());
+        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
+        assert!(SubNodes::boxed(Some(versions.clone()), smallvec::smallvec![], Box::new([])).is_some());
+        let read: Read = Read { mask: WHOLE, versions };
+        assert!(SubNodes::boxed(None, smallvec::smallvec![Some(read)], Box::new([])).is_some());
+    }
+
+    #[test]
+    fn a_release_of_a_change_the_reader_has_seen_is_still_handed_over() {
+        // The release's own change, seen by the last run: its reader's version may be newer than it, which
+        // settles the reader's children, so only a change strictly older than the release is dropped.
+        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
+        let read: Read = Read { mask: SubNode::value(0).into(), versions: versions.clone() };
+        let sub_nodes: SubNodes =
+            SubNodes { versions: None, reads: smallvec::smallvec![Some(read)], outputs: Box::new([]) };
+        let (one, two): (Stamp, Stamp) = (crate::graph::ids::stamp(), crate::graph::ids::stamp());
+        versions.set(SubNode::value(0).into(), one);
+        assert_eq!(sub_nodes.stamp_for(0, one, one), one);
+        assert_eq!(sub_nodes.stamp_for(0, one, two), one);
+        assert_eq!(sub_nodes.stamp_for(0, two, two), Stamp::NONE);
+    }
+
+    #[test]
+    fn a_status_told_already_is_told_again_only_where_a_failure_may_differ() {
+        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
+        assert!(versions.told_already(Told::READY));
+        assert!(!versions.told_already(Told::PENDING));
+        versions.tell(Told { kind: Told::GHOST, failure: None });
+        assert!(versions.told_already(Told::GHOST) && !versions.told_already(Told::READY));
+        static HELD: crate::site::SiteCounter = crate::site::SiteCounter::new();
+        let site: crate::Site = crate::Site::__new("sub_nodes.rs", 1, 1, "tests", || "tests", "", &HELD);
+        let failure: Arc<Failure> = Arc::new(Failure::new("failed", site));
+        versions.tell(Told { kind: Told::FAILED, failure: Some(failure) });
+        assert!(!versions.told_already(Told::FAILED), "a failure may change while the kind stays");
+    }
+
+    #[test]
     fn a_whole_reader_takes_the_newest_value_stamp_from_the_version() {
         let versions: Arc<SubNodeStamps> = SubNodeStamps::new(3, false);
         let all: SubNodeSet = WHOLE;
@@ -304,6 +345,13 @@ mod tests {
         assert_eq!(versions.newest(output), three);
         // One status stamp alone loads its own slot.
         assert_eq!(versions.newest(SubNode::STATUS.into()), two);
+        assert_eq!(versions.newest(SubNode::FAILURE.into()), three);
+        // The failure stamp's own slot, not the newest told stamp's, which the status stamp moved after it.
+        let later: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
+        let (early, late): (Stamp, Stamp) = (crate::graph::ids::stamp(), crate::graph::ids::stamp());
+        later.set(SubNode::FAILURE.into(), early);
+        later.set(SubNode::STATUS.into(), late);
+        assert_eq!(later.newest(SubNode::FAILURE.into()), early);
         // A sub-node newer than the told stamp, and one the read does not name.
         versions.set(SubNode::value(1).into(), four);
         assert_eq!(versions.newest(output), four);

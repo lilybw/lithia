@@ -169,4 +169,16 @@ exclude_re = [
     # always, or never handing it on, gives every run a new control, as runs that create or wait get anyway.
     "run/control\\.rs:\\d+:\\d+: replace\\ RunControl::reset\\ \\->\\ bool\\ with\\ false$",
     "run/future\\.rs:\\d+:\\d+: replace\\ RunFuture<K>::ended_control\\ \\->\\ Option<Arc<RunControl>>\\ with\\ None$",
+    # A release that carries no change hands a reader of some sub-nodes none either way, and an output index past the
+    # stamps is capped by the `min` after the `unwrap_or`.
+    "graph/sub_nodes\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ carry\\.is_some\\(\\)\\ with\\ true\\ in\\ SubNodes::stamp_for$",
+    "graph/outputs\\.rs:\\d+:74: replace\\ \\-\\ with\\ \\+\\ in\\ sub_node_of$",
+    "graph/outputs\\.rs:\\d+:74: replace\\ \\-\\ with\\ /\\ in\\ sub_node_of$",
+    # An emit equal to its output's value is dropped before it lands, or found equal when it does; the stream counter
+    # only wakes, as `WatchStream` never reads it.
+    "graph/outputs\\.rs:\\d+:\\d+: replace\\ OutputCell<T>::unchanged_by\\ \\->\\ bool\\ with\\ false$",
+    "graph/outputs\\.rs:\\d+:35: replace\\ \\&\\ with\\ \\|\\ in\\ emit$",
+    "graph/outputs\\.rs:\\d+:\\d+: replace\\ \\+=\\ with\\ \\*=\\ in\\ OutputCell<T>::notify$",
+    # A safety net: `node!` gives an output an init, or its type's default, unless its body emits it on every path.
+    "graph/outputs\\.rs:\\d+:\\d+: replace\\ <impl\\ AnyOutput\\ for\\ OutputCell<T>>::settle_first\\ with\\ \\(\\)$",
 ]
