@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Dereferencing a dependency's reads in a body (spec §3.1).
+//! Dereferencing a dependency's reads where a `Ref` cannot stand (spec §3.1).
 
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
@@ -10,8 +10,8 @@ use syn::{Block, Stmt};
 use super::*;
 use crate::captures::{Matches, Select, TRACING_MACROS, TracingPart, tracing_parts, tracing_tokens};
 
-/// Rewrites each read of a dependency, `count.get()`, as `*count.get()`, unless a `*`, a method
-/// call, a field, an index or a call dereferences it already, or it stands as a statement (spec §3.1).
+/// Rewrites a read of a dependency, `count.get()`, as `*count.get()` where a `Ref` cannot stand: an
+/// operator's operand, a compound assignment's right side, a condition, a range's end beside a value (spec §3.1).
 pub(super) struct DerefReads {
     /// The names the input list brings into the body: plain dependencies and renamed sub-nodes.
     names: HashSet<String>,
@@ -61,13 +61,13 @@ impl DerefReads {
         }
     }
 
-    /// Binds the names `pat` introduces and rewrites the reads in its guards, which see them.
+    /// Binds the names `pat` introduces and rewrites its guards, conditions that see them.
     fn pattern(&mut self, pat: &mut Pat) {
         struct Guards<'a>(&'a mut DerefReads);
         impl VisitMut for Guards<'_> {
             fn visit_pat_guard_mut(&mut self, guarded: &mut syn::PatGuard) {
                 self.visit_pat_mut(&mut guarded.pat);
-                self.0.visit_expr_mut(&mut guarded.guard);
+                self.0.operand(&mut guarded.guard);
             }
 
             fn visit_expr_mut(&mut self, _: &mut Expr) {}
@@ -119,38 +119,24 @@ impl DerefReads {
         }
     }
 
-    /// Replaces the read `expr` with `*expr`, in parentheses where a postfix operator follows.
-    fn deref(&mut self, expr: &mut Expr, span: Span, parenthesized: bool) {
-        let read: Expr = std::mem::replace(expr, Expr::Verbatim(TokenStream::new()));
-        let unary: Expr = Expr::Unary(syn::ExprUnary {
-            attrs: Vec::new(),
-            op: syn::UnOp::Deref(Token![*](span)),
-            expr: Box::new(read),
-        });
-        *expr = if parenthesized {
-            Expr::Paren(syn::ExprParen {
-                attrs: Vec::new(),
-                paren_token: syn::token::Paren(span),
-                expr: Box::new(unary),
-            })
-        } else {
-            unary
-        };
-        self.rewritten += 1;
-    }
-
-    /// Visits what a method call, a field, an index, a call or `*` applies to, which dereferences a read by itself.
+    /// Visits an expression where a `Ref` cannot stand, dereferencing it if it is a read, in
+    /// parentheses or not.
     fn operand(&mut self, expr: &mut Expr) {
-        if !self.holds_read(expr) {
-            self.visit_expr_mut(expr);
-        }
-    }
-
-    /// Visits the operand of `?` or `.await`, which bind tighter than `*`.
-    fn postfix(&mut self, expr: &mut Expr) {
-        match self.read(expr) {
-            Some(span) => self.deref(expr, span, true),
-            None => self.visit_expr_mut(expr),
+        match expr {
+            Expr::Paren(paren) => self.operand(&mut paren.expr),
+            Expr::Group(group) => self.operand(&mut group.expr),
+            _ => match self.read(expr) {
+                Some(span) => {
+                    let read: Expr = std::mem::replace(expr, Expr::Verbatim(TokenStream::new()));
+                    *expr = Expr::Unary(syn::ExprUnary {
+                        attrs: Vec::new(),
+                        op: syn::UnOp::Deref(Token![*](span)),
+                        expr: Box::new(read),
+                    });
+                    self.rewritten += 1;
+                }
+                None => self.visit_expr_mut(expr),
+            },
         }
     }
 
@@ -169,7 +155,7 @@ impl DerefReads {
                 self.push();
                 self.pattern(&mut matches.pat);
                 if let Some((_, guard)) = &mut matches.guard {
-                    self.visit_expr_mut(guard);
+                    self.operand(guard);
                 }
                 self.pop();
                 matches.to_token_stream()
@@ -180,7 +166,7 @@ impl DerefReads {
                         self.visit_expr_mut(future);
                     }
                     if let Some((_, _, condition)) = &mut arm.condition {
-                        self.visit_expr_mut(condition);
+                        self.operand(condition);
                     }
                     self.push();
                     if let Some(pat) = &mut arm.pat {
@@ -254,32 +240,52 @@ fn single_name(path: &syn::ExprPath) -> Option<&Ident> {
     (plain && segments[0].arguments.is_none()).then(|| &segments[0].ident)
 }
 
+/// Whether `op` assigns, as `+=` does; its left side is a place, not an operand.
+fn assigns(op: &syn::BinOp) -> bool {
+    use syn::BinOp::*;
+    matches!(
+        op,
+        AddAssign(_)
+            | SubAssign(_)
+            | MulAssign(_)
+            | DivAssign(_)
+            | RemAssign(_)
+            | BitXorAssign(_)
+            | BitAndAssign(_)
+            | BitOrAssign(_)
+            | ShlAssign(_)
+            | ShrAssign(_)
+    )
+}
+
 impl VisitMut for DerefReads {
     fn visit_expr_mut(&mut self, expr: &mut Expr) {
-        if let Some(span) = self.read(expr) {
-            return self.deref(expr, span, false);
-        }
         match expr {
-            Expr::MethodCall(call) => {
-                self.operand(&mut call.receiver);
-                for arg in &mut call.args {
-                    self.visit_expr_mut(arg);
+            Expr::Binary(binary) => {
+                if assigns(&binary.op) {
+                    self.visit_expr_mut(&mut binary.left);
+                } else {
+                    self.operand(&mut binary.left);
+                }
+                self.operand(&mut binary.right);
+            }
+            Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Neg(_) | syn::UnOp::Not(_)) => {
+                self.operand(&mut unary.expr)
+            }
+            Expr::Cast(cast) => self.operand(&mut cast.expr),
+            Expr::Range(range) => {
+                // Two reads, or one end, make a range of `Ref`s; beside an end that is no read, a read is the value.
+                let ends: [Option<bool>; 2] = [&range.start, &range.end]
+                    .map(|end: &Option<Box<Expr>>| end.as_deref().map(|end: &Expr| self.holds_read(end)));
+                let beside: bool = matches!(ends, [Some(true), Some(false)] | [Some(false), Some(true)]);
+                for end in [&mut range.start, &mut range.end].into_iter().flatten() {
+                    if beside {
+                        self.operand(end);
+                    } else {
+                        self.visit_expr_mut(end);
+                    }
                 }
             }
-            Expr::Field(field) => self.operand(&mut field.base),
-            Expr::Index(index) => {
-                self.operand(&mut index.expr);
-                self.visit_expr_mut(&mut index.index);
-            }
-            Expr::Call(call) => {
-                self.operand(&mut call.func);
-                for arg in &mut call.args {
-                    self.visit_expr_mut(arg);
-                }
-            }
-            Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Deref(_)) => self.operand(&mut unary.expr),
-            Expr::Try(attempt) => self.postfix(&mut attempt.expr),
-            Expr::Await(awaited) => self.postfix(&mut awaited.base),
             Expr::Closure(closure) => {
                 self.push();
                 for input in &closure.inputs {
@@ -291,7 +297,7 @@ impl VisitMut for DerefReads {
             Expr::If(branch) => {
                 // `if let` binds for its branch only.
                 self.push();
-                self.visit_expr_mut(&mut branch.cond);
+                self.operand(&mut branch.cond);
                 self.visit_block_mut(&mut branch.then_branch);
                 self.pop();
                 if let Some((_, otherwise)) = &mut branch.else_branch {
@@ -300,7 +306,7 @@ impl VisitMut for DerefReads {
             }
             Expr::While(lp) => {
                 self.push();
-                self.visit_expr_mut(&mut lp.cond);
+                self.operand(&mut lp.cond);
                 self.visit_block_mut(&mut lp.body);
                 self.pop();
             }
@@ -349,8 +355,6 @@ impl VisitMut for DerefReads {
                 self.bind(&local.pat);
             }
             Stmt::Item(_) => {}
-            // A read standing as a statement drops its value, which needs no dereference.
-            Stmt::Expr(expr, Some(_)) if self.holds_read(expr) => {}
             Stmt::Expr(expr, _) => self.visit_expr_mut(expr),
             Stmt::Macro(mac) => self.mac(&mut mac.mac, true),
         }
@@ -375,67 +379,88 @@ mod tests {
             "*count.get() + 1 - *count.get() * *count.get() / 2 % 3",
         ),
         (
-            "comparison and logic",
-            "|a, flag| a.get() == 3 && a.get() < a.get() || !flag.get() && -a.get() > 0",
-            "*a.get() == 3 && *a.get() < *a.get() || !*flag.get() && -*a.get() > 0",
+            "bitwise",
+            "|count| count.get() & 1 | count.get() ^ 2 << count.get() >> 1",
+            "*count.get() & 1 | *count.get() ^ 2 << *count.get() >> 1",
         ),
-        ("compound assignment", "|count| { total += count.get(); }", "{ total += *count.get(); }"),
-        ("ranges", "|count| (0..count.get(), count.get()..=9)", "(0..*count.get(), *count.get()..=9)"),
+        (
+            "comparison and logic",
+            "|a, b, flag| a.get() == 3 && a.get() < b.get() || !flag.get() && -a.get() > 0 || flag.get()",
+            "*a.get() == 3 && *a.get() < *b.get() || !*flag.get() && -*a.get() > 0 || *flag.get()",
+        ),
+        (
+            "compound assignment",
+            "|count| { total += count.get(); total <<= count.get(); total = count.get(); }",
+            "{ total += *count.get(); total <<= *count.get(); total = count.get(); }",
+        ),
+        ("cast", "|count| count.get() as u64", "*count.get() as u64"),
+        (
+            "conditions",
+            "|flag| { if flag.get() { 1 } else if (flag.get()) { 2 } else { 3 }; while flag.get() {} }",
+            "{ if *flag.get() { 1 } else if (*flag.get()) { 2 } else { 3 }; while *flag.get() {} }",
+        ),
+        ("guards", "|flag| match x { n if flag.get() => n, _ => 0 }", "match x { n if *flag.get() => n, _ => 0 }"),
+        (
+            "ranges",
+            "|a, b| (0..a.get(), a.get()..=9, (a.get())..n, a.get()..b.get(), ..a.get(), a.get()..)",
+            "(0..*a.get(), *a.get()..=9, (*a.get())..n, a.get()..b.get(), ..a.get(), a.get()..)",
+        ),
         (
             "scrutinees",
-            "|flag, count| if flag.get() { match count.get() { 0 => 1, n => n } } else { 0 }",
-            "if *flag.get() { match *count.get() { 0 => 1, n => n } } else { 0 }",
+            "|count| { if let Some(n) = count.get() { n } else { match count.get() { n => n } }; \
+             while let 0 = count.get() {} }",
+            "{ if let Some(n) = count.get() { n } else { match count.get() { n => n } }; \
+             while let 0 = count.get() {} }",
         ),
-        ("arguments", "|count| f(count.get(), v.push(count.get()))", "f(*count.get(), v.push(*count.get()))"),
-        ("let and tail", "|count| { let n = count.get(); count.get() }", "{ let n = *count.get(); *count.get() }"),
         (
-            "a statement",
-            "|count| { count.get(); (count.get()); count.get() }",
-            "{ count.get(); (count.get()); *count.get() }",
+            "let, arguments, statements, fields and returns",
+            "|count| { let n = count.get(); f(count.get(), v.push(count.get())); count.get(); \
+             (Point { x: count.get() }, [count.get()], (count.get(), 1)); return count.get(); }",
+            "{ let n = count.get(); f(count.get(), v.push(count.get())); count.get(); \
+             (Point { x: count.get() }, [count.get()], (count.get(), 1)); return count.get(); }",
         ),
-        ("struct fields", "|count| (Point { x: count.get(), y: 0 })", "(Point { x: *count.get(), y: 0 })"),
-        ("cast", "|count| count.get() as u64", "*count.get() as u64"),
-        ("borrow", "|name| takes(&name.get())", "takes(&*name.get())"),
+        ("tail", "|count| count.get()", "count.get()"),
+        ("borrow", "|name| takes(&name.get()) == &name.get()", "takes(&name.get()) == &name.get()"),
         (
             "format arguments",
-            "|count| println!(\"{} {x}\", count.get(), x = count.get())",
-            "println!(\"{} {x}\", *count.get(), x = *count.get())",
+            "|count| println!(\"{} {x}\", count.get(), x = count.get() + 1)",
+            "println!(\"{} {x}\", count.get(), x = *count.get() + 1)",
         ),
         (
-            "methods, fields, indexes and calls",
-            "|items, pair, f| items.get().len() + items.get()[0] + pair.get().0 + f.get()(1) + items.get().clone()",
-            "items.get().len() + items.get()[0] + pair.get().0 + f.get()(1) + items.get().clone()",
+            "methods, fields, indexes, calls, `?` and `.await`",
+            "|items, pair, f, maybe, fut| { items.get().len() + items.get()[0] + pair.get().0 + f.get()(1) \
+             + maybe.get()?; fut.get().await }",
+            "{ items.get().len() + items.get()[0] + pair.get().0 + f.get()(1) + maybe.get()?; fut.get().await }",
         ),
         ("already dereferenced", "|count| *count.get() + *(count.get())", "*count.get() + *(count.get())"),
         ("parentheses", "|count| (count.get()) + (count.get()).pow(2)", "(*count.get()) + (count.get()).pow(2)"),
         (
-            "postfix operators",
-            "|maybe, fut| { maybe.get()?; fut.get().await }",
-            "{ (*maybe.get())?; (*fut.get()).await }",
-        ),
-        (
             "a closure parameter shadows",
-            "|count| xs.iter().map(|count: &Handle| count.get()).count() + count.get()",
-            "xs.iter().map(|count: &Handle| count.get()).count() + *count.get()",
+            "|count| xs.iter().map(|count: &Cell<u32>| count.get() + 1).count() + count.get()",
+            "xs.iter().map(|count: &Cell<u32>| count.get() + 1).count() + *count.get()",
         ),
         (
             "a let shadows after its value",
-            "|count| { let count = count.get(); let count = other.clone(); count.get() }",
-            "{ let count = *count.get(); let count = other.clone(); count.get() }",
+            "|count| { let n = count.get() + 1; let count = cell; count.get() + n }",
+            "{ let n = *count.get() + 1; let count = cell; count.get() + n }",
         ),
         (
             "patterns shadow in their scope",
-            "|count| { if let Some(count) = x { count.get() } else { count.get() }; for count in xs { count.get(); } \
-             match y { count => count.get() } }",
-            "{ if let Some(count) = x { count.get() } else { *count.get() }; for count in xs { count.get(); } \
-             match y { count => count.get() } }",
+            "|count| { if let Some(count) = x { count.get() + 1 } else { count.get() + 1 }; \
+             for count in xs { count.get() + 1; } match y { count => count.get() + 1 } }",
+            "{ if let Some(count) = x { count.get() + 1 } else { *count.get() + 1 }; \
+             for count in xs { count.get() + 1; } match y { count => count.get() + 1 } }",
         ),
         (
             "closures and async blocks without the name",
-            "|count| { let f = || count.get(); let g = async move { count.get() + 1 }; (f, g) }",
-            "{ let f = || *count.get(); let g = async move { *count.get() + 1 }; (f, g) }",
+            "|count| { let f = || count.get() + 1; let g = async move { count.get() + 1 }; (f, g) }",
+            "{ let f = || *count.get() + 1; let g = async move { *count.get() + 1 }; (f, g) }",
         ),
-        ("emit", "|count| (double) { emit { double: count.get() * 2 } }", "{ emit { double: *count.get() * 2 } }"),
+        (
+            "emit",
+            "|count| (double, kept) { emit { double: count.get() * 2, kept: count.get() } }",
+            "{ emit { double: *count.get() * 2, kept: count.get() } }",
+        ),
         (
             "sub-nodes",
             "|b.c, r.s as t| b.c.get() + t.get() + b.get() + r.s.get()",
@@ -453,21 +478,23 @@ mod tests {
         ),
         (
             "vec!, assert! and matches!",
-            "|count| { assert!(count.get() > 0); vec![count.get(); 2]; matches!(count.get(), n if n > count.get()) }",
-            "{ assert!(*count.get() > 0); vec![*count.get(); 2]; matches!(*count.get(), n if n > *count.get()) }",
+            "|count, flag| { assert!(count.get() > 0); vec![count.get() + 1; 2]; vec![count.get(); 2]; \
+             matches!(count.get(), n if n > count.get() && flag.get()) }",
+            "{ assert!(*count.get() > 0); vec![*count.get() + 1; 2]; vec![count.get(); 2]; \
+             matches!(count.get(), n if n > *count.get() && *flag.get()) }",
         ),
         (
             "select!",
-            "async |count| tokio::select! { biased; v = rx.recv(), if count.get() > 0 => v + count.get(), \
+            "async |count, flag| tokio::select! { biased; v = rx.recv(), if flag.get() => v + count.get(), \
              else => count.get() }",
-            "tokio::select! { biased; v = rx.recv(), if *count.get() > 0 => v + *count.get(), else => *count.get() }",
+            "tokio::select! { biased; v = rx.recv(), if *flag.get() => v + *count.get(), else => count.get() }",
         ),
         (
             "tracing",
-            "|count| tracing::info!(target: \"t\", value = %count.get(), ?count.get(), \"seen {}\", count.get())",
-            "tracing::info!(target: \"t\", value = % *count.get(), ? *count.get(), \"seen {}\", *count.get())",
+            "|count| tracing::info!(target: \"t\", value = count.get() + 1, ?count.get(), \"seen {}\", count.get())",
+            "tracing::info!(target: \"t\", value = *count.get() + 1, ?count.get(), \"seen {}\", count.get())",
         ),
-        ("a macro that does not parse", "|count| html!(<p>{count.get()}</p>)", "html!(<p>{count.get()}</p>)"),
+        ("a macro that does not parse", "|count| html!(<p>{count.get() + 1}</p>)", "html!(<p>{count.get() + 1}</p>)"),
     ];
 
     /// The body of a derived node's input after its reads are dereferenced.
@@ -483,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_of_dependencies_are_dereferenced() {
+    fn reads_are_dereferenced_where_a_ref_cannot_stand() {
         let mut failed: Vec<String> = Vec::new();
         for (name, input, expected) in CASES {
             let expected: String =

@@ -18,7 +18,7 @@ async fn case_bi_a_superseded_run_hands_its_keyed_nodes_on() {
     let gate: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let list: DerivedNode<Vec<DerivedNode<String>>> = node!(async |rows| {
-        let current: Ref<Vec<Row>> = rows.get().clone();
+        let current: Ref<Vec<Row>> = rows.get();
         let seed: SourceNode<u32> = seed.clone();
         let made: Vec<DerivedNode<String>> = current
             .iter()

@@ -428,17 +428,26 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes",
     ),
     Mutation(
-        "N3", "A read standing as a statement dereferenced, so a dropped read of a value that is not `Copy` moves it",
+        "N3", "A read dereferenced wherever it stands, so a `let` that keeps the `Ref` fails to compile",
         "crates/macro/src/node/reads.rs",
-        "            Stmt::Expr(expr, Some(_)) if self.holds_read(expr) => {}\n",
+        "    fn visit_expr_mut(&mut self, expr: &mut Expr) {\n        match expr {\n",
+        "    fn visit_expr_mut(&mut self, expr: &mut Expr) {\n        if self.read(expr).is_some() {\n"
+        "            return self.operand(expr);\n        }\n        match expr {\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N4", "A closure parameter named like a dependency not shadowing it, so the closure's own `count.get() + 1` "
+        "is dereferenced",
+        "crates/macro/src/node/reads.rs",
+        "                for input in &closure.inputs {\n                    self.bind(input);\n                }\n",
         "",
         "compile", "compile_errors",
     ),
     Mutation(
-        "N4", "A closure parameter named like a dependency not shadowing it, so the closure's own read is dereferenced",
+        "N5", "A range of two reads dereferenced at both ends, so a range of `Ref`s fails to compile",
         "crates/macro/src/node/reads.rs",
-        "                for input in &closure.inputs {\n                    self.bind(input);\n                }\n",
-        "",
+        "                let beside: bool = matches!(ends, [Some(true), Some(false)] | [Some(false), Some(true)]);\n",
+        "                let beside: bool = matches!(ends, [Some(true), Some(_)] | [Some(_), Some(true)]);\n",
         "compile", "compile_errors",
     ),
     Mutation(
