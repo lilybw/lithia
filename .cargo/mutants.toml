@@ -207,4 +207,9 @@ exclude_re = [
     # The test helper that names the tests' site; the module is `cfg(all(test, not(lithia_loom)))`, which cargo-mutants
     # does not read as a test module.
     "run/future\\.rs:\\d+:\\d+: replace\\ tests::here\\ ",
+    # `LIVE` and `LOOPED` are distinct bits, so `LIVE | LOOPED` and `LIVE ^ LOOPED` are one mask; trial ages are unique
+    # (`fetch_add`) and a trial that holds a node is told apart from its own before they are compared.
+    "lifetime/support\\.rs:\\d+:(22|40): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
+    "lifetime/support\\.rs:\\d+:(80|98): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
+    "lifetime/support\\.rs:\\d+:38: replace\\ <\\ with\\ <=\\ in\\ claim$",
 ]

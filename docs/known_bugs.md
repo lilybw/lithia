@@ -74,3 +74,7 @@ None.
   A third, `delete !` in `end_poll`, sends a first poll's end through `after_poll` and `finalize` instead of
   `end_first_poll`, which does both in one lock section and stands aside for any run they must treat otherwise; no
   test tells the two routes apart, and their equivalence rests on reading the code, so it stays listed here.
+- The rc.3 review of `lifetime/support.rs` leaves three mutants alive in `attempt`: the test of `BLOCKS` that gives
+  `apply` the blocking a trial's let-go keeps (`!=` to `==`, `&` to `|` and to `^`). A wrong value there changes
+  the let-go member's mark and its children's blocked counts only until `release` settles every claimed node
+  from its counts, which no test reads between the two.

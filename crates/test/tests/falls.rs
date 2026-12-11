@@ -49,6 +49,22 @@ fn sum(reports: &[Report], of: impl Fn(&Report) -> u64) -> u64 {
     reports.iter().map(of).sum()
 }
 
+/// What trial deletions reported since the first `from` events: (candidates, walked, released, stopped).
+fn trials(from: usize) -> Vec<(u64, u64, u64, bool)> {
+    events().lock().unwrap()[from..]
+        .iter()
+        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: trial"))
+        .map(|event: &Captured| {
+            (
+                field(event, "candidates"),
+                field(event, "walked"),
+                field(event, "released"),
+                event.text.contains("stopped=true"),
+            )
+        })
+        .collect()
+}
+
 /// The rises, the nodes they walked and the most one walked.
 fn rises(reports: &[Report]) -> (u64, u64, u64) {
     let most: u64 = reports.iter().map(|r: &Report| r.rise_most).max().unwrap_or(0);
@@ -101,6 +117,25 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
     let _ = lithia::test::live_nodes().await;
     let cycle: Vec<Report> = reports(from);
     assert!(sum(&cycle, |r: &Report| r.candidates) > 0, "{cycle:?}");
+    assert_eq!(trials(from), vec![(1, 3, 3, false)], "one trial claims the cycle and lets all of it go");
+
+    // A cycle one of whose nodes still has a handle: the trial claims it and keeps all of it.
+    let x: SourceNode<u32> = node!(0);
+    let d: DerivedNode<u32> = node!(|x| *x.get() + 1);
+    let w: DerivedNode<()> = node!(|d| {
+        if *d.get() > 5 {
+            x.set(0);
+        }
+    });
+    lithia::flush().await;
+    drop(w);
+    let _ = lithia::test::live_nodes().await;
+    let from: usize = mark();
+    drop(x);
+    let _ = lithia::test::live_nodes().await;
+    assert_eq!(trials(from), vec![(1, 2, 0, false)], "an anchored node keeps what it reaches");
+    drop(d);
+    let _ = lithia::test::live_nodes().await;
 
     // A temporary anchor on a supported node rises from zero, and its walk visits what is below.
     let s: SourceNode<u32> = node!(0);

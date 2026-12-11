@@ -1227,4 +1227,232 @@ mod tests {
         assert!(unread(w.header()).is_none(), "a writer is read through its targets");
         unmemo(&w, &before_writer);
     }
+
+    /// Clears what a trial's claim of `node` set, as the trial's release would.
+    fn unclaim(node: &NodeRef) {
+        let header: &Header = node.header();
+        header.lock_sched().claim = None;
+        *header.lifetime.trial.lock() = None;
+    }
+
+    /// `claim`, except that a holder the trial wrongly waits for lets go after a while instead of hanging the test.
+    fn claim_safely(node: &NodeRef, trial: &Arc<Trial>) -> Claim {
+        let guard: NodeRef = node.clone();
+        let done: Arc<crate::sync::AtomicBool> = Arc::default();
+        let stop: Arc<crate::sync::AtomicBool> = done.clone();
+        let releaser: std::thread::JoinHandle<()> = std::thread::spawn(move || {
+            for _ in 0..20 {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            guard.header().lock_sched().claim = None;
+        });
+        let answer: Claim = claim(node, trial);
+        done.store(true, Ordering::SeqCst);
+        releaser.join().unwrap();
+        answer
+    }
+
+    /// Whether `claim` found `node` claimed by `other` and gave way to it.
+    fn gives_way_to(node: &NodeRef, trial: &Arc<Trial>, other: &Arc<Trial>) -> bool {
+        node.header().lock_sched().claim = Some(other.clone());
+        let answer: bool = matches!(claim_safely(node, trial), Claim::Older(held) if Arc::ptr_eq(&held, other));
+        node.header().lock_sched().claim = None;
+        answer
+    }
+
+    #[test]
+    fn a_trial_claims_a_supported_node_once_and_reads_its_counts_and_looped_out_edges() {
+        let (target, other, writer): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) =
+            (source(), source(), source());
+        let (t, o, w): (NodeRef, NodeRef, NodeRef) = (target.node.erased(), other.node.erased(), writer.node.erased());
+        let (before_t, before_o, before_w): (Counts, Counts, Counts) =
+            (Counts::of(t.header()), Counts::of(o.header()), Counts::of(w.header()));
+        let trial: Arc<Trial> = Arc::new(Trial::new());
+        // Nothing supports it: nothing to claim.
+        reset(t.header(), BELOW);
+        assert!(matches!(claim(&t, &trial), Claim::Skip));
+        assert!(t.header().lock_sched().claim.is_none() && flags_of(t.header()) & CLAIMED == 0);
+        // Supported and not on a loop, it is claimed with its edge count; a second claim of it is a skip.
+        reset(t.header(), LIVE);
+        t.header().lifetime.anchors.store(0, Ordering::SeqCst);
+        t.header().lifetime.edges.store(3, Ordering::SeqCst);
+        let Claim::Took(member) = claim(&t, &trial) else { panic!("a supported node is claimed") };
+        assert_eq!((member.anchored, member.edges, member.out.len()), (false, 3, 0));
+        assert_eq!(flags_of(t.header()), LIVE | CLAIMED);
+        assert!(t.header().lock_sched().claim.as_ref().is_some_and(|held: &Arc<Trial>| Arc::ptr_eq(held, &trial)));
+        assert!(matches!(claim_safely(&t, &trial), Claim::Skip), "its own claim");
+        unclaim(&t);
+
+        // A node that writes looped nodes reaches them, unless an anchor keeps it anyway.
+        let writer_of: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&o));
+        let x: NodeRef = writer_of.node.erased();
+        let before_x: Counts = Counts::of(x.header());
+        reset(o.header(), LOOPED);
+        for (anchors, reaches) in [(0, 1), (1, 0)] {
+            reset(x.header(), LIVE);
+            x.header().lifetime.anchors.store(anchors, Ordering::SeqCst);
+            let Claim::Took(member) = claim(&x, &trial) else { panic!("claimed") };
+            assert_eq!((member.anchored, member.out.len()), (anchors > 0, reaches), "{anchors} anchors");
+            unclaim(&x);
+        }
+        reset(o.header(), 0);
+        reset(x.header(), LIVE);
+        x.header().lifetime.anchors.store(0, Ordering::SeqCst);
+        let Claim::Took(member) = claim(&x, &trial) else { panic!("claimed") };
+        assert_eq!(member.out.len(), 0, "it reaches only looped nodes");
+        unclaim(&x);
+
+        // The nodes its runs created, that it counts an edge to, are reached; others are not.
+        let (held, free): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+        let (h, f): (NodeRef, NodeRef) = (held.node.erased(), free.node.erased());
+        let (before_h, before_f): (Counts, Counts) = (Counts::of(h.header()), Counts::of(f.header()));
+        reset(h.header(), LOOPED | BY_CREATOR);
+        reset(f.header(), LOOPED);
+        reset(w.header(), LIVE);
+        w.header().lifetime.anchors.store(0, Ordering::SeqCst);
+        w.header().lock_sched().generation.extend([h.clone(), f.clone()]);
+        let Claim::Took(member) = claim(&w, &trial) else { panic!("claimed") };
+        assert_eq!(member.out.iter().map(|n: &NodeRef| n.header().id).collect::<Vec<_>>(), vec![h.header().id]);
+        unclaim(&w);
+        w.header().lock_sched().generation.clear();
+        before_h.restore(h.header());
+        before_f.restore(f.header());
+
+        before_x.restore(x.header());
+        before_w.restore(w.header());
+        before_o.restore(o.header());
+        before_t.restore(t.header());
+    }
+
+    #[test]
+    fn a_trial_gives_way_to_an_older_one_that_holds_a_node() {
+        let node: SourceNode<u32> = source();
+        let n: NodeRef = node.node.erased();
+        let before: Counts = Counts::of(n.header());
+        reset(n.header(), LIVE);
+        let (older, younger): (Arc<Trial>, Arc<Trial>) = (Arc::new(Trial::new()), Arc::new(Trial::new()));
+        assert!(older.age < younger.age, "ages grow");
+        assert!(gives_way_to(&n, &younger, &older));
+        assert!(
+            !gives_way_to(&n, &older, &younger),
+            "an older trial waits for a younger one, which is not given way to"
+        );
+        before.restore(n.header());
+    }
+
+    /// A candidate as `needs_trial` is asked about it: supported, on a loop, nothing outside counting it.
+    fn candidate(node: &NodeRef) -> Counts {
+        let before: Counts = Counts::of(node.header());
+        reset(node.header(), LIVE | LOOPED);
+        node.header().lifetime.anchors.store(0, Ordering::SeqCst);
+        before
+    }
+
+    #[test]
+    fn a_candidate_needs_a_trial_only_while_the_loops_alone_count_it() {
+        let (node, writer, creator): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) =
+            (source(), source(), source());
+        let (n, w, c): (NodeRef, NodeRef, NodeRef) = (node.node.erased(), writer.node.erased(), creator.node.erased());
+        let (before_w, before_c): (Counts, Counts) = (Counts::of(w.header()), Counts::of(c.header()));
+        let before: Counts = candidate(&n);
+        assert!(needs_trial(&n));
+        // Not supported, not on a loop, or one of the two alone, or an anchor.
+        for flags in [0, LIVE, LOOPED, LIVE | ABOVE, LIVE | BELOW, LOOPED | BLOCKS] {
+            reset(n.header(), flags);
+            assert!(!needs_trial(&n), "flags {flags}");
+        }
+        reset(n.header(), LIVE | LOOPED);
+        n.header().lifetime.anchors.store(1, Ordering::SeqCst);
+        assert!(!needs_trial(&n), "an anchor");
+        n.header().lifetime.anchors.store(0, Ordering::SeqCst);
+        assert!(needs_trial(&n));
+
+        // A writer counts it from outside the loops unless it is supported on one, or is not supported.
+        n.header().lifetime.writers.lock().push(Arc::downgrade(&w));
+        for (flags, needs) in [(LIVE, false), (LIVE | ABOVE, false), (LIVE | LOOPED, true), (LOOPED, true), (0, true)] {
+            reset(w.header(), flags);
+            assert_eq!(needs_trial(&n), needs, "a writer marked {flags}");
+        }
+        n.header().lifetime.writers.lock().clear();
+
+        // So does the creator that holds it, if it counted an edge to it.
+        *n.header().lifetime.held_by.lock() = Some(Arc::downgrade(&c));
+        for (own, creator_flags, needs) in [
+            (LIVE | LOOPED | BY_CREATOR, LIVE, false),
+            (LIVE | LOOPED | BY_CREATOR, LIVE | LOOPED, true),
+            (LIVE | LOOPED | BY_CREATOR, 0, false),
+            (LIVE | LOOPED, LIVE, true),
+        ] {
+            reset(n.header(), own);
+            reset(c.header(), creator_flags);
+            assert_eq!(needs_trial(&n), needs, "{own} held by {creator_flags}");
+        }
+        *n.header().lifetime.held_by.lock() = None;
+        before_c.restore(c.header());
+        before_w.restore(w.header());
+        before.restore(n.header());
+    }
+
+    #[test]
+    fn what_a_kept_member_reaches_is_kept() {
+        let (a, b, c, d): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) =
+            (source(), source(), source(), source());
+        let nodes: [NodeRef; 4] = [a.node.erased(), b.node.erased(), c.node.erased(), d.node.erased()];
+        let member = |at: usize, out: &[usize]| -> Member {
+            Member {
+                node: nodes[at].clone(),
+                anchored: false,
+                edges: 0,
+                out: out.iter().map(|to: &usize| nodes[*to].clone()).collect(),
+            }
+        };
+        // a reaches b, b reaches c and a again; d reaches nothing and nothing reaches it.
+        let members: Vec<Member> = vec![member(0, &[1]), member(1, &[2, 0]), member(2, &[]), member(3, &[])];
+        let index: HashMap<NodeId, usize> =
+            nodes.iter().enumerate().map(|(at, node): (usize, &NodeRef)| (node.header().id, at)).collect();
+        let mut kept: Vec<bool> = vec![true, false, false, false];
+        keep_reached(&members, &index, &mut kept);
+        assert_eq!(kept, vec![true, true, true, false]);
+        let mut none: Vec<bool> = vec![false; 4];
+        keep_reached(&members, &index, &mut none);
+        assert_eq!(none, vec![false; 4]);
+    }
+
+    /// A node that writes `to`, with the counts a trial reads: on a loop, held by nothing outside it.
+    fn writes_into(to: &NodeRef) -> (SourceNode<u32>, NodeRef) {
+        let writer: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(to));
+        let node: NodeRef = writer.node.erased();
+        (writer, node)
+    }
+
+    #[test]
+    fn trials_let_go_of_every_candidate_that_needs_one_and_of_no_other() {
+        let (first, second, lone): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = (source(), source(), source());
+        let (b1, b2, l): (NodeRef, NodeRef, NodeRef) = (first.node.erased(), second.node.erased(), lone.node.erased());
+        let ((_w1, a1), (_w2, a2)): ((SourceNode<u32>, NodeRef), (SourceNode<u32>, NodeRef)) =
+            (writes_into(&b1), writes_into(&b2));
+        let all: [&NodeRef; 5] = [&a1, &b1, &a2, &b2, &l];
+        let before: Vec<Counts> = all.iter().map(|node: &&NodeRef| Counts::of(node.header())).collect();
+        for node in [&a1, &a2] {
+            reset(node.header(), LIVE | LOOPED);
+            node.header().lifetime.anchors.store(0, Ordering::SeqCst);
+        }
+        for node in [&b1, &b2] {
+            reset(node.header(), LIVE | LOOPED);
+            node.header().lifetime.anchors.store(0, Ordering::SeqCst);
+            node.header().lifetime.edges.store(1, Ordering::SeqCst);
+        }
+        // Supported with nothing counting it, but on no loop: no trial may take it.
+        reset(l.header(), LIVE);
+        l.header().lifetime.anchors.store(0, Ordering::SeqCst);
+        trials(vec![a1.clone(), a2.clone(), l.clone()]);
+        let live: Vec<bool> = all.iter().map(|node: &&NodeRef| flags_of(node.header()) & LIVE != 0).collect();
+        assert_eq!(live, vec![false, false, false, false, true], "both chains were let go, and the lone node was not");
+        for (node, counts) in all.iter().zip(&before) {
+            counts.restore(node.header());
+        }
+    }
 }
