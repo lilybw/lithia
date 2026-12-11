@@ -728,6 +728,18 @@ impl Trial {
     pub(crate) fn lost_edges(&self) {
         self.dirty.store(true, Ordering::SeqCst);
     }
+
+    /// A trial for the tests of other modules.
+    #[cfg(test)]
+    pub(crate) fn fresh() -> Arc<Trial> {
+        Arc::new(Trial::new())
+    }
+
+    /// Whether a claimed node let go of creation edges.
+    #[cfg(test)]
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.dirty.load(Ordering::SeqCst)
+    }
 }
 
 /// A node a trial claimed, with what it read under the node's lock.
