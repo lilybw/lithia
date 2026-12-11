@@ -1360,15 +1360,15 @@ None. Each exception to Behavioural Consistency or Loud Failures (1) that is fou
 
 ## 15. Benchmarks
 
-The benchmarks live in the `lithia-bench` crate: `cargo bench -p lithia-bench` prints one table of results, and `cargo bench -p lithia-bench --bench allocs` counts heap allocations per run, per write and per node. `docs/BENCHMARKS.md` holds every recorded result, with the machine and the versions compared. On a 2-core shared cloud machine, in release mode, lithia 1.0.0-rc.2 (the figures against rc.1 are in `docs/BENCHMARKS.md`):
+The benchmarks live in the `lithia-bench` crate: `cargo bench -p lithia-bench` prints one table of results, and `cargo bench -p lithia-bench --bench allocs` counts heap allocations per run, per write and per node. `docs/BENCHMARKS.md` holds every recorded result, with the machine and the versions compared. On a 2-core shared cloud machine, in release mode, lithia 1.0.0-rc.3 (the figures against rc.2 are in `docs/BENCHMARKS.md`):
 
-- runs a synchronous body on the fast path for about 0.6 µs, against about 4 µs as a task of its own (measured at v0.4.0); framing a 1 000-wide fan-out costs about 0.7 ms per write;
-- clones and drops a handle in about 20 ns, against 11 ns for a bare `Arc`, and reads a value in about 19 ns;
-- creates a bound effect in about 0.9 µs, and one held by support in about 0.9 µs; letting go of and freeing 10 000 handle-less watchers of a hub takes about 15–55 ms, varying widely between runs;
-- reruns one node about 780 000 times a second when driven as fast as `flush` allows;
-- makes 0.1 allocations per run on a chain or a fan-out of synchronous runs, 7 per detached write with one child, and 9.2 per node it creates.
+- runs a synchronous body on the fast path for about 0.5 µs, against about 4 µs as a task of its own (measured at v0.4.0); framing a 1 000-wide fan-out costs about 0.7 ms per write;
+- clones and drops a handle in about 23 ns, against 13 ns for a bare `Arc`, and reads a `u64` in about 10 ns;
+- creates a bound effect in about 1.1 µs, and one held by support in about 1.1 µs; dropping a hub's handle lets go of its 10 000 handle-less watchers and frees them on that thread in about 7 ms;
+- reruns one node about 820 000 times a second when driven as fast as `flush` allows;
+- makes under 0.05 allocations per run on a chain or a fan-out of synchronous runs, 2 per detached write with one child, and 8 per node it creates.
 
-They show orders of magnitude and relative costs only. `cargo bench -p lithia-bench --bench scaling`, run only on request, measures letting go of hubs, the version clock, value cells and the scheduling locks at 1 to N threads. On a 16-core desktop the version clock scales, and so does a last-handle drop on a supported node, which takes no lock (10.1): about 20 ns on one thread and 26 ns on each of 32 at once. Letting go of nodes takes no process-wide lock either (10.1); how it scales on many cores is still to be measured (16).
+They show orders of magnitude and relative costs only. `cargo bench -p lithia-bench --bench scaling`, run only on request, measures letting go of hubs, the version clock, value cells and the scheduling locks at 1 to N threads. On a 16-core desktop the version clock scales, and so does a last-handle drop on a supported node, which takes no lock (10.1): about 20 ns on one thread and 26 ns on each of 32 at once. Letting go of nodes takes no process-wide lock either (10.1); how it scales on many cores is still to be measured (16). Letting go of a feedback mesh costs more than with the sweeps counted support replaced: on lithia-bench's `mesh-create` case, 49.7% more instructions (6.20 million against 4.14) and 1.49 times the time on one CPU, since each node let go of runs a trial of its own (10.1); this is being looked at for rc.4.
 
 ## 16. Roadmap
 
