@@ -216,4 +216,8 @@ exclude_re = [
     # is not grown by a `reserve_exact(count)`, so reserving only past the inline size or from it changes nothing.
     "graph/sched\\.rs:\\d+:(42|56): replace\\ \\|\\ with\\ \\^\\ in\\ Entry::reflow_only$",
     "graph/sched\\.rs:\\d+:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::live$",
+    # The flag constants name distinct bits, so `|` and `^` build one mask in `LOOPED` and in the tests of a node's
+    # flags against `LIVE | CLAIMED` and `LIVE | INFLIGHT`.
+    "lifetime/support\\.rs:\\d+:42: replace\\ \\|\\ with\\ \\^$",
+    "lifetime/support\\.rs:\\d+:(41|61): replace\\ \\|\\ with\\ \\^\\ in\\ rise_walk$",
 ]
