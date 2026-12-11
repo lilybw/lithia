@@ -51,8 +51,7 @@ ran these rows once per lock variant; the script is at `4242d12`, and the histor
 
 `python3 .github/scripts/bench_plot.py RESULTS.txt --out plot.html` charts the scaling benchmark's output,
 or `lock_bench.py`'s in the history, saved to a file: a chart per row and measure against the thread
-count, the median thread as a line and the fastest to the slowest as a band, and the lock's hold and wait
-under `--stats`.
+count, the median thread as a line and the fastest to the slowest as a band.
 
 ## Current figures
 
