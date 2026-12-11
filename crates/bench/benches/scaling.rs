@@ -3,8 +3,7 @@
 
 //! How lithia's shared state behaves as threads are added, for the 8–64 cores it targets (spec §15).
 //! Run on purpose: `cargo bench -p lithia-bench --bench scaling`; `LITHIA_BENCH_THREADS=1,8,64` picks counts,
-//! `LITHIA_BENCH_PIN=dense|spread` pins worker threads, `--cfg lithia_lock_stats` adds the sweep lock's figures,
-//! and `--features mimalloc` swaps the allocator.
+//! `LITHIA_BENCH_PIN=dense|spread` pins worker threads, and `--features mimalloc` swaps the allocator.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
@@ -469,26 +468,6 @@ fn rebuild(threads: usize) -> String {
     per(elapsed, ROUNDS)
 }
 
-/// A cell, followed in a build with `--cfg lithia_lock_stats` by what the sweep lock went through
-/// while it was measured: acquisitions, mean and longest hold, mean wait.
-fn with_lock_stats(measure: impl FnOnce() -> String) -> String {
-    #[cfg(lithia_lock_stats)]
-    {
-        let _ = lithia::__private::sweep_lock_stats::take();
-        let cell: String = measure();
-        let stats: lithia::__private::sweep_lock_stats::LockStats = lithia::__private::sweep_lock_stats::take();
-        format!(
-            "{cell} [{} takes, held {} / {} max, waited {}]",
-            stats.acquired,
-            per(stats.held, stats.acquired),
-            per(stats.longest, 1),
-            per(stats.waited, stats.acquired)
-        )
-    }
-    #[cfg(not(lithia_lock_stats))]
-    measure()
-}
-
 fn main() {
     // Cargo passes `--bench`; nothing else is read from the command line.
     let counts: Vec<usize> = thread_counts();
@@ -508,7 +487,7 @@ fn main() {
         if only.as_deref().is_some_and(|list: &str| !list.split(',').any(|wanted: &str| wanted.trim() == bench.name)) {
             continue;
         }
-        let cells: Vec<String> = counts.iter().map(|n: &usize| with_lock_stats(|| (bench.measure)(*n))).collect();
+        let cells: Vec<String> = counts.iter().map(|n: &usize| (bench.measure)(*n)).collect();
         println!("| {} | {} | {} |", bench.name, cells.join(" | "), bench.reads);
     }
 }
