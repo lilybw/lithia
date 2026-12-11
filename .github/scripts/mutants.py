@@ -84,6 +84,10 @@ def report() -> int:
     missed: Path = OUT / "missed.txt"
     for line in (missed.read_text(encoding="utf-8").splitlines() if missed.is_file() else []):
         print(f"  missed: {line}")
+    # Timeouts go to the log too, since a job's artifacts are not always reachable where it is read.
+    timeouts: Path = OUT / "timeout.txt"
+    for line in (timeouts.read_text(encoding="utf-8").splitlines() if timeouts.is_file() else []):
+        print(f"  timeout: {line}")
     baseline: object = outcomes.get("outcomes")
     if isinstance(baseline, list) and baseline and isinstance(baseline[0], dict):
         summary: object = baseline[0].get("summary")

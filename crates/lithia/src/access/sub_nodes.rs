@@ -106,3 +106,20 @@ impl SubNodeSet {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_set_holds_the_sub_nodes_added_to_it_and_no_other() {
+        let set: SubNodeSet = SubNodeSet::EMPTY.with(SubNode::value(3)).with(SubNode::value(40)).with(SubNode::STATUS);
+        for index in 0..SubNode::VALUES {
+            assert_eq!(set.contains(SubNode::value(index)), index == 3 || index == 40, "sub-node {index}");
+        }
+        assert!(set.contains(SubNode::STATUS) && !set.contains(SubNode::FAILURE));
+        // Adding one the set holds changes nothing.
+        assert_eq!(set.with(SubNode::value(3)), set);
+        assert!(set.with(SubNode::value(3)).contains(SubNode::value(3)));
+    }
+}

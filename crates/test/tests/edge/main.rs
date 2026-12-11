@@ -6,9 +6,11 @@
 mod async_gen;
 mod capture;
 mod diagnostics;
+mod drops;
 mod formatting;
 mod keyed;
 mod lifetime;
+mod output_cells;
 mod outputs;
 mod propagation;
 mod random;
