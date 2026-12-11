@@ -23,11 +23,11 @@ threads waiting for each other.
 
 | Row | Shared state | A cell is | Reads well when |
 | --- | --- | --- | --- |
-| `last-handle` | the sweep lock | per last-handle drop, one dropping body per thread | flat: no contention |
-| `sweeps` | the sweep lock, freeing | per creation / per hub drop (sweep and freeing), each thread creating 2 000 effects support holds, then all dropping their hubs at once | flat |
-| `sweep-10`, `sweep-100` | the sweep lock, freeing | per hub drop, with 10 or 100 effects per hub | flat |
-| `sweep-kept` | the sweep lock | per hub drop whose 2 000 effects also read an anchored source: the sweep walks them and lets go of none, so nothing is freed | flat |
-| `sweep-turns` | freeing, the allocator | per hub drop of 2 000 effects, the hubs dropped one at a time, so sweeps never overlap | flat: one sweep alone |
+| `last-handle` | the anchor count, no lock (spec §10.1) | per last-handle drop, one dropping body per thread | flat: no contention |
+| `sweeps` | freeing, the allocator | per creation / per hub drop (letting go and freeing), each thread creating 2 000 effects support holds, then all dropping their hubs at once | flat |
+| `sweep-10`, `sweep-100` | freeing, the allocator | per hub drop, with 10 or 100 effects per hub | flat |
+| `sweep-kept` | support's counts | per hub drop whose 2 000 effects also read an anchored source: none is let go of, so nothing is freed | flat |
+| `sweep-turns` | freeing, the allocator | per hub drop of 2 000 effects, the hubs dropped one at a time, so drops never overlap | flat: one drop alone |
 | `churn` | all of them | per cycle of a hub and 10 effects created, flushed and dropped, 200 per thread | flat |
 | `create-source` | ids, the allocator | per creation / per free of plain source nodes, which link to nothing | flat |
 | `create-shared` | a hub's subscriber list | per effect created on one hub every thread shares | rising: one hub is one lock |
@@ -39,12 +39,11 @@ threads waiting for each other.
 | `fan-in` | scheduling locks | per write, 64 writer tasks into one join, on that many workers | flat or falling |
 | `rebuild` | generations, drops | per rerun rebuilding 100 children, on that many workers | flat |
 
-A sweep-lock row that rises with threads while `clock` stays flat points at the sweep lock rather than at
-the machine; with the lock's figures, a hold that stays flat while the wait grows is the lock's queue, a
-hold that grows is work under it, and a cell that grows while both stay small is elsewhere: `alloc` and
-`counter` show what the allocator and one shared counter cost alone. Record a run here with the machine's model and core count, as in the history below.
+A row that rises with threads while `clock` stays flat points at the state it shares rather than at the
+machine; `alloc` and `counter` show what the allocator and one shared counter cost alone. Record a run
+here with the machine's model and core count, as in the history below.
 
-### Comparing sweep locks
+### Sweep locks, compared until rc.3
 
 The sweep lock went with counted support in 1.0.0-rc.3 (spec §10.1), and with it `lock_bench.py`, which
 ran these rows once per lock variant; the script is at `4242d12`, and the history below keeps its figures.
@@ -91,7 +90,7 @@ counts, and times within the spread of these runs.
 - Every row that moved beyond noise moved in rc.3's favour, except the mesh's run count below and a
   `String` write: +10% here, and +4% in twelve more alternated runs of that row and three others, at the
   edge of noise.
-- Letting go of a hub is no longer a sweep. When the hub's last handle drops, counted support (spec §10.1)
+- Letting go of a hub is not a sweep. When the hub's last handle drops, counted support (spec §10.1)
   lets go of each watcher as its count of supported parents falls to zero, with no trial, since no watcher
   writes; the freed watchers drop on that thread (§10.3), where rc.2 handed them to its drop threads.
   rc.3's figure includes freeing them, and is still a fifth of rc.2's. It also spreads far less: 6.2–11 ms
@@ -111,7 +110,7 @@ counts, and times within the spread of these runs.
 - Clock contention stays mild at this scale: two and four parallel writers cost no more per write than
   one.
 - Keys pay off when few rows change: with one row changed, a keyed rerun costs 44 µs against 332 µs to
-  rebuild the rows. When every row changes, refreshing in place now costs about as much as rebuilding
+  rebuild the rows. When every row changes, refreshing in place costs about as much as rebuilding
   (297 against 291 µs), where rc.2's cost about a quarter more.
 - Not in this table: letting go of a feedback mesh costs more than with sweeps. On lithia-bench's
   `mesh-create` case, the merged engine of the rc.3 optimization round (4242d12) takes 49.7% more
