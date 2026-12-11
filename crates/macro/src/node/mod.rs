@@ -20,6 +20,7 @@ mod hosted;
 mod keyed;
 mod options;
 mod parse;
+mod reads;
 mod yields;
 
 pub(crate) use parse::NodeInput;
@@ -29,6 +30,7 @@ use hosted::*;
 use keyed::*;
 use options::*;
 use parse::*;
+use reads::*;
 use yields::*;
 
 pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
@@ -354,6 +356,7 @@ fn expand_derived(
         Expr::Paren(paren) => (*paren.expr).clone(),
         _ => (*closure.body).clone(),
     };
+    DerefReads::new(&plain, paths).visit_expr_mut(&mut body);
     if generator {
         LowerYield.visit_expr_mut(&mut body);
     }

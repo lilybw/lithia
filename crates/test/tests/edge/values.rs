@@ -209,7 +209,7 @@ async fn units_no_equals_and_generic_code_propagate_every_value() {
     });
     let after: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let _child: DerivedNode<()> = node!(|effect| {
-        let _ = effect.get();
+        effect.get();
         after.fetch_add(1, Ordering::SeqCst);
     });
     lithia::flush().await;

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The validation cases of spec §13, one module per case in `validation_cases/`, named for its letter and
-//! subject; Case AH is in `compile.rs`. Every case runs under the test timeout of `.cargo/config.toml`.
+//! subject; Cases AH and CI are in `compile.rs`. Every case runs under the test timeout of `.cargo/config.toml`.
 
 #[path = "validation_cases/common.rs"]
 mod common;

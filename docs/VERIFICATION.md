@@ -173,10 +173,11 @@ C1 a reused run control, B1–B2 tokens held inline, S1–S4 counted support (a 
 candidates and scoped nodes), R1–R6 its fences, trials that meet, a rise's walk and the cascade marks that bound it, K1–K3 the wakes that end a
 stopped, retired or freed run, Q1–Q3 the comparator a node takes by default, D1–D2 where drops run and the
 runtime they run in, and P1–P8 sub-nodes: the filtered releases, readers of some sub-nodes, and the status
-and failure the status stamps tell; N1–N2 what `node!` keeps of a value and its field paths. Two survive,
-both equivalent to the original: W3 releases a write to a child linked after the write's framing, which
-waits on the written node only through an entry, run or handover of that node that releases it as well, so
-the child reads the same value whichever release comes first; F5 runs the kept share once either way. R6,
+and failure the status stamps tell; N1–N2 what `node!` keeps of a value and its field paths, and N3–N4
+the reads it leaves undereferenced. Two survive, both equivalent to the original: W3 releases a write to a
+child linked after the write's framing, which waits on the written node only through an entry, run or
+handover of that node that releases it as well, so the child reads the same value whichever release comes
+first; F5 runs the kept share once either way. R6,
 a mark lifted while a node below it lags, survives as well: a rise's walk crosses what lags below the marks it
 meets, so only a lift through a node below, on a third thread, meets such a mark; the TLA+ model catches it
 (L34).
