@@ -392,7 +392,7 @@ fn keyed_rows() -> Row {
 }
 
 /// The latency of a last-handle drop on a node support still holds, through the helper idiom
-/// `helper(&x.accessor())`, on one thread and on two at once (sweep-lock contention).
+/// `helper(&x.accessor())`, on one thread and on two at once, which share no lock (spec §10.1).
 fn last_handle_drops() -> Row {
     const DROPS: u64 = 100_000;
     let measure =
@@ -402,7 +402,7 @@ fn last_handle_drops() -> Row {
     Row {
         name: "Last-handle drops",
         result: format!("{} per drop on one thread, {} on each of two", per(one, DROPS), per(two, DROPS)),
-        informs: "The drop-latency budget and the one sweep lock (5.5)",
+        informs: "The cost of a last-handle drop on a supported node, which takes no lock (10.1)",
     }
 }
 

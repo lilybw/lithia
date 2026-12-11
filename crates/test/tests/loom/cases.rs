@@ -198,8 +198,7 @@ fn case_n_a_join_created_under_an_unframed_write() {
 }
 
 /// A node an unframed write has yet to reach is not quiet (spec §7.2, Framing; §11.4 step 6).
-// Also while a run that ended at its first poll still carries the release on, or a link frames the
-// write again.
+// Also while a run that ended at its first poll still carries the release on, or a link frames the write again.
 #[test]
 fn a_node_an_unframed_write_has_yet_to_reach_is_not_quiet() {
     check(|| {

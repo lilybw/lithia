@@ -33,32 +33,32 @@ struct Scaling {
 const BENCHES: &[Scaling] = &[
     Scaling {
         name: "last-handle",
-        reads: "Last-handle drops, one per thread at once (the sweep lock): per drop; flat is no contention",
+        reads: "Last-handle drops on supported nodes, one per thread at once (no lock): per drop; flat is no contention",
         measure: last_handle_drops,
     },
     Scaling {
         name: "sweeps",
-        reads: "Each thread creates 2 000 effects support holds, then drops its hub at once: per creation / per drop, sweep and freeing, median (fastest–slowest)",
+        reads: "Each thread creates 2 000 effects support holds, then drops its hub at once: per creation / per drop, letting go and freeing, median (fastest–slowest)",
         measure: sweeps,
     },
     Scaling {
         name: "sweep-10",
-        reads: "Each thread drops a hub of 10 effects support holds, all at once: per sweep, median (fastest–slowest thread)",
+        reads: "Each thread drops a hub of 10 effects support holds, all at once: per drop, median (fastest–slowest thread)",
         measure: sweep_10,
     },
     Scaling {
         name: "sweep-100",
-        reads: "The same with 100 effects per hub: per sweep, median (fastest–slowest thread)",
+        reads: "The same with 100 effects per hub: per drop, median (fastest–slowest thread)",
         measure: sweep_100,
     },
     Scaling {
         name: "sweep-kept",
-        reads: "2 000 effects per hub, each also reading an anchored source, so the sweep lets go of none: per sweep",
+        reads: "2 000 effects per hub, each also reading an anchored source, so the drop lets go of none: per drop",
         measure: sweep_kept,
     },
     Scaling {
         name: "sweep-turns",
-        reads: "2 000 effects per hub, the hubs dropped one at a time, so with that many graphs alive: per sweep",
+        reads: "2 000 effects per hub, the hubs dropped one at a time, so with that many graphs alive: per drop",
         measure: sweep_turns,
     },
     Scaling {
