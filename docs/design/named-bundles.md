@@ -47,6 +47,14 @@ The build script cannot know the value types. Where they come from is open:
 The maintainer prefers types read back automatically, since they cannot drift, if the compile time it
 costs is acceptable; otherwise output types become mandatory at named sites.
 
+A prototype of the read-back (2026-12-11, a binary with 20 named sites of two outputs each, on lithia
+at 5e33f4c, 2-core cloud machine): the build script runs `cargo check` with a cfg that turns on one
+probe per output (`let _: () = pos.low;`) in a target directory of its own, and reads `found
+`DerivedNode<u32>`` from the JSON diagnostics. It found every type. After an edit to one site, `cargo
+build` took 0.67 s without it and 1.17 s with it, and `cargo check` 0.35 s and 0.69 s: the read-back
+costs one more check of the crate per change, so it doubles check times. The first run also checks
+every dependency again under the probe's cfg, once (7–9 s here).
+
 ## How `impl Trait` in type aliases would simplify it
 
 Type-alias `impl Trait` (TAIT, unstable, `type_alias_impl_trait`; its stabilization waits on the
