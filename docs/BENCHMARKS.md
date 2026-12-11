@@ -43,7 +43,7 @@ A row that rises with threads while `clock` stays flat points at the state it sh
 machine; `alloc` and `counter` show what the allocator and one shared counter cost alone. Record a run
 here with the machine's model and core count, as in the history below.
 
-### Comparing sweep locks
+### Sweep locks, compared until rc.3
 
 The sweep lock went with counted support in 1.0.0-rc.3 (spec §10.1), and with it `lock_bench.py`, which
 ran these rows once per lock variant; the script is at `4242d12`, and the history below keeps its figures.

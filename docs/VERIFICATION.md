@@ -35,9 +35,9 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 90, 54 of scheduling and 36 of lifetimes, 12 of those of the counted support the engine follows
+- Models: 91, 54 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
   and the rest of the sweeps it replaced, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (83 rows, the small models whole and every
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (84 rows, the small models whole and every
   larger one to a depth bound) takes 15 minutes of one worker; the 60 models of the ci tier hold 5.8 million
   states in all; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
   minutes).
