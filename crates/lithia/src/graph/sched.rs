@@ -1169,4 +1169,124 @@ mod tests {
         assert!(entries.remove(&a.id).is_some() && entries.remove(&a.id).is_none());
         assert!(!entries.contains_key(&a.id) && !entries.is_empty());
     }
+
+    #[test]
+    fn an_entry_is_ready_when_runnable_and_waiting_on_no_parent() {
+        let scope: Arc<Scope> = Scope::new();
+        for (due, waits, ready) in [
+            (Due::RUNNABLE, false, true),
+            (Due::RUNNABLE, true, false),
+            (Due::FIRST, false, false),
+            (Due::empty(), true, false),
+        ] {
+            let (_, mut entry): (Arc<Epoch>, Entry) = entry(&scope, due, true);
+            if waits {
+                entry.waiting.add(0);
+            }
+            assert_eq!(entry.is_ready(), ready, "{due:?}, waiting {waits}");
+        }
+    }
+
+    #[test]
+    fn an_entry_due_only_for_a_reflow_has_no_newer_change() {
+        let scope: Arc<Scope> = Scope::new();
+        let (older, newer): (Stamp, Stamp) = (crate::graph::ids::stamp(), crate::graph::ids::stamp());
+        assert!(older < newer);
+        let cases: [(Due, Stamp, Stamp, bool); 9] = [
+            (Due::REFLOW, older, older, true),
+            (Due::REFLOW, older, newer, true),
+            (Due::REFLOW, newer, older, false),
+            (Due::REFLOW | Due::RUNNABLE | Due::CUT, older, newer, true),
+            (Due::REFLOW | Due::FIRST, older, newer, false),
+            (Due::REFLOW | Due::FORCE, older, newer, false),
+            (Due::FIRST | Due::FORCE, older, newer, false),
+            (Due::RUNNABLE, older, newer, false),
+            (Due::empty(), older, newer, false),
+        ];
+        // Whether a change at `newest` is newer than what the run that started at `ran_at` saw.
+        for (due, newest, ran_at, only) in cases {
+            let (_, mut entry): (Arc<Epoch>, Entry) = entry(&scope, due, true);
+            entry.newest = newest;
+            assert_eq!(entry.reflow_only(ran_at), only, "{due:?} newest {newest:?} ran {ran_at:?}");
+        }
+    }
+
+    #[test]
+    fn records_for_one_epoch_merge_into_one() {
+        let scope: Arc<Scope> = Scope::new();
+        let (e1, e2): (Arc<Epoch>, Arc<Epoch>) = (Epoch::root(&scope), Epoch::root(&scope));
+        let (low, high): (Stamp, Stamp) = (crate::graph::ids::stamp(), crate::graph::ids::stamp());
+        let writer = |n: u64| -> WriterSet {
+            let mut set: WriterSet = WriterSet::new();
+            set.insert(crate::graph::ids::WriterId::lineage(n));
+            set
+        };
+        let record = |epoch: &Arc<Epoch>, tokens: u32, released: bool, carry: Stamp, framed: bool, n: u64| -> Served {
+            Served { epoch: epoch.clone(), writers: writer(n), tokens, released, carry, framed }
+        };
+        let mut served: ServedList = ServedList::new();
+        merge_served(&mut served, record(&e1, 1, true, low, false, 1));
+        merge_served(&mut served, record(&e2, 5, false, low, true, 2));
+        assert_eq!(served.len(), 2, "one record per epoch");
+        merge_served(&mut served, record(&e1, 2, true, high, true, 3));
+        assert_eq!(served.len(), 2);
+        let merged: &Served = &served[0];
+        assert_eq!((merged.tokens, merged.released, merged.carry, merged.framed), (3, true, high, true));
+        assert!(merged.writers.contains(crate::graph::ids::WriterId::lineage(1)));
+        assert!(merged.writers.contains(crate::graph::ids::WriterId::lineage(3)));
+        assert!(!merged.writers.contains(crate::graph::ids::WriterId::lineage(2)), "another epoch's writers");
+        // Released only if both were; framed if either was.
+        merge_served(&mut served, record(&e1, 1, false, Stamp::NONE, false, 4));
+        let merged: &Served = &served[0];
+        assert_eq!((merged.tokens, merged.released, merged.carry, merged.framed), (4, false, high, true));
+        assert_eq!((served[1].tokens, served[1].released, served[1].framed), (5, false, true));
+        merge_served(&mut served, record(&e2, 1, true, low, false, 5));
+        assert_eq!((served[1].tokens, served[1].released, served[1].framed), (6, false, true));
+    }
+
+    #[test]
+    fn a_subscriber_linked_again_replaces_its_entry_and_takes_back_its_mark() {
+        let mut subscribers: Subscribers = Subscribers::new();
+        let [a, b, c]: [NodeId; 3] = std::array::from_fn(|_: usize| crate::graph::ids::next_node_id());
+        for id in [a, b, c] {
+            subscribers.insert(id, dangling(), SubNodeSet::ALL);
+        }
+        // The last id again is the same subscriber, not a second one.
+        subscribers.insert(c, dangling(), SubNodeSet::ALL);
+        assert_eq!((ids(&subscribers), subscribers.len()), (vec![a, b, c], 3));
+        // One marked removed, linked again: no longer removed.
+        assert!(subscribers.remove(a));
+        assert_eq!((subscribers.list.len(), subscribers.len()), (3, 2));
+        subscribers.insert(a, dangling(), SubNodeSet::ALL);
+        assert_eq!((subscribers.list.len(), subscribers.len(), subscribers.removed), (3, 3, 0));
+        // An id that sorts between two is placed there.
+        let mut sparse: Subscribers = Subscribers::new();
+        sparse.insert(a, dangling(), SubNodeSet::ALL);
+        sparse.insert(c, dangling(), SubNodeSet::ALL);
+        sparse.insert(b, dangling(), SubNodeSet::ALL);
+        assert_eq!(ids(&sparse), vec![a, b, c]);
+    }
+
+    #[test]
+    fn entries_know_whether_they_are_empty_and_list_what_they_hold() {
+        let scope: Arc<Scope> = Scope::new();
+        let mut entries: Entries = Entries::default();
+        assert!(entries.is_empty() && entries.iter().next().is_none() && entries.keys().next().is_none());
+        let made: Vec<(Arc<Epoch>, Entry)> = (0..3).map(|_: usize| entry(&scope, Due::FIRST, true)).collect();
+        let epochs: Vec<EpochId> = made.iter().map(|(epoch, _): &(Arc<Epoch>, Entry)| epoch.id).collect();
+        for (epoch, entry) in made {
+            entries.get_or_insert_with(epoch.id, || entry);
+        }
+        assert!(!entries.is_empty());
+        assert_eq!(entries.iter().map(|(id, _): (&EpochId, &Entry)| *id).collect::<Vec<EpochId>>(), epochs);
+        assert_eq!(entries.keys().copied().collect::<Vec<EpochId>>(), epochs);
+        assert_eq!(entries.values().count(), 3);
+        // Taking removes what is accepted, in epoch order, and leaves the rest.
+        let mut taken: Vec<EpochId> = Vec::new();
+        entries.take_where(|entry: &Entry| entry.epoch.id != epochs[1], |entry: Entry| taken.push(entry.epoch.id));
+        assert_eq!(taken, vec![epochs[0], epochs[2]]);
+        assert_eq!(entries.keys().copied().collect::<Vec<EpochId>>(), vec![epochs[1]]);
+        assert!(entries.remove(&epochs[1]).is_some());
+        assert!(entries.is_empty());
+    }
 }
