@@ -203,8 +203,7 @@ impl Sched {
         }
     }
 
-    /// Takes the waves under way in `epoch`, or in any epoch if `epoch` is `None`, that were not
-    /// taken before.
+    /// Takes the waves under way in `epoch`, or in any epoch if `epoch` is `None`, that were not taken before.
     pub(crate) fn take_waves(&mut self, epoch: Option<EpochId>) -> Vec<Wave> {
         if self.waves.is_empty() {
             return Vec::new();

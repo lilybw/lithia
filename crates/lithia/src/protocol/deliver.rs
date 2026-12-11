@@ -80,9 +80,8 @@ enum Framing {
     CutOff,
 }
 
-/// The children of a written node that read a sub-node in `sub_nodes`, and whether its write goes unframed:
-/// a root of a solo region, written in a new root epoch, registers the wave in the same lock section
-/// (spec §7.2, Framing; §7.6).
+/// The children of a written node that read a sub-node in `sub_nodes`, and whether its write goes unframed: a solo
+/// region's root, written in a new root epoch, registers the wave in the same lock section (spec §7.2, Framing; §7.6).
 fn written_children(
     node: &NodeRef,
     epoch: &Arc<Epoch>,

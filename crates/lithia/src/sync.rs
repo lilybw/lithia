@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Synchronization primitives of the engine: std and parking_lot normally, loom's under
-//! `--cfg lithia_loom`, so the model checker sees every lock, atomic and thread-local (spec §11.4 step 8).
-//! `clippy.toml` keeps the others out of the engine, but where a use says why loom need not see it.
+//! The engine's locks, atomics and thread-locals: std's and parking_lot's, or loom's under `--cfg lithia_loom`, so the
+//! model checker sees each (spec §11.4 step 8); `clippy.toml` keeps others out but where a use says why loom need not.
 
 #![allow(clippy::disallowed_types)]
 
@@ -195,9 +194,8 @@ impl<T> Mutex<T> {
     }
 }
 
-/// Replaceable `Option<Arc<T>>`: a reader-writer lock, whose write costs the same however many
-/// threads read, unlike a lock-free cell's; a loom mutex under loom, so models see every access.
-/// Its reads are recursive, so a read inside `with` cannot wait behind a queued write.
+/// Replaceable `Option<Arc<T>>`: a recursive reader-writer lock, so a read inside `with` cannot wait behind a queued
+/// write, and a write costs the same however many threads read, unlike a lock-free cell's; loom's mutex under loom.
 #[cfg(not(lithia_loom))]
 pub(crate) struct ArcCell<T>(parking_lot::RecursiveRwLock<Slot<T>>);
 
@@ -269,8 +267,7 @@ impl<T> ArcCell<T> {
         }
     }
 
-    /// Replaces the value, returning the previous one with what `then` returns, called before the
-    /// lock is released.
+    /// Replaces the value, returning the previous one with what `then` returns, called before the lock is released.
     #[inline]
     pub(crate) fn swap_then<R>(&self, value: Slot<T>, then: impl FnOnce() -> R) -> (Slot<T>, R) {
         #[cfg(not(lithia_loom))]

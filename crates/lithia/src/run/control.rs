@@ -26,8 +26,7 @@ pub(crate) struct RunControl {
     pub(crate) node: WeakNodeRef,
     /// The node's id; none once a run is made for a node already freed.
     pub(crate) node_id: Option<NodeId>,
-    /// The scope of the epochs the run serves, set once as it starts unless it is the node's;
-    /// unset, the node's.
+    /// The scope of the epochs the run serves, set once as it starts unless it is the node's; unset, the node's.
     #[allow(clippy::disallowed_types)] // set under the scheduling lock before the body first polls
     pub(super) scope: std::sync::OnceLock<Arc<Scope>>,
     pub(super) home: Arc<Scope>,

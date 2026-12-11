@@ -65,7 +65,7 @@ impl<K: NodeValue> Place<K> {
     }
 
     /// Current value, honouring the `disposed` option (spec §10.5).
-    // Inlined into `get()`, as a node's read was before places; an output's read stays out of line.
+    // Inlined into `get()`; an output's read stays out of line.
     #[inline]
     pub(crate) fn read(&self) -> Result<Ref<K>, Ghosted> {
         match self {

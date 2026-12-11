@@ -10,9 +10,8 @@ use crate::changes::Changes;
 use crate::handles::{Accessor, DerivedNode, Dispose, NodeHandle, Readable, Reflow, Setter, SourceNode, Writable};
 use crate::{Ghosted, NodeValue, Ref, Rejected};
 
-/// A host-node's handle `N` and its sub-nodes `F`, a struct `node!` defines with one field per
-/// sub-node; reads, writes and dependencies go to the host-node, its fields through `Deref`.
-/// `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); let w: &SourceNode<u32> = &rect.w;`
+/// A host-node's handle `N` and its sub-nodes `F`, a struct `node!` defines; reads, writes and dependencies go to `N`,
+/// fields through `Deref`. `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); let w: &SourceNode<u32> = &rect.w;`
 pub struct Bundle<N, F> {
     host: N,
     subs: F,
