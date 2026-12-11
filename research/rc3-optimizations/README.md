@@ -39,7 +39,7 @@ Against BASE, at one CPU, the merged engine runs `create` in 0.25× the time, `s
 - [PROTOCOL.md](PROTOCOL.md): the round's procedure and measurement rules, and the index of experiments.
 - [HYPOTHESES.md](HYPOTHESES.md): R1–R6 and O1–O22 with their evidence, and the culling decisions.
 - [survey/](survey/profile.md): the profile of BASE beside rc.2, the [hotspots](survey/hotspots.md), the
-  [code](survey/code.md) and [literature](survey/literature.md) surveys, and the scripts that made them.
+  [code](survey/code.md) and [literature](survey/literature.md) surveys.
 - [design/node.md](design/node.md): how `node!`'s outputs and fields were decided (the direction's items
   2 and 3, built in rc.3 before the round started).
 - [comparisons/minas-tirith](comparisons/minas-tirith/README.md): heavy-spread against BASE on 16 cores.
@@ -47,7 +47,8 @@ Against BASE, at one CPU, the merged engine runs `create` in 0.25× the time, `s
   round's first preparation.
 
 The experiment folders and the round's scripts (`run_all.py`, `instructions.py`, `ab_time.py`,
-`charts.py`) are in the hub's history at `617fe7a`. The new baseline, `4242d12`, is the next rounds' base.
+`charts.py`, and the survey's `profile_run.py`, `callgrind_cost.py`, `deep_run.py`, `deep_cost.py` and
+`handoffs.py`, which drive the hub's frozen harness) are in the hub's history at `617fe7a`. The new baseline, `4242d12`, is the next rounds' base.
 
 ## Direction for rc.3 (maintainer, 2026-12-02)
 

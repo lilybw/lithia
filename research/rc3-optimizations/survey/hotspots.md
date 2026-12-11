@@ -12,14 +12,14 @@ Measured on 2026-12-05.
 
 - **Code.** `BASE` with the hub's harness, release with line tables, on the 2-vCPU guest of the profile
   (Intel Xeon at 2.7 GHz, L1d 48 KiB, L2 2 MiB per core).
-- **Cycles, misses and locks.** [`deep_run.py`](deep_run.py) runs each case under callgrind with cache and
+- **Cycles, misses and locks.** `deep_run.py` runs each case under callgrind with cache and
   branch simulation and per-instruction counts, at one CPU and two fixed counts, and under DHAT.
-  [`deep_cost.py`](deep_cost.py) takes one iteration's difference, as the profile does, and counts the
+  `deep_cost.py` takes one iteration's difference, as the profile does, and counts the
   locked instructions executed (a `lock` prefix, or `xchg` with memory) in lithia's binary; libc's
   are left out. Phases are the profile's.
 - **Allocations.** DHAT's stacks, each allocation charged to the first named lithia function on its
   stack and the line it called from.
-- **Kernel time and thread switches.** [`handoffs.py`](handoffs.py) at one CPU, three repeats.
+- **Kernel time and thread switches.** `handoffs.py` at one CPU, three repeats.
 
 ## One core runs at about three instructions a cycle
 

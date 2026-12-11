@@ -23,8 +23,8 @@ profile of rc.2 with sub-nodes, which is in this file's history at `7a1b649`.
   | `cell-outputs` | as `cell`: writes a source below which one derived host-node emits 32 outputs, one changing per write; reads the 128 readers |
 
 - **Machine.** The same 2-vCPU KVM guest, Ubuntu 24.04, rustc 1.97.0, glibc 2.39's allocator, valgrind 3.22.0.
-- **Instructions.** [`profile_run.py`](profile_run.py) under callgrind at `--cpus 1`, `--fixed 10` and
-  `--fixed 110` (`create`, `store-create`: 5 and 25); [`callgrind_cost.py`](callgrind_cost.py) per
+- **Instructions.** `profile_run.py` under callgrind at `--cpus 1`, `--fixed 10` and
+  `--fixed 110` (`create`, `store-create`: 5 and 25); `callgrind_cost.py` per
   iteration, whose phases gain `outputs: emit and land` (`graph/outputs.rs`, `land_item`, `publish_host`).
 - **Time.** `ab_time.py` (in the hub's history at `617fe7a`), rc.2 against `BASE`, interleaved, one CPU,
   five repeats; the outputs cases three runs of the harness on one CPU.
