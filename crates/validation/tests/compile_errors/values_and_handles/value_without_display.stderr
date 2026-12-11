@@ -1,0 +1,18 @@
+error[E0277]: `Vec<u32>` doesn't implement `std::fmt::Display`
+ --> tests/compile_errors/values_and_handles/value_without_display.rs:9:15
+  |
+9 |     println!("{list}");
+  |               ^^^^^^ `Vec<u32>` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `Vec<u32>`
+  = note: in format strings you may be able to use `{:?}` (or {:#?} for pretty-print) instead
+help: the trait `std::fmt::Display` is implemented for `SourceNode<K>`
+ --> $WORKSPACE/crates/lithia/src/handles.rs
+  |
+  |         impl<K: NodeValue + fmt::Display> fmt::Display for $ty<K> {
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+  | readable!(SourceNode);
+  | --------------------- in this macro invocation
+  = note: required for `SourceNode<Vec<u32>>` to implement `std::fmt::Display`
+  = note: this error originates in the macro `$crate::format_args_nl` which comes from the expansion of the macro `readable` (in Nightly builds, run with -Z macro-backtrace for more info)

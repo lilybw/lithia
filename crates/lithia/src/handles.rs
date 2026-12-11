@@ -306,6 +306,19 @@ macro_rules! readable {
                     .finish()
             }
         }
+
+        /// Formats the value as `try_get` reads it, or the `Ghosted` error where it returns one.
+        /// `let count: SourceNode<u32> = node!(3); assert_eq!(format!("{count:>3}"), "  3");`
+        impl<K: NodeValue + fmt::Display> fmt::Display for $ty<K> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                // One read, as `try_get`'s: a ghost under `disposed = FAIL` formats, not panics (spec §3.3, §10.5).
+                let read: Result<Ref<K>, Ghosted> = self.node.read();
+                match read {
+                    Ok(value) => fmt::Display::fmt(&*value, f),
+                    Err(ghosted) => fmt::Display::fmt(&ghosted, f),
+                }
+            }
+        }
     };
 }
 
@@ -330,7 +343,7 @@ pub struct Accessor<K: NodeValue> {
     pub(crate) internal: HandleCount,
 }
 
-/// Write-only view of a source node.
+/// Write-only view of a source node; it has no `Display`, since printing the value would read it.
 /// `let writer: Setter<u32> = count.setter();`
 pub struct Setter<K: NodeValue> {
     pub(crate) node: Place<K>,
