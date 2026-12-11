@@ -69,3 +69,15 @@ case, not an edge case, and no topological order may be assumed to find it.
   as a field of a struct goes with the struct. A sub-node's handle cloned out of the bundle keeps that
   sub-node, as a value moved out of a struct survives the struct's drop, so sub-nodes stay counted. This is
   an explicit rule for sub-nodes only: elsewhere lithia keeps a node while something can still make it run.
+
+## After adoption (rc.3, `4242d12`)
+
+Counted support, its repair, the cascade mark and inline drops reached `research-and-development` with rc.3.
+The round's new baseline (`research/rc3-optimizations/baseline-adopted`, on its hub) leaves two questions here:
+
+- **`mesh-create`:** +49.7% instructions and ≈1.49× at one CPU against the rc.3 round's `BASE`. Letting the
+  mesh go takes 32 trials an iteration, one per node let go, each claiming about 17 nodes (543 claims where
+  `BASE`'s sweeps walked 49); `support::trials` is 19% of the case, and the cost grows with the square of the
+  mesh. Open: whether one operation's falls can share a trial, and why each trial lets go of one node only.
+- **`hub-drop`:** +6.3% allocations, all from `support.rs`'s `keep_to_end(vec![me])`, a one-element list for
+  every node support lets go.
