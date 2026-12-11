@@ -8,9 +8,8 @@
 
 `quick` (the default): fmt, clippy, rustdoc, the workspace tests, the harness tools, the profiling
 suite's tests, the spec citations and the access modules' names (access.py).
-`full`: also clippy under `--cfg lithia_loom`, the loom models with and without the fast path, and
-clippy on lithia built with each sweep lock the lock benchmark compares.
-Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, clippy-locks, doc, test, loom, loom-slow, tools,
+`full`: also clippy under `--cfg lithia_loom` and the loom models with and without the fast path.
+Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, doc, test, loom, loom-slow, tools,
 profiling, spec-refs, access. Exits 1 if any fails.
 """
 
@@ -52,7 +51,6 @@ STEPS: list[Step] = [
                            "--locked", "--", "-D", "warnings"]),
     Step("clippy-loom", ["cargo", "clippy", "-p", "lithia-core", "-p", "lithia-test", "--all-targets", "--locked", "--",
                          "-D", "warnings"], LOOM),
-    Step("clippy-locks", [sys.executable, ".github/scripts/lock_bench.py", "--check"]),
     Step("doc", ["cargo", "doc", "--no-deps", "-p", "lithia-core", "-p", "lithia-macro", "--locked"],
          {"RUSTDOCFLAGS": "-D warnings"}),
     Step("test", ["cargo", "test", "--workspace", "--locked"]),

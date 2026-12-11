@@ -50,7 +50,5 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 unsafe_op_in_unsafe_fn = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(lithia_loom)",
-    'cfg(lithia_sweep_lock, values("parking_lot", "fair", "std", "spin", "ticket"))',
-    "cfg(lithia_lock_stats)",
 ] }
 missing_debug_implementations = "allow"

@@ -223,7 +223,7 @@ Each option's constants live in a module of its name: `batches` takes a `lithia:
 
 ### 3.3 Nodes and views
 
-Each node is created as a `SourceNode<K>` or a `DerivedNode<K>`, and so is each output (3.7): a source output is a `SourceNode`, a derived output a `DerivedNode`. Views are thin, zero-cost shells over the same node that expose fewer operations, like a view in a database. Every handle is `Clone`, `Send`, `Sync` and `Debug`.
+Each node is created as a `SourceNode<K>` or a `DerivedNode<K>`, and so is each output (3.7): a source output is a `SourceNode`, a derived output a `DerivedNode`. Views are thin, zero-cost shells over the same node that expose fewer operations, like a view in a database. Every handle is `Clone`, `Send`, `Sync` and `Debug`, and every handle that reads is `Display` when its value is.
 
 ```rust
 /// Node with no dependencies whose value is set directly; cheap to clone, `Send + Sync`.
@@ -238,7 +238,7 @@ pub struct DerivedNode<K: NodeValue> { … }
 /// `let reader: Accessor<u32> = count.accessor();`
 pub struct Accessor<K: NodeValue> { … }
 
-/// Write-only view of a source node.
+/// Write-only view of a source node; it has no `Display`, since printing the value would read it.
 /// `let writer: Setter<u32> = count.setter();`
 pub struct Setter<K: NodeValue> { … }
 
@@ -332,6 +332,8 @@ A `Ref` is lithia's own read type, 16 bytes. For the 14 primitive types of at mo
 
 Handles state how a node is reached, not how long it lives: a node with a body needs no handle to keep running (10.1), and `.scoped()` makes one live by its handles alone (10.2). `get`, `set` and the other trait methods are also inherent on each type, so calling them needs no trait import; `Changes` likewise has an inherent `async fn next`, so a loop over it needs no `StreamExt`. The four traits are sealed: only lithia's handles implement them, which keeps the capability table below closed. `Ghosted` displays as "the node was disposed".
 
+A handle's `Debug` names its node, by its id and site, and for a handle that reads its creator and status too, never by its value. `Display` prints the value: `SourceNode`, `DerivedNode`, `Accessor` and a bundle whose host-node's handle reads (3.7) implement it when `K` does, reading once as `try_get` does and handing the formatter on, so `println!("{count}")` prints the count and `{count:>4}` pads it. A ghost under `disposed = FAIL` prints `Ghosted`'s message instead, since formatting must not panic (10.5); under `MASK` and `PEND` it prints the last value.
+
 **Capabilities**
 
 | Handle | `get`, `try_get`, `lithia::status` | `set`, `try_set` | `update`, `modify` and their `try_` forms | Usable as a dependency | `reflow` | `dispose` |
@@ -342,6 +344,7 @@ Handles state how a node is reached, not how long it lives: a node with a body n
 | `Setter<K>` | no | yes | no | no | yes | no |
 
 - `Setter` has no `update` or `modify`. Their closures see the old value, so a holder could read it, and the view would no longer be write-only.
+- `Setter` has no `Display`. Printing the value is reading it.
 - `Setter` cannot be a dependency. Being notified on every change is itself a way of reading the value.
 - `Setter` can `reflow`. It reveals nothing and acts like a write.
 - Only nodes can `dispose`. Disposal is destructive, so a view must not be able to free the node it was handed.
@@ -516,7 +519,7 @@ let twice: DerivedNode<i32> = node!(|rect.area as area| area.get() * 2);
 - A name or a parenthesised list followed by a block is an output list: `|x| out { … }` has the output `out`. `|x| out` and `|x| (a, b)` with no block stay closures returning `out` and a tuple, and `node!((a, b))` stays a source node of a tuple. A struct literal returned from a body is written in parentheses, `|x| (Point { … })`; braces that hold what only a struct literal can, `name: value` pairs or `..base`, are a compile error saying so (4.6), and `|x| out {}` and `|x| out { y }` are outputs (Case CF).
 - An output takes options in braces, `name: value`: `init` and `equals`, and the flag `no_equals`, as a node does (3.2). A node's own options follow the form after a comma, `name = value`.
 
-**The bundle.** What `node!` returns for a node with outputs or fields is a `lithia::Bundle<N, F>`: the host-node's handle `N`, and `F`, a struct the macro defines at the call site, unnameable like a closure's, with one public field per sub-node holding its handle. The bundle has the host-node's methods (`get`, `try_get`, `changes`, `accessor` and `scoped`, and for a source host-node `set`, `try_set`, `update`, `try_update`, `modify`, `try_modify` and `setter`), is a dependency and a `Readable` as its host-node is, and reaches its sub-nodes through `Deref` to `F`, so `derived.get()` and `derived.out_a` both work; `host()` borrows the host-node's handle and `into_parts()` takes both apart. A function takes the outputs it needs, or the bundle as a generic or `impl` type.
+**The bundle.** What `node!` returns for a node with outputs or fields is a `lithia::Bundle<N, F>`: the host-node's handle `N`, and `F`, a struct the macro defines at the call site, unnameable like a closure's, with one public field per sub-node holding its handle. The bundle has the host-node's methods (`get`, `try_get`, `changes`, `accessor` and `scoped`, and for a source host-node `set`, `try_set`, `update`, `try_update`, `modify`, `try_modify` and `setter`), is a dependency and a `Readable` as its host-node is, displays as its host-node's handle does (3.3), and reaches its sub-nodes through `Deref` to `F`, so `derived.get()` and `derived.out_a` both work; `host()` borrows the host-node's handle and `into_parts()` takes both apart. A function takes the outputs it needs, or the bundle as a generic or `impl` type.
 
 **Rules**
 
@@ -620,6 +623,7 @@ Each of these inputs gets a dedicated message instead of a generic parse or trai
 | A path that names no output | rustc's "no field `c`" at the path |
 | `init` missing where `K` has no `Default` | "`T` has no `Default`, so this node needs an initial value", labelled "add `init = …` to the node! options". rustc shows this `InitDefault` message. |
 | A `Setter` as a dependency | "`Setter<K>` cannot be read, so it cannot be a dependency", noting that dependencies are nodes or `Accessor`s |
+| A `Setter`, or a handle whose value has no `Display`, formatted with `{}` | rustc's "`T` doesn't implement `std::fmt::Display`" at the argument, `T` being the `Setter` or the value's type (3.3) |
 | A captured value that is not `Clone` | "`T` is captured by a node! body but is not `Clone`", labelled "captured here", with the fix as a note: wrap the part that is not `Clone` in `Arc` and capture node handles beside it, or write `move` (4.2) |
 | An annotated parameter of the wrong type | rustc's mismatched-types error at the annotation |
 | A bare `node!(…).scoped();` | the `#[must_use]` lint: "a scoped node lives only while its handles do; bind this one" |

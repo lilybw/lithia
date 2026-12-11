@@ -16,8 +16,7 @@ asked for, and measures lithia's shared state as threads are added: one column p
 powers of two up to the machine's hardware threads and that count itself, or the counts in
 `LITHIA_BENCH_THREADS=1,8,64`. `LITHIA_BENCH` picks rows, as for the spec rows. `LITHIA_BENCH_PIN=dense`
 pins worker `i` to logical CPU `i`, and `spread` to every other logical CPU first, which on most machines
-is one per physical core first; a build with `RUSTFLAGS="--cfg lithia_lock_stats"` follows each cell with
-what the sweep lock went through: acquisitions, mean and longest hold, mean wait; and `--features mimalloc`
+is one per physical core first; and `--features mimalloc`
 runs it on mimalloc instead of the system allocator, which tells the allocator's share of a cost. Rows that time one
 operation per thread give its median and, in brackets, the fastest and slowest thread: a wide range is
 threads waiting for each other.
@@ -47,17 +46,13 @@ hold that grows is work under it, and a cell that grows while both stay small is
 
 ### Comparing sweep locks
 
-`python3 .github/scripts/lock_bench.py` runs the rows the sweep lock takes part in (or those after
-`--rows`) once per lock, with the lock's figures under `--stats`, each built with `--cfg
-lithia_sweep_lock="NAME"` in its own directory under `target/locks`, and prints a table per row with a
-lock on each line; `--locks` and `--threads` narrow it. The locks: `parking_lot`'s mutex as it is (the
-default), the same handing every unlock to the next waiter (`fair`), the standard library's (`std`),
-`parking_lot`'s tried for about ten microseconds before parking (`spin`), and a ticket lock that spins,
-then yields, and never parks (`ticket`). `check.py full` lints lithia built with each.
+The sweep lock went with counted support in 1.0.0-rc.3 (spec §10.1), and with it `lock_bench.py`, which
+ran these rows once per lock variant; the script is at `4242d12`, and the history below keeps its figures.
 
-`python3 .github/scripts/bench_plot.py RESULTS.txt --out plot.html` charts the output of either, saved
-to a file: a chart per row and measure against the thread count, the median thread as a line and the
-fastest to the slowest as a band, and the lock's hold and wait under `--stats`.
+`python3 .github/scripts/bench_plot.py RESULTS.txt --out plot.html` charts the scaling benchmark's output,
+or `lock_bench.py`'s in the history, saved to a file: a chart per row and measure against the thread
+count, the median thread as a line and the fastest to the slowest as a band, and the lock's hold and wait
+under `--stats`.
 
 ## Current figures
 

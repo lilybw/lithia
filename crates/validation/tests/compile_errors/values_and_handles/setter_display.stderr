@@ -1,0 +1,8 @@
+error[E0277]: `Setter<u32>` doesn't implement `std::fmt::Display`
+  --> tests/compile_errors/values_and_handles/setter_display.rs:10:15
+   |
+10 |     println!("{writer}");
+   |               ^^^^^^^^ `Setter<u32>` cannot be formatted with the default formatter
+   |
+   = help: the trait `std::fmt::Display` is not implemented for `Setter<u32>`
+   = note: in format strings you may be able to use `{:?}` (or {:#?} for pretty-print) instead

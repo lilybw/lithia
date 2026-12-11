@@ -25,7 +25,8 @@ belongs to, two thread facilities that could be one, and one file that has grown
 1. **The lock variants.** `sweep_lock.rs` builds five locks under `--cfg lithia_sweep_lock`, with a
    `clippy-locks` check step and `lock_bench.py`'s loop over them. Every run so far puts them within
    noise of each other. Keeping `parking_lot` and the lock's statistics, and running `lock_bench.py`
-   on it alone, removes the variants, a check step and most of the script.
+   on it alone, removes the variants, a check step and most of the script. Done in 1.0.0-rc.3: the sweep lock went
+   with counted support, and its variants, the check step and the script with it.
 2. **Finding nested `node!` calls in the macro.** `captures.rs` recognises them by path, and
    `node/yields.rs` twice more, by path and by tokens. One helper would serve all three.
 
