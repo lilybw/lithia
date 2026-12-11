@@ -47,3 +47,11 @@ None.
   `LITHIA_TEST_TIMEOUT_MS` set to 0, a lineage's copy of a key or a keyed node's kept inputs dropped
   inline, place counts of unkeyed creations at one site, drops grouped by runtime, and parents released
   without the worklist (the 20 002-node chain frees without recursion either way).
+- The rc.3 review of `lifetime/drops.rs` and `lifetime/op.rs` leaves 19 mutants alive. `release_parents`
+  replaced by dropping the list at once: a chain of nodes a body made frees on a 256 KiB stack without it,
+  because the nodes' other references go first. `Operation::drop` settling when a nested operation ends,
+  `note_marked` (the walks that pass a mark lift it), `keep_to_end` (6: a support's reference dropped at once
+  instead of at the operation's end) and `defer_resume` (4: the creator's start and its end resume the same
+  nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
+  node is freed or started, which only an interleaving or a lock held shows. `note_candidate` (6) is reached
+  only when a trial hands on a fall a claimed node owes. The TLA+ and loom models check those paths.
