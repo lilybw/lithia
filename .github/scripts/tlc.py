@@ -34,6 +34,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
@@ -102,23 +103,27 @@ def shallow(base: str, depth: str, models: Path = MODELS) -> str:
     return name
 
 
+JAR_LOCK: threading.Lock = threading.Lock()
+
+
 def jar() -> Path:
-    """TLA_TOOLS, or target/tla2tools.jar, fetched if missing."""
+    """TLA_TOOLS, or target/tla2tools.jar, fetched once if missing, however many models ask at once."""
     path: Path = Path(os.environ.get("TLA_TOOLS", str(ROOT / "target/tla2tools.jar")))
-    if not path.is_file():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        part: Path = path.with_name(f"{path.name}.part.{os.getpid()}")
-        # GitHub's release downloads fail now and then (HTTP 618), so a failed fetch is retried.
-        for attempt in range(5):
-            try:
-                with urllib.request.urlopen(JAR_URL) as response:
-                    part.write_bytes(response.read())
-                break
-            except OSError:
-                if attempt == 4:
-                    raise
-                time.sleep(2 ** attempt)
-        part.replace(path)
+    with JAR_LOCK:
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part: Path = path.with_name(f"{path.name}.part.{os.getpid()}")
+            # GitHub's release downloads fail now and then (HTTP 618), so a failed fetch is retried.
+            for attempt in range(5):
+                try:
+                    with urllib.request.urlopen(JAR_URL) as response:
+                        part.write_bytes(response.read())
+                    break
+                except OSError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(2 ** attempt)
+            part.replace(path)
     return path
 
 
