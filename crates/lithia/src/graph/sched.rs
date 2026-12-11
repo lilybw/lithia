@@ -920,4 +920,253 @@ mod tests {
         let live: Children = subscribers.live();
         assert_eq!((live.len(), live.capacity()), (5, 5));
     }
+
+    fn control() -> Arc<RunControl> {
+        let node: WeakNodeRef = dangling();
+        Arc::new(RunControl::new(node, None, Scope::new(), RunId::NONE))
+    }
+
+    fn slot(served: ServedList, restart: bool) -> RunSlot {
+        RunSlot { id: RunId::NONE, shared: control(), served, restart, protected: false }
+    }
+
+    /// An obligation to `epoch`, unreleased unless `released`.
+    fn owed(epoch: &Arc<Epoch>, released: bool) -> Served {
+        Served {
+            epoch: epoch.clone(),
+            writers: WriterSet::new(),
+            tokens: 1,
+            released,
+            carry: Stamp::NONE,
+            framed: false,
+        }
+    }
+
+    fn list(records: Vec<Served>) -> ServedList {
+        records.into_iter().collect()
+    }
+
+    /// An entry for a new epoch of `scope`, due as `due`.
+    fn entry(scope: &Arc<Scope>, due: Due, framed: bool) -> (Arc<Epoch>, Entry) {
+        let epoch: Arc<Epoch> = Epoch::root(scope);
+        let mut entry: Entry = Entry::new(epoch.clone());
+        entry.due = due;
+        entry.framed = framed;
+        (epoch, entry)
+    }
+
+    #[test]
+    fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
+        let scope: Arc<Scope> = Scope::new();
+        let child: crate::handles::SourceNode<u32> = source();
+        let header: &Header = child.node.header();
+        let sched = |setup: &dyn Fn(&mut Sched)| -> Sched {
+            let mut sched: Sched = Sched::new(false);
+            setup(&mut sched);
+            sched
+        };
+        let put = |sched: &mut Sched, due: Due| {
+            let (epoch, entry): (Arc<Epoch>, Entry) = entry(&scope, due, true);
+            sched.entries.get_or_insert_with(epoch.id, || entry);
+        };
+        assert!(!sched(&|_: &mut Sched| {}).decides(header), "nothing in flight");
+        assert!(sched(&|s: &mut Sched| put(s, Due::FIRST)).decides(header), "an entry not decided");
+        assert!(sched(&|s: &mut Sched| put(s, Due::RUNNABLE)).decides(header), "a run to start for a ready entry");
+        let mut running: Sched = sched(&|s: &mut Sched| put(s, Due::RUNNABLE));
+        running.run = Some(slot(ServedList::new(), false));
+        assert!(!running.decides(header), "a run in flight takes the ready entry");
+        running.run = Some(slot(ServedList::new(), true));
+        assert!(running.decides(header), "a run to restart");
+        assert!(sched(&|s: &mut Sched| s.queued = true).decides(header), "a run spawned");
+        let epoch: Arc<Epoch> = Epoch::root(&scope);
+        assert!(
+            sched(&|s: &mut Sched| s.handover.push(owed(&epoch, false))).decides(header),
+            "a run to take over a handover"
+        );
+        let mut queued_behind_run: Sched = sched(&|s: &mut Sched| s.queued = true);
+        queued_behind_run.run = Some(slot(ServedList::new(), false));
+        assert!(!queued_behind_run.decides(header), "a queued run beside one in flight decides nothing new");
+        header.keyed.undecided.store(true, Ordering::SeqCst);
+        assert!(sched(&|_: &mut Sched| {}).decides(header), "the child is undecided by its keyed release");
+        header.keyed.undecided.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_generation_released_takes_its_creation_edges_back_and_tells_a_trial() {
+        let member: crate::handles::SourceNode<u32> = source();
+        let m: NodeRef = member.node.erased();
+        let header: &Header = m.header();
+        let before: (u32, u64, bool) = (
+            header.lifetime.flags.load(Ordering::SeqCst),
+            header.lifetime.edges.load(Ordering::SeqCst),
+            header.keyed.undecided.load(Ordering::SeqCst),
+        );
+        header.lifetime.flags.store(crate::lifetime::support::flags::BY_CREATOR, Ordering::SeqCst);
+        header.lifetime.edges.store(1, Ordering::SeqCst);
+        let trial: Arc<crate::lifetime::support::Trial> = crate::lifetime::support::Trial::fresh();
+        let mut sched: Sched = Sched::new(false);
+        sched.claim = Some(trial.clone());
+        let mut out: Vec<NodeRef> = Vec::new();
+        // No generation, no keyed nodes: nothing to take, nobody told.
+        sched.take_generation(&mut out);
+        assert!(out.is_empty() && !trial.is_dirty());
+        sched.generation.push(m.clone());
+        sched.take_generation(&mut out);
+        assert_eq!(out.len(), 1);
+        assert!(sched.generation.is_empty());
+        assert_eq!(header.lifetime.edges.load(Ordering::SeqCst), 0, "its creation edge is taken back");
+        assert_eq!(header.lifetime.flags.load(Ordering::SeqCst), crate::lifetime::support::flags::LOST_CREATOR);
+        assert!(header.keyed.undecided.load(Ordering::SeqCst), "undecided until the release lands");
+        assert!(trial.is_dirty(), "a trial that claimed the creator is told it lost creations");
+        header.lifetime.flags.store(before.0, Ordering::SeqCst);
+        header.lifetime.edges.store(before.1, Ordering::SeqCst);
+        header.keyed.undecided.store(before.2, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn losing_creations_tells_the_trial_that_claimed_the_node_and_no_other() {
+        let mut sched: Sched = Sched::new(false);
+        sched.lose_creations();
+        let trial: Arc<crate::lifetime::support::Trial> = crate::lifetime::support::Trial::fresh();
+        sched.claim = Some(trial.clone());
+        assert!(!trial.is_dirty());
+        sched.lose_creations();
+        assert!(trial.is_dirty());
+    }
+
+    #[test]
+    fn the_unreleased_record_for_an_epoch_is_a_runs_or_the_handovers() {
+        let scope: Arc<Scope> = Scope::new();
+        let (e1, e2, e3): (Arc<Epoch>, Arc<Epoch>, Arc<Epoch>) =
+            (Epoch::root(&scope), Epoch::root(&scope), Epoch::root(&scope));
+        let mut sched: Sched = Sched::new(false);
+        sched.handover = list(vec![owed(&e1, false), owed(&e3, true)]);
+        assert_eq!(sched.owed_mut(e1.id).map(|record: &mut Served| record.epoch.id), Some(e1.id), "the handover's");
+        assert!(sched.owed_mut(e2.id).is_none());
+        assert!(sched.owed_mut(e3.id).is_none(), "a released one is owed no more");
+        sched.handover = ServedList::new();
+        sched.run = Some(slot(list(vec![owed(&e1, true), owed(&e2, false), owed(&e3, false)]), false));
+        assert!(sched.owed_mut(e1.id).is_none(), "released");
+        assert_eq!(sched.owed_mut(e2.id).map(|record: &mut Served| record.epoch.id), Some(e2.id));
+        assert_eq!(sched.owed_mut(e3.id).map(|record: &mut Served| record.epoch.id), Some(e3.id));
+        // A run that owes nothing for the epoch leaves it to the handover, which a run in flight does not have;
+        // the record found is the one for that epoch, not the first unreleased.
+        let owes: Option<bool> =
+            sched.owed_mut(e2.id).map(|record: &mut Served| std::mem::replace(&mut record.framed, true));
+        assert_eq!(owes, Some(false));
+        assert!(sched.run.as_ref().is_some_and(|run: &RunSlot| run.served[1].framed && !run.served[2].framed));
+        assert!(sched.owes_any());
+        sched.run = Some(slot(list(vec![owed(&e1, true)]), false));
+        assert!(!sched.owes_any(), "a run owing nothing unreleased");
+        sched.run = None;
+        assert!(!sched.owes_any());
+        sched.handover = list(vec![owed(&e2, true), owed(&e3, false)]);
+        assert!(sched.owes_any(), "the handover's, with no run");
+        sched.run = Some(slot(ServedList::new(), false));
+        assert!(!sched.owes_any(), "the run's list is the one that counts while it is in flight");
+    }
+
+    #[test]
+    fn children_reading_a_change_are_those_that_read_a_sub_node_it_changed() {
+        use crate::access::sub_nodes::SubNode;
+        let nodes: Vec<crate::handles::SourceNode<u32>> = (0..3).map(|_: usize| source()).collect();
+        let mut sched: Sched = Sched::new(false);
+        let reads: [SubNodeSet; 3] = [SubNode::value(0).into(), SubNode::value(1).into(), SubNodeSet::ALL];
+        let ids: Vec<NodeId> =
+            nodes.iter().map(|node: &crate::handles::SourceNode<u32>| node.node.header().id).collect();
+        for ((node, id), reads) in nodes.iter().zip(&ids).zip(reads) {
+            sched.subscribers.insert(*id, Arc::downgrade(&node.node.erased()), reads);
+        }
+        let of =
+            |children: Children| -> Vec<NodeId> { children.iter().map(|child: &NodeRef| child.header().id).collect() };
+        assert_eq!(of(sched.children_reading(SubNodeSet::ALL)), ids);
+        assert_eq!(of(sched.children_reading(SubNode::value(0).into())), vec![ids[0], ids[2]]);
+        assert_eq!(of(sched.children_reading(SubNode::value(1).into())), vec![ids[1], ids[2]]);
+        assert_eq!(of(sched.children()), ids);
+    }
+
+    #[test]
+    fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
+        let scope: Arc<Scope> = Scope::new();
+        let epoch: Arc<Epoch> = Epoch::root(&scope);
+        let (ep, entry): (Arc<Epoch>, Entry) = entry(&scope, Due::empty(), true);
+        type Setup = fn(&mut Sched, &Arc<Epoch>);
+        let cases: [(&str, Setup, bool, bool); 8] = [
+            ("idle", |_: &mut Sched, _: &Arc<Epoch>| {}, false, false),
+            ("run", |s: &mut Sched, _: &Arc<Epoch>| s.run = Some(slot(ServedList::new(), false)), true, true),
+            ("queued", |s: &mut Sched, _: &Arc<Epoch>| s.queued = true, true, true),
+            ("handover", |s: &mut Sched, e: &Arc<Epoch>| s.handover.push(owed(e, false)), true, true),
+            ("releasing", |s: &mut Sched, _: &Arc<Epoch>| s.releasing = true, true, true),
+            ("unseeded", |s: &mut Sched, _: &Arc<Epoch>| s.unseeded = true, false, true),
+            ("closed", |s: &mut Sched, _: &Arc<Epoch>| s.closed = true, false, false),
+            (
+                "both",
+                |s: &mut Sched, _: &Arc<Epoch>| {
+                    s.queued = true;
+                    s.releasing = true
+                },
+                true,
+                true,
+            ),
+        ];
+        for (name, setup, busy, not_quiet) in cases {
+            let mut sched: Sched = Sched::new(false);
+            setup(&mut sched, &epoch);
+            assert_eq!((sched.busy(), !sched.is_quiet()), (busy, not_quiet), "{name}");
+        }
+        let mut sched: Sched = Sched::new(false);
+        assert!(sched.is_quiet());
+        sched.entries.get_or_insert_with(ep.id, || entry);
+        assert!(!sched.busy() && !sched.is_quiet(), "an open entry is no run work, but not quiet");
+    }
+
+    #[test]
+    fn opening_an_entry_frames_it_and_decides_an_upgraded_one_again() {
+        let scope: Arc<Scope> = Scope::new();
+        let mut sched: Sched = Sched::new(false);
+        // An entry an uncounted release opened and a run decided: framing it takes its ready mark back.
+        let (unframed, entry_unframed): (Arc<Epoch>, Entry) = entry(&scope, Due::RUNNABLE, false);
+        sched.entries.get_or_insert_with(unframed.id, || entry_unframed);
+        let (opened_entry, children): (&mut Entry, Option<Children>) = sched.open_entry(&unframed);
+        assert!(opened_entry.framed && !opened_entry.due.contains(Due::RUNNABLE));
+        assert!(children.is_some(), "its children were not counted");
+        // An entry already framed keeps what it was decided.
+        let (framed, entry_framed): (Arc<Epoch>, Entry) = entry(&scope, Due::RUNNABLE, true);
+        sched.entries.get_or_insert_with(framed.id, || entry_framed);
+        let (kept, children): (&mut Entry, Option<Children>) = sched.open_entry(&framed);
+        assert!(kept.framed && kept.due.contains(Due::RUNNABLE));
+        assert!(children.is_none());
+        // A new entry is opened framed, counted for its children, with no ready mark.
+        let fresh: Arc<Epoch> = Epoch::root(&scope);
+        let (opened, children): (&mut Entry, Option<Children>) = sched.open_entry(&fresh);
+        assert!(opened.framed && !opened.due.contains(Due::RUNNABLE));
+        assert!(children.is_some());
+        // A run owing the epoch that counted its children leaves none to count.
+        let counted: Arc<Epoch> = Epoch::root(&scope);
+        let mut record: Served = owed(&counted, false);
+        record.framed = true;
+        sched.run = Some(slot(list(vec![record]), false));
+        let (_, children): (&mut Entry, Option<Children>) = sched.open_entry(&counted);
+        assert!(children.is_none());
+    }
+
+    #[test]
+    fn entries_are_found_changed_and_removed_by_their_epoch() {
+        let scope: Arc<Scope> = Scope::new();
+        let mut entries: Entries = Entries::default();
+        let (a, entry_a): (Arc<Epoch>, Entry) = entry(&scope, Due::FIRST, true);
+        let (b, entry_b): (Arc<Epoch>, Entry) = entry(&scope, Due::REFLOW, true);
+        let c: Arc<Epoch> = Epoch::root(&scope);
+        entries.get_or_insert_with(b.id, || entry_b);
+        entries.get_or_insert_with(a.id, || entry_a);
+        assert!(entries.contains_key(&a.id) && entries.contains_key(&b.id) && !entries.contains_key(&c.id));
+        assert!(entries.get(&a.id).is_some_and(|found: &Entry| found.due == Due::FIRST));
+        assert!(entries.get(&c.id).is_none());
+        entries.get_mut(&b.id).expect("an entry").due = Due::FORCE;
+        assert!(entries.get(&b.id).is_some_and(|found: &Entry| found.due == Due::FORCE));
+        assert!(entries.get_mut(&c.id).is_none());
+        assert_eq!(entries.keys().copied().collect::<Vec<EpochId>>(), vec![a.id, b.id], "in epoch order");
+        assert!(entries.remove(&a.id).is_some() && entries.remove(&a.id).is_none());
+        assert!(!entries.contains_key(&a.id) && !entries.is_empty());
+    }
 }
