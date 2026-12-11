@@ -3,10 +3,58 @@
 
 # Adoption
 
-What the round's adoption pull request must carry (PROTOCOL.md, phase 5). Written as experiments report;
-complete once the round's combined experiment is measured.
+What the round's adoption carried onto `research-and-development` (PROTOCOL.md, phase 5), the maintainer's
+decisions as the experiments reported, and what is still open. Each experiment is summarised in
+[experiments](experiments/README.md); the folders the decisions below cite are in the hub's history at
+`617fe7a`.
 
-## Decided so far
+## Reached research-and-development: 1.0.0-rc.3, merge `4242d12`
+
+`verify/rc3-adoption` merged into `research-and-development` as `4242d12` on 2026-12-10, after the full
+verification (below, Adopted). It is 1.0.0-rc.3.
+
+| experiment | hypothesis | commit on `verify/rc3-adoption` |
+|---|---|---|
+| [combine-subnode-path](experiments/combine-subnode-path.md) | O11, O13, O12, R4 | `e0abaea` |
+| [combine-children](experiments/combine-children.md) | O16, O20 | `85929d9` |
+| [subnode-allocs](experiments/subnode-allocs.md) | O14 | `32215ed` |
+| [emit-once](experiments/emit-once.md) | R1 | `0834c52` |
+| [stream-flag](experiments/stream-flag.md)'s finding | R5 | `2d55ace` (an output's stream no longer flags its host-node) |
+| [lock-free-reads](experiments/lock-free-reads.md) with [inline-reads](experiments/inline-reads.md) | O19, R2 | `51c52ba` |
+| [in-place](experiments/in-place.md) | O15 | `ac30e6b` |
+| [plain-call](experiments/plain-call.md) | O3 | `8aaaee6` |
+| [outside-write-allocs](experiments/outside-write-allocs.md) | O6 | `d674c59` |
+| [token-lists](experiments/token-lists.md) | O21 | `896b501` |
+| [erased-bodies](experiments/erased-bodies.md) | O22 | `1f3212c` |
+| [record-size](experiments/record-size.md) | R3 | `ae2c7a5` (its size test ignored: the record is 1 024 bytes) |
+| [creation-sweeps](experiments/creation-sweeps.md) | O1 | `c1353de`, removed by `4908a3e` |
+| [drop-wakes](experiments/drop-wakes.md) | O18 | `6e0d012`, removed by `4908a3e` |
+| ownership's counted support with its repair, drops inline; the cascade mark | — | `9e91be6`; `3b5ab30` |
+
+Fixes found on the way, in the same merge: an output's value stamped before any reader can see it
+(`9d0728e`), a primitive's lock-free write ordered against a new stream's flag (`61ae408`), a dependency
+used only through field paths classified by them (`f631d37`). Not adopted: stream-flag's own flag (R5),
+records-by-reference (O4), heavy-spread (O8); second-cpu (O17) was a measurement.
+
+## Still open
+
+- **mesh-create** (+49.7% instructions, ≈1.49× at one CPU against BASE): one trial per node let go, each
+  claiming about 17 nodes, quadratic in the mesh. **write-loop** +5.7% instructions. Recorded on
+  `research/ownership/main` for rc.4 ([baseline-adopted](experiments/baseline-adopted.md)).
+- **hub-drop's allocations** (+6.3%): `keep_to_end(vec![me])` in `support.rs`, a one-element `Vec` per node
+  support lets go. Recorded on `research/ownership/main` for rc.4.
+- **The profiling report's "in" column** names the wrong case for a function some cases lack
+  (`suite/report.py`); the figures are right. For rc.4.
+- **The node record's size**, 1 024 bytes since the adoption, past glibc's small requests:
+  `research/node-size`.
+- **erased-bodies' compile stage** was to be timed again on a quiet machine before the full verification;
+  no such timing is recorded here, and the new baseline did not compare compile times with BASE.
+- **Unmodelled** (subnode-readers): a body's write changing only some sub-nodes of a source that tells, a
+  generator writing such a source, and filtered releases of derived nodes, which are not built.
+- **Two orderings of the word cell** that loom 0.7 cannot exercise (lock-free-reads): the reader's first
+  acquire, the writer's last release; argued from C11, not model-checked.
+
+## Decided as experiments reported
 
 - **emit-once (R1):** adopt. The maintainer (2026-12-05): a derived host-node's `equals` runs at the emit,
   inside the body's poll, and an `emit` inside a comparator panics; spec §3.7 says so. A source host-node
@@ -33,7 +81,7 @@ complete once the round's combined experiment is measured.
   names only the node's own sub-nodes; §3.7 rules 5 and 7 do not say whether an output's reader needs the
   status sub-node as well as the failure sub-node.
 - **Harness gaps:** no case has a reader of a whole node with sub-nodes, or a reader of several parents with
-  sub-nodes; whole-version measured with a scratch bench (`whole-version/cloud/whole-reader.txt`).
+  sub-nodes; whole-version measured with a scratch bench ([whole-version](experiments/whole-version.md)).
 - **plain-call (O3):** adopt (deep −15.5% instructions, 0.91 in time at one and two CPUs). Spec wording to
   follow, no change in behaviour: §11.4 step 4 (a paused host's runs wait where they are, the fast path
   closed), §10.3 (drops gathered per host poll, nested gathers).
@@ -126,7 +174,7 @@ complete once the round's combined experiment is measured.
   is one O(n) pass. Merged with O11, O16's reserve reaches only `live`, so `store-all` keeps `BASE`'s 27
   allocations a write; entries are 32 bytes, not 24.
 - **heavy-spread (O8):** rejected after the 16-core run: `parallel` at 8 CPUs ≈1.10×, within BASE's spread;
-  no case moves beyond noise at any count (`heavy-spread/README.md`, On 16 cores).
+  no case moves beyond noise at any count ([heavy-spread](experiments/heavy-spread.md)).
 - **combine-subnode-path:** adopt tell-on-change (O12) and reader-stamp (R4), both, on subnode-readers and
   whole-version.
 - **combine-children:** adopt subscriber-list (O20) on children-reserve and subnode-readers.
@@ -146,4 +194,6 @@ mutations), every TLA+ model at its recorded count (61 of 61) and every TLA+ mut
 the TLA+ runs on the maintainer's machine. It carries every adopted experiment above, ownership's counted
 support with its repair and cascade mark, drops made inline, and the fixes found on the way (an output's
 stamp order, the output stream's flag, a primitive's lock-free write against a new stream, a dependency
-used only through field paths). The new baseline follows (step 10).
+used only through field paths). The new baseline, step 10, is
+[baseline-adopted](experiments/baseline-adopted.md); the round then closed with its experiments condensed
+(step 11).

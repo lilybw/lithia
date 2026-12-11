@@ -26,8 +26,8 @@ profile of rc.2 with sub-nodes, which is in this file's history at `7a1b649`.
 - **Instructions.** [`profile_run.py`](profile_run.py) under callgrind at `--cpus 1`, `--fixed 10` and
   `--fixed 110` (`create`, `store-create`: 5 and 25); [`callgrind_cost.py`](callgrind_cost.py) per
   iteration, whose phases gain `outputs: emit and land` (`graph/outputs.rs`, `land_item`, `publish_host`).
-- **Time.** [`ab_time.py`](../ab_time.py), rc.2 against `BASE`, interleaved, one CPU, five repeats; the
-  outputs cases three runs of the harness on one CPU.
+- **Time.** `ab_time.py` (in the hub's history at `617fe7a`), rc.2 against `BASE`, interleaved, one CPU,
+  five repeats; the outputs cases three runs of the harness on one CPU.
 
 ## Per write
 

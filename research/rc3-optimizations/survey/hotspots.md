@@ -40,9 +40,9 @@ Measured on 2026-12-05.
 | store-outputs | 61 920 | 2.5 | 1 264 | 2 532 | 17.0 | — |
 | cell-outputs | 91 488 | 2.6 | 1 589 | 3 008 | 89.0 | — |
 
-Per iteration; instructions a cycle from the baseline's median time at one CPU (`baseline/cloud/cpus-1`)
-and the nominal clock, so a lower bound. The last-level cache missed almost nothing: every case fits in
-this guest's 480 MiB.
+Per iteration; instructions a cycle from the [baseline](../experiments/baseline.md)'s median time at one CPU
+on `cloud` and the nominal clock, so a lower bound. The last-level cache missed almost nothing: every case
+fits in this guest's 480 MiB.
 
 - **On one core, time follows instructions.** Every case but one runs at 2.2–3.2 instructions a cycle,
   so cutting instructions cuts time nearly in proportion, and the profile's instruction shares are the

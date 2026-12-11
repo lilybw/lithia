@@ -9,6 +9,11 @@ lithion and is performance sensitive, so these are the costs it feels. This file
 every experiment follows, and the index of experiments. It is the scheduling research's procedure
 (`research/scheduling/main`), which worked, adapted to this hub.
 
+The round is concluded ([README](README.md)). Its experiments are condensed in
+[experiments](experiments/README.md); the experiment folders and the scripts this procedure names
+(`run_all.py`, `instructions.py`, `ab_time.py`, `charts.py`) are in the hub's history at `617fe7a`. The
+procedure below is kept as the round ran it.
+
 ## Rounds
 
 - A round starts from one commit, recorded in [`BASE`](BASE). Every experiment branch is created
@@ -45,11 +50,18 @@ every experiment follows, and the index of experiments. It is the scheduling res
 
 ```
 research/rc3-optimizations/
+  README.md                     the round: question, outcome, where things are
   PROTOCOL.md                   this file
   BASE                          the round's base commit
   HYPOTHESES.md                 candidate hypotheses and the culling decisions
-  ADOPTION.md                   what the adoption pull request must carry (written in phase 5)
+  ADOPTION.md                   what reached research-and-development, and what is still open
   survey/                       phase 1's reports and the profiling tools
+  design/                       how node!'s outputs and fields were decided
+  reference/<host>/<library>/<os>.json   Leptos, Dioxus and Sycamore on that machine
+  comparisons/<host>/           charts and tables across experiments
+  experiments/<name>.md         the round's experiments, condensed
+
+While the round ran, also (in the history at 617fe7a):
   run_all.py                    every experiment × core count × repeat, on one machine
   instructions.py               instructions per iteration under callgrind, branch against BASE
   ab_time.py                    two harness binaries timed against each other, interleaved
@@ -60,9 +72,6 @@ research/rc3-optimizations/
   <name>/<host>/cpus-<n>/<os>.json
   <name>/profile/<host>/        the profiling suite's report against BASE (research/profiling)
   <name>/compile/<host>.json    the compiler's instructions per node! invocation, by form
-  reference/<host>/<library>/<os>.json   Leptos, Dioxus and Sycamore on that machine
-  comparisons/<host>/           charts and tables across experiments
-  experiments/<name>.md         a finished round's experiments, condensed
 ```
 
 ## Phases
@@ -187,30 +196,34 @@ changed, and run here first in round 1's dry run.
 
 ## Index
 
+Each experiment's branch is `research/rc3-optimizations/<name>`; the status gives its tip.
+
 | experiment | status | verdict | hypothesis |
 |---|---|---|---|
-| `baseline` | measured on `cloud` | — | the unchanged engine at `BASE`, measured like every experiment |
-| `emit-once` | measured on `cloud` | adopt | R1: an emit allocates once, and only for a value that changed |
-| `stream-flag` | measured on `cloud` | reject | R5: an output's change wakes streams only where one exists |
-| `inline-reads` | measured on `cloud` | adopt | R2: reads inline through the place |
-| `record-size` | measured on `cloud` | adopt | R3: the node record keeps rc.2's size |
-| `reader-stamp` | measured on `cloud` | reject | R4: an output's reader tests its sub-node and one told stamp |
-| `tell-on-change` | measured on `cloud` | combine | O12: status stamps told only where a status can change |
-| `whole-version` | measured on `cloud` | adopt | O13: a whole reader tests its parent's version, not every sub-node |
-| `subnode-allocs` | measured on `cloud` | adopt (creation) | O14: sub-node records allocate once |
-| `in-place` | measured on `cloud` | adopt | O15: values over 32 bytes replaced in place when unshared |
-| `children-reserve` | measured on `cloud` | adopt | O16: children lists sized once |
-| `second-cpu` | measured on `cloud` | the guest, mostly | O17: why a second CPU slows creation and wide writes (measurement only) |
-| `drop-wakes` | measured on `cloud` | adopt | O18: freeing nodes wakes a drop thread once per operation |
-| `subscriber-list` | measured on `cloud` | combine | O20: subscribers in a list pruned lazily |
-| `token-lists` | measured on `cloud` | adopt | O21: token lists that never spill to the heap |
-| `plain-call` | measured on `cloud` | adopt | O3: a synchronous body runs as a plain call |
-| `records-by-reference` | measured on `cloud` | reject | O4: records by reference |
-| `outside-write-allocs` | measured on `cloud` | adopt | O6: a write from outside lithia allocates nothing |
-| `subnode-readers` | measured on `cloud` | adopt | O11: a write reaches only the readers of the sub-nodes it changed |
-| `creation-sweeps` | measured on `cloud` | adopt | O1: no support sweep per handle dropped while a chain is built |
-| `lock-free-reads` | measured on `cloud` | adopt, with inline-reads | O19: reads without a lock round trip |
-| `heavy-spread` | measured on `cloud` and `minas-tirith` | reject | O8: the heavy mark spreads steps of any size (judged on many cores) |
-| `erased-bodies` | measured on `cloud` | adopted; re-time on a quiet machine | O22: a node's body type-erased early, compiled once |
-| `combine-subnode-path` | measured on `cloud` | adopt O12 and R4 | O12 then R4 on O11 and O13: telling only on change, a reader's told slot, on filtered releases and one version per node |
-| `combine-children` | measured on `cloud` | adopt O20 | O20 on O16 and O11: a subscriber list sized and walked once |
+| [`baseline`](experiments/baseline.md) | measured on `cloud` and `minas-tirith` (`8ecc78c`) | — | the unchanged engine at `BASE`, measured like every experiment |
+| [`emit-once`](experiments/emit-once.md) | done (`61d3b0a`) | adopt; in rc.3 | R1: an emit allocates once, and only for a value that changed |
+| [`stream-flag`](experiments/stream-flag.md) | done (`025377f`) | reject; its host-node flag fix in rc.3 | R5: an output's change wakes streams only where one exists |
+| [`inline-reads`](experiments/inline-reads.md) | done (`7b8e582`) | adopt; in rc.3 | R2: reads inline through the place |
+| [`record-size`](experiments/record-size.md) | done (`2cee743`) | adopt; in rc.3, its 1 000-byte bound set aside | R3: the node record keeps rc.2's size |
+| [`reader-stamp`](experiments/reader-stamp.md) | done (`29832d0`) | reject alone; adopted in `combine-subnode-path` | R4: an output's reader tests its sub-node and one told stamp |
+| [`tell-on-change`](experiments/tell-on-change.md) | done (`533b210`) | combine; adopted in `combine-subnode-path` | O12: status stamps told only where a status can change |
+| [`whole-version`](experiments/whole-version.md) | done (`2389ade`) | adopt; in rc.3 | O13: a whole reader tests its parent's version, not every sub-node |
+| [`subnode-allocs`](experiments/subnode-allocs.md) | done (`367f826`) | adopt (creation); in rc.3 | O14: sub-node records allocate once |
+| [`in-place`](experiments/in-place.md) | done (`5337abb`) | adopt; in rc.3 | O15: values over 32 bytes replaced in place when unshared |
+| [`children-reserve`](experiments/children-reserve.md) | done (`1ec42f5`) | adopt; in rc.3 | O16: children lists sized once |
+| [`second-cpu`](experiments/second-cpu.md) | done (`7988d76`) | the guest, mostly | O17: why a second CPU slows creation and wide writes (measurement only) |
+| [`drop-wakes`](experiments/drop-wakes.md) | done (`11b93f1`) | adopt; replaced by inline drops before the merge | O18: freeing nodes wakes a drop thread once per operation |
+| [`subscriber-list`](experiments/subscriber-list.md) | done (`2c3d5e3`) | combine; adopted in `combine-children` | O20: subscribers in a list pruned lazily |
+| [`token-lists`](experiments/token-lists.md) | done (`7015899`) | adopt; in rc.3 | O21: token lists that never spill to the heap |
+| [`plain-call`](experiments/plain-call.md) | done (`af3746f`) | adopt; in rc.3 | O3: a synchronous body runs as a plain call |
+| [`records-by-reference`](experiments/records-by-reference.md) | done (`58d4ca6`) | reject | O4: records by reference |
+| [`outside-write-allocs`](experiments/outside-write-allocs.md) | done (`271ca9e`) | adopt; in rc.3 | O6: a write from outside lithia allocates nothing |
+| [`subnode-readers`](experiments/subnode-readers.md) | done (`553f364`) | adopt; in rc.3 | O11: a write reaches only the readers of the sub-nodes it changed |
+| [`creation-sweeps`](experiments/creation-sweeps.md) | done (`dcc4357`) | adopt; replaced by counted support before the merge | O1: no support sweep per handle dropped while a chain is built |
+| [`lock-free-reads`](experiments/lock-free-reads.md) | done (`f95e17f`) | adopt, with inline-reads; in rc.3 | O19: reads without a lock round trip |
+| [`heavy-spread`](experiments/heavy-spread.md) | done (`fedb10b`), on `cloud` and `minas-tirith` | reject | O8: the heavy mark spreads steps of any size (judged on many cores) |
+| [`erased-bodies`](experiments/erased-bodies.md) | done (`9eac104`) | adopt; in rc.3 | O22: a node's body type-erased early, compiled once |
+| [`combine-subnode-path`](experiments/combine-subnode-path.md) | done (`fb7c7dd`) | adopt O12 and R4; in rc.3 | O12 then R4 on O11 and O13: telling only on change, a reader's told slot, on filtered releases and one version per node |
+| [`combine-children`](experiments/combine-children.md) | done (`ac60d32`) | adopt O20; in rc.3 | O20 on O16 and O11: a subscriber list sized and walked once |
+| [`combined`](experiments/combined.md) | measured on `cloud` (`verify/rc3-adoption` at `c02e6b4`) | — | every adopted experiment, with counted support and inline drops, before the full verification |
+| [`baseline-adopted`](experiments/baseline-adopted.md) | measured on `cloud` (`4242d12`) | — | the merged engine against `BASE`, the next rounds' base (step 10) |

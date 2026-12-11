@@ -7,7 +7,7 @@ Engine this checkout at e57419cbd417962fa6ebcc8cb8dfc08a607a8b2f, on cloud (Inte
 
 Every figure is one iteration of a case: one write and the runs it causes, or one graph built and freed. Instructions, misses and locked instructions come from callgrind on one CPU, allocations from DHAT, kernel time and thread switches from the process's own accounting; times are native. Shares weigh every case alike. On one core, time follows instructions closely; locked instructions and L1 misses cost more than their count, and more again at many cores.
 
-Open `report.html` for every chart and each case's detail.
+`report.html`, with every chart and each case's detail, and `summary.json`, every figure, are in the hub's history at `617fe7a`.
 
 ## Look here first
 

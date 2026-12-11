@@ -1,4 +1,0 @@
-# instructions.py --machine cloud --cases create,store-create --no-write, on 36906c9 (outputs behind one word, Node<u64> 992 bytes), 2026-12-05
-case                 BASE    record-size   change
-create         49,789,917     49,986,880    +0.4%
-store-create      2,278,470      2,308,315    +1.3%
