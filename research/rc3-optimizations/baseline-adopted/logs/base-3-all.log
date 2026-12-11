@@ -1,0 +1,209 @@
+profile: base (4242d1253fa5), cases deep, broad, diamonds, tree, avoidable, create, parallel, store, store-all, store-split, store-projections, store-create, cell, store-outputs, cell-outputs, write-loop, hub-drop, rerun-children, create-writer, mesh-create, CPUs [1, 2], stages times, trace, allocations, threads, compile
+  time deep at 1 CPU: 60.4 µs
+  time broad at 1 CPU: 592.0 µs
+  time diamonds at 1 CPU: 21.6 µs
+  time tree at 1 CPU: 6.8 µs
+  time avoidable at 1 CPU: 1.6 µs
+  time create at 1 CPU: 2,377.2 µs
+  time parallel at 1 CPU: 2,790.0 µs
+  time store at 1 CPU: 4.4 µs
+  time store-all at 1 CPU: 80.6 µs
+  time store-split at 1 CPU: 4.1 µs
+  time store-projections at 1 CPU: 29.1 µs
+  time store-create at 1 CPU: 289.3 µs
+  time cell at 1 CPU: 10.5 µs
+  time store-outputs at 1 CPU: 4.2 µs
+  time cell-outputs at 1 CPU: 10.6 µs
+  time write-loop at 1 CPU: 9,349.8 µs
+  time hub-drop at 1 CPU: 24,952.1 µs
+  time rerun-children at 1 CPU: 26,265.9 µs
+  time create-writer at 1 CPU: 2,474.3 µs
+  time mesh-create at 1 CPU: 1,254.7 µs
+  time deep at 2 CPUs: 60.3 µs
+  time broad at 2 CPUs: 577.1 µs
+  time diamonds at 2 CPUs: 21.0 µs
+  time tree at 2 CPUs: 6.3 µs
+  time avoidable at 2 CPUs: 1.6 µs
+  time create at 2 CPUs: 2,211.7 µs
+  time parallel at 2 CPUs: 1,553.2 µs
+  time store at 2 CPUs: 4.4 µs
+  time store-all at 2 CPUs: 125.1 µs
+  time store-split at 2 CPUs: 4.1 µs
+  time store-projections at 2 CPUs: 30.9 µs
+  time store-create at 2 CPUs: 390.9 µs
+  time cell at 2 CPUs: 10.9 µs
+  time store-outputs at 2 CPUs: 4.3 µs
+  time cell-outputs at 2 CPUs: 11.6 µs
+  time write-loop at 2 CPUs: 9,169.9 µs
+  time hub-drop at 2 CPUs: 23,260.2 µs
+  time rerun-children at 2 CPUs: 26,301.3 µs
+  time create-writer at 2 CPUs: 2,393.4 µs
+  time mesh-create at 2 CPUs: 1,941.7 µs
+  time mesh-create at 1 CPU: 1,168.6 µs
+  time create-writer at 1 CPU: 2,306.5 µs
+  time rerun-children at 1 CPU: 26,671.1 µs
+  time hub-drop at 1 CPU: 23,576.6 µs
+  time write-loop at 1 CPU: 8,592.3 µs
+  time cell-outputs at 1 CPU: 11.7 µs
+  time store-outputs at 1 CPU: 4.2 µs
+  time cell at 1 CPU: 9.8 µs
+  time store-create at 1 CPU: 294.7 µs
+  time store-projections at 1 CPU: 28.7 µs
+  time store-split at 1 CPU: 4.1 µs
+  time store-all at 1 CPU: 79.1 µs
+  time store at 1 CPU: 4.4 µs
+  time parallel at 1 CPU: 2,754.2 µs
+  time create at 1 CPU: 2,306.0 µs
+  time avoidable at 1 CPU: 1.6 µs
+  time tree at 1 CPU: 6.1 µs
+  time diamonds at 1 CPU: 20.9 µs
+  time broad at 1 CPU: 580.3 µs
+  time deep at 1 CPU: 57.8 µs
+  time mesh-create at 2 CPUs: 1,938.5 µs
+  time create-writer at 2 CPUs: 2,335.2 µs
+  time rerun-children at 2 CPUs: 26,431.6 µs
+  time hub-drop at 2 CPUs: 22,797.0 µs
+  time write-loop at 2 CPUs: 8,658.0 µs
+  time cell-outputs at 2 CPUs: 11.2 µs
+  time store-outputs at 2 CPUs: 4.1 µs
+  time cell at 2 CPUs: 11.0 µs
+  time store-create at 2 CPUs: 406.0 µs
+  time store-projections at 2 CPUs: 31.6 µs
+  time store-split at 2 CPUs: 4.1 µs
+  time store-all at 2 CPUs: 121.4 µs
+  time store at 2 CPUs: 4.4 µs
+  time parallel at 2 CPUs: 1,521.0 µs
+  time create at 2 CPUs: 2,370.7 µs
+  time avoidable at 2 CPUs: 1.5 µs
+  time tree at 2 CPUs: 6.2 µs
+  time diamonds at 2 CPUs: 21.4 µs
+  time broad at 2 CPUs: 574.0 µs
+  time deep at 2 CPUs: 57.0 µs
+  time deep at 1 CPU: 56.7 µs
+  time broad at 1 CPU: 579.6 µs
+  time diamonds at 1 CPU: 22.1 µs
+  time tree at 1 CPU: 6.3 µs
+  time avoidable at 1 CPU: 1.6 µs
+  time create at 1 CPU: 2,274.3 µs
+  time parallel at 1 CPU: 2,663.7 µs
+  time store at 1 CPU: 4.3 µs
+  time store-all at 1 CPU: 78.0 µs
+  time store-split at 1 CPU: 4.1 µs
+  time store-projections at 1 CPU: 28.1 µs
+  time store-create at 1 CPU: 300.7 µs
+  time cell at 1 CPU: 9.8 µs
+  time store-outputs at 1 CPU: 4.2 µs
+  time cell-outputs at 1 CPU: 10.6 µs
+  time write-loop at 1 CPU: 8,872.7 µs
+  time hub-drop at 1 CPU: 23,137.9 µs
+  time rerun-children at 1 CPU: 26,215.8 µs
+  time create-writer at 1 CPU: 2,325.0 µs
+  time mesh-create at 1 CPU: 1,136.4 µs
+  time deep at 2 CPUs: 59.2 µs
+  time broad at 2 CPUs: 595.7 µs
+  time diamonds at 2 CPUs: 21.8 µs
+  time tree at 2 CPUs: 6.3 µs
+  time avoidable at 2 CPUs: 1.6 µs
+  time create at 2 CPUs: 2,404.8 µs
+  time parallel at 2 CPUs: 1,515.5 µs
+  time store at 2 CPUs: 4.6 µs
+  time store-all at 2 CPUs: 125.3 µs
+  time store-split at 2 CPUs: 4.4 µs
+  time store-projections at 2 CPUs: 32.7 µs
+  time store-create at 2 CPUs: 413.5 µs
+  time cell at 2 CPUs: 10.9 µs
+  time store-outputs at 2 CPUs: 4.4 µs
+  time cell-outputs at 2 CPUs: 11.9 µs
+  time write-loop at 2 CPUs: 9,016.3 µs
+  time hub-drop at 2 CPUs: 22,498.9 µs
+  time rerun-children at 2 CPUs: 25,738.0 µs
+  time create-writer at 2 CPUs: 2,269.9 µs
+  time mesh-create at 2 CPUs: 1,853.8 µs
+  threads deep at 1 CPU: 0.0 µs in the kernel, 0.0 switches
+  threads deep at 2 CPUs: 0.9 µs in the kernel, -0.0 switches
+  threads broad at 1 CPU: -1.0 µs in the kernel, 0.0 switches
+  threads broad at 2 CPUs: 35.8 µs in the kernel, 3.8 switches
+  threads diamonds at 1 CPU: 0.2 µs in the kernel, 0.0 switches
+  threads diamonds at 2 CPUs: 0.3 µs in the kernel, 0.0 switches
+  threads tree at 1 CPU: 0.1 µs in the kernel, 0.0 switches
+  threads tree at 2 CPUs: 0.0 µs in the kernel, 0.0 switches
+  threads avoidable at 1 CPU: -0.0 µs in the kernel, 0.0 switches
+  threads avoidable at 2 CPUs: 0.0 µs in the kernel, 0.0 switches
+  threads create at 1 CPU: 18.4 µs in the kernel, 0.0 switches
+  threads create at 2 CPUs: 4.8 µs in the kernel, -0.0 switches
+  threads store at 1 CPU: 0.0 µs in the kernel, 0.0 switches
+  threads store at 2 CPUs: 0.0 µs in the kernel, 0.0 switches
+  threads store-all at 1 CPU: 0.0 µs in the kernel, 0.0 switches
+  threads store-all at 2 CPUs: 25.9 µs in the kernel, 3.2 switches
+  threads store-split at 1 CPU: -0.0 µs in the kernel, 0.0 switches
+  threads store-split at 2 CPUs: 0.0 µs in the kernel, 0.0 switches
+  threads store-projections at 1 CPU: -0.1 µs in the kernel, 0.0 switches
+  threads store-projections at 2 CPUs: 3.8 µs in the kernel, 0.1 switches
+  threads store-create at 1 CPU: -0.3 µs in the kernel, 0.0 switches
+  threads store-create at 2 CPUs: 39.4 µs in the kernel, 3.2 switches
+  threads cell at 1 CPU: 0.1 µs in the kernel, 0.0 switches
+  threads cell at 2 CPUs: 2.4 µs in the kernel, 0.0 switches
+  threads store-outputs at 1 CPU: 0.0 µs in the kernel, 0.0 switches
+  threads store-outputs at 2 CPUs: -0.0 µs in the kernel, 0.0 switches
+  threads cell-outputs at 1 CPU: 0.1 µs in the kernel, 0.0 switches
+  threads cell-outputs at 2 CPUs: 2.6 µs in the kernel, 0.0 switches
+  threads write-loop at 1 CPU: 3.9 µs in the kernel, 0.0 switches
+  threads write-loop at 2 CPUs: 46.3 µs in the kernel, 3.9 switches
+  threads hub-drop at 1 CPU: 39.9 µs in the kernel, 0.1 switches
+  threads hub-drop at 2 CPUs: -0.1 µs in the kernel, 3.3 switches
+  threads rerun-children at 1 CPU: -39.8 µs in the kernel, 0.1 switches
+  threads rerun-children at 2 CPUs: 201.6 µs in the kernel, 4.2 switches
+  threads create-writer at 1 CPU: 2.8 µs in the kernel, 0.0 switches
+  threads create-writer at 2 CPUs: 14.6 µs in the kernel, 0.0 switches
+  threads mesh-create at 1 CPU: 123.5 µs in the kernel, 141.3 switches
+  threads mesh-create at 2 CPUs: 553.8 µs in the kernel, 64.8 switches
+  trace deep
+  trace broad
+  trace diamonds
+  trace tree
+  trace avoidable
+  trace create
+  trace store
+  trace store-all
+  trace store-split
+  trace store-projections
+  trace store-create
+  trace cell
+  trace store-outputs
+  trace cell-outputs
+  trace write-loop
+  trace hub-drop
+  trace rerun-children
+  trace create-writer
+  trace mesh-create
+  allocations deep
+  allocations broad
+  allocations diamonds
+  allocations tree
+  allocations avoidable
+  allocations create
+  allocations store
+  allocations store-all
+  allocations store-split
+  allocations store-projections
+  allocations store-create
+  allocations cell
+  allocations store-outputs
+  allocations cell-outputs
+  allocations write-loop
+  allocations hub-drop
+  allocations rerun-children
+  allocations create-writer
+  allocations mesh-create
+  compile source: 1.27 ms to check a unit, 2.20 ms to build it in release
+  compile derived: 3.14 ms to check a unit, 13.68 ms to build it in release
+  compile derived-4: 4.18 ms to check a unit, 24.54 ms to build it in release
+  compile options: 3.34 ms to check a unit, 15.47 ms to build it in release
+  compile async: 5.25 ms to check a unit, 21.48 ms to build it in release
+  compile generator: 5.28 ms to check a unit, 25.54 ms to build it in release
+  compile keyed: 8.87 ms to check a unit, 40.85 ms to build it in release
+  compile outputs: 8.40 ms to check a unit, 29.95 ms to build it in release
+  compile fields: 12.63 ms to check a unit, 36.53 ms to build it in release
+  compile source-host: 6.01 ms to check a unit, 17.00 ms to build it in release
+profile: report at target/profiling/base/report.html
+profile: published to profile/cloud
