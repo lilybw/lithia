@@ -73,6 +73,14 @@ impl<N: fmt::Debug, F> fmt::Debug for Bundle<N, F> {
     }
 }
 
+/// Formats the host-node's value as its handle does; a node of fields, of value `()`, has none.
+impl<N: fmt::Display, F> fmt::Display for Bundle<N, F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // A bundle reads as its host-node (spec §3.3, §3.7).
+        fmt::Display::fmt(&self.host, f)
+    }
+}
+
 impl<N: Readable, F: SubNodes> crate::handles::sealed::Sealed for Bundle<N, F> {}
 
 impl<N: Readable, F: SubNodes> Readable for Bundle<N, F> {
