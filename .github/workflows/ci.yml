@@ -75,9 +75,9 @@ jobs:
       - name: Lint
         if: matrix.suite == 'tests'
         run: |
-          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy --workspace --all-targets --features lithia-bench/counters --locked -- -D warnings
           cargo clippy -p lithia-bench --bench scaling --locked -- -D warnings
-          cargo clippy -p lithia-bench --bin lithia-bench --features tokio-full --locked -- -D warnings
+          cargo clippy -p lithia-bench --bin lithia-bench --features tokio-full,counters --locked -- -D warnings
 
       - name: Docs
         if: matrix.suite == 'tests'
@@ -94,7 +94,7 @@ jobs:
 
       - name: Tests, validation and compile-fail cases
         if: matrix.suite == 'tests'
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --features lithia-bench/counters --locked
 
       - name: Lint (loom)
         if: matrix.suite == 'loom'

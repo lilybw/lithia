@@ -98,7 +98,7 @@ Inside `crates/lithia/src`:
 ## Commands
 
 ```sh
-cargo test --workspace          # everything, including the compile-fail cases
+cargo test --workspace --features lithia-bench/counters  # everything, the compile-fail cases and the runner's counters too
 cargo test -p lithia-validation # the spec's cases
 cargo test -p lithia-validation --test validation case_bv  # one case, by its letter
 cargo test -p lithia-test --test edge  # the edge-case tests
