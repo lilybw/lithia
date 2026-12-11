@@ -107,8 +107,8 @@ mod bu_cut_writer_reruns;
 mod bv_batches_whole;
 #[path = "validation_cases/bw_settled_follows_writes.rs"]
 mod bw_settled_follows_writes;
-#[path = "validation_cases/bx_port_readers.rs"]
-mod bx_port_readers;
+#[path = "validation_cases/bx_sub_node_readers.rs"]
+mod bx_sub_node_readers;
 #[path = "validation_cases/by_functions_and_futures_make_sources.rs"]
 mod by_functions_and_futures_make_sources;
 #[path = "validation_cases/bz_emit_changes_only_named_outputs.rs"]

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Host-nodes with outputs (spec §3.7) in place of the stores and cells of value ports: a write of one
+//! Host-nodes with outputs (spec §3.7) in place of the stores and cells of sub-nodes: a write of one
 //! output, or an emit that changes one, reruns only that output's readers.
 
 use super::{Node, sum};

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, Weak};
 
-use crate::access::ports::PortSet;
+use crate::access::sub_nodes::SubNodeSet;
 use crate::graph::epoch::{Epoch, Scope, ScopeToken};
 use crate::graph::ids::{NodeId, Stamp};
 use crate::graph::node::{NodeRef, WeakNodeRef};
@@ -22,14 +22,14 @@ pub(crate) struct Deferred {
     pub(crate) runtime: Option<tokio::runtime::Handle>,
 }
 
-/// Nodes a batch wrote, each with the stamp it took and the ports it changed; one is held inline, so
+/// Nodes a batch wrote, each with the stamp it took and the sub-nodes it changed; one is held inline, so
 /// a write from outside lithia, a batch of its own, allocates nothing for it.
-pub(crate) type Changed = smallvec::SmallVec<[(WeakNodeRef, NodeId, Stamp, PortSet); 1]>;
+pub(crate) type Changed = smallvec::SmallVec<[(WeakNodeRef, NodeId, Stamp, SubNodeSet); 1]>;
 
 /// Writes, node creations, reflows and deferrals made between two batch boundaries.
 #[derive(Default)]
 pub(crate) struct Batch {
-    /// Written source nodes, the stamp each write took and the ports it changed.
+    /// Written source nodes, the stamp each write took and the sub-nodes it changed.
     pub(crate) writes: Changed,
     /// Reflow targets and the stamp each reflow took.
     pub(crate) reflows: Vec<(WeakNodeRef, NodeId, Stamp)>,
@@ -300,10 +300,10 @@ impl Drop for ClosureCreations {
     }
 }
 
-/// Records a change to a source node, and the ports it changed, in the current batch, or delivers it at once.
-pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, ports: PortSet) {
+/// Records a change to a source node, and the sub-nodes it changed, in the current batch, or delivers it at once.
+pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodeSet) {
     note_written(node);
-    record(|batch: &mut Batch| batch.writes.push((Arc::downgrade(node), node.header().id, stamp, ports)));
+    record(|batch: &mut Batch| batch.writes.push((Arc::downgrade(node), node.header().id, stamp, sub_nodes)));
 }
 
 /// Notes, on the running node, a node it writes without an edge, so `lithia::test::settled`

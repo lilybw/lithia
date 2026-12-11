@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Outputs: a reader settles on whole runs, writes to different outputs race as ports do, and a reader is
+//! Outputs: a reader settles on whole runs, writes to different outputs race as sub-nodes do, and a reader is
 //! told its host-node's last status (spec §3.7, §7.6).
 
 use super::*;
@@ -122,7 +122,7 @@ fn a_write_to_an_output_races_its_feeds_emits() {
 }
 
 /// Two writers race a failing and a recovering input of a host-node: whichever lands last, the reader
-/// of its output is told the status the node ends with, through the reserved ports (spec §7.6).
+/// of its output is told the status the node ends with, through the status stamps (spec §7.6).
 #[test]
 fn a_reader_of_an_output_is_told_its_hosts_last_status() {
     check(|| {

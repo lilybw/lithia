@@ -14,7 +14,7 @@ use crate::word::ValueCell;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
-use crate::access::ports::PortSet;
+use crate::access::sub_nodes::SubNodeSet;
 use crate::context::ClosureGuard;
 use crate::graph::epoch::Tokens;
 use crate::graph::ids::Stamp;
@@ -82,7 +82,7 @@ pub(crate) struct Node<K: NodeValue> {
     pub(crate) body: Mutex<BodySlot<K>>,
     /// Empty without `equals`; a reclaiming creation replaces it (spec §10.1, Keyed nodes).
     pub(crate) equals: Option<EqualsCell<K>>,
-    // A host-node's outputs are in its header's port box (`Header::outputs`): a record of 1 000
+    // A host-node's outputs are in its header's sub-node box (`Header::outputs`): a record of 1 000
     // bytes with the `Arc`'s counts is a small request to glibc's allocator, one of 1 008 a large one.
 }
 
@@ -218,14 +218,14 @@ impl<K: NodeValue> Displaced<K> {
 /// `Arc` costs outside it, and cover a store of 62 `u64` fields (spec §6.1, §11.4 step 1).
 const IN_PLACE_LIMIT: usize = 1024;
 
-/// Takes a change's stamp and makes it the version of the node and of its `changed` ports; called
+/// Takes a change's stamp and makes it the version of the node and of its `changed` sub-nodes; called
 /// with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
 #[inline]
-pub(crate) fn stamp_version(header: &Header, changed: PortSet) -> Stamp {
+pub(crate) fn stamp_version(header: &Header, changed: SubNodeSet) -> Stamp {
     let stamp: Stamp = crate::graph::ids::stamp();
     debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
-    // A port's stamp lands before the node's, which releases read after it (spec §7.6).
-    if let Some(versions) = header.port_versions() {
+    // A sub-node's change stamp lands before the node's, which releases read after it (spec §7.6).
+    if let Some(versions) = header.sub_node_stamps() {
         versions.set(changed.intersection(versions.all()), stamp);
     }
     // Readers load it with at least acquire ordering.
@@ -235,31 +235,31 @@ pub(crate) fn stamp_version(header: &Header, changed: PortSet) -> Stamp {
 
 impl<K: NodeValue> Node<K> {
     /// Lands `next` over the current value, `held` if the caller loaded it, under the node's write
-    /// lock, unless the comparator finds them equal; returns the change's stamp and ports (spec §6.1, §6.4).
+    /// lock, unless the comparator finds them equal; returns the change's stamp and sub-nodes (spec §6.1, §6.4).
     pub(crate) fn commit(
         &self,
         held: Option<Ref<K>>,
         next: K,
         commit: Commit<'_>,
         displaced: &mut Displaced<K>,
-    ) -> Option<(Stamp, PortSet)> {
+    ) -> Option<(Stamp, SubNodeSet)> {
         let header: &Header = &self.header;
         // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
         // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
-        // A node with ports learns which changed, and a value is equal when none did (spec §7.6).
-        let (equal, shared, changed): (bool, bool, PortSet) = match self.comparator() {
+        // A node with sub-nodes learns which changed, and a value is equal when none did (spec §7.6).
+        let (equal, shared, changed): (bool, bool, SubNodeSet) = match self.comparator() {
             Some(equals) => match held.or_else(|| self.value.load()) {
                 Some(current) => {
                     let _guard: ClosureGuard = ClosureGuard::enter();
-                    let changed: PortSet = equals.changed(&current, &next);
+                    let changed: SubNodeSet = equals.changed(&current, &next);
                     // Held by the cell and this clone, unless a reader shares it.
                     (changed.is_empty(), Ref::shared(&current), changed)
                 }
-                None => (false, true, PortSet::ALL),
+                None => (false, true, SubNodeSet::ALL),
             },
             None => {
                 drop(held);
-                (false, false, PortSet::ALL)
+                (false, false, SubNodeSet::ALL)
             }
         };
         if let Commit::Item(_) = commit {
@@ -269,9 +269,9 @@ impl<K: NodeValue> Node<K> {
             displaced.discarded = Some(next);
             return None;
         }
-        // A host-node's own value is one of its ports, its outputs the others (spec §7.6).
+        // A host-node's own value has a change stamp of its own, its outputs the others (spec §7.6).
         let host: bool = !header.outputs().is_empty();
-        let changed: PortSet = if host { crate::graph::outputs::own_port() } else { changed };
+        let changed: SubNodeSet = if host { crate::graph::outputs::own_value() } else { changed };
         if let Commit::Write = commit {
             if !host {
                 // A write is a run whose only item is the new value.
@@ -339,7 +339,7 @@ impl<K: NodeValue> Node<K> {
     ) -> Option<Stamp> {
         let header: &Header = &self.header;
         let outputs: &[Arc<dyn AnyOutput>] = header.outputs();
-        let mut changed: PortSet = PortSet::EMPTY;
+        let mut changed: SubNodeSet = SubNodeSet::EMPTY;
         let mut newest: Stamp = Stamp::NONE;
         let mut touched: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
         for emit in emits {
@@ -348,9 +348,9 @@ impl<K: NodeValue> Node<K> {
             };
             // Each output's value is stamped under its cell's lock, as a node's own is, so no reader sees
             // it before its stamp exists (spec §11.4 step 5).
-            let port: PortSet = crate::graph::outputs::port_of(emit.index);
-            if let Some(stamp) = cell.land_any(emit.value, left, &|| -> Stamp { stamp_version(header, port) }) {
-                changed = changed.union(port);
+            let sub_node: SubNodeSet = crate::graph::outputs::sub_node_of(emit.index);
+            if let Some(stamp) = cell.land_any(emit.value, left, &|| -> Stamp { stamp_version(header, sub_node) }) {
+                changed = changed.union(sub_node);
                 newest = stamp;
                 touched.push(emit.index);
             }
@@ -378,7 +378,7 @@ impl<K: NodeValue> Node<K> {
                     }
                     newest
                 } else {
-                    let own: PortSet = crate::graph::outputs::own_port();
+                    let own: SubNodeSet = crate::graph::outputs::own_value();
                     let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, own));
                     header.notify_changes();
                     stamp

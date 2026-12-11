@@ -4,7 +4,7 @@
 //! Delivering a batch's writes, creations and reflows into the epochs it belongs to (spec §6.2, §7.1).
 
 use super::*;
-use crate::access::ports::PortSet;
+use crate::access::sub_nodes::SubNodeSet;
 
 /// Epochs a run serves, each with the writer set its entry carried.
 pub(crate) type ServedEpochs = Vec<(Arc<Epoch>, WriterSet)>;
@@ -21,8 +21,8 @@ pub(crate) struct OwnItem<'a> {
 /// Reflowed nodes, live, each with its newest stamp; one is held inline.
 pub(super) type Upgraded = smallvec::SmallVec<[(NodeRef, Stamp); 1]>;
 
-/// Written nodes, live, each with its newest stamp and the ports its writes changed; one is held inline.
-type Written = smallvec::SmallVec<[(NodeRef, Stamp, PortSet); 1]>;
+/// Written nodes, live, each with its newest stamp and the sub-nodes its writes changed; one is held inline.
+type Written = smallvec::SmallVec<[(NodeRef, Stamp, SubNodeSet); 1]>;
 
 /// Live nodes of `list` by id, once each, with the newest stamp recorded for each.
 pub(super) fn upgrade_sorted(mut list: Vec<(crate::graph::node::WeakNodeRef, NodeId, Stamp)>) -> Upgraded {
@@ -41,19 +41,19 @@ pub(super) fn upgrade_sorted(mut list: Vec<(crate::graph::node::WeakNodeRef, Nod
     out
 }
 
-/// Live written nodes of `list` by id, once each, with the newest stamp and every port their writes changed.
+/// Live written nodes of `list` by id, once each, with the newest stamp and every sub-node their writes changed.
 fn upgrade_writes(mut list: context::Changed) -> Written {
-    list.sort_by_key(|(_, id, _, _): &(crate::graph::node::WeakNodeRef, NodeId, Stamp, PortSet)| *id);
+    list.sort_by_key(|(_, id, _, _): &(crate::graph::node::WeakNodeRef, NodeId, Stamp, SubNodeSet)| *id);
     let mut out: Written = Written::with_capacity(list.len());
-    for (weak, id, stamp, ports) in list {
+    for (weak, id, stamp, sub_nodes) in list {
         match out.last_mut() {
             Some((last, newest, changed)) if last.header().id == id => {
                 *newest = (*newest).max(stamp);
-                *changed = changed.union(ports);
+                *changed = changed.union(sub_nodes);
             }
             _ => {
                 if let Some(node) = weak.upgrade() {
-                    out.push((node, stamp, ports));
+                    out.push((node, stamp, sub_nodes));
                 }
             }
         }
@@ -80,22 +80,22 @@ enum Framing {
     CutOff,
 }
 
-/// The children of a written node that read a port in `ports`, and whether its write goes unframed:
+/// The children of a written node that read a sub-node in `sub_nodes`, and whether its write goes unframed:
 /// a root of a solo region, written in a new root epoch, registers the wave in the same lock section
 /// (spec §7.2, Framing; §7.6).
 fn written_children(
     node: &NodeRef,
     epoch: &Arc<Epoch>,
     stamp: Stamp,
-    ports: PortSet,
+    sub_nodes: SubNodeSet,
     framing: Framing,
 ) -> (Children, bool) {
     let mut guard: SchedGuard<'_> = node.header().lock_sched();
     let unframed: bool = framing == Framing::CutOff && guard.solo;
     if unframed {
-        guard.add_wave(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp, ports, reframed: false });
+        guard.add_wave(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp, sub_nodes, reframed: false });
     }
-    (guard.children_reading(ports), unframed)
+    (guard.children_reading(sub_nodes), unframed)
 }
 
 /// Delivers a batch into `targets`, each an epoch with its base writer set (spec §7.1, §7.4);
@@ -125,14 +125,14 @@ fn deliver_framed(
     let seeds: bool = !(reflows.is_empty() && creations.is_empty() && reruns.is_empty() && refreshes.is_empty());
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Written = upgrade_writes(writes);
-    // A written node with ports tells a changed status with its release (spec §7.6, Reserved ports).
+    // A written node with sub-nodes tells a changed status with its release (spec §7.6, Status stamps).
     // A plain source's status is `Ready` until its disposal, which tells it: its writes tell nothing and
     // reach the readers of the sub-nodes they changed. Any other node's write tells, and reaches every child.
-    for (node, stamp, ports) in writes.iter_mut() {
+    for (node, stamp, sub_nodes) in writes.iter_mut() {
         let header: &Header = node.header();
         if header.kind != Kind::Source {
             *stamp = (*stamp).max(header.tell(|| true));
-            *ports = PortSet::ALL;
+            *sub_nodes = SubNodeSet::ALL;
         }
     }
     // Rare, so kept in a plain list; the live ones are held inline.
@@ -143,7 +143,7 @@ fn deliver_framed(
     let mut work: Work = Work::default();
     if let Some(writer) = writer {
         for (epoch, _) in targets {
-            for node in writes.iter().map(|(node, _, _): &(NodeRef, Stamp, PortSet)| node) {
+            for node in writes.iter().map(|(node, _, _): &(NodeRef, Stamp, SubNodeSet)| node) {
                 epoch.log_write(writer, node.header().id);
             }
             for (node, _) in &reflows {
@@ -183,8 +183,8 @@ fn deliver_framed(
             seed(node, epoch, &seed_writers, Seed::Rerun, &mut work);
             seeded(node, &mut work);
         }
-        for (node, stamp, ports) in &writes {
-            let (children, unframed): (Children, bool) = written_children(node, epoch, *stamp, *ports, framing);
+        for (node, stamp, sub_nodes) in &writes {
+            let (children, unframed): (Children, bool) = written_children(node, epoch, *stamp, *sub_nodes, framing);
             if !unframed {
                 frame(node.header(), &children, epoch, &mut work);
             }

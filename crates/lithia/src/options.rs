@@ -3,7 +3,7 @@
 
 //! Option values for `node!`: each option's constants live in a module of its name (spec §3.2).
 
-use crate::access::ports::PortSet;
+use crate::access::sub_nodes::SubNodeSet;
 use std::any::TypeId;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -101,12 +101,12 @@ pub struct Equals<K>(Compare<K>);
 type Closure<K> = Arc<dyn Fn(&K, &K) -> bool + Send + Sync>;
 
 /// A comparator: `PartialEq` through a plain function, a closure that may own data, or the diff of a
-/// node with ports, which names the ports that differ (spec §7.6).
+/// node with sub-nodes, which names the sub-nodes that differ (spec §7.6).
 enum Compare<K> {
     Plain(fn(&K, &K) -> bool),
     /// The closure, and whether dropping it may run user code.
     Shared(Closure<K>, bool),
-    Ports(crate::access::lithion::Diff<K>),
+    SubNodes(crate::access::lithion::Diff<K>),
 }
 
 impl<K> Clone for Equals<K> {
@@ -114,7 +114,7 @@ impl<K> Clone for Equals<K> {
         Equals(match &self.0 {
             Compare::Plain(f) => Compare::Plain(*f),
             Compare::Shared(f, glue) => Compare::Shared(Arc::clone(f), *glue),
-            Compare::Ports(f) => Compare::Ports(*f),
+            Compare::SubNodes(f) => Compare::SubNodes(*f),
         })
     }
 }
@@ -130,18 +130,18 @@ impl<K: 'static> Equals<K> {
         Equals(Compare::Shared(Arc::new(compare), std::mem::needs_drop::<F>()))
     }
 
-    /// A node's port diff as its comparator: values are equal when no port differs (spec §7.6).
-    pub(crate) fn ports(diff: crate::access::lithion::Diff<K>) -> Self {
-        Equals(Compare::Ports(diff))
+    /// A node's sub-node diff as its comparator: values are equal when no sub-node differs (spec §7.6).
+    pub(crate) fn sub_nodes(diff: crate::access::lithion::Diff<K>) -> Self {
+        Equals(Compare::SubNodes(diff))
     }
 
-    /// The ports in which `new` differs from `old`: every bit for a node without ports, none if equal.
-    pub(crate) fn changed(&self, old: &K, new: &K) -> PortSet {
-        let differ = |equal: bool| -> PortSet { if equal { PortSet::EMPTY } else { PortSet::ALL } };
+    /// The sub-nodes in which `new` differs from `old`: every bit for a node without sub-nodes, none if equal.
+    pub(crate) fn changed(&self, old: &K, new: &K) -> SubNodeSet {
+        let differ = |equal: bool| -> SubNodeSet { if equal { SubNodeSet::EMPTY } else { SubNodeSet::ALL } };
         match &self.0 {
             Compare::Plain(f) => differ(f(old, new)),
             Compare::Shared(f, _) => differ(f(old, new)),
-            Compare::Ports(f) => f(old, new),
+            Compare::SubNodes(f) => f(old, new),
         }
     }
 
@@ -213,31 +213,31 @@ pub struct Options<K> {
     pub(crate) equals: Option<Equals<K>>,
     pub(crate) shape: Shape,
     pub(crate) keyed: Option<Keyed>,
-    /// The node's value port count; its comparator tells them apart (spec §7.6).
-    pub(crate) ports: Option<u8>,
-    /// The ports read of each dependency, in the order the dependencies are given (spec §7.6); two
+    /// The node's sub-node count; its comparator tells them apart (spec §7.6).
+    pub(crate) sub_nodes: Option<u8>,
+    /// The sub-nodes read of each dependency, in the order the dependencies are given (spec §7.6); two
     /// kept inline, so a reader of one or two dependencies copies them without allocating.
-    pub(crate) reads: Option<smallvec::SmallVec<[PortSet; 2]>>,
+    pub(crate) reads: Option<smallvec::SmallVec<[SubNodeSet; 2]>>,
 }
 
 impl<K> Options<K> {
     /// Starts from `shape`, with no comparator and no key.
     pub fn new(shape: Shape) -> Self {
-        Options { equals: None, shape, keyed: None, ports: None, reads: None }
+        Options { equals: None, shape, keyed: None, sub_nodes: None, reads: None }
     }
 
-    /// Gives the node `count` value ports, told apart by `diff` (spec §7.6; `access::lithion::ports`).
-    pub(crate) fn ports(mut self, count: u8, diff: crate::access::lithion::Diff<K>) -> Self
+    /// Gives the node `count` sub-nodes, told apart by `diff` (spec §7.6; `access::lithion::sub_nodes`).
+    pub(crate) fn sub_nodes(mut self, count: u8, diff: crate::access::lithion::Diff<K>) -> Self
     where
         K: 'static,
     {
-        self.ports = Some(count);
-        self.equals = Some(Equals::ports(diff));
+        self.sub_nodes = Some(count);
+        self.equals = Some(Equals::sub_nodes(diff));
         self
     }
 
-    /// Reads only the ports in `reads[i]` of the `i`-th dependency (spec §7.6; `access::lithion::reads`).
-    pub(crate) fn reads(mut self, reads: &[PortSet]) -> Self {
+    /// Reads only the sub-nodes in `reads[i]` of the `i`-th dependency (spec §7.6; `access::lithion::reads`).
+    pub(crate) fn reads(mut self, reads: &[SubNodeSet]) -> Self {
         self.reads = Some(smallvec::SmallVec::from_slice(reads));
         self
     }

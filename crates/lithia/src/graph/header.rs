@@ -69,9 +69,9 @@ pub(crate) struct Header {
     pub(crate) parents: Mutex<Option<Parents>>,
     /// Parent ids, sorted; a parent's index is its position here.
     pub(crate) parent_ids: Box<[NodeId]>,
-    /// Its ports and the ports it reads of its parents, if it has or reads fewer than all of any, and
-    /// a host-node's outputs; `version` is the newest of its ports' (spec §3.7, §7.6).
-    pub(crate) ports: Option<Box<crate::graph::ports::Ports>>,
+    /// Its sub-nodes and the sub-nodes it reads of its parents, if it has or reads fewer than all of any,
+    /// and a host-node's outputs; `version` is the newest of its change stamps (spec §3.7, §7.6).
+    pub(crate) sub_nodes: Option<Box<crate::graph::sub_nodes::SubNodes>>,
     /// Nodes this node's body may write.
     pub(crate) targets: Box<[WeakNodeRef]>,
     /// The identity it writes under in writer sets: its id, or for a node created in a run, its
@@ -265,34 +265,36 @@ impl Header {
     /// Its outputs, empty unless it is a host-node (spec §3.7, §7.6).
     #[inline]
     pub(crate) fn outputs(&self) -> &[std::sync::Arc<dyn crate::graph::outputs::AnyOutput>] {
-        match self.ports.as_deref() {
-            Some(ports) => &ports.outputs,
+        match self.sub_nodes.as_deref() {
+            Some(sub_nodes) => &sub_nodes.outputs,
             None => &[],
         }
     }
 
-    /// Its port versions, for a node with ports (spec §7.6).
-    pub(crate) fn port_versions(&self) -> Option<&crate::graph::ports::PortVersions> {
-        self.ports.as_deref().and_then(|ports: &crate::graph::ports::Ports| ports.versions.as_deref())
+    /// Its change and status stamps, for a node with sub-nodes (spec §7.6).
+    pub(crate) fn sub_node_stamps(&self) -> Option<&crate::graph::sub_nodes::SubNodeStamps> {
+        self.sub_nodes
+            .as_deref()
+            .and_then(|sub_nodes: &crate::graph::sub_nodes::SubNodes| sub_nodes.versions.as_deref())
     }
 
-    /// For a node with ports, about to release its children: stamps the reserved ports where its status
+    /// For a node with sub-nodes, about to release its children: moves the status stamps where its status
     /// or failure changed since it last told them; the stamp, to raise the release's carry to, or none.
     /// A kind unchanged since it was last told, and not failed, is tested without the lock.
     #[inline(always)]
     pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
-        match self.port_versions() {
+        match self.sub_node_stamps() {
             Some(versions) => {
                 let kind: u8 = self.told_kind(pending());
-                if versions.told_already(kind) { Stamp::NONE } else { self.tell_ports(versions, kind) }
+                if versions.told_already(kind) { Stamp::NONE } else { self.tell_status(versions, kind) }
             }
             None => Stamp::NONE,
         }
     }
 
     #[inline(never)]
-    fn tell_ports(&self, versions: &crate::graph::ports::PortVersions, kind: u8) -> Stamp {
-        use crate::graph::ports::Told;
+    fn tell_status(&self, versions: &crate::graph::sub_nodes::SubNodeStamps, kind: u8) -> Stamp {
+        use crate::graph::sub_nodes::Told;
         let failure: Option<Arc<Failure>> = if kind == Told::FAILED { self.failure.load_full() } else { None };
         versions.tell(Told { kind, failure })
     }
@@ -300,7 +302,7 @@ impl Header {
     /// The kind of status its children are told; `pending` if a `PENDING` bit is not a run's passing one.
     #[inline(always)]
     fn told_kind(&self, pending: bool) -> u8 {
-        use crate::graph::ports::Told;
+        use crate::graph::sub_nodes::Told;
         let bits: u32 = self.phase();
         if bits & phase::GHOST != 0 {
             match self.shape.disposed.0 {

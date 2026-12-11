@@ -118,7 +118,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
 /// Releases unreleased records unchanged and closes their tokens; `sched` is the node's, locked.
 pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList, work: &mut Work) {
     let mut released: usize = 0;
-    // A node with ports tells a changed status through the releases (spec §7.6, Reserved ports).
+    // A node with sub-nodes tells a changed status through the releases (spec §7.6, Status stamps).
     let told: Stamp = node.header().tell(|| false);
     for mut record in served {
         if !record.released {
@@ -189,7 +189,7 @@ pub(crate) fn after_poll(
         }
     }
     let first: bool = !shared.first_done();
-    // A node with ports tells a changed status with its release, or through child epochs after its
+    // A node with sub-nodes tells a changed status with its release, or through child epochs after its
     // first poll; a run's passing `Pending` is no status unless the poll leaves the run suspended.
     let told: Stamp = header.tell(|| !matches!(outcome, Outcome::Ended | Outcome::Panicked(_)));
     // A run that fails after releasing its epochs tells its children through child epochs (spec §9.2).
