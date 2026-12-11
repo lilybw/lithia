@@ -6,6 +6,7 @@
 mod async_gen;
 mod capture;
 mod diagnostics;
+mod drops;
 mod formatting;
 mod keyed;
 mod lifetime;
