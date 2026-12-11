@@ -161,9 +161,14 @@ its report, not into its branch.
   hypothesis, change, result, verdict, and the commits it cites. Rejected and inconclusive experiments are
   summarised too; a negative result spares the next round from repeating it.
 - The adoption record says what reached the target, and in which release.
-- Move the hub's folder onto the development branch by a merge that keeps the hub's history, so the commits
-  the summaries cite stay reachable. The experiment branches may then be deleted, if the maintainer
-  chooses.
+- Move the hub's folder onto the development branch by a merge that takes only that folder and keeps the
+  hub's history.
+- Keep the experiments' commits. An experiment's folder reaches the hub as a copy, so its commits are on
+  its own branch alone. A second merge, which changes no file, takes every experiment branch's tip as a
+  parent, so each commit a summary cites stays reachable.
+- Every branch of the round is then merged into the development branch, and the maintainer may delete
+  them. Delete only branches merged into the development branch: a branch that is left was not merged,
+  and its commits would be lost with it.
 
 ## Throughout
 
@@ -233,7 +238,51 @@ many CPUs.
 | 7, 8 | the index in the hub's `PROTOCOL.md`; `ADOPTION.md` |
 | 9 | a `verify/` branch onto `research-and-development`, through the full verification above, with the spec, `CHANGELOG.md` and the PDF |
 | 10 | `run.py` on the merged engine, published as the next round's base |
-| 11 | `research/<round>/experiments/`, and the round's row in [the README](README.md) |
+| 11 | `research/<round>/experiments/`, the round's row in [the README](README.md), and the merges and clean-up below |
 
-Worked examples: [scheduling](scheduling/experiments/README.md), concluded, and rc.3's optimizations on
-`research/rc3-optimizations/main`.
+Worked examples: [scheduling](scheduling/experiments/README.md) and
+[rc.3's optimizations](rc3-optimizations/experiments/README.md), both concluded.
+
+### Closing a round
+
+The coordinator merges, on a `verify/` branch from `research-and-development`, once the hub holds the
+summaries:
+
+```sh
+round=rc3-optimizations   # the hub is research/$round/main
+git fetch origin
+git switch -c verify/research-$round origin/research-and-development
+# The hub's folder alone, with the hub's history.
+git merge --no-ff -s ours --no-commit origin/research/$round/main
+git checkout origin/research/$round/main -- research/$round
+git commit -m "research/$round: the concluded round's hub, condensed, from research/$round/main"
+# Every experiment branch's tip as a parent, no file changed; git drops tips already reachable.
+git merge --no-ff -s ours -m "research/$round: keep the experiments' commits reachable" \
+    $(git branch -r --no-merged HEAD --format='%(refname:short)' | grep "^origin/research/$round/")
+# Every commit the summaries cite is now in the history.
+grep -ohE '`[0-9a-f]{7,12}`' research/$round/*.md research/$round/experiments/*.md | tr -d '`' | sort -u |
+    while read -r sha; do git merge-base --is-ancestor "$sha" HEAD || echo "not kept: $sha"; done
+```
+
+Then the branch goes through the checks and onto `research-and-development` as every `verify/` branch does,
+and the round's row in [the README](README.md) says it concluded.
+
+The maintainer deletes the round's branches, only those merged into `research-and-development`; with
+`'^verify/'` as the pattern, the same clears the merged `verify/` branches:
+
+```sh
+round=rc3-optimizations
+git fetch origin
+git branch -r --merged origin/research-and-development --format='%(refname:lstrip=3)' |
+    grep "^research/$round/" | xargs git push origin --delete
+```
+
+```powershell
+$round = 'rc3-optimizations'
+git fetch origin
+git branch -r --merged origin/research-and-development --format='%(refname:lstrip=3)' |
+    Select-String "^research/$round/" | ForEach-Object { git push origin --delete $_.Line }
+```
+
+A branch of the round still there afterwards was not merged: look at what it holds before deleting it by
+hand.
