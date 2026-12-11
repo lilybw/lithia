@@ -17,7 +17,7 @@ mod outputs;
 mod snapshots;
 
 /// Creates a node: a closure with parameters makes a derived node, anything else a source node.
-/// `let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);`
+/// `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);`
 #[proc_macro]
 pub fn node(input: TokenStream) -> TokenStream {
     match syn::parse::<node::NodeInput>(input).and_then(node::expand) {
