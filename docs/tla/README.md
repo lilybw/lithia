@@ -138,7 +138,7 @@ the edge tests cover those.
 A step that reads and writes only its process's own state (or shared state no other step reads, by
 updates that commute), and is the only step its process can take once reached, is merged into the step
 before it (Lipton's reduction): every state in which another process moves while one stands before it
-has a twin after it that every property reads alike, so TLC no longer explores both.
+has a twin after it that every property reads alike, so TLC explores one of them.
 
 - `CloseEnd`, the close loop's end, and a deferred function's scope token returned with it: taken in
   `CloseStep`, `DrainEnd`, `T_AfterMark` and `T_Snap` when nothing is left to close (`Closing`,
@@ -866,7 +866,7 @@ fairness (the state space is the same, so no count moves):
 With no cycle every behaviour of `Spec` ends, stuttering in a state where weak fairness leaves no
 fair step enabled, and `Progress` makes that state quiet. The pair is stronger than `Terminates`: it
 rejects every cycle, not only those a fair behaviour can keep to, and (Scheduling) a stuck state reached
-after a quiet one. A rule that only `Terminates` caught now fails `Progress`, at the first stuck state
+after a quiet one. A rule that only `Terminates` caught fails `Progress`, at the first stuck state
 in breadth-first order rather than after the whole graph. With no fairness left, the liveness part is
 a cycle check on the behaviour graph and costs little, so the full models can run their temporal
 check on one worker, the mitigation TLC's maintainers gave for a soundness bug in temporal checking
@@ -878,8 +878,7 @@ TLC searches breadth-first, so a safety violation shows at the depth of its shor
 trace, and most of the recorded mutations fail within the first few thousand states. `tlc.py --tier
 quick` therefore runs the small models whole and every larger one as `MODEL/D`: searched on one worker
 to depth D (one worker, so the bound cuts the same states each time), with its invariants, `Progress`
-among them, and without `Acyclic`. (Until 2026-12-02 it checked `NotStuck == Quiet \/ ENABLED Next`
-instead, which counted the unfair `Tell` and outside actions as steps.)
+among them, and without `Acyclic`.
 Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)

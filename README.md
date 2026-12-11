@@ -278,7 +278,7 @@ and `yield`, `node!` will lower its generator bodies to them instead of by hand.
 
 `research-and-development` is the development branch, and it goes to `nightly`, the default branch,
 when the maintainer asks; every push to `nightly` runs the full test matrix. Versions go to crates.io
-from a `nightly` commit that has also passed the slower checks, by hand and after stricter ones, and each
+by hand, from a `nightly` commit that has also passed the slower, stricter checks, and each
 becomes a GitHub release with the crate packages, the docs and the spec. Each release's docs stay online:
 add `?v=<version>` to any page under `api/` or `spec/` of the [docs site](https://lilybw.com/lithia/).
 The next version's docs, as they stand on `research-and-development`, are at
