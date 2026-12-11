@@ -198,8 +198,7 @@ fn expand_async_source(
         .map(|(ident, class): (&Ident, &Class)| capture_take(ident, class, moved, false))
         .collect();
     let self_capture: TokenStream = self_class.as_ref().map(self_clone).unwrap_or_default();
-    // The block's statements are spliced after the rebinding, so a one-expression block does
-    // not trip `unused_braces`.
+    // The block's statements are spliced after the rebinding, so a one-expression block does not trip `unused_braces`.
     if uses_self {
         RewriteSelf.visit_block_mut(&mut body);
     }

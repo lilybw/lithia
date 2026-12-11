@@ -54,8 +54,7 @@ pub(super) fn capture_take(ident: &Ident, class: &Class, moved: bool, dependency
             (false, true) => quote_spanned!(ident.span()=> (&#ident).__lithia_move_ro();),
         };
     }
-    // Any name other than a dependency is read-only only when its type is a handle, which
-    // method dispatch decides.
+    // Any name other than a dependency is read-only only when its type is a handle, which method dispatch decides.
     let value: TokenStream = match (read_only, dependency) {
         (true, true) => quote_spanned! {ident.span()=> {
             let __lithia_ro: ::lithia::__private::ReadOnly = __lithia_cap.read_only(true);
