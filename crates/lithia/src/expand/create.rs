@@ -134,7 +134,7 @@ fn refresh<K: NodeValue>(
     if let Some(old) = old_inputs {
         old.release(runtime);
     }
-    // The unused initial value; only one whose drop can run user code leaves this thread.
+    // The unused initial value; one whose drop can run user code drops once this thread holds no lithia lock.
     crate::lifetime::drops::drop_owned(value, runtime);
 }
 

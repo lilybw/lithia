@@ -24,10 +24,10 @@ threads waiting for each other.
 | Row | Shared state | A cell is | Reads well when |
 | --- | --- | --- | --- |
 | `last-handle` | the anchor count, no lock (spec §10.1) | per last-handle drop, one dropping body per thread | flat: no contention |
-| `sweeps` | freeing, the allocator | per creation / per hub drop (letting go and freeing), each thread creating 2 000 effects support holds, then all dropping their hubs at once | flat |
-| `sweep-10`, `sweep-100` | freeing, the allocator | per hub drop, with 10 or 100 effects per hub | flat |
-| `sweep-kept` | support's counts | per hub drop whose 2 000 effects also read an anchored source: none is let go of, so nothing is freed | flat |
-| `sweep-turns` | freeing, the allocator | per hub drop of 2 000 effects, the hubs dropped one at a time, so drops never overlap | flat: one drop alone |
+| `let-go` | freeing, the allocator | per creation / per hub drop (letting go and freeing), each thread creating 2 000 effects support holds, then all dropping their hubs at once | flat |
+| `let-go-10`, `let-go-100` | freeing, the allocator | per hub drop, with 10 or 100 effects per hub | flat |
+| `let-go-kept` | support's counts | per hub drop whose 2 000 effects also read an anchored source: none is let go of, so nothing is freed | flat |
+| `let-go-turns` | freeing, the allocator | per hub drop of 2 000 effects, the hubs dropped one at a time, so drops never overlap | flat: one drop alone |
 | `churn` | all of them | per cycle of a hub and 10 effects created, flushed and dropped, 200 per thread | flat |
 | `create-source` | ids, the allocator | per creation / per free of plain source nodes, which link to nothing | flat |
 | `create-shared` | a hub's subscriber list | per effect created on one hub every thread shares | rising: one hub is one lock |
@@ -41,7 +41,8 @@ threads waiting for each other.
 
 A row that rises with threads while `clock` stays flat points at the state it shares rather than at the
 machine; `alloc` and `counter` show what the allocator and one shared counter cost alone. Record a run
-here with the machine's model and core count, as in the history below.
+here with the machine's model and core count, as in the history below, where the `let-go` rows have the
+names they had until rc.3: `sweeps`, `sweep-10`, `sweep-100`, `sweep-kept` and `sweep-turns`.
 
 ### Sweep locks, compared until rc.3
 
@@ -50,8 +51,7 @@ ran these rows once per lock variant; the script is at `4242d12`, and the histor
 
 `python3 .github/scripts/bench_plot.py RESULTS.txt --out plot.html` charts the scaling benchmark's output,
 or `lock_bench.py`'s in the history, saved to a file: a chart per row and measure against the thread
-count, the median thread as a line and the fastest to the slowest as a band, and the lock's hold and wait
-under `--stats`.
+count, the median thread as a line and the fastest to the slowest as a band.
 
 ## Current figures
 

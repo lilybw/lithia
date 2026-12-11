@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Counts lithia's trace events about letting go, for the runner's `--counters`: sweeps and what they
-//! walk, falls of support, the ones that become candidates, and the trials they start.
+//! Counts lithia's trace events about letting go, for the runner's `--counters`: falls of support, the
+//! ones that become candidates, the trials they start, and rises from zero (spec §10.1, §12).
 
 use std::sync::Mutex;
 use tracing::field::{Field, Visit};
@@ -11,14 +11,10 @@ use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 /// What one case's events added up to.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Counts {
-    pub sweeps: u64,
-    /// Starting points the sweeps were raised from.
-    pub sweep_starts: u64,
-    pub sweep_walked: u64,
-    pub sweep_released: u64,
     /// Support counts that fell, and of those, the ones that left a node a candidate for a trial.
     pub falls: u64,
     pub candidates: u64,
+    /// Trial deletions, the nodes they claimed, and the ones they let go of.
     pub trials: u64,
     pub trial_walked: u64,
     pub trial_released: u64,
@@ -31,10 +27,6 @@ pub struct Counts {
 }
 
 static COUNTS: Mutex<Counts> = Mutex::new(Counts {
-    sweeps: 0,
-    sweep_starts: 0,
-    sweep_walked: 0,
-    sweep_released: 0,
     falls: 0,
     candidates: 0,
     trials: 0,
@@ -64,14 +56,8 @@ impl Counts {
     pub fn line(&self, case: &str) -> String {
         let per = |total: u64, count: u64| -> f64 { if count == 0 { 0.0 } else { total as f64 / count as f64 } };
         format!(
-            "counters {case}: sweeps {} from {} starting points, {} walked ({:.1} each), {} let go; falls {}, \
-             candidates {} ({:.2}% of falls); trials {}, {} walked ({:.1} each), {} let go, {} stopped by another; \
-             rises {}, {} walked ({:.1} each, at most {})",
-            self.sweeps,
-            self.sweep_starts,
-            self.sweep_walked,
-            per(self.sweep_walked, self.sweeps),
-            self.sweep_released,
+            "counters {case}: falls {}, candidates {} ({:.2}% of falls); trials {}, {} walked ({:.1} each), \
+             {} let go, {} stopped by another; rises {}, {} walked ({:.1} each, at most {})",
             self.falls,
             self.candidates,
             100.0 * per(self.candidates, self.falls),
@@ -99,12 +85,6 @@ impl<S: tracing::Subscriber> Layer<S> for Counting {
         };
         let mut counts: std::sync::MutexGuard<'_, Counts> = COUNTS.lock().unwrap();
         match fields.message.as_str() {
-            "lithia: sweep" => {
-                counts.sweeps += 1;
-                counts.sweep_starts += value("raised");
-                counts.sweep_walked += value("walked");
-                counts.sweep_released += value("released");
-            }
             "lithia: falls" => {
                 counts.falls += value("falls");
                 counts.candidates += value("candidates");

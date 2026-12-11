@@ -42,18 +42,20 @@ class Step:
 
 STEPS: list[Step] = [
     Step("fmt", ["cargo", "fmt", "--all", "--check"]),
-    Step("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]),
+    # The runner's counters and their test build only with lithia-bench's `counters` feature.
+    Step("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--features", "lithia-bench/counters",
+                    "--locked", "--", "-D", "warnings"]),
     # `--all-targets` leaves out benches marked `bench = false`, which run only on request.
     Step("clippy-scaling", ["cargo", "clippy", "-p", "lithia-bench", "--bench", "scaling", "--locked", "--",
                             "-D", "warnings"]),
     # It leaves out the runner too, which requires `tokio-full`.
-    Step("clippy-runner", ["cargo", "clippy", "-p", "lithia-bench", "--bin", "lithia-bench", "--features", "tokio-full",
-                           "--locked", "--", "-D", "warnings"]),
+    Step("clippy-runner", ["cargo", "clippy", "-p", "lithia-bench", "--bin", "lithia-bench", "--features",
+                           "tokio-full,counters", "--locked", "--", "-D", "warnings"]),
     Step("clippy-loom", ["cargo", "clippy", "-p", "lithia-core", "-p", "lithia-test", "--all-targets", "--locked", "--",
                          "-D", "warnings"], LOOM),
     Step("doc", ["cargo", "doc", "--no-deps", "-p", "lithia-core", "-p", "lithia-macro", "--locked"],
          {"RUSTDOCFLAGS": "-D warnings"}),
-    Step("test", ["cargo", "test", "--workspace", "--locked"]),
+    Step("test", ["cargo", "test", "--workspace", "--features", "lithia-bench/counters", "--locked"]),
     Step("loom", ["cargo", "test", "-p", "lithia-test", "--test", "loom", "--release", "--locked"], LOOM),
     Step("loom-slow", ["cargo", "test", "-p", "lithia-test", "--test", "loom", "--release", "--locked"],
          {**LOOM, "LITHIA_LOOM_FAST_PATH": "off"}),

@@ -37,29 +37,29 @@ const BENCHES: &[Scaling] = &[
         measure: last_handle_drops,
     },
     Scaling {
-        name: "sweeps",
+        name: "let-go",
         reads: "Each thread creates 2 000 effects support holds, then drops its hub at once: per creation / per drop, letting go and freeing, median (fastest–slowest)",
-        measure: sweeps,
+        measure: let_go,
     },
     Scaling {
-        name: "sweep-10",
+        name: "let-go-10",
         reads: "Each thread drops a hub of 10 effects support holds, all at once: per drop, median (fastest–slowest thread)",
-        measure: sweep_10,
+        measure: let_go_10,
     },
     Scaling {
-        name: "sweep-100",
+        name: "let-go-100",
         reads: "The same with 100 effects per hub: per drop, median (fastest–slowest thread)",
-        measure: sweep_100,
+        measure: let_go_100,
     },
     Scaling {
-        name: "sweep-kept",
+        name: "let-go-kept",
         reads: "2 000 effects per hub, each also reading an anchored source, so the drop lets go of none: per drop",
-        measure: sweep_kept,
+        measure: let_go_kept,
     },
     Scaling {
-        name: "sweep-turns",
+        name: "let-go-turns",
         reads: "2 000 effects per hub, the hubs dropped one at a time, so with that many graphs alive: per drop",
-        measure: sweep_turns,
+        measure: let_go_turns,
     },
     Scaling {
         name: "churn",
@@ -189,26 +189,26 @@ fn hubs(threads: usize, watchers: u64, kept: bool, drops: Drops) -> (Vec<Duratio
 }
 
 /// Each of `threads` tasks creates effects support holds on a hub of its own, then all drop their hubs.
-fn sweeps(threads: usize) -> String {
+fn let_go(threads: usize) -> String {
     const WATCHERS: u64 = 2_000;
-    let (create, sweep): (Vec<Duration>, Vec<Duration>) = hubs(threads, WATCHERS, false, Drops::Together);
+    let (create, dropped): (Vec<Duration>, Vec<Duration>) = hubs(threads, WATCHERS, false, Drops::Together);
     let mean: Duration = create.iter().sum::<Duration>() / create.len().max(1) as u32;
-    format!("{} / {}", per(mean, WATCHERS), spread(sweep, 1))
+    format!("{} / {}", per(mean, WATCHERS), spread(dropped, 1))
 }
 
-fn sweep_10(threads: usize) -> String {
+fn let_go_10(threads: usize) -> String {
     spread(hubs(threads, 10, false, Drops::Together).1, 1)
 }
 
-fn sweep_100(threads: usize) -> String {
+fn let_go_100(threads: usize) -> String {
     spread(hubs(threads, 100, false, Drops::Together).1, 1)
 }
 
-fn sweep_kept(threads: usize) -> String {
+fn let_go_kept(threads: usize) -> String {
     spread(hubs(threads, 2_000, true, Drops::Together).1, 1)
 }
 
-fn sweep_turns(threads: usize) -> String {
+fn let_go_turns(threads: usize) -> String {
     spread(hubs(threads, 2_000, false, Drops::Turns).1, 1)
 }
 

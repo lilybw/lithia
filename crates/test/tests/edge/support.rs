@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Support, captures and sweeps at their edges (spec §4.2, §10.1, §12).
+//! Support, captures and letting go at their edges (spec §4.2, §10.1, §12).
 
 #![allow(clippy::type_complexity, clippy::get_first)]
 
@@ -474,7 +474,7 @@ async fn scoped_on_a_node_support_let_go_of() {
 }
 
 #[lithia::test]
-async fn a_sweep_inside_an_update_closure() {
+async fn a_let_go_inside_an_update_closure() {
     let x: SourceNode<u32> = node!(0);
     let seen: SourceNode<u32> = node!(0);
     let base: usize = lithia::test::live_nodes().await;

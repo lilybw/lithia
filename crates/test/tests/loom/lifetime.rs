@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Handles, disposal, leases and sweeps racing runs (spec §10).
+//! Handles, disposal, leases, falls, rises and trials racing runs (spec §10).
 
 use super::*;
 
@@ -222,10 +222,10 @@ fn a_parent_and_its_child_drop_their_last_handles_at_once() {
     });
 }
 
-/// A body anchors `m` for a moment on the worker while a sweep from upstream runs over `m`:
-/// `m`'s watcher is freed either way.
+/// A body anchors `m` for a moment on the worker while a fall from upstream settles `m`:
+/// `m`'s watcher is let go of and freed either way.
 #[test]
-fn anchors_cross_zero_while_a_sweep_runs() {
+fn anchors_cross_zero_during_a_fall_from_upstream() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -252,11 +252,11 @@ fn anchors_cross_zero_while_a_sweep_runs() {
     });
 }
 
-/// `m`'s last handle drops while a body on the worker anchors `m` again, its count rising from zero
-/// without the sweep lock. `w`, which only `m`'s anchor supports, ends held by support: never let go,
+/// `m`'s last handle drops while a body on the worker anchors `m` again, so its count may fall to zero
+/// and then rise from it. `w`, which only `m`'s anchor supports, ends held by support: never let go,
 /// or held again by the rise. A body's read-only capture keeps `w` alive meanwhile (spec §10.1).
 #[test]
-fn a_rise_without_the_lock_races_a_sweep() {
+fn a_rise_from_zero_races_a_fall() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -296,10 +296,10 @@ fn a_rise_without_the_lock_races_a_sweep() {
     });
 }
 
-/// A child's last handle drops while its parent's does: the child skips its sweep only if it reads
-/// the parent anchored, and then the parent's sweep reads the child's fall. Either way all are freed.
+/// A child's last handle drops while its parent's does: the child's fall settles nothing only if it finds
+/// its flags in line, and then the parent's crossing down settles the child. Either way all are freed.
 #[test]
-fn a_parent_s_fall_races_a_child_s_skipped_sweep() {
+fn a_parent_s_fall_races_a_child_s_fall() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (p, c): (DerivedNode<u32>, DerivedNode<u32>) = scope.batch(|| {
@@ -320,9 +320,9 @@ fn a_parent_s_fall_races_a_child_s_skipped_sweep() {
     });
 }
 
-/// One sweep's let-go races another sweep's walk over the same nodes; all are freed.
+/// Two falls on two threads cross down into one node, and each settles it; all are freed.
 #[test]
-fn a_let_go_races_another_sweeps_walk() {
+fn two_falls_settle_one_node() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (s, u): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
@@ -343,10 +343,10 @@ fn a_let_go_races_another_sweeps_walk() {
     });
 }
 
-/// A sweep starts inside an `update` closure, with the node's write lock held, and its drops
-/// raise further starting points for the same operation.
+/// `t`'s last handle drops inside an `update` closure, with `x`'s write lock held: its fall lets go of
+/// `t`'s watcher, and what that frees drops only once the closure has returned (spec §10.3).
 #[test]
-fn a_sweep_inside_an_update_closure() {
+fn a_let_go_inside_an_update_closure() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -374,10 +374,10 @@ fn a_sweep_inside_an_update_closure() {
     });
 }
 
-/// A sweep copies a non-resilient child's parent list while the worker decides whether its
-/// parents fail it, which takes the two locks the other way round; neither waits on the other.
+/// A fall from `k` settles a non-resilient child while the worker decides whether its parents fail
+/// it, under the child's scheduling lock and then its parent list's, which settling never takes.
 #[test]
-fn a_sweep_alongside_a_resilience_decision() {
+fn a_fall_alongside_a_resilience_decision() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -391,14 +391,14 @@ fn a_sweep_alongside_a_resilience_decision() {
             });
             scope.flush();
             scope.batch(|| n.set(0));
-            drop(k); // a sweep from `k` over the non-resilient child
+            drop(k); // a fall from `k` that settles the non-resilient child
             scope.flush();
             assert_eq!(scope.live(), 4); // the child still hangs off `n` through `inv`
         });
     });
 }
 
-/// A `move` body takes the only handle to `b` while another thread's sweep runs over `b`'s
+/// A `move` body takes the only handle to `b` while another thread's fall from `k` settles `b`'s
 /// watcher: the handle's count drops only once the body's writer edge exists (Case AS).
 #[test]
 fn case_as_a_move_body_takes_the_only_handle() {
@@ -430,10 +430,10 @@ fn case_as_a_move_body_takes_the_only_handle() {
     });
 }
 
-/// A scoped node's last handle drops while a sweep from upstream runs over it: the node and
-/// the effect hanging off it are freed, though the effect has a second, long-lived parent (Case AT).
+/// A scoped node's last handle drops while a fall from upstream settles it: the node and the
+/// effect hanging off it are freed, though the effect has a second, long-lived parent (Case AT).
 #[test]
-fn case_at_a_scoped_nodes_last_handle_races_an_upstream_sweep() {
+fn case_at_a_scoped_nodes_last_handle_races_a_fall_from_upstream() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (rates, input, price): (SourceNode<u32>, SourceNode<u32>, DerivedNode<u32>) = scope.batch(|| {
