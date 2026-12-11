@@ -104,8 +104,7 @@ crate::sync::thread_local! {
 /// What a host holds on its fast path: the runs it runs next and the tokens it closes when its poll ends.
 type Aside = (VecDeque<WeakNodeRef>, Tokens);
 
-/// The fast path, open while a run or runner task is polled or a writer runs its own write; closes
-/// when dropped.
+/// The fast path, open while a run or runner task is polled or a writer runs its own write; closes when dropped.
 pub(crate) struct Open {
     /// What a host paused while its body polls holds, set aside until this one closes; none unless
     /// this one opened inside such a body.
@@ -167,8 +166,7 @@ impl Open {
         host: Host,
         kept: &mut Option<Arc<RunControl>>,
     ) -> bool {
-        // Every run the host holds waits in one place, where the budget counts it and a hand-on
-        // takes it.
+        // Every run the host holds waits in one place, where the budget counts it and a hand-on takes it.
         if !queue.is_empty() {
             let _ = INLINE.try_with(|cell: &RefCell<Inline>| {
                 let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
@@ -198,16 +196,14 @@ impl Open {
                     return false;
                 }
             }
-            // Timed when it is the task's first, from the budget's own reading, or while its node
-            // counts as heavy.
+            // Timed when it is the task's first, from the budget's own reading, or while its node counts as heavy.
             #[cfg(not(lithia_loom))]
             let timed: Option<std::time::Instant> = match budget.start {
                 Some(start) if budget.ran == 1 => Some(start),
                 _ => node.header().heavy.get().then(std::time::Instant::now),
             };
-            // The run takes the queue's weak reference over and borrows this strong one, held
-            // until after its poll, for that poll (spec §10.1), and the control the run before it
-            // left. Boxed only when it does not finish.
+            // The run takes over the queue's weak reference and the control the run before it left, and
+            // borrows for its poll this strong one, held until after it (spec §10.1); boxed only if unfinished.
             if let Some(task) = node.run_here(&node, weak, cx, kept) {
                 spawn_task(node.header().runtime.as_ref(), task);
             }
@@ -543,8 +539,7 @@ pub(crate) fn dispatch(mut spawns: Spawns) {
     }
 }
 
-/// Takes synchronous runs of one runtime to run next on this thread, if its fast path is open
-/// for that runtime.
+/// Takes synchronous runs of one runtime to run next on this thread, if its fast path is open for that runtime.
 fn keep(nodes: &[NodeRef]) -> bool {
     enabled()
         && !nodes.is_empty()

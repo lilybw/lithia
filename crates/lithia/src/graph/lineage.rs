@@ -110,8 +110,7 @@ impl Lineage {
         lineage
     }
 
-    /// The lineage of a creation keyed `key` at `site`; keys are compared with no lock held, as
-    /// they run user code.
+    /// The lineage of a creation keyed `key` at `site`; keys are compared with no lock held, as they run user code.
     pub(crate) fn keyed(&self, site: SiteKey, key: &Key) -> Arc<Lineage> {
         let candidates: SmallVec<[Arc<Lineage>; 2]> = {
             let guard: MutexGuard<'_, Created> = self.created.lock();

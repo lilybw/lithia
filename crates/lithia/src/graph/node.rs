@@ -278,7 +278,8 @@ impl<K: NodeValue> Node<K> {
                 header.runs.advance(Ordering::SeqCst);
                 header.clear_pending_failed();
             } else {
-                // A host-node's body carries its behaviour: a write stops it not, nor clears its failure (spec §3.7 rule 4).
+                // A host-node's body carries its behaviour, so a write neither stops it nor clears its
+                // failure (spec §3.7 rule 4).
                 header.clear_bits(phase::PENDING);
             }
         }

@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Deferred drops: values and bodies never drop inside the scheduling protocol. They drop on the thread
-//! that let them go, where it first holds no lithia lock: at the end of its outermost operation or step,
-//! or of the `update`, `modify` or `equals` closure that operation ran in (spec §10.3).
+//! Deferred drops: a value or body drops on the thread that let it go, once it holds no lithia lock: at the end of
+//! its outermost operation, step, or `update`, `modify` or `equals` closure; never inside the protocol (spec §10.3).
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
@@ -106,8 +105,7 @@ pub(crate) fn drop_later<T: Send + 'static>(payload: T, runtime: Option<&Handle>
     }
 }
 
-/// Gathers this thread's deferred drops while alive, then runs them; counts on this thread, so it is
-/// not `Send`.
+/// Gathers this thread's deferred drops while alive, then runs them; counts on this thread, so it is not `Send`.
 pub(crate) struct DropBatch {
     counted: bool,
     _thread: std::marker::PhantomData<*const ()>,

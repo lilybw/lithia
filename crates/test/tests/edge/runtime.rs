@@ -320,8 +320,7 @@ impl Gate {
 enum Write {
     /// The caller writes and awaits `flush`, whose writer runs what the write readies.
     Flush,
-    /// A task writes and ends without `flush`: its poll's end readies the siblings into one runner
-    /// task.
+    /// A task writes and ends without `flush`: its poll's end readies the siblings into one runner task.
     Ended,
 }
 

@@ -437,9 +437,8 @@ fn creator() -> Option<NodeRef> {
     run.node.upgrade()
 }
 
-/// Reclaims the creator's held-over node with this key, site, kind, value type, shape and parents,
-/// and moves it into the current generation's keyed set (spec §10.1, Keyed nodes). Keys are compared
-/// with the scheduling lock released, as they run user code; a candidate gone meanwhile is looked for again.
+/// Reclaims the creator's held-over node with this key, site, kind, value type, shape and parents into the current
+/// generation's keyed set (spec §10.1, Keyed nodes); a candidate gone meanwhile is looked for again.
 fn reclaim(key: &KeyRef<'_>, kind: Kind, value_type: TypeId, shape: &Shape, parent_ids: &[NodeId]) -> Option<NodeRef> {
     let creator: NodeRef = creator()?;
     let header: &Header = creator.header();
@@ -460,6 +459,7 @@ fn reclaim(key: &KeyRef<'_>, kind: Kind, value_type: TypeId, shape: &Shape, pare
             }
             (guard.holdover.bucket(key.hash, fits), guard.keyed.bucket(key.hash, |_: &Header| true))
         };
+        // Keys are compared with the scheduling lock released, as they run user code.
         let duplicate: bool = created.iter().any(|node: &NodeRef| has_key(node, key));
         let chosen: Option<NodeRef> = candidates.into_iter().find(|node: &NodeRef| has_key(node, key));
         let found: Option<NodeRef> = match chosen {

@@ -278,14 +278,14 @@ impl Header {
             .and_then(|sub_nodes: &crate::graph::sub_nodes::SubNodes| sub_nodes.versions.as_deref())
     }
 
-    /// For a node with sub-nodes, about to release its children: moves the status stamps where its status
-    /// or failure changed since it last told them; the stamp, to raise the release's carry to, or none.
-    /// A kind unchanged since it was last told, and not failed, is tested without the lock.
+    /// For a node with sub-nodes about to release its children: moves the status stamps where its status or failure
+    /// changed since it last told them; the stamp to raise the release's carry to, or none.
     #[inline(always)]
     pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
         match self.sub_node_stamps() {
             Some(versions) => {
                 let kind: u8 = self.told_kind(pending());
+                // A kind unchanged since it was last told, and not failed, is tested without the lock.
                 if versions.told_already(kind) { Stamp::NONE } else { self.tell_status(versions, kind) }
             }
             None => Stamp::NONE,

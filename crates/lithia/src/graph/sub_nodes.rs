@@ -78,9 +78,8 @@ impl SubNodes {
     }
 }
 
-/// A node's stamp record, sized by `S`: its sub-node count, the status its children were last told,
-/// and each sub-node's change stamp, then the status stamps, then the node's version (spec §7.6) and
-/// the newest told stamp.
+/// A node's stamp record, sized by `S`: its sub-node count, the status its children were last told, each sub-node's
+/// change stamp, then the status stamps, the node's version (spec §7.6) and the newest told stamp.
 pub(crate) struct Slots<S: ?Sized> {
     count: u8,
     /// The kind in `told`, readable without its lock; written under it whenever `told` changes.

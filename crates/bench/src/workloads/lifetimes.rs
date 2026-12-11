@@ -213,8 +213,7 @@ pub async fn create_writer(case: &'static Case) -> Stats {
     stats
 }
 
-/// Case `mesh-create`: 16 sources bound to each other through captured `Vec`s, written once, read
-/// and dropped.
+/// Case `mesh-create`: 16 sources bound to each other through captured `Vec`s, written once, read and dropped.
 pub async fn mesh_create(case: &'static Case) -> Stats {
     measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
         let mesh: Mesh = Mesh::new(MESH as usize);

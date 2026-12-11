@@ -343,9 +343,8 @@ fn queue_whole(node: &NodeRef, sched: &mut Sched, work: &mut Work) {
     }
 }
 
-/// Hands an entry over to the run in flight, or to the handover a superseded run left, if that has
-/// not released yet: it is then released with the first item of that run or its successor, or when that
-/// run ends (spec §7.2). True if it did.
+/// Hands an entry over to the run in flight, or to the handover a superseded run left, if that has not released yet:
+/// it is released with the first item of that run or its successor, or when that run ends (spec §7.2). True if it did.
 pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) -> bool {
     let owed: &ServedList = match sched.run.as_ref() {
         Some(slot) => &slot.served,

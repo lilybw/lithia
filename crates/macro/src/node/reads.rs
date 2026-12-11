@@ -139,8 +139,7 @@ impl DerefReads {
         self.rewritten += 1;
     }
 
-    /// Visits what a method call, a field, an index, a call or `*` applies to, which dereferences
-    /// a read by itself.
+    /// Visits what a method call, a field, an index, a call or `*` applies to, which dereferences a read by itself.
     fn operand(&mut self, expr: &mut Expr) {
         if !self.holds_read(expr) {
             self.visit_expr_mut(expr);

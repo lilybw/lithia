@@ -48,8 +48,7 @@ pub fn output_readers<R: Readable<Value = u64> + Clone + Send + Sync + 'static>(
     outputs.iter().flat_map(|o: &R| (0..READERS).map(move |r: u64| -> Node { node!(|o| *o.get() + *r) })).collect()
 }
 
-/// Case `store-outputs`: as `store`, the store a source host-node with 32 source outputs, one written
-/// per iteration.
+/// Case `store-outputs`: as `store`, the store a source host-node with 32 source outputs, one written per iteration.
 pub async fn store_outputs(case: &'static Case) -> Stats {
     let outputs: Vec<SourceNode<u64>> = store();
     let nodes: Vec<Node> = output_readers(&outputs);

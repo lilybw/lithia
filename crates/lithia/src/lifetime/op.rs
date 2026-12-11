@@ -9,8 +9,7 @@ use std::cell::RefCell;
 
 use crate::graph::node::{NodeRef, WeakNodeRef};
 
-/// Nodes to settle and trials to run on this thread, and references to drop, handled when the
-/// outermost operation ends.
+/// Nodes to settle and trials to run on this thread, and references to drop, handled when the outermost operation ends.
 struct OperationState {
     depth: u32,
     running: bool,

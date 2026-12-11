@@ -48,8 +48,7 @@ pub trait Readable: sealed::Sealed + Send + Sync {
     fn try_get(&self) -> Result<Ref<Self::Value>, Ghosted>;
     /// Stream of this node's values from now on; like `tokio::sync::watch`, it may skip values.
     fn changes(&self) -> Changes<Self::Value>;
-    /// Calls `f` with the current value, borrowed, without taking a reference to it; `f` may not
-    /// write nodes. Panics like `get`.
+    /// Calls `f` with the current value, borrowed, taking no reference; `f` may not write nodes. Panics like `get`.
     /// `let label: String = name.with(|name: &String| name.to_uppercase());`
     #[track_caller]
     fn with<R>(&self, f: impl FnOnce(&Self::Value) -> R) -> R
