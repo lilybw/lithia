@@ -408,3 +408,37 @@ pub(crate) fn yield_now() {
     #[cfg(lithia_loom)]
     loom::thread::yield_now();
 }
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_word_cell_holds_what_was_stored_and_whether_it_has_a_value() {
+        assert_eq!(WordCell::new(Some(9)).load(), Some(9));
+        let cell: WordCell = WordCell::new(None);
+        assert_eq!(cell.load(), None);
+        cell.store_then(Some(5), || ());
+        assert_eq!(cell.load(), Some(5));
+        cell.store_then(None, || ());
+        assert_eq!(cell.load(), None);
+        cell.store_then(Some(6), || ());
+        assert_eq!(cell.load(), Some(6));
+    }
+
+    #[test]
+    fn a_write_marks_the_count_while_it_runs_and_moves_it_on_by_a_step() {
+        let cell: WordCell = WordCell::new(Some(1));
+        let mut during: u64 = 0;
+        cell.store_then(Some(2), || during = cell.count.load(Ordering::Relaxed));
+        assert_eq!(during & WRITING, WRITING, "readers wait while the word is stored");
+        assert_eq!(cell.count.load(Ordering::Relaxed), STEP);
+        cell.store_then(Some(3), || ());
+        assert_eq!(cell.count.load(Ordering::Relaxed), 2 * STEP);
+        cell.store_then(None, || ());
+        assert_eq!(cell.count.load(Ordering::Relaxed), (3 * STEP) | EMPTY);
+        cell.store_then(Some(4), || ());
+        assert_eq!(cell.count.load(Ordering::Relaxed), 4 * STEP, "a store clears the empty mark");
+    }
+}

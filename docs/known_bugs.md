@@ -55,3 +55,11 @@ None.
   nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
   node is freed or started, which only an interleaving or a lock held shows. `note_candidate` (6) is reached
   only when a trial hands on a fall a claimed node owes. The TLA+ and loom models check those paths.
+- The rc.3 review of `expand/create.rs`, `graph/node.rs`, `word.rs` and `sync.rs` leaves four mutants alive, all
+  in `new_node` and `refresh`. A reclaimed keyed node keeps its lineage in its creator's record (`keep_lineage`),
+  which only a third run of the creator finds, and which names no writer any test sees. A refreshed async node's old
+  block also stops by another way, so skipping the kill (`==` to `!=` in `refresh`) changes no test's result. The
+  initial told status of a node (`!=` to `==` beside `SubNodeStamps::new`) and the first-run warning of a node made
+  in a body (`delete !` in `held`) change what a status stamp or a diagnostic reports, on paths where a creator
+  and its child interleave. Those from `sync.rs` that only the loom shim or a weak-memory
+  interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
