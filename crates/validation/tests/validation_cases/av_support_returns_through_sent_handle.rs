@@ -42,7 +42,7 @@ async fn case_av_support_returns_through_a_sent_handle() {
     node!(|ma, s| below_seen.set(*ma.get() + *s.get()));
     drop(ma);
     lithia::flush().await;
-    drop(s); // a sweep from `s`: support still reaches the node below `m` through `m`, which support no longer holds
+    drop(s); // a fall from `s`: support still reaches the node below `m` through `m`, held again since `xa` anchors `x`
     lithia::flush().await;
     assert_eq!(lithia::test::live_nodes().await, base + 6);
     feed.send(2).unwrap();

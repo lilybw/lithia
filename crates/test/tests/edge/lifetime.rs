@@ -247,7 +247,7 @@ async fn values_equals_discards_drop_once() {
     let dropped: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
     let kept: SourceNode<Counted> = node!(Counted(dropped.clone()), equals = lithia::eq);
     for _ in 0..100 {
-        kept.set(Counted(dropped.clone())); // equal: discarded, and dropped off the writing thread
+        kept.set(Counted(dropped.clone())); // equal: discarded, and dropped here once the write's lock is gone
     }
     let plain: SourceNode<u64> = node!(5, equals = lithia::eq);
     for _ in 0..100 {
