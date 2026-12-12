@@ -12,9 +12,10 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [nightly, research-and-development]
-  # Branches named verify/… run CI on push, so a change can be checked before its pull request.
+  # Work branches, named <release>/<domain>/<topic> as in rc4/feature/node-ids, run CI on push, so a
+  # change is checked before it merges; a research round's, <release>/research/<round>/..., do not.
   push:
-    branches: ["verify/**", research-and-development]
+    branches: ["*/*/**", "!*/research/**", "!research/**", research-and-development]
 
 permissions:
   contents: read
@@ -141,7 +142,7 @@ jobs:
       - name: Tests and validation cases
         run: cargo test --workspace --locked -- --skip compile_errors
 
-  # The models to check, from counts.tsv's tiers: a push of a verify/ branch runs the quick tier as one
+  # The models to check, from counts.tsv's tiers: a push of a work branch runs the quick tier as one
   # job; anything else also runs each model of the ci tier in a job of its own.
   tlc-models:
     name: tlc models

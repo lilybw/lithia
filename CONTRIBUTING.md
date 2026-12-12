@@ -12,7 +12,9 @@ spec in step. It comes in two versions:
 
 ## How a change lands
 
-1. Fork the repository and branch from `research-and-development`, the development branch.
+1. Fork the repository and branch from `research-and-development`, the development branch. Name the
+   branch `<release>/<domain>/<topic>`: the release it is meant for, the kind of work (`feature`, `fix`,
+   `verification`, `optimization`, `docs`, `tooling`) and the change, as in `rc4/feature/node-ids`.
 2. Open a pull request into `research-and-development`. CI ([`ci.yml`](.github/workflows/ci.yml)) must
    pass, and the maintainer reviews. The slower checks of
    [`extended.yml`](.github/workflows/extended.yml) run too but do not gate a merge.
@@ -24,8 +26,9 @@ spec in step. It comes in two versions:
    GitHub release, and the docs site is rebuilt.
 
 Changes reach `nightly` only through `research-and-development`; the maintainer may also push directly.
-A research round runs on its own branches, `research/<round>/...`, and measures with `research/profiling`;
-when it ends, its folder moves to [`research/`](research/README.md) on `research-and-development`.
+A research round runs on its own branches, `<release>/research/<round>/...`, and measures with
+`research/profiling`; when it ends, its folder moves to [`research/`](research/README.md) on
+`research-and-development`.
 
 ## Publishing to crates.io
 
