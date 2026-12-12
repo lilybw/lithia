@@ -1,7 +1,7 @@
 error[E0308]: mismatched types
-  --> tests/compile_errors/values_and_handles/read_is_a_ref.rs:17:22
+  --> tests/compile_errors/values_and_handles/read_is_a_ref.rs:16:22
    |
-17 |         let n: u32 = count.get();
+16 |         let n: u32 = count.get();
    |                ---   ^^^^^^^^^^^ expected `u32`, found `Ref<u32>`
    |                |
    |                expected due to this
@@ -10,13 +10,13 @@ error[E0308]: mismatched types
             found struct `lithia::Ref<u32>`
 help: consider dereferencing the type
    |
-17 |         let n: u32 = *count.get();
+16 |         let n: u32 = *count.get();
    |                      +
 
 error[E0308]: mismatched types
-  --> tests/compile_errors/values_and_handles/read_is_a_ref.rs:20:58
+  --> tests/compile_errors/values_and_handles/read_is_a_ref.rs:19:58
    |
-20 |     let _passed: DerivedNode<u32> = node!(|count| double(count.get()));
+19 |     let _passed: DerivedNode<u32> = node!(|count| double(count.get()));
    |                                                   ------ ^^^^^^^^^^^ expected `u32`, found `Ref<u32>`
    |                                                   |
    |                                                   arguments to this function are incorrect
@@ -24,22 +24,11 @@ error[E0308]: mismatched types
    = note: expected type `u32`
             found struct `lithia::Ref<u32>`
 note: function defined here
-  --> tests/compile_errors/values_and_handles/read_is_a_ref.rs:9:4
+  --> tests/compile_errors/values_and_handles/read_is_a_ref.rs:8:4
    |
- 9 | fn double(value: u32) -> u32 {
+ 8 | fn double(value: u32) -> u32 {
    |    ^^^^^^ ----------
 help: consider dereferencing the type
    |
-20 |     let _passed: DerivedNode<u32> = node!(|count| double(*count.get()));
+19 |     let _passed: DerivedNode<u32> = node!(|count| double(*count.get()));
    |                                                          +
-
-error[E0308]: mismatched types
-  --> tests/compile_errors/values_and_handles/read_is_a_ref.rs:23:18
-   |
-23 |         first == count.get()
-   |         -----    ^^^^^^^^^^^ expected `Ref<u32>`, found `u32`
-   |         |
-   |         expected because this is `lithia::Ref<u32>`
-   |
-   = note: expected struct `lithia::Ref<u32>`
-                found type `u32`
