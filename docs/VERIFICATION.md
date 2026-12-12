@@ -208,7 +208,7 @@ node.rs and sync.rs 33 (6, 23, 4); run/future.rs 8 (0, 5, 3); support.rs lines 1
 (22, 1, 1), 375-499 15 (12, 3, 0), 500-749 48 (46, 2, 0), 750 on 26 (18, 5, 3); sched.rs lines 1-459 19
 (19, 0, 0), 460 on 18 (15, 3, 0): 276 in all, 188 caught, 52 left out, 36 listed. Timeouts are
 hangs the tests catch (a seqlock `load`, `begin` or `store_then` that spins, a create or node path that never
-ends a run, a `wait_flagged` that waits for ever). A second run confirmed every range but support.rs 375-499.
+ends a run, a `wait_flagged` that waits for ever). A second run confirmed every range.
 
 ## Stress
 
