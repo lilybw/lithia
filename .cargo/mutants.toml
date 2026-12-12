@@ -222,4 +222,7 @@ exclude_re = [
     "lifetime/support\\.rs:\\d+:(41|61): replace\\ \\|\\ with\\ \\^\\ in\\ rise_walk$",
     # A node pushed after a lift that was not marked is lifted to nothing: `lift` answers false for a node with no mark.
     "lifetime/support\\.rs:\\d+:84: replace\\ \\&\\ with\\ \\|\\ in\\ lift_marks$",
+    # `settle_one`'s owed-settling bits `OWED_SETTLE | OWED_FALL` and its flags `LIVE | LOOPED` are distinct bits:
+    # `|` and `^` agree.
+    "lifetime/support\\.rs:\\d+:(38|39|56): replace\\ \\|\\ with\\ \\^\\ in\\ settle_one$",
 ]

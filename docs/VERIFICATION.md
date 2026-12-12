@@ -205,10 +205,10 @@ a whole file outran the runners' time limit and, before `LITHIA_MUTANTS_MEMORY_G
 mutant could exhaust a runner. Survivors, as caught by new tests, left out as provably equivalent, listed in
 `known_bugs.md`: drops.rs and op.rs 32 (13, 0, 19); sub_nodes.rs, outputs.rs and access 24 (17, 7, 0); create.rs,
 node.rs and sync.rs 33 (6, 23, 4); run/future.rs 8 (0, 5, 3); support.rs lines 1-249 29 (20, 3, 6), 250-374 24
-(22, 1, 1), 500-749 48 (46, 2, 0), 750 on 26 (18, 5, 3), 375-499 pending; sched.rs lines 1-459 19 (19, 0, 0),
-460 on 18 (15, 3, 0). Timeouts are hangs the tests catch (a seqlock `load`, `begin` or `store_then` that spins,
-a create or node path that never ends a run, a `wait_flagged` that waits for ever). A second run confirmed every
-range but run/future.rs and support.rs 1-374, still running.
+(22, 1, 1), 375-499 15 (12, 3, 0), 500-749 48 (46, 2, 0), 750 on 26 (18, 5, 3); sched.rs lines 1-459 19
+(19, 0, 0), 460 on 18 (15, 3, 0): 276 in all, 188 caught, 52 left out, 36 listed. Timeouts are
+hangs the tests catch (a seqlock `load`, `begin` or `store_then` that spins, a create or node path that never
+ends a run, a `wait_flagged` that waits for ever). A second run confirmed every range but support.rs 375-499.
 
 ## Stress
 
