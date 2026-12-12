@@ -41,7 +41,7 @@ fn a_write_wakes_the_parked_block_it_stops() {
 }
 
 /// Disposal ends a run parked on a future that never wakes it: retiring the node wakes the run,
-/// which finds it gone and drops its future (spec §10.4).
+/// which finds it gone and drops its future (spec §10.3).
 #[test]
 fn disposal_wakes_a_parked_run() {
     check(|| {

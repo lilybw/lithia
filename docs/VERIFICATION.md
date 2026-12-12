@@ -35,10 +35,10 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 91, 54 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
+- Models: 95, 58 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
   and the rest of the sweeps it replaced, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (84 rows, the small models whole and every
-  larger one to a depth bound) takes 15 minutes of one worker; the 60 models of the ci tier hold 5.8 million
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (88 rows, the small models whole and every
+  larger one to a depth bound) takes about 16 minutes of one worker; the 61 models of the ci tier hold 5.6 million
   states in all; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
   minutes).
 - Termination: each model checks the spec without fairness (`Unfair`), the invariant `Progress` (every
@@ -48,8 +48,8 @@ each still fails its own model.
 - Merged steps: three bookkeeping steps of `Scheduling.tla` (the close loop's end, the drain's end, an
   empty first-poll delivery) are taken inside the step before them, a reduction that keeps every
   property and leaves about a fifth of each scheduling model's states.
-- Mutations: 82 rules (S1–S63 but S56, L1–L20), each failing its own model by a named property; every
-  model has at least one. The quick tier catches 70.
+- Mutations: 104 rules (S1–S72 but S56, L1–L35 but L24 and L25), each failing its own model by a named
+  property; every model has at least one. When last counted, at 82 rules, the quick tier caught 70.
 
 ## Loom
 
@@ -66,8 +66,9 @@ scope's live count.
   every ready run a task of its own.
 - Bound: 3 in `ci.yml`, a minute or two on two threads, and 4 in `extended.yml`.
   `LOOM_MAX_PREEMPTIONS` sets it.
-- Determinism: trials and rises walk in an order the graph fixes, support keeps no process-wide state,
-  and tokens that close together close in epoch order. Models running side by side in one process therefore explore the same interleavings.
+- Determinism: trials and rises walk in an order the graph fixes, support's one process-wide counter
+  orders trials by age and only the order of ages is compared, and tokens that close together close in
+  epoch order. Models running side by side in one process therefore explore the same interleavings.
 - Fences: loom treats `SeqCst` accesses as `AcqRel` but checks `SeqCst` fences, so the store-then-load
   handshakes between a count's change and the reads that decide whether to settle use fences (spec §10.1).
 - Reference counts: loom does not see `Arc` counts, so a model that needs an order only they decide, such as
@@ -166,9 +167,9 @@ These make nothing fail, and are harmless:
 ## Mutations
 
 `.github/scripts/mutations.py` keeps each mutation as code, applies it to a copy of the workspace and runs
-the test named for it, which must fail; `--list` names them. W1–W21 cover the protocol, W9 and W11–W15 of
+the test named for it, which must fail; `--list` names them. W1–W23 cover the protocol, W9 and W11–W15 of
 them the walk cut-off, W10 the one-step end, W16–W18 the pruning of an unframed write's waves, W19–W20 the
-changes a run absorbed and W21 a commit's stamp; F1–F5 and F7 the fast path and the runs a `flush` keeps,
+changes a run absorbed, W21 a commit's stamp, W22 a node's reflow of itself and W23 a seed's hold on its entry; F1–F5 and F7 the fast path and the runs a `flush` keeps,
 C1 a reused run control, B1–B2 tokens held inline, S1–S4 counted support (a rise's settling, a writer's marks,
 candidates and scoped nodes), R1–R6 its fences, trials that meet, a rise's walk and the cascade marks that bound it, K1–K3 the wakes that end a
 stopped, retired or freed run, Q1–Q3 the comparator a node takes by default, D1–D2 where drops run and the

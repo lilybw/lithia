@@ -9,3 +9,9 @@ error: a body with outputs emits; `yield` is for a body without them
    |
 14 |         yield 1;
    |         ^^^^^
+
+error: a body with outputs emits; `yield` is for a body without them
+  --> tests/compile_errors/async_and_yield/yield_with_outputs.rs:18:9
+   |
+18 |         yield 2;
+   |         ^^^^^

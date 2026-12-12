@@ -84,7 +84,8 @@ Procs == {<<"W", i>> : i \in 1..Len(Batches)}
             \cup {<<"D", n>> : n \in Disposed}
             \cup {<<"C", n>> : n \in MadeBy(0)}
             \cup (IF Shutdown THEN {<<"S", 1>>} ELSE {})
-NoBodyWrites == \A n \in Node : Targets[n] = {}
+\* No body writes or reflows a node but its own: a node's reflow of itself cuts nothing (spec 7.4, Case W).
+NoBodyWrites == \A n \in Node : Targets[n] \subseteq {n}
 Resilient == FailAny \cup FailAll = {}
 
 ASSUME /\ Creations \subseteq Derived /\ Blocks \subseteq Creations \cap Async /\ Keyed \subseteq {x[2] : x \in CreatedBy}
@@ -119,14 +120,17 @@ NoRun == [on |-> FALSE, sv |-> EmptyF, restart |-> FALSE, replaced |-> FALSE, cx
 NoWait == [x \in Node |-> 0]
 Ready(w) == \A x \in Node : w[x] = 0
 \* fm: the children were counted for its release (framing, a seed or a link opened it); always
-\* TRUE without CutOff.
+\* TRUE without CutOff. hd: held by the seed that framed its children until that seed's process
+\* evaluates the node (Due::FRAMING); no step decides it before.
 NewEntry(w, wr, fo) ==
-    [w |-> w, wr |-> wr, nw |-> 0, ca |-> 0, fo |-> fo, rf |-> FALSE, cut |-> FALSE, rn |-> FALSE, fm |-> TRUE]
+    [w |-> w, wr |-> wr, nw |-> 0, ca |-> 0, fo |-> fo, rf |-> FALSE, cut |-> FALSE, rn |-> FALSE, fm |-> TRUE, hd |-> FALSE]
+\* Decidable: waiting on no parent, not runnable yet, and held by no seed (Entry::is_undecided).
+Undecided(en) == Ready(en.w) /\ ~en.rn /\ ~en.hd
 InitLoc(p) == [n |-> IF p[1] \in {"T", "D", "C"} THEN p[2] ELSE 0, todo |-> IF p[1] = "W" THEN Batches[p[2]] ELSE {},
                ws |-> {}, own |-> 0, out |-> "end", polls |-> 0, first |-> TRUE, live |-> FALSE, held |-> FALSE,
                snap |-> {}, rel |-> {}, cx |-> FALSE, done |-> FALSE, prot |-> FALSE, fl |-> FALSE,
                e |-> 0, par |-> 0, wr |-> {}, dl |-> {}, rr |-> {}, cs |-> {}, blk |-> FALSE, tk |-> {},
-               lw |-> 0, lp |-> FALSE, part |-> {}]
+               lw |-> 0, lp |-> FALSE, part |-> {}, hd |-> {}]
 
 VARIABLES
     clock, version, ranAt, relAt, readAt,
@@ -185,9 +189,10 @@ SeenVer(c, q) == IF Filtered(c, q) THEN Newest(q, EffReads(c, q)) ELSE version[q
 \* The sub-nodes a change of n with stamp t may change: any but none, for a node with sub-nodes.
 SubNodeChangesF == [n \in Node |-> IF SubNodesOf(n) = {} THEN {{}} ELSE (SUBSET SubNodesOf(n)) \ {{}}]
 SubNodeChanges(n) == SubNodeChangesF[n]
-\* sver and schg after changes `cs`, <<node, stamp, sub-nodes>> triples.
+\* sver and schg after changes `cs`, <<node, stamp, sub-nodes>> triples, each sub-node taking its newest
+\* (a node reflowing itself and publishing changes its sub-nodes twice).
 PverAfter(cs) == [x \in AllStamps |-> IF \E y \in cs : y[1] = x[1] /\ x[2] \in y[3]
-                                  THEN (CHOOSE y \in cs : y[1] = x[1] /\ x[2] \in y[3])[2] ELSE sver[x]]
+                                  THEN MaxOf({y[2] : y \in {z \in cs : z[1] = x[1] /\ x[2] \in z[3]}}) ELSE sver[x]]
 PchgAfter(cs) == schg \cup {y \in cs : y[3] # {}}
 \* A change of q at stamp t that c sees: one to a sub-node it reads, or any for a child reading all.
 SeesChange(c, q, t) == ~Filtered(c, q) \/ \E y \in schg : y[1] = q /\ y[2] = t /\ y[3] \cap EffReads(c, q) # {}
@@ -371,8 +376,14 @@ RECURSIVE DecideAll(_, _, _, _)
 DecideAll(n, es, s, w) ==
     IF es = <<>> THEN <<s, w>>
     ELSE LET e == Head(es)
-             r == IF e \in DOMAIN s.ent /\ Ready(s.ent[e].w) /\ ~s.ent[e].rn THEN Decide(n, e, s, w) ELSE <<s, w>>
+             r == IF e \in DOMAIN s.ent /\ Undecided(s.ent[e]) THEN Decide(n, e, s, w) ELSE <<s, w>>
          IN DecideAll(n, Tail(es), r[1], r[2])
+
+\* evaluate's first step: n's record with the holds p's seeds took on its entries lifted.
+Lifted(p, n) ==
+    LET H == {y[2] : y \in {z \in loc[p].hd : z[1] = n}}
+    IN [NS(n) EXCEPT !.ent = [x \in DOMAIN ent[n] |-> IF x \in H THEN [ent[n][x] EXCEPT !.hd = FALSE] ELSE ent[n][x]]]
+Unheld(p, n) == [loc EXCEPT ![p].hd = {z \in @ : z[1] # n}]
 
 RECURSIVE SettleAll(_, _, _, _)
 SettleAll(n, es, s, w) ==
@@ -435,9 +446,10 @@ WrittenBy(es, n) == {t \in Node : \E a \in UNION {Line(e) : e \in es} : <<n, t>>
 
 \* deliver_into (protocol/deliver.rs): the writes and reflows `ws` into the epochs of `tg` (<<epoch,
 \* writers>> pairs), routed with `wr` added: frames from each written source, a seed on each reflowed
-\* derived node, then the sources' releases and the reflowed nodes' evaluation. An async source block
-\* is written and reflowed like a source. Seeds of first runs and of reclaimed nodes' reruns (`cs`,
-\* <<node, kind>> pairs) carry the writers with the writer removed, and their nodes are evaluated.
+\* derived node but a run's own (SelfOf), then the sources' releases and the reflowed nodes'
+\* evaluation. An async source block is written and reflowed like a source. Seeds of first runs and of
+\* reclaimed nodes' reruns (`cs`, <<node, kind>> pairs) carry the writers with the writer removed, and
+\* their nodes are evaluated.
 Wrote(ws) == {x \in ws : x[1] \in Sources \cup Blocks}
 Reflowed(ws) == {x \in ws : x[1] \in Derived \ Blocks}
 DelivFrIn(ws, tg, cs) == UNION {{<<x[1], c, y[1]>> : c \in KidsIn(x[1], x[2], cs)} : x \in Wrote(ws), y \in tg}
@@ -448,6 +460,16 @@ DelivCr(cs, tg, wr) == {[n |-> x[1], e |-> y[1], ca |-> 0, wr |-> y[2] \ wr, k |
 DelivPlan(ws, tg, wr) == {[f |-> x[1], e |-> y[1], ca |-> x[2], wr |-> y[2] \cup wr] : x \in Wrote(ws), y \in tg}
 DelivEv(ws, tg) == {<<x[1], y[1]>> : x \in Reflowed(ws), y \in tg}
 DelivCrEv(cs, tg) == {<<x[1], y[1]>> : x \in cs, y \in tg}
+\* reruns_on_reflow (protocol/deliver.rs): a run's delivery of `ws`, its node n's own reflow among them
+\* (n reflowed from its own body, spec 7.4 Case W), delivers that reflow as a source's write: n's
+\* children are framed and released with its stamp, on the chain with n added; n is neither seeded nor
+\* evaluated, so it does not rerun. Its other reflows are seeded as above.
+SelfOf(ws, n) == {x \in Reflowed(ws) : x[1] = n}
+Others(ws, n) == ws \ SelfOf(ws, n)
+SelfFr(ws, tg, n) == {<<n, c, y[1]>> : c \in Children(n), x \in SelfOf(ws, n), y \in tg}
+SelfPlan(ws, tg, n) == {[f |-> n, e |-> y[1], ca |-> x[2], wr |-> y[2] \cup {n}] : x \in SelfOf(ws, n), y \in tg}
+\* The stamp of n's own reflow in `ws`, 0 if none.
+SelfCa(ws, n) == IF SelfOf(ws, n) = {} THEN 0 ELSE (CHOOSE x \in SelfOf(ws, n) : TRUE)[2]
 
 \* link (protocol/link.rs): a new node opens an entry, with one token, in each epoch a parent still owes
 \* a release in; it waits on each parent that owes it there, once.
@@ -592,8 +614,10 @@ FrameStep(p) ==
 \* seed, seed_reflow (protocol/propagate.rs): a survivor's forced rerun, a derived node's reflow, a new
 \* node's first run (which ends its wait for its seed) or a reclaimed node's rerun, cut if its writer is
 \* on the chain; a new entry frames the node's children, and an uncounted one is upgraded as in
-\* FrameStep. Under CutOff, an unframed wave of the node's chain root in e is framed again in this
-\* delivery (reframe_for_seed).
+\* FrameStep. An entry whose children it frames is held (hold) until p evaluates the node: framing
+\* comes after the node's lock, and a run another step decided would release them before they wait.
+\* Under CutOff, an unframed wave of the node's chain root in e is framed again in this delivery
+\* (reframe_for_seed).
 SeedStep(p) ==
     /\ pc[p] \in FramePC
     /\ \E x \in sd[p] :
@@ -604,32 +628,36 @@ SeedStep(p) ==
                                   !.wr = @ \cup x.wr, !.cut = @ \/ n \in x.wr, !.fm = TRUE]
             counted == (RunOwes(s, e) \/ InhOwes(s, e)) /\ OwedFm(s, e)
             kids == {<<n, c, e>> : c \in Children(n)}
+            hold == ~counted /\ kids # {}
+            Hold == IF hold THEN [loc EXCEPT ![p].hd = @ \cup {<<n, e>>}] ELSE loc
         IN /\ sd' = [sd EXCEPT ![p] = @ \ {x}]
            /\ uw' = uw \ RS
            /\ plan' = [plan EXCEPT ![p] = @ \cup {[f |-> w.s, e |-> e, ca |-> w.ca, wr |-> {}] : w \in RS}]
            /\ LET again == UNION {{<<w.s, c, e>> : c \in Kids(w.s, w.ca)} : w \in RS} IN
               IF n \in ghost
-              THEN UNCHANGED <<ent, run, inh, own, sub, scope, fr, unseeded>>
+              THEN UNCHANGED <<ent, run, inh, own, sub, scope, fr, unseeded, loc>>
               ELSE /\ unseeded' = IF x.k = "first" THEN unseeded \ {n} ELSE unseeded
                    /\ IF e \in DOMAIN s.ent /\ s.ent[e].fm
                       THEN /\ ent' = [ent EXCEPT ![n][e] = Mod(@)]
                            /\ fr' = [fr EXCEPT ![p] = @ \cup again]
-                           /\ UNCHANGED <<run, inh, own, sub, scope>>
+                           /\ UNCHANGED <<run, inh, own, sub, scope, loc>>
                       ELSE IF e \in DOMAIN s.ent
                       \* Decided again once its children are framed, so no run releases them before.
-                      THEN /\ ent' = [ent EXCEPT ![n][e] = [Mod(@) EXCEPT !.rn = FALSE]]
+                      THEN /\ ent' = [ent EXCEPT ![n][e] = [Mod(@) EXCEPT !.rn = FALSE, !.hd = hold]]
                            /\ Upgrade(n, e, s)
                            /\ fr' = [fr EXCEPT ![p] = @ \cup again \cup (IF counted THEN {} ELSE kids)]
+                           /\ loc' = Hold
                            /\ UNCHANGED <<own, sub, scope>>
                       ELSE LET si == SubInc(sub, scope, e, epPar)
-                           IN /\ ent' = [ent EXCEPT ![n] = Put(@, e, Mod(NewEntry(NoWait, {}, FALSE)))]
+                           IN /\ ent' = [ent EXCEPT ![n] = Put(@, e, [Mod(NewEntry(NoWait, {}, FALSE)) EXCEPT !.hd = hold])]
+                              /\ loc' = Hold
                               /\ Upgrade(n, e, s)
                               /\ own' = [own EXCEPT ![e] = @ + 1]
                               /\ sub' = si[1] /\ scope' = si[2]
                               /\ fr' = [fr EXCEPT ![p] = @ \cup again \cup (IF counted THEN {} ELSE kids)]
     /\ UNCHANGED <<timeV, queued, nodeX, epOn, epPar, settled, wlog, hooks, nextE>>
     /\ UNCHANGED <<rl, sp, hk, cl, cd, ev, rs, spawned, suppIn, undelivered, hookFree, anomaly, glitch>>
-    /\ UNCHANGED <<lifeV, made, linkAt, started, undecided, refreshDue, srcV, pc, loc>>
+    /\ UNCHANGED <<lifeV, made, linkAt, started, undecided, refreshDue, srcV, pc>>
 
 \* The whole region is framed and seeded: the delivery's own releases and evaluations start.
 FrameEnd(p) ==
@@ -652,7 +680,8 @@ FrameEnd(p) ==
     /\ UNCHANGED <<timeV, nodeV, epOn, epPar, own, sub, settled, wlog, nextE, fr, cl, cd, sd, rs>>
     /\ UNCHANGED <<suppIn, undelivered, hookFree, glitch, uw, lifeV, newV, loc>>
 
-\* release_children (protocol/propagate.rs), one child under its lock; or evaluate, for a seeded node.
+\* release_children (protocol/propagate.rs), one child under its lock; or evaluate, for a seeded node,
+\* which first lifts the holds p's seeds took on its entries.
 \* An uncounted release takes no wait: it merges into an entry the child has in e, or opens one if it
 \* carries a change newer than the child's last run start, a change older than it while a run or
 \* handover of the child still owes an epoch or the child's version is newer than the change (its last
@@ -666,15 +695,16 @@ ReleaseStep(p) ==
         \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
         LET c == m.t  e == m.e IN \E w0 \in {[WK(p) EXCEPT !.rl = @ \ {m}]} :
         IF m.f = 0
-        THEN \E r \in {DecideAll(c, SetToSeq(DOMAIN ent[c]), NS(c), w0)} :
-             SetNS(c, r[1]) /\ SetWKD(p, r[2], scope, own) /\ UNCHANGED <<own, sub>>
+        THEN \E r \in {DecideAll(c, SetToSeq(DOMAIN ent[c]), Lifted(p, c), w0)} :
+             /\ SetNS(c, r[1]) /\ SetWKD(p, r[2], scope, own) /\ UNCHANGED <<own, sub>>
+             /\ loc' = Unheld(p, c)
         ELSE IF m.cn /\ e \in DOMAIN ent[c] /\ ent[c][e].w[m.f] > 0
         THEN LET en == ent[c][e]
                  wr2 == en.wr \cup m.wr
                  en2 == [en EXCEPT !.w[m.f] = @ - 1, !.wr = wr2, !.nw = Max(@, Seen(c, m.f, m.ca)), !.cut = @ \/ c \in wr2]
                  s2 == [NS(c) EXCEPT !.ent[e] = en2]
-             IN \E r \in {IF Ready(en2.w) THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>} :
-                SetNS(c, r[1]) /\ SetWKD(p, r[2], scope, own) /\ UNCHANGED <<own, sub>>
+             IN \E r \in {IF Undecided(en2) THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>} :
+                SetNS(c, r[1]) /\ SetWKD(p, r[2], scope, own) /\ UNCHANGED <<own, sub, loc>>
         ELSE IF ~m.cn /\ (e \in DOMAIN ent[c] \/ Opens(c, m))
         THEN LET new == e \notin DOMAIN ent[c]
                  s0 == NS(c)
@@ -682,15 +712,16 @@ ReleaseStep(p) ==
                  wr2 == en.wr \cup m.wr
                  en2 == [en EXCEPT !.wr = wr2, !.nw = Max(@, Seen(c, m.f, m.ca)), !.cut = @ \/ c \in wr2]
                  s2 == [s0 EXCEPT !.ent = Put(@, e, en2)]
-             IN \E r \in {IF Ready(en2.w) /\ ~en2.rn THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>},
+             IN \E r \in {IF Undecided(en2) THEN Decide(c, e, s2, w0) ELSE <<s2, w0>>},
                    si \in {SubInc(sub, scope, e, epPar)},
                    ow \in {IF new THEN [own EXCEPT ![e] = @ + 1] ELSE own} :
                 /\ SetNS(c, r[1]) /\ SetWKD(p, r[2], IF new THEN si[2] ELSE scope, ow)
                 /\ own' = ow
                 /\ sub' = IF new THEN si[1] ELSE sub
+                /\ UNCHANGED loc
         ELSE /\ SetWKD(p, w0, scope, own)
-             /\ UNCHANGED <<nodeV, own, sub>>
-    /\ UNCHANGED <<timeV, epOn, epPar, settled, wlog, nextE, fr, plan, cd, sd, ev, lifeV, newV, loc>>
+             /\ UNCHANGED <<nodeV, own, sub, loc>>
+    /\ UNCHANGED <<timeV, epOn, epPar, settled, wlog, nextE, fr, plan, cd, sd, ev, lifeV, newV>>
     /\ UNCHANGED <<suppIn, undelivered, hookFree, glitch, uw>>
 
 \* drain's resumes (protocol/work.rs queue_if_runnable): a gated node with work left is queued again.
@@ -1073,7 +1104,8 @@ T_Poll(p) ==
             /\ idle => ~chg /\ wr = {} /\ out = "end"
             /\ k = 0 \/ clock + k <= MaxClock
             /\ clock' = clock + k - (IF lands THEN 1 ELSE 0)
-            /\ version' = [x \in Node |-> IF x \in wr THEN St(x) ELSE IF x = n /\ mine > 0 THEN mine ELSE version[x]]
+            \* A node reflowing itself publishes after the reflow's stamp (Case W).
+            /\ version' = [x \in Node |-> IF x = n /\ mine > 0 THEN mine ELSE IF x \in wr THEN St(x) ELSE version[x]]
             /\ readAt' = IF lands THEN Landed(n) ELSE readAt
             \* A landed item's sub-nodes are stamped with it, in T_Stamp.
             /\ LET cs == {<<t, St(t), SubNodesOf(t)>> : t \in wr} \cup (IF mine > 0 THEN {<<n, mine, pch>>} ELSE {})
@@ -1081,7 +1113,8 @@ T_Poll(p) ==
             /\ mine = 0 => pch = CHOOSE x \in SubNodeChanges(n) : TRUE
             /\ undelivered' = undelivered \cup {<<t, St(t)>> : t \in wr}
                                 \cup (IF mine > 0 /\ ~loc[p].first THEN {<<n, mine>>} ELSE {})
-            /\ reflowAt' = [x \in Node |-> IF x \in wr /\ x \in Derived \ Blocks THEN St(x) ELSE reflowAt[x]]
+            \* Its own reflow does not rerun it (Case W): no reflowAt for n.
+            /\ reflowAt' = [x \in Node |-> IF x \in wr /\ x \in Derived \ Blocks /\ x # n THEN St(x) ELSE reflowAt[x]]
             /\ killed' = killed \cup (wr \cap Stops)
             /\ run' = [x \in Node |-> IF x \in wr /\ x \in Stops /\ run[x].on THEN [run[x] EXCEPT !.cx = TRUE] ELSE run[x]]
             \* Items from a superseded run are discarded (3.6), and the emits in them (3.7 rule 2).
@@ -1200,10 +1233,10 @@ T_Rec(p) ==
        \E ch \in {schg \cup {<<x, t, StatusStamps>> : x \in TS}}, wt \in {Raised(ws, TS, t)} :
             /\ TellAt(TS, t)
             /\ wlog' = [e \in Epoch |-> IF \E y \in snap : y[1] = e THEN wlog[e] \cup {<<n, x[1]>> : x \in ws} ELSE wlog[e]]
-            /\ fr' = [fr EXCEPT ![p] = DelivFrIn(wt, snap, ch)]
-            /\ sd' = [sd EXCEPT ![p] = DelivSd(ws, snap, {n}) \cup DelivCr(cs, snap, {n})]
-            /\ plan' = [plan EXCEPT ![p] = DelivPlan(wt, snap, {n})]
-            /\ ev' = [ev EXCEPT ![p] = DelivEv(ws, snap) \cup DelivCrEv(cs, snap)]
+            /\ fr' = [fr EXCEPT ![p] = DelivFrIn(wt, snap, ch) \cup SelfFr(ws, snap, n)]
+            /\ sd' = [sd EXCEPT ![p] = DelivSd(Others(ws, n), snap, {n}) \cup DelivCr(cs, snap, {n})]
+            /\ plan' = [plan EXCEPT ![p] = DelivPlan(wt, snap, {n}) \cup SelfPlan(ws, snap, n)]
+            /\ ev' = [ev EXCEPT ![p] = DelivEv(Others(ws, n), snap) \cup DelivCrEv(cs, snap)]
             /\ undelivered' = undelivered \ ws
             /\ pc' = [pc EXCEPT ![p] = "t_frame"]
     /\ UNCHANGED <<version, ranAt, relAt, readAt, nodeV, epOn, epPar, own, sub, settled, hooks, scope, nextE>>
@@ -1220,7 +1253,11 @@ ChildDelTo(p, es, ws, cs, stamp, st, go, none, ch) ==
         New(x) == x >= nextE /\ x < nextE + cnt
         Of(x) == S[x - nextE + 1]
         kids == [i \in 1..cnt |-> nextE + i - 1]
-        item == stamp > 0 \/ st
+        \* n's own reflow is released with its item, if any, which is newer: one frame and one release.
+        item == stamp > 0 \/ st \/ SelfOf(ws, n) # {}
+        ica == Max(stamp, SelfCa(ws, n))
+        sw == IF SelfOf(ws, n) # {} THEN {n} ELSE {}
+        wo == Others(ws, n)
     IN \E tg \in {{<<kids[i], S[i][2]>> : i \in 1..cnt}}, si \in {SubIncAll(sub, scope, [i \in 1..cnt |-> S[i][1]], epPar)} :
        IF (ws = {} /\ cs = {} /\ ~item) \/ cnt = 0
        THEN /\ pc' = [pc EXCEPT ![p] = none]
@@ -1239,10 +1276,10 @@ ChildDelTo(p, es, ws, cs, stamp, st, go, none, ch) ==
             /\ wlog' = [x \in Epoch |-> IF New(x) THEN {<<n, y[1]>> : y \in ws} ELSE wlog[x]]
             /\ fr' = [fr EXCEPT ![p] = DelivFrIn(ws, tg, ch)
                          \cup (IF item THEN {<<n, c, kids[i]>> : c \in Children(n), i \in 1..cnt} ELSE {})]
-            /\ sd' = [sd EXCEPT ![p] = DelivSd(ws, tg, {n}) \cup DelivCr(cs, tg, {n})]
+            /\ sd' = [sd EXCEPT ![p] = DelivSd(wo, tg, {n}) \cup DelivCr(cs, tg, {n})]
             /\ plan' = [plan EXCEPT ![p] = DelivPlan(ws, tg, {n})
-                         \cup (IF item THEN {[f |-> n, e |-> kids[i], ca |-> stamp, wr |-> S[i][2]] : i \in 1..cnt} ELSE {})]
-            /\ ev' = [ev EXCEPT ![p] = DelivEv(ws, tg) \cup DelivCrEv(cs, tg)]
+                         \cup (IF item THEN {[f |-> n, e |-> kids[i], ca |-> ica, wr |-> S[i][2] \cup sw] : i \in 1..cnt} ELSE {})]
+            /\ ev' = [ev EXCEPT ![p] = DelivEv(wo, tg) \cup DelivCrEv(cs, tg)]
             /\ pc' = [pc EXCEPT ![p] = go]
             /\ UNCHANGED <<settled, hooks, anomaly>>
 ChildDel(p, es, ws, cs, stamp, st, ch) == ChildDelTo(p, es, ws, cs, stamp, st, "t_frame", "t_mark", ch)
@@ -1409,28 +1446,32 @@ H_Seed(p) ==
     /\ LET n == loc[p].n  e == loc[p].e  wr == loc[p].wr \ {n} IN
        \E s \in {NS(n)} :
        IF n \in ghost
-       THEN UNCHANGED <<ent, own, sub, scope, fr>>
+       THEN UNCHANGED <<ent, own, sub, scope, fr, loc>>
        ELSE IF e \in DOMAIN s.ent
        THEN /\ ent' = [ent EXCEPT ![n][e].fo = TRUE, ![n][e].wr = @ \cup wr]
-            /\ UNCHANGED <<own, sub, scope, fr>>
-       ELSE LET owes == RunOwes(s, e) \/ InhOwes(s, e) IN
+            /\ UNCHANGED <<own, sub, scope, fr, loc>>
+       ELSE LET owes == RunOwes(s, e) \/ InhOwes(s, e)
+                hold == ~owes /\ Children(n) # {}
+            IN
             \E si \in {SubInc(sub, scope, e, epPar)} :
-               /\ ent' = [ent EXCEPT ![n] = Put(@, e, NewEntry(NoWait, wr, TRUE))]
+               /\ ent' = [ent EXCEPT ![n] = Put(@, e, [NewEntry(NoWait, wr, TRUE) EXCEPT !.hd = hold])]
                /\ own' = [own EXCEPT ![e] = @ + 1]
                /\ sub' = si[1] /\ scope' = si[2]
                /\ fr' = [fr EXCEPT ![p] = IF owes THEN {} ELSE {<<n, c, e>> : c \in Children(n)}]
+               /\ loc' = IF hold THEN [loc EXCEPT ![p].hd = {<<n, e>>}] ELSE loc
     /\ pc' = [pc EXCEPT ![p] = "h_frame"]
     /\ UNCHANGED <<timeV, run, inh, queued, nodeX, epOn, epPar, settled, wlog, hooks, nextE>>
-    /\ UNCHANGED <<plan, rl, sp, hk, cl, cd, sd, ev, rs, miscV, lifeV, newV, loc>>
+    /\ UNCHANGED <<plan, rl, sp, hk, cl, cd, sd, ev, rs, miscV, lifeV, newV>>
 
-\* evaluate: decide every ready entry not yet runnable.
+\* evaluate: lift the seed's hold, then decide every ready entry not yet runnable.
 H_Eval(p) ==
     /\ pc[p] = "h_eval"
     \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
     /\ LET n == loc[p].n IN
-       \E r \in {DecideAll(n, SetToSeq(DOMAIN ent[n]), NS(n), WK(p))} : SetNS(n, r[1]) /\ SetWK(p, r[2])
+       \E r \in {DecideAll(n, SetToSeq(DOMAIN ent[n]), Lifted(p, n), WK(p))} :
+          SetNS(n, r[1]) /\ SetWK(p, r[2]) /\ loc' = Unheld(p, n)
     /\ pc' = [pc EXCEPT ![p] = "h_drain"]
-    /\ UNCHANGED <<timeV, epV, fr, plan, cd, sd, ev, miscV, lifeV, newV, loc>>
+    /\ UNCHANGED <<timeV, epV, fr, plan, cd, sd, ev, miscV, lifeV, newV>>
 
 -----------------------------------------------------------------------------
 (* Disposal (lifetime/dispose.rs): the node and every descendant with no   *)
@@ -1649,6 +1690,12 @@ ResilienceConsistent ==
 \* When the scope's count is zero, every reflowed node has run since its last reflow.
 ReflowRan == scope = 0 => \A n \in Derived \cap Live : ~byPar[n] =>
     reflowAt[n] <= ranAt[n] \/ <<n, reflowAt[n]>> \in undelivered
+
+\* A cut needs a write cycle (spec 7.4): every cut decided or queued names, on its chain, a writer whose
+\* body writes or reflows a node other than itself, at or above the cut node; a reflow of a node from its
+\* own body cuts nothing (Case W).
+CutsNeedCycles == \A h \in (UNION {hk[p] : p \in Procs}) \cup (UNION {hooks[e] : e \in Epoch}) :
+    \E m \in h.wr : \E t \in Targets[m] \ {m} : h.n \in {t} \cup Desc(t)
 
 \* A run holds its epochs open until a poll that does not yield: flush waits for a generator's items.
 YieldsHeld == \A p \in Procs : p[1] = "T" /\ loc[p].live /\ loc[p].held /\ loc[p].n \notin ghost => scope > 0

@@ -7,8 +7,8 @@ Two TLA+ specifications of the engine, checked by TLC on the small graphs in [`m
 
 - [`Scheduling.tla`](Scheduling.tla): the scheduling protocol (design spec §6.3, §7.2–7.4, §8, §9,
   §10.4, §11.3, §11.4);
-- [`Lifetimes.tla`](Lifetimes.tla): node lifetimes, support, sweeps, keyed nodes and disposal
-  (§10.1–10.5).
+- [`Lifetimes.tla`](Lifetimes.tla): node lifetimes, support (counted per node; the sweeps it replaced
+  stay as a record), keyed nodes and disposal (§10.1–10.5).
 
 Each step is one lock section or one atomic operation of the engine; in `Scheduling.tla`, three steps of
 a process's own bookkeeping, which no other process can tell apart from the step before them, are taken
@@ -32,12 +32,24 @@ reached that bound without an error or finished the search, whose figures it the
 - outside writers, each delivering one batch as a root epoch: it writes the sources in it and
   reflows the derived nodes in it;
 - run tasks (`Slots` per node): starting a run, polling its body (which may write or reflow its
-  targets, change its value or not, suspend to poll again, yield an item as a generator, or panic),
+  targets, its own node among them, change its value or not, suspend to poll again, yield an item as a
+  generator, or panic),
   the poll's delivery, releasing or handing over its epochs, supersession, protection of a replacement
   run and its end at a generator's yield, and the fast path's task boundaries;
 - cut reruns, started when their epoch settles;
 - framing, seeding reflowed nodes, releases, deciding and settling entries, counted waits, and the
   epoch tree's token accounting;
+- a seed's hold (`Due::FRAMING` in `graph/sched.rs`): a seed that frames its node's children marks the
+  node's entry (`hd`), which no step decides (`Undecided`) until the seeding process evaluates the node
+  and lifts the holds its seeds took on it (`Lifted`); a delivery or a cut rerun frames after the
+  node's lock, so without the hold another step's evaluation could start a run that releases the
+  children first;
+- a node reflowed from its own body (spec 7.4, Case W; `reruns_on_reflow` in `protocol/deliver.rs`): its
+  run's delivery takes the reflow as a source's write, framing the node's children and releasing them
+  with the reflow's stamp, beside the poll's item if it has one (one release, with the newer stamp, in a
+  later poll's child epochs); the node is neither seeded nor evaluated, so it is not cut and does not
+  rerun for it, and its value is published after the reflow's stamp. Other reflows are seeded. Only the
+  `MCSelfReflow…` models have a node among its own `Targets`;
 - panics and resilience: only the current run fails its node, a child fails through its parents when
   its resilience gives way, when its entry becomes ready or its run would start, and recovers (rerun or
   restored) once they no longer fail it;
@@ -178,7 +190,8 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `ResilienceConsistent` | When the scope's count is zero and no failure is still to be delivered, a node is failed through its parents exactly when its resilience gives way to their failures. |
 | `WholeTogether` | A `batches = WHOLE` node's run, started below the bound, leaves no entry of it waiting. |
 | `CreatorFirst` | A created node's run never starts while its creator may still replace or keep it. |
-| `ReflowRan` | When the scope's count is zero, every reflowed node has run since its last reflow. |
+| `ReflowRan` | When the scope's count is zero, every reflowed node has run since its last reflow; a node's reflow of itself from its body asks no run of it. |
+| `CutsNeedCycles` | Every cut decided or queued names, on its chain, a writer whose body writes or reflows a node other than itself, at or above the cut node: a cut needs a write cycle, and a node reflowed from its own body is not cut (7.4, Case W). |
 | `YieldsHeld` | A run holds its epochs open until a poll that does not yield, so `flush` waits for a generator's items. |
 | `GhostsRetired` | A retired ghost never has an entry, a handover, a run or a queued run again. |
 | `SurvivorsRerun` | When the scope's count is zero, every survivor of a disposal has run since. |
@@ -197,6 +210,12 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `Terminates` | Under weak fairness, every behaviour reaches a state with no work left. Checked as `Progress` and `Acyclic` together, which imply it. |
 | `Progress` | Every state is quiet or has a step some process's weak fairness forces (`ENABLED <<ProcNext(p)>>_vars`; `Tell` is not fair, so it does not count). |
 | `Acyclic` | Under `Unfair`, the spec without fairness, no behaviour changes the state forever: the state graph has no cycle. With `Progress`, a fair behaviour ends, in a quiet state. |
+
+"Without writes from bodies" (`NoBodyWrites`) leaves out a node's reflow of itself from its body,
+which cuts nothing, so `AbsorbedReleased` and `NoGlitch` are checked in the `MCSelfReflow…` models
+too. `CutsNeedCycles` runs on those and on every model with a body that writes or reflows
+(`MCWriteBack`, `MCCutAsync`, `MCBinding`, `MCSharedTarget`, `MCReflowBack`, `MCCutWriteBack`, `MCCutReflow`,
+`MCSubNodesReachReflow`, `MCSubNodesReachToldBody`), and holds there.
 
 ### Models
 
@@ -217,6 +236,10 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `MCReflow` | A write to a source and a reflow of the async node below it: the node reruns, a run already under way is waited for, and the child sees the reflow as a change. | 220 005 |
 | `MCReflowSync` | The same with a synchronous middle node: a reflow reaching it while its run is in flight waits for that run, which ends at its first poll in one step and must start a follow-up run. | 12 135 |
 | `MCReflowBack` | A child whose body reflows its parent (Case P with a reflow): the parent reruns on the child's chain, and the child, cut, reruns once the epoch settles. | 206 |
+| `MCSelfReflow` | A node whose body reflows itself (Case W), over a source, and a join of it and a second source, under a write of each: the join reruns for the reflow, and the node is neither cut nor rerun by it. | 22 152 |
+| `MCSelfReflowAsync` | The same node async, polling twice, over a chain: a reflow of itself in a later poll reaches its child through child epochs, with the poll's item or alone. | 1 680 |
+| `MCReflowTwice` | Two writers reflow one derived node with a child: each seed holds the node's entry until it has framed the child, whichever delivery evaluates the node first. | 14 429 |
+| `MCCutAsync` | An async body writes its own parent (Case P) in each of two polls, beside a join: the writer is cut in the epoch it serves and in its later poll's child epoch, and the two cut reruns overlap each other and its run. | 55 596 |
 | `MCDispose` | Disposing of a node a write reaches: its run is torn down, the child it fails (`disposed = FAIL`, `resilience = NONE`) fails, and the other survivor reruns. | 39 329 |
 | `MCCreate` | A node created from outside below an async node a write reaches (Case N): its entries in the epochs its parent still owes wait for its seed, and it runs its first run. | 56 240 |
 | `MCCreateFramed` | The same with its parent under `batches = WHOLE`, so the source's region is not solo and the write is framed: the new node's entries wait on the counted obligations its parent still owes. | 20 065 |
@@ -230,7 +253,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `MCCutChild` | Case N with one parent: the created node's parent is still to be reached by the wave, and its seed lands in the wave's epoch. | 434 |
 | `MCCutKeyed` | A keyed node in the region, reclaimed with new captures by the run of a second write: its refresh seed frames the wave again. | 1 843 017 |
 | `MCCutWriteBack` | A body in the region writes the region's source again, framing the epoch over the wave's uncounted work. | 246 |
-| `MCCutReflow` | A body reflows a node of the region in the wave's epoch. | 14 390 |
+| `MCCutReflow` | A body reflows a node of the region in the wave's epoch. | 13 818 |
 | `MCCutAbsorb` | A source and its reader under three writes: a run for the first reads the second and the third supersedes it, so the second's uncounted release finds its change in the handover. | 98 446 |
 | `MCLanding` | `MCCutChain` with `Landing` on: a run of the reader may read the second write while it lands, before its stamp. | 11 202 |
 | `MCCutFail` | A node that may panic over a child under `resilience = NONE` and a grandchild under `PARTIAL`, under two writes: an uncounted release still tells them. | 4 145 |
@@ -250,7 +273,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `MCSubNodesReachLink` | `MCCutOutside` with sub-nodes and `ParentFilter`: a source with two sub-nodes, a reader of each and their join, created from outside while an unframed write's wave is on its way, which the link frames again through the readers it reached. | 277 236 |
 | `MCSubNodesReachTold` | `MCSubNodesReach` with a source that tells, read through one value sub-node and its status by one child and through the other by the second: a framed write whose delivery told reaches every child, one that told nothing only the readers of what it changed. | 17 297 |
 | `MCSubNodesReachToldBody` | The source of `MCSubNodesReachTold` written by a body (a child of a second source): the run's delivery tells first, or filters. | 912 |
-| `MCSubNodesReachReflow` | `MCCutReflow` with sub-nodes and `ParentFilter`: a reader of the second sub-node reflows the reader of the first in the epoch of an unframed write that reached only it, and the seed frames the wave again through that write's readers alone. | 14 842 |
+| `MCSubNodesReachReflow` | `MCCutReflow` with sub-nodes and `ParentFilter`: a reader of the second sub-node reflows the reader of the first in the epoch of an unframed write that reached only it, and the seed frames the wave again through that write's readers alone. | 14 270 |
 | `MCSubNodesToldAsync` | An async node with one sub-node that tells, whose runs suspend: a reader of its status stamp and a reader of its value and status stamp. | 110 908 |
 | `MCOutputsFeed` | A feed with two outputs, created from outside, and a reader of each, under a write to one output: the block keeps running and emitting, and each write or item reruns only the readers of what it names. | 613 346 |
 | `MCOutputsWhole` | A derived node with two outputs over a source, and a reader of both, under two racing writes: each run's emits publish as one item, a superseded run's are discarded, and a reader's run that may have read part of an item is never its last. | 45 073 |
@@ -608,6 +631,65 @@ feed's item naming it are ordered by their commits, each one step (under the nod
 engine): the later is kept, and an item publishes at the end of the poll that made it, so a write that
 lands while that poll runs, or before the block's first poll, is replaced by its emit. A write that
 commits after the item is kept until the next emit.
+
+A node reflowed from its own body (2026-12-12, spec 7.4 Case W) was seeded like any reflowed derived
+node: its own writer was on the chain, so the seed was cut and the node reran once its epoch settled.
+The engine now delivers such a reflow as a source's write (`reruns_on_reflow`): the node's children are
+framed and released with the reflow's stamp, and the node is neither seeded nor evaluated. The models
+follow; no earlier model has a node among its own `Targets`, so every count holds. In
+`MCSelfReflowAsync` the reflow of a later poll goes out through the poll's child epochs, in the release
+of the poll's item when it has one, with the newer stamp. Undoing the rule:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A node reflowed from its own body reruns only its children | `CutsNeedCycles` | `MCSelfReflow`, `MCSelfReflowAsync` | 926, 106; 1-2 s |
+
+The children reran under the old rule too, through the cut entry's settling, so the extra cut and the
+node's cut rerun are all that tells the rules apart: with `CutsNeedCycles` off and a hook slot to rerun
+in, `MCSelfReflow` passes undone (36 248 states). `MCSelfReflowAsync` undone, with two hook slots and
+four epochs, failed `NoStuckWait` (4 417 states, depth 40): the cut rerun started while the node's first
+run was still polling. That was the engine fault below, not this rule's; with the seed's hold it passes
+undone but for `CutsNeedCycles` (51 141 states, depth 84). Taking the reflow out of the first poll's
+delivery fails `ScopeConsistent` on both models, and `AbsorbedReleased` on `MCSelfReflow` without it;
+taking it out of a later poll's, or releasing the item there without the reflow's stamp, fails
+`ScopeConsistent` on `MCSelfReflowAsync`.
+
+A seed's entry could be decided before the seed had framed its node's children (2026-12-12, spec 7.2,
+Framing). `MCWriteBack` with its writer async, polling twice (`MaxPolls = 2`, `MaxEpochs = 5`), failed
+`NoStuckWait` at depth 61 (27 958 states), on the rc.3 candidate and before the self-reflow change
+alike; no model had an async cut writer. The writer is cut in the epoch it serves (1) and, after its
+second poll writes again, in that poll's child epoch (2), so two cut reruns of it wait on two epochs.
+Epoch 2 settles first: its rerun H1 seeds the writer in epoch 3 and frames its child there. Epoch 1
+settles: H2 seeds it in epoch 4, opening the entry under the writer's lock, and is to frame the child
+next. H1 evaluates the writer and decides every ready entry, epoch 4's among them; the run started for
+both ends at its first poll and releases the child in 3 and 4; in 4 the child has no entry yet, so that
+release is ignored. H2 then frames the child in 4, waiting on a release that has gone: epoch 4 never
+settles. The engine takes these steps: `rerun_cut` (`protocol/propagate.rs`) calls `seed`, which opens
+the entry in one section of the node's lock and calls `frame` after releasing it, then `evaluate`, which
+decides every entry with no waits that is not runnable; `decide` queues a run, `start_run` takes the
+runnable entries, `end_first_poll` releases the subscribers, and `release_children` ignores a counted
+release that finds no entry. Nothing in the engine kept another step's `evaluate` out of that window, so
+a `flush` could hang. Cut reruns are one way in: two outside writers reflowing one derived node do the
+same in 16 steps (`MCReflowTwice` without the fix, 1 418 states), as does any delivery that seeds a node
+another step evaluates, and the loom model `concurrent_reflows_of_one_node_settle` hangs the engine so
+(kept mutation W23).
+
+The engine now holds such an entry (`Due::FRAMING`): a seed that frames its node's children marks it,
+`decide`'s callers (`evaluate`, `release_children`) leave it alone (`Entry::is_undecided`), and the
+seeding step's own `evaluate` lifts the holds its seeds took, from the list `seed` and `seed_reflow`
+return to `deliver_framed` and `rerun_cut`, then decides. The model's entries carry `hd`, set by
+`SeedStep` and `H_Seed` (`hold`), lifted by the evaluate step (`Lifted`), and read by `Undecided`.
+`MCReflowTwice` and `MCCutAsync` pass. Of the old models, the hold moves `MCCutReflow` (14 390 to 13 818
+states) and `MCSubNodesReachReflow` (14 842 to 14 270), whose bodies reflow a node another delivery
+evaluates: with the hold recorded but not obeyed `MCSubNodesReachReflow` explores its old 14 842 states
+and passes, so the 572 states gone are those where another step decided a held entry, none of which
+hung there. Every other count holds. The failing configuration, fixed, runs out of epoch ids with
+five or six (`NoAnomaly`: each cut rerun writes again) and passed 1.36 million states unfinished with
+seven, so `MCCutAsync` keeps the writer to three clock ticks: the outside write and one write per poll.
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A seed's entry is decided only once the seed's children are framed | `NoStuckWait` | `MCReflowTwice`, `MCCutAsync` | 1 418, 15 891; 3 s, 12 s |
 
 ## Lifetimes
 

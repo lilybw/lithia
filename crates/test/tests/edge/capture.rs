@@ -252,3 +252,16 @@ async fn a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes() {
     // which nothing can change now, is let go and freed.
     assert_eq!(lithia::test::live_nodes().await, base + watcher_and_store - 1);
 }
+
+/// A node of fields inside a body: its fields name the fields before them, which the body does not
+/// capture from outside (spec §3.7, §4.2).
+#[lithia::test]
+async fn a_node_of_fields_in_a_body_sees_its_own_fields() {
+    let n: SourceNode<u32> = node!(3);
+    let outer: DerivedNode<u32> = node!(|n| {
+        let rect = node!(w: *n.get(), h: 2u32, area: |w, h| *w.get() * *h.get());
+        *rect.w.get() * 2
+    });
+    lithia::test::settled(&outer).await;
+    assert_eq!(*outer.get(), 6);
+}

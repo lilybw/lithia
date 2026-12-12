@@ -501,3 +501,25 @@ async fn a_block_polled_twice_or_yielding_was_under_way_and_never_warns_when_fre
     assert!(find(Level::WARN, &["freed before its first run", &line], Duration::from_millis(100)).await.is_none());
     assert!(find(Level::WARN, &["freed before its first run", &yield_line], Duration::from_millis(50)).await.is_none());
 }
+
+/// A cut decided as a node is seeded, here a loop through creation, names the seeded node as the one
+/// written (spec §7.4, §12).
+#[lithia::test]
+async fn a_cut_at_a_seed_names_the_node_written() {
+    events(); // collects from here on
+    let n: SourceNode<u32> = node!(0);
+    let _holder: DerivedNode<Option<DerivedNode<()>>> = node!(|n| { Some(node!(|n| n.update(|v: &u32| v + 1))) });
+    lithia::flush().await;
+    assert_eq!(*n.get(), 1);
+    let here: &str = "a_cut_at_a_seed_names_the_node_written";
+    let first: Option<Captured> = find(Level::DEBUG, &["a cycle cut an effect", here], Duration::from_secs(5)).await;
+    assert!(first.is_some(), "the loop is cut");
+    let cuts: Vec<Captured> = events()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event: &&Captured| event.text.contains("a cycle cut") && event.text.contains(here))
+        .cloned()
+        .collect();
+    assert!(cuts.iter().all(|cut: &Captured| !cut.text.contains("<unknown>")), "{cuts:?}");
+}

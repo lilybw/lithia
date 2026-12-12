@@ -341,6 +341,43 @@ impl<K: NodeValue, F: SubNodes> SubGraph<SourceNode<K>, F> {
     }
 }
 
+// A sub-graph's `setter()` view writes and reflows its host-node as the host's `Setter` does (spec §3.7).
+impl<K: NodeValue, F: Send + Sync> crate::handles::sealed::Sealed for SubGraph<Setter<K>, F> {}
+
+impl<K: NodeValue, F: Send + Sync> Writable for SubGraph<Setter<K>, F> {
+    type Value = K;
+
+    #[track_caller]
+    fn set(&self, value: K) {
+        self.host.set(value);
+    }
+
+    #[track_caller]
+    fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
+        self.host.try_set(value)
+    }
+}
+
+impl<K: NodeValue, F: Send + Sync> Reflow for SubGraph<Setter<K>, F> {
+    fn __lithia_reflow_node(&self) -> NodeHandle {
+        self.host.__lithia_reflow_node()
+    }
+}
+
+impl<K: NodeValue, F: Send + Sync> SubGraph<Setter<K>, F> {
+    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
+    #[track_caller]
+    pub fn set(&self, value: K) {
+        self.host.set(value);
+    }
+
+    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
+    #[track_caller]
+    pub fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
+        self.host.try_set(value)
+    }
+}
+
 impl<K: NodeValue, F: SubNodes> SubGraph<DerivedNode<K>, F> {
     /// Lets the host-node live by its handles alone, its sub-nodes' included (spec §10.2).
     #[must_use = "a scoped node lives only while its handles do; bind this one"]

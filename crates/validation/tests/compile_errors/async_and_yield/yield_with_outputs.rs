@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-// `yield` in a body with outputs, derived and async source (spec §4.6).
+// `yield` in a body with outputs: derived, async source and source (spec §4.6).
 use lithia::{SourceNode, node};
 
 fn main() {
@@ -13,5 +13,9 @@ fn main() {
     let _later = node!((x { init: 0u32 }) async {
         yield 1;
         emit { x: 2 };
+    });
+    let _now = node!((y { init: 0u32 }) {
+        yield 2;
+        emit { y: 3 };
     });
 }

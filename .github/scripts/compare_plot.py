@@ -27,7 +27,7 @@ LIBRARIES: list[str] = ["lithia", "leptos", "dioxus", "sycamore"]
 SYSTEMS: dict[str, str] = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}
 # Light and dark steps checked for colour-vision separation across all pairs; every series is also labelled.
 COLORS: dict[str, tuple[str, str]] = {
-    "lithia": ("#a8549c", "#a9579e"), "leptos": ("#257de0", "#338ced"),
+    "lithia": ("#69008e", "#b771ff"), "leptos": ("#257de0", "#338ced"),
     "dioxus": ("#00b894", "#00a888"), "sycamore": ("#f47230", "#e76624"),
 }
 THEMES: dict[str, dict[str, str]] = {

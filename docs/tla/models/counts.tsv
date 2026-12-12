@@ -23,6 +23,8 @@ MCCreatorFramed	97563	50	ci
 MCCreatorFramed/30	67367	30	quick
 MCCutAbsorb	98446	31	ci
 MCCutAbsorb/15	22210	15	quick
+MCCutAsync	55596	89	ci
+MCCutAsync/65	23446	65	quick
 MCCutChain	10833	33	ci
 MCCutChain/30	10689	30	quick
 MCCutChild	434	37	quick
@@ -38,8 +40,8 @@ MCCutMixed	16389	35	ci
 MCCutMixed/25	6761	25	quick
 MCCutOutside	58676	45	ci
 MCCutOutside/25	9897	25	quick
-MCCutReflow	14390	48	ci
-MCCutReflow/30	6845	30	quick
+MCCutReflow	13818	48	ci
+MCCutReflow/30	6441	30	quick
 MCCutWriteBack	246	45	quick
 MCDefer	208	36	quick
 MCDiamond	637673	55	ci
@@ -94,6 +96,7 @@ MCReflow/25	21695	25	quick
 MCReflowBack	206	45	quick
 MCReflowSync	12135	35	ci
 MCReflowSync/30	11805	30	quick
+MCReflowTwice	14429	37	quick
 MCResilience	43989	83	ci
 MCResilience/25	10527	25	quick
 MCReturn	23240	19	ci
@@ -110,6 +113,8 @@ MCScopedCounted/12	30579	12	quick
 MCScopedFast	117418	24	ci
 MCScopedFast/6	3725	6	quick
 MCScopedTrust	117418	24	ci
+MCSelfReflow	22152	38	quick
+MCSelfReflowAsync	1680	40	quick
 MCSharedTarget	180238	52	ci
 MCSharedTarget/30	24948	30	quick
 MCShutdown	398	32	quick
@@ -127,7 +132,7 @@ MCSubNodesReachCut	44665	33	quick
 MCSubNodesReachLink	277236	46	ci
 MCSubNodesReachLink/22	29634	22	quick
 MCSubNodesReachRecover	1102	41	quick
-MCSubNodesReachReflow	14842	48	quick
+MCSubNodesReachReflow	14270	48	quick
 MCSubNodesReachTold	17297	55	quick
 MCSubNodesReachToldBody	912	31	quick
 MCSubNodesRecover	1137	41	quick

@@ -442,4 +442,15 @@ async fn a_sub_graphs_accessor_and_setter_are_views_of_its_own_nodes() {
     let _ = no_low;
     lithia::test::settled(&low).await;
     assert_eq!(*low.get(), 7);
+    // The setter of a source host-node sets and reflows its host as the host's own setter does.
+    let made = node!((a { init: 0u32 }) {
+        emit { a: 1 };
+        5u32
+    });
+    let set_made = made.setter();
+    set_made.set(6);
+    assert_eq!(set_made.try_set(7), Ok(()));
+    lithia::reflow(&set_made);
+    lithia::flush().await;
+    assert_eq!((*made.get(), *made.a.get()), (7, 1));
 }

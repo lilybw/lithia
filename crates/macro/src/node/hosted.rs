@@ -538,11 +538,27 @@ const STAYS: &[&str] = &[
     "matches",
     "concat",
     "stringify",
+    "line",
+    "column",
+    "file",
+    "module_path",
+    "cfg",
+    "env",
+    "option_env",
+    "include_str",
+    "include_bytes",
     "trace",
     "debug",
     "info",
     "warn",
     "error",
+    "event",
+    "span",
+    "trace_span",
+    "debug_span",
+    "info_span",
+    "warn_span",
+    "error_span",
 ];
 
 /// Whether tokens hold `?`, `return`, `break` or `continue`, outside closures' bodies or not.
@@ -762,6 +778,12 @@ pub(super) fn expand_source_host(
     chains: &Chains,
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
+    // A body with outputs emits, as the derived and async forms check too (spec §4.6).
+    scan_yields(|scan: &mut YieldScan| scan.visit_block(block))?;
+    let whole: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: block.clone() });
+    if let Some(at) = first_yield(&whole) {
+        return Err(syn::Error::new(at, "a body with outputs emits; `yield` is for a body without them"));
+    }
     let mut body: syn::Block = block.clone();
     let never: HashSet<String> = never_pending(&block.stmts);
     let mut lower: LowerEmit<'_> = LowerEmit { outputs, errors: None };

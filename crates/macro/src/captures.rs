@@ -130,17 +130,17 @@ impl Captures {
         self.scopes.iter().any(|scope: &Bindings| scope.contains(name))
     }
 
-    fn bind(&mut self, name: &Ident) {
+    pub(crate) fn bind(&mut self, name: &Ident) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string());
         }
     }
 
-    fn push(&mut self) {
+    pub(crate) fn push(&mut self) {
         self.scopes.push(HashSet::new());
     }
 
-    fn pop(&mut self) {
+    pub(crate) fn pop(&mut self) {
         self.scopes.pop();
     }
 
