@@ -4,8 +4,8 @@
 # Naming the sub-graphs `node!` declares
 
 For 1.0.0-rc.4. What `node!` returns for a node with outputs or fields is a `SubGraph<N, F>`, where `F` is
-a struct the macro defines at the call site, generic over the outputs' value types and filled in by
-inference (spec §3.7). It cannot be named, so a sub-graph passed to another function or kept in a struct
+a struct the macro defines at the call site, generic over its sub-nodes' handle types, so `accessor()`
+and `setter()` can map them, and filled in by inference (spec §3.7). It cannot be named, so a sub-graph passed to another function or kept in a struct
 needs a generic or `impl` type. The aim: a name for it, written only at the `node!` statement, that any
 function or struct can use. Prototypes below ran on rustc 1.97.
 

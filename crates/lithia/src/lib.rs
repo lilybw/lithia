@@ -41,7 +41,7 @@ pub use options::{batches, disposed, resilience};
 pub use reference::Ref;
 pub use site::Site;
 pub use status::{Failure, Ghosted, Rejected, Status};
-pub use sub_graph::SubGraph;
+pub use sub_graph::{SubGraph, Unsettable};
 pub use task::{JoinError, JoinHandle};
 pub use value::NodeValue;
 
@@ -89,7 +89,7 @@ pub mod __private {
     };
     pub use crate::run::{TaskFuture, YieldItem, Yielder};
     pub use crate::site::{SiteCounter, fn_path};
-    pub use crate::sub_graph::{SubNodes, field_of, sub_graph};
+    pub use crate::sub_graph::{SubNodes, SubViews, View, field_of, sub_graph};
     pub use tokio;
 
     /// Executor and harness for loom models; only under `--cfg lithia_loom`.
