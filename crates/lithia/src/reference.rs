@@ -131,6 +131,69 @@ impl<K: Hash + 'static> Hash for Ref<K> {
     }
 }
 
+/// Compares the value with a `K`, as in `first == *count.get()` (spec §3.1, §3.3).
+impl<K: PartialEq + 'static> PartialEq<K> for Ref<K> {
+    fn eq(&self, other: &K) -> bool {
+        **self == *other
+    }
+}
+
+/// Orders the value against a `K`, as in `first < *count.get()`.
+impl<K: PartialOrd + 'static> PartialOrd<K> for Ref<K> {
+    fn partial_cmp(&self, other: &K) -> Option<Ordering> {
+        (**self).partial_cmp(other)
+    }
+}
+
+impl PartialEq<str> for Ref<String> {
+    fn eq(&self, other: &str) -> bool {
+        **self == *other
+    }
+}
+
+impl<'a> PartialEq<&'a str> for Ref<String> {
+    fn eq(&self, other: &&'a str) -> bool {
+        **self == **other
+    }
+}
+
+impl PartialEq<Ref<String>> for str {
+    fn eq(&self, other: &Ref<String>) -> bool {
+        *self == **other
+    }
+}
+
+impl PartialEq<Ref<String>> for &str {
+    fn eq(&self, other: &Ref<String>) -> bool {
+        **self == **other
+    }
+}
+
+// A value compared with a `Ref`, as in `*count.get() == first`, for the types the orphan rule allows:
+// a generic `K` on the left cannot be given an impl for `Ref<K>` (spec §3.3).
+macro_rules! compared_with_ref {
+    ($(<$($param:ident),*> $ty:ty;)*) => {$(
+        impl<$($param: PartialEq + 'static),*> PartialEq<Ref<$ty>> for $ty {
+            fn eq(&self, other: &Ref<$ty>) -> bool {
+                *self == **other
+            }
+        }
+
+        impl<$($param: PartialOrd + 'static),*> PartialOrd<Ref<$ty>> for $ty {
+            fn partial_cmp(&self, other: &Ref<$ty>) -> Option<Ordering> {
+                self.partial_cmp(&**other)
+            }
+        }
+    )*};
+}
+
+compared_with_ref! {
+    <> u8; <> u16; <> u32; <> u64; <> u128; <> usize;
+    <> i8; <> i16; <> i32; <> i64; <> i128; <> isize;
+    <> f32; <> f64; <> bool; <> char; <> String;
+    <T> Option<T>; <T> Vec<T>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::Ref;
@@ -186,5 +249,23 @@ mod tests {
         assert_ne!(hash(&low), hash(&high));
         assert_eq!(format!("{low:p}"), format!("{:p}", std::ptr::from_ref::<u32>(&low)));
         assert_ne!(format!("{low:p}"), format!("{other_low:p}"));
+    }
+
+    #[test]
+    fn compares_with_its_value_type_either_way() {
+        let word: Ref<u32> = Ref::word(Word::of::<u32>(3));
+        let name: Ref<String> = Ref::new(Arc::new("lithia".to_string()));
+        let rows: Ref<Vec<u8>> = Ref::new(Arc::new(vec![1, 2]));
+        let none: Ref<Option<i64>> = Ref::new(Arc::new(None));
+        assert!(word == 3 && 3 == word && word != 4 && 4 != word);
+        assert!(word < 4 && 2 < word && word >= 3 && 3 <= word);
+        assert!(name == "lithia" && "lithia" == name && name == *"lithia" && *"lithia" == name);
+        let owned: String = "lithia".to_string();
+        assert!(name == owned && owned == name && name != "lithion");
+        assert!(rows == vec![1, 2] && vec![1, 2] == rows && rows < vec![1, 3] && vec![1] < rows);
+        assert!(none == None && None == none && none < Some(0) && Some(0) > none);
+        let not_a_number: f64 = f64::NAN;
+        let nan: Ref<f64> = Ref::new(Arc::new(not_a_number));
+        assert!(nan != not_a_number && not_a_number != nan && nan.partial_cmp(&0.0).is_none());
     }
 }

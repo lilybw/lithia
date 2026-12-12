@@ -114,9 +114,12 @@ async fn main() {
         let parsed: Option<u32> = maybe.get().map(|value: u32| value + 1);
         let cells: [Cell<u32>; 1] = [Cell::new(1)];
         let shadowed: u32 = cells.iter().map(|count: &Cell<u32>| count.get() + 1).sum();
-        // A read in a comparison is the value, so a `Ref` compared with one is dereferenced by hand.
+        // A read in a comparison is the value, which a `Ref` compares with on either side.
         let first: Ref<u32> = count.get();
-        let equal: bool = *first == count.get() && read == first;
+        let equal: bool = first == count.get() && count.get() == first && first <= other.get() && read == first;
+        let words: bool = named == name.get() && name.get() == named && named == "lithia" && "lithia" == named;
+        let kept_items: Ref<Vec<String>> = items.get();
+        let lists: bool = kept_items == items.get() && items.get() == kept_items && label.get() == Ref::clone(&label.get());
         let sizes: usize = length(&name.get()) + kept(name.get()) + borrowed.len() + named.len() + joined.len();
         *read * 2
             + point.x
@@ -136,7 +139,7 @@ async fn main() {
             + (sizes + shown.len() + text) as u32
             + parsed.unwrap_or(0)
             + shadowed
-            + u32::from(same && equal)
+            + u32::from(same && equal && words && lists)
     });
 
     // Async, generator, output and sub-node bodies read the same way; a nested `node!` reads its own
