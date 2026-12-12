@@ -218,7 +218,7 @@ fn expand_async_source(
         let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
         let tokens: TokenStream = out_tokens(outputs);
         let decls: TokenStream = declarations(outputs, &HashSet::new(), true);
-        let bundle: TokenStream = output_bundle(outputs, true);
+        let sub_graph: TokenStream = output_sub_graph(outputs, true);
         quote! {
             #tokens
             let __lithia_host = ::lithia::__private::source_host_async(
@@ -229,7 +229,7 @@ fn expand_async_source(
                 #options,
                 #decls,
             );
-            #bundle
+            #sub_graph
         }
     } else if generator {
         quote! {
@@ -440,13 +440,13 @@ fn expand_derived(
             Some(outputs) => {
                 let tokens: TokenStream = out_tokens(outputs);
                 let decls: TokenStream = declarations(outputs, &never, true);
-                let bundle: TokenStream = output_bundle(outputs, false);
+                let sub_graph: TokenStream = output_sub_graph(outputs, false);
                 quote! {
                     #tokens
                     let __lithia_host = ::lithia::__private::derived_host(
                         &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options, #decls,
                     );
-                    #bundle
+                    #sub_graph
                 }
             }
             None => quote! {
@@ -463,11 +463,11 @@ fn expand_derived(
     }
 
     // Async bodies and generators: captures live in one Arc, cloned once per run.
-    let mut bundle: Vec<Ident> = captured;
+    let mut kept: Vec<Ident> = captured;
     if uses_self && !moved {
-        bundle.push(format_ident!("__self"));
+        kept.push(format_ident!("__self"));
     }
-    let unpacked: TokenStream = unpack(&bundle);
+    let unpacked: TokenStream = unpack(&kept);
     let call: TokenStream = if generator {
         // A generator's `-> T` is the type of its items.
         let item: TokenStream = match &closure.output {
@@ -495,7 +495,7 @@ fn expand_derived(
         let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
         let tokens: TokenStream = out_tokens(outputs);
         let decls: TokenStream = declarations(outputs, &HashSet::new(), true);
-        let bundle: TokenStream = output_bundle(outputs, false);
+        let sub_graph: TokenStream = output_sub_graph(outputs, false);
         quote! {
             #tokens
             let __lithia_host = ::lithia::__private::derived_host_async(
@@ -510,7 +510,7 @@ fn expand_derived(
                 #options,
                 #decls,
             );
-            #bundle
+            #sub_graph
         }
     } else {
         let ty: Option<TokenStream> = match &closure.output {
@@ -537,7 +537,7 @@ fn expand_derived(
         #(#takes)*
         #self_capture
         #end
-        let __lithia_caps = ::std::sync::Arc::new((#(#bundle,)*));
+        let __lithia_caps = ::std::sync::Arc::new((#(#kept,)*));
         #call
     }))
 }
