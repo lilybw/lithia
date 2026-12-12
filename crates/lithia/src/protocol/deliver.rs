@@ -97,6 +97,12 @@ fn written_children(
     (guard.children_reading(sub_nodes), unframed)
 }
 
+/// Whether a reflow reruns `node`: a derived node does, but not from its own body, where it is in
+/// the chain and only its children rerun, as for a source (spec §7.4, Case W).
+fn reruns_on_reflow(node: &NodeRef, writer: Option<WriterId>) -> bool {
+    node.header().kind == Kind::Derived && writer != Some(node.header().writer)
+}
+
 /// Delivers a batch into `targets`, each an epoch with its base writer set (spec §7.1, §7.4);
 /// `writer`'s writes route against the base set plus itself, its creations seed with it removed.
 pub(crate) fn deliver_into(
@@ -190,7 +196,7 @@ fn deliver_framed(
             counted.push((children, !unframed));
         }
         for (node, stamp) in &reflows {
-            if node.header().kind == Kind::Derived {
+            if reruns_on_reflow(node, writer) {
                 seed_reflow(node, epoch, &chain, *stamp, &mut work);
                 seeded(node, &mut work);
             } else {
@@ -217,7 +223,7 @@ fn deliver_framed(
             release_children(node.header().id, children, epoch.id, carry, &chain, Some(node.header().site), &mut work);
         }
         for (node, stamp) in &reflows {
-            if node.header().kind != Kind::Derived {
+            if !reruns_on_reflow(node, writer) {
                 let (children, _): (Children, bool) = counted.next().unwrap_or_default();
                 let carry: Carry<'_> = Carry { stamp: *stamp, uncounted: None };
                 release_children(
@@ -250,7 +256,7 @@ fn deliver_framed(
         evaluate(node, &mut work);
     }
     for (node, _) in &reflows {
-        if node.header().kind == Kind::Derived {
+        if reruns_on_reflow(node, writer) {
             evaluate(node, &mut work);
         }
     }

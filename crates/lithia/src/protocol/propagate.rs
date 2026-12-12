@@ -463,6 +463,8 @@ pub(super) fn seed(node: &NodeRef, epoch: &Arc<Epoch>, writers: &WriterSet, kind
         if cut {
             entry.due.insert(Due::CUT);
         }
+        // A seed heads its own chain, so a cut it decides names the seeded node as written (spec §12).
+        entry.origin.get_or_insert(header.site);
         framed
     };
     if let Some(children) = created {
@@ -487,6 +489,7 @@ pub(super) fn seed_reflow(node: &NodeRef, epoch: &Arc<Epoch>, chain: &WriterSet,
         if cut {
             entry.due.insert(Due::CUT);
         }
+        entry.origin.get_or_insert(header.site);
         framed
     };
     if let Some(children) = created {

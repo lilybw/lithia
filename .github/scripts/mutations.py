@@ -355,6 +355,13 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_change_read_as_it_lands_reaches_the_end_of_the_chain",
     ),
     Mutation(
+        "W22", "A node reflowed from its own body seeded like any derived node, so it reruns as a cut writer",
+        "crates/lithia/src/protocol/deliver.rs",
+        "    node.header().kind == Kind::Derived && writer != Some(node.header().writer)\n",
+        "    node.header().kind == Kind::Derived\n",
+        "validation", "case_w_reflow_from_its_own_body",
+    ),
+    Mutation(
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "
         "(spec §7.6)",
         "crates/lithia/src/graph/sub_nodes.rs",

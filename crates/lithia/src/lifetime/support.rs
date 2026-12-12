@@ -620,6 +620,10 @@ pub(crate) fn is_held(header: &Header) -> bool {
 
 /// Warns if support keeps the node running as a memo that nothing reads; for when it loses a reader.
 pub(crate) fn check_unread(header: &Header) {
+    // A node support cannot hold is never such a memo, and is answered without a lock (spec §10.1).
+    if !header.lifetime.supportable {
+        return;
+    }
     if let Some(site) = unread(header) {
         crate::diag::unread_memo(site);
     }
@@ -628,10 +632,10 @@ pub(crate) fn check_unread(header: &Header) {
 /// The site of a memo that support keeps running though nothing reads it, for the warning.
 fn unread(header: &Header) -> Option<&'static crate::Site> {
     if header.is_unit
-        || !is_held(header)
         || !header.targets.is_empty()
         || header.lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0
         || header.lifetime.captured.load(Ordering::SeqCst) > 0
+        || !is_held(header)
     {
         return None;
     }

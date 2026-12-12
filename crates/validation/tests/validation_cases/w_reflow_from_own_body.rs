@@ -3,6 +3,9 @@
 
 //! Case W: reflow from a node's own body reruns its children, not the node (spec §7.4).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use lithia::{DerivedNode, SourceNode, node};
 
 #[lithia::test]
@@ -10,11 +13,12 @@ async fn case_w_reflow_from_its_own_body() {
     let base: usize = lithia::test::live_nodes().await;
     let me: SourceNode<Option<DerivedNode<u32>>> = node!(None);
     let tick: SourceNode<u32> = node!(0, no_equals);
-    let body_runs: SourceNode<u32> = node!(0);
-    let child_runs: SourceNode<u32> = node!(0);
+    // Counted outside lithia: a node the body wrote could not show a rerun that leaves its writes alone.
+    let body_runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let child_runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let node: DerivedNode<u32> = node!(
         |tick| {
-            body_runs.update(|n: &u32| n + 1);
+            body_runs.fetch_add(1, Ordering::SeqCst);
             if let Some(handle) = &*me.get() {
                 lithia::reflow(handle);
             }
@@ -22,14 +26,17 @@ async fn case_w_reflow_from_its_own_body() {
         },
         equals = lithia::eq
     );
-    let _child: DerivedNode<()> = node!(|node| child_runs.update(|n: &u32| n + 1));
+    let _child: DerivedNode<()> = node!(|node| {
+        child_runs.fetch_add(1, Ordering::SeqCst);
+    });
     lithia::flush().await;
     me.set(Some(node.clone())); // a value cycle, broken at the end (10.1)
     tick.set(0); // the same value: only the reflow can reach the child
     lithia::flush().await;
-    assert_eq!((*body_runs.get(), *child_runs.get()), (2, 2)); // the node did not rerun itself; its child did
+    // The node did not rerun itself, not even as a cut writer; its child did.
+    assert_eq!((body_runs.load(Ordering::SeqCst), child_runs.load(Ordering::SeqCst)), (2, 2));
     me.set(None);
     lithia::flush().await;
-    drop((me, tick, body_runs, child_runs, node, _child));
+    drop((me, tick, node, _child));
     assert_eq!(lithia::test::live_nodes().await, base); // nothing holds itself
 }
