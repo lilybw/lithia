@@ -151,7 +151,7 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 
 ## 3. Public API
 
-The whole surface is `node!`, two node types, two views, the `Ref`, `Status`, `Failure`, `Site`, `Ghosted` and `Rejected` types, the `Changes` stream, typed option constants (3.2), nine free functions and the `JoinHandle` and `JoinError` types of the two that spawn, the `#[lithia::main]` and `#[lithia::test]` attributes, and the `lithia::test` module (3.5). A node with outputs or fields comes as a sub-graph of its handle and its outputs' (3.7). Four sealed traits state what each handle may do, and `NodeValue` bounds every value (11.1). The validation cases of section 13 live in the `lithia-validation` crate, not in a public module.
+The whole surface is `node!`, two node types, two views, the `Ref`, `Status`, `Failure`, `Site`, `Ghosted`, `Rejected` and `Unsettable` types, the `Changes` stream, typed option constants (3.2), nine free functions and the `JoinHandle` and `JoinError` types of the two that spawn, the `#[lithia::main]` and `#[lithia::test]` attributes, and the `lithia::test` module (3.5). A node with outputs or fields comes as a sub-graph of its handle and its outputs' (3.7). Four sealed traits state what each handle may do, and `NodeValue` bounds every value (11.1). The validation cases of section 13 live in the `lithia-validation` crate, not in a public module.
 
 ### 3.1 node!
 
@@ -247,6 +247,10 @@ pub struct Setter<K: NodeValue> { … }
 /// A host-node's handle `N` and its sub-nodes `F`, a struct `node!` defines; reads, writes and dependencies go to `N`,
 /// fields through `Deref` (3.7). `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); let w: &SourceNode<u32> = &rect.w;`
 pub struct SubGraph<N, F> { … }
+
+/// Stands in a sub-graph's `setter()` for a sub-node that cannot be set, a derived node or an accessor:
+/// `node!(w: 2u32, area: |w| *w.get() * 2).setter().area` is an `Unsettable<u32>` (3.7).
+pub struct Unsettable<K> { … }
 
 impl<K: NodeValue> SourceNode<K> {
     /// Replaces the value with `f(&old)` under the node's write lock. Panics on a ghost.
@@ -520,7 +524,7 @@ let twice: DerivedNode<i32> = node!(|rect.area as area| area.get() * 2);
 - A name or a parenthesised list followed by a block is an output list: `|x| out { … }` has the output `out`. `|x| out` and `|x| (a, b)` with no block stay closures returning `out` and a tuple, and `node!((a, b))` stays a source node of a tuple. A struct literal returned from a body is written in parentheses, `|x| (Point { … })`; braces that hold what only a struct literal can, `name: value` pairs or `..base`, are a compile error saying so (4.6), and `|x| out {}` and `|x| out { y }` are outputs (Case CF).
 - An output takes options in braces, `name: value`: `init` and `equals`, and the flag `no_equals`, as a node does (3.2). A node's own options follow the form after a comma, `name = value`.
 
-**The sub-graph.** A `node!` with outputs or fields declares a sub-graph: the host-node and its sub-nodes. It returns a `lithia::SubGraph<N, F>`: the host-node's handle `N`, and `F`, a struct the macro defines at the call site, unnameable like a closure's, with one public field per sub-node holding its handle. The sub-graph has the host-node's methods (`get`, `try_get`, `changes`, `accessor` and `scoped`, and for a source host-node `set`, `try_set`, `update`, `try_update`, `modify`, `try_modify` and `setter`), is a dependency and a `Readable` as its host-node is, displays as its host-node's handle does (3.3), and reaches its sub-nodes through `Deref` to `F`, so `derived.get()` and `derived.out_a` both work; `host()` borrows the host-node's handle and `into_parts()` takes both apart. A function takes the outputs it needs, or the sub-graph as a generic or `impl` type.
+**The sub-graph.** A `node!` with outputs or fields declares a sub-graph: the host-node and its sub-nodes. It returns a `lithia::SubGraph<N, F>`: the host-node's handle `N`, and `F`, a struct the macro defines at the call site, unnameable like a closure's, with one public field per sub-node holding its handle. The sub-graph has the host-node's methods (`get`, `try_get`, `changes` and `scoped`, and for a source host-node `set`, `try_set`, `update`, `try_update`, `modify` and `try_modify`), is a dependency and a `Readable` as its host-node is, displays as its host-node's handle does (3.3), and reaches its sub-nodes through `Deref` to `F`, so `derived.get()` and `derived.out_a` both work; `host()` borrows the host-node's handle and `into_parts()` takes both apart. A function takes the outputs it needs, or the sub-graph as a generic or `impl` type. `accessor()` and `setter()` give views of the whole sub-graph, the same nodes with other handles, as a source node's give views of it: `accessor()` makes each source node, the host-node and nested sub-graphs' included, its `Accessor` and keeps every other handle as it is; `setter()` makes each source node its `Setter` and each other sub-node an `Unsettable<K>`, a placeholder that keeps the field and says it cannot be set. So `let view = rect.accessor();` hands out `rect` read-only, its fields keeping their names, and `rect.setter().w.set(4)` writes `rect.w`.
 
 **Rules**
 

@@ -4,6 +4,7 @@
 //! What `node!` returns for a host-node: its handle, with its sub-nodes as fields (spec §3.7).
 
 use std::fmt;
+use std::marker::PhantomData;
 use std::ops::Deref;
 
 use crate::changes::Changes;
@@ -24,6 +25,102 @@ pub trait SubNodes: Clone + Send + Sync + 'static {
     fn __lithia_move_dep(&self, read_only: bool);
     /// Records each sub-node as one a body reaching it by a field path may write.
     fn __lithia_field(&self);
+}
+
+/// A handle's read-only and set-only views, as a sub-graph's `accessor()` and `setter()` map it (spec §3.7).
+#[doc(hidden)]
+pub trait View {
+    /// The read-only view: an `Accessor` for a source node, the handle itself otherwise.
+    type Accessor;
+    /// The set-only view: a `Setter` for a source node, an `Unsettable` otherwise.
+    type Setter;
+    /// Makes the read-only view.
+    fn accessor_view(&self) -> Self::Accessor;
+    /// Makes the set-only view.
+    fn setter_view(&self) -> Self::Setter;
+}
+
+/// The views of a sub-graph's sub-nodes, each field mapped by `View`; implemented by `node!`'s expansion.
+#[doc(hidden)]
+pub trait SubViews {
+    /// The sub-nodes, read-only.
+    type Accessors;
+    /// The sub-nodes, set-only.
+    type Setters;
+    /// Maps each sub-node to its read-only view.
+    fn accessors(&self) -> Self::Accessors;
+    /// Maps each sub-node to its set-only view.
+    fn setters(&self) -> Self::Setters;
+}
+
+/// Stands in a sub-graph's `setter()` for a sub-node that cannot be set, a derived node or an accessor:
+/// `node!(w: 2u32, area: |w| *w.get() * 2).setter().area` is an `Unsettable<u32>` (spec §3.7).
+pub struct Unsettable<K> {
+    value: PhantomData<fn() -> K>,
+}
+
+impl<K> Clone for Unsettable<K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K> Copy for Unsettable<K> {}
+
+impl<K> fmt::Debug for Unsettable<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Unsettable")
+    }
+}
+
+impl<K> Unsettable<K> {
+    fn new() -> Self {
+        Unsettable { value: PhantomData }
+    }
+}
+
+impl<K: NodeValue> View for SourceNode<K> {
+    type Accessor = Accessor<K>;
+    type Setter = Setter<K>;
+    fn accessor_view(&self) -> Accessor<K> {
+        self.accessor()
+    }
+    fn setter_view(&self) -> Setter<K> {
+        self.setter()
+    }
+}
+
+impl<K: NodeValue> View for DerivedNode<K> {
+    type Accessor = DerivedNode<K>;
+    type Setter = Unsettable<K>;
+    fn accessor_view(&self) -> DerivedNode<K> {
+        self.clone()
+    }
+    fn setter_view(&self) -> Unsettable<K> {
+        Unsettable::new()
+    }
+}
+
+impl<K: NodeValue> View for Accessor<K> {
+    type Accessor = Accessor<K>;
+    type Setter = Unsettable<K>;
+    fn accessor_view(&self) -> Accessor<K> {
+        self.clone()
+    }
+    fn setter_view(&self) -> Unsettable<K> {
+        Unsettable::new()
+    }
+}
+
+impl<N: View, F: SubViews> View for SubGraph<N, F> {
+    type Accessor = SubGraph<N::Accessor, F::Accessors>;
+    type Setter = SubGraph<N::Setter, F::Setters>;
+    fn accessor_view(&self) -> Self::Accessor {
+        self.accessor()
+    }
+    fn setter_view(&self) -> Self::Setter {
+        self.setter()
+    }
 }
 
 /// Makes the sub-graph of `host` and its sub-nodes `subs`.
@@ -49,6 +146,22 @@ impl<N, F> SubGraph<N, F> {
     /// The host-node's handle and the sub-nodes, apart.
     pub fn into_parts(self) -> (N, F) {
         (self.host, self.subs)
+    }
+}
+
+impl<N: View, F: SubViews> SubGraph<N, F> {
+    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike (spec §3.7).
+    /// `let view = node!(w: 2u32, h: 3u32).accessor(); let w: &Accessor<u32> = &view.w;`
+    #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
+    pub fn accessor(&self) -> SubGraph<N::Accessor, F::Accessors> {
+        SubGraph { host: self.host.accessor_view(), subs: self.subs.accessors() }
+    }
+
+    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable` (spec §3.7).
+    /// `let set = node!(w: 2u32, h: 3u32).setter(); set.w.set(4);`
+    #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
+    pub fn setter(&self) -> SubGraph<N::Setter, F::Setters> {
+        SubGraph { host: self.host.setter_view(), subs: self.subs.setters() }
     }
 }
 
@@ -221,18 +334,6 @@ impl<K: NodeValue, F: SubNodes> SubGraph<SourceNode<K>, F> {
         self.host.try_modify(f)
     }
 
-    /// Read-only view of the host-node.
-    #[must_use = "an accessor dropped at once anchors and lets go of the node for nothing"]
-    pub fn accessor(&self) -> Accessor<K> {
-        self.host.accessor()
-    }
-
-    /// Write-only view of the host-node.
-    #[must_use = "a setter dropped at once anchors and lets go of the node for nothing"]
-    pub fn setter(&self) -> Setter<K> {
-        self.host.setter()
-    }
-
     /// Lets the host-node live by its handles alone, its sub-nodes' included (spec §10.2).
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
@@ -241,12 +342,6 @@ impl<K: NodeValue, F: SubNodes> SubGraph<SourceNode<K>, F> {
 }
 
 impl<K: NodeValue, F: SubNodes> SubGraph<DerivedNode<K>, F> {
-    /// Read-only view of the host-node.
-    #[must_use = "an accessor dropped at once anchors and lets go of the node for nothing"]
-    pub fn accessor(&self) -> Accessor<K> {
-        self.host.accessor()
-    }
-
     /// Lets the host-node live by its handles alone, its sub-nodes' included (spec §10.2).
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {

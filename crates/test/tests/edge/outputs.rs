@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use lithia::{Changes, DerivedNode, SourceNode, Status, node};
+use lithia::{Accessor, Changes, DerivedNode, Setter, SourceNode, Status, Unsettable, node};
 use tokio::sync::Notify;
 
 fn count(runs: &AtomicU32) -> u32 {
@@ -409,4 +409,37 @@ async fn an_emit_replaces_a_write_made_before_its_poll_ended() {
     writer.join().unwrap();
     lithia::test::settled(&fed.x).await;
     assert_eq!(*fed.x.get(), 0, "the emit, committed after the write, is kept");
+}
+
+/// A sub-graph's `accessor()` reads its own nodes and `setter()` writes them, nested sub-graphs alike;
+/// a sub-node that cannot be set is an `Unsettable` in the setter (spec §3.7).
+#[lithia::test]
+async fn a_sub_graphs_accessor_and_setter_are_views_of_its_own_nodes() {
+    let graph = node!(x: 1u32, y: 2u32, sum: |x, y| *x.get() + *y.get(), inner: node!(z: 5u32));
+    let read = graph.accessor();
+    let x: &Accessor<u32> = &read.x;
+    let sum: &DerivedNode<u32> = &read.sum;
+    let z: &Accessor<u32> = &read.inner.z;
+    let set = graph.setter();
+    let set_x: &Setter<u32> = &set.x;
+    let set_z: &Setter<u32> = &set.inner.z;
+    let unsettable: Unsettable<u32> = set.sum;
+    set_x.set(10);
+    set_z.set(6);
+    lithia::flush().await;
+    lithia::test::settled(sum).await;
+    assert_eq!((*x.get(), *sum.get(), *z.get()), (10, 12, 6));
+    assert_eq!((*graph.x.get(), *graph.inner.z.get()), (10, 6), "the views reach the same nodes");
+    assert_eq!(format!("{unsettable:?}"), "Unsettable");
+    let read_again: Unsettable<u32> = read.setter().x; // an accessor has no setter
+    let _ = read_again;
+    let n: SourceNode<u32> = node!(7);
+    let split = node!(|n| (low, high) {
+        emit { low: *n.get() % 10, high: *n.get() / 10 };
+    });
+    let low: DerivedNode<u32> = split.accessor().low.clone();
+    let no_low: Unsettable<u32> = split.setter().low;
+    let _ = no_low;
+    lithia::test::settled(&low).await;
+    assert_eq!(*low.get(), 7);
 }

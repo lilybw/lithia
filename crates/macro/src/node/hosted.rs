@@ -702,32 +702,38 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
     quote!(|| -> ::std::vec::Vec<::lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
 }
 
-/// The sub-nodes struct and the sub-graph of `__lithia_host`: `handles` are the field values, `ty`
-/// each field's type from its generic parameter, `bounds` those parameters' bounds.
-fn sub_graph_of(
-    names: &[&Ident],
-    values: &[TokenStream],
-    ty: impl Fn(&Ident) -> TokenStream,
-    bounds: TokenStream,
-) -> TokenStream {
+/// The sub-nodes struct and the sub-graph of `__lithia_host`, whose fields `names` hold `values`. The
+/// struct is generic over its handles' types, so `accessor()` and `setter()` map them (spec §3.7).
+fn sub_graph_of(names: &[&Ident], values: &[TokenStream]) -> TokenStream {
     let params: Vec<Ident> = (0..names.len()).map(|i: usize| format_ident!("__lithia_T{}", i)).collect();
-    let field_types: Vec<TokenStream> = params.iter().map(&ty).collect();
+    let handle: TokenStream =
+        quote!(::lithia::Readable + ::core::clone::Clone + ::core::marker::Send + ::core::marker::Sync + 'static);
     quote! {
         #[allow(non_camel_case_types)]
-        struct __lithia_Subs<#(#params: #bounds),*> {
-            #(pub #names: #field_types,)*
+        struct __lithia_Subs<#(#params),*> {
+            #(pub #names: #params,)*
         }
-        impl<#(#params: #bounds),*> ::core::clone::Clone for __lithia_Subs<#(#params),*> {
+        impl<#(#params: ::core::clone::Clone),*> ::core::clone::Clone for __lithia_Subs<#(#params),*> {
             fn clone(&self) -> Self {
                 __lithia_Subs { #(#names: ::core::clone::Clone::clone(&self.#names),)* }
             }
         }
-        impl<#(#params: #bounds),*> ::lithia::__private::SubNodes for __lithia_Subs<#(#params),*> {
+        impl<#(#params: #handle),*> ::lithia::__private::SubNodes for __lithia_Subs<#(#params),*> {
             fn __lithia_move_dep(&self, read_only: bool) {
                 #(::lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
             }
             fn __lithia_field(&self) {
                 #(::lithia::__private::field_of(&self.#names);)*
+            }
+        }
+        impl<#(#params: ::lithia::__private::View),*> ::lithia::__private::SubViews for __lithia_Subs<#(#params),*> {
+            type Accessors = __lithia_Subs<#(<#params as ::lithia::__private::View>::Accessor),*>;
+            type Setters = __lithia_Subs<#(<#params as ::lithia::__private::View>::Setter),*>;
+            fn accessors(&self) -> Self::Accessors {
+                __lithia_Subs { #(#names: ::lithia::__private::View::accessor_view(&self.#names),)* }
+            }
+            fn setters(&self) -> Self::Setters {
+                __lithia_Subs { #(#names: ::lithia::__private::View::setter_view(&self.#names),)* }
             }
         }
         let __lithia_subs = __lithia_Subs { #(#names: #values,)* };
@@ -745,8 +751,7 @@ pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool) -> TokenStr
             quote!(::lithia::__private::#out(&__lithia_host, #token))
         })
         .collect();
-    let handle: TokenStream = if source { quote!(SourceNode) } else { quote!(DerivedNode) };
-    sub_graph_of(&names, &values, |param: &Ident| quote!(::lithia::#handle<#param>), quote!(::lithia::NodeValue))
+    sub_graph_of(&names, &values)
 }
 
 /// Expands a source host-node whose body runs when it is created (spec §3.7 rule 4).
@@ -790,12 +795,7 @@ pub(super) fn expand_fields(fields: &[FieldSpec], site: &TokenStream, chains: &C
         .collect();
     let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
     let values: Vec<TokenStream> = names.iter().map(|name: &&Ident| quote!(#name)).collect();
-    let sub_graph: TokenStream = sub_graph_of(
-        &names,
-        &values,
-        |param: &Ident| quote!(#param),
-        quote!(::lithia::Readable + ::core::clone::Clone + ::core::marker::Send + ::core::marker::Sync + 'static),
-    );
+    let sub_graph: TokenStream = sub_graph_of(&names, &values);
     quote! {{
         #site
         #(#lets)*
