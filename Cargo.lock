@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "lithia-bench"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "core_affinity",
  "libc",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "lithia-core"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "bitflags",
  "futures-core",
@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "lithia-macro"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "lithia-test"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "lithia-core",
  "loom",
@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "lithia-validation"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "lithia-core",
  "lithia-test",
