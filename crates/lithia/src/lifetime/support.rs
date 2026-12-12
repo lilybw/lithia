@@ -1633,4 +1633,124 @@ mod tests {
         before_w.restore(w.header());
         before_t.restore(t.header());
     }
+
+    #[test]
+    fn a_lease_ending_counts_its_anchors_like_any_other() {
+        let node: SourceNode<u32> = source();
+        let n: NodeRef = node.node.erased();
+        let header: &Header = n.header();
+        let before: Counts = Counts::of(header);
+        add_lease_anchors(header, 3, || n.clone());
+        assert_eq!(header.lifetime.anchors.load(Ordering::SeqCst), before.anchors + 3);
+        before.restore(header);
+    }
+
+    #[test]
+    fn a_node_lags_its_counts_only_while_unflagged_and_counted_live() {
+        let node: SourceNode<u32> = source();
+        let n: NodeRef = node.node.erased();
+        let header: &Header = n.header();
+        let before: Counts = Counts::of(header);
+        // Flags, anchors and edges, and whether the node is behind its counts.
+        for (flags, anchors, edges, behind) in [
+            (0, 0, 0, false),
+            (0, 1, 0, true),
+            (0, 0, 1, true),
+            (LIVE, 1, 1, false),
+            (LIVE, 0, 0, false),
+            (LOOPED, 0, 1, true),
+            (CLAIMED, 0, 1, true),
+        ] {
+            counted(header, anchors, edges, 0, false, flags);
+            assert_eq!(lagging(header), behind, "flags {flags}, {anchors} anchors, {edges} edges");
+        }
+        before.restore(header);
+        header.lifetime.scoped.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn settling_a_node_brings_its_flags_in_line_and_names_a_candidate_only_after_a_fall_on_a_loop() {
+        let node: SourceNode<u32> = source();
+        let n: NodeRef = node.node.erased();
+        let header: &Header = n.header();
+        let before: Counts = Counts::of(header);
+        let _op: Operation = crate::lifetime::op::enter();
+        // The counts say live, the flags do not: settling sets them.
+        counted(header, 0, 1, 0, false, 0);
+        settle_now(&n, false);
+        assert_eq!(flags_of(header) & LIVE, LIVE);
+        // Whether a fall left the node supported on a loop with nothing outside counting it.
+        for (flags, anchors, fell, candidate) in [
+            (LIVE | LOOPED, 0, true, true),
+            (LIVE | LOOPED, 0, false, false),
+            (LIVE | LOOPED, 1, true, false),
+            (LIVE | ABOVE, 0, true, false),
+            (LIVE, 0, true, false),
+        ] {
+            counted(header, anchors, 1, 0, false, flags);
+            let mut reached: Vec<(NodeRef, bool)> = Vec::new();
+            assert_eq!(settle_one(&n, fell, &mut reached), candidate, "flags {flags}, {anchors} anchors, fell {fell}");
+        }
+        before.restore(header);
+        header.lifetime.scoped.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_trial_a_node_is_flagged_by_is_waited_for_once_and_not_again() {
+        let node: SourceNode<u32> = source();
+        let n: NodeRef = node.node.erased();
+        let header: &Header = n.header();
+        let before: Counts = Counts::of(header);
+        assert!(!wait_flagged(), "nothing flagged");
+        // Not claimed: nothing to flag.
+        reset(header, LIVE);
+        assert!(!flag_if_claimed(header));
+        // Claimed by a trial the node holds no record of: nothing to flag either.
+        reset(header, LIVE | CLAIMED);
+        *header.lifetime.trial.lock() = None;
+        assert!(!flag_if_claimed(header));
+        assert!(!wait_flagged());
+        // Claimed by a trial: it is flagged, and a rise waits until it has carried the increment out.
+        let trial: Arc<Trial> = Trial::fresh();
+        *header.lifetime.trial.lock() = Some(trial.clone());
+        assert!(flag_if_claimed(header));
+        assert!(trial.flagged.load(Ordering::SeqCst));
+        trial.carried.store(true, Ordering::SeqCst);
+        assert!(wait_flagged());
+        assert!(!wait_flagged(), "each flag is waited for once");
+        *header.lifetime.trial.lock() = None;
+        before.restore(header);
+    }
+
+    #[test]
+    fn lifting_marks_goes_on_to_the_marked_nodes_that_waited_for_the_one_lifted() {
+        let (target, other): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+        let (t, o): (NodeRef, NodeRef) = (target.node.erased(), other.node.erased());
+        let w_handle: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+        let w: NodeRef = w_handle.node.erased();
+        let (before_t, before_w, before_o): (Counts, Counts, Counts) =
+            (Counts::of(t.header()), Counts::of(w.header()), Counts::of(o.header()));
+        // The writer's mark waited for the target's; `o` is marked and written by nobody.
+        reset(w.header(), INFLIGHT);
+        reset(t.header(), LIVE | INFLIGHT);
+        reset(o.header(), LIVE | INFLIGHT);
+        lift_marks(vec![Arc::downgrade(&t)]);
+        assert_eq!(flags_of(t.header()), LIVE, "the mark goes");
+        assert_eq!(flags_of(w.header()), 0, "and the one that waited for it");
+        assert_eq!(flags_of(o.header()), LIVE | INFLIGHT, "no other");
+        // A mark that cannot lift yet stays, and holds back those above it.
+        let below: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+        let b: NodeRef = below.node.erased();
+        let before_b: Counts = Counts::of(b.header());
+        reset(w.header(), LIVE | INFLIGHT);
+        reset(t.header(), LIVE | INFLIGHT);
+        reset(b.header(), INFLIGHT);
+        lift_marks(vec![Arc::downgrade(&b)]);
+        assert_eq!(flags_of(b.header()), INFLIGHT, "what it reaches is marked still");
+        assert_eq!(flags_of(t.header()), LIVE | INFLIGHT);
+        before_b.restore(b.header());
+        before_o.restore(o.header());
+        before_w.restore(w.header());
+        before_t.restore(t.header());
+    }
 }
