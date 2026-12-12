@@ -542,6 +542,8 @@ bitflags::bitflags! {
         const CUT = 1 << 3;
         /// Ready to be taken by the next run start.
         const RUNNABLE = 1 << 4;
+        /// Held by the seed that opened it until that seed has framed its children (spec §7.2, Framing).
+        const FRAMING = 1 << 5;
     }
 }
 
@@ -557,6 +559,11 @@ impl Entry {
             origin: None,
             framed: true,
         }
+    }
+
+    /// Waiting on no parent and on no seed's framing, and not decided yet: `decide` may take it.
+    pub(crate) fn is_undecided(&self) -> bool {
+        self.waiting.is_empty() && !self.due.intersects(Due::RUNNABLE | Due::FRAMING)
     }
 
     /// Runnable and waiting on no parent: the next run start takes it.

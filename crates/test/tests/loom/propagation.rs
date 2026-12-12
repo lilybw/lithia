@@ -206,6 +206,38 @@ fn a_cut_writer_reruns_after_its_epoch() {
     });
 }
 
+/// Two threads reflow one derived node at once: each epoch settles, as a seed's entry waits for its
+/// children to be framed before any run may take it (spec §7.2, Framing).
+// The first seed opens its entry and frames the child after unlocking; the second delivery's
+// evaluation of the node may decide both entries, and its run release the child, in between.
+#[test]
+fn concurrent_reflows_of_one_node_settle() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (n, child): (DerivedNode<i32>, DerivedNode<i32>) = scope.batch(|| {
+            let s: SourceNode<i32> = node!(1);
+            let n: DerivedNode<i32> = node!(|s| *s.get());
+            let child: DerivedNode<i32> = node!(|n| *n.get() + 1);
+            (n, child)
+        });
+        scope.flush();
+        let other: loom::thread::JoinHandle<bool> = {
+            let n: DerivedNode<i32> = n.clone();
+            loom::thread::spawn(move || {
+                let scope: ModelScope = ModelScope::new();
+                scope.flush_batch(|| lithia::reflow(&n));
+                scope.settled()
+            })
+        };
+        scope.batch(|| lithia::reflow(&n));
+        let other_settled: bool = other.join().unwrap();
+        while model::run_one() {}
+        assert!(other_settled && scope.settled(), "an epoch's child waits on a release that went before it was framed");
+        assert!(model::quiet(&child));
+        assert_eq!(*child.get(), 2);
+    });
+}
+
 /// Two threads write one source at once: a `batches = WHOLE` join of its two paths holds its runs
 /// while an epoch is on its way to it, and ends on the final value.
 #[test]

@@ -163,6 +163,8 @@ fn deliver_framed(
     // Most deliveries count one written node's children, held inline.
     let mut counted: smallvec::SmallVec<[(Children, bool); 1]> = smallvec::SmallVec::new();
     let mut reframed: Vec<(NodeRef, Children, Stamp, Arc<Epoch>)> = Vec::new();
+    // Entries the seeds hold until their nodes are evaluated, their children framed (spec §7.2, Framing).
+    let mut held: Vec<(NodeId, EpochId)> = Vec::new();
     for (epoch, base) in targets {
         let chain: WriterSet = base.with(writer);
         let seed_writers: WriterSet = base.without(writer);
@@ -174,18 +176,23 @@ fn deliver_framed(
                 }
             }
         };
+        let mut note = |node: &NodeRef, holds: bool| {
+            if holds {
+                held.push((node.header().id, epoch.id));
+            }
+        };
         for node in &creations {
-            seed(node, epoch, &seed_writers, Seed::First, &mut work);
+            note(node, seed(node, epoch, &seed_writers, Seed::First, &mut work));
             seeded(node, &mut work);
         }
         for node in &reruns {
             // Disposal is no write: survivors rerun unattributed, so nothing can cut them.
-            seed(node, epoch, &WriterSet::new(), Seed::Rerun, &mut work);
+            note(node, seed(node, epoch, &WriterSet::new(), Seed::Rerun, &mut work));
             seeded(node, &mut work);
         }
         for node in &refreshes {
             // A reclaimed node reruns on new captures, seeded like a creation.
-            seed(node, epoch, &seed_writers, Seed::Rerun, &mut work);
+            note(node, seed(node, epoch, &seed_writers, Seed::Rerun, &mut work));
             seeded(node, &mut work);
         }
         for (node, stamp, sub_nodes) in &writes {
@@ -197,7 +204,7 @@ fn deliver_framed(
         }
         for (node, stamp) in &reflows {
             if reruns_on_reflow(node, writer) {
-                seed_reflow(node, epoch, &chain, *stamp, &mut work);
+                note(node, seed_reflow(node, epoch, &chain, *stamp, &mut work));
                 seeded(node, &mut work);
             } else {
                 let children: Children = node.header().subscribers();
@@ -253,11 +260,11 @@ fn deliver_framed(
         work.keep.push(root);
     }
     for node in creations.iter().chain(reruns.iter()).chain(refreshes.iter()) {
-        evaluate(node, &mut work);
+        evaluate(node, &held, &mut work);
     }
     for (node, _) in &reflows {
         if reruns_on_reflow(node, writer) {
-            evaluate(node, &mut work);
+            evaluate(node, &held, &mut work);
         }
     }
     if !defers.is_empty() {

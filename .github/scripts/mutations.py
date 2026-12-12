@@ -362,6 +362,14 @@ MUTATIONS: list[Mutation] = [
         "validation", "case_w_reflow_from_its_own_body",
     ),
     Mutation(
+        "W23", "A seed's entry left decidable before its children are framed, so a run another step started "
+        "releases them before they wait",
+        "crates/lithia/src/protocol/propagate.rs",
+        "        entry.due.insert(Due::FRAMING);\n",
+        "        let _: &mut Entry = entry;\n",
+        "loom", "concurrent_reflows_of_one_node_settle",
+    ),
+    Mutation(
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "
         "(spec §7.6)",
         "crates/lithia/src/graph/sub_nodes.rs",

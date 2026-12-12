@@ -17,7 +17,7 @@ IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersed
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter table,
-S71 the self-reflow table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24, L25: the fall's help
+S71 the self-reflow table, S72 the seed-hold table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24, L25: the fall's help
 they undid is gone) and L32-L35 the cascade mark's.
 """
 
@@ -253,7 +253,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S31", "A seed that upgrades a runnable entry decides it again after framing", "Scheduling.tla",
-        r"[Mod(@) EXCEPT !.rn = FALSE]", r"Mod(@)",
+        r"[Mod(@) EXCEPT !.rn = FALSE, !.hd = hold]", r"[Mod(@) EXCEPT !.hd = hold]",
         "MCCutReflow", "NoStuckWait",
     ),
     # Lifetimes: keyed nodes, holdovers and disposal.
@@ -524,6 +524,12 @@ MUTATIONS: list[SpecMutation] = [
         "S71", "A node reflowed from its own body reruns only its children", "Scheduling.tla",
         r"SelfOf(ws, n) == {x \in Reflowed(ws) : x[1] = n}", r"SelfOf(ws, n) == {}",
         "MCSelfReflow", "CutsNeedCycles",
+    ),
+    # Scheduling: a seed holds its entry until its children are framed (spec 7.2, Framing).
+    SpecMutation(
+        "S72", "A seed's entry is decided only once the seed's children are framed", "Scheduling.tla",
+        r"Undecided(en) == Ready(en.w) /\ ~en.rn /\ ~en.hd", r"Undecided(en) == Ready(en.w) /\ ~en.rn",
+        "MCReflowTwice", "NoStuckWait",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",

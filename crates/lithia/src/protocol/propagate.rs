@@ -73,8 +73,9 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
     let epoch: Arc<Epoch> = Epoch::child(&parent);
     header.lock_sched().suppress_in.push(parent.clone());
     let mut work: Work = Work::default();
-    seed(&node, &epoch, &rerun.writers.without(Some(header.writer)), Seed::Rerun, &mut work);
-    evaluate(&node, &mut work);
+    let held: bool = seed(&node, &epoch, &rerun.writers.without(Some(header.writer)), Seed::Rerun, &mut work);
+    let holds: [(NodeId, EpochId); 1] = [(header.id, epoch.id)];
+    evaluate(&node, if held { &holds } else { &[] }, &mut work);
     work.keep.push(node);
     drop(parent);
     drain(work);
@@ -147,7 +148,7 @@ pub(super) fn release_children(
                 if entry.writers.contains(header.writer) {
                     entry.due.insert(Due::CUT);
                 }
-                entry.waiting.is_empty() && !entry.due.contains(Due::RUNNABLE) && decide(&child, sched, epoch, work)
+                entry.is_undecided() && decide(&child, sched, epoch, work)
             } else {
                 false
             }
@@ -413,15 +414,21 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
     work.closes.push(entry.epoch);
 }
 
-/// Decides every ready entry not yet marked runnable.
-pub(super) fn evaluate(node: &NodeRef, work: &mut Work) {
+/// Decides every ready entry not yet marked runnable, once it lifts the holds in `held` its caller's
+/// seeds took on this node's entries, their children framed (spec §7.2, Framing).
+pub(super) fn evaluate(node: &NodeRef, held: &[(NodeId, EpochId)], work: &mut Work) {
     let header: &Header = node.header();
     let mut guard: SchedGuard<'_> = header.lock_sched();
     let sched: &mut Sched = &mut guard;
+    for (_, epoch) in held.iter().filter(|(id, _): &&(NodeId, EpochId)| *id == header.id) {
+        if let Some(entry) = sched.entries.get_mut(epoch) {
+            entry.due.remove(Due::FRAMING);
+        }
+    }
     let ready: Vec<EpochId> = sched
         .entries
         .iter()
-        .filter(|(_, entry): &(&EpochId, &Entry)| entry.waiting.is_empty() && !entry.due.contains(Due::RUNNABLE))
+        .filter(|(_, entry): &(&EpochId, &Entry)| entry.is_undecided())
         .map(|(id, _): (&EpochId, &Entry)| *id)
         .collect();
     for epoch in ready {
@@ -440,7 +447,9 @@ pub(super) enum Seed {
     Rerun,
 }
 
-pub(super) fn seed(node: &NodeRef, epoch: &Arc<Epoch>, writers: &WriterSet, kind: Seed, work: &mut Work) {
+/// Seeds `node` in `epoch` and frames its children; true if it holds the entry until its caller
+/// evaluates the node, which no other step may decide before the children are framed (spec §7.2, Framing).
+pub(super) fn seed(node: &NodeRef, epoch: &Arc<Epoch>, writers: &WriterSet, kind: Seed, work: &mut Work) -> bool {
     let header: &Header = node.header();
     // The writer check: a node whose lineage already wrote on the chain does not run on it, so a
     // loop through creation is cut like any other (7.4).
@@ -449,7 +458,7 @@ pub(super) fn seed(node: &NodeRef, epoch: &Arc<Epoch>, writers: &WriterSet, kind
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
         if header.is_ghost() {
-            return;
+            return false;
         }
         if kind == Seed::First {
             sched.unseeded = false;
@@ -465,21 +474,25 @@ pub(super) fn seed(node: &NodeRef, epoch: &Arc<Epoch>, writers: &WriterSet, kind
         }
         // A seed heads its own chain, so a cut it decides names the seeded node as written (spec §12).
         entry.origin.get_or_insert(header.site);
-        framed
+        hold(entry, framed)
     };
-    if let Some(children) = created {
-        frame(header, &children, epoch, work);
-        work.keep.extend(children);
-    }
+    frame_held(header, created, epoch, work)
 }
 
-pub(super) fn seed_reflow(node: &NodeRef, epoch: &Arc<Epoch>, chain: &WriterSet, stamp: Stamp, work: &mut Work) {
+/// Seeds `node`'s reflow in `epoch` as `seed` does; true if it holds the entry.
+pub(super) fn seed_reflow(
+    node: &NodeRef,
+    epoch: &Arc<Epoch>,
+    chain: &WriterSet,
+    stamp: Stamp,
+    work: &mut Work,
+) -> bool {
     let header: &Header = node.header();
     let created: Option<Children> = {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
         if header.is_ghost() {
-            return;
+            return false;
         }
         let cut: bool = chain.contains(header.writer);
         let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
@@ -490,10 +503,27 @@ pub(super) fn seed_reflow(node: &NodeRef, epoch: &Arc<Epoch>, chain: &WriterSet,
             entry.due.insert(Due::CUT);
         }
         entry.origin.get_or_insert(header.site);
-        framed
+        hold(entry, framed)
     };
-    if let Some(children) = created {
-        frame(header, &children, epoch, work);
-        work.keep.extend(children);
+    frame_held(header, created, epoch, work)
+}
+
+/// Holds a seeded entry whose children are still to be framed: framing comes after the node's lock
+/// is released, and a run taking the entry before then would release children not waiting yet.
+fn hold(entry: &mut Entry, framed: Option<Children>) -> Option<Children> {
+    let framed: Option<Children> = framed.filter(|children: &Children| !children.is_empty());
+    if framed.is_some() {
+        entry.due.insert(Due::FRAMING);
     }
+    framed
+}
+
+/// Frames the children a seed holds its entry for; true if it held it.
+fn frame_held(header: &Header, created: Option<Children>, epoch: &Arc<Epoch>, work: &mut Work) -> bool {
+    let Some(children) = created else {
+        return false;
+    };
+    frame(header, &children, epoch, work);
+    work.keep.extend(children);
+    true
 }
