@@ -1713,6 +1713,16 @@ mod tests {
         // Claimed by a trial: it is flagged, and a rise waits until it has carried the increment out.
         let trial: Arc<Trial> = Trial::fresh();
         *header.lifetime.trial.lock() = Some(trial.clone());
+        // A record of a trial that has let go of its claim is no claim.
+        reset(header, LIVE);
+        assert!(!flag_if_claimed(header) && !trial.flagged.load(Ordering::SeqCst) && !wait_flagged());
+        reset(header, CLAIMED);
+        assert!(flag_if_claimed(header));
+        trial.carried.store(true, Ordering::SeqCst);
+        assert!(wait_flagged());
+        trial.flagged.store(false, Ordering::SeqCst);
+        trial.carried.store(false, Ordering::SeqCst);
+        reset(header, LIVE | CLAIMED);
         assert!(flag_if_claimed(header));
         assert!(trial.flagged.load(Ordering::SeqCst));
         trial.carried.store(true, Ordering::SeqCst);
