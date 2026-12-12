@@ -6,14 +6,17 @@
 (* engine's lock sections: outside handles and their anchor counts,        *)
 (* internal handles and leases, support's self-reference, generations,     *)
 (* keyed nodes and holdovers, writer edges, scoping, freeing, disposal and *)
-(* ghosts, and sweeps under the sweep lock.                                *)
+(* ghosts, and support itself: counted per node (Counted), or, in the      *)
+(* models that stay as a record, swept under the sweep lock.               *)
 (*                                                                         *)
 (* Each step is one atomic operation or one lock section of                *)
 (* crates/lithia/src/lifetime/, handles.rs, expand/capture.rs,             *)
-(* expand/create.rs, expand/keyed.rs or graph/node.rs. A sweep reads       *)
-(* anchor counts while other threads drop handles, so it may see any       *)
-(* anchor that fell during it. Freeing is a step of its own, taken by any  *)
-(* thread once nothing holds the node.                                     *)
+(* expand/create.rs, expand/keyed.rs or graph/node.rs; the steps of the    *)
+(* sweeps, and the lock sections they name, are those of the engine before *)
+(* counted support replaced it. A sweep reads anchor counts while other    *)
+(* threads drop handles, so it may see any anchor that fell during it.     *)
+(* Freeing is a step of its own, taken by any thread once nothing holds    *)
+(* the node.                                                               *)
 (*                                                                         *)
 (* A child linked to a ghost before the ghost's teardown is handled by     *)
 (* that teardown: disposed of if all its parents are ghosts, otherwise a   *)
@@ -261,9 +264,10 @@ BodyClone(t, w, n) ==
     /\ UNCHANGED <<made, live, leased, ended, heldBy, gen, hover, reg, scoped, bodies, creating, queue,
                    taken, keep, lock, snap, ghost, disposing, late, dipped>>
 
-\* lifetime/support.rs add_anchors, after a count rose from zero without the lock: it reads SWEEPING,
-\* then LET_GO, both after its add. With neither set it is done; otherwise it waits for the lock and
-\* walks under it. The handle is the caller's only once the rise is done.
+\* Sweep engine, before counted support: lifetime/support.rs add_anchors, after a count rose from zero
+\* without the lock: it reads SWEEPING, then LET_GO, both after its add. With neither set it is
+\* done; otherwise it waits for the lock and walks under it. The handle is the caller's only once
+\* the rise is done.
 RiseEnd(t) ==
     /\ rising[t] # None
     /\ LET n == rising[t] IN
@@ -508,11 +512,12 @@ SweepBegin(t) ==
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, letGo, heldBy, gen, hover, reg,
                    scoped, bodies, creating, keep, ghost, disposing, late, budget, rising>>
 
-\* lifetime/support.rs sweep. It reads each count at some point while it runs: any anchor that fell
-\* may still count, and with FastRise any count that was zero during it may still read zero. A
-\* start's exact check may give up. With TrustStarts, while no writer is registered, the check counts
-\* a node support holds as supported unless it is the start itself (ANY_WRITER): without writer edges
-\* support flows only from older nodes to newer ones, so nothing behind a start lies downstream of it.
+\* Sweep engine, before counted support: lifetime/support.rs sweep. It reads each count at some
+\* point while it runs: any anchor that fell may still count, and with FastRise any count that was
+\* zero during it may still read zero. A start's exact check may give up. With TrustStarts, while
+\* no writer is registered, the check counts a node support holds as supported unless it is the
+\* start itself (ANY_WRITER): without writer edges support flows only from older nodes to newer
+\* ones, so nothing behind a start lies downstream of it.
 SweepEnd(t) ==
     /\ lock = t
     \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.

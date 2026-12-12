@@ -7,8 +7,8 @@ Two TLA+ specifications of the engine, checked by TLC on the small graphs in [`m
 
 - [`Scheduling.tla`](Scheduling.tla): the scheduling protocol (design spec §6.3, §7.2–7.4, §8, §9,
   §10.4, §11.3, §11.4);
-- [`Lifetimes.tla`](Lifetimes.tla): node lifetimes, support, sweeps, keyed nodes and disposal
-  (§10.1–10.5).
+- [`Lifetimes.tla`](Lifetimes.tla): node lifetimes, support (counted per node; the sweeps it replaced
+  stay as a record), keyed nodes and disposal (§10.1–10.5).
 
 Each step is one lock section or one atomic operation of the engine; in `Scheduling.tla`, three steps of
 a process's own bookkeeping, which no other process can tell apart from the step before them, are taken

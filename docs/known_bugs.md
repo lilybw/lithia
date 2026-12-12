@@ -19,9 +19,7 @@ None.
 
 ## Follows from the design, not seen
 
-- A cut writer's rerun skips its writes to every node it wrote in the epoch it was cut in, by node: a
-  rerun that wrote one output of a host-node then skips a write to another of its outputs in that epoch.
-  Rare: it needs a writer whose rerun writes a different output of the same host-node.
+- A cut writer's rerun and a host-node's outputs: design spec §14.
 
 ## Performance
 
@@ -33,9 +31,8 @@ None.
 ## Gaps in verification
 
 - The TLA+ models (`docs/tla`) check small graphs only, one feature or two per model, and leave out
-  the rerun rate, a diagnostic. `MCDiamond` has finished once in CI (26 147 949 states, depth 109, 3 h 57 min, no error); runners differ in speed,
-  so CI stops it after 270 minutes and passes it if it found no error by then. The loom models (`crates/test/tests/loom/`) run with at
-  most three preemptions on each push and four on nightly.
+  the rerun rate, a diagnostic. The loom models (`crates/test/tests/loom/`) run with at most three
+  preemptions on each push and four on nightly.
 - cargo-mutants makes 1 640 mutants of the engine. `.cargo/mutants.toml` leaves out 169 that are
   compiled only for loom or cannot change what lithia does (`VERIFICATION.md` names the groups). Of
   the rest, 160 survive the tests (review of 2026-11-27). Most are protocol and lifetime paths that
