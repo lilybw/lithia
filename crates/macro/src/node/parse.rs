@@ -143,8 +143,11 @@ impl NodeInput {
     pub(crate) fn visit_captures(&self, captures: &mut Captures) {
         match (&self.hosted, &self.value) {
             (Some(Hosted::Fields(fields)), _) => {
+                // Each field is a nested `node!`, so it is read again as one.
                 for field in fields {
-                    captures.expr(&field.value);
+                    if let Ok(input) = syn::parse2::<NodeInput>(field.form.clone()) {
+                        input.visit_captures(captures);
+                    }
                 }
             }
             (Some(Hosted::Source(_, block)), _) => captures.expr(&syn::parse_quote!(#block)),

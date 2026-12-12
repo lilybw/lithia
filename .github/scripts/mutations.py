@@ -451,6 +451,13 @@ MUTATIONS: list[Mutation] = [
         "compile", "compile_errors",
     ),
     Mutation(
+        "N6", "A field's value read as a plain expression, so a bare `|pair.x| …` field fails to parse",
+        "crates/macro/src/node/hosted.rs",
+        "    if closure_ahead(input) {\n        parse_derived(input)?;\n",
+        "    if false {\n        parse_derived(input)?;\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
         "crates/lithia/src/protocol/lifecycle.rs",
         "matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some())",

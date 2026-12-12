@@ -3,6 +3,7 @@
 
 //! Host-nodes: outputs and `emit`, dependencies on outputs, and nodes of fields (spec §3.7).
 
+use syn::buffer::Cursor;
 use syn::parse::{ParseBuffer, discouraged::Speculative};
 use syn::punctuated::Punctuated;
 
@@ -34,10 +35,11 @@ pub(crate) struct OutputSpec {
     pub(super) no_equals: bool,
 }
 
-/// One field of a node of fields: `name: value`.
+/// One field of a node of fields: `name: form`, where the form is any of `node!`'s own (spec §3.7).
 pub(crate) struct FieldSpec {
     pub(super) name: Ident,
-    pub(super) value: Expr,
+    /// The form's tokens, which a nested `node!` reads again.
+    pub(super) form: TokenStream,
 }
 
 /// What a host-node form adds to the parsed input (spec §3.7).
@@ -323,6 +325,28 @@ pub(super) fn parse_source_host(input: ParseStream<'_>) -> syn::Result<(Expr, Ho
     Ok((value, Hosted::Source(outputs, block)))
 }
 
+/// A field's form, read as `node!` reads its own input but without options: a derived node's closure,
+/// a source host-node or an expression. Returns its tokens for the field's nested `node!` (spec §3.7).
+fn parse_field_form(input: ParseStream<'_>) -> syn::Result<TokenStream> {
+    let begin: Cursor<'_> = input.cursor();
+    if closure_ahead(input) {
+        parse_derived(input)?;
+    } else if source_host_ahead(input) {
+        parse_source_host(input)?;
+    } else {
+        input.parse::<Expr>()?;
+    }
+    let end: Cursor<'_> = input.cursor();
+    let mut form: TokenStream = TokenStream::new();
+    let mut at: Cursor<'_> = begin;
+    while at != end {
+        let Some((tree, next)) = at.token_tree() else { break };
+        form.extend([tree]);
+        at = next;
+    }
+    Ok(form)
+}
+
 /// The fields of a node of fields, up to its options.
 pub(super) fn parse_fields(input: ParseStream<'_>) -> syn::Result<Vec<FieldSpec>> {
     let mut fields: Vec<FieldSpec> = Vec::new();
@@ -331,11 +355,11 @@ pub(super) fn parse_fields(input: ParseStream<'_>) -> syn::Result<Vec<FieldSpec>
     loop {
         let name: Ident = input.parse()?;
         input.parse::<Token![:]>()?;
-        let value: Expr = input.parse()?;
+        let form: TokenStream = parse_field_form(input)?;
         if !names.insert(name.to_string()) {
             combine(&mut errors, syn::Error::new_spanned(&name, format!("field `{name}` is named twice")));
         }
-        fields.push(FieldSpec { name, value });
+        fields.push(FieldSpec { name, form });
         if !input.peek(Token![,]) {
             break;
         }
@@ -760,8 +784,8 @@ pub(super) fn expand_fields(fields: &[FieldSpec], site: &TokenStream, chains: &C
         .iter()
         .map(|field: &FieldSpec| -> TokenStream {
             let name: &Ident = &field.name;
-            let value: &Expr = &field.value;
-            quote_spanned!(name.span()=> let #name = ::lithia::node!(#value);)
+            let form: &TokenStream = &field.form;
+            quote_spanned!(name.span()=> let #name = ::lithia::node!(#form);)
         })
         .collect();
     let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
