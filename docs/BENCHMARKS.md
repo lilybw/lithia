@@ -119,6 +119,40 @@ counts, and times within the spread of these runs.
   ([`baseline-adopted`](../research/rc3-optimizations/experiments/baseline-adopted.md)). It is being looked
   at for rc.4.
 
+### Many cores: 1.0.0-rc.3 on a 16-core desktop (2026-12-12)
+
+On a Ryzen 9 7950X3D (16 cores, 32 threads on two dies, Windows 11), at 9240583, with
+`LITHIA_BENCH=last-handle,create-source,clock cargo bench -p lithia-bench --bench scaling`, once with the
+system allocator and once with `--features mimalloc`. Columns are threads at once; `create-source` gives
+creation / free per node, each the median thread's, with the fastest and slowest thread in brackets.
+
+System allocator:
+
+| Row | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| `last-handle`, per drop | 71 ns | 74 ns | 75 ns | 73 ns | 102 ns | 147 ns |
+| `create-source`, create / free | 467 / 318 ns | 394 / 283 ns | 496 / 376 ns | 937 / 745 ns | 2.00 / 2.20 µs | 3.29 (0.52–4.01) / 3.60 (1.37–4.65) µs |
+| `clock`, per write | 272 ns | 274 ns | 294 ns | 295 ns | 509 ns | 687 ns |
+
+mimalloc:
+
+| Row | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| `last-handle`, per drop | 59 ns | 57 ns | 58 ns | 59 ns | 67 ns | 100 ns |
+| `create-source`, create / free | 448 / 162 ns | 497 / 164 ns | 696 / 187 ns | 1.05 µs / 194 ns | 1.80 µs / 484 ns | 4.48 (0.44–4.95) µs / 883 ns |
+| `clock`, per write | 258 ns | 243 ns | 292 ns | 270 ns | 512 ns | 721 ns |
+
+- A write to a node of each thread's own shares the version clock: it costs 250–295 ns on one to eight
+  threads, about twice that on 16 and 2.5 times on 32, where the writers span both dies.
+- A last-handle drop on a supported node takes no lock (spec §10.1): 71–75 ns on one to eight threads
+  and 147 ns on each of 32 with the system allocator, 57–59 and 100 ns with mimalloc. The row has timed
+  lithia-bench's own workload since 2026-12-05, so the 20–26 ns of the 2026-11-28 runs below measured
+  another workload and do not compare.
+- The allocator shows in freeing: at 32 threads a free takes 3.6 µs with the system allocator and
+  0.9 µs with mimalloc. Creating does not follow it: 3.3 µs with the system allocator and 4.5 µs with
+  mimalloc at 32 threads, against about 0.45 µs on one, with the fastest thread under 0.6 µs. Threads
+  wait for each other as they create, whatever the allocator; what they share is still to be found.
+
 ## History
 
 ### 1.0.0-rc.2 against 1.0.0-rc.1 (2026-12-01)
