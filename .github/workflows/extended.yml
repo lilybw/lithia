@@ -258,7 +258,10 @@ jobs:
         run: cargo install cargo-mutants --locked --version 27.1.0
 
       - name: Mutants of crates/lithia
+        # Each process may map at most 10 GB, as mutants.py caps it, so a mutant that leaks without bound
+        # fails its tests instead of exhausting the runner.
         run: |
+          ulimit -v $((10 * 1024 * 1024))
           cargo mutants --no-shuffle --shard ${{ matrix.shard }}/16 --file 'crates/lithia/src/**' \
             --timeout 600 --test-package lithia-core,lithia-validation,lithia-test -- -- --skip compile_errors || true
           cat mutants.out/missed.txt 2>/dev/null || true
