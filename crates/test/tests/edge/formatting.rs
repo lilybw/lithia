@@ -53,7 +53,7 @@ async fn a_body_displays_its_dependency_inline() {
 }
 
 #[lithia::test]
-async fn a_bundle_and_its_sub_nodes_display_their_values() {
+async fn a_sub_graph_and_its_sub_nodes_display_their_values() {
     let count: SourceNode<u32> = node!(3);
     let derived = node!(|count| (plus) {
         emit { plus: *count.get() + 1 };

@@ -29,7 +29,7 @@ pub struct Named<'a, T>(pub &'a T);
 #[doc(hidden)]
 pub struct Valued<'a, T>(pub &'a T);
 
-/// The kind of a node's handle or bundle: that node itself (spec §3.1).
+/// The kind of a node's handle or sub-graph: that node itself (spec §3.1).
 #[doc(hidden)]
 pub struct AsNode;
 

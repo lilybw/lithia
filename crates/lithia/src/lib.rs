@@ -11,7 +11,6 @@
 mod access;
 include!("access/generated.rs");
 mod api;
-mod bundle;
 mod changes;
 mod context;
 mod diag;
@@ -27,6 +26,7 @@ mod reference;
 mod run;
 mod site;
 mod status;
+mod sub_graph;
 mod sync;
 mod task;
 mod testing;
@@ -34,7 +34,6 @@ mod value;
 mod word;
 
 pub use api::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, status, try_reflow};
-pub use bundle::Bundle;
 pub use changes::Changes;
 pub use handles::{Accessor, DerivedNode, Dispose, Readable, Reflow, Setter, SourceNode, Writable};
 pub use lithia_macro::{main, node, test};
@@ -42,6 +41,7 @@ pub use options::{batches, disposed, resilience};
 pub use reference::Ref;
 pub use site::Site;
 pub use status::{Failure, Ghosted, Rejected, Status};
+pub use sub_graph::SubGraph;
 pub use task::{JoinError, JoinHandle};
 pub use value::NodeValue;
 
@@ -64,7 +64,6 @@ pub mod test {
 /// Items used by the macro expansions; not part of the public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::bundle::{SubNodes, bundle, field_of};
     pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
     pub use crate::expand::create::{
         derived, derived_async, derived_gen, move_dep, node_ref, output, source, source_async, source_gen,
@@ -90,6 +89,7 @@ pub mod __private {
     };
     pub use crate::run::{TaskFuture, YieldItem, Yielder};
     pub use crate::site::{SiteCounter, fn_path};
+    pub use crate::sub_graph::{SubNodes, field_of, sub_graph};
     pub use tokio;
 
     /// Executor and harness for loom models; only under `--cfg lithia_loom`.

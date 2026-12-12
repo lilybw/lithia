@@ -23,10 +23,10 @@ help: the following other types implement trait `Readable`
   | readable!(Accessor);
   | ------------------- in this macro invocation
   |
- ::: $WORKSPACE/crates/lithia/src/bundle.rs
+ ::: $WORKSPACE/crates/lithia/src/sub_graph.rs
   |
-  | impl<N: Readable, F: SubNodes> Readable for Bundle<N, F> {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Bundle<N, F>`
+  | impl<N: Readable, F: SubNodes> Readable for SubGraph<N, F> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SubGraph<N, F>`
 note: required by a bound in `lithia::__private::node_ref`
  --> $WORKSPACE/crates/lithia/src/expand/create.rs
   |

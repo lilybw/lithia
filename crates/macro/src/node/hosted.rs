@@ -678,9 +678,9 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
     quote!(|| -> ::std::vec::Vec<::lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
 }
 
-/// The sub-nodes struct and the bundle of `__lithia_host`: `handles` are the field values, `ty`
+/// The sub-nodes struct and the sub-graph of `__lithia_host`: `handles` are the field values, `ty`
 /// each field's type from its generic parameter, `bounds` those parameters' bounds.
-fn bundled(
+fn sub_graph_of(
     names: &[&Ident],
     values: &[TokenStream],
     ty: impl Fn(&Ident) -> TokenStream,
@@ -707,12 +707,12 @@ fn bundled(
             }
         }
         let __lithia_subs = __lithia_Subs { #(#names: #values,)* };
-        ::lithia::__private::bundle(__lithia_host, __lithia_subs)
+        ::lithia::__private::sub_graph(__lithia_host, __lithia_subs)
     }
 }
 
-/// The bundle of a host-node with outputs, its handles from `out` (`derived_out` or `source_out`).
-pub(super) fn output_bundle(outputs: &[OutputSpec], source: bool) -> TokenStream {
+/// The sub-graph of a host-node with outputs, its handles from `out` (`derived_out` or `source_out`).
+pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool) -> TokenStream {
     let names: Vec<&Ident> = outputs.iter().map(|output: &OutputSpec| &output.name).collect();
     let out: TokenStream = if source { quote!(source_out) } else { quote!(derived_out) };
     let values: Vec<TokenStream> = (0..outputs.len())
@@ -722,7 +722,7 @@ pub(super) fn output_bundle(outputs: &[OutputSpec], source: bool) -> TokenStream
         })
         .collect();
     let handle: TokenStream = if source { quote!(SourceNode) } else { quote!(DerivedNode) };
-    bundled(&names, &values, |param: &Ident| quote!(::lithia::#handle<#param>), quote!(::lithia::NodeValue))
+    sub_graph_of(&names, &values, |param: &Ident| quote!(::lithia::#handle<#param>), quote!(::lithia::NodeValue))
 }
 
 /// Expands a source host-node whose body runs when it is created (spec §3.7 rule 4).
@@ -742,13 +742,13 @@ pub(super) fn expand_source_host(
     }
     let tokens: TokenStream = out_tokens(outputs);
     let decls: TokenStream = declarations(outputs, &never, false);
-    let bundle: TokenStream = output_bundle(outputs, true);
+    let sub_graph: TokenStream = output_sub_graph(outputs, true);
     let stmts: &[syn::Stmt] = &body.stmts;
     Ok(quote! {{
         #site
         #tokens
         let __lithia_host = ::lithia::__private::source_host(&__LITHIA_SITE, || { #(#stmts)* }, #options, #decls);
-        #bundle
+        #sub_graph
     }})
 }
 
@@ -766,7 +766,7 @@ pub(super) fn expand_fields(fields: &[FieldSpec], site: &TokenStream, chains: &C
         .collect();
     let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
     let values: Vec<TokenStream> = names.iter().map(|name: &&Ident| quote!(#name)).collect();
-    let bundle: TokenStream = bundled(
+    let sub_graph: TokenStream = sub_graph_of(
         &names,
         &values,
         |param: &Ident| quote!(#param),
@@ -776,6 +776,6 @@ pub(super) fn expand_fields(fields: &[FieldSpec], site: &TokenStream, chains: &C
         #site
         #(#lets)*
         let __lithia_host = ::lithia::__private::source(&__LITHIA_SITE, (), #options);
-        #bundle
+        #sub_graph
     }}
 }

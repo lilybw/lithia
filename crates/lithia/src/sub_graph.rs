@@ -12,12 +12,12 @@ use crate::{Ghosted, NodeValue, Ref, Rejected};
 
 /// A host-node's handle `N` and its sub-nodes `F`, a struct `node!` defines; reads, writes and dependencies go to `N`,
 /// fields through `Deref`. `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); let w: &SourceNode<u32> = &rect.w;`
-pub struct Bundle<N, F> {
+pub struct SubGraph<N, F> {
     host: N,
     subs: F,
 }
 
-/// The sub-nodes of a bundle, as `node!` declares them; hidden, implemented by its expansion.
+/// The sub-nodes of a sub-graph, as `node!` declares them; hidden, implemented by its expansion.
 #[doc(hidden)]
 pub trait SubNodes: Clone + Send + Sync + 'static {
     /// Flags each sub-node's handle as one a `move` body takes over (spec §4.2).
@@ -26,10 +26,10 @@ pub trait SubNodes: Clone + Send + Sync + 'static {
     fn __lithia_field(&self);
 }
 
-/// Makes the bundle of `host` and its sub-nodes `subs`.
+/// Makes the sub-graph of `host` and its sub-nodes `subs`.
 #[doc(hidden)]
-pub fn bundle<N, F: SubNodes>(host: N, subs: F) -> Bundle<N, F> {
-    Bundle { host, subs }
+pub fn sub_graph<N, F: SubNodes>(host: N, subs: F) -> SubGraph<N, F> {
+    SubGraph { host, subs }
 }
 
 /// Records a sub-node a body reaches by a field path, as one it may write (spec §4.2).
@@ -40,7 +40,7 @@ pub fn field_of<R: Readable>(sub: &R) {
     }
 }
 
-impl<N, F> Bundle<N, F> {
+impl<N, F> SubGraph<N, F> {
     /// The host-node's handle.
     pub fn host(&self) -> &N {
         &self.host
@@ -52,7 +52,7 @@ impl<N, F> Bundle<N, F> {
     }
 }
 
-impl<N, F> Deref for Bundle<N, F> {
+impl<N, F> Deref for SubGraph<N, F> {
     type Target = F;
 
     fn deref(&self) -> &F {
@@ -60,29 +60,29 @@ impl<N, F> Deref for Bundle<N, F> {
     }
 }
 
-impl<N: Clone, F: Clone> Clone for Bundle<N, F> {
+impl<N: Clone, F: Clone> Clone for SubGraph<N, F> {
     fn clone(&self) -> Self {
-        Bundle { host: self.host.clone(), subs: self.subs.clone() }
+        SubGraph { host: self.host.clone(), subs: self.subs.clone() }
     }
 }
 
-impl<N: fmt::Debug, F> fmt::Debug for Bundle<N, F> {
+impl<N: fmt::Debug, F> fmt::Debug for SubGraph<N, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Bundle").field("host", &self.host).finish_non_exhaustive()
+        f.debug_struct("SubGraph").field("host", &self.host).finish_non_exhaustive()
     }
 }
 
 /// Formats the host-node's value as its handle does; a node of fields, of value `()`, has none.
-impl<N: fmt::Display, F> fmt::Display for Bundle<N, F> {
+impl<N: fmt::Display, F> fmt::Display for SubGraph<N, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // A bundle reads as its host-node (spec §3.3, §3.7).
+        // A sub-graph reads as its host-node (spec §3.3, §3.7).
         fmt::Display::fmt(&self.host, f)
     }
 }
 
-impl<N: Readable, F: SubNodes> crate::handles::sealed::Sealed for Bundle<N, F> {}
+impl<N: Readable, F: SubNodes> crate::handles::sealed::Sealed for SubGraph<N, F> {}
 
-impl<N: Readable, F: SubNodes> Readable for Bundle<N, F> {
+impl<N: Readable, F: SubNodes> Readable for SubGraph<N, F> {
     type Value = N::Value;
 
     #[track_caller]
@@ -108,7 +108,7 @@ impl<N: Readable, F: SubNodes> Readable for Bundle<N, F> {
     }
 }
 
-impl<N: Readable, F: SubNodes> Bundle<N, F> {
+impl<N: Readable, F: SubNodes> SubGraph<N, F> {
     /// The host-node's current value. Panics if it is a ghost under `disposed = FAIL`.
     #[track_caller]
     pub fn get(&self) -> Ref<N::Value> {
@@ -127,7 +127,7 @@ impl<N: Readable, F: SubNodes> Bundle<N, F> {
         self.host.changes()
     }
 
-    /// Clones the bundle for a body, recorded as a capture its body only reads.
+    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
     pub fn __lithia_capture_ro(&self) -> Self
     where
@@ -148,7 +148,7 @@ impl<N: Readable, F: SubNodes> Bundle<N, F> {
         Readable::__lithia_move_dep(self, true);
     }
 
-    /// A field path whose value is this bundle.
+    /// A field path whose value is this sub-graph.
     #[doc(hidden)]
     pub fn __lithia_is_handle(&self) -> bool {
         true
@@ -164,7 +164,7 @@ impl<N: Readable, F: SubNodes> Bundle<N, F> {
     }
 }
 
-impl<K: NodeValue, F: SubNodes> Writable for Bundle<SourceNode<K>, F> {
+impl<K: NodeValue, F: SubNodes> Writable for SubGraph<SourceNode<K>, F> {
     type Value = K;
 
     #[track_caller]
@@ -178,7 +178,7 @@ impl<K: NodeValue, F: SubNodes> Writable for Bundle<SourceNode<K>, F> {
     }
 }
 
-impl<K: NodeValue, F: SubNodes> Bundle<SourceNode<K>, F> {
+impl<K: NodeValue, F: SubNodes> SubGraph<SourceNode<K>, F> {
     /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
     #[track_caller]
     pub fn set(&self, value: K) {
@@ -236,11 +236,11 @@ impl<K: NodeValue, F: SubNodes> Bundle<SourceNode<K>, F> {
     /// Lets the host-node live by its handles alone, its sub-nodes' included (spec §10.2).
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
-        Bundle { host: self.host.scoped(), subs: self.subs }
+        SubGraph { host: self.host.scoped(), subs: self.subs }
     }
 }
 
-impl<K: NodeValue, F: SubNodes> Bundle<DerivedNode<K>, F> {
+impl<K: NodeValue, F: SubNodes> SubGraph<DerivedNode<K>, F> {
     /// Read-only view of the host-node.
     #[must_use = "an accessor dropped at once anchors and lets go of the node for nothing"]
     pub fn accessor(&self) -> Accessor<K> {
@@ -250,23 +250,23 @@ impl<K: NodeValue, F: SubNodes> Bundle<DerivedNode<K>, F> {
     /// Lets the host-node live by its handles alone, its sub-nodes' included (spec §10.2).
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
-        Bundle { host: self.host.scoped(), subs: self.subs }
+        SubGraph { host: self.host.scoped(), subs: self.subs }
     }
 }
 
-impl<N: Readable + Reflow, F: SubNodes> Reflow for Bundle<N, F> {
+impl<N: Readable + Reflow, F: SubNodes> Reflow for SubGraph<N, F> {
     fn __lithia_reflow_node(&self) -> NodeHandle {
         self.host.__lithia_reflow_node()
     }
 }
 
-impl<N: Readable + Dispose, F: SubNodes> Dispose for Bundle<N, F> {
+impl<N: Readable + Dispose, F: SubNodes> Dispose for SubGraph<N, F> {
     fn __lithia_dispose_node(&self) -> NodeHandle {
         self.host.__lithia_dispose_node()
     }
 }
 
-impl<N: crate::expand::keyed::HandleId, F> crate::expand::keyed::HandleId for Bundle<N, F> {
+impl<N: crate::expand::keyed::HandleId, F> crate::expand::keyed::HandleId for SubGraph<N, F> {
     fn __lithia_node_id(&self) -> crate::graph::ids::NodeId {
         self.host.__lithia_node_id()
     }

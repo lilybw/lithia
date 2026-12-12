@@ -88,7 +88,7 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 | Output | A node declared inside another node's `node!`, fed by its body's `emit` or, for a source output, set from outside; to whoever uses it, a `DerivedNode` or a `SourceNode` (3.7). |
 | Field | An output of a node of fields, `node!(name: …, …)`, given by a value or by any `node!` form (3.7). |
 | Emit | `emit { name: value, … }` in a body: an item that changes only the outputs it names (3.7). |
-| Bundle | What `node!` returns for a node with outputs or fields: `Bundle<N, F>`, the host-node's handle with its sub-nodes as fields of a struct the macro defines (3.7). |
+| Sub-graph | What a `node!` with outputs or fields declares: the host-node and its sub-nodes. `node!` returns it as a `SubGraph<N, F>`, the host-node's handle with its sub-nodes as fields of a struct the macro defines (3.7). |
 | Scope | A task started by `lithia::spawn`, `#[lithia::main]` or `#[lithia::test]`. It roots a subtree of epochs, which `flush()` waits for; any other task or thread acts as its own scope (11.3). |
 | Batch | The writes, node creations, reflow calls and deferrals made between two batch boundaries. |
 | Epoch | The propagation of one outside batch, or of one later delivery from a run for one of the epochs it serves. Epochs form a tree (7.1). |
@@ -151,7 +151,7 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 
 ## 3. Public API
 
-The whole surface is `node!`, two node types, two views, the `Ref`, `Status`, `Failure`, `Site`, `Ghosted` and `Rejected` types, the `Changes` stream, typed option constants (3.2), nine free functions and the `JoinHandle` and `JoinError` types of the two that spawn, the `#[lithia::main]` and `#[lithia::test]` attributes, and the `lithia::test` module (3.5). A node with outputs or fields comes as a bundle of its handle and its outputs' (3.7). Four sealed traits state what each handle may do, and `NodeValue` bounds every value (11.1). The validation cases of section 13 live in the `lithia-validation` crate, not in a public module.
+The whole surface is `node!`, two node types, two views, the `Ref`, `Status`, `Failure`, `Site`, `Ghosted` and `Rejected` types, the `Changes` stream, typed option constants (3.2), nine free functions and the `JoinHandle` and `JoinError` types of the two that spawn, the `#[lithia::main]` and `#[lithia::test]` attributes, and the `lithia::test` module (3.5). A node with outputs or fields comes as a sub-graph of its handle and its outputs' (3.7). Four sealed traits state what each handle may do, and `NodeValue` bounds every value (11.1). The validation cases of section 13 live in the `lithia-validation` crate, not in a public module.
 
 ### 3.1 node!
 
@@ -246,7 +246,7 @@ pub struct Setter<K: NodeValue> { … }
 
 /// A host-node's handle `N` and its sub-nodes `F`, a struct `node!` defines; reads, writes and dependencies go to `N`,
 /// fields through `Deref` (3.7). `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); let w: &SourceNode<u32> = &rect.w;`
-pub struct Bundle<N, F> { … }
+pub struct SubGraph<N, F> { … }
 
 impl<K: NodeValue> SourceNode<K> {
     /// Replaces the value with `f(&old)` under the node's write lock. Panics on a ghost.
@@ -333,7 +333,7 @@ A `Ref` is lithia's own read type, 16 bytes. For the 14 primitive types of at mo
 
 Handles state how a node is reached, not how long it lives: a node with a body needs no handle to keep running (10.1), and `.scoped()` makes one live by its handles alone (10.2). `get`, `set` and the other trait methods are also inherent on each type, so calling them needs no trait import; `Changes` likewise has an inherent `async fn next`, so a loop over it needs no `StreamExt`. The four traits are sealed: only lithia's handles implement them, which keeps the capability table below closed. `Ghosted` displays as "the node was disposed".
 
-A handle's `Debug` names its node, by its id and site, and for a handle that reads its creator and status too, never by its value. `Display` prints the value: `SourceNode`, `DerivedNode`, `Accessor` and a bundle whose host-node's handle reads (3.7) implement it when `K` does, reading once as `try_get` does and handing the formatter on, so `println!("{count}")` prints the count and `{count:>4}` pads it. A ghost under `disposed = FAIL` prints `Ghosted`'s message instead, since formatting must not panic (10.5); under `MASK` and `PEND` it prints the last value.
+A handle's `Debug` names its node, by its id and site, and for a handle that reads its creator and status too, never by its value. `Display` prints the value: `SourceNode`, `DerivedNode`, `Accessor` and a sub-graph whose host-node's handle reads (3.7) implement it when `K` does, reading once as `try_get` does and handing the formatter on, so `println!("{count}")` prints the count and `{count:>4}` pads it. A ghost under `disposed = FAIL` prints `Ghosted`'s message instead, since formatting must not panic (10.5); under `MASK` and `PEND` it prints the last value.
 
 **Capabilities**
 
@@ -520,7 +520,7 @@ let twice: DerivedNode<i32> = node!(|rect.area as area| area.get() * 2);
 - A name or a parenthesised list followed by a block is an output list: `|x| out { … }` has the output `out`. `|x| out` and `|x| (a, b)` with no block stay closures returning `out` and a tuple, and `node!((a, b))` stays a source node of a tuple. A struct literal returned from a body is written in parentheses, `|x| (Point { … })`; braces that hold what only a struct literal can, `name: value` pairs or `..base`, are a compile error saying so (4.6), and `|x| out {}` and `|x| out { y }` are outputs (Case CF).
 - An output takes options in braces, `name: value`: `init` and `equals`, and the flag `no_equals`, as a node does (3.2). A node's own options follow the form after a comma, `name = value`.
 
-**The bundle.** What `node!` returns for a node with outputs or fields is a `lithia::Bundle<N, F>`: the host-node's handle `N`, and `F`, a struct the macro defines at the call site, unnameable like a closure's, with one public field per sub-node holding its handle. The bundle has the host-node's methods (`get`, `try_get`, `changes`, `accessor` and `scoped`, and for a source host-node `set`, `try_set`, `update`, `try_update`, `modify`, `try_modify` and `setter`), is a dependency and a `Readable` as its host-node is, displays as its host-node's handle does (3.3), and reaches its sub-nodes through `Deref` to `F`, so `derived.get()` and `derived.out_a` both work; `host()` borrows the host-node's handle and `into_parts()` takes both apart. A function takes the outputs it needs, or the bundle as a generic or `impl` type.
+**The sub-graph.** A `node!` with outputs or fields declares a sub-graph: the host-node and its sub-nodes. It returns a `lithia::SubGraph<N, F>`: the host-node's handle `N`, and `F`, a struct the macro defines at the call site, unnameable like a closure's, with one public field per sub-node holding its handle. The sub-graph has the host-node's methods (`get`, `try_get`, `changes`, `accessor` and `scoped`, and for a source host-node `set`, `try_set`, `update`, `try_update`, `modify`, `try_modify` and `setter`), is a dependency and a `Readable` as its host-node is, displays as its host-node's handle does (3.3), and reaches its sub-nodes through `Deref` to `F`, so `derived.get()` and `derived.out_a` both work; `host()` borrows the host-node's handle and `into_parts()` takes both apart. A function takes the outputs it needs, or the sub-graph as a generic or `impl` type.
 
 **Rules**
 
@@ -596,7 +596,7 @@ Rule: a body, or an async source block, captures a clone of everything it refere
 
 ### 4.5 Expansion
 
-`node!` expands into a block that declares the call site's `Site` static, gathers the dependencies through `Readable`, takes each capture inside a capture session (4.2), and calls a private constructor with the site, the dependencies, the recorded captures, the initial value, the body and the options. The body, with a dependency's reads dereferenced where a `Ref` cannot stand (3.1), is a `move` closure that rebinds each capture by reference at the top of every run; an async or generator body bundles its captures into one `Arc` that each run clones, and a generator's direct `yield x` becomes an await on a yielder that publishes the item (3.6, 16). The options that shape how a node behaves, `batches`, `resilience` and `disposed`, build a `Shape`; each value is wrapped in a block that glob-imports its own option's module (3.2), and `equals` is added to the options after it. The constructor's last argument is a closure that picks the default comparator, or `no_implicit` when `equals` or `no_equals` is given; closures are type-checked after a call's other arguments, so the closure sees the value type the body or value fixed (6.4). A source node's value is bound once and its type probed through layered references, as for comparators (6.4), to call it, await it or keep it (3.1); a value in parentheses is passed on without the probe. A node with outputs expands into a bundle type declared inside the expansion, generic over the outputs' types, which the emitted values fix; each `emit { … }` becomes a call that publishes a partial item naming the outputs it writes (7.6). A node of fields expands into one `node!` per field, in order, each binding its name for the fields after it. `cargo expand` shows the full expansion of any call.
+`node!` expands into a block that declares the call site's `Site` static, gathers the dependencies through `Readable`, takes each capture inside a capture session (4.2), and calls a private constructor with the site, the dependencies, the recorded captures, the initial value, the body and the options. The body, with a dependency's reads dereferenced where a `Ref` cannot stand (3.1), is a `move` closure that rebinds each capture by reference at the top of every run; an async or generator body sub-graphs its captures into one `Arc` that each run clones, and a generator's direct `yield x` becomes an await on a yielder that publishes the item (3.6, 16). The options that shape how a node behaves, `batches`, `resilience` and `disposed`, build a `Shape`; each value is wrapped in a block that glob-imports its own option's module (3.2), and `equals` is added to the options after it. The constructor's last argument is a closure that picks the default comparator, or `no_implicit` when `equals` or `no_equals` is given; closures are type-checked after a call's other arguments, so the closure sees the value type the body or value fixed (6.4). A source node's value is bound once and its type probed through layered references, as for comparators (6.4), to call it, await it or keep it (3.1); a value in parentheses is passed on without the probe. A node with outputs expands into a sub-graph type declared inside the expansion, generic over the outputs' types, which the emitted values fix; each `emit { … }` becomes a call that publishes a partial item naming the outputs it writes (7.6). A node of fields expands into one `node!` per field, in order, each binding its name for the fields after it. `cargo expand` shows the full expansion of any call.
 
 ### 4.6 Compile errors
 
@@ -1394,7 +1394,7 @@ Three changes would alter stated behaviour after 1.0, so they come as options or
 
 These are additive, so each can come in a minor release:
 
-- Nested outputs, such as `(pos { … } (x, y))`: one change stamp per leaf, with `pos` reading the leaves' stamps, or an output that is itself a bundle? Fields of a type declared elsewhere stay one output either way (3.7).
+- Nested outputs, such as `(pos { … } (x, y))`: one change stamp per leaf, with `pos` reading the leaves' stamps, or an output that is itself a sub-graph? Fields of a type declared elsewhere stay one output either way (3.7).
 - Write cycles in rounds, as an option a node opts into, so that run counts are fixed? Run counts in an eight-way binding mesh vary with scheduling, from 15 to 58 (7.4, 15).
 - Keep the token stream in release builds, or only behind a diagnostics feature?
 - Tasks lithia did not start get one batch per write. Offer a runtime hook to batch them too? Batching cuts the cost of 100 writes to about a seventh (15).
