@@ -1289,4 +1289,20 @@ mod tests {
         assert!(entries.remove(&epochs[1]).is_some());
         assert!(entries.is_empty());
     }
+
+    #[test]
+    fn a_run_is_owed_while_none_is_in_flight_and_an_entry_is_ready() {
+        let scope: Arc<Scope> = Scope::new();
+        let mut sched: Sched = Sched::new(false);
+        assert!(!sched.owes_a_run(), "no entry");
+        let (waiting, mut entry_waiting): (Arc<Epoch>, Entry) = entry(&scope, Due::RUNNABLE, true);
+        entry_waiting.waiting.add(0);
+        sched.entries.get_or_insert_with(waiting.id, || entry_waiting);
+        assert!(!sched.owes_a_run(), "an entry waiting on a parent");
+        let (ready, entry_ready): (Arc<Epoch>, Entry) = entry(&scope, Due::RUNNABLE, true);
+        sched.entries.get_or_insert_with(ready.id, || entry_ready);
+        assert!(sched.owes_a_run());
+        sched.run = Some(slot(ServedList::new(), false));
+        assert!(!sched.owes_a_run(), "the run in flight takes it");
+    }
 }
