@@ -110,6 +110,8 @@ MCScopedCounted/12	30579	12	quick
 MCScopedFast	117418	24	ci
 MCScopedFast/6	3725	6	quick
 MCScopedTrust	117418	24	ci
+MCSelfReflow	22152	38	quick
+MCSelfReflowAsync	1680	40	quick
 MCSharedTarget	180238	52	ci
 MCSharedTarget/30	24948	30	quick
 MCShutdown	398	32	quick

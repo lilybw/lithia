@@ -84,7 +84,8 @@ Procs == {<<"W", i>> : i \in 1..Len(Batches)}
             \cup {<<"D", n>> : n \in Disposed}
             \cup {<<"C", n>> : n \in MadeBy(0)}
             \cup (IF Shutdown THEN {<<"S", 1>>} ELSE {})
-NoBodyWrites == \A n \in Node : Targets[n] = {}
+\* No body writes or reflows a node but its own: a node's reflow of itself cuts nothing (spec 7.4, Case W).
+NoBodyWrites == \A n \in Node : Targets[n] \subseteq {n}
 Resilient == FailAny \cup FailAll = {}
 
 ASSUME /\ Creations \subseteq Derived /\ Blocks \subseteq Creations \cap Async /\ Keyed \subseteq {x[2] : x \in CreatedBy}
@@ -185,9 +186,10 @@ SeenVer(c, q) == IF Filtered(c, q) THEN Newest(q, EffReads(c, q)) ELSE version[q
 \* The sub-nodes a change of n with stamp t may change: any but none, for a node with sub-nodes.
 SubNodeChangesF == [n \in Node |-> IF SubNodesOf(n) = {} THEN {{}} ELSE (SUBSET SubNodesOf(n)) \ {{}}]
 SubNodeChanges(n) == SubNodeChangesF[n]
-\* sver and schg after changes `cs`, <<node, stamp, sub-nodes>> triples.
+\* sver and schg after changes `cs`, <<node, stamp, sub-nodes>> triples, each sub-node taking its newest
+\* (a node reflowing itself and publishing changes its sub-nodes twice).
 PverAfter(cs) == [x \in AllStamps |-> IF \E y \in cs : y[1] = x[1] /\ x[2] \in y[3]
-                                  THEN (CHOOSE y \in cs : y[1] = x[1] /\ x[2] \in y[3])[2] ELSE sver[x]]
+                                  THEN MaxOf({y[2] : y \in {z \in cs : z[1] = x[1] /\ x[2] \in z[3]}}) ELSE sver[x]]
 PchgAfter(cs) == schg \cup {y \in cs : y[3] # {}}
 \* A change of q at stamp t that c sees: one to a sub-node it reads, or any for a child reading all.
 SeesChange(c, q, t) == ~Filtered(c, q) \/ \E y \in schg : y[1] = q /\ y[2] = t /\ y[3] \cap EffReads(c, q) # {}
@@ -435,9 +437,10 @@ WrittenBy(es, n) == {t \in Node : \E a \in UNION {Line(e) : e \in es} : <<n, t>>
 
 \* deliver_into (protocol/deliver.rs): the writes and reflows `ws` into the epochs of `tg` (<<epoch,
 \* writers>> pairs), routed with `wr` added: frames from each written source, a seed on each reflowed
-\* derived node, then the sources' releases and the reflowed nodes' evaluation. An async source block
-\* is written and reflowed like a source. Seeds of first runs and of reclaimed nodes' reruns (`cs`,
-\* <<node, kind>> pairs) carry the writers with the writer removed, and their nodes are evaluated.
+\* derived node but a run's own (SelfOf), then the sources' releases and the reflowed nodes'
+\* evaluation. An async source block is written and reflowed like a source. Seeds of first runs and of
+\* reclaimed nodes' reruns (`cs`, <<node, kind>> pairs) carry the writers with the writer removed, and
+\* their nodes are evaluated.
 Wrote(ws) == {x \in ws : x[1] \in Sources \cup Blocks}
 Reflowed(ws) == {x \in ws : x[1] \in Derived \ Blocks}
 DelivFrIn(ws, tg, cs) == UNION {{<<x[1], c, y[1]>> : c \in KidsIn(x[1], x[2], cs)} : x \in Wrote(ws), y \in tg}
@@ -448,6 +451,16 @@ DelivCr(cs, tg, wr) == {[n |-> x[1], e |-> y[1], ca |-> 0, wr |-> y[2] \ wr, k |
 DelivPlan(ws, tg, wr) == {[f |-> x[1], e |-> y[1], ca |-> x[2], wr |-> y[2] \cup wr] : x \in Wrote(ws), y \in tg}
 DelivEv(ws, tg) == {<<x[1], y[1]>> : x \in Reflowed(ws), y \in tg}
 DelivCrEv(cs, tg) == {<<x[1], y[1]>> : x \in cs, y \in tg}
+\* reruns_on_reflow (protocol/deliver.rs): a run's delivery of `ws`, its node n's own reflow among them
+\* (n reflowed from its own body, spec 7.4 Case W), delivers that reflow as a source's write: n's
+\* children are framed and released with its stamp, on the chain with n added; n is neither seeded nor
+\* evaluated, so it does not rerun. Its other reflows are seeded as above.
+SelfOf(ws, n) == {x \in Reflowed(ws) : x[1] = n}
+Others(ws, n) == ws \ SelfOf(ws, n)
+SelfFr(ws, tg, n) == {<<n, c, y[1]>> : c \in Children(n), x \in SelfOf(ws, n), y \in tg}
+SelfPlan(ws, tg, n) == {[f |-> n, e |-> y[1], ca |-> x[2], wr |-> y[2] \cup {n}] : x \in SelfOf(ws, n), y \in tg}
+\* The stamp of n's own reflow in `ws`, 0 if none.
+SelfCa(ws, n) == IF SelfOf(ws, n) = {} THEN 0 ELSE (CHOOSE x \in SelfOf(ws, n) : TRUE)[2]
 
 \* link (protocol/link.rs): a new node opens an entry, with one token, in each epoch a parent still owes
 \* a release in; it waits on each parent that owes it there, once.
@@ -1073,7 +1086,8 @@ T_Poll(p) ==
             /\ idle => ~chg /\ wr = {} /\ out = "end"
             /\ k = 0 \/ clock + k <= MaxClock
             /\ clock' = clock + k - (IF lands THEN 1 ELSE 0)
-            /\ version' = [x \in Node |-> IF x \in wr THEN St(x) ELSE IF x = n /\ mine > 0 THEN mine ELSE version[x]]
+            \* A node reflowing itself publishes after the reflow's stamp (Case W).
+            /\ version' = [x \in Node |-> IF x = n /\ mine > 0 THEN mine ELSE IF x \in wr THEN St(x) ELSE version[x]]
             /\ readAt' = IF lands THEN Landed(n) ELSE readAt
             \* A landed item's sub-nodes are stamped with it, in T_Stamp.
             /\ LET cs == {<<t, St(t), SubNodesOf(t)>> : t \in wr} \cup (IF mine > 0 THEN {<<n, mine, pch>>} ELSE {})
@@ -1081,7 +1095,8 @@ T_Poll(p) ==
             /\ mine = 0 => pch = CHOOSE x \in SubNodeChanges(n) : TRUE
             /\ undelivered' = undelivered \cup {<<t, St(t)>> : t \in wr}
                                 \cup (IF mine > 0 /\ ~loc[p].first THEN {<<n, mine>>} ELSE {})
-            /\ reflowAt' = [x \in Node |-> IF x \in wr /\ x \in Derived \ Blocks THEN St(x) ELSE reflowAt[x]]
+            \* Its own reflow does not rerun it (Case W): no reflowAt for n.
+            /\ reflowAt' = [x \in Node |-> IF x \in wr /\ x \in Derived \ Blocks /\ x # n THEN St(x) ELSE reflowAt[x]]
             /\ killed' = killed \cup (wr \cap Stops)
             /\ run' = [x \in Node |-> IF x \in wr /\ x \in Stops /\ run[x].on THEN [run[x] EXCEPT !.cx = TRUE] ELSE run[x]]
             \* Items from a superseded run are discarded (3.6), and the emits in them (3.7 rule 2).
@@ -1200,10 +1215,10 @@ T_Rec(p) ==
        \E ch \in {schg \cup {<<x, t, StatusStamps>> : x \in TS}}, wt \in {Raised(ws, TS, t)} :
             /\ TellAt(TS, t)
             /\ wlog' = [e \in Epoch |-> IF \E y \in snap : y[1] = e THEN wlog[e] \cup {<<n, x[1]>> : x \in ws} ELSE wlog[e]]
-            /\ fr' = [fr EXCEPT ![p] = DelivFrIn(wt, snap, ch)]
-            /\ sd' = [sd EXCEPT ![p] = DelivSd(ws, snap, {n}) \cup DelivCr(cs, snap, {n})]
-            /\ plan' = [plan EXCEPT ![p] = DelivPlan(wt, snap, {n})]
-            /\ ev' = [ev EXCEPT ![p] = DelivEv(ws, snap) \cup DelivCrEv(cs, snap)]
+            /\ fr' = [fr EXCEPT ![p] = DelivFrIn(wt, snap, ch) \cup SelfFr(ws, snap, n)]
+            /\ sd' = [sd EXCEPT ![p] = DelivSd(Others(ws, n), snap, {n}) \cup DelivCr(cs, snap, {n})]
+            /\ plan' = [plan EXCEPT ![p] = DelivPlan(wt, snap, {n}) \cup SelfPlan(ws, snap, n)]
+            /\ ev' = [ev EXCEPT ![p] = DelivEv(Others(ws, n), snap) \cup DelivCrEv(cs, snap)]
             /\ undelivered' = undelivered \ ws
             /\ pc' = [pc EXCEPT ![p] = "t_frame"]
     /\ UNCHANGED <<version, ranAt, relAt, readAt, nodeV, epOn, epPar, own, sub, settled, hooks, scope, nextE>>
@@ -1220,7 +1235,11 @@ ChildDelTo(p, es, ws, cs, stamp, st, go, none, ch) ==
         New(x) == x >= nextE /\ x < nextE + cnt
         Of(x) == S[x - nextE + 1]
         kids == [i \in 1..cnt |-> nextE + i - 1]
-        item == stamp > 0 \/ st
+        \* n's own reflow is released with its item, if any, which is newer: one frame and one release.
+        item == stamp > 0 \/ st \/ SelfOf(ws, n) # {}
+        ica == Max(stamp, SelfCa(ws, n))
+        sw == IF SelfOf(ws, n) # {} THEN {n} ELSE {}
+        wo == Others(ws, n)
     IN \E tg \in {{<<kids[i], S[i][2]>> : i \in 1..cnt}}, si \in {SubIncAll(sub, scope, [i \in 1..cnt |-> S[i][1]], epPar)} :
        IF (ws = {} /\ cs = {} /\ ~item) \/ cnt = 0
        THEN /\ pc' = [pc EXCEPT ![p] = none]
@@ -1239,10 +1258,10 @@ ChildDelTo(p, es, ws, cs, stamp, st, go, none, ch) ==
             /\ wlog' = [x \in Epoch |-> IF New(x) THEN {<<n, y[1]>> : y \in ws} ELSE wlog[x]]
             /\ fr' = [fr EXCEPT ![p] = DelivFrIn(ws, tg, ch)
                          \cup (IF item THEN {<<n, c, kids[i]>> : c \in Children(n), i \in 1..cnt} ELSE {})]
-            /\ sd' = [sd EXCEPT ![p] = DelivSd(ws, tg, {n}) \cup DelivCr(cs, tg, {n})]
+            /\ sd' = [sd EXCEPT ![p] = DelivSd(wo, tg, {n}) \cup DelivCr(cs, tg, {n})]
             /\ plan' = [plan EXCEPT ![p] = DelivPlan(ws, tg, {n})
-                         \cup (IF item THEN {[f |-> n, e |-> kids[i], ca |-> stamp, wr |-> S[i][2]] : i \in 1..cnt} ELSE {})]
-            /\ ev' = [ev EXCEPT ![p] = DelivEv(ws, tg) \cup DelivCrEv(cs, tg)]
+                         \cup (IF item THEN {[f |-> n, e |-> kids[i], ca |-> ica, wr |-> S[i][2] \cup sw] : i \in 1..cnt} ELSE {})]
+            /\ ev' = [ev EXCEPT ![p] = DelivEv(wo, tg) \cup DelivCrEv(cs, tg)]
             /\ pc' = [pc EXCEPT ![p] = go]
             /\ UNCHANGED <<settled, hooks, anomaly>>
 ChildDel(p, es, ws, cs, stamp, st, ch) == ChildDelTo(p, es, ws, cs, stamp, st, "t_frame", "t_mark", ch)
@@ -1649,6 +1668,12 @@ ResilienceConsistent ==
 \* When the scope's count is zero, every reflowed node has run since its last reflow.
 ReflowRan == scope = 0 => \A n \in Derived \cap Live : ~byPar[n] =>
     reflowAt[n] <= ranAt[n] \/ <<n, reflowAt[n]>> \in undelivered
+
+\* A cut needs a write cycle (spec 7.4): every cut decided or queued names, on its chain, a writer whose
+\* body writes or reflows a node other than itself, at or above the cut node; a reflow of a node from its
+\* own body cuts nothing (Case W).
+CutsNeedCycles == \A h \in (UNION {hk[p] : p \in Procs}) \cup (UNION {hooks[e] : e \in Epoch}) :
+    \E m \in h.wr : \E t \in Targets[m] \ {m} : h.n \in {t} \cup Desc(t)
 
 \* A run holds its epochs open until a poll that does not yield: flush waits for a generator's items.
 YieldsHeld == \A p \in Procs : p[1] = "T" /\ loc[p].live /\ loc[p].held /\ loc[p].n \notin ghost => scope > 0
