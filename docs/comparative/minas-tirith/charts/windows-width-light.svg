@@ -6,7 +6,7 @@
 <text x="36.0" y="86.0" font-size="13" font-weight="400" fill="#6e6e73" text-anchor="start">rounds after the write; lithia runs them on its worker threads, the others on the reading thread. Lines join medians; bands</text>
 <text x="36.0" y="104.0" font-size="13" font-weight="400" fill="#6e6e73" text-anchor="start">span the fastest and slowest sample. Both axes are logarithmic: each gridline is ten times the last, and equal gaps between</text>
 <text x="36.0" y="122.0" font-size="13" font-weight="400" fill="#6e6e73" text-anchor="start">lines are equal ratios.</text>
-<rect x="36.0" y="144.0" width="12" height="12" rx="3" fill="#a8549c"/>
+<rect x="36.0" y="144.0" width="12" height="12" rx="3" fill="#69008e"/>
 <text x="54.0" y="154.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
 <rect x="130.0" y="144.0" width="12" height="12" rx="3" fill="#257de0"/>
 <text x="148.0" y="154.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
@@ -34,15 +34,15 @@
 <text x="694.2" y="528.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="middle">3 000</text>
 <text x="820.0" y="528.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="middle">10 000</text>
 <text x="459.0" y="550.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="middle">nodes</text>
-<polygon points="98.0,455.4 212.8,431.9 338.7,407.4 453.5,391.7 579.3,365.1 694.2,344.7 820.0,314.7 820.0,317.1 694.2,349.1 579.3,373.1 453.5,400.1 338.7,417.4 212.8,434.7 98.0,457.9" fill="#a8549c" opacity="0.14"/>
-<polyline points="98.0,457.4 212.8,434.2 338.7,415.2 453.5,395.6 579.3,369.5 694.2,346.8 820.0,316.3" fill="none" stroke="#a8549c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<g><title>lithia, 10 nodes: 66.3824 µs per write (median; samples from 65.0941 µs to 71.2206 µs)</title><circle cx="98.0" cy="457.4" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
-<g><title>lithia, 30 nodes: 152.942 µs per write (median; samples from 150.067 µs to 166.317 µs)</title><circle cx="212.8" cy="434.2" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
-<g><title>lithia, 100 nodes: 303.3 µs per write (median; samples from 280 µs to 400.525 µs)</title><circle cx="338.7" cy="415.2" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
-<g><title>lithia, 300 nodes: 613.55 µs per write (median; samples from 521.9 µs to 706.5 µs)</title><circle cx="453.5" cy="395.6" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
-<g><title>lithia, 1 000 nodes: 1.566 ms per write (median; samples from 1.3753 ms to 1.838 ms)</title><circle cx="579.3" cy="369.5" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
-<g><title>lithia, 3 000 nodes: 3.5481 ms per write (median; samples from 3.2671 ms to 3.8282 ms)</title><circle cx="694.2" cy="346.8" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
-<g><title>lithia, 10 000 nodes: 10.6124 ms per write (median; samples from 10.3414 ms to 11.2469 ms)</title><circle cx="820.0" cy="316.3" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
+<polygon points="98.0,455.4 212.8,431.9 338.7,407.4 453.5,391.7 579.3,365.1 694.2,344.7 820.0,314.7 820.0,317.1 694.2,349.1 579.3,373.1 453.5,400.1 338.7,417.4 212.8,434.7 98.0,457.9" fill="#69008e" opacity="0.14"/>
+<polyline points="98.0,457.4 212.8,434.2 338.7,415.2 453.5,395.6 579.3,369.5 694.2,346.8 820.0,316.3" fill="none" stroke="#69008e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>lithia, 10 nodes: 66.3824 µs per write (median; samples from 65.0941 µs to 71.2206 µs)</title><circle cx="98.0" cy="457.4" r="4" fill="#69008e" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>lithia, 30 nodes: 152.942 µs per write (median; samples from 150.067 µs to 166.317 µs)</title><circle cx="212.8" cy="434.2" r="4" fill="#69008e" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>lithia, 100 nodes: 303.3 µs per write (median; samples from 280 µs to 400.525 µs)</title><circle cx="338.7" cy="415.2" r="4" fill="#69008e" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>lithia, 300 nodes: 613.55 µs per write (median; samples from 521.9 µs to 706.5 µs)</title><circle cx="453.5" cy="395.6" r="4" fill="#69008e" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>lithia, 1 000 nodes: 1.566 ms per write (median; samples from 1.3753 ms to 1.838 ms)</title><circle cx="579.3" cy="369.5" r="4" fill="#69008e" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>lithia, 3 000 nodes: 3.5481 ms per write (median; samples from 3.2671 ms to 3.8282 ms)</title><circle cx="694.2" cy="346.8" r="4" fill="#69008e" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>lithia, 10 000 nodes: 10.6124 ms per write (median; samples from 10.3414 ms to 11.2469 ms)</title><circle cx="820.0" cy="316.3" r="4" fill="#69008e" stroke="#ffffff" stroke-width="2"/></g>
 <polygon points="98.0,422.2 212.8,391.2 338.7,358.1 453.5,327.2 579.3,292.4 694.2,256.7 820.0,216.6 820.0,217.8 694.2,260.3 579.3,293.2 453.5,327.6 338.7,358.4 212.8,391.9 98.0,422.5" fill="#257de0" opacity="0.14"/>
 <polyline points="98.0,422.4 212.8,391.8 338.7,358.3 453.5,327.4 579.3,293.1 694.2,258.6 820.0,217.6" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <g><title>leptos, 10 nodes: 234.009 µs per write (median; samples from 233.095 µs to 235.405 µs)</title><circle cx="98.0" cy="422.4" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/></g>
@@ -76,7 +76,7 @@
 <text x="850.0" y="233.6" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
 <rect x="834.0" y="243.6" width="10" height="3" rx="1.5" fill="#00b894"/>
 <text x="850.0" y="249.6" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<rect x="834.0" y="310.3" width="10" height="3" rx="1.5" fill="#a8549c"/>
+<rect x="834.0" y="310.3" width="10" height="3" rx="1.5" fill="#69008e"/>
 <text x="850.0" y="316.3" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
 <line x1="36" y1="570.0" x2="924" y2="570.0" stroke="#e8e8ed"/>
 <g><title>Windows: Minas_Tirith, Microsoft Windows 11 Home 10.0.26300 x86_64
