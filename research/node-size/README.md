@@ -3,8 +3,8 @@
 
 # Node size
 
-How small can a node be? A round of the [optimization protocol](../OPTIMIZATION_PROTOCOL.md), on the hub
-`research/node-size/main`.
+How small can a node be? A round of the [optimization protocol](../OPTIMIZATION_PROTOCOL.md) for rc.4,
+on the hub `rc4/research/node-size/main`.
 
 **Status:** set up; the survey (step 1) has not started.
 
