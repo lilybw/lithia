@@ -84,3 +84,7 @@ None.
   (`count | RISING` against `count ^ RISING`) differs only for a count of the top bit. The two in `rise_walk`'s
   test of a node's flags (`&&` to `||`, and `|` to `&` in the mask `LIVE | CLAIMED`) differ only for a node a
   trial has claimed that lags its counts, which exists only while another thread's trial runs.
+- `lifetime/support.rs`, `settle_later`: `delete !` in `if !candidates.is_empty()` (line 364) survives. The branch is the
+  one for a thread whose operation state has already been destroyed (a thread shutting down), where the settling runs
+  inline instead of in the operation; with the `!` gone it asks `trials` for nothing and leaves the candidates of a
+  fall untried. The tests run no code at that point of a thread's teardown, so nothing exercises it.
