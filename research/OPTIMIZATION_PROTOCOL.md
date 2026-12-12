@@ -294,4 +294,13 @@ git branch -r --merged origin/research-and-development --format='%(refname:lstri
 ```
 
 A branch of the round still there afterwards was not merged: look at what it holds before deleting it by
-hand.
+hand. `git cherry` shows whether its changes arrived another way:
+
+```sh
+git cherry origin/research-and-development origin/$branch
+```
+
+It lists the branch's commits missing from the development branch's history, each marked `-` when a
+commit with the same diff is there and `+` when none is. A branch whose commits were re-made elsewhere
+shows only `-` lines and can go. A `+` commit may still have arrived edited or combined with others, so
+read it before deciding.
