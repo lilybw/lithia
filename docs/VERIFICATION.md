@@ -38,7 +38,7 @@ each still fails its own model.
 - Models: 91, 54 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
   and the rest of the sweeps it replaced, each with its distinct states and depth in
   `docs/tla/models/counts.tsv` and a tier. The quick tier (84 rows, the small models whole and every
-  larger one to a depth bound) takes 15 minutes of one worker; the 60 models of the ci tier hold 5.8 million
+  larger one to a depth bound) takes 15 minutes of one worker; the 60 models of the ci tier hold 5.6 million
   states in all; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
   minutes).
 - Termination: each model checks the spec without fairness (`Unfair`), the invariant `Progress` (every
@@ -66,8 +66,9 @@ scope's live count.
   every ready run a task of its own.
 - Bound: 3 in `ci.yml`, a minute or two on two threads, and 4 in `extended.yml`.
   `LOOM_MAX_PREEMPTIONS` sets it.
-- Determinism: trials and rises walk in an order the graph fixes, support keeps no process-wide state,
-  and tokens that close together close in epoch order. Models running side by side in one process therefore explore the same interleavings.
+- Determinism: trials and rises walk in an order the graph fixes, support's one process-wide counter
+  orders trials by age and only the order of ages is compared, and tokens that close together close in
+  epoch order. Models running side by side in one process therefore explore the same interleavings.
 - Fences: loom treats `SeqCst` accesses as `AcqRel` but checks `SeqCst` fences, so the store-then-load
   handshakes between a count's change and the reads that decide whether to settle use fences (spec §10.1).
 - Reference counts: loom does not see `Arc` counts, so a model that needs an order only they decide, such as
