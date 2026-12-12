@@ -334,17 +334,20 @@ fn expand_derived(
     }
     let count: usize = handles.len();
     // A renamed output is a handle of its own, which a `move` body may take over (spec §3.7 rule 7).
-    let renames: Vec<TokenStream> = paths
+    // All are bound at once after the dependencies, so a new name may be any dependency's, `|b.c as b|`.
+    let (names, values): (Vec<&Ident>, Vec<TokenStream>) = paths
         .iter()
-        .filter_map(|path: &DepPath| -> Option<TokenStream> {
+        .filter_map(|path: &DepPath| -> Option<(&Ident, TokenStream)> {
             let rename: &Ident = path.rename.as_ref()?;
             let (base, field): (&Ident, &Ident) = (&path.base, &path.field);
-            Some(quote_spanned!(rename.span()=> let #rename = ::core::clone::Clone::clone(&#base.#field);))
+            Some((rename, quote_spanned!(rename.span()=> ::core::clone::Clone::clone(&#base.#field))))
         })
-        .collect();
+        .unzip();
+    let renames: TokenStream =
+        if names.is_empty() { TokenStream::new() } else { quote!(let (#(#names,)*) = (#(#values,)*);) };
     let deps: TokenStream = quote! {
-        #(#renames)*
         let __lithia_deps: [::lithia::__private::NodeHandle; #count] = [#(#handles),*];
+        #renames
     };
 
     let is_async: bool = closure.asyncness.is_some();

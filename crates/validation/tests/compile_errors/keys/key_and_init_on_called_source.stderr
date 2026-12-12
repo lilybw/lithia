@@ -1,0 +1,5 @@
+error: `init` applies to derived nodes and async source nodes; a keyed source node starts with its value
+  --> tests/compile_errors/keys/key_and_init_on_called_source.rs:12:39
+   |
+12 |     let _ = node!(make(), key = 1u32, init = 0);
+   |                                       ^^^^

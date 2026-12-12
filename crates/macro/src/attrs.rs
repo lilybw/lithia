@@ -93,6 +93,12 @@ fn parse_args(args: TokenStream) -> syn::Result<RuntimeArgs> {
     {
         combine(&mut errors, syn::Error::new_spanned(threads, "worker_threads needs the multi_thread flavor"));
     }
+    // tokio pauses time only on a current-thread runtime, so this is refused here, not at run time (spec §3.5).
+    if !parsed.current_thread
+        && let Some((true, at)) = &parsed.start_paused
+    {
+        combine(&mut errors, syn::Error::new_spanned(at, "start_paused needs `flavor = \"current_thread\"`"));
+    }
     match errors {
         Some(errors) => Err(errors),
         None => Ok(parsed),

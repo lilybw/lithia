@@ -80,12 +80,13 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
         };
         match name.as_str() {
             "init" => {
-                // A value in parentheses is taken as it is, and a literal, array, struct or range is
-                // neither a function nor a future, so each is ready (spec §3.1).
+                // A value in parentheses is taken as it is, and a literal, tuple, array, struct or range
+                // is neither a function nor a future, so each is ready (spec §3.1).
                 if let Form::Source(value) = form
                     && matches!(
                         ungrouped(value),
                         Expr::Paren(_)
+                            | Expr::Tuple(_)
                             | Expr::Lit(_)
                             | Expr::Array(_)
                             | Expr::Struct(_)

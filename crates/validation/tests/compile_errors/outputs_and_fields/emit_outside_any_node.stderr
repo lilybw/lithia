@@ -1,0 +1,5 @@
+error[E0422]: cannot find struct, variant or union type `emit` in this scope
+ --> tests/compile_errors/outputs_and_fields/emit_outside_any_node.rs:6:5
+  |
+6 |     emit { a: 1 };
+  |     ^^^^ not found in this scope
