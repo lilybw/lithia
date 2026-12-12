@@ -12,10 +12,10 @@ use crate::graph::ids::RunId;
 use crate::site::SiteKey;
 use crate::sync::AtomicBool;
 
-/// Default rerun-rate threshold in runs per second; override with `LITHIA_RERUN_RATE`.
 /// Milliseconds since the first diagnostic that needed the time.
 pub(crate) type Millis = u64;
 
+/// Default rerun-rate threshold in runs per second; override with `LITHIA_RERUN_RATE`.
 pub(crate) const DEFAULT_RERUN_RATE: u64 = 50_000;
 
 // Diagnostics' own state, below, orders nothing the protocol reads, so loom need not see it.

@@ -358,7 +358,7 @@ pub(super) fn new_node<K: NodeValue>(
     drop(creator_node);
     if supportable {
         // Teardown takes support's reference under this lock once the node is a ghost, so a node
-        // disposed of while it is created is not held (spec §10.4).
+        // disposed of while it is created is not held (spec §10.5).
         let mut slot: MutexGuard<'_, Option<NodeRef>> = erased.header().lifetime.support.lock();
         let held: bool = !erased.header().is_ghost();
         if held {
