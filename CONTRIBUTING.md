@@ -26,8 +26,9 @@ spec in step. It comes in two versions:
    GitHub release, and the docs site is rebuilt.
 
 Changes reach `nightly` only through `research-and-development`; the maintainer may also push directly.
-A research round runs on its own branches, `research/<round>/...`, and measures with `research/profiling`;
-when it ends, its folder moves to [`research/`](research/README.md) on `research-and-development`.
+A research round runs on its own branches, `<release>/research/<round>/...`, and measures with
+`research/profiling`; when it ends, its folder moves to [`research/`](research/README.md) on
+`research-and-development`.
 
 ## Publishing to crates.io
 

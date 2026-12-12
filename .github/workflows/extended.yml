@@ -10,7 +10,7 @@ name: extended
 
 on:
   push:
-    branches: [nightly, "*/*/**", "!research/**"]
+    branches: [nightly, "*/*/**", "!*/research/**", "!research/**"]
   pull_request:
     branches: [nightly, research-and-development]
   schedule:

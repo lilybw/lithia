@@ -40,6 +40,10 @@ tools.
 
 ### 1. Survey the target and set up the hub
 
+- Give the round's branches one prefix. In a project whose work branches are named
+  `<release>/<domain>/<topic>`, it is `<release>/research/<round>`, the release the round's results are
+  meant for; elsewhere `research/<round>`. The hub is `<prefix>/main` and each experiment
+  `<prefix>/<name>`, so the round's branches are listed, merged and cleared by the prefix alone.
 - Name the goal variable, its unit and its direction. A round may track several quantities, but one leads;
   the others are guard variables.
 - Name the project boundaries, and for each the check that enforces it, or that review does. Say which
@@ -92,7 +96,7 @@ Each in the same shape, numbered, and cited by number from then on:
 ### 5. Prepare the bundles
 
 - One branch and one folder per experiment, both from the base and both named alike:
-  `research/<round>/<name>` and `research/<round>/<name>/`.
+  `<prefix>/<name>` and `research/<round>/<name>/`.
 - **5.1 Baseline.** Run the instrument on the base and keep the result on the hub. Each bundle quotes the
   part of it that bears on its experiment.
 - Each bundle holds at least the hypothesis with its disproof condition, the literature it rests on, the
@@ -231,35 +235,39 @@ many CPUs.
 
 | step | in lithia |
 |---|---|
-| 1 | the hub `research/<round>/main` and its `BASE` file; the instrument is lithia-bench and [profiling](profiling/README.md), whose `run.py --label base --publish research/<round>/survey/profile/<machine>` is the survey |
+| 1 | the hub `<release>/research/<round>/main`, as in `rc4/research/node-size/main`, and its `BASE` file; the instrument is lithia-bench and [profiling](profiling/README.md), whose `run.py --label base --publish research/<round>/survey/profile/<machine>` is the survey |
 | 2 | the hub's `survey/` and `design/`, with sources |
 | 3, 4 | the hub's `HYPOTHESES.md` |
-| 5, 6 | branches `research/<round>/<name>`; `run.py --against <BASE> --publish research/<round>/<name>/profile/<machine>`; the quick checks above |
+| 5, 6 | branches `<release>/research/<round>/<name>`; `run.py --against <BASE> --publish research/<round>/<name>/profile/<machine>`; the quick checks above |
 | 7, 8 | the index in the hub's `PROTOCOL.md`; `ADOPTION.md` |
 | 9 | a work branch, `<release>/optimization/adopt-<round>`, onto `research-and-development`, through the full verification above, with the spec, `CHANGELOG.md` and the PDF |
 | 10 | `run.py` on the merged engine, published as the next round's base |
 | 11 | `research/<round>/experiments/`, the round's row in [the README](README.md), and the merges and clean-up below |
+
+CI runs on work branches but not on a round's: experiments run the quick checks above, and adoption runs
+the rest. Rounds begun before the release prefix keep their `research/<round>/...` branches until they
+close.
 
 Worked examples: [scheduling](scheduling/experiments/README.md) and
 [rc.3's optimizations](rc3-optimizations/experiments/README.md), both concluded.
 
 ### Closing a round
 
-The coordinator merges, on a work branch from `research-and-development` named for the release the round
-lands in, once the hub holds the summaries:
+The coordinator merges, on a work branch from `research-and-development`, once the hub holds the
+summaries:
 
 ```sh
-round=rc3-optimizations   # the hub is research/$round/main
-release=rc3
+release=rc4 round=node-size
+prefix=$release/research/$round   # research/$round for a round begun without the release
 git fetch origin
-git switch -c $release/research/close-$round origin/research-and-development
+git switch -c $release/docs/close-research-$round origin/research-and-development
 # The hub's folder alone, with the hub's history.
-git merge --no-ff -s ours --no-commit origin/research/$round/main
-git checkout origin/research/$round/main -- research/$round
-git commit -m "research/$round: the concluded round's hub, condensed, from research/$round/main"
+git merge --no-ff -s ours --no-commit origin/$prefix/main
+git checkout origin/$prefix/main -- research/$round
+git commit -m "research/$round: the concluded round's hub, condensed, from $prefix/main"
 # Every experiment branch's tip as a parent, no file changed; git drops tips already reachable.
 git merge --no-ff -s ours -m "research/$round: keep the experiments' commits reachable" \
-    $(git branch -r --no-merged HEAD --format='%(refname:short)' | grep "^origin/research/$round/")
+    $(git branch -r --no-merged HEAD --format='%(refname:short)' | grep "^origin/$prefix/")
 # Every commit the summaries cite is now in the history.
 grep -ohE '`[0-9a-f]{7,12}`' research/$round/*.md research/$round/experiments/*.md | tr -d '`' | sort -u |
     while read -r sha; do git merge-base --is-ancestor "$sha" HEAD || echo "not kept: $sha"; done
@@ -269,20 +277,20 @@ Then the branch goes through the checks and onto `research-and-development` as e
 and the round's row in [the README](README.md) says it concluded.
 
 The maintainer deletes the round's branches, only those merged into `research-and-development`; with
-`'^rc3/'` as the pattern, the same clears a release's merged work branches:
+`'^rc4/'` as the pattern, the same clears a release's merged work branches:
 
 ```sh
-round=rc3-optimizations
+prefix=rc4/research/node-size
 git fetch origin
 git branch -r --merged origin/research-and-development --format='%(refname:lstrip=3)' |
-    grep "^research/$round/" | xargs git push origin --delete
+    grep "^$prefix/" | xargs git push origin --delete
 ```
 
 ```powershell
-$round = 'rc3-optimizations'
+$prefix = 'rc4/research/node-size'
 git fetch origin
 git branch -r --merged origin/research-and-development --format='%(refname:lstrip=3)' |
-    Select-String "^research/$round/" | ForEach-Object { git push origin --delete $_.Line }
+    Select-String "^$prefix/" | ForEach-Object { git push origin --delete $_.Line }
 ```
 
 A branch of the round still there afterwards was not merged: look at what it holds before deleting it by

@@ -13,9 +13,9 @@ on:
   pull_request:
     branches: [nightly, research-and-development]
   # Work branches, named <release>/<domain>/<topic> as in rc4/feature/node-ids, run CI on push, so a
-  # change is checked before it merges; research rounds' branches do not.
+  # change is checked before it merges; a research round's, <release>/research/<round>/..., do not.
   push:
-    branches: ["*/*/**", "!research/**", research-and-development]
+    branches: ["*/*/**", "!*/research/**", "!research/**", research-and-development]
 
 permissions:
   contents: read
