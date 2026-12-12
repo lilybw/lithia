@@ -1763,4 +1763,114 @@ mod tests {
         before_w.restore(w.header());
         before_t.restore(t.header());
     }
+
+    #[test]
+    fn a_claimed_node_leaves_its_settling_and_its_fall_to_its_trial() {
+        let node: SourceNode<u32> = source();
+        let n: NodeRef = node.node.erased();
+        let header: &Header = n.header();
+        let before: Counts = Counts::of(header);
+        for (fell, owed) in [(false, OWED_SETTLE), (true, OWED_SETTLE | OWED_FALL)] {
+            header.lock_sched().claim = Some(Trial::fresh());
+            let mut reached: Vec<(NodeRef, bool)> = Vec::new();
+            assert!(!settle_one(&n, fell, &mut reached), "a claimed node names no candidate");
+            let mut sched: SchedGuard<'_> = header.lock_sched();
+            assert_eq!(sched.owed, owed, "a fall of {fell}");
+            assert!(reached.is_empty(), "and settles nothing now");
+            sched.owed = 0;
+            sched.claim = None;
+        }
+        before.restore(header);
+    }
+
+    #[test]
+    fn a_crossing_counts_every_node_it_reaches_and_tells_which_of_them_it_let_fall() {
+        let target: SourceNode<u32> = source();
+        let t: NodeRef = target.node.erased();
+        let (writer, p): (SourceNode<u32>, NodeRef) = writes_into(&t);
+        let (child, member, other): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) =
+            (source(), source(), source());
+        let (c, m, o): (NodeRef, NodeRef, NodeRef) = (child.node.erased(), member.node.erased(), other.node.erased());
+        let all: [&NodeRef; 5] = [&p, &t, &c, &m, &o];
+        let before: Vec<Counts> = all.iter().map(|node: &&NodeRef| Counts::of(node.header())).collect();
+        let registered: bool = p.header().lock_sched().registered;
+        {
+            let mut sched: SchedGuard<'_> = p.header().lock_sched();
+            sched.registered = true;
+            sched.subscribers.insert(c.header().id, Arc::downgrade(&c), crate::access::sub_nodes::SubNodeSet::ALL);
+            sched.generation.push(m.clone());
+        }
+        let ids = |reached: &[(NodeRef, bool)]| -> Vec<(NodeId, bool)> {
+            reached.iter().map(|(node, fell): &(NodeRef, bool)| (node.header().id, *fell)).collect()
+        };
+        let sub = |id: usize| -> NodeId { all[id].header().id };
+        let falls_before: u64 = crate::lifetime::op::falls();
+        // A fall with one entry already reached: the child, the creation and the target lose an edge.
+        reset(p.header(), LIVE);
+        reset(c.header(), LIVE);
+        counted(c.header(), 0, 1, 0, false, LIVE);
+        counted(m.header(), 0, 1, 0, false, LIVE | BY_CREATOR);
+        counted(t.header(), 0, 1, 0, false, LIVE);
+        let mut reached: Vec<(NodeRef, bool)> = vec![(o.clone(), false)];
+        let mut sched: SchedGuard<'_> = p.header().lock_sched();
+        assert!(apply(&p, &mut sched, false, false, &mut reached));
+        assert_eq!(flags_of(p.header()), 0, "it is no longer supported");
+        assert_eq!(ids(&reached), vec![(sub(4), false), (sub(2), true), (sub(3), true), (sub(1), true)]);
+        assert_eq!(
+            [c.header(), m.header(), t.header()].map(|header: &Header| count(&header.lifetime.edges)),
+            [0, 0, 0],
+            "each lost the edge"
+        );
+        assert_eq!(flags_of(m.header()), LIVE, "the creation lost only the creator's hold");
+        assert_eq!(crate::lifetime::op::falls() - falls_before, 3, "and each was counted as a fall of its own");
+        // A rise counts the same nodes back, and gives the creation the creator's hold again.
+        reached.clear();
+        counted(c.header(), 0, 0, 0, false, LIVE);
+        counted(m.header(), 0, 0, 0, false, LIVE);
+        counted(t.header(), 0, 0, 0, false, LIVE);
+        assert!(apply(&p, &mut sched, true, false, &mut reached));
+        assert_eq!(flags_of(p.header()), LIVE);
+        assert_eq!(ids(&reached), vec![(sub(2), false), (sub(3), false), (sub(1), false)]);
+        assert_eq!(
+            [c.header(), m.header(), t.header()].map(|header: &Header| count(&header.lifetime.edges)),
+            [1, 1, 1]
+        );
+        assert_eq!(flags_of(m.header()), LIVE | BY_CREATOR);
+        // Reaching only nodes already up leaves no mark; a creation already held is not counted twice.
+        assert_eq!(flags_of(p.header()) & INFLIGHT, 0, "nothing it reached is still down");
+        assert!(!apply(&p, &mut sched, true, false, &mut reached), "nothing changed");
+        sched.registered = registered;
+        sched.generation.clear();
+        sched.subscribers.clear();
+        drop(sched);
+        for (node, counts) in all.iter().zip(&before) {
+            counts.restore(node.header());
+        }
+        drop(writer);
+    }
+
+    #[test]
+    fn a_node_that_blocks_or_unblocks_alone_is_never_marked_for_what_it_reaches() {
+        let (node, child): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+        let (p, c): (NodeRef, NodeRef) = (node.node.erased(), child.node.erased());
+        let (before_p, before_c): (Counts, Counts) = (Counts::of(p.header()), Counts::of(c.header()));
+        {
+            let mut sched: SchedGuard<'_> = p.header().lock_sched();
+            sched.subscribers.insert(c.header().id, Arc::downgrade(&c), crate::access::sub_nodes::SubNodeSet::ALL);
+        }
+        // The child is down and not scoped: a rise would mark the node, a change of blocking does not.
+        for was_live in [false, true] {
+            counted(p.header(), 0, 0, 0, false, if was_live { LIVE } else { 0 });
+            counted(c.header(), 0, 0, 0, false, 0);
+            let mut reached: Vec<(NodeRef, bool)> = Vec::new();
+            let mut sched: SchedGuard<'_> = p.header().lock_sched();
+            assert!(apply(&p, &mut sched, was_live, true, &mut reached));
+            assert_eq!(flags_of(p.header()) & INFLIGHT, 0, "was live: {was_live}");
+            assert_eq!(count(&c.header().lifetime.blocked), 1, "the child counts the block");
+            assert!(reached.iter().all(|(_, fell): &(NodeRef, bool)| !fell), "and it is no fall");
+        }
+        p.header().lock_sched().subscribers.clear();
+        before_p.restore(p.header());
+        before_c.restore(c.header());
+    }
 }
