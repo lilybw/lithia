@@ -167,9 +167,9 @@ These make nothing fail, and are harmless:
 ## Mutations
 
 `.github/scripts/mutations.py` keeps each mutation as code, applies it to a copy of the workspace and runs
-the test named for it, which must fail; `--list` names them. W1–W21 cover the protocol, W9 and W11–W15 of
+the test named for it, which must fail; `--list` names them. W1–W23 cover the protocol, W9 and W11–W15 of
 them the walk cut-off, W10 the one-step end, W16–W18 the pruning of an unframed write's waves, W19–W20 the
-changes a run absorbed and W21 a commit's stamp; F1–F5 and F7 the fast path and the runs a `flush` keeps,
+changes a run absorbed, W21 a commit's stamp, W22 a node's reflow of itself and W23 a seed's hold on its entry; F1–F5 and F7 the fast path and the runs a `flush` keeps,
 C1 a reused run control, B1–B2 tokens held inline, S1–S4 counted support (a rise's settling, a writer's marks,
 candidates and scoped nodes), R1–R6 its fences, trials that meet, a rise's walk and the cascade marks that bound it, K1–K3 the wakes that end a
 stopped, retired or freed run, Q1–Q3 the comparator a node takes by default, D1–D2 where drops run and the
