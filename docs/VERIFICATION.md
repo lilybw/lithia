@@ -35,10 +35,10 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 93, 56 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
+- Models: 95, 58 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
   and the rest of the sweeps it replaced, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (86 rows, the small models whole and every
-  larger one to a depth bound) takes 16 minutes of one worker; the 60 models of the ci tier hold 5.6 million
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (88 rows, the small models whole and every
+  larger one to a depth bound) takes about 16 minutes of one worker; the 61 models of the ci tier hold 5.6 million
   states in all; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
   minutes).
 - Termination: each model checks the spec without fairness (`Unfair`), the invariant `Progress` (every
@@ -48,8 +48,8 @@ each still fails its own model.
 - Merged steps: three bookkeeping steps of `Scheduling.tla` (the close loop's end, the drain's end, an
   empty first-poll delivery) are taken inside the step before them, a reduction that keeps every
   property and leaves about a fifth of each scheduling model's states.
-- Mutations: 82 rules (S1–S63 but S56, L1–L20), each failing its own model by a named property; every
-  model has at least one. The quick tier catches 70.
+- Mutations: 104 rules (S1–S72 but S56, L1–L35 but L24 and L25), each failing its own model by a named
+  property; every model has at least one. When last counted, at 82 rules, the quick tier caught 70.
 
 ## Loom
 
