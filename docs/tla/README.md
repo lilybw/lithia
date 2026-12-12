@@ -15,7 +15,7 @@ a process's own bookkeeping, which no other process can tell apart from the step
 inside that step: the close loop's end (`Closing`), the drain's end (`EndDrain`) and an empty first-poll
 delivery (see [Merged steps](#merged-steps)). [`models/counts.tsv`](models/counts.tsv)
 gives each model's tier: the quick tier ([Running](#running)) checks every model in minutes, on each
-push of a `verify/` branch; `ci.yml` checks the others whole on pull requests and on `nightly`. The
+push of a work branch (`rc4/feature/…`); `ci.yml` checks the others whole on pull requests and on `nightly`. The
 largest, `MCCutKeyed` (1 843 017 states, 17 minutes on one worker), runs in `extended.yml`, which a
 release candidate must pass, so a failing model blocks a release. Every model's whole search finishes
 since the merged steps and termination without fairness (2026-12-03): `MCDiamond` and `MCCutKeyed`

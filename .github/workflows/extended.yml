@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # Slower checks: Miri, the loom models at bound 4 with and without the fast path, TLC on the largest
-# TLA+ models and the TLA+ spec mutations (not on pushes of verify/ branches), the kept mutations, and
+# TLA+ models and the TLA+ spec mutations (not on pushes of work branches), the kept mutations, and
 # stress runs of every test binary on Linux (x86-64 and ARM) and macOS (ARM). They run on every push to
 # `nightly`, weekly, and on pull requests; a nightly commit is a release candidate for crates.io only
 # once a full run, cargo-mutants included, passes on it.
@@ -10,7 +10,7 @@ name: extended
 
 on:
   push:
-    branches: [nightly, "verify/**"]
+    branches: [nightly, "*/*/**", "!research/**"]
   pull_request:
     branches: [nightly, research-and-development]
   schedule:
@@ -158,7 +158,7 @@ jobs:
           path: target/stress
           if-no-files-found: ignore
 
-  # The models too large for ci.yml, from counts.tsv's extended tier. Pushes of verify/ branches leave
+  # The models too large for ci.yml, from counts.tsv's extended tier. Pushes of work branches leave
   # them to the pull request, whose run checks them before nightly takes the work.
   tla-models:
     name: tlc models

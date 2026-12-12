@@ -236,7 +236,7 @@ many CPUs.
 | 3, 4 | the hub's `HYPOTHESES.md` |
 | 5, 6 | branches `research/<round>/<name>`; `run.py --against <BASE> --publish research/<round>/<name>/profile/<machine>`; the quick checks above |
 | 7, 8 | the index in the hub's `PROTOCOL.md`; `ADOPTION.md` |
-| 9 | a `verify/` branch onto `research-and-development`, through the full verification above, with the spec, `CHANGELOG.md` and the PDF |
+| 9 | a work branch, `<release>/optimization/adopt-<round>`, onto `research-and-development`, through the full verification above, with the spec, `CHANGELOG.md` and the PDF |
 | 10 | `run.py` on the merged engine, published as the next round's base |
 | 11 | `research/<round>/experiments/`, the round's row in [the README](README.md), and the merges and clean-up below |
 
@@ -245,13 +245,14 @@ Worked examples: [scheduling](scheduling/experiments/README.md) and
 
 ### Closing a round
 
-The coordinator merges, on a `verify/` branch from `research-and-development`, once the hub holds the
-summaries:
+The coordinator merges, on a work branch from `research-and-development` named for the release the round
+lands in, once the hub holds the summaries:
 
 ```sh
 round=rc3-optimizations   # the hub is research/$round/main
+release=rc3
 git fetch origin
-git switch -c verify/research-$round origin/research-and-development
+git switch -c $release/research/close-$round origin/research-and-development
 # The hub's folder alone, with the hub's history.
 git merge --no-ff -s ours --no-commit origin/research/$round/main
 git checkout origin/research/$round/main -- research/$round
@@ -264,11 +265,11 @@ grep -ohE '`[0-9a-f]{7,12}`' research/$round/*.md research/$round/experiments/*.
     while read -r sha; do git merge-base --is-ancestor "$sha" HEAD || echo "not kept: $sha"; done
 ```
 
-Then the branch goes through the checks and onto `research-and-development` as every `verify/` branch does,
+Then the branch goes through the checks and onto `research-and-development` as every work branch does,
 and the round's row in [the README](README.md) says it concluded.
 
 The maintainer deletes the round's branches, only those merged into `research-and-development`; with
-`'^verify/'` as the pattern, the same clears the merged `verify/` branches:
+`'^rc3/'` as the pattern, the same clears a release's merged work branches:
 
 ```sh
 round=rc3-optimizations
