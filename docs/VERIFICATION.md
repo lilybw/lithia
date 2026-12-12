@@ -198,12 +198,17 @@ what lithia does, one pattern each, under its reason:
 - a `Setter`'s capture hooks, failure records read only while their bit is set, unread-memo checks
   that find what they would anyway, a run's own waker, and `settled`'s trace pruning and wake-ups.
 
-The first run, on ec53abb, left 406 of 1 584 mutants alive and 37 timed out. The review of 2026-11-27
-mapped them onto 6041af0, with the 87 mutants new since or on changed lines: 518 in all. Of those,
-123 are now caught, 77 by new or extended tests (each checked on the mutant itself) and 46 by tests
-added since ec53abb; 33 time out and 33 do not build; 169 are left out as above; and 160 survive,
-as `known_bugs.md` describes. One mutant found a bug: a `&'static` handle used as a dependency of a
-`move` body was flagged as moved into it, so the nodes it could still write were let go.
+The first run, on ec53abb, left 406 of 1 584 mutants alive and 37 timed out; the review of 2026-11-27 left 160
+surviving and found a `&'static` dependency of a `move` body flagged as moved into it. The rc.3 run (2026-12-11
+and 12, cargo-mutants 27.1.0) went by file, and `support.rs`, `sched.rs` and `run/future.rs` by line range, as
+a whole file outran the runners' time limit and, before `LITHIA_MUTANTS_MEMORY_GB` capped a run's memory, a
+mutant could exhaust a runner. Survivors, as caught by new tests, left out as provably equivalent, listed in
+`known_bugs.md`: drops.rs and op.rs 32 (13, 0, 19); sub_nodes.rs, outputs.rs and access 24 (17, 7, 0); create.rs,
+node.rs and sync.rs 33 (6, 23, 4); run/future.rs 8 (0, 5, 3); support.rs lines 1-249 29 (20, 3, 6), 250-374 24
+(22, 1, 1), 500-749 48 (46, 2, 0), 750 on 26 (18, 5, 3), 375-499 pending; sched.rs lines 1-459 19 (19, 0, 0),
+460 on 18 (15, 3, 0). Timeouts are hangs the tests catch (a seqlock `load`, `begin` or `store_then` that spins,
+a create or node path that never ends a run, a `wait_flagged` that waits for ever). A second run confirmed every
+range but run/future.rs and support.rs 1-374, still running.
 
 ## Stress
 
