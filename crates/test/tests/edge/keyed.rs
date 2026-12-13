@@ -540,8 +540,9 @@ impl Drop for KeyDropsWhere {
     }
 }
 
+/// A released key drops on the thread that runs its creator, once that thread holds no lithia lock (spec §10.3).
 #[lithia::test(flavor = "current_thread")]
-async fn keys_drop_off_the_thread_that_runs_their_creator() {
+async fn keys_drop_on_the_thread_that_runs_their_creator() {
     let threads: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let keys: SourceNode<u32> = node!(0);
     let noted: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = threads.clone();
@@ -563,7 +564,7 @@ async fn keys_drop_off_the_thread_that_runs_their_creator() {
     let here: std::thread::ThreadId = std::thread::current().id();
     let dropped: Vec<std::thread::ThreadId> = threads.lock().unwrap().clone();
     assert!(dropped.len() >= 5, "{dropped:?}");
-    assert!(dropped.iter().all(|thread: &std::thread::ThreadId| *thread != here), "{dropped:?}");
+    assert!(dropped.iter().all(|thread: &std::thread::ThreadId| *thread == here), "{dropped:?}");
 }
 
 #[lithia::test]

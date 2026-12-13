@@ -154,7 +154,8 @@ impl Drop for Captured {
         // Handles moved into the body stop counting only now, after creation registered its edges.
         let _op: crate::lifetime::op::Operation = crate::lifetime::op::enter();
         for node in std::mem::take(&mut self.1) {
-            let before: usize = node.header().lifetime.anchors.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            let before: usize = node.header().lifetime.anchors.fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
+                & !crate::lifetime::support::RISING;
             debug_assert!(before > 0, "lithia: a moved handle dropped an anchor it did not hold");
             if before == 1 {
                 crate::lifetime::support::raise_fallen(node);

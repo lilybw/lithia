@@ -1,0 +1,5 @@
+error: dependencies are named by plain identifiers or outputs' paths, each once
+ --> tests/compile_errors/dependencies_and_captures/param_not_identifier.rs:8:41
+  |
+8 |     let _sum: DerivedNode<i32> = node!(|(a, b)| a + b);
+  |                                         ^^^^^^

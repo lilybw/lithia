@@ -1,0 +1,5 @@
+error: an assignment is not a value; write `node!(3)`, or put options after a comma
+ --> tests/compile_errors/forms/assignment.rs:8:19
+  |
+8 |     let _ = node!(a = 3);
+  |                   ^^^^^

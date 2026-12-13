@@ -27,6 +27,7 @@ pub(super) struct Resolved {
 pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result<Resolved> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut init: Option<Expr> = None;
+    let mut init_name: Option<Ident> = None;
     let mut shape: TokenStream = quote!(::lithia::__private::Shape::new());
     let mut equals: TokenStream = TokenStream::new();
     let mut key: Option<KeyArg> = None;
@@ -79,7 +80,30 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
         };
         match name.as_str() {
             "init" => {
-                if let Form::Source(_) = form {
+                // A value in parentheses is taken as it is, and a literal, tuple, array, struct or range
+                // is neither a function nor a future, so each is ready (spec §3.1).
+                if let Form::Source(value) = form
+                    && matches!(
+                        ungrouped(value),
+                        Expr::Paren(_)
+                            | Expr::Tuple(_)
+                            | Expr::Lit(_)
+                            | Expr::Array(_)
+                            | Expr::Struct(_)
+                            | Expr::Range(_)
+                            | Expr::Repeat(_)
+                    )
+                {
+                    combine(
+                        &mut errors,
+                        syn::Error::new_spanned(
+                            &option.name,
+                            "`init` applies to derived nodes and async source nodes; a source node starts with its value",
+                        ),
+                    );
+                    continue;
+                }
+                if matches!(form, Form::SourceHost(..) | Form::Fields(_)) {
                     combine(
                         &mut errors,
                         syn::Error::new_spanned(
@@ -90,6 +114,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                     continue;
                 }
                 init = Some(value.clone());
+                init_name = Some(option.name.clone());
             }
             "equals" => {
                 if seen.contains("no_equals") {
@@ -127,6 +152,15 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
             },
             _ => unreachable!(),
         }
+    }
+    if let (Form::Source(_), Some(name), Some(_)) = (form, &init_name, &key) {
+        combine(
+            &mut errors,
+            syn::Error::new_spanned(
+                name,
+                "`init` applies to derived nodes and async source nodes; a keyed source node starts with its value",
+            ),
+        );
     }
     match errors {
         Some(errors) => Err(errors),

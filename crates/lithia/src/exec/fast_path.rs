@@ -40,6 +40,8 @@ const READ_EVERY: u32 = 4;
 const HEAVY: std::time::Duration = std::time::Duration::from_micros(20);
 /// Most runs in one runner task when a step spreads heavy runs at once.
 const PACK: usize = 16;
+/// Largest emptied queue of runs a closing fast path keeps for its next opening.
+const QUEUE_KEPT: usize = 64;
 
 /// Whether a node's last run timed on the fast path took `HEAVY` or more; a hint that no step of
 /// the protocol reads, so loom need not see it (spec §11.4, step 4).
@@ -99,9 +101,15 @@ crate::sync::thread_local! {
     static INLINE: RefCell<Inline> = const { RefCell::new(Inline::CLOSED) };
 }
 
-/// The fast path, open while a run or runner task is polled or a writer runs its own write; closes
-/// when dropped.
-pub(crate) struct Open(());
+/// What a host holds on its fast path: the runs it runs next and the tokens it closes when its poll ends.
+type Aside = (VecDeque<WeakNodeRef>, Tokens);
+
+/// The fast path, open while a run or runner task is polled or a writer runs its own write; closes when dropped.
+pub(crate) struct Open {
+    /// What a host paused while its body polls holds, set aside until this one closes; none unless
+    /// this one opened inside such a body.
+    aside: Option<Aside>,
+}
 
 /// Opens the fast path for the task polled on this thread, which runs on `runtime`; `None`
 /// while one already is.
@@ -114,7 +122,10 @@ pub(crate) fn open(runtime: RuntimeKey) -> Option<Open> {
             }
             inline.open = true;
             inline.runtime = runtime;
-            Some(Open(()))
+            // Opened inside a body whose host's fast path is paused (`pause`): what that host holds waits aside.
+            let aside: Option<Aside> = (!(inline.next.is_empty() && inline.closes.is_empty()))
+                .then(|| (std::mem::take(&mut inline.next), std::mem::take(&mut inline.closes)));
+            Some(Open { aside })
         })
         .ok()
         .flatten()
@@ -134,16 +145,28 @@ impl Open {
     }
 
     /// Both hosts' loop: each run is its own, polled here, never by recursion; an ended run's control
-    /// passes to the next while the fast path is open (spec §11.4, step 4).
+    /// passes to the next while the fast path is open (spec §11.4, step 4), the last one kept as a spare.
     fn run_as(
         &self,
         cx: &mut Context<'_>,
         queue: &mut VecDeque<WeakNodeRef>,
         host: Host,
-        mut kept: Option<Arc<RunControl>>,
+        kept: Option<Arc<RunControl>>,
     ) -> bool {
-        // Every run the host holds waits in one place, where the budget counts it and a hand-on
-        // takes it.
+        let mut kept: Option<Arc<RunControl>> = kept;
+        let done: bool = self.run_each(cx, queue, host, &mut kept);
+        RunControl::spare(kept);
+        done
+    }
+
+    fn run_each(
+        &self,
+        cx: &mut Context<'_>,
+        queue: &mut VecDeque<WeakNodeRef>,
+        host: Host,
+        kept: &mut Option<Arc<RunControl>>,
+    ) -> bool {
+        // Every run the host holds waits in one place, where the budget counts it and a hand-on takes it.
         if !queue.is_empty() {
             let _ = INLINE.try_with(|cell: &RefCell<Inline>| {
                 let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
@@ -173,17 +196,15 @@ impl Open {
                     return false;
                 }
             }
-            // Timed when it is the task's first, from the budget's own reading, or while its node
-            // counts as heavy.
+            // Timed when it is the task's first, from the budget's own reading, or while its node counts as heavy.
             #[cfg(not(lithia_loom))]
             let timed: Option<std::time::Instant> = match budget.start {
                 Some(start) if budget.ran == 1 => Some(start),
                 _ => node.header().heavy.get().then(std::time::Instant::now),
             };
-            // The run takes the queue's weak reference over and borrows this strong one, held
-            // until after its poll, for that poll (spec §10.1), and the control the run before it
-            // left. Boxed only when it does not finish.
-            if let Some(task) = node.run_here(&node, weak, cx, &mut kept) {
+            // The run takes over the queue's weak reference and the control the run before it left, and
+            // borrows for its poll this strong one, held until after it (spec §10.1); boxed only if unfinished.
+            if let Some(task) = node.run_here(&node, weak, cx, kept) {
                 spawn_task(node.header().runtime.as_ref(), task);
             }
             #[cfg(not(lithia_loom))]
@@ -319,13 +340,31 @@ fn spread(node: &NodeRef, held: usize, beats: usize) -> Option<usize> {
 
 impl Drop for Open {
     fn drop(&mut self) {
-        let (next, closes): (VecDeque<WeakNodeRef>, Tokens) = INLINE
+        let mut aside: Option<Aside> = self.aside.take();
+        let (mut next, mut closes): Aside = INLINE
             .try_with(|cell: &RefCell<Inline>| {
                 let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
                 inline.open = false;
-                (std::mem::take(&mut inline.next), std::mem::take(&mut inline.closes))
+                // An emptied queue keeps its buffer for the next opening, unless a wide step grew it.
+                let next: VecDeque<WeakNodeRef> = if inline.next.is_empty() && inline.next.capacity() <= QUEUE_KEPT {
+                    VecDeque::new()
+                } else {
+                    std::mem::take(&mut inline.next)
+                };
+                let own: Aside = (next, std::mem::take(&mut inline.closes));
+                // The paused host's, back for when its body returns.
+                if let Some((next, closes)) = aside.take() {
+                    inline.next = next;
+                    inline.closes = closes;
+                }
+                own
             })
             .unwrap_or_default();
+        // This thread's fast path gone, the paused host's go on as if it had closed too.
+        if let Some((more, tokens)) = aside {
+            next.extend(more);
+            closes.append(tokens);
+        }
         // Runs still handed here, as after a panic, get tasks of their own.
         for weak in next {
             if let Some(node) = weak.upgrade() {
@@ -339,17 +378,22 @@ impl Drop for Open {
 /// The fast path closed while user code polls, so a body that blocks until runs finish never waits
 /// for runs only its own poll's end would start; reopened as it was when dropped.
 pub(crate) struct Paused {
-    saved: Option<Inline>,
+    /// The runtime of the host whose fast path it closed, if one was open.
+    saved: Option<RuntimeKey>,
     _thread: std::marker::PhantomData<*const ()>,
 }
 
 /// Closes the fast path of this thread, if open, until the guard drops. The runs the host holds
 /// wait for the body: bodies never wait on each other outside the graph (spec §11).
 pub(crate) fn pause() -> Paused {
-    let saved: Option<Inline> = INLINE
+    let saved: Option<RuntimeKey> = INLINE
         .try_with(|cell: &RefCell<Inline>| {
             let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
-            inline.open.then(|| std::mem::take(&mut *inline))
+            // Only the flag: what the host holds stays, set aside by any host opened meanwhile (`open`).
+            inline.open.then(|| {
+                inline.open = false;
+                inline.runtime
+            })
         })
         .ok()
         .flatten();
@@ -358,14 +402,12 @@ pub(crate) fn pause() -> Paused {
 
 impl Drop for Paused {
     fn drop(&mut self) {
-        if let Some(saved) = self.saved.take() {
+        if let Some(runtime) = self.saved.take() {
             let _ = INLINE.try_with(|cell: &RefCell<Inline>| {
                 let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
-                debug_assert!(
-                    !inline.open && inline.next.is_empty() && inline.closes.is_empty(),
-                    "lithia: the fast path was left open or holding runs while paused"
-                );
-                *inline = saved;
+                debug_assert!(!inline.open, "lithia: the fast path was left open while paused");
+                inline.open = true;
+                inline.runtime = runtime;
             });
         }
     }
@@ -409,6 +451,8 @@ impl Future for Writer {
             hand_over(&mut this.held);
             return Poll::Ready(());
         };
+        // Its runs' deferred drops run together when the poll ends, as a runner's do (spec §10.3).
+        let _drops: crate::lifetime::drops::DropBatch = crate::lifetime::drops::gather();
         let done: bool = crate::context::unframed(|| {
             let done: bool = open.run_writer(cx, &mut this.held);
             // Closes the runs' tokens, their nodes' references gone (spec §10.1).
@@ -495,8 +539,7 @@ pub(crate) fn dispatch(mut spawns: Spawns) {
     }
 }
 
-/// Takes synchronous runs of one runtime to run next on this thread, if its fast path is open
-/// for that runtime.
+/// Takes synchronous runs of one runtime to run next on this thread, if its fast path is open for that runtime.
 fn keep(nodes: &[NodeRef]) -> bool {
     enabled()
         && !nodes.is_empty()
@@ -505,7 +548,11 @@ fn keep(nodes: &[NodeRef]) -> bool {
                 let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
                 let fits: bool = inline.open && same_runtime(inline.runtime, runtime_of(&nodes[0]));
                 if fits {
-                    inline.next.extend(nodes.iter().map(Arc::downgrade));
+                    // Most steps ready one run, pushed as it is; more are sized for at once.
+                    match nodes {
+                        [node] => inline.next.push_back(Arc::downgrade(node)),
+                        _ => inline.next.extend(nodes.iter().map(Arc::downgrade)),
+                    }
                 }
                 fits
             })
@@ -614,7 +661,7 @@ impl Future for Runner {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this: &mut Runner = self.get_mut();
-        // Its runs' deferred drops are queued together when the poll ends (spec §10.3).
+        // Its runs' deferred drops run together when the poll ends (spec §10.3).
         let _drops: crate::lifetime::drops::DropBatch = crate::lifetime::drops::gather();
         match open(this.runtime) {
             Some(open) => open.run(cx, &mut this.queue, None),

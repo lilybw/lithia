@@ -4,8 +4,8 @@
 """Charts the scaling benchmark's and lock_bench.py's Markdown tables as one HTML page.
 
 Each row becomes a chart per measure against the thread count, on log scales: the line is the median
-thread, the band the fastest to the slowest. lock_bench.py's `--stats` figures get charts of their own.
-Usage: `bench_plot.py RESULTS.txt... [--out plot.html]`; `-` reads standard input.
+thread, the band the fastest to the slowest. lock_bench.py, which compared sweep locks until rc.3, is at
+4242d12. Usage: `bench_plot.py RESULTS.txt... [--out plot.html]`; `-` reads standard input.
 """
 
 from __future__ import annotations
@@ -24,9 +24,6 @@ BENCH: Path = ROOT / "crates" / "bench" / "benches" / "scaling.rs"
 UNITS: dict[str, float] = {"ns": 1.0, "µs": 1e3, "us": 1e3, "ms": 1e6, "s": 1e9}
 VALUE: str = r"(\d+(?:\.\d+)?)\s*(ns|µs|us|ms|s)(?![a-z])"
 RANGE: re.Pattern[str] = re.compile(r"\(\s*" + VALUE + r"\s*[–-]\s*" + VALUE + r"\s*\)")
-TAKES: re.Pattern[str] = re.compile(r"(\d+)\s*takes")
-HELD: re.Pattern[str] = re.compile(r"held\s*" + VALUE + r"\s*/\s*" + VALUE + r"\s*max")
-WAITED: re.Pattern[str] = re.compile(r"waited\s*" + VALUE)
 HOST: re.Pattern[str] = re.compile(r"^Host: (.*?)\. Threads per cell")
 
 
@@ -40,21 +37,10 @@ class Point:
 
 
 @dataclass
-class Stats:
-    """The sweep lock's figures for one cell, under `--cfg lithia_lock_stats`."""
-
-    takes: int
-    held: float
-    held_max: float
-    waited: float
-
-
-@dataclass
 class Cell:
-    """One table cell: a point per measure, and the lock's figures if printed."""
+    """One table cell: a point per measure, and the cell as printed."""
 
     points: list[Point]
-    stats: Stats | None
     text: str
 
 
@@ -95,18 +81,8 @@ def split_top(text: str) -> list[str]:
 
 
 def parse_cell(text: str) -> Cell | None:
-    """A cell such as `701 ns / 13.60 ms (13.03 ms–13.45 ms) [2 takes, held 1 ms / 2 ms max, waited 0 ns]`."""
-    bracket: int = text.find("[")
-    main: str = text if bracket < 0 else text[:bracket]
-    stats: Stats | None = None
-    if bracket >= 0:
-        inside: str = text[bracket:]
-        takes: re.Match[str] | None = TAKES.search(inside)
-        held: re.Match[str] | None = HELD.search(inside)
-        waited: re.Match[str] | None = WAITED.search(inside)
-        if takes and held and waited:
-            stats = Stats(int(takes[1]), nanos(held[1], held[2]), nanos(held[3], held[4]),
-                          nanos(waited[1], waited[2]))
+    """A cell such as `701 ns / 13.60 ms (13.03 ms–13.45 ms)`; lock_bench.py's `[…]` lock figures are left out."""
+    main: str = text.split("[", 1)[0]
     points: list[Point] = []
     for part in split_top(main):
         median: re.Match[str] | None = re.match(VALUE, part)
@@ -117,7 +93,7 @@ def parse_cell(text: str) -> Cell | None:
         if spread:
             point.low, point.high = nanos(spread[1], spread[2]), nanos(spread[3], spread[4])
         points.append(point)
-    return Cell(points, stats, text.strip())
+    return Cell(points, text.strip())
 
 
 def cells_of(line: str) -> list[str]:
@@ -217,7 +193,6 @@ class Series:
     name: str
     slot: int
     points: dict[int, Point]
-    notes: dict[int, str]
 
 
 def chart(title: str, counts: list[int], series: list[Series]) -> str:
@@ -261,8 +236,6 @@ def chart(title: str, counts: list[int], series: list[Series]) -> str:
             tip: str = f"{s.name + ', ' if s.name else ''}{c} threads: {label(p.median)}"
             if p.low is not None and p.high is not None:
                 tip += f" (fastest {label(p.low)}, slowest {label(p.high)})"
-            if c in s.notes:
-                tip += f"; {s.notes[c]}"
             out.append(f'<g class="dot s{s.slot}"><title>{html.escape(tip)}</title>'
                        f'<circle class="hit" cx="{x(c):.1f}" cy="{y(p.median):.1f}" r="11"/>'
                        f'<circle cx="{x(c):.1f}" cy="{y(p.median):.1f}" r="4"/></g>')
@@ -298,24 +271,9 @@ def render(sections: list[Section]) -> str:
             for i, measure in enumerate(measures(name, width)):
                 series: list[Series] = [
                     Series(r.series, slot.get(r.series, 1),
-                           {c: cell.points[i] for c, cell in r.cells.items() if len(cell.points) > i}, {})
+                           {c: cell.points[i] for c, cell in r.cells.items() if len(cell.points) > i})
                     for r in rows]
                 figures.append(chart(f"{name}, {measure}", counts, series))
-            if any(cell.stats for r in rows for cell in r.cells.values()):
-                for title, pick in (("sweep lock held, mean per acquisition", "held"),
-                                    ("sweep lock waited for, mean per acquisition", "waited")):
-                    series = []
-                    for r in rows:
-                        points: dict[int, Point] = {}
-                        notes: dict[int, str] = {}
-                        for c, cell in r.cells.items():
-                            if cell.stats is None:
-                                continue
-                            st: Stats = cell.stats
-                            points[c] = Point(st.held, None, None) if pick == "held" else Point(st.waited)
-                            notes[c] = f"{st.takes} acquisitions, longest hold {label(st.held_max)}"
-                        series.append(Series(r.series, slot.get(r.series, 1), points, notes))
-                    figures.append(chart(f"{name}, {title}", counts, series))
             groups.append(f'<section><h3>{html.escape(name)}</h3><div class="grid">{"".join(figures)}</div>'
                           f"{table(name, rows, counts)}</section>")
         parts.append(f'<h2>{html.escape(section.host)}</h2>'

@@ -18,21 +18,14 @@ import tempfile
 from pathlib import Path
 
 from playwright.sync_api import Browser, Page, sync_playwright
-
-ROOT: Path = Path(__file__).resolve().parents[2]
-SPEC: Path = ROOT / "docs/spec"
-
-
-def newest() -> Path:
-    """The spec with the highest version in its name."""
-    def version(path: Path) -> tuple[int, ...]:
-        found: re.Match[str] | None = re.search(r"_v([\d.]+)\.md$", path.name)
-        return tuple(int(n) for n in found.group(1).split(".")) if found else ()
-    return max(SPEC.glob("LITHIA_design_spec_v*.md"), key=version)
+from spec_refs import ROOT, SPEC, spec_file
 
 
 def main(argv: list[str]) -> int:
-    source: Path = Path(argv[0]).resolve() if argv else newest()
+    if argv[:1] and argv[0].startswith("-"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    source: Path = Path(argv[0]).resolve() if argv else spec_file()
     title: str = source.read_text(encoding="utf-8").splitlines()[0].lstrip("# ").strip()
     pdf: Path = source.with_suffix(".pdf")
     with tempfile.TemporaryDirectory() as scratch:

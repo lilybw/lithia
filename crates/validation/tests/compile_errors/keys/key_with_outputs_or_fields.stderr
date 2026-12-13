@@ -1,0 +1,17 @@
+error: `key` does not apply to a node with outputs or fields yet
+  --> tests/compile_errors/keys/key_with_outputs_or_fields.rs:11:14
+   |
+11 |     }, key = 1);
+   |              ^
+
+error: `key` does not apply to a node with outputs or fields yet
+  --> tests/compile_errors/keys/key_with_outputs_or_fields.rs:14:14
+   |
+14 |     }, key = 2);
+   |              ^
+
+error: `key` does not apply to a node with outputs or fields yet
+  --> tests/compile_errors/keys/key_with_outputs_or_fields.rs:15:49
+   |
+15 |     let _fields = node!(w: 2u32, h: 3u32, key = 3);
+   |                                                 ^

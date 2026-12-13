@@ -1,0 +1,3 @@
+0fdd4c0
+verify/rc2 at 0fdd4c0 (1.0.0-rc.2 with ports, PR #7): docs/tla with 62 models, the quick tier and
+tla_mutations.py's 54 mutations. Every experiment branches from it.

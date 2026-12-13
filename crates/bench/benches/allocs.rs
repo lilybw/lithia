@@ -4,47 +4,17 @@
 //! Heap allocations per operation, counted by a global allocator; steadier than wall time on a
 //! shared host. Run with `cargo bench -p lithia-bench --bench allocs`.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use lithia::{DerivedNode, SourceNode, node};
-
-/// Counts every allocation and reallocation, then defers to the system allocator.
-struct Counting;
-
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-
-// SAFETY: every method forwards to `System` with the caller's arguments unchanged.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: forwarded from the caller, who upholds `GlobalAlloc::alloc`'s contract.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: as for `alloc`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` came from `System` through this allocator, with this layout.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: as for `dealloc`; the caller upholds `realloc`'s size contract.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
+use lithia::SourceNode;
+use lithia_bench::measure::{ALLOCATOR, Allocator, allocations};
+use lithia_bench::workloads::graphs::{Chain, copies};
+use lithia_bench::workloads::{self, Node, current_thread, lithia_task, write_and_flush, write_yielding};
 
 #[global_allocator]
-static GLOBAL: Counting = Counting;
+static GLOBAL: Allocator = ALLOCATOR;
 
-fn count() -> u64 {
-    ALLOCATIONS.load(Ordering::Relaxed)
+/// The allocations, from [`allocations::start`] to now.
+fn counted() -> u64 {
+    allocations::stop().0
 }
 
 fn per(allocations: u64, operations: u64) -> String {
@@ -57,15 +27,7 @@ where
     F: std::future::Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    let rt: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(async {
-        let (tx, rx): (tokio::sync::oneshot::Sender<F::Output>, tokio::sync::oneshot::Receiver<F::Output>) =
-            tokio::sync::oneshot::channel();
-        lithia::spawn(async move {
-            let _ = tx.send(future.await);
-        });
-        rx.await.expect("the benchmark task panicked")
-    })
+    current_thread().block_on(lithia_task(future))
 }
 
 /// Allocations per run along a chain of synchronous nodes.
@@ -73,62 +35,45 @@ fn chain() -> String {
     const LENGTH: u64 = 1_000;
     const ROUNDS: u64 = 20;
     let allocations: u64 = run(async {
-        let source: SourceNode<u64> = node!(0);
-        let mut tail: DerivedNode<u64> = node!(|source| *source.get() + 1);
-        let mut chain: Vec<DerivedNode<u64>> = Vec::new();
-        for _ in 1..LENGTH {
-            let previous: DerivedNode<u64> = tail.clone();
-            chain.push(previous.clone());
-            tail = node!(|previous| *previous.get() + 1);
-        }
+        let chain: Chain = Chain::new(LENGTH);
         lithia::flush().await;
-        let before: u64 = count();
-        for round in 1..=ROUNDS {
-            source.set(round);
-            lithia::flush().await;
-        }
-        count() - before
+        allocations::start();
+        write_and_flush(&chain.source, 1..=ROUNDS).await;
+        counted()
     });
     format!("chain: {} per run", per(allocations, LENGTH * ROUNDS))
 }
 
 /// Allocations per child run on a wide fan-out.
 fn fan_out() -> String {
-    const WIDTH: u64 = 1_000;
+    const WIDTH: usize = 1_000;
     const ROUNDS: u64 = 20;
     let allocations: u64 = run(async {
-        let source: SourceNode<u64> = node!(0);
-        let children: Vec<DerivedNode<u64>> = (0..WIDTH).map(|_| node!(|source| *source.get())).collect();
+        let source: SourceNode<u64> = workloads::source(0);
+        let children: Vec<Node> = copies(&source, WIDTH);
         lithia::flush().await;
-        let before: u64 = count();
-        for round in 1..=ROUNDS {
-            source.set(round);
-            lithia::flush().await;
-        }
+        allocations::start();
+        write_and_flush(&source, 1..=ROUNDS).await;
         drop(children);
-        count() - before
+        counted()
     });
-    format!("fan-out: {} per child run", per(allocations, WIDTH * ROUNDS))
+    format!("fan-out: {} per child run", per(allocations, WIDTH as u64 * ROUNDS))
 }
 
 /// Allocations per detached write, with one child that reruns.
 fn detached_write() -> String {
     const WRITES: u64 = 2_000;
-    let rt: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt: tokio::runtime::Runtime = current_thread();
     // A task lithia did not start: each write is its own batch in the task's scope.
     let allocations: u64 = rt
         .block_on(rt.spawn(async {
-            let source: SourceNode<u64> = node!(0);
-            let child: DerivedNode<u64> = node!(|source| *source.get());
+            let source: SourceNode<u64> = workloads::source(0);
+            let child: Vec<Node> = copies(&source, 1);
             lithia::flush().await;
-            let before: u64 = count();
-            for round in 1..=WRITES {
-                source.set(round);
-                tokio::task::yield_now().await;
-            }
-            lithia::flush().await;
-            std::hint::black_box(*child.get());
-            count() - before
+            allocations::start();
+            write_yielding(&source, 1..=WRITES).await;
+            std::hint::black_box(*child[0].get());
+            counted()
         }))
         .unwrap();
     format!("detached write with one child: {} per write", per(allocations, WRITES))
@@ -136,18 +81,18 @@ fn detached_write() -> String {
 
 /// Allocations per creation of a top-level effect, first run included.
 fn creation() -> String {
-    const COUNT: u64 = 2_000;
+    const COUNT: usize = 2_000;
     let allocations: u64 = run(async {
-        let a: SourceNode<u64> = node!(0);
+        let a: SourceNode<u64> = workloads::source(0);
         lithia::flush().await;
-        let before: u64 = count();
-        let kept: Vec<DerivedNode<u64>> = (0..COUNT).map(|_| node!(|a| *a.get())).collect();
+        allocations::start();
+        let kept: Vec<Node> = copies(&a, COUNT);
         lithia::flush().await;
-        let allocations: u64 = count() - before;
+        let allocations: u64 = counted();
         drop(kept);
         allocations
     });
-    format!("creation: {} per derived node", per(allocations, COUNT))
+    format!("creation: {} per derived node", per(allocations, COUNT as u64))
 }
 
 fn main() {

@@ -118,7 +118,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
 /// Releases unreleased records unchanged and closes their tokens; `sched` is the node's, locked.
 pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList, work: &mut Work) {
     let mut released: usize = 0;
-    // A node with ports tells a changed status through the releases (spec §7.6, Reserved ports).
+    // A node with sub-nodes tells a changed status through the releases (spec §7.6, Status stamps).
     let told: Stamp = node.header().tell(|| false);
     for mut record in served {
         if !record.released {
@@ -189,7 +189,7 @@ pub(crate) fn after_poll(
         }
     }
     let first: bool = !shared.first_done();
-    // A node with ports tells a changed status with its release, or through child epochs after its
+    // A node with sub-nodes tells a changed status with its release, or through child epochs after its
     // first poll; a run's passing `Pending` is no status unless the poll leaves the run suspended.
     let told: Stamp = header.tell(|| !matches!(outcome, Outcome::Ended | Outcome::Panicked(_)));
     // A run that fails after releasing its epochs tells its children through child epochs (spec §9.2).
@@ -236,7 +236,11 @@ pub(crate) fn after_poll(
         // A published item is delivered even if the run was superseded since it published.
         pending.append(deliver_children(node, &served, batch, own_stamp.max(told), tells));
     }
-    if matches!(outcome, Outcome::Yielded) && !cancelled {
+    // An item ends a run's protection whether it yields or publishes a suspending poll's emits
+    // (spec §3.7 rule 2, §7.3 item 4).
+    let published: bool =
+        matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some());
+    if published && !cancelled {
         protect_ends(node, shared);
     }
     let closes_tokens: bool = !matches!(outcome, Outcome::Yielded);
@@ -320,7 +324,7 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         }
         address_releases(sched, &mut work, released);
         // As `finalize` for a run that ended without a successor (spec §7.4).
-        sched.holdover.drain_into(&mut work.released);
+        sched.drain_holdover(&mut work.released);
         let_go = header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
         if !work.released.is_empty() {
             sched.releasing = true;
@@ -414,7 +418,7 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
         if !restart {
             // The run ended without a successor: keyed nodes it did not reclaim are let go, and its
             // creations' lineages are the ones the next run finds (spec §7.4).
-            sched.holdover.drain_into(&mut work.released);
+            sched.drain_holdover(&mut work.released);
             let_go =
                 header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
         }

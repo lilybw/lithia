@@ -232,7 +232,7 @@ pub fn work_until(stop: &loom::sync::atomic::AtomicBool) {
 }
 
 /// Whether `node` and its descendants hold no open entry, no run, queued or in flight, and no unframed
-/// write on its way; checked parents first, so an idle parent has delivered to its children.
+/// write on its way; waves first, then nodes parents first, so each lock sees the run that idled it.
 pub fn quiet<N: Readable>(node: &N) -> bool {
     let root: NodeRef = node.__lithia_node().0;
     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
@@ -245,8 +245,9 @@ pub fn quiet<N: Readable>(node: &N) -> bool {
         stack.extend(node.header().subscribers());
         closure.insert(id, node);
     }
-    closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
-        && !closure.values().any(crate::graph::header::wave_under_way)
+    // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.
+    !closure.values().any(crate::graph::header::wave_under_way)
+        && closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
 }
 
 impl ModelScope {
@@ -265,5 +266,25 @@ impl ModelScope {
             note_idle(&mut spins, true);
             loom::thread::yield_now();
         }
+    }
+}
+
+/// A word cell, as a node's value of a word type holds it, for models of its orderings (spec §11.4 step 5).
+pub struct WordModel(crate::sync::WordCell);
+
+impl WordModel {
+    /// A cell holding `word`, or empty, as an output is before its first emit.
+    pub fn new(word: Option<u64>) -> WordModel {
+        WordModel(crate::sync::WordCell::new(word))
+    }
+
+    /// The word, or none while the cell is empty.
+    pub fn load(&self) -> Option<u64> {
+        self.0.load()
+    }
+
+    /// Stores `word`, calling `then` before any reader can see it, as a commit takes its stamp.
+    pub fn store_then(&self, word: u64, then: impl FnOnce()) {
+        self.0.store_then(Some(word), then);
     }
 }

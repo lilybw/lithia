@@ -320,8 +320,7 @@ impl Gate {
 enum Write {
     /// The caller writes and awaits `flush`, whose writer runs what the write readies.
     Flush,
-    /// A task writes and ends without `flush`: its poll's end readies the siblings into one runner
-    /// task.
+    /// A task writes and ends without `flush`: its poll's end readies the siblings into one runner task.
     Ended,
 }
 
@@ -556,7 +555,7 @@ fn values_drop_on_their_own_nodes_runtime() {
     });
     rt_b.block_on(async { lithia::flush().await });
     rt_a.block_on(async {
-        drop(hub); // one sweep lets go of every watcher, on both runtimes
+        drop(hub); // the hub's fall lets go of every watcher, on both runtimes
         let _ = lithia::test::live_nodes().await;
     });
     let seen: Vec<(bool, Option<tokio::runtime::Id>)> = seen.lock().unwrap().clone();

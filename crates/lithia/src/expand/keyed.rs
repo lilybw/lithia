@@ -19,7 +19,7 @@ type Bucket = Vec<NodeRef>;
 /// A captured input kept for comparison with the next creation's, type-erased.
 type StoredInput = Box<dyn Any + Send + Sync>;
 use crate::graph::node::{Header, Kind, Node, NodeRef, TypedNodeRef};
-use crate::options::{Equals, Implicit, Options, Shape};
+use crate::options::{Options, PickEquals, Shape};
 use crate::run::RunControl;
 use crate::{NodeValue, Site};
 
@@ -294,19 +294,15 @@ pub struct Reclaimed<K: NodeValue>(pub(crate) TypedNodeRef<K>);
 
 impl<K: NodeValue> Reclaimed<K> {
     /// A new outside handle to the reclaimed derived node, which takes the creation's comparator.
-    pub fn derived(
-        self,
-        options: Options<K>,
-        implicit: impl FnOnce(Implicit<K>) -> Option<Equals<K>>,
-    ) -> DerivedNode<K> {
+    pub fn derived(self, options: Options<K>, implicit: PickEquals<K>) -> DerivedNode<K> {
         self.adopt(options.or_implicit(implicit));
-        DerivedNode::outside(&self.0)
+        DerivedNode::outside(&crate::place::Place::Node(self.0.clone()))
     }
 
     /// A new outside handle to the reclaimed source node, which takes the creation's comparator.
-    pub fn source(self, options: Options<K>, implicit: impl FnOnce(Implicit<K>) -> Option<Equals<K>>) -> SourceNode<K> {
+    pub fn source(self, options: Options<K>, implicit: PickEquals<K>) -> SourceNode<K> {
         self.adopt(options.or_implicit(implicit));
-        SourceNode::outside(&self.0)
+        SourceNode::outside(&crate::place::Place::Node(self.0.clone()))
     }
 
     fn adopt(&self, options: Options<K>) {
@@ -441,9 +437,8 @@ fn creator() -> Option<NodeRef> {
     run.node.upgrade()
 }
 
-/// Reclaims the creator's held-over node with this key, site, kind, value type, shape and parents,
-/// and moves it into the current generation's keyed set (spec §10.1, Keyed nodes). Keys are compared
-/// with the scheduling lock released, as they run user code; a candidate gone meanwhile is looked for again.
+/// Reclaims the creator's held-over node with this key, site, kind, value type, shape and parents into the current
+/// generation's keyed set (spec §10.1, Keyed nodes); a candidate gone meanwhile is looked for again.
 fn reclaim(key: &KeyRef<'_>, kind: Kind, value_type: TypeId, shape: &Shape, parent_ids: &[NodeId]) -> Option<NodeRef> {
     let creator: NodeRef = creator()?;
     let header: &Header = creator.header();
@@ -464,6 +459,7 @@ fn reclaim(key: &KeyRef<'_>, kind: Kind, value_type: TypeId, shape: &Shape, pare
             }
             (guard.holdover.bucket(key.hash, fits), guard.keyed.bucket(key.hash, |_: &Header| true))
         };
+        // Keys are compared with the scheduling lock released, as they run user code.
         let duplicate: bool = created.iter().any(|node: &NodeRef| has_key(node, key));
         let chosen: Option<NodeRef> = candidates.into_iter().find(|node: &NodeRef| has_key(node, key));
         let found: Option<NodeRef> = match chosen {
@@ -490,8 +486,15 @@ fn reclaim(key: &KeyRef<'_>, kind: Kind, value_type: TypeId, shape: &Shape, pare
 /// Gives a reclaimed node back: its creator's generation lets go of it at once.
 pub(crate) fn unclaim(node: &NodeRef) {
     let creator: Option<NodeRef> = creator();
-    let released: Option<NodeRef> =
-        creator.as_ref().and_then(|creator: &NodeRef| creator.header().lock_sched().keyed.remove(node.header().id));
+    let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
+        let mut guard: crate::graph::node::SchedGuard<'_> = creator.header().lock_sched();
+        guard.lose_creations();
+        let removed: Option<NodeRef> = guard.keyed.remove(node.header().id);
+        if let Some(removed) = removed.as_ref() {
+            crate::lifetime::support::creation_lost(removed.header());
+        }
+        removed
+    });
     if let Some(released) = released {
         crate::lifetime::support::release_generation(vec![released]);
     }
@@ -536,8 +539,8 @@ fn reclaim_or_create<K: NodeValue>(
     let node: TypedNodeRef<K> = typed(node);
     let same: bool = if kind == Kind::Source {
         node.value
-            .load_full()
-            .is_some_and(|current: Arc<K>| probes.iter().all(|probe: &&dyn Probe| probe.matches(&*current)))
+            .load()
+            .is_some_and(|current: crate::Ref<K>| probes.iter().all(|probe: &&dyn Probe| probe.matches(&*current)))
     } else {
         node.header.keyed.inputs.lock().as_ref().is_some_and(|inputs: &Inputs| inputs.matches(probes))
     };

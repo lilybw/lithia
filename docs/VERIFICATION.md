@@ -8,8 +8,8 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 
 | Check | Where | Runs |
 | --- | --- | --- |
-| Validation cases A–BW (spec §13) | `crates/validation/tests` | `ci.yml`, on every platform |
-| Compile errors (spec §4.6), one case per row; `node!`'s expansions, one snapshot per body form | `crates/validation/tests/ui`; `crates/macro/snapshots` | `ci.yml` |
+| Validation cases A–CH (spec §13), one file per case, named for its letter and subject | `crates/validation/tests/validation_cases` | `ci.yml`, on every platform |
+| Compile errors (spec §4.6), one case per row, grouped by what the error is about; `node!`'s expansions, one snapshot per body form | `crates/validation/tests/compile_errors`; `crates/macro/snapshots` | `ci.yml` |
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
 | Loom models of the real engine, one module per area | `crates/test/tests/loom` | `ci.yml` at bound 3, `extended.yml` at bound 4 |
 | TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`: the quick tier on every push, the larger models to a depth bound; every model whole on pull requests but the largest, `MCCutKeyed`, which runs in `extended.yml` |
@@ -35,10 +35,11 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 60, 44 of scheduling and 16 of lifetimes, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (60 rows, the small models whole and every
-  larger one to a depth bound) takes 6 minutes of one worker; the 44 models of the ci tier, 3.8 million
-  states in all, 29 minutes; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
+- Models: 95, 58 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
+  and the rest of the sweeps it replaced, each with its distinct states and depth in
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (88 rows, the small models whole and every
+  larger one to a depth bound) takes about 16 minutes of one worker; the 61 models of the ci tier hold 5.6 million
+  states in all; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
   minutes).
 - Termination: each model checks the spec without fairness (`Unfair`), the invariant `Progress` (every
   state is quiet or has a step weak fairness would force) and the property `Acyclic` (the state graph
@@ -47,8 +48,8 @@ each still fails its own model.
 - Merged steps: three bookkeeping steps of `Scheduling.tla` (the close loop's end, the drain's end, an
   empty first-poll delivery) are taken inside the step before them, a reduction that keeps every
   property and leaves about a fifth of each scheduling model's states.
-- Mutations: 78 rules (S1–S59 but S56, L1–L20), each failing its own model by a named property; every
-  model has at least one. The quick tier catches 70.
+- Mutations: 104 rules (S1–S72 but S56, L1–L35 but L24 and L25), each failing its own model by a named
+  property; every model has at least one. When last counted, at 82 rules, the quick tier caught 70.
 
 ## Loom
 
@@ -59,17 +60,19 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 65, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 79, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
 - Bound: 3 in `ci.yml`, a minute or two on two threads, and 4 in `extended.yml`.
   `LOOM_MAX_PREEMPTIONS` sets it.
-- Determinism: sweeps walk in an order the graph fixes and keep their answers in marks on the nodes, the support hints (`SWEEPING`, `LET_GO`,
-  `ANY_SCOPED`) are loom statics that each execution starts fresh, and tokens that close together close
-  in epoch order. Models running side by side in one process therefore explore the same interleavings.
+- Determinism: trials and rises walk in an order the graph fixes, support's one process-wide counter
+  orders trials by age and only the order of ages is compared, and tokens that close together close in
+  epoch order. Models running side by side in one process therefore explore the same interleavings.
 - Fences: loom treats `SeqCst` accesses as `AcqRel` but checks `SeqCst` fences, so the store-then-load
-  handshakes between a rise or a fall and a sweep use fences (spec §10.1).
+  handshakes between a count's change and the reads that decide whether to settle use fences (spec §10.1).
+- Reference counts: loom does not see `Arc` counts, so a model that needs an order only they decide, such as
+  the absorbed rise's, holds a thread there with a value whose `Drop` waits for a flag.
 - Wakers: a pending task is parked until its waker moves it back to the queue. A thread waiting for a
   scope fails the model when every task stays parked while nothing else is under way, which is what a
   lost wakeup looks like.
@@ -93,7 +96,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Letting support flow from a target back to a writer that has parents | Case J |
 | Taking any incoming edge as support instead of the least fixpoint | Case AS |
 | Generations as anchors instead of creation edges | Case AX |
-| Trusting an "unsupported" answer at a sweep's border | Case AV |
 | Skipping a starting point that lost its support | Cases J, AK |
 | Writer edges for read-only captures | Cases AK, AY |
 | Classifying a captured container as read-only by method name | the `items.get(0)` edge test |
@@ -103,7 +105,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Holding only nodes with a body in a generation | Case BC |
 | Holding a scheduling lock while copying a parent list | the resilience-decision model deadlocks |
 | Taking a moved handle's count down before the edges exist | the `move` model |
-| Checking starting points before taking the sweep lock, which reads counts outside it | the parent-and-child and zero-crossing models |
 | Dropping a released generation, or the step's other strong references, after the step's spawns | the Case AO model |
 | Releasing a superseded run's generation before it stops | the supersede model |
 | Removing the `closed` check | Case AR |
@@ -122,7 +123,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Not checking failed parents again at a run start | the one-parent creation model |
 | Leaving the shape out of the reclaim conditions | Case BN |
 | Keeping the first creation's comparator | Case BN |
-| Checking an unread memo only at sweeps | the unread-memo edge tests, one per lost reader |
 | `settled` not following write edges, or writes without one | Case BW, the write edge tests |
 | Ending a lease only when its node goes | Case BP, the finished-block edge test |
 | Ending a lease only when its block is dropped | the disposed-block edge test |
@@ -157,10 +157,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 
 These make nothing fail, and are harmless:
 
-- Dropping the walk's references under the sweep lock: the operation context already defers the
-  sweeps those drops raise. The rule stays so that no teardown runs under the lock.
-- Leaving the holdover out of support's edges: a sweep then skips what lies past a held-over node,
-  which can only delay a let-go.
 - Starting a `changes()` stream on a ghost without checking: the stream's first item finds the ghost
   and ends.
 - Packing the share a task keeps into a runner task as well: the run goes to two tasks and still runs
@@ -171,16 +167,21 @@ These make nothing fail, and are harmless:
 ## Mutations
 
 `.github/scripts/mutations.py` keeps each mutation as code, applies it to a copy of the workspace and runs
-the test named for it, which must fail; `--list` names them. W1–W21 cover the protocol, W9 and W11–W15 of
+the test named for it, which must fail; `--list` names them. W1–W23 cover the protocol, W9 and W11–W15 of
 them the walk cut-off, W10 the one-step end, W16–W18 the pruning of an unframed write's waves, W19–W20 the
-changes a run absorbed and W21 a commit's stamp; F1–F5 and F7 the fast path and the runs a `flush` keeps,
-C1 a reused run control, B1–B2 tokens held inline, S1–S3 support's walks, M1 a sweep's marks, R1–R4 rises
-and falls without the sweep lock, K1–K3 the wakes that end a stopped, retired or freed run, Q1–Q3 the
-comparator a node takes by default, D1–D2 the drop threads and the runtime drops run in, and P1–P8 ports: the
-filtered releases, readers of some ports, and the status and failure the reserved ports tell. Two survive,
-both equivalent to the original: W3 releases a write to a child linked after the write's framing, which
-waits on the written node only through an entry, run or handover of that node that releases it as well, so
-the child reads the same value whichever release comes first; F5 runs the kept share once either way.
+changes a run absorbed, W21 a commit's stamp, W22 a node's reflow of itself and W23 a seed's hold on its entry; F1–F5 and F7 the fast path and the runs a `flush` keeps,
+C1 a reused run control, B1–B2 tokens held inline, S1–S4 counted support (a rise's settling, a writer's marks,
+candidates and scoped nodes), R1–R6 its fences, trials that meet, a rise's walk and the cascade marks that bound it, K1–K3 the wakes that end a
+stopped, retired or freed run, Q1–Q3 the comparator a node takes by default, D1–D2 where drops run and the
+runtime they run in, and P1–P8 sub-nodes: the filtered releases, readers of some sub-nodes, and the status
+and failure the status stamps tell; N1–N2 what `node!` keeps of a value and its field paths, and N3–N5
+the reads it leaves undereferenced. Two survive, both equivalent to the original: W3 releases a write to a
+child linked after the write's framing, which waits on the written node only through an entry, run or
+handover of that node that releases it as well, so the child reads the same value whichever release comes
+first; F5 runs the kept share once either way. R6,
+a mark lifted while a node below it lags, survives as well: a rise's walk crosses what lags below the marks it
+meets, so only a lift through a node below, on a third thread, meets such a mark; the TLA+ model catches it
+(L34).
 
 ### cargo-mutants
 
@@ -198,12 +199,17 @@ what lithia does, one pattern each, under its reason:
 - a `Setter`'s capture hooks, failure records read only while their bit is set, unread-memo checks
   that find what they would anyway, a run's own waker, and `settled`'s trace pruning and wake-ups.
 
-The first run, on ec53abb, left 406 of 1 584 mutants alive and 37 timed out. The review of 2026-11-27
-mapped them onto 6041af0, with the 87 mutants new since or on changed lines: 518 in all. Of those,
-123 are now caught, 77 by new or extended tests (each checked on the mutant itself) and 46 by tests
-added since ec53abb; 33 time out and 33 do not build; 169 are left out as above; and 160 survive,
-as `known_bugs.md` describes. One mutant found a bug: a `&'static` handle used as a dependency of a
-`move` body was flagged as moved into it, so the nodes it could still write were let go.
+The first run, on ec53abb, left 406 of 1 584 mutants alive and 37 timed out; the review of 2026-11-27 left 160
+surviving and found a `&'static` dependency of a `move` body flagged as moved into it. The rc.3 run (2026-12-11
+and 12, cargo-mutants 27.1.0) went by file, and `support.rs`, `sched.rs` and `run/future.rs` by line range, as
+a whole file outran the runners' time limit and, before `LITHIA_MUTANTS_MEMORY_GB` capped a run's memory, a
+mutant could exhaust a runner. Survivors, as caught by new tests, left out as provably equivalent, listed in
+`known_bugs.md`: drops.rs and op.rs 32 (13, 0, 19); sub_nodes.rs, outputs.rs and access 24 (17, 7, 0); create.rs,
+node.rs and sync.rs 33 (6, 23, 4); run/future.rs 8 (0, 5, 3); support.rs lines 1-249 29 (20, 3, 6), 250-374 24
+(22, 1, 1), 375-499 15 (12, 3, 0), 500-749 48 (46, 2, 0), 750 on 26 (18, 5, 3); sched.rs lines 1-459 19
+(19, 0, 0), 460 on 18 (15, 3, 0): 276 in all, 188 caught, 52 left out, 36 listed. Timeouts are
+hangs the tests catch (a seqlock `load`, `begin` or `store_then` that spins, a create or node path that never
+ends a run, a `wait_flagged` that waits for ever). A second run confirmed every range.
 
 ## Stress
 

@@ -19,10 +19,10 @@
         let __lithia_ro : :: lithia :: __private :: ReadOnly = __lithia_cap . read_only (true ) ;
         (n ) . __lithia_capture ()
     } ;
-    let __lithia_paths : bool = true && (self . total ) . __lithia_is_handle () && (self . base ) . __lithia_is_handle () ;
+    let __lithia_paths : bool = true && ((& self ) . total ) . __lithia_is_handle () && ((& self ) . base ) . __lithia_is_handle () ;
     if __lithia_paths {
-        (self . total ) . __lithia_field () ;
-        (self . base ) . __lithia_field () ;
+        ((& self ) . total ) . __lithia_field () ;
+        ((& self ) . base ) . __lithia_field () ;
     } # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let __self = {
         let __lithia_ro : :: lithia :: __private :: ReadOnly = __lithia_cap . read_only (__lithia_paths ) ;
         (self ) . __lithia_capture ()

@@ -1,0 +1,985 @@
+{
+ "trees": {
+  "base": {
+   "path": "/home/runner/work/lithia/lithia/base",
+   "commit": "0fdd4c07dc47"
+  },
+  "branch": {
+   "path": "/home/runner/work/lithia/lithia/branch",
+   "commit": "b85b4d968c40"
+  }
+ },
+ "jar": {
+  "path": "/home/runner/work/lithia/lithia/tla2tools.jar",
+  "sha256": "71c10e61d3ffe3b55549a9915142f5e2da106449d83119ee5418524ac719aae7"
+ },
+ "repeats": 5,
+ "workers": 1,
+ "models": [
+  "MCCutChain",
+  "MCBlock",
+  "MCPortsDerived",
+  "MCReturn",
+  "MCReturnFast",
+  "MCLateChild",
+  "MCAsyncChain/25",
+  "MCDiamond/22",
+  "MCPortsCut/15",
+  "MCWriter/6"
+ ],
+ "ci_run": "47034752056",
+ "runners": {
+  "MCAsyncChain/25": "AMD EPYC 7763 64-Core Processor x4",
+  "MCLateChild": "AMD EPYC 9V74 80-Core Processor x4",
+  "MCPortsCut/15": "AMD EPYC 9V74 80-Core Processor x4",
+  "MCPortsDerived": "AMD EPYC 7763 64-Core Processor x4",
+  "MCWriter/6": "AMD EPYC 7763 64-Core Processor x4",
+  "MCReturn": "Intel(R) Xeon(R) 6975P-C x4",
+  "MCCutChain": "AMD EPYC 7763 64-Core Processor x4",
+  "MCDiamond/22": "AMD EPYC 9V45 96-Core Processor x4",
+  "MCBlock": "AMD EPYC 9V74 80-Core Processor x4",
+  "MCReturnFast": "AMD EPYC 7763 64-Core Processor x4"
+ },
+ "results": {
+  "MCCutChain": {
+   "base": {
+    "tree": "/home/runner/work/lithia/lithia/base",
+    "recorded": [
+     "50769",
+     "45",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 180.101218457,
+      "states": 50769,
+      "depth": 45,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 177.834311718,
+      "states": 50769,
+      "depth": 45,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 178.96138307400003,
+      "states": 50769,
+      "depth": 45,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 179.37052445200004,
+      "states": 50769,
+      "depth": 45,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 180.53878770400001,
+      "states": 50769,
+      "depth": 45,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/runner/work/lithia/lithia/branch",
+    "recorded": [
+     "10833",
+     "33",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 7.857221439999989,
+      "states": 10833,
+      "depth": 33,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 7.096860827,
+      "states": 10833,
+      "depth": 33,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 7.922983820000013,
+      "states": 10833,
+      "depth": 33,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 7.80359432299997,
+      "states": 10833,
+      "depth": 33,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 7.7004929270000275,
+      "states": 10833,
+      "depth": 33,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   }
+  },
+  "MCBlock": {
+   "base": {
+    "tree": "/home/runner/work/lithia/lithia/base",
+    "recorded": [
+     "30034",
+     "58",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 89.615418395,
+      "states": 30034,
+      "depth": 58,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 87.797431131,
+      "states": 30034,
+      "depth": 58,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 55.844974174000015,
+      "states": 30034,
+      "depth": 58,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 89.56526008099996,
+      "states": 30034,
+      "depth": 58,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 89.440039448,
+      "states": 30034,
+      "depth": 58,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/runner/work/lithia/lithia/branch",
+    "recorded": [
+     "6433",
+     "43",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 4.414667927000011,
+      "states": 6433,
+      "depth": 43,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 4.299688798999995,
+      "states": 6433,
+      "depth": 43,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 4.437804541999981,
+      "states": 6433,
+      "depth": 43,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 4.474102459999983,
+      "states": 6433,
+      "depth": 43,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 4.48793751900007,
+      "states": 6433,
+      "depth": 43,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   }
+  },
+  "MCPortsDerived": {
+   "base": {
+    "tree": "/home/runner/work/lithia/lithia/base",
+    "recorded": [
+     "12944",
+     "75",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 61.17270643699999,
+      "states": 12944,
+      "depth": 75,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 61.44335627699999,
+      "states": 12944,
+      "depth": 75,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 61.165554396999994,
+      "states": 12944,
+      "depth": 75,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 62.41923571999996,
+      "states": 12944,
+      "depth": 75,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 62.258016908,
+      "states": 12944,
+      "depth": 75,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/runner/work/lithia/lithia/branch",
+    "recorded": [
+     "1681",
+     "59",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 3.1090578689999973,
+      "states": 1681,
+      "depth": 59,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 3.286866365999998,
+      "states": 1681,
+      "depth": 59,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 3.0110317840000107,
+      "states": 1681,
+      "depth": 59,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 3.0597023530000342,
+      "states": 1681,
+      "depth": 59,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 3.1620052160000114,
+      "states": 1681,
+      "depth": 59,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   }
+  },
+  "MCReturn": {
+   "base": {
+    "tree": "/home/runner/work/lithia/lithia/base",
+    "recorded": [
+     "23240",
+     "19",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 67.159171171,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 77.15905303899999,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 63.34906822900001,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 61.89309312299997,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 83.58791757,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/runner/work/lithia/lithia/branch",
+    "recorded": [
+     "23240",
+     "19",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 14.005090355999997,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 14.26629756299998,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 13.920246597999949,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 13.975862301999996,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 14.19027416299997,
+      "states": 23240,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   }
+  },
+  "MCReturnFast": {
+   "base": {
+    "tree": "/home/runner/work/lithia/lithia/base",
+    "recorded": [
+     "36236",
+     "21",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 132.63590319899998,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 135.78107575399997,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 190.30277478600004,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 176.723660569,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 132.51017654999998,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/runner/work/lithia/lithia/branch",
+    "recorded": [
+     "36236",
+     "21",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 36.014171876999995,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 36.521816769,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 35.893799135999984,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 36.61468490300001,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 36.770649900999956,
+      "states": 36236,
+      "depth": 21,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   }
+  },
+  "MCLateChild": {
+   "base": {
+    "tree": "/home/runner/work/lithia/lithia/base",
+    "recorded": [
+     "13842",
+     "19",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 31.103991452000002,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 35.304784805,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 36.11841821899992,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 36.44246922100001,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 36.383942987999944,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/runner/work/lithia/lithia/branch",
+    "recorded": [
+     "13842",
+     "19",
+     "ci"
+    ],
+    "runs": [
+     {
+      "seconds": 10.550803511999959,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 10.644795010999985,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 10.572599603000072,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 10.68214452799998,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 7.530776189999983,
+      "states": 13842,
+      "depth": 19,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   }
+  },
+  "MCAsyncChain/25": {
+   "base": {
+    "tree": "/home/runner/work/lithia/lithia/base",
+    "recorded": [
+     "28375",
+     "25",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 50.853415557999995,
+      "states": 28375,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 48.67063377999999,
+      "states": 28375,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 49.24458876900002,
+      "states": 28375,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 31.590250752999992,
+      "states": 28375,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 49.344341324,
+      "states": 28375,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/runner/work/lithia/lithia/branch",
+    "recorded": [
+     "15317",
+     "25",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 10.307220808000011,
+      "states": 15317,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 10.479461865999994,
+      "states": 15317,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 10.44095044400001,
+      "states": 15317,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 13.702792627999997,
+      "states": 15317,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 14.347834005000038,
+      "states": 15317,
+      "depth": 25,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   }
+  },
+  "MCDiamond/22": {
+   "base": {
+    "tree": "/home/runner/work/lithia/lithia/base",
+    "recorded": [
+     "19037",
+     "22",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 48.92666272599999,
+      "states": 19037,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 37.92091000400001,
+      "states": 19037,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 21.913534204,
+      "states": 19037,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 38.24130788499997,
+      "states": 19037,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 22.44722929400001,
+      "states": 19037,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/runner/work/lithia/lithia/branch",
+    "recorded": [
+     "17821",
+     "22",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 11.400212656999997,
+      "states": 17821,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 16.41694026900001,
+      "states": 17821,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 16.452081892999985,
+      "states": 17821,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 16.44305328599998,
+      "states": 17821,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 17.19096272300004,
+      "states": 17821,
+      "depth": 22,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   }
+  },
+  "MCPortsCut/15": {
+   "base": {
+    "tree": "/home/runner/work/lithia/lithia/base",
+    "recorded": [
+     "25307",
+     "15",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 44.791275291,
+      "states": 25307,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 45.290488205,
+      "states": 25307,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 44.24565003800001,
+      "states": 25307,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 44.396875668999996,
+      "states": 25307,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 45.52882468400003,
+      "states": 25307,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/runner/work/lithia/lithia/branch",
+    "recorded": [
+     "24423",
+     "15",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 16.555195435,
+      "states": 24423,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 16.405431723000007,
+      "states": 24423,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 16.462012127999998,
+      "states": 24423,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 16.632993862000006,
+      "states": 24423,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 14.146602606999977,
+      "states": 24423,
+      "depth": 15,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   }
+  },
+  "MCWriter/6": {
+   "base": {
+    "tree": "/home/runner/work/lithia/lithia/base",
+    "recorded": [
+     "6085",
+     "6",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 45.863035235,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 42.48425026699999,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 41.587192144,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 27.05123494899999,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 42.206197301,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   },
+   "branch": {
+    "tree": "/home/runner/work/lithia/lithia/branch",
+    "recorded": [
+     "6085",
+     "6",
+     "quick"
+    ],
+    "runs": [
+     {
+      "seconds": 12.543651354999994,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 12.440290431000008,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 12.414001663999983,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 12.348229661000005,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     },
+     {
+      "seconds": 12.365604808,
+      "states": 6085,
+      "depth": 6,
+      "error": null,
+      "tlc": "2026.12.01.201816"
+     }
+    ]
+   }
+  }
+ },
+ "report": [
+  "model                       states depth    BASE s, median [range]  branch s, median [range]  ratio  verdict   fastest  states/s BASE\u2192branch",
+  "MCCutChain                   50769    45       179.4 [177.8\u2013180.5]             7.8 [7.1\u20137.9]  0.044  faster   0.040    283\u21921388",
+  "    note: states or depth differ between the trees: the equivalence gate must argue the reduction",
+  "MCBlock                      30034    58          89.4 [55.8\u201389.6]             4.4 [4.3\u20134.5]  0.050  faster   0.077    336\u21921450",
+  "    note: states or depth differ between the trees: the equivalence gate must argue the reduction",
+  "MCPortsDerived               12944    75          61.4 [61.2\u201362.4]             3.1 [3.0\u20133.3]  0.051  faster   0.049    211\u2192541",
+  "    note: states or depth differ between the trees: the equivalence gate must argue the reduction",
+  "MCReturn                     23240    19          67.2 [61.9\u201383.6]          14.0 [13.9\u201314.3]  0.209  faster   0.225    346\u21921659",
+  "MCReturnFast                 36236    21       135.8 [132.5\u2013190.3]          36.5 [35.9\u201336.8]  0.269  faster   0.271    267\u2192992",
+  "MCLateChild                  13842    19          36.1 [31.1\u201336.4]           10.6 [7.5\u201310.7]  0.293  faster   0.242    383\u21921309",
+  "MCAsyncChain/25              28375    25          49.2 [31.6\u201350.9]          10.5 [10.3\u201314.3]  0.213  faster   0.326    576\u21921462",
+  "    note: states or depth differ between the trees: the equivalence gate must argue the reduction",
+  "MCDiamond/22                 19037    22          37.9 [21.9\u201348.9]          16.4 [11.4\u201317.2]  0.434  faster   0.520    502\u21921084",
+  "    note: states or depth differ between the trees: the equivalence gate must argue the reduction",
+  "MCPortsCut/15                25307    15          44.8 [44.2\u201345.5]          16.5 [14.1\u201316.6]  0.368  faster   0.320    565\u21921484",
+  "    note: states or depth differ between the trees: the equivalence gate must argue the reduction",
+  "MCWriter/6                    6085     6          42.2 [27.1\u201345.9]          12.4 [12.3\u201312.5]  0.294  faster   0.456    144\u2192490",
+  "total                                          747.7 [742.7\u2013752.2]       131.9 [126.8\u2013135.7]  0.176  faster   0.186 (sums of each model's fastest: 645.2 s, 120.0 s)"
+ ]
+}

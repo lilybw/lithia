@@ -21,5 +21,6 @@ fi
 unzip -p "$jar" META-INF/MANIFEST.MF | grep -E "^Implementation-Version" || true
 states="$(mktemp -d)"
 trap 'rm -rf "$states"' EXIT
+# The metadir goes at exit, so no checkpoint is ever recovered: -checkpoint 0 writes none.
 java -XX:+UseParallelGC -XX:MaxRAMPercentage=75 -DTLA-Library=.. -cp "$jar" tlc2.TLC \
-    -workers auto -metadir "$states" "$@" "$model"
+    -workers auto -checkpoint 0 -metadir "$states" "$@" "$model"

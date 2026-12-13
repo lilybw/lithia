@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Tasks lithia roots its own scope in, whose polls form batches (spec §11.2).
+//! Tasks lithia roots its own scope in, whose polls form batches (spec §6.2, §11.3).
 
 use super::*;
 

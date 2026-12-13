@@ -38,7 +38,8 @@ pub(super) fn site(tokens: &str) -> TokenStream {
 pub(super) fn capture_take(ident: &Ident, class: &Class, moved: bool, dependency: bool) -> TokenStream {
     // A `move` body is analysed by name only.
     let read_only: bool = *class == Class::ReadOnly;
-    if let (Class::Paths { all, written }, false, false) = (class, moved, dependency) {
+    // A dependency used only through field paths is classified by them too, as `|user.id|` is (spec §4.2).
+    if let (Class::Paths { all, written }, false) = (class, moved) {
         return path_take(&quote!(#ident), ident, all, written);
     }
     if let (Class::Paths { all, written }, true, false) = (class, moved, dependency) {
@@ -53,8 +54,7 @@ pub(super) fn capture_take(ident: &Ident, class: &Class, moved: bool, dependency
             (false, true) => quote_spanned!(ident.span()=> (&#ident).__lithia_move_ro();),
         };
     }
-    // Any name other than a dependency is read-only only when its type is a handle, which
-    // method dispatch decides.
+    // Any name other than a dependency is read-only only when its type is a handle, which method dispatch decides.
     let value: TokenStream = match (read_only, dependency) {
         (true, true) => quote_spanned! {ident.span()=> {
             let __lithia_ro: ::lithia::__private::ReadOnly = __lithia_cap.read_only(true);
@@ -72,13 +72,14 @@ pub(super) fn capture_take(ident: &Ident, class: &Class, moved: bool, dependency
 /// Clones a value used only through field paths: when every path is a handle, the clone
 /// records no edges and each path that may write records its own.
 pub(super) fn path_take(base: &TokenStream, binding: &Ident, all: &[FieldPath], written: &[FieldPath]) -> TokenStream {
+    // Reached through a reference, as the body reaches them, so a path naming no field is one error.
     let checks: Vec<TokenStream> =
-        all.iter().map(|fields: &FieldPath| quote!(&& (#base #(.#fields)*).__lithia_is_handle())).collect();
+        all.iter().map(|fields: &FieldPath| quote!(&& ((&#base) #(.#fields)*).__lithia_is_handle())).collect();
     let edges: TokenStream = if written.is_empty() {
         TokenStream::new()
     } else {
         let edges: Vec<TokenStream> =
-            written.iter().map(|fields: &FieldPath| quote!((#base #(.#fields)*).__lithia_field();)).collect();
+            written.iter().map(|fields: &FieldPath| quote!(((&#base) #(.#fields)*).__lithia_field();)).collect();
         quote!(if __lithia_paths { #(#edges)* })
     };
     quote_spanned! {binding.span()=>

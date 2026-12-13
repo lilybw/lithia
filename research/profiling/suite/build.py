@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 lithia Authors
+# SPDX-License-Identifier: MPL-2.0
+
+"""Engines to profile, lithia-bench's runner built on them, and the machine's lock."""
+
+import contextlib
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+ROOT: Path = Path(__file__).resolve().parents[3]
+EXE: str = ".exe" if platform.system() == "Windows" else ""
+
+
+def git(*args: str, cwd: Path = ROOT) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8", check=True).stdout.strip()
+
+
+@contextlib.contextmanager
+def held(lock: Path | None) -> Iterator[None]:
+    """Holds `lock` exclusively, where the platform has advisory locks, so other work on the machine waits."""
+    if lock is None or platform.system() == "Windows":
+        yield
+        return
+    import fcntl
+    with lock.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def engine(ref: str | None, work: Path) -> tuple[Path, str]:
+    """The checkout of `ref`'s engine, a worktree under `work`, or this checkout for none; and its commit."""
+    if ref is None:
+        dirty: str = git("status", "--porcelain", "--", "crates/lithia", "crates/macro")
+        commit: str = git("rev-parse", "HEAD")
+        return ROOT, commit + ("+changes" if dirty else "")
+    commit = git("rev-parse", "--verify", f"{ref}^{{commit}}")
+    tree: Path = work / "engines" / commit[:12]
+    if not tree.exists():
+        git("worktree", "add", "--detach", "--force", str(tree), commit)
+    return tree, commit
+
+
+def workspace(tree: Path) -> str:
+    """This checkout's workspace manifest with lithia-bench its only member and lithia's crates those at
+    `tree`, whatever their version, so the bench crate inherits its settings and dependencies as here."""
+    def engine_path(match: re.Match[str]) -> str:
+        return f'path = "{(tree / match[1]).as_posix()}"'
+
+    text: str = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    text = re.sub(r"(?m)^members = \[[^\]]*\]", 'members = ["bench"]', text)
+    return re.sub(r'path = "(crates/[\w-]+)"(?:, version = "[^"]*")?', engine_path, text)
+
+
+def harness(tree: Path, name: str, work: Path, mimalloc: bool, lock: Path | None, dest: Path) -> Path:
+    """lithia-bench's runner from this checkout, built in release with line tables on the engine at `tree`,
+    as `dest/name`. Runs sharing `work` take turns on `lock`, which covers the copy, the build and the binary."""
+    copy: Path = work / "harness" / name
+    env: dict[str, str] = {**os.environ, "CARGO_TARGET_DIR": str(work / "build"),
+                           "CARGO_PROFILE_RELEASE_DEBUG": "line-tables-only"}
+    command: list[str] = ["cargo", "build", "--release", "-q", "-p", "lithia-bench", "--bin", "lithia-bench",
+                          "--features", "tokio-full,mimalloc" if mimalloc else "tokio-full",
+                          "--manifest-path", str(copy / "Cargo.toml")]
+    binary: Path = dest / f"{name}{EXE}"
+    with held(lock):
+        shutil.rmtree(copy, ignore_errors=True)
+        shutil.copytree(ROOT / "crates/bench", copy / "bench", ignore=shutil.ignore_patterns("target"))
+        (copy / "Cargo.toml").write_text(workspace(tree), encoding="utf-8", newline="\n")
+        # lithia-compare's lock, so lithia runs on the versions compare measures it with; Cargo drops the rest.
+        shutil.copy2(ROOT / "crates/compare/Cargo.lock", copy / "Cargo.lock")
+        if subprocess.run(command, cwd=copy, env=env).returncode != 0:
+            sys.exit(f"profile: the harness failed to build on {tree}")
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(work / "build" / "release" / f"lithia-bench{EXE}", binary)
+    return binary

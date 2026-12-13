@@ -1,0 +1,236 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! When and where a `Drop` runs: gathers, closures, and the runtime of the node a value came from (spec §10.3).
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use lithia::{DerivedNode, SourceNode, node};
+use lithia_test::until;
+
+/// Sets its flag when dropped.
+pub(crate) struct Flags(pub(crate) Arc<AtomicBool>);
+
+impl Drop for Flags {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+impl PartialEq for Flags {
+    fn eq(&self, _: &Flags) -> bool {
+        false
+    }
+}
+
+type Seen = Arc<Mutex<Vec<Option<tokio::runtime::Id>>>>;
+
+type Held = Arc<Mutex<Option<SourceNode<Flags>>>>;
+
+/// Notes, when dropped, which runtime it dropped on.
+#[derive(Default)]
+struct DropsOn(Seen);
+
+impl Drop for DropsOn {
+    fn drop(&mut self) {
+        let on: Option<tokio::runtime::Id> =
+            tokio::runtime::Handle::try_current().ok().map(|h: tokio::runtime::Handle| h.id());
+        self.0.lock().unwrap().push(on);
+    }
+}
+
+impl PartialEq for DropsOn {
+    fn eq(&self, _: &DropsOn) -> bool {
+        false
+    }
+}
+
+fn two_runtimes() -> (tokio::runtime::Runtime, tokio::runtime::Runtime) {
+    let build = || -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+    };
+    (build(), build())
+}
+
+/// `live_nodes` waits for a drop another thread has gathered and not yet run.
+#[lithia::test]
+async fn live_nodes_waits_for_a_drop_gathered_on_another_thread() {
+    let dropped: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let x: SourceNode<u32> = node!(0);
+    let holder: SourceNode<Flags> = node!(Flags(dropped.clone()));
+    let (queued, open): (Arc<AtomicBool>, Arc<AtomicBool>) = (Arc::new(AtomicBool::new(false)), Arc::default());
+    let (runtime, writer, gate, signal): (tokio::runtime::Handle, SourceNode<u32>, Arc<AtomicBool>, Arc<AtomicBool>) =
+        (tokio::runtime::Handle::current(), x.clone(), open.clone(), queued.clone());
+    let holding: std::thread::JoinHandle<()> = std::thread::spawn(move || {
+        let _entered: tokio::runtime::EnterGuard<'_> = runtime.enter();
+        let mut holder: Option<SourceNode<Flags>> = Some(holder);
+        writer.update(move |v: &u32| {
+            drop(holder.take()); // its value's drop waits for the closure's end
+            signal.store(true, Ordering::SeqCst);
+            while !gate.load(Ordering::SeqCst) {
+                std::thread::yield_now();
+            }
+            *v + 1
+        });
+    });
+    until(|| queued.load(Ordering::SeqCst)).await;
+    let waited: Result<usize, tokio::time::error::Elapsed> =
+        tokio::time::timeout(Duration::from_millis(100), lithia::test::live_nodes()).await;
+    let dropped_early: bool = dropped.load(Ordering::SeqCst);
+    open.store(true, Ordering::SeqCst);
+    holding.join().unwrap();
+    assert!(waited.is_err() && !dropped_early, "live_nodes returned while a drop was still queued");
+    let _ = lithia::test::live_nodes().await;
+    assert!(dropped.load(Ordering::SeqCst));
+}
+
+/// A value a body lets go of drops once its poll has ended, not while the body still runs.
+#[lithia::test]
+async fn a_drop_gathered_in_a_run_waits_for_the_end_of_its_poll() {
+    let dropped: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let trigger: SourceNode<u32> = node!(0);
+    let held: Held = Arc::new(Mutex::new(Some(node!(Flags(dropped.clone())))));
+    let early: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let (cell, flag, seen): (Held, Arc<AtomicBool>, Arc<AtomicUsize>) = (held, dropped.clone(), early.clone());
+    let body: DerivedNode<()> = node!(|trigger| {
+        let _ = trigger.get();
+        let taken: Option<SourceNode<Flags>> = cell.lock().unwrap().take();
+        if taken.is_some() {
+            drop(taken);
+            seen.store(if flag.load(Ordering::SeqCst) { 2 } else { 1 }, Ordering::SeqCst);
+        }
+    });
+    lithia::flush().await;
+    let _ = lithia::test::live_nodes().await;
+    assert_eq!(early.load(Ordering::SeqCst), 1, "the value dropped while the body that let it go still ran");
+    assert!(dropped.load(Ordering::SeqCst));
+    drop(body);
+}
+
+/// Values of two runtimes let go of in one closure drop each on its own node's runtime.
+#[test]
+fn drops_gathered_together_run_on_their_nodes_runtimes() {
+    let (rt_a, rt_b): (tokio::runtime::Runtime, tokio::runtime::Runtime) = two_runtimes();
+    let (a_id, b_id): (tokio::runtime::Id, tokio::runtime::Id) = (rt_a.handle().id(), rt_b.handle().id());
+    let (seen_a, seen_b): (Seen, Seen) = (Seen::default(), Seen::default());
+    let x: SourceNode<u32> = rt_a.block_on(async { node!(0) });
+    let on_a: SourceNode<DropsOn> = rt_a.block_on(async { node!(DropsOn(seen_a.clone())) });
+    let on_b: SourceNode<DropsOn> = rt_b.block_on(async { node!(DropsOn(seen_b.clone())) });
+    let mut held: Option<(SourceNode<DropsOn>, SourceNode<DropsOn>)> = Some((on_a, on_b));
+    rt_a.block_on(async {
+        x.update(move |v: &u32| {
+            drop(held.take()); // both values wait for the closure's end, in one gather
+            *v + 1
+        });
+        let _ = lithia::test::live_nodes().await;
+    });
+    assert_eq!((seen_a.lock().unwrap().clone(), seen_b.lock().unwrap().clone()), (vec![Some(a_id)], vec![Some(b_id)]));
+}
+
+/// A value `equals` discards drops on its node's runtime, as the one it replaces does.
+#[test]
+fn a_discarded_value_drops_on_its_nodes_runtime() {
+    let (rt_a, rt_b): (tokio::runtime::Runtime, tokio::runtime::Runtime) = two_runtimes();
+    let b_id: tokio::runtime::Id = rt_b.handle().id();
+    let seen: Seen = Seen::default();
+    let source: SourceNode<DropsOn> =
+        rt_b.block_on(async { node!(DropsOn(seen.clone()), equals = |_: &DropsOn, _: &DropsOn| true) });
+    rt_a.block_on(async {
+        source.set(DropsOn(seen.clone())); // equal: this value is discarded
+        let _ = lithia::test::live_nodes().await;
+    });
+    assert_eq!(*seen.lock().unwrap(), vec![Some(b_id)]);
+}
+
+/// An output a write finds equal, or an emit replaces, drops its value on the host-node's runtime.
+#[test]
+fn values_of_outputs_drop_on_their_host_nodes_runtime() {
+    let (rt_a, rt_b): (tokio::runtime::Runtime, tokio::runtime::Runtime) = two_runtimes();
+    let b_id: tokio::runtime::Id = rt_b.handle().id();
+    let (equal, replaced): (Seen, Seen) = (Seen::default(), Seen::default());
+    let kept: Seen = equal.clone();
+    let source =
+        rt_b.block_on(async { node!((x { init: DropsOn(kept.clone()), equals: |_: &DropsOn, _: &DropsOn| true }) {}) });
+    let trigger: SourceNode<u32> = rt_b.block_on(async { node!(0) });
+    let fed: Seen = replaced.clone();
+    let derived = rt_b.block_on(async {
+        node!(|trigger| (out { equals: |_: &DropsOn, _: &DropsOn| false }) {
+            let _ = trigger.get();
+            emit { out: DropsOn(fed.clone()) };
+        })
+    });
+    rt_a.block_on(async {
+        lithia::flush().await;
+        source.x.set(DropsOn(equal.clone())); // equal: discarded
+        trigger.set(1); // the run's emit replaces the creation run's
+        lithia::flush().await;
+        let _ = lithia::test::live_nodes().await;
+    });
+    assert_eq!(*equal.lock().unwrap(), vec![Some(b_id)]);
+    assert_eq!(*replaced.lock().unwrap(), vec![Some(b_id)]);
+    drop(derived);
+}
+
+/// A value whose drop lets go of a node, and notes whether that node's value had dropped by the time it returned.
+struct LetsGo {
+    inner: Option<SourceNode<Flags>>,
+    inner_dropped: Arc<AtomicBool>,
+    seen: Arc<AtomicBool>,
+}
+
+impl Drop for LetsGo {
+    fn drop(&mut self) {
+        drop(self.inner.take());
+        self.seen.store(self.inner_dropped.load(Ordering::SeqCst), Ordering::SeqCst);
+    }
+}
+
+/// What a `Drop` lets go of waits in the loop that runs the drops: they never recurse into one another.
+#[lithia::test]
+async fn a_drop_that_lets_go_of_a_value_does_not_run_that_drop_inside_itself() {
+    let (inner_dropped, seen): (Arc<AtomicBool>, Arc<AtomicBool>) = (Arc::default(), Arc::new(AtomicBool::new(true)));
+    let inner: SourceNode<Flags> = node!(Flags(inner_dropped.clone()), no_equals);
+    let outer: SourceNode<LetsGo> =
+        node!(LetsGo { inner: Some(inner), inner_dropped: inner_dropped.clone(), seen: seen.clone() }, no_equals);
+    drop(outer);
+    let _ = lithia::test::live_nodes().await;
+    assert!(inner_dropped.load(Ordering::SeqCst), "the inner value drops in the end");
+    assert!(!seen.load(Ordering::SeqCst), "the inner value dropped inside the drop that let it go");
+}
+
+/// Nodes a body made hold their parents in a chain: letting go of them all never recurses.
+#[lithia::test]
+async fn a_chain_a_body_made_frees_without_recursion() {
+    const LENGTH: usize = 6_000;
+    let trigger: SourceNode<u32> = node!(0);
+    let creator: DerivedNode<()> = node!(|trigger| {
+        let mut tail: DerivedNode<u64> = node!(|trigger| u64::from(*trigger.get()));
+        for _ in 0..LENGTH {
+            let previous: DerivedNode<u64> = tail.clone();
+            tail = node!(|previous| *previous.get() + 1);
+        }
+    });
+    lithia::flush().await;
+    let made: usize = lithia::test::live_nodes().await;
+    // The last handle goes on a thread with a small stack: freeing the chain recursively would overflow it.
+    let runtime: tokio::runtime::Handle = tokio::runtime::Handle::current();
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let _entered: tokio::runtime::EnterGuard<'_> = runtime.enter();
+            drop(creator);
+            drop(trigger); // its node supported the creator, which supported what it made
+        })
+        .expect("a thread")
+        .join()
+        .expect("the chain is let go of without overflowing the stack");
+    let freed: Result<(), tokio::time::error::Elapsed> = tokio::time::timeout(Duration::from_secs(15), async {
+        while lithia::test::live_nodes().await > made - LENGTH {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(freed.is_ok(), "live nodes: {} of {made}", lithia::test::live_nodes().await);
+}

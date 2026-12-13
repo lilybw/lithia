@@ -5,12 +5,17 @@
 
 mod async_gen;
 mod capture;
+mod creation;
 mod diagnostics;
+mod drops;
+mod formatting;
 mod keyed;
 mod lifetime;
-mod ports;
+mod output_cells;
+mod outputs;
 mod propagation;
 mod random;
 mod runtime;
+mod sub_nodes;
 mod support;
 mod values;

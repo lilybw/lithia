@@ -1,0 +1,26 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Case X: defer feeds a value back on purpose (spec §6.3).
+
+use lithia::{Changes, DerivedNode, SourceNode, node};
+
+#[lithia::test]
+async fn case_x_defer_feeds_back_on_purpose() {
+    let x: SourceNode<u32> = node!(0);
+    let runs: SourceNode<u32> = node!(0);
+    let _bump: DerivedNode<()> = node!(|x| {
+        runs.update(|n: &u32| n + 1);
+        if *x.get() == 0 {
+            let later: SourceNode<u32> = x.clone();
+            lithia::defer(move || later.set(1)); // runs after this epoch settles, in a fresh one (6.3)
+        }
+    });
+    let mut seen: Changes<u32> = runs.changes();
+    while let Some(n) = seen.next().await {
+        if *n == 2 {
+            break;
+        } // `_bump` reran: a deferred write is not cut; a cut would time out
+    }
+    assert_eq!(*x.get(), 1);
+}

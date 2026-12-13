@@ -18,7 +18,7 @@
     const latest: boolean = section !== null && !/\/versions\/[^/]+\/$/.test(site);
     const params: URLSearchParams = new URLSearchParams(location.search);
     const wanted: string = (params.get("v") ?? "").replace(/^v/, "");
-    if (latest && wanted !== "" && wanted !== version && /^\d+(\.\d+)*$/.test(wanted)) {
+    if (latest && wanted !== "" && wanted !== version && (wanted === "dev" || /^\d+(\.\d+)*(-[0-9A-Za-z.]+)?$/.test(wanted))) {
         params.delete("v");
         const query: string = params.toString();
         const rest: string = location.pathname.slice(root.pathname.length);

@@ -11,8 +11,10 @@ mod cases;
 mod creation;
 mod keyed;
 mod lifetime;
-mod ports;
+mod outputs;
 mod propagation;
+mod sub_nodes;
+mod values;
 mod wakes;
 mod writer;
 

@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 edition = "2024"
 rust-version = "1.95"
 publish = true
@@ -19,9 +19,9 @@ homepage = "https://lilybw.com/lithia/"
 documentation = "https://lilybw.com/lithia/api/lithia/"
 
 [workspace.dependencies]
-lithia = { package = "lithia-core", path = "crates/lithia", version = "1.0.0-rc.2" }
+lithia = { package = "lithia-core", path = "crates/lithia", version = "1.0.0-rc.3" }
 # Exact: the macro expands to `lithia::__private`, which only the same version of lithia provides.
-lithia-macro = { path = "crates/macro", version = "=1.0.0-rc.2" }
+lithia-macro = { path = "crates/macro", version = "=1.0.0-rc.3" }
 lithia-test = { path = "crates/test" }
 tokio = { version = "1.47", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
@@ -41,12 +41,14 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 core_affinity = "0.8"
 # An allocator the benchmarks may run on (`--features mimalloc`).
 mimalloc = "0.1"
+# The harness's results (lithia-bench), and limiting its runs to some CPUs.
+serde_json = "1"
+libc = "0.2"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(lithia_loom)",
-    'cfg(lithia_sweep_lock, values("parking_lot", "fair", "std", "spin", "ticket"))',
-    "cfg(lithia_lock_stats)",
 ] }
 missing_debug_implementations = "allow"

@@ -41,8 +41,7 @@ impl Trace {
     }
 }
 
-/// Traces a node created by a run; pruned once doubled since the last prune, so a run creating many
-/// nodes stays linear.
+/// Traces a node created by a run; pruned once doubled since the last prune, so a run creating many nodes stays linear.
 pub(crate) fn note_created(trace: &mut Trace, node: &NodeRef) {
     let lists: &mut Lists = trace.lists();
     if lists.created.len() >= 2 * lists.created_floor.max(8) {

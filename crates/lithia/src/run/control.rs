@@ -8,6 +8,11 @@ use super::*;
 /// Creations so far at each site in one run: an unkeyed node's place in its lineage.
 pub(super) type SiteCounts = Vec<(SiteKey, u64)>;
 
+crate::sync::thread_local! {
+    /// A reset control the last run a fast path ran here left, for the next run made on this thread.
+    static SPARE: std::cell::RefCell<Option<Arc<RunControl>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// What a run's creations share: their places so far, and the lineage they descend from.
 #[derive(Default)]
 pub(super) struct Creations {
@@ -21,8 +26,7 @@ pub(crate) struct RunControl {
     pub(crate) node: WeakNodeRef,
     /// The node's id; none once a run is made for a node already freed.
     pub(crate) node_id: Option<NodeId>,
-    /// The scope of the epochs the run serves, set once as it starts unless it is the node's;
-    /// unset, the node's.
+    /// The scope of the epochs the run serves, set once as it starts unless it is the node's; unset, the node's.
     #[allow(clippy::disallowed_types)] // set under the scheduling lock before the body first polls
     pub(super) scope: std::sync::OnceLock<Arc<Scope>>,
     pub(super) home: Arc<Scope>,
@@ -71,6 +75,10 @@ impl RunControl {
         header: &Header,
         expected: RunId,
     ) -> Arc<RunControl> {
+        // Without one, a spare this thread kept, so a run spawned by a write allocates no control.
+        let kept: Option<Arc<RunControl>> = kept.or_else(|| {
+            SPARE.try_with(|spare: &std::cell::RefCell<Option<Arc<RunControl>>>| spare.take()).ok().flatten()
+        });
         if let Some(mut kept) = kept
             && let Some(control) = Arc::get_mut(&mut kept)
         {
@@ -78,6 +86,13 @@ impl RunControl {
             return kept;
         }
         Arc::new(RunControl::new(node, Some(header.id), header.scope.clone(), expected))
+    }
+
+    /// Keeps `kept`, a reset control no run took (`reset`), for the next run made on this thread.
+    pub(crate) fn spare(kept: Option<Arc<RunControl>>) {
+        if let Some(kept) = kept {
+            let _ = SPARE.try_with(|spare: &std::cell::RefCell<Option<Arc<RunControl>>>| spare.replace(Some(kept)));
+        }
     }
 
     /// Readies an ended run's control for another run, which its exclusive borrow shows nothing else

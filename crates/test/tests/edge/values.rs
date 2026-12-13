@@ -23,6 +23,21 @@ async fn writes_are_visible_immediately() {
 }
 
 #[lithia::test]
+async fn a_value_a_reader_holds_is_never_replaced_in_place() {
+    // A value of up to 1 KiB that drops inline is replaced inside its `Arc` only while no reader holds it.
+    let n: SourceNode<[u64; 64]> = node!([1; 64]);
+    let held: Ref<[u64; 64]> = n.get();
+    n.set([2; 64]);
+    assert_eq!(*held, [1; 64]);
+    drop(held);
+    n.modify(|v: &mut [u64; 64]| v[0] = 3);
+    let held: Ref<[u64; 64]> = n.get();
+    n.update(|v: &[u64; 64]| -> [u64; 64] { [v[0] + 1; 64] });
+    assert_eq!((held[0], held[1]), (3, 2));
+    assert_eq!(*n.get(), [4; 64]);
+}
+
+#[lithia::test]
 async fn writes_inside_closures_panic_and_leave_values_unchanged() {
     let a: SourceNode<u32> = node!(0);
     let b: SourceNode<u32> = node!(0);

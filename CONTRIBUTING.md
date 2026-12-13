@@ -1,19 +1,34 @@
 # Contributing to lithia
 
-The [design spec](https://lilybw.com/lithia/spec/) defines how lithia behaves, so most of this is about
-keeping the code, the tests and the spec in step.
+The design spec defines how lithia behaves, so most of this is about keeping the code, the tests and the
+spec in step. It comes in two versions:
+
+- **In development:** [lilybw.com/lithia/versions/dev/spec/](https://lilybw.com/lithia/versions/dev/spec/),
+  the spec as it stands on `research-and-development`, rebuilt on every push there. This is the one to
+  work against: its source is [`docs/spec/`](docs/spec/) on that branch, and its roadmap (§16) says what
+  is coming next.
+- **Released:** [lilybw.com/lithia/spec/](https://lilybw.com/lithia/spec/), the spec of the latest
+  release on crates.io; `?v=<version>` gives an older one.
 
 ## How a change lands
 
-1. Fork the repository and branch from `nightly`.
-2. Open a pull request into `nightly`. CI ([`ci.yml`](.github/workflows/ci.yml)) must pass, and the
-   maintainer reviews. The slower checks of [`extended.yml`](.github/workflows/extended.yml) run too but
-   do not gate a merge. [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists what each one runs.
-3. Once merged, the push to `nightly` runs the full test matrix again. A `nightly` commit on which the
-   extended checks have passed too is a release candidate, which the maintainer may publish to crates.io
-   (below); a published version becomes a GitHub release, and the docs site is rebuilt.
+1. Fork the repository and branch from `research-and-development`, the development branch. Name the
+   branch `<release>/<domain>/<topic>`: the release it is meant for, the kind of work (`feature`, `fix`,
+   `verification`, `optimization`, `docs`, `tooling`) and the change, as in `rc4/feature/node-ids`.
+2. Open a pull request into `research-and-development`. CI ([`ci.yml`](.github/workflows/ci.yml)) must
+   pass, and the maintainer reviews. The slower checks of
+   [`extended.yml`](.github/workflows/extended.yml) run too but do not gate a merge.
+   [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists what each one runs.
+3. `research-and-development` goes to `nightly`, the default branch, by pull request when the
+   maintainer asks, once CI and the extended checks pass on it. Each push to `nightly` runs the full
+   test matrix again. A `nightly` commit on which the extended checks have passed too is a release
+   candidate, which the maintainer may publish to crates.io (below); a published version becomes a
+   GitHub release, and the docs site is rebuilt.
 
-Changes reach `nightly` through pull requests; the maintainer may also push directly.
+Changes reach `nightly` only through `research-and-development`; the maintainer may also push directly.
+A research round runs on its own branches, `<release>/research/<round>/...`, and measures with
+`research/profiling`; when it ends, its folder moves to [`research/`](research/README.md) on
+`research-and-development`.
 
 ## Publishing to crates.io
 
@@ -42,8 +57,10 @@ publishes a release candidate, which Cargo picks only when asked for it.
 - **Waiving the runs.** `waive-runs` lets the maintainer publish a commit before its `nightly` and
   full `extended` runs have passed; a run that already failed still stops it.
 - **Afterwards.** The job tags `v<version>` and makes a GitHub release with both packages, the docs and
-  the spec PDF, then rebuilds the docs site (not for a pre-release). `compare.yml` then runs
-  `crates/compare` on Linux, macOS and Windows runners and commits the results, their charts and the
+  the spec PDF, then rebuilds the docs site, pre-releases included; each push to
+  `research-and-development` rebuilds it too, with that branch as the version in development
+  (`versions/dev/`, never the latest). `compare.yml` then runs `crates/compare` on Linux, macOS and
+  Windows runners and commits the results, their charts and the
   README's verification badges to the `stats` branch; it never fails the release, and can be run by
   hand.
 - **Retrying.** A run that failed between the two crates can be run again: a crate crates.io already
@@ -55,15 +72,16 @@ publishes a release candidate, which Cargo picks only when asked for it.
 |---|---|---|
 | `crates/lithia` | `lithia-core` | The engine and its public API, as the library `lithia` |
 | `crates/macro` | `lithia-macro` | `node!`, `#[lithia::main]`, `#[lithia::test]` |
-| `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, and the compile-fail cases |
+| `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, one file per case in `tests/validation_cases` named for its letter and subject (`bv_batches_whole.rs`), built as one binary; the compile-fail cases in `tests/compile_errors`, one folder per domain with each expected error beside its test, and the programs that must compile in `tests/compiles` |
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |
-| `crates/bench` | `lithia-bench` | The spec's benchmarks (§15) |
-| `crates/compare` | `lithia-compare` | lithia beside Leptos, Dioxus and Sycamore in the same cases; a workspace of its own, so other builds never compile those libraries |
-| `docs/spec` | | The design spec, current version |
+| `crates/bench` | `lithia-bench` | lithia's workloads (`src/workloads`, by what they exercise) and how they are measured (`src/measure`, `src/cpus.rs`): the spec's benchmarks (§15, `benches/`), and the comparison harness's cases, which its runner `lithia-bench` writes as lithia-compare does and the profiling suite runs |
+| `crates/compare` | `lithia-compare` | Leptos, Dioxus and Sycamore in the harness's cases, beside lithia's from lithia-bench, each measured by lithia-bench; a workspace of its own, so other builds never compile those libraries |
+| `docs/spec` | | The design spec; on `research-and-development`, the version in development |
 | `docs/tla` | | The TLA+ models of the scheduling protocol and of node lifetimes, and their TLC models |
 | `docs/comparative` | | Each machine's comparison results and charts, and their index |
 | `docs/design` | | Design studies and reviews behind parts of the spec |
 | `docs/site` | | The docs site's styling and fonts |
+| `research` | | Concluded research rounds: protocol, hypotheses, one outline per experiment, what was adopted; and `research/profiling`, the one command that profiles an engine, which every round measures with; [index](research/README.md) |
 | `.github/scripts` | | The checks, the TLC and mutation runners, and the site, PDF, benchmark and comparison tooling |
 
 Inside `crates/lithia/src`:
@@ -75,7 +93,7 @@ Inside `crates/lithia/src`:
 | `graph/` | The node record: ids and the clock, header, scheduler state, sets, epochs, lineages |
 | `protocol/` | The scheduling protocol (§7, §11.4): work done after unlocking, propagation, delivery, the run lifecycle, linking, defers |
 | `run/` | A run's future and control block, the yielder, tasks |
-| `lifetime/` | Operations, support and sweeps, disposal, teardown, deferred drops (§10) |
+| `lifetime/` | Operations, counted support and trials, disposal, teardown, drops (§10) |
 | `exec/` | Spawning, the fast path, and the loom executor |
 | `testing/` | What `lithia::test` reads: settledness, its trace of created and written nodes, progress |
 | `context.rs`, `diag.rs`, `sync.rs` | The run context, diagnostics, and the lock and atomic types every module uses |
@@ -83,12 +101,15 @@ Inside `crates/lithia/src`:
 ## Commands
 
 ```sh
-cargo test --workspace          # everything, including the compile-fail cases
+cargo test --workspace --features lithia-bench/counters  # everything, the compile-fail cases and the runner's counters too
 cargo test -p lithia-validation # the spec's cases
+cargo test -p lithia-validation --test validation case_bv  # one case, by its letter
 cargo test -p lithia-test --test edge  # the edge-case tests
 cargo bench -p lithia-bench     # prints a results table; LITHIA_BENCH=spawn,clock runs only those rows
 cargo bench -p lithia-bench --bench allocs  # heap allocations per run, per write and per node
 cargo bench -p lithia-bench --bench scaling # only on request: shared state at 1 to N threads
+cargo run --release -p lithia-bench --features tokio-full -- --case deep --cpus 1  # a harness case, into target/bench/lithia
+python3 research/profiling/run.py --quick --against research-and-development  # where the engine's time goes, and what moved
 RUSTFLAGS="--cfg lithia_loom" CARGO_TARGET_DIR=target/loom cargo test --release -p lithia-test --test loom
 LITHIA_RANDOM_SEEDS=500 cargo test -p lithia-test --test edge --release -- random  # more random graphs
 python3 .github/scripts/tlc.py MCReturn  # one TLA+ model, against its recorded state count; Java 11+

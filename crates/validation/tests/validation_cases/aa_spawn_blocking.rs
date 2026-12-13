@@ -1,0 +1,20 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Case AA: `spawn_blocking` from a body (spec §7.4).
+
+use lithia::{DerivedNode, SourceNode, node};
+
+#[lithia::test]
+async fn case_aa_spawn_blocking_from_a_body() {
+    let input: SourceNode<u32> = node!(3);
+    let result: SourceNode<u32> = node!(0);
+    let runs: SourceNode<u32> = node!(0);
+    let work: DerivedNode<()> = node!(async |input, result| {
+        runs.update(|n: &u32| n + 1);
+        let (n, out): (u32, SourceNode<u32>) = (*input.get(), result.clone());
+        lithia::spawn_blocking(move || out.set(n * n)).await.unwrap(); // one of this run's deliveries (7.1)
+    });
+    lithia::test::settled(&work).await;
+    assert_eq!((*result.get(), *runs.get()), (9, 1)); // the write-back is attributed, so `work` is cut
+}

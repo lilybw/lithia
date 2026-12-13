@@ -17,7 +17,7 @@ pub enum Status {
     Ready,
     /// A run is in flight and has not produced an item yet, or the node was disposed under `disposed = PEND`.
     Pending,
-    /// The last run panicked, or the node failed through its parents.
+    /// The last run panicked, the node failed through its parents, or its runtime shut down.
     Failed(Arc<Failure>),
     /// The node was freed by `lithia::dispose` under `disposed = FAIL`, the default.
     Ghost,

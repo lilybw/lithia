@@ -26,7 +26,7 @@ from outline import outline_rust  # noqa: E402
 ACCESS: Path = ROOT / "crates/lithia/src/access"
 GENERATED: Path = ACCESS / "generated.rs"
 # Each crate built on lithia, with the files that make up its surface; `access/<crate>.rs` comes first.
-SURFACES: dict[str, list[str]] = {"lithion": ["lithion.rs", "ports.rs"]}
+SURFACES: dict[str, list[str]] = {"lithion": ["lithion.rs", "sub_nodes.rs"]}
 NAMED: re.Pattern[str] = re.compile(r"pub mod __(\w+)_access_([0-9a-f]{8})")
 
 

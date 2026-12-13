@@ -112,6 +112,9 @@ mod held {
 
     use super::{Arc, Epoch, TokenList};
 
+    /// How many of a list's last entries an appended entry may join; a bounded scan per entry.
+    const MERGE_WINDOW: usize = 4;
+
     /// A `TokenList` that `Tokens` drops by hand, so an empty one costs a test. It is taken,
     /// swapped, read and added to, never assigned over, which would leak the list it held.
     pub(super) struct Held(ManuallyDrop<TokenList>);
@@ -147,9 +150,21 @@ mod held {
             }
         }
 
-        /// Moves every entry of `other` to the end of this list.
+        /// Moves every entry of `other` to this list, adding each to an entry of its epoch among the
+        /// last few here, so a step's list holds an entry per epoch and stays inline (spec §11.4 step 6).
         pub(super) fn append(&mut self, other: &mut Held) {
-            self.0.append(&mut other.0);
+            for (epoch, count) in other.0.drain(..) {
+                let recent: usize = self.0.len().saturating_sub(MERGE_WINDOW);
+                match self.0[recent..]
+                    .iter_mut()
+                    .rev()
+                    .find(|(held, _): &&mut (Arc<Epoch>, u32)| Arc::ptr_eq(held, &epoch))
+                {
+                    // The entry's own reference outlives the one dropped here.
+                    Some((_, held)) => *held += count,
+                    None => self.0.push((epoch, count)),
+                }
+            }
         }
     }
 
@@ -485,6 +500,21 @@ mod tests {
         last.push(epochs[5].clone());
         assert_eq!(last.epochs().len(), 6);
         last.close();
+        returned(&epochs);
+    }
+
+    #[test]
+    fn appended_tokens_of_one_epoch_share_an_entry() {
+        let epochs: Vec<Arc<Epoch>> = (0..2).map(|_: usize| epoch(50)).collect();
+        let mut tokens: Tokens = Tokens::new();
+        for round in 0..100 {
+            let mut run: Tokens = Tokens::new();
+            run.push(epochs[round % 2].clone());
+            tokens.append(run);
+        }
+        assert!(tokens.0.list().len() == 2 && !tokens.0.list().spilled(), "an entry per epoch, inline");
+        assert_eq!(tokens.0.list().iter().map(|(_, count): &(Arc<Epoch>, u32)| *count).sum::<u32>(), 100);
+        tokens.close();
         returned(&epochs);
     }
 

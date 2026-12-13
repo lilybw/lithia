@@ -4,7 +4,7 @@
 <text x="36.0" y="44.0" font-size="22" font-weight="600" fill="#1d1d1f" text-anchor="start">From one write until every reader has the new value</text>
 <text x="36.0" y="68.0" font-size="13" font-weight="400" fill="#6e6e73" text-anchor="start">Linux, CachyOS x86_64. Median of each case&#x27;s samples; the whisker spans the fastest and slowest sample. Each case has its</text>
 <text x="36.0" y="86.0" font-size="13" font-weight="400" fill="#6e6e73" text-anchor="start">own scale, starting at zero. Shorter is faster.</text>
-<rect x="36.0" y="108.0" width="12" height="12" rx="3" fill="#a8549c"/>
+<rect x="36.0" y="108.0" width="12" height="12" rx="3" fill="#69008e"/>
 <text x="54.0" y="118.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
 <rect x="130.0" y="108.0" width="12" height="12" rx="3" fill="#257de0"/>
 <text x="148.0" y="118.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
@@ -27,7 +27,7 @@
 <line x1="848.0" y1="240.0" x2="848.0" y2="344.0" stroke="#e8e8ed" stroke-width="1"/>
 <text x="848.0" y="358.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">2 ms</text>
 <text x="36.0" y="257.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M106.0,246.0 h114.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-114.0 z" fill="#a8549c"/>
+<path d="M106.0,246.0 h114.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-114.0 z" fill="#69008e"/>
 <g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="172.7" y1="253.0" x2="272.4" y2="253.0"/><line x1="172.7" y1="249.0" x2="172.7" y2="257.0"/><line x1="272.4" y1="249.0" x2="272.4" y2="257.0"/></g>
 <g><title>lithia: median 318 µs, fastest 180 µs, slowest 449 µs</title><text x="278.4" y="257.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">318 µs</text></g>
 <text x="36.0" y="283.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
@@ -54,7 +54,7 @@
 <line x1="386.0" y1="462.0" x2="386.0" y2="566.0" stroke="#e8e8ed" stroke-width="1"/>
 <text x="386.0" y="580.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">300 µs</text>
 <text x="36.0" y="479.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M106.0,468.0 h58.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-58.3 z" fill="#a8549c"/>
+<path d="M106.0,468.0 h58.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-58.3 z" fill="#69008e"/>
 <g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="167.9" y1="475.0" x2="180.8" y2="475.0"/><line x1="167.9" y1="471.0" x2="167.9" y2="479.0"/><line x1="180.8" y1="471.0" x2="180.8" y2="479.0"/></g>
 <g><title>lithia: median 66.7 µs, fastest 66.3 µs, slowest 80.1 µs</title><text x="186.8" y="479.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">66.7 µs</text></g>
 <text x="36.0" y="505.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
@@ -80,7 +80,7 @@
 <line x1="848.0" y1="462.0" x2="848.0" y2="566.0" stroke="#e8e8ed" stroke-width="1"/>
 <text x="848.0" y="580.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">1.5 ms</text>
 <text x="498.0" y="479.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M568.0,468.0 h45.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-45.1 z" fill="#a8549c"/>
+<path d="M568.0,468.0 h45.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-45.1 z" fill="#69008e"/>
 <g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="616.3" y1="475.0" x2="617.8" y2="475.0"/><line x1="616.3" y1="471.0" x2="616.3" y2="479.0"/><line x1="617.8" y1="471.0" x2="617.8" y2="479.0"/></g>
 <g><title>lithia: median 263 µs, fastest 259 µs, slowest 267 µs</title><text x="623.8" y="479.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">263 µs</text></g>
 <text x="498.0" y="505.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
@@ -106,7 +106,7 @@
 <line x1="386.0" y1="656.0" x2="386.0" y2="760.0" stroke="#e8e8ed" stroke-width="1"/>
 <text x="386.0" y="774.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">600 µs</text>
 <text x="36.0" y="673.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M106.0,662.0 h10.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-10.8 z" fill="#a8549c"/>
+<path d="M106.0,662.0 h10.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-10.8 z" fill="#69008e"/>
 <g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="120.1" y1="669.0" x2="123.1" y2="669.0"/><line x1="120.1" y1="665.0" x2="120.1" y2="673.0"/><line x1="123.1" y1="665.0" x2="123.1" y2="673.0"/></g>
 <g><title>lithia: median 31.8 µs, fastest 30.2 µs, slowest 36.6 µs</title><text x="129.1" y="673.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">31.8 µs</text></g>
 <text x="36.0" y="699.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
@@ -133,7 +133,7 @@
 <line x1="848.0" y1="672.0" x2="848.0" y2="776.0" stroke="#e8e8ed" stroke-width="1"/>
 <text x="848.0" y="790.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">15 µs</text>
 <text x="498.0" y="689.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M568.0,678.0 h221.4 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-221.4 z" fill="#a8549c"/>
+<path d="M568.0,678.0 h221.4 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-221.4 z" fill="#69008e"/>
 <g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="780.8" y1="685.0" x2="829.4" y2="685.0"/><line x1="780.8" y1="681.0" x2="780.8" y2="689.0"/><line x1="829.4" y1="681.0" x2="829.4" y2="689.0"/></g>
 <g><title>lithia: median 12.1 µs, fastest 11.4 µs, slowest 14.0 µs</title><text x="835.4" y="689.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">12.1 µs</text></g>
 <text x="498.0" y="715.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
@@ -160,7 +160,7 @@
 <line x1="386.0" y1="882.0" x2="386.0" y2="986.0" stroke="#e8e8ed" stroke-width="1"/>
 <text x="386.0" y="1000.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">30 µs</text>
 <text x="36.0" y="899.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M106.0,888.0 h210.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-210.9 z" fill="#a8549c"/>
+<path d="M106.0,888.0 h210.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-210.9 z" fill="#69008e"/>
 <g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="283.2" y1="895.0" x2="361.4" y2="895.0"/><line x1="283.2" y1="891.0" x2="283.2" y2="899.0"/><line x1="361.4" y1="891.0" x2="361.4" y2="899.0"/></g>
 <g><title>lithia: median 23.0 µs, fastest 19.0 µs, slowest 27.4 µs</title><text x="367.4" y="899.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">23.0 µs</text></g>
 <text x="36.0" y="925.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
@@ -187,7 +187,7 @@
 <line x1="848.0" y1="882.0" x2="848.0" y2="986.0" stroke="#e8e8ed" stroke-width="1"/>
 <text x="848.0" y="1000.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">6 ms</text>
 <text x="498.0" y="899.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M568.0,888.0 h164.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-164.2 z" fill="#a8549c"/>
+<path d="M568.0,888.0 h164.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-164.2 z" fill="#69008e"/>
 <g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="726.7" y1="895.0" x2="785.8" y2="895.0"/><line x1="726.7" y1="891.0" x2="726.7" y2="899.0"/><line x1="785.8" y1="891.0" x2="785.8" y2="899.0"/></g>
 <g><title>lithia: median 3.60 ms, fastest 3.40 ms, slowest 4.67 ms</title><text x="791.8" y="899.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">3.60 ms</text></g>
 <text x="498.0" y="925.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>

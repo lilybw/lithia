@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! lithia: a thread-safe, fine-grained reactive engine for Rust on tokio, after Solid 2.0's signals.
-//! `let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);` creates a memo over `count`.
+//! `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);` creates a memo over `count`.
 
 // One `unsafe` block, in `context::with_frame`, is allowed where it stands.
 #![deny(unsafe_code)]
@@ -20,15 +20,18 @@ mod graph;
 mod handles;
 mod lifetime;
 mod options;
+mod place;
 mod protocol;
 mod reference;
 mod run;
 mod site;
 mod status;
+mod sub_graph;
 mod sync;
 mod task;
 mod testing;
 mod value;
+mod word;
 
 pub use api::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, status, try_reflow};
 pub use changes::Changes;
@@ -38,8 +41,20 @@ pub use options::{batches, disposed, resilience};
 pub use reference::Ref;
 pub use site::Site;
 pub use status::{Failure, Ghosted, Rejected, Status};
+pub use sub_graph::{SubGraph, Unsettable};
 pub use task::{JoinError, JoinHandle};
 pub use value::NodeValue;
+
+/// `emit` writes a host-node's outputs, and works only inside the body of a `node!` that
+/// declares them; written anywhere else, this macro says so.
+#[macro_export]
+macro_rules! emit {
+    ($($tokens:tt)*) => {
+        ::core::compile_error!(
+            "`emit` writes a node's outputs and works only in the body of a node! that declares them"
+        )
+    };
+}
 
 /// Test utilities: `settled` and `live_nodes`. Unstable: may change in any release.
 pub mod test {
@@ -54,27 +69,33 @@ pub mod __private {
         derived, derived_async, derived_gen, move_dep, node_ref, output, source, source_async, source_gen,
     };
     pub use crate::expand::entry::{StartPaused, block_on_main, block_on_test};
+    pub use crate::expand::hosts::{
+        derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,
+    };
     pub use crate::expand::keyed::{
         HandleId, Inputs, KeyRef, KeyValue, NodeKey, Probe, ProbeViaArc, ProbeViaEq, ProbeViaHandle, ProbeViaOpaque,
         Probed, Reclaim, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
     };
-    pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny};
+    pub use crate::expand::made::{
+        AsNode, Await, Call, CallAwait, GivenInit, GivenOptions, InitFor, KeyedSource, Made, Named, NoInit,
+        NoInitGiven, NoNodeOptions, NoOptions, NodeMade, SourceViaAwait, SourceViaCall, SourceViaCallAwait,
+        SourceViaNode, SourceViaValue, Value, Valued, source_made,
+    };
+    pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny, OutputDefault};
+    pub use crate::graph::outputs::{Out, OutputDecl, emit, output_decl};
     pub use crate::handles::NodeHandle;
     pub use crate::options::{
         EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, layer, no_implicit,
     };
     pub use crate::run::{TaskFuture, YieldItem, Yielder};
     pub use crate::site::{SiteCounter, fn_path};
+    pub use crate::sub_graph::{SubNodes, SubViews, View, field_of, sub_graph};
     pub use tokio;
-
-    /// The sweep lock's figures; only under `--cfg lithia_lock_stats`.
-    #[cfg(all(lithia_lock_stats, not(lithia_loom)))]
-    pub use crate::lifetime::sweep_lock::stats as sweep_lock_stats;
 
     /// Executor and harness for loom models; only under `--cfg lithia_loom`.
     #[cfg(lithia_loom)]
     pub mod model {
-        pub use crate::exec::model::{ModelScope, quiet, reset, run_one, work_until};
+        pub use crate::exec::model::{ModelScope, WordModel, quiet, reset, run_one, work_until};
     }
 }
 

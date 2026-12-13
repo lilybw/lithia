@@ -1,0 +1,5 @@
+error: start_paused needs `flavor = "current_thread"`
+ --> tests/compile_errors/attributes/attr_start_paused_multi_thread.rs:5:16
+  |
+5 | #[lithia::test(start_paused = true)]
+  |                ^^^^^^^^^^^^

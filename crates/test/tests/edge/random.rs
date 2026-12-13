@@ -337,7 +337,7 @@ impl Graph {
     }
 }
 
-/// Waits until exactly `want` bodies are alive: a freed node's body is dropped off the freeing thread.
+/// Waits until exactly `want` bodies are alive: a freed node's body drops on whichever thread freed it.
 async fn expect_bodies(alive: &AtomicUsize, want: usize, seed: u64, phase: &str) {
     let deadline: tokio::time::Instant = tokio::time::Instant::now() + Duration::from_secs(5);
     while alive.load(Ordering::SeqCst) != want && tokio::time::Instant::now() < deadline {

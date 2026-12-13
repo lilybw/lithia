@@ -15,11 +15,11 @@ exclude_re = [
     "exec/fast_path\\.rs:391:5: replace\\ same_runtime\\ \\->\\ bool\\ with\\ false$",
     "exec/fast_path\\.rs:402:5: replace\\ workers\\ \\->\\ usize\\ with\\ 0$",
     "exec/fast_path\\.rs:402:5: replace\\ workers\\ \\->\\ usize\\ with\\ 1$",
-    "sync\\.rs:169:9: replace\\ Mutex<T>::lock\\ \\->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::from\\(Default::default\\(\\)\\)$",
-    "sync\\.rs:169:9: replace\\ Mutex<T>::lock\\ \\->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::from_iter\\(\\[Default::default\\(\\)\\]\\)$",
-    "sync\\.rs:169:9: replace\\ Mutex<T>::lock\\ \\->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::new\\(\\)$",
-    "sync\\.rs:169:9: replace\\ Mutex<T>::lock\\ \\->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::new\\(Default::default\\(\\)\\)$",
-    "sync\\.rs:173:9: replace\\ Mutex<T>::get_mut\\ \\->\\ \\&mut\\ T\\ with\\ Box::leak\\(Box::new\\(Default::default\\(\\)\\)\\)$",
+    "sync\\.rs:189:9: replace\\ Mutex<T>::lock\\ \\->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::from\\(Default::default\\(\\)\\)$",
+    "sync\\.rs:189:9: replace\\ Mutex<T>::lock\\ \\->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::from_iter\\(\\[Default::default\\(\\)\\]\\)$",
+    "sync\\.rs:189:9: replace\\ Mutex<T>::lock\\ \\->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::new\\(\\)$",
+    "sync\\.rs:189:9: replace\\ Mutex<T>::lock\\ \\->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::new\\(Default::default\\(\\)\\)$",
+    "sync\\.rs:193:9: replace\\ Mutex<T>::get_mut\\ \\->\\ \\&mut\\ T\\ with\\ Box::leak\\(Box::new\\(Default::default\\(\\)\\)\\)$",
     # The fast path only chooses where a ready run is polled: every route polls each run once, the loom
     # models check both, and a synchronous body's run ends in its first poll, so none is left to spawn.
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Open::run$",
@@ -169,4 +169,60 @@ exclude_re = [
     # always, or never handing it on, gives every run a new control, as runs that create or wait get anyway.
     "run/control\\.rs:\\d+:\\d+: replace\\ RunControl::reset\\ \\->\\ bool\\ with\\ false$",
     "run/future\\.rs:\\d+:\\d+: replace\\ RunFuture<K>::ended_control\\ \\->\\ Option<Arc<RunControl>>\\ with\\ None$",
+    # A release that carries no change hands a reader of some sub-nodes none either way, and an output index past the
+    # stamps is capped by the `min` after the `unwrap_or`.
+    "graph/sub_nodes\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ carry\\.is_some\\(\\)\\ with\\ true\\ in\\ SubNodes::stamp_for$",
+    "graph/outputs\\.rs:\\d+:74: replace\\ \\-\\ with\\ \\+\\ in\\ sub_node_of$",
+    "graph/outputs\\.rs:\\d+:74: replace\\ \\-\\ with\\ /\\ in\\ sub_node_of$",
+    # An emit equal to its output's value is dropped before it lands, or found equal when it does; the stream counter
+    # only wakes, as `WatchStream` never reads it.
+    "graph/outputs\\.rs:\\d+:\\d+: replace\\ OutputCell<T>::unchanged_by\\ \\->\\ bool\\ with\\ false$",
+    "graph/outputs\\.rs:\\d+:35: replace\\ \\&\\ with\\ \\|\\ in\\ emit$",
+    "graph/outputs\\.rs:\\d+:\\d+: replace\\ \\+=\\ with\\ \\*=\\ in\\ OutputCell<T>::notify$",
+    # A safety net: `node!` gives an output an init, or its type's default, unless its body emits it on every path.
+    "graph/outputs\\.rs:\\d+:\\d+: replace\\ <impl\\ AnyOutput\\ for\\ OutputCell<T>>::settle_first\\ with\\ \\(\\)$",
+    # A store in place is tried only where it costs less, and `overwrite_unique_then` and `replace_unique_then` still
+    # find out that no reader holds the value; a store that finds none moves it the other way. An item that changes
+    # nothing returns a none stamp, which its one caller drops.
+    "graph/node\\.rs:\\d+:(26|16): delete\\ !\\ in\\ Node<K>::replace$",
+    "graph/node\\.rs:\\d+:(62|52): replace\\ <=\\ with\\ >\\ in\\ Node<K>::replace$",
+    "graph/node\\.rs:\\d+:(24|70): replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Node<K>::replace$",
+    "graph/node\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ changed\\.is_empty\\(\\)\\ with\\ false\\ in\\ Node<K>::land_item$",
+    # A sequence lock's count bits are set or cleared where `|` and `^` agree: `WRITING` is clear in what `begin` found,
+    # and `EMPTY` is cleared before it is set.
+    "sync\\.rs:\\d+:63: replace\\ \\|\\ with\\ \\^\\ in\\ WordCell::store_then$",
+    "sync\\.rs:\\d+:32: replace\\ \\|\\ with\\ \\^\\ in\\ WordCell::begin$",
+    # A waiter that spins and then yields: how long it burns a core before it gives it up changes no result.
+    "sync\\.rs:\\d+:\\d+: replace\\ wait\\ with\\ \\(\\)$",
+    "sync\\.rs:\\d+:\\d+: replace\\ [<+]=?\\ with\\ [=<>\\-\\*]=?\\ in\\ wait$",
+    "sync\\.rs:\\d+:\\d+: replace\\ yield_now\\ with\\ \\(\\)$",
+    # Two marks that name different bits: `ABOVE | ABOVE_DONE` and `ABOVE ^ ABOVE_DONE` set the same ones.
+    "lifetime/support\\.rs:\\d+:45: replace\\ \\|\\ with\\ \\^\\ in\\ linked$",
+    "lifetime/support\\.rs:\\d+:44: replace\\ \\|\\ with\\ \\^\\ in\\ joined$",
+    # An ended run's control is reset for the next run only to save its allocation: a run made without one builds its own.
+    "run/future\\.rs:\\d+:\\d+: replace\\ reusable\\ \\->\\ Option<Arc<RunControl>>\\ with\\ None$",
+    # `node!` refuses `yield` in a body with outputs, so no poll of a host-node ends a generator's item stream: an end
+    # with emits, and the guard that tells it from one without, are out of its reach.
+    "run/future\\.rs:\\d+:38: replace\\ match\\ guard\\ emits\\.is_empty\\(\\)\\ with\\ (true|false)\\ in\\ poll_body$",
+    # The test helper that names the tests' site; the module is `cfg(all(test, not(lithia_loom)))`, which cargo-mutants
+    # does not read as a test module.
+    "run/future\\.rs:\\d+:\\d+: replace\\ tests::here\\ ",
+    # `LIVE` and `LOOPED` are distinct bits, so `LIVE | LOOPED` and `LIVE ^ LOOPED` are one mask; trial ages are unique
+    # (`fetch_add`) and a trial that holds a node is told apart from its own before they are compared.
+    "lifetime/support\\.rs:\\d+:(22|40): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
+    "lifetime/support\\.rs:\\d+:(80|98): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
+    "lifetime/support\\.rs:\\d+:38: replace\\ <\\ with\\ <=\\ in\\ claim$",
+    # `FIRST`, `REFLOW` and `FORCE` are distinct bits, so `|` and `^` build one mask; a list with room for `count` nodes
+    # is not grown by a `reserve_exact(count)`, so reserving only past the inline size or from it changes nothing.
+    "graph/sched\\.rs:\\d+:(42|56): replace\\ \\|\\ with\\ \\^\\ in\\ Entry::reflow_only$",
+    "graph/sched\\.rs:\\d+:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::live$",
+    # The flag constants name distinct bits, so `|` and `^` build one mask in `LOOPED` and in the tests of a node's
+    # flags against `LIVE | CLAIMED` and `LIVE | INFLIGHT`.
+    "lifetime/support\\.rs:\\d+:42: replace\\ \\|\\ with\\ \\^$",
+    "lifetime/support\\.rs:\\d+:(41|61): replace\\ \\|\\ with\\ \\^\\ in\\ rise_walk$",
+    # A node pushed after a lift that was not marked is lifted to nothing: `lift` answers false for a node with no mark.
+    "lifetime/support\\.rs:\\d+:84: replace\\ \\&\\ with\\ \\|\\ in\\ lift_marks$",
+    # `settle_one`'s owed-settling bits `OWED_SETTLE | OWED_FALL` and its flags `LIVE | LOOPED` are distinct bits:
+    # `|` and `^` agree.
+    "lifetime/support\\.rs:\\d+:(38|39|56): replace\\ \\|\\ with\\ \\^\\ in\\ settle_one$",
 ]

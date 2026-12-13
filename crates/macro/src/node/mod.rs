@@ -16,17 +16,21 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type};
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
 
 mod emit;
+mod hosted;
 mod keyed;
 mod options;
 mod parse;
+mod reads;
 mod yields;
 
 pub(crate) use parse::NodeInput;
 
 use emit::*;
+use hosted::*;
 use keyed::*;
 use options::*;
 use parse::*;
+use reads::*;
 use yields::*;
 
 pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
@@ -41,12 +45,57 @@ pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
         None => quote!(<_ as ::lithia::__private::InitDefault>::__lithia_init()),
     };
     let key: Option<&KeyArg> = resolved.key.as_ref();
+    // A bare name may be a function to call, any other value a future to await, and a value in
+    // parentheses is taken as it is (spec §3.1); the value's type decides between the first two.
+    let probe: Option<TokenStream> = match &form {
+        Form::Source(value) => match ungrouped(value) {
+            Expr::Paren(_) => None,
+            Expr::Path(_) => Some(quote!(::lithia::__private::Named)),
+            _ => Some(quote!(::lithia::__private::Valued)),
+        },
+        _ => None,
+    };
+    // A node given as the value keeps its own options, so giving it options is refused (spec §3.1).
+    let given: TokenStream = if input.options.is_empty() {
+        quote!(::lithia::__private::NoOptions)
+    } else {
+        quote!(::lithia::__private::GivenOptions)
+    };
+    let kind: TokenStream = quote! {{
+        #[allow(unused_imports)]
+        use ::lithia::__private::{
+            SourceViaAwait as _, SourceViaCall as _, SourceViaCallAwait as _, SourceViaNode as _, SourceViaValue as _,
+        };
+        (&&&&&#probe(&__lithia_raw)).__lithia_kind()
+    }};
     let expansion: TokenStream = match (form, key) {
-        (Form::Source(value), None) => quote! {{
-            #site
-            ::lithia::__private::source(&__LITHIA_SITE, #value, #options)
-        }},
+        (Form::Source(value), None) if probe.is_none() => {
+            let value: &Expr = unparenthesized(value);
+            quote! {{
+                #site
+                ::lithia::__private::source(&__LITHIA_SITE, #value, #options)
+            }}
+        }
+        (Form::Source(value), None) => {
+            let init_arg: TokenStream = match &resolved.init {
+                Some(init) => quote!(::lithia::__private::GivenInit(|| #init)),
+                None => quote!(::lithia::__private::NoInit),
+            };
+            quote! {{
+                #site
+                let __lithia_raw = #value;
+                let __lithia_made = #kind.__lithia_make(__lithia_raw, #init_arg);
+                __lithia_made.__lithia_source(&__LITHIA_SITE, #given, #options)
+            }}
+        }
         (Form::Source(value), Some(key)) => {
+            let value: TokenStream = match &probe {
+                Some(_) => quote!({
+                    let __lithia_raw = #value;
+                    ::lithia::__private::KeyedSource::__lithia_keyed(#kind, __lithia_raw)
+                }),
+                None => unparenthesized(value).to_token_stream(),
+            };
             let key_value: TokenStream = key.value();
             let key_ref: TokenStream = key.lookup();
             let body: TokenStream = lookup_or_create(
@@ -69,10 +118,32 @@ pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
                 #body
             }}
         }
-        (Form::AsyncSource(block), key) => expand_async_source(block, &site, &init, &chains, key)?,
-        (Form::Derived(closure), key) => expand_derived(closure, &site, &init, &chains, key)?,
+        (Form::SourceHost(..) | Form::Fields(_), Some(key)) => {
+            return Err(syn::Error::new_spanned(
+                key.span_token(),
+                "`key` does not apply to a node with outputs or fields yet",
+            ));
+        }
+        (Form::SourceHost(outputs, block), None) => expand_source_host(outputs, block, &site, &chains)?,
+        (Form::Fields(fields), None) => expand_fields(fields, &site, &chains),
+        (Form::AsyncSource(block), key) => {
+            let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(Hosted::outputs);
+            expand_async_source(block, &site, &init, &chains, key, outputs)?
+        }
+        (Form::Derived(closure), key) => {
+            let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(Hosted::outputs);
+            expand_derived(closure, &site, &init, &chains, key, &input.paths, input.plain.as_ref(), outputs)?
+        }
     };
     Ok(hygienic(expansion))
+}
+
+/// A value without the parentheses that keep it as it is, which would only draw `unused_parens`.
+fn unparenthesized(value: &Expr) -> &Expr {
+    match ungrouped(value) {
+        Expr::Paren(paren) => &paren.expr,
+        _ => value,
+    }
 }
 
 /// Gives the expansion's own names mixed-site hygiene where they stand: the user's code, which
@@ -102,6 +173,7 @@ fn expand_async_source(
     init: &TokenStream,
     chains: &Chains,
     key: Option<&KeyArg>,
+    outputs: Option<&[OutputSpec]>,
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
     let generator: bool = scan_yields(|scan: &mut YieldScan| scan.visit_block(&block.block))?;
@@ -110,6 +182,12 @@ fn expand_async_source(
     if generator {
         LowerYield.visit_block_mut(&mut body);
     }
+    lower_emits(
+        &mut body,
+        outputs,
+        first_yield(&Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: block.block.clone() })),
+        key,
+    )?;
     let Analysis { names, classes, self_class }: Analysis = analyse_block(&block.block);
     let probed: TokenStream = probes(&names, self_class.is_some());
     let self_class: Option<Class> = self_class.filter(|_: &Class| !moved);
@@ -120,8 +198,7 @@ fn expand_async_source(
         .map(|(ident, class): (&Ident, &Class)| capture_take(ident, class, moved, false))
         .collect();
     let self_capture: TokenStream = self_class.as_ref().map(self_clone).unwrap_or_default();
-    // The block's statements are spliced after the rebinding, so a one-expression block does
-    // not trip `unused_braces`.
+    // The block's statements are spliced after the rebinding, so a one-expression block does not trip `unused_braces`.
     if uses_self {
         RewriteSelf.visit_block_mut(&mut body);
     }
@@ -136,7 +213,25 @@ fn expand_async_source(
     let rebind: TokenStream = by_reference(&shared);
     let begin: TokenStream = session_begin();
     let end: TokenStream = session_end();
-    let call: TokenStream = if generator {
+    let call: TokenStream = if let Some(outputs) = outputs {
+        let ty: Option<TokenStream> = never_completes(&block.block.stmts).then(|| quote!(()));
+        let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
+        let tokens: TokenStream = out_tokens(outputs);
+        let decls: TokenStream = declarations(outputs, &HashSet::new(), true);
+        let sub_graph: TokenStream = output_sub_graph(outputs, true);
+        quote! {
+            #tokens
+            let __lithia_host = ::lithia::__private::source_host_async(
+                &__LITHIA_SITE,
+                &__lithia_captured,
+                #init,
+                #future,
+                #options,
+                #decls,
+            );
+            #sub_graph
+        }
+    } else if generator {
         quote! {
             ::lithia::__private::source_gen(
                 &__LITHIA_SITE,
@@ -190,15 +285,19 @@ fn expand_async_source(
     }})
 }
 
+#[allow(clippy::too_many_arguments)]
 fn expand_derived(
     closure: &ExprClosure,
     site: &TokenStream,
     init: &TokenStream,
     chains: &Chains,
     key: Option<&KeyArg>,
+    paths: &[DepPath],
+    plain: Option<&Vec<String>>,
+    outputs: Option<&[OutputSpec]>,
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
-    // Dependencies: plain identifiers, each once (spec §4.1).
+    // Dependencies: plain identifiers and outputs' paths, each once (spec §4.1, §3.7 rule 7).
     let mut params: Vec<Ident> = Vec::new();
     let mut checks: Vec<TokenStream> = Vec::new();
     let mut names: HashSet<String> = HashSet::new();
@@ -206,10 +305,7 @@ fn expand_derived(
     for input in &closure.inputs {
         let named: Option<&Ident> = param_ident(input).filter(|ident: &&Ident| names.insert(ident.to_string()));
         let Some(ident) = named else {
-            combine(
-                &mut errors,
-                syn::Error::new_spanned(input, "dependencies are named by plain identifiers, each once"),
-            );
+            combine(&mut errors, syn::Error::new_spanned(input, PARAM));
             continue;
         };
         if let Some(ty) = param_type(input) {
@@ -220,23 +316,55 @@ fn expand_derived(
     if let Some(errors) = errors {
         return Err(errors);
     }
-    let count: usize = params.len();
+    // A parameter that only binds outputs' paths is no dependency of its own; each path is one, and
+    // a name written plain as well is one too (spec §3.7 rule 7).
+    let plain: HashSet<String> = match plain {
+        Some(plain) => plain.iter().cloned().collect(),
+        None => params.iter().map(Ident::to_string).collect(),
+    };
     // Each handle is taken at its parameter, so an error that it cannot be read points there.
-    let handles: Vec<TokenStream> = params
+    let mut handles: Vec<TokenStream> = params
         .iter()
+        .filter(|param: &&Ident| plain.contains(&param.to_string()))
         .map(|param: &Ident| quote_spanned!(param.span()=> ::lithia::__private::node_ref(&#param)))
         .collect();
+    for path in paths {
+        let (base, field): (&Ident, &Ident) = (&path.base, &path.field);
+        handles.push(quote_spanned!(field.span()=> ::lithia::__private::node_ref(&#base.#field)));
+    }
+    let count: usize = handles.len();
+    // A renamed output is a handle of its own, which a `move` body may take over (spec §3.7 rule 7).
+    // All are bound at once after the dependencies, so a new name may be any dependency's, `|b.c as b|`.
+    let (names, values): (Vec<&Ident>, Vec<TokenStream>) = paths
+        .iter()
+        .filter_map(|path: &DepPath| -> Option<(&Ident, TokenStream)> {
+            let rename: &Ident = path.rename.as_ref()?;
+            let (base, field): (&Ident, &Ident) = (&path.base, &path.field);
+            Some((rename, quote_spanned!(rename.span()=> ::core::clone::Clone::clone(&#base.#field))))
+        })
+        .unzip();
+    let renames: TokenStream =
+        if names.is_empty() { TokenStream::new() } else { quote!(let (#(#names,)*) = (#(#values,)*);) };
     let deps: TokenStream = quote! {
         let __lithia_deps: [::lithia::__private::NodeHandle; #count] = [#(#handles),*];
+        #renames
     };
 
     let is_async: bool = closure.asyncness.is_some();
     let moved: bool = closure.capture.is_some();
     let generator: bool = scan_yields(|scan: &mut YieldScan| scan.visit_expr(&closure.body))?;
-    let mut body: Expr = (*closure.body).clone();
+    // A body in parentheses, as a struct literal must be (spec §3.7), is spliced without them.
+    let mut body: Expr = match ungrouped(&closure.body) {
+        Expr::Paren(paren) => (*paren.expr).clone(),
+        _ => (*closure.body).clone(),
+    };
+    DerefReads::new(&plain, paths).visit_expr_mut(&mut body);
     if generator {
         LowerYield.visit_expr_mut(&mut body);
     }
+    let never: HashSet<String> =
+        if is_async || generator { HashSet::new() } else { never_pending(&top_stmts(&closure.body)) };
+    lower_emits_expr(&mut body, outputs, first_yield(&closure.body), key)?;
 
     let Analysis { names: captured, classes, self_class }: Analysis = analyse(&closure.body);
     let uses_self: bool = self_class.is_some();
@@ -311,21 +439,38 @@ fn expand_derived(
             syn::ReturnType::Type(arrow, ty) => quote!(move || #arrow #ty { #rebind #body_tokens }),
             syn::ReturnType::Default => quote!(move || { #rebind #body_tokens }),
         };
+        let call: TokenStream = match outputs {
+            Some(outputs) => {
+                let tokens: TokenStream = out_tokens(outputs);
+                let decls: TokenStream = declarations(outputs, &never, true);
+                let sub_graph: TokenStream = output_sub_graph(outputs, false);
+                quote! {
+                    #tokens
+                    let __lithia_host = ::lithia::__private::derived_host(
+                        &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options, #decls,
+                    );
+                    #sub_graph
+                }
+            }
+            None => quote! {
+                ::lithia::__private::derived(&__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options)
+            },
+        };
         return Ok(wrap(quote! {
             #begin
             #(#takes)*
             #self_capture
             #end
-            ::lithia::__private::derived(&__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options)
+            #call
         }));
     }
 
     // Async bodies and generators: captures live in one Arc, cloned once per run.
-    let mut bundle: Vec<Ident> = captured;
+    let mut kept: Vec<Ident> = captured;
     if uses_self && !moved {
-        bundle.push(format_ident!("__self"));
+        kept.push(format_ident!("__self"));
     }
-    let unpacked: TokenStream = unpack(&bundle);
+    let unpacked: TokenStream = unpack(&kept);
     let call: TokenStream = if generator {
         // A generator's `-> T` is the type of its items.
         let item: TokenStream = match &closure.output {
@@ -347,6 +492,28 @@ fn expand_derived(
                 },
                 #options,
             )
+        }
+    } else if let Some(outputs) = outputs {
+        let ty: Option<TokenStream> = never_completes(&body_stmts(&closure.body)).then(|| quote!(()));
+        let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
+        let tokens: TokenStream = out_tokens(outputs);
+        let decls: TokenStream = declarations(outputs, &HashSet::new(), true);
+        let sub_graph: TokenStream = output_sub_graph(outputs, false);
+        quote! {
+            #tokens
+            let __lithia_host = ::lithia::__private::derived_host_async(
+                &__LITHIA_SITE,
+                &__lithia_deps,
+                &__lithia_captured,
+                #init,
+                move || {
+                    let __lithia_caps = ::std::sync::Arc::clone(&__lithia_caps);
+                    #future
+                },
+                #options,
+                #decls,
+            );
+            #sub_graph
         }
     } else {
         let ty: Option<TokenStream> = match &closure.output {
@@ -373,7 +540,68 @@ fn expand_derived(
         #(#takes)*
         #self_capture
         #end
-        let __lithia_caps = ::std::sync::Arc::new((#(#bundle,)*));
+        let __lithia_caps = ::std::sync::Arc::new((#(#kept,)*));
         #call
     }))
+}
+
+/// Lowers a block body's emits to its outputs, or refuses an `emit` in a body without outputs, a
+/// `yield` in one with outputs, and a key on one (spec §3.7).
+fn lower_emits(
+    body: &mut syn::Block,
+    outputs: Option<&[OutputSpec]>,
+    yielded: Option<Span>,
+    key: Option<&KeyArg>,
+) -> syn::Result<()> {
+    let mut expr: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: body.clone() });
+    lower_emits_expr(&mut expr, outputs, yielded, key)?;
+    if let Expr::Block(block) = expr {
+        *body = block.block;
+    }
+    Ok(())
+}
+
+/// `lower_emits` for an expression body.
+fn lower_emits_expr(
+    body: &mut Expr,
+    outputs: Option<&[OutputSpec]>,
+    yielded: Option<Span>,
+    key: Option<&KeyArg>,
+) -> syn::Result<()> {
+    let Some(outputs) = outputs else {
+        let mut scan: NoEmit = NoEmit(None);
+        scan.visit_expr(body);
+        return scan.0.map_or(Ok(()), Err);
+    };
+    if let Some(at) = yielded {
+        return Err(syn::Error::new(at, "a body with outputs emits; `yield` is for a body without them"));
+    }
+    if let Some(key) = key {
+        return Err(syn::Error::new_spanned(
+            key.span_token(),
+            "`key` does not apply to a node with outputs or fields yet",
+        ));
+    }
+    let mut lower: LowerEmit<'_> = LowerEmit { outputs, errors: None };
+    lower.visit_expr_mut(body);
+    lower.errors.map_or(Ok(()), Err)
+}
+
+/// Where a body first yields, outside the closures, async blocks and items it holds.
+fn first_yield(body: &Expr) -> Option<Span> {
+    struct Find(Option<Span>);
+    impl<'ast> Visit<'ast> for Find {
+        fn visit_expr(&mut self, expr: &'ast Expr) {
+            match expr {
+                Expr::Yield(found) if self.0.is_none() => self.0 = Some(found.yield_token.span),
+                Expr::Closure(_) | Expr::Async(_) => {}
+                _ => syn::visit::visit_expr(self, expr),
+            }
+        }
+
+        fn visit_item(&mut self, _: &'ast syn::Item) {}
+    }
+    let mut find: Find = Find(None);
+    find.visit_expr(body);
+    find.0
 }

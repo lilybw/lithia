@@ -1,0 +1,30 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Case U: a loader feeds its creator (spec §7.4).
+
+use std::time::Duration;
+
+use lithia::{DerivedNode, SourceNode, node};
+
+#[lithia::test]
+async fn case_u_loader_feeds_its_creator() {
+    let base: usize = lithia::test::live_nodes().await;
+    let id: SourceNode<u32> = node!(1);
+    let cache: SourceNode<Option<String>> = node!(None, equals = lithia::eq);
+    let view: DerivedNode<(String, Option<DerivedNode<()>>)> = node!(|id, cache| {
+        let current: Option<String> = (*cache.get()).clone();
+        let loader: Option<DerivedNode<()>> = match current.as_ref() {
+            Some(_) => None,
+            None => Some(node!(async |id| {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                cache.set(Some(format!("user-{}", id.get())));
+            })),
+        };
+        (current.unwrap_or_else(|| "loading".to_string()), loader)
+    });
+    lithia::test::settled(&view).await;
+    assert_eq!(view.get().0, "user-1"); // the loader's write reruns `view`: a creator is not in its child's writer set
+    drop((id, cache, view));
+    assert_eq!(lithia::test::live_nodes().await, base); // nothing holds itself
+}

@@ -21,6 +21,24 @@ impl<T: Default> InitDefault for T {
     }
 }
 
+/// Supplies the first value of an output without `init`, through `Default` (spec §3.7 rule 5).
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "this output may be read before it is emitted, and `{Self}` has no `Default`",
+    label = "add `init: …` to its options",
+    note = "an output is pending with `init`, or its type's default, until its body first emits it"
+)]
+pub trait OutputDefault: Sized {
+    /// The value an output starts with when `init` is left out.
+    fn __lithia_output_init() -> Self;
+}
+
+impl<T: Default> OutputDefault for T {
+    fn __lithia_output_init() -> Self {
+        T::default()
+    }
+}
+
 /// Bound on values a `node!` body captures by cloning (spec §4.2).
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(

@@ -180,7 +180,7 @@ async fn a_memo_that_loses_its_last_child_warns_that_nothing_reads_it() {
     drop(memo);
     lithia::flush().await;
     assert!(find(Level::WARN, &[UNREAD, &line], Duration::from_millis(50)).await.is_none());
-    // Its last reader goes without a sweep reaching the memo.
+    // Its last reader goes without a fall reaching the memo.
     lithia::dispose(&reader);
     assert!(find(Level::WARN, &[UNREAD, &line], Duration::from_secs(2)).await.is_some());
     drop(input);
@@ -281,7 +281,7 @@ async fn a_comparator_whose_drop_panics_is_reported_not_raised() {
     assert!(flushed.is_ok());
     let event: Option<Captured> =
         find(Level::WARN, &["a dropped value panicked", "drop-probe-7783"], Duration::from_secs(2)).await;
-    assert!(event.is_some(), "the panic is reported from the drop thread");
+    assert!(event.is_some(), "the panic is reported where the value drops");
 }
 
 #[lithia::test]
@@ -329,7 +329,7 @@ async fn parent_failures_and_ghost_reads_report_at_debug() {
 }
 
 #[lithia::test]
-async fn superseded_runs_and_sweeps_report_at_trace() {
+async fn superseded_runs_and_falls_of_support_report_at_trace() {
     let _ = events();
     let input: SourceNode<u32> = node!(0);
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
@@ -359,14 +359,14 @@ async fn superseded_runs_and_sweeps_report_at_trace() {
     }
     lithia::flush().await;
     let before: usize = events().lock().unwrap().len();
-    drop(hub); // the last anchor goes: a sweep lets go of the hub and its watchers
+    drop(hub); // the last anchor goes: the hub's support falls, and each watcher's with it
     let _ = lithia::test::live_nodes().await;
-    let released: Vec<usize> = events().lock().unwrap()[before..]
+    let falls: Vec<usize> = events().lock().unwrap()[before..]
         .iter()
-        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: sweep"))
-        .filter_map(|event: &Captured| event.text.split("released=").nth(1)?.split(' ').next()?.parse().ok())
+        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: falls"))
+        .filter_map(|event: &Captured| event.text.split("falls=").nth(1)?.split(' ').next()?.parse().ok())
         .collect();
-    assert!(released.iter().any(|count: &usize| *count >= WATCHERS), "sweeps let go of {released:?}");
+    assert!(falls.iter().any(|count: &usize| *count > WATCHERS), "falls reported: {falls:?}");
 }
 
 /// The rerun-rate threshold the tests run with, from `.cargo/config.toml`; `None` if another one is set.
@@ -500,4 +500,26 @@ async fn a_block_polled_twice_or_yielding_was_under_way_and_never_warns_when_fre
     let _ = lithia::test::live_nodes().await;
     assert!(find(Level::WARN, &["freed before its first run", &line], Duration::from_millis(100)).await.is_none());
     assert!(find(Level::WARN, &["freed before its first run", &yield_line], Duration::from_millis(50)).await.is_none());
+}
+
+/// A cut decided as a node is seeded, here a loop through creation, names the seeded node as the one
+/// written (spec §7.4, §12).
+#[lithia::test]
+async fn a_cut_at_a_seed_names_the_node_written() {
+    events(); // collects from here on
+    let n: SourceNode<u32> = node!(0);
+    let _holder: DerivedNode<Option<DerivedNode<()>>> = node!(|n| { Some(node!(|n| n.update(|v: &u32| v + 1))) });
+    lithia::flush().await;
+    assert_eq!(*n.get(), 1);
+    let here: &str = "a_cut_at_a_seed_names_the_node_written";
+    let first: Option<Captured> = find(Level::DEBUG, &["a cycle cut an effect", here], Duration::from_secs(5)).await;
+    assert!(first.is_some(), "the loop is cut");
+    let cuts: Vec<Captured> = events()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event: &&Captured| event.text.contains("a cycle cut") && event.text.contains(here))
+        .cloned()
+        .collect();
+    assert!(cuts.iter().all(|cut: &Captured| !cut.text.contains("<unknown>")), "{cuts:?}");
 }

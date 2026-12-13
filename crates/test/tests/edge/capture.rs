@@ -229,3 +229,39 @@ async fn a_body_passed_through_a_macro_captures_and_yields() {
     lithia::test::settled(&n).await;
     assert_eq!(*items.get(), 21);
 }
+
+/// A body that depends on one field and writes another classifies each by its own uses, as a capture does:
+/// it writes `name` alone, so `id`'s watcher lives no longer than `id` can change (spec §4.2).
+#[lithia::test]
+async fn a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes() {
+    let other: SourceNode<u32> = node!(0);
+    let base: usize = lithia::test::live_nodes().await;
+    let user = node!(id: 1u32, name: 0u32);
+    node!(|user.id, other| {
+        let _ = other.get();
+        user.name.set(*user.id.get() + 1);
+    });
+    node!(|user.id| {
+        let _ = user.id.get();
+    });
+    lithia::flush().await;
+    assert_eq!(*user.name.get(), 2);
+    let watcher_and_store: usize = lithia::test::live_nodes().await - base;
+    drop(user);
+    // The synchronizer, which `other` keeps, still holds the fields it captured; the watcher of `id`,
+    // which nothing can change now, is let go and freed.
+    assert_eq!(lithia::test::live_nodes().await, base + watcher_and_store - 1);
+}
+
+/// A node of fields inside a body: its fields name the fields before them, which the body does not
+/// capture from outside (spec §3.7, §4.2).
+#[lithia::test]
+async fn a_node_of_fields_in_a_body_sees_its_own_fields() {
+    let n: SourceNode<u32> = node!(3);
+    let outer: DerivedNode<u32> = node!(|n| {
+        let rect = node!(w: *n.get(), h: 2u32, area: |w, h| *w.get() * *h.get());
+        *rect.w.get() * 2
+    });
+    lithia::test::settled(&outer).await;
+    assert_eq!(*outer.get(), 6);
+}

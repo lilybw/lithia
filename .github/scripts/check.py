@@ -6,12 +6,11 @@
 
   check.py [quick|full] [--only STEP,...]
 
-`quick` (the default): fmt, clippy, rustdoc, the workspace tests, the harness tools, the spec
-citations and the access modules' names (access.py).
-`full`: also clippy under `--cfg lithia_loom`, the loom models with and without the fast path, and
-clippy on lithia built with each sweep lock the lock benchmark compares.
-Steps: fmt, clippy, clippy-scaling, clippy-loom, clippy-locks, doc, test, loom, loom-slow, tools,
-spec-refs, access. Exits 1 if any fails.
+`quick` (the default): fmt, clippy, rustdoc, the workspace tests, the harness tools, the profiling
+suite's tests, the spec citations and the access modules' names (access.py).
+`full`: also clippy under `--cfg lithia_loom` and the loom models with and without the fast path.
+Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, doc, test, loom, loom-slow, tools,
+profiling, spec-refs, access. Exits 1 if any fails.
 """
 
 from __future__ import annotations
@@ -30,7 +29,8 @@ from pathlib import Path
 ROOT: Path = Path(__file__).resolve().parents[2]
 LOGS: Path = ROOT / "target/check"
 LOOM: dict[str, str] = {"RUSTFLAGS": "--cfg lithia_loom", "CARGO_TARGET_DIR": "target/loom"}
-PYTHON: list[str] = [".github/scripts", "tools"]
+PYTHON: list[str] = [".github/scripts", "tools", "research/profiling", "research/tla-performance",
+                     "research/scheduling/survey"]
 
 
 @dataclass(frozen=True)
@@ -42,24 +42,30 @@ class Step:
 
 STEPS: list[Step] = [
     Step("fmt", ["cargo", "fmt", "--all", "--check"]),
-    Step("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]),
+    # The runner's counters and their test build only with lithia-bench's `counters` feature.
+    Step("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--features", "lithia-bench/counters",
+                    "--locked", "--", "-D", "warnings"]),
     # `--all-targets` leaves out benches marked `bench = false`, which run only on request.
     Step("clippy-scaling", ["cargo", "clippy", "-p", "lithia-bench", "--bench", "scaling", "--locked", "--",
                             "-D", "warnings"]),
+    # It leaves out the runner too, which requires `tokio-full`.
+    Step("clippy-runner", ["cargo", "clippy", "-p", "lithia-bench", "--bin", "lithia-bench", "--features",
+                           "tokio-full,counters", "--locked", "--", "-D", "warnings"]),
     Step("clippy-loom", ["cargo", "clippy", "-p", "lithia-core", "-p", "lithia-test", "--all-targets", "--locked", "--",
                          "-D", "warnings"], LOOM),
-    Step("clippy-locks", [sys.executable, ".github/scripts/lock_bench.py", "--check"]),
     Step("doc", ["cargo", "doc", "--no-deps", "-p", "lithia-core", "-p", "lithia-macro", "--locked"],
          {"RUSTDOCFLAGS": "-D warnings"}),
-    Step("test", ["cargo", "test", "--workspace", "--locked"]),
+    Step("test", ["cargo", "test", "--workspace", "--features", "lithia-bench/counters", "--locked"]),
     Step("loom", ["cargo", "test", "-p", "lithia-test", "--test", "loom", "--release", "--locked"], LOOM),
     Step("loom-slow", ["cargo", "test", "-p", "lithia-test", "--test", "loom", "--release", "--locked"],
          {**LOOM, "LITHIA_LOOM_FAST_PATH": "off"}),
     Step("tools", [sys.executable, "-m", "unittest", "discover", "-s", "tools", "-q"]),
+    Step("profiling", [sys.executable, "-m", "unittest", "discover", "-s", "research/profiling", "-q"]),
     Step("spec-refs", [sys.executable, ".github/scripts/spec_refs.py", "--check"]),
     Step("access", [sys.executable, ".github/scripts/access.py", "--check"]),
 ]
-QUICK: list[str] = ["fmt", "clippy", "clippy-scaling", "doc", "test", "tools", "spec-refs", "access"]
+QUICK: list[str] = ["fmt", "clippy", "clippy-scaling", "clippy-runner", "doc", "test", "tools", "profiling",
+                     "spec-refs", "access"]
 
 
 def summary(step: Step, output: str) -> str:
@@ -124,7 +130,7 @@ def main(argv: list[str]) -> int:
         return 2
     if "tools" in names and shutil.which("mypy"):
         STEPS.append(Step("mypy", ["mypy", "--strict", *PYTHON],
-                          {"MYPYPATH": "tools"}))
+                          {"MYPYPATH": "tools:research/profiling"}))
         names = [*names, "mypy"]
     ok: bool = True
     for step in STEPS:

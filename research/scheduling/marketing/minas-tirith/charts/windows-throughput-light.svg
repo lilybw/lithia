@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="626" viewBox="0 0 960 626" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img">
+<title>Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore on Windows</title>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="36.0" y="44.0" font-size="22" font-weight="600" fill="#1d1d1f" text-anchor="start">Nodes computed per second as more nodes do work</text>
+<text x="36.0" y="68.0" font-size="13" font-weight="400" fill="#6e6e73" text-anchor="start">Windows, Minas_Tirith, Microsoft Windows 11 Home 10.0.26300 x86_64. The width runs again, as throughput: nodes divided by</text>
+<text x="36.0" y="86.0" font-size="13" font-weight="400" fill="#6e6e73" text-anchor="start">the time from the write until every node is read, each node doing 20 000 xorshift rounds. Lines join medians; bands span the</text>
+<text x="36.0" y="104.0" font-size="13" font-weight="400" fill="#6e6e73" text-anchor="start">fastest and slowest sample. The nodes axis is logarithmic; the throughput axis is linear from zero.</text>
+<rect x="36.0" y="126.0" width="12" height="12" rx="3" fill="#a8549c"/>
+<text x="54.0" y="136.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<rect x="130.0" y="126.0" width="12" height="12" rx="3" fill="#257de0"/>
+<text x="148.0" y="136.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<rect x="224.0" y="126.0" width="12" height="12" rx="3" fill="#00b894"/>
+<text x="242.0" y="136.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<rect x="318.0" y="126.0" width="12" height="12" rx="3" fill="#f47230"/>
+<text x="336.0" y="136.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<line x1="98.0" y1="492.0" x2="820.0" y2="492.0" stroke="#e8e8ed"/>
+<text x="88.0" y="496.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="end">0</text>
+<line x1="98.0" y1="412.0" x2="820.0" y2="412.0" stroke="#e8e8ed"/>
+<text x="88.0" y="416.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="end">250 k/s</text>
+<line x1="98.0" y1="332.0" x2="820.0" y2="332.0" stroke="#e8e8ed"/>
+<text x="88.0" y="336.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="end">500 k/s</text>
+<line x1="98.0" y1="252.0" x2="820.0" y2="252.0" stroke="#e8e8ed"/>
+<text x="88.0" y="256.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="end">750 k/s</text>
+<line x1="98.0" y1="172.0" x2="820.0" y2="172.0" stroke="#e8e8ed"/>
+<text x="88.0" y="176.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="end">1 M/s</text>
+<text x="98.0" y="510.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="middle">10</text>
+<text x="212.8" y="510.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="middle">30</text>
+<text x="338.7" y="510.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="middle">100</text>
+<text x="453.5" y="510.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="middle">300</text>
+<text x="579.3" y="510.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="middle">1 000</text>
+<text x="694.2" y="510.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="middle">3 000</text>
+<text x="820.0" y="510.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="middle">10 000</text>
+<text x="459.0" y="532.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="middle">nodes</text>
+<polygon points="98.0,441.5 212.8,427.7 338.7,372.8 453.5,303.4 579.3,285.4 694.2,223.7 820.0,191.1 820.0,210.4 694.2,268.5 579.3,321.0 453.5,350.7 338.7,403.0 212.8,436.8 98.0,453.2" fill="#a8549c" opacity="0.14"/>
+<polyline points="98.0,446.7 212.8,431.5 338.7,388.6 453.5,328.3 579.3,306.3 694.2,241.2 820.0,199.1" fill="none" stroke="#a8549c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>lithia, 10 nodes: 142 k/s nodes computed per second (median; samples from 121 k/s to 158 k/s)</title><circle cx="98.0" cy="446.7" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>lithia, 30 nodes: 189 k/s nodes computed per second (median; samples from 173 k/s to 201 k/s)</title><circle cx="212.8" cy="431.5" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>lithia, 100 nodes: 323 k/s nodes computed per second (median; samples from 278 k/s to 372 k/s)</title><circle cx="338.7" cy="388.6" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>lithia, 300 nodes: 512 k/s nodes computed per second (median; samples from 441 k/s to 589 k/s)</title><circle cx="453.5" cy="328.3" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>lithia, 1 000 nodes: 580 k/s nodes computed per second (median; samples from 534 k/s to 646 k/s)</title><circle cx="579.3" cy="306.3" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>lithia, 3 000 nodes: 784 k/s nodes computed per second (median; samples from 698 k/s to 838 k/s)</title><circle cx="694.2" cy="241.2" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>lithia, 10 000 nodes: 915 k/s nodes computed per second (median; samples from 880 k/s to 940 k/s)</title><circle cx="820.0" cy="199.1" r="4" fill="#a8549c" stroke="#ffffff" stroke-width="2"/></g>
+<polygon points="98.0,477.6 212.8,477.9 338.7,477.6 453.5,477.3 579.3,478.0 694.2,479.1 820.0,482.1 820.0,482.7 694.2,480.1 579.3,479.1 453.5,478.8 338.7,478.4 212.8,478.5 98.0,478.5" fill="#257de0" opacity="0.14"/>
+<polyline points="98.0,478.2 212.8,478.2 338.7,478.0 453.5,478.1 579.3,478.4 694.2,479.6 820.0,482.3" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>leptos, 10 nodes: 43.1 k/s nodes computed per second (median; samples from 42.3 k/s to 45 k/s)</title><circle cx="98.0" cy="478.2" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>leptos, 30 nodes: 43.2 k/s nodes computed per second (median; samples from 42.2 k/s to 43.9 k/s)</title><circle cx="212.8" cy="478.2" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>leptos, 100 nodes: 43.6 k/s nodes computed per second (median; samples from 42.5 k/s to 45 k/s)</title><circle cx="338.7" cy="478.0" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>leptos, 300 nodes: 43.6 k/s nodes computed per second (median; samples from 41.1 k/s to 45.8 k/s)</title><circle cx="453.5" cy="478.1" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>leptos, 1 000 nodes: 42.5 k/s nodes computed per second (median; samples from 40.3 k/s to 43.6 k/s)</title><circle cx="579.3" cy="478.4" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>leptos, 3 000 nodes: 38.7 k/s nodes computed per second (median; samples from 37 k/s to 40.3 k/s)</title><circle cx="694.2" cy="479.6" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>leptos, 10 000 nodes: 30.3 k/s nodes computed per second (median; samples from 29.2 k/s to 30.9 k/s)</title><circle cx="820.0" cy="482.3" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/></g>
+<polygon points="98.0,477.6 212.8,477.6 338.7,477.6 453.5,477.6 579.3,477.9 694.2,478.1 820.0,479.1 820.0,480.1 694.2,479.4 579.3,478.9 453.5,478.3 338.7,478.6 212.8,477.7 98.0,478.1" fill="#00b894" opacity="0.14"/>
+<polyline points="98.0,477.8 212.8,477.6 338.7,478.3 453.5,477.8 579.3,478.3 694.2,478.6 820.0,479.8" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>dioxus, 10 nodes: 44.3 k/s nodes computed per second (median; samples from 43.6 k/s to 45 k/s)</title><circle cx="98.0" cy="477.8" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>dioxus, 30 nodes: 44.9 k/s nodes computed per second (median; samples from 44.7 k/s to 45.1 k/s)</title><circle cx="212.8" cy="477.6" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>dioxus, 100 nodes: 42.7 k/s nodes computed per second (median; samples from 41.8 k/s to 44.9 k/s)</title><circle cx="338.7" cy="478.3" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>dioxus, 300 nodes: 44.2 k/s nodes computed per second (median; samples from 43 k/s to 45 k/s)</title><circle cx="453.5" cy="477.8" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>dioxus, 1 000 nodes: 42.8 k/s nodes computed per second (median; samples from 40.9 k/s to 44.1 k/s)</title><circle cx="579.3" cy="478.3" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>dioxus, 3 000 nodes: 41.8 k/s nodes computed per second (median; samples from 39.3 k/s to 43.3 k/s)</title><circle cx="694.2" cy="478.6" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>dioxus, 10 000 nodes: 38.2 k/s nodes computed per second (median; samples from 37.2 k/s to 40.2 k/s)</title><circle cx="820.0" cy="479.8" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/></g>
+<polygon points="98.0,477.6 212.8,477.8 338.7,476.9 453.5,477.8 579.3,477.3 694.2,477.7 820.0,478.7 820.0,479.5 694.2,478.9 579.3,478.4 453.5,478.7 338.7,478.5 212.8,478.9 98.0,477.9" fill="#f47230" opacity="0.14"/>
+<polyline points="98.0,477.8 212.8,478.2 338.7,477.6 453.5,478.1 579.3,477.8 694.2,478.4 820.0,479.1" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>sycamore, 10 nodes: 44.4 k/s nodes computed per second (median; samples from 43.9 k/s to 44.9 k/s)</title><circle cx="98.0" cy="477.8" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>sycamore, 30 nodes: 43.3 k/s nodes computed per second (median; samples from 41.1 k/s to 44.4 k/s)</title><circle cx="212.8" cy="478.2" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>sycamore, 100 nodes: 45.1 k/s nodes computed per second (median; samples from 42.3 k/s to 47.1 k/s)</title><circle cx="338.7" cy="477.6" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>sycamore, 300 nodes: 43.5 k/s nodes computed per second (median; samples from 41.5 k/s to 44.5 k/s)</title><circle cx="453.5" cy="478.1" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>sycamore, 1 000 nodes: 44.3 k/s nodes computed per second (median; samples from 42.3 k/s to 45.8 k/s)</title><circle cx="579.3" cy="477.8" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>sycamore, 3 000 nodes: 42.6 k/s nodes computed per second (median; samples from 41 k/s to 44.6 k/s)</title><circle cx="694.2" cy="478.4" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/></g>
+<g><title>sycamore, 10 000 nodes: 40.4 k/s nodes computed per second (median; samples from 39.2 k/s to 41.7 k/s)</title><circle cx="820.0" cy="479.1" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/></g>
+<rect x="834.0" y="193.1" width="10" height="3" rx="1.5" fill="#a8549c"/>
+<text x="850.0" y="199.1" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<rect x="834.0" y="473.1" width="10" height="3" rx="1.5" fill="#f47230"/>
+<text x="850.0" y="479.1" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<rect x="834.0" y="489.1" width="10" height="3" rx="1.5" fill="#00b894"/>
+<text x="850.0" y="495.1" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<rect x="834.0" y="505.1" width="10" height="3" rx="1.5" fill="#257de0"/>
+<text x="850.0" y="511.1" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<line x1="36" y1="552.0" x2="924" y2="552.0" stroke="#e8e8ed"/>
+<g><title>Windows: Minas_Tirith, Microsoft Windows 11 Home 10.0.26300 x86_64
+Machine: AMD Ryzen 9 7950X3D 16-Core Processor, 16 cores, 32 threads, 63 GiB
+Compiler: rustc 1.97.0 (2d8144b78 2026-07-07), release build, mimalloc allocator; tokio 1.54.1
+lithia-core 1.0.0-rc.2: SourceNode and DerivedNode from node!; as #[lithia::main] runs it: a lithia scope in block_on on a multi-threaded tokio runtime with a worker per logical core; flush() after each write, then every leaf is read
+reactive_graph 0.2.16: ArcRwSignal and ArcMemo, Leptos&#x27;s thread-safe reference-counted signals and memos; on one thread; after each write every leaf is read, and memos recompute when read
+dioxus-signals 0.7.10: Signal and Memo in a VirtualDom with an empty app; on one thread; process_events() after each write, then every leaf is read
+sycamore-reactive 0.9.4: create_signal and create_selector in a root; on one thread; memos recompute as a write propagates, then every leaf is read
+Commit 7d9be9ae6152, run local, 2026-12-01</title><circle cx="45" cy="577.0" r="9" fill="none" stroke="#6e6e73" stroke-width="1.5"/><text x="45.0" y="582.0" font-size="12" font-weight="700" fill="#6e6e73" text-anchor="middle">i</text></g>
+<text x="64.0" y="574.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="start">Minas_Tirith, Microsoft Windows 11 Home 10.0.26300 x86_64 · AMD Ryzen 9 7950X3D 16-Core Processor, 16 cores, 32 threads, 63 GiB · rustc</text>
+<text x="64.0" y="590.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="start">1.97.0 (2d8144b78 2026-07-07)</text>
+<text x="64.0" y="606.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="start">mimalloc allocator · lithia-core 1.0.0-rc.2, reactive_graph 0.2.16, dioxus-signals 0.7.10, sycamore-reactive 0.9.4 · 2026-12-01</text>
+</svg>

@@ -147,8 +147,7 @@ fn a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain() {
     });
 }
 
-/// An equal rerun still releases the end of a chain a run read before it started (spec §7.2, Settling
-/// unchanged).
+/// An equal rerun still releases the end of a chain a run read before it started (spec §7.2, Settling unchanged).
 // The run of the middle node starts before the write and reads it; the write's own run then computes
 // an equal value, and releases the end with the node's version, which the end has not run on yet.
 #[test]

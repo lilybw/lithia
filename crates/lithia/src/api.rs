@@ -68,8 +68,8 @@ pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), Ghosted> {
         }
         let stamp: Stamp = ids::stamp();
         debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
-        // A reflow changes every port, so each child reruns whichever it reads (spec §7.6).
-        if let Some(versions) = header.port_versions() {
+        // A reflow changes every sub-node, so each child reruns whichever it reads (spec §7.6).
+        if let Some(versions) = header.sub_node_stamps() {
             versions.set(versions.all(), stamp);
         }
         header.version.store(stamp, Ordering::Release);

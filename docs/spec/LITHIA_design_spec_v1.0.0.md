@@ -1,11 +1,16 @@
 # LITHIA design spec v1.0.0
 
-2026-12-01 · Lily
+2026-12-12 · Lily
 
 What changed in each version is in [`CHANGELOG.md`](https://github.com/lilybw/lithia/blob/nightly/CHANGELOG.md). This spec states the design as it
 stands; the validation cases it names live in `crates/validation`, the details of how lithia is verified in
 [`docs/VERIFICATION.md`](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md), the benchmark history in [`docs/BENCHMARKS.md`](https://github.com/lilybw/lithia/blob/nightly/docs/BENCHMARKS.md),
 and what is known to be wrong or missing in [`docs/known_bugs.md`](https://github.com/lilybw/lithia/blob/nightly/docs/known_bugs.md).
+
+On `research-and-development` this spec states 1.0.0-rc.3, which is not yet released: outputs and fields, and
+the forms of `node!` they bring (3.1, 3.7, 4.1, 4.4–4.6, 5.2, 5.3, 6.1, 7.6, 8), with their validation cases,
+BZ to CH (13); and a dependency's read in a body, dereferenced by the macro where a `Ref` cannot stand (3.1,
+Case CI).
 
 ## 1. Overview and scope
 
@@ -72,12 +77,18 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 | Derived node | A `DerivedNode<K>`: one or more dependencies, value produced by its body. Covers memos, and effects when `K = ()`. |
 | Parent | A node listed as a dependency of another node. |
 | Child (subscriber) | A node that lists another node as a dependency. |
+| Sub-node | A node declared in a slot of another node: an output, or a field of a node of fields (3.7). Not a child: hosting is not depending. |
+| Host-node | The node a sub-node is declared in. Not a parent of its sub-nodes; an output's host-node feeds it through `emit` (3.7). |
 | Creator | The node whose run created another node; its run's generation holds what it created (10.1). |
 | Body | The closure a derived node runs. |
 | Run | One execution of a body, one write to a source node, or the async block or generator feeding one. Every run is a stream of items. |
 | Item | One value a run produces: a yielded value, or the return value of a body that never yields. A node's value is its latest item. |
 | View | A restricted handle to a node: `Accessor<K>` can only read, `Setter<K>` can only write. |
 | Handle | A node (`SourceNode<K>` or `DerivedNode<K>`) or a view. |
+| Output | A node declared inside another node's `node!`, fed by its body's `emit` or, for a source output, set from outside; to whoever uses it, a `DerivedNode` or a `SourceNode` (3.7). |
+| Field | A node declared in a node of fields, `node!(name: …, …)`, given by a value or by any `node!` form (3.7). |
+| Emit | `emit { name: value, … }` in a body: an item that changes only the outputs it names (3.7). |
+| Sub-graph | What a `node!` with outputs or fields declares: the host-node and its sub-nodes. `node!` returns it as a `SubGraph<N, F>`, the host-node's handle with its sub-nodes as fields of a struct the macro defines (3.7). |
 | Scope | A task started by `lithia::spawn`, `#[lithia::main]` or `#[lithia::test]`. It roots a subtree of epochs, which `flush()` waits for; any other task or thread acts as its own scope (11.3). |
 | Batch | The writes, node creations, reflow calls and deferrals made between two batch boundaries. |
 | Epoch | The propagation of one outside batch, or of one later delivery from a run for one of the epochs it serves. Epochs form a tree (7.1). |
@@ -99,9 +110,10 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 | Read-only capture | A captured handle the body only reads; it gets no writer edge (4.2). |
 | Field path | A captured name or `self` followed by named fields only, such as `self.theme` (4.2). |
 | Scoped node | A node marked with `.scoped()`: it lives by its handles alone, and what depends on it needs it (10.2). |
-| Sweep | The check that lets go of the nodes support no longer reaches, run when an anchor or an edge goes (10.1). |
+| Settling | Bringing a node's support in line with its counts, under its own scheduling lock, and counting the change on every node its edges reach (10.1). |
+| Trial | The check that lets go of a support loop no anchor reaches any more, run from a node a fall left counted only by loops (10.1). |
 | Let go | A holder dropping its reference; the node is freed only if nothing else holds it (10.1). |
-| Operation context | The thread-local context in which an operation drops references first and sweeps after (10.1). |
+| Operation context | The thread-local context in which an operation settles the nodes whose counts it changed, runs its trials, and drops what it let go of (10.1). |
 | Closed | A disposed node, whose body creates under no creator from then on (10.4). |
 | Key | The value of `node!`'s `key` option, which names a node among the nodes its creator makes at one site (3.2). |
 | Keyed node | A node created with a key inside a body; its creator's next run can reclaim it (10.1, Keyed nodes). |
@@ -129,6 +141,8 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 | Supersede | Replace a run in flight by a new one: the old run is aborted at its next poll boundary and its epochs are handed over (7.3). |
 | Handover | The epochs a superseded run served, kept on the node until the next run starts and takes them over (7.3). |
 | Version | The clock stamp of a node's last change or reflow (7.2, 11.4). |
+| Change stamp | The clock stamp of the last change of a host-node's own value or of one of its sub-nodes; the node's version is the newest of them (7.6). |
+| Status stamp | The clock stamp of the last change of the status or the failure a host-node told its children; only the children that read it see that change (7.6). |
 | Writer, writer set | A node that wrote to another node or called `reflow` on a chain; the writers on the chains that led to a run (7.4). |
 | Cut | The writer check refusing a node that already wrote on the chain (7.4). A cut writer reruns once its epoch has settled. |
 | Lineage | The identity a node a run creates writes under, shared by the same creation in the creator's next run (7.4). |
@@ -137,35 +151,51 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 
 ## 3. Public API
 
-The whole surface is `node!`, two node types, two views, the `Ref`, `Status`, `Failure`, `Site`, `Ghosted` and `Rejected` types, the `Changes` stream, typed option constants (3.2), nine free functions and the `JoinHandle` and `JoinError` types of the two that spawn, the `#[lithia::main]` and `#[lithia::test]` attributes, and the `lithia::test` module (3.5). Four sealed traits state what each handle may do, and `NodeValue` bounds every value (11.1). The validation cases of section 13 live in the `lithia-validation` crate, not in a public module.
+The whole surface is `node!`, two node types, two views, the `Ref`, `Status`, `Failure`, `Site`, `Ghosted`, `Rejected` and `Unsettable` types, the `Changes` stream, typed option constants (3.2), nine free functions and the `JoinHandle` and `JoinError` types of the two that spawn, the `#[lithia::main]` and `#[lithia::test]` attributes, the `emit!` macro, which exists to give a clear error where `emit` stands outside a body (4.6), and the `lithia::test` module (3.5). A node with outputs or fields comes as a sub-graph of its handle and its outputs' (3.7). Four sealed traits state what each handle may do, and `NodeValue` bounds every value (11.1). The validation cases of section 13 live in the `lithia-validation` crate, not in a public module.
 
 ### 3.1 node!
 
-A closure with parameters creates a derived node that depends on them; any other expression creates a source node holding that value. Annotations are optional: `let count = node!(0);` infers `SourceNode<i32>`.
+A closure with parameters creates a derived node that depends on them; any other expression creates a source node holding its value, the result of the function it names, or the output of its future, and a value that reads as a node, a node, an `Accessor`, a sub-graph or a reference to one, is that node. Outputs and fields declare nodes inside a node (3.7). Annotations are optional: `let count = node!(0);` infers `SourceNode<i32>`.
 
 ```rust
 let count: SourceNode<u32> = node!(0);                                          // source node
+let answer: SourceNode<u32> = node!(compute);                                   // calls `fn compute() -> u32`
+let loaded: SourceNode<User> = node!(fetch_user(7), init = User::guest());      // awaits the future
+let handler: SourceNode<fn() -> u32> = node!((compute));                        // stores the function
 let guest: SourceNode<User> = node!(async { fetch_user(7).await }, init = User::guest()); // async source node
-let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);                // derived node
+let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);                 // derived node
 let id: SourceNode<u32> = node!(7);
 let user: DerivedNode<User> = node!(async |id| fetch_user(*id.get()).await, init = User::guest()); // async derived node
 let log: DerivedNode<()> = node!(|count| println!("count = {}", count.get())); // effect
-let tick: DerivedNode<u32> = node!(|count| { for i in 1..=*count.get() { yield i; } }); // generator
+let tick: DerivedNode<u32> = node!(|count| { for i in 1..=count.get() { yield i; } }); // generator
 let view: DerivedNode<Vec<DerivedNode<String>>> = node!(|rows| rows.get().iter()
     .map(|row: &Row| node!(|suffix| format!("{}{}", row.title, suffix.get()), key = row.id))
     .collect::<Vec<DerivedNode<String>>>()); // keyed children
+let same: SourceNode<u32> = node!(id.clone());                                  // a node given as the value is that node
+let held: SourceNode<SourceNode<u32>> = node!((id.clone()));                    // a node holding a handle
+let sums = node!(|count| (double, square) {                                     // outputs (3.7)
+    emit { double: count.get() * 2, square: count.get() * count.get() };
+});
+let rect = node!(w: 2, h: 3, area: node!(|w, h| w.get() * h.get()));            // fields (3.7)
 ```
 
-- Parameters are plain identifiers naming readable handles in scope: a node or an `Accessor`. Inside the body they refer to the same handles; nothing is shadowed.
+- Parameters name readable handles in scope: a node, an `Accessor`, or an output by its path, `b.c`, which `as` may rename for the body, `b.c as color` (3.7). Inside the body they refer to the same handles; nothing is shadowed but by `as`.
 - A parameter may carry a type annotation, which the macro turns into a type check: `|count: SourceNode<i32>|` fails to compile when \`count\` is not a \`SourceNode\<i32>\`. Without one, the macro still checks the dependency through `Readable`.
 - A parameter may not repeat, and may not be a pattern, `ref`, `mut` or `_` binding (4.6).
 - A source node's value is an ordinary expression evaluated at the call site: a literal, a call, a block or a bound name. Normal Rust moves apply, so `node!(my_vec)` moves `my_vec` into the node.
-- A closure stored as a value is bound to a name or wrapped in parentheses: `node!(func)` or `node!((|| 0))`. A bare `node!(|| x)`, `node!(async || x)` or `node!(move || x)` is a compile error (4.6).
+- A bare name or path that names something callable without arguments, such as a function or a closure bound to a name, is called when the node is created, and the node holds the result: `node!(compute)` gives `SourceNode<u32>` for `fn compute() -> u32`. An async function is called and its future awaited.
+- A value that is a future is awaited, so `node!(fetch_user(7))` gives `SourceNode<User>`. Such a node, like one made from an async function, is an async source node: it takes `init` and stays `Pending` until the future completes (section 8). The future is `Send + 'static`.
+- A value that reads as a node, a node, an `Accessor`, a sub-graph or a reference to one, is that node, as a future given as the value is awaited: `node!(count.clone())` returns a handle of `count`'s node, not a node holding one, and `node!(node!(b: 5))` is `node!(b: 5)` (Case CE). A `Setter` does not read, so `node!(count.setter())` is a source node holding it.
+- A value in parentheses is kept as it is: `node!((compute))` stores the function, `node!((|| 0))` a closure, `node!((future))` a future and `node!((count))` the handle `count`. A bare `node!(|| x)`, `node!(async || x)` or `node!(move || x)` is a compile error (4.6).
+- The value's type decides, so it must be known where `node!` is written. A value whose type only the annotation fixes, such as `node!(iter.collect())`, `node!(Default::default())` or `node!(text.parse().unwrap())`, fails with rustc's "type annotations needed"; name the type in the value (`collect::<Vec<u32>>()`) or wrap the value in parentheses. In generic code a value of a type parameter is kept as it is, unless its bounds make it callable or a future (Case BY).
 - A tuple value is written in parentheses, `node!((1, 2))`; `node!(1, 2)` reads `2` as an option and fails to compile.
+- `|x| name { … }` declares the output `name` with a body (3.7). A body that returns a struct literal writes it in parentheses, `|x| (Point { x: 1, y: 2 })` (Case CF).
 - An `async { … }` block creates a source node that stays `Pending` with its initial value until the block produces its first item (section 8).
 - A body that contains `yield` is a generator, written like Rust's `gen` blocks: each `yield` publishes an item, and the body returns `()` (3.6). A body without `yield` returns its single item.
 - An `async { … }` block that yields feeds a source node item by item.
-- `get()` returns a `Ref<K>`, which shares the value without copying it, so values need no `Clone`; numeric use dereferences, e.g. `*count.get() * 2` (3.3).
+- `get()` returns a `Ref<K>`, which shares the value without copying it, so values need no `Clone` (3.3). In a body, the macro adds `*` to a dependency's read only where a `Ref` cannot stand, since `Ref<K>` has no operators and a value on the left of a comparison need not compare with a `Ref`: an operand of an arithmetic, bitwise, logical or comparison operator, of unary `-` or `!` or of `as`; the right side of a compound assignment, as in `total += count.get()`; an `if` or `while` condition or a match guard; and a range's end beside an end that is not a read, as in `0..count.get()`. So `node!(|count| count.get() + 1)` reads as `node!(|count| *count.get() + 1)`, and code that compiles as plain Rust means the same inside `node!` (Case CI). A `Ref` compares with its value on either side (3.3), so `first == count.get()`, where `first` is a `Ref`, compares the two values. A comparison takes its operands by reference, so `name.get() == "lithia"` moves nothing.
+- Elsewhere a read is the `Ref` it is outside `node!`: bound, passed, returned, matched on, formatted or borrowed, followed by a method call, a field, an index, a call, `?` or `.await`, or in a range of two reads or of one end. Where the value is wanted there, the body writes the `*`, as in `fetch_user(*id.get())`; without it rustc reports mismatched types at the read (4.6).
+- A read is `name.get()` for a name the parameters bring into the body, or `b.c.get()` for `|b.c|`, where the name still means the parameter: a `let`, a pattern or a closure parameter of the same name shadows it, as in Rust. Reads in a macro's arguments are dereferenced where the macro parses them for captures (4.2); a nested `node!` dereferences its own dependencies' reads, and other handles' reads and `try_get()` are left alone. The name itself stays a handle, which the body can pass to a nested `node!`, call `.accessor()` on or keep.
 - Inside a body, `key = …` keeps a child across its creator's runs: a rerun reclaims the node with the same key instead of creating a new one, and runs it again only if one of its captures changed (3.2, 10.1).
 
 ### 3.2 Options
@@ -173,7 +203,7 @@ let view: DerivedNode<Vec<DerivedNode<String>>> = node!(|rows| rows.get().iter()
 Named options follow the closure:
 
 ```rust
-let total: DerivedNode<i32> = node!(|a, b| *a.get() + *b.get(),
+let total: DerivedNode<i32> = node!(|a, b| a.get() + b.get(),
     init = 0, equals = lithia::eq, resilience = NONE, disposed = MASK);
 ```
 
@@ -182,12 +212,12 @@ let total: DerivedNode<i32> = node!(|a, b| *a.get() + *b.get(),
 | `init` | an expression of type `K` | `K::default()` | derived nodes and async source nodes |
 | `equals` | a comparator taking `(&K, &K)` and returning `bool`, or `lithia::eq` | `PartialEq` where `K` implements it, except for `()`; otherwise none (6.4) | all nodes |
 | `no_equals` | none: a flag on its own, which leaves the node without a comparator, so every write propagates | off | all nodes |
-| `key` | an expression whose type is `Hash + Eq + Send + Sync + 'static`, or a closure `\|a, b\| expr` whose parameters name variables in scope | none: every run creates new nodes | all nodes created inside a body (10.1, Keyed nodes) |
+| `key` | an expression whose type is `Hash + Eq + Send + Sync + 'static`, or a closure `\|a, b\| expr` whose parameters name variables in scope | none: every run creates new nodes | nodes created inside a body, except host-nodes and nodes of fields, which refuse a key (4.6; 10.1, Keyed nodes) |
 | `batches` | `WHOLE`: run once every batch that reached the node is ready at it; `PARTIAL`: run on each batch as it is ready (8) | `PARTIAL` | derived nodes |
 | `resilience` | `COMPLETE`: never fail because of parents; `PARTIAL`: fail once all parents are failed; `NONE`: fail once any parent is (9.2) | `COMPLETE` | derived nodes |
 | `disposed` | `FAIL`, `MASK`, `PEND`: what readers and children see once the node is disposed (10.5) | `FAIL` | all nodes |
 
-`node!` also takes a hidden `__layer` option, for crates built on lithia (7.6); it is not part of this API. Reserving the slot now means adding options later is never a breaking change. Each option may appear once; an unknown name, a repeated option, `equals` together with `no_equals`, a value given to `no_equals` or none to another option, `init` on a plain source node, and `batches` or `resilience` on any source node are compile errors (4.6).
+An output takes `init`, `equals` and `no_equals` in braces after its name, written `name: value` (3.7). `node!` also takes a hidden `__layer` option, for crates built on lithia (7.6); it is not part of this API. The reserved slot lets options be added later without a breaking change. Each option may appear once; an unknown name, a repeated option, `equals` together with `no_equals`, a value given to `no_equals` or none to another option, `init` on a plain source node, and `batches` or `resilience` on any source node are compile errors (4.6).
 
 Each option's constants live in a module of its name: `batches` takes a `lithia::batches::Batches`, `resilience` a `lithia::resilience::Resilience` and `disposed` a `lithia::disposed::Disposal`. The types are opaque, so their constants are their only values, and each prints as its path, such as `resilience::NONE`. Inside an option, that option's constants resolve without an import and no other option's do, so `resilience = WHOLE` does not compile; any other expression of the right type works too, such as `resilience = my_policy` (Case BM).
 
@@ -195,7 +225,7 @@ Each option's constants live in a module of its name: `batches` takes a `lithia:
 
 ### 3.3 Nodes and views
 
-Each node is created as a `SourceNode<K>` or a `DerivedNode<K>`. Views are thin, zero-cost shells over the same node that expose fewer operations, like a view in a database. Every handle is `Clone`, `Send`, `Sync` and `Debug`.
+Each node is created as a `SourceNode<K>` or a `DerivedNode<K>`, and so is each output (3.7): a source output is a `SourceNode`, a derived output a `DerivedNode`. Views are thin, zero-cost shells over the same node that expose fewer operations, like a view in a database. Every handle is `Clone`, `Send`, `Sync` and `Debug`, and every handle that reads is `Display` when its value is.
 
 ```rust
 /// Node with no dependencies whose value is set directly; cheap to clone, `Send + Sync`.
@@ -203,16 +233,24 @@ Each node is created as a `SourceNode<K>` or a `DerivedNode<K>`. Views are thin,
 pub struct SourceNode<K: NodeValue> { … }
 
 /// Node whose body produces its value from its dependencies; `DerivedNode<()>` is an effect.
-/// `let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);`
+/// `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);`
 pub struct DerivedNode<K: NodeValue> { … }
 
 /// Read-only view of a node.
 /// `let reader: Accessor<u32> = count.accessor();`
 pub struct Accessor<K: NodeValue> { … }
 
-/// Write-only view of a source node.
+/// Write-only view of a source node; it has no `Display`, since printing the value would read it.
 /// `let writer: Setter<u32> = count.setter();`
 pub struct Setter<K: NodeValue> { … }
+
+/// A host-node's handle `N` and its sub-nodes `F`, a struct `node!` defines; reads, writes and dependencies go to `N`,
+/// fields through `Deref` (3.7). `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); let w: &SourceNode<u32> = &rect.w;`
+pub struct SubGraph<N, F> { … }
+
+/// Stands in a sub-graph's `setter()` for a sub-node that cannot be set, a derived node or an accessor:
+/// `node!(w: 2u32, area: |w| *w.get() * 2).setter().area` is an `Unsettable<u32>` (3.7).
+pub struct Unsettable<K> { … }
 
 impl<K: NodeValue> SourceNode<K> {
     /// Replaces the value with `f(&old)` under the node's write lock. Panics on a ghost.
@@ -225,8 +263,10 @@ impl<K: NodeValue> SourceNode<K> {
     /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
     pub fn try_modify(&self, f: impl FnOnce(&mut K)) -> Result<(), Ghosted> where K: Clone;
     /// Read-only view of this node.
+    #[must_use = "an accessor dropped at once anchors and lets go of the node for nothing"]
     pub fn accessor(&self) -> Accessor<K>;
     /// Write-only view of this node.
+    #[must_use = "a setter dropped at once anchors and lets go of the node for nothing"]
     pub fn setter(&self) -> Setter<K>;
     /// Lets this node live by its handles alone; nodes hanging off it stop with it.
     /// Marks the node for every holder, for good. `let input: SourceNode<Req> = node!(req).scoped();`
@@ -236,6 +276,7 @@ impl<K: NodeValue> SourceNode<K> {
 
 impl<K: NodeValue> DerivedNode<K> {
     /// Read-only view of this node.
+    #[must_use = "an accessor dropped at once anchors and lets go of the node for nothing"]
     pub fn accessor(&self) -> Accessor<K>;
     /// Lets this node live by its handles alone; nodes hanging off it stop with it.
     /// Marks the node for every holder, for good. `let price: DerivedNode<f64> = node!(|input| calc(&input.get())).scoped();`
@@ -243,7 +284,8 @@ impl<K: NodeValue> DerivedNode<K> {
     pub fn scoped(self) -> Self;
 }
 
-/// Read access, required of every dependency; implemented by `SourceNode`, `DerivedNode` and `Accessor`.
+/// Read access, required of every dependency; implemented by `SourceNode`, `DerivedNode`, `Accessor`, a `SubGraph`
+/// whose host-node reads, and `&T` for any `T` that does.
 /// `fn show(n: &impl Readable<Value = u32>) { println!("{}", n.get()); }`
 pub trait Readable: Sealed + Send + Sync {
     type Value: NodeValue;
@@ -257,7 +299,7 @@ pub trait Readable: Sealed + Send + Sync {
     fn with<R>(&self, f: impl FnOnce(&Self::Value) -> R) -> R where Self: Sized;
 }
 
-/// Write access; implemented by `SourceNode` and `Setter`.
+/// Write access; implemented by `SourceNode`, `Setter` and a `SubGraph` whose host-node does.
 /// `fn reset(n: &impl Writable<Value = u32>) { n.set(0); }`
 pub trait Writable: Sealed + Send + Sync {
     type Value: NodeValue;
@@ -267,10 +309,10 @@ pub trait Writable: Sealed + Send + Sync {
     fn try_set(&self, value: Self::Value) -> Result<(), Rejected<Self::Value>>;
 }
 
-/// May be passed to `lithia::reflow`; implemented by `SourceNode`, `DerivedNode` and `Setter`.
+/// May be passed to `lithia::reflow`; implemented by `SourceNode`, `DerivedNode`, `Setter` and a `SubGraph` whose host-node is one.
 pub trait Reflow: Sealed + Send + Sync { … }
 
-/// May be passed to `lithia::dispose`; implemented by `SourceNode` and `DerivedNode`.
+/// May be passed to `lithia::dispose`; implemented by `SourceNode`, `DerivedNode` and a `SubGraph` whose host-node is one.
 pub trait Dispose: Sealed + Send + Sync { … }
 
 /// Error returned by the `try_` operations on a node freed by `lithia::dispose`; implements `Error`.
@@ -281,27 +323,29 @@ pub struct Ghosted;
 /// `if let Err(lithia::Rejected(order)) = queue.try_set(order) { retry.push(order); }`
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Rejected<K>(pub K);
+impl<K> Debug for Rejected<K> { … }                 // prints `Rejected { .. }`, never the value
+impl<K> Display for Rejected<K> { … }               // "the node was disposed, so the value was not written"
+impl<K> Error for Rejected<K> {}
+impl<K> From<Rejected<K>> for Ghosted { … }
 
 /// `Unpin` `Stream<Item = Ref<K>>` of a node's values, current value first; holds the node weakly.
 /// `while let Some(v) = changes.next().await { println!("{v}"); }`
 pub struct Changes<K: NodeValue> { … }
 
 /// A node's value as one read saw it: it derefs to the value, and later writes leave it as it is.
-/// `let shared: Arc<u32> = count.get().into_arc();`
+/// `let seen: Ref<u32> = count.get(); let doubled: u32 = *seen * 2;`
 pub struct Ref<K> { … }
-impl<K> Ref<K> {
-    /// The `Arc` holding the value; `Arc::from(r)` and `r.into()` do the same.
-    pub fn into_arc(self) -> Arc<K>;
-    /// The `Arc` holding the value, borrowed; called as `Ref::as_arc(&r)`.
-    pub fn as_arc(this: &Ref<K>) -> &Arc<K>;
-    /// True if both hold the same value; called as `Ref::ptr_eq(&a, &b)`.
+impl<K: 'static> Ref<K> {
+    /// True if both hold the same value, or for a primitive the same bits; called as `Ref::ptr_eq(&a, &b)`.
     pub fn ptr_eq(this: &Ref<K>, other: &Ref<K>) -> bool;
 }
 ```
 
-A `Ref` is an `Arc` under lithia's own name, so the read type can change without changing the API; it costs nothing beside the `Arc`. Cloning it clones the `Arc`, and it implements `Deref`, `AsRef`, `Borrow`, `Debug`, `Display`, `Pointer`, `PartialEq`, `Eq`, `PartialOrd`, `Ord` and `Hash` through the value, like `Arc`. No trait lets it stand where an `Arc<K>` parameter is expected; `into()` converts it. As on `Arc`, its own methods are called through the type, so none hides a method of the value.
+A `Ref` is lithia's own read type, 16 bytes. For the 14 primitive types of at most eight bytes (`u8`, `u16`, `u32`, `u64`, `usize`, `i8`, `i16`, `i32`, `i64`, `isize`, `f32`, `f64`, `bool` and `char`) it holds the value itself, which a read copies without a lock (11); for any other type it holds the value's `Arc`, which a read clones. It gives out no `Arc`: a holder that needs one makes it from the value. Cloning it copies the primitive or clones the `Arc`, and it implements `Deref`, `AsRef`, `Borrow`, `Debug`, `Display`, `Pointer`, `PartialEq`, `Eq`, `PartialOrd`, `Ord` and `Hash` through the value, like `Arc`; its impls ask `K: 'static`, which every node value meets (11.1). It also compares with a bare value: `Ref<K>` implements `PartialEq<K>` and `PartialOrd<K>`, and the primitive types, `String`, `Option<T>` and `Vec<T>` implement them for their `Ref`, so `3 == count.get()` and `count.get() < 4` compile outside a body too; the orphan rule allows no such impl for a generic `K` on the left. A `Ref<String>` equals a `str` or `&str`, on either side. `ptr_eq` compares a primitive's bits, so two reads of equal primitives are `ptr_eq` even when written apart. As on `Arc`, its own methods are called through the type, so none hides a method of the value.
 
-Handles state how a node is reached, not how long it lives: a node with a body needs no handle to keep running (10.1), and `.scoped()` makes one live by its handles alone (10.2). `get`, `set` and the other trait methods are also inherent on each type, so calling them needs no trait import; `Changes` likewise has an inherent `async fn next`, so a loop over it needs no `StreamExt`. The four traits are sealed: only lithia's handles implement them, which keeps the capability table below closed. `Ghosted` displays as "the node was disposed".
+Handles state how a node is reached, not how long it lives: a node with a body needs no handle to keep running (10.1), and `.scoped()` makes one live by its handles alone (10.2). `get`, `set` and the other trait methods are also inherent on each type, so calling them needs no trait import; `Changes` likewise has an inherent `async fn next`, so a loop over it needs no `StreamExt`. The inherent `try_get` is `#[must_use]` ("a read has no effect; use the value or drop the call") and so is `changes` ("a stream does nothing unless polled"); so are `accessor()` and `setter()`, since a view dropped at once anchors and lets go of its node for nothing. A sub-graph's `try_get`, `changes`, `accessor`, `setter` and `scoped` carry the same attributes (3.7). The four traits are sealed: only lithia's handles implement them, which keeps the capability table below closed. `Ghosted` displays as "the node was disposed".
+
+A handle's `Debug` names its node, by its id and site, and for a handle that reads its creator and status too, never by its value. `Display` prints the value: `SourceNode`, `DerivedNode`, `Accessor` and a sub-graph whose host-node's handle reads (3.7) implement it when `K` does, reading once as `try_get` does and handing the formatter on, so `println!("{count}")` prints the count and `{count:>4}` pads it. A ghost under `disposed = FAIL` prints `Ghosted`'s message instead, since formatting must not panic (10.5); under `MASK` and `PEND` it prints the last value.
 
 **Capabilities**
 
@@ -312,7 +356,8 @@ Handles state how a node is reached, not how long it lives: a node with a body n
 | `Accessor<K>` | yes | no | no | yes | no | no |
 | `Setter<K>` | no | yes | no | no | yes | no |
 
-- `Setter` has no `update` or `modify`. Their closures see the old value, so a holder could read it, and the view would no longer be write-only.
+- `Setter` has no `update` or `modify`. Their closures see the old value, so a holder could read it, and the view would not be write-only.
+- `Setter` has no `Display`. Printing the value is reading it.
 - `Setter` cannot be a dependency. Being notified on every change is itself a way of reading the value.
 - `Setter` can `reflow`. It reveals nothing and acts like a write.
 - Only nodes can `dispose`. Disposal is destructive, so a view must not be able to free the node it was handed.
@@ -437,7 +482,7 @@ let page: DerivedNode<Fetch> = node!(async |url| {
 }, init = Fetch::Loading);
 
 let tick: DerivedNode<u32> = node!(|count| {
-    for i in 1..=*count.get() { yield i; }    // each item may propagate on its own
+    for i in 1..=count.get() { yield i; }     // each item may propagate on its own
 });
 
 let mut updates: Changes<Fetch> = page.changes();
@@ -452,6 +497,53 @@ while let Some(f) = updates.next().await { render(&f); } // may skip values; nev
 - Items from a superseded run are discarded by the run counter.
 - `changes()` behaves like `tokio::sync::watch`: a slow consumer sees the latest value, not every value. A source node's reflow sends nothing to `changes()`, since the value did not change (8).
 
+### 3.7 Outputs and fields
+
+A node can declare nodes inside it, in the slots it offers: its outputs, or the fields of a node of fields. A node declared in such a slot is a sub-node, and the node it is declared in is its host-node. A sub-node is a node of its own to whoever uses it, a `DerivedNode<T>` or a `SourceNode<T>`, reached as a field of what `node!` returns. Hosting is not depending: a sub-node is not a child of its host-node, nor the host-node a parent of its sub-nodes (5.1), though a field may depend on the fields before it and an output is fed by its host-node's body. Sub-nodes follow the rules every node follows; the rules below say how one body feeds several outputs. The engine keeps an output in its host-node, with a change stamp of its own (7.6); a field is a node apart.
+
+```rust
+// A derived node with two outputs and a value of its own.
+let derived = node!(|input| (out_a, out_b) {
+    emit { out_a: input.get() + 5, out_b: input.get() + 3 };
+    "hi"
+});
+let a: &DerivedNode<i32> = &derived.out_a;                 // derived.get() reads "hi"
+
+// One output needs no parentheses.
+let next = node!(|count| following { emit { following: count.get() + 1 } });
+
+// A source node whose body runs when it is created; its outputs are source nodes.
+let source = node!((out_a { init: 0 }, out_b) { emit { out_a: 3, out_b: 4 } });
+source.out_a.set(5);
+
+// A node of fields: each field any node! form, naming the fields before it.
+let rect = node!(w: 2, h: 3, area: node!(|w, h| w.get() * h.get()));
+rect.w.set(4);
+
+// An output as a dependency, renamed for the body.
+let twice: DerivedNode<i32> = node!(|rect.area as area| area.get() * 2);
+```
+
+**Forms**
+
+- `node!(|p…| (o₁, …, oₘ) { … })` creates a derived node of the body's value whose outputs `o₁` to `oₘ` are `DerivedNode`s. A body without a value of its own gives `DerivedNode<()>`. An async closure, `node!(async |p…| (o₁, …, oₘ) { … })`, gives the node an async body (3.6).
+- `node!((o₁, …, oₘ) { … })` creates a source node of the body's value whose outputs are `SourceNode`s. Its body runs when the node is created, as `node!(func)` does (3.1): a synchronous body has run before `node!` returns. An `async` block in that place, `node!((o₁, …) async { … })`, leaves the node `Pending` until its first item (8).
+- `node!(name₁: e₁, …, nameₘ: eₘ)` creates a node of fields, a `SourceNode<()>` with no body of its own. Each field is `node!(eᵢ)`: a value, a function, a future, a node or any `node!` form, read as `node!` reads its own input, so `x1: |a.x| *a.x.get() + 1` and `split: |n| (low, high) { … }` need no `node!(…)` around them; a field is the node its form makes, a source node, a derived node, a sub-graph or an accessor, and `node!(b: 5)` gives a source node with the one field `b`. A field may name the fields before it, as a later `let` sees an earlier one: in `area` above, `w` and `h` are the fields, shadowing any outer `w` and `h`. Fields therefore cannot form a cycle, and a field's parents are created before it (5.1). Fields and a node's options differ by `:` and `=`: `node!(b: 5, c: 3, disposed = MASK)`.
+- A name or a parenthesised list followed by a block is an output list: `|x| out { … }` has the output `out`. `|x| out` and `|x| (a, b)` with no block stay closures returning `out` and a tuple, and `node!((a, b))` stays a source node of a tuple. A struct literal returned from a body is written in parentheses, `|x| (Point { … })`; braces that hold what only a struct literal can, `name: value` pairs or `..base`, are a compile error saying so (4.6), and `|x| out {}` and `|x| out { y }` are outputs (Case CF).
+- An output takes options in braces, `name: value`: `init` and `equals`, and the flag `no_equals`, as a node does (3.2). A node's own options follow the form after a comma, `name = value`.
+
+**The sub-graph.** A `node!` with outputs or fields declares a sub-graph: the host-node and its sub-nodes. It returns a `lithia::SubGraph<N, F>`: the host-node's handle `N`, and `F`, a struct the macro defines at the call site, unnameable like a closure's, with one public field per sub-node holding its handle. The sub-graph has the host-node's methods (`get`, `try_get`, `changes` and `scoped`, and for a source host-node `set`, `try_set`, `update`, `try_update`, `modify` and `try_modify`), is a dependency and a `Readable` as its host-node is, displays as its host-node's handle does (3.3), and reaches its sub-nodes through `Deref` to `F`, so `derived.get()` and `derived.out_a` both work; `host()` borrows the host-node's handle and `into_parts()` takes both apart. A function takes the outputs it needs, or the sub-graph as a generic or `impl` type. `accessor()` and `setter()` give views of the whole sub-graph, the same nodes with other handles, as a source node's give views of it: `accessor()` makes each source node, the host-node and nested sub-graphs' included, its `Accessor` and keeps every other handle as it is; `setter()` makes each source node its `Setter` and each other sub-node an `Unsettable<K>`, a placeholder that keeps the field and says it cannot be set. So `let view = rect.accessor();` hands out `rect` read-only, its fields keeping their names, and `rect.setter().w.set(4)` writes `rect.w`. A `setter()` view whose host-node is a source sets, `try_set`s and reflows it as the host's `Setter` does.
+
+**Rules**
+
+1. An output is a node to whoever uses it: readable, a dependency, a stream of items (`changes()`), with a status, and a handle that keeps its host-node alive. A source output can be `set`, `update`d and `modify`d, and has `.accessor()` and `.setter()` views. Disposing, reflowing or scoping an output acts on its host-node, so on every output of it. A field that is a node already is that node.
+2. `emit { o: v, … }` is an item (3.6, 7.3): it publishes the outputs it names with their new values, and every other output and the host-node's own value keep theirs. It publishes when and how a `yield` would: a synchronous run publishes its emits and its value together, as one item. A reader's run that reads part of an item, because the item published while it ran, is always run again, so a reader's last run sees each run whole, as a reader of separate nodes does (8); an async body's emits publish as its yields would, and a superseded run's emits are discarded with its items (Case BZ).
+3. An output not emitted keeps its value, and its readers do not run; an emitted value equal to the output's, by its `equals` (6.4), changes nothing. A derived output is thus a memo. A derived host-node compares an emit when it is made, in its body's poll, since only its current run's items change its outputs; a source host-node compares it where it commits, at the end of the poll, since a write may come in between (rule 4). An `emit` inside an `equals` comparator panics.
+4. A source output's `set` and its body's `emit` are the same write, and a write from outside changes that output alone. The body carries the host-node's behaviour: a write from outside never stops it, the body's next emit of that output replaces the written value: of a write and an emit, the later to commit is kept, and an emit commits at the end of the poll that makes it (Case CB). A body's run at creation publishes before `node!` returns, so its emits are the outputs' first values and a write after it replaces them. A write to an output does not clear its host-node's failure: the output takes the value and, sharing its host-node's status (rule 5), stays failed. A write to the host-node's own value likewise stops no body and clears no failure; it ends a pending host-node's `Pending`.
+5. Outputs share their host-node's status (5.3): a pending, failed or disposed host-node makes every output pending, failed or disposed, whether it was emitted or not, and a panic fails them all. An output is also `Pending` until it is first emitted, with its `init`, or its type's default, as its value meanwhile (4.4); an emit its `equals` finds equal to that value changes nothing, so the output stays `Pending` until it is emitted a different one. Where the macro sees an `emit` of an output as a statement at the top level of a synchronous body, with no `return`, `?`, `break` or `continue` before it, the output is never pending, and its first emit lands whatever `equals` says; a source host-node's body runs when it is created, so such an output of it needs neither `init` nor a default, while a derived host-node's still starts with one until its first run; a panic before it is no exit: it fails a derived host-node, and a source host-node's body, which runs inside `node!`, panics out of the call. A macro before the emit counts as a way out unless it is one of the standard library's or `tracing`'s that never leave and holds no `?`, `return`, `break` or `continue` (Case CG).
+6. A node may have any number of outputs (7.6; Case CH). The first 60 have a change stamp each; those after share the last, so their readers also run when another of them changes.
+7. A dependency on an output, `|b.c|`, depends on that output alone: the dependent node reruns when `c` changes, not when `b`'s own value does, and `b`, the host-node, is held alive. A dependency on `b` itself depends on `b`'s own value alone, not on its outputs. The body reads it as `b.c`. `|b.c as color|` renames it for the body, as an import's `as` does in a JavaScript module: the parameter brings only `color` into the body, and `color` is `b.c` (Case CD).
+
 ## 4. Macro expansion
 
 `node!` resolves everything it can at compile time: the dependency list, the captures, the site and the initial value. The runtime only receives a ready-made registration.
@@ -460,7 +552,7 @@ while let Some(f) = updates.next().await { render(&f); } // may skip values; nev
 
 - Each parameter must implement `Readable` and contributes its node id to the subscription list. Mixed value types need no tuple trait.
 - An annotated parameter becomes a type check: `let _: &SourceNode<i32> = &count;`.
-- Only plain identifiers are accepted. Naming the same node twice, through two handles, gives one dependency; repeating a name is a compile error (4.6). A field must be bound to a local first.
+- A parameter is a plain identifier or the path of an output, `b.c`, which `as` may rename, `|b.c as x|` (3.7); a plain identifier is not renamed, so `|count as c|`, like anything else, is a compile error (4.6). Naming the same node twice, through two handles, gives one dependency; repeating a name is a compile error. A struct field that is not an output must be bound to a local first.
 - A `Setter` parameter fails to compile, because `Setter` does not implement `Readable`.
 - A parameter the body never mentions is still a dependency, but it is not captured: only the handles the body uses are cloned into it.
 
@@ -486,16 +578,16 @@ Rule: a body, or an async source block, captures a clone of everything it refere
 - The body only reads it when every use is a call of `get`, `try_get`, `changes` or `accessor` on it, `lithia::status` on it, the bare name or such a call as an argument of a formatting macro, or a dependency of a nested `node!` whose body only reads it.
 - Every other use counts as a possible write: passing it to a function, any other expression inside a formatting macro, and every use inside a macro other than the formatting macros, `vec!` and `dbg!`. Every node reached through a container, such as `items.get(0)` on a captured `Vec`, a value captured whole or generic code that is not a dependency, counts as possibly written too. This errs on the safe side: a missed write would free watchers that a living writer still feeds.
 
-**Field paths classify; they do not split.** A captured value is still captured whole. A field path is a captured name, or `self`, followed by named fields only, as in `self.theme` or `app.user`. When every use of a name is such a path and every path's value is a handle, each handle is classified by its own uses, and a handle no path reaches gets no edge. Any other use of the name, such as `self.notify(…)`, `&pair`, a field that is not a handle or passing it whole, makes every handle inside it a possible write. To stay precise, bind the fields the body needs before the `node!`: `let (total, theme, tx) = (&self.total, &self.theme, &self.tx);` and then `notify(&tx, …)` in the body (Case AY).
+**Field paths classify; they do not split.** A captured value is still captured whole. A field path is a captured name, or `self`, followed by named fields only, as in `self.theme` or `app.user`. When every use of a name is such a path and every path's value is a handle, each handle is classified by its own uses, and a handle no path reaches gets no edge; a dependency is classified the same way, so `node!(|user.id| user.name.set(*user.id.get()))` may write `name` alone. Any other use of the name, such as `self.notify(…)`, `&pair`, a field that is not a handle or passing it whole, makes every handle inside it a possible write. To stay precise, bind the fields the body needs before the `node!`: `let (total, theme, tx) = (&self.total, &self.theme, &self.tx);` and then `notify(&tx, …)` in the body (Case AY).
 
 **`move`** means one thing in every form, `node!(move |a| …)`, `node!(async move |a| …)`, `node!(move |a| { … yield … })` for generators and `node!(async move { … })`: the outer values a body names are moved into it instead of cloned. It opts out of cloning, not out of the analysis:
 
 - A body that runs more than once still sees what it moved by reference. An async source block runs once, so a `move` block owns what it moved in and can consume it: send a `oneshot::Sender`, own a stream that is neither `Clone` nor `Sync`.
-- Each moved handle of a concrete handle type, or dependency, is flagged internal and classified as above; the value is then moved as written, so a binding keeps the `mut` it may need. The handle keeps its count until the creation has registered the node's edges, so no sweep can run between the two.
+- Each moved handle of a concrete handle type, or dependency, is flagged internal and classified as above; the value is then moved as written, so a binding keeps the `mut` it may need. The handle keeps its count until the creation has registered the node's edges, so the node cannot fall between the two.
 - Each handle flagged this way is leased to the expansion. When an async source block ends, by completing, by being dropped, or by its node being disposed, freed or refreshed, it ends its lease: every leased handle still alive counts as an outside handle from then on, before the support that changes with it (10.1). A handle a block moves out, into a channel, a task or its result, therefore anchors its node once the block has ended (Case BP).
 - Classification works by name and by concrete type, so a handle inside a moved container, a handle reached only through a reference, or a non-dependency of generic type stays an outside handle: the node can hold itself through it (10.1, Self-support).
 
-**Async outputs.** An async body's output type is inferred from its tail. One that ends in a `loop` it can never leave has its output typed `()`, so `node!(async |cfg| loop { … })` creates a `DerivedNode<()>`. An explicit `-> T` on an async closure types its output.
+**Async outputs.** An async body's output type is inferred from its tail. One that ends in a `loop` it can never leave has its output typed `()`, so `node!(async |cfg| loop { … })` creates a `DerivedNode<()>`. An explicit `-> T` types the output of an async closure, the items of a generator closure and the value of a synchronous closure.
 
 ### 4.3 Site
 
@@ -508,21 +600,23 @@ Rule: a body, or an async source block, captures a clone of everything it refere
 
 ### 4.4 Initial value
 
-- Source nodes start with their value.
-- Derived nodes and async source nodes start with `init` if given, otherwise `K::default()`. A body that returns nothing has `K = ()`.
+- Source nodes start with their value, or the result of the function they name (3.1).
+- Derived nodes and async source nodes, including those made from an async function or a future, start with `init` if given, otherwise `K::default()`. A body that returns nothing has `K = ()`.
 - `init` is required only when `K` has no `Default`; leaving it out then is a compile error (4.6), raised through the private trait `InitDefault`.
+- An output starts with the value its body emits where the macro sees the body emit it on every path (3.7, rule 5); otherwise it starts with its `init`, or its type's default, and is `Pending` until first emitted. An output with no `init` whose type has no `Default` is a compile error (4.6), unless a source host-node's synchronous body is seen to emit it (3.7, rule 5): the outputs of a derived host-node always need one.
+- A field starts as `node!` of its expression starts.
 
 ### 4.5 Expansion
 
-`node!` expands into a block that declares the call site's `Site` static, gathers the dependencies through `Readable`, takes each capture inside a capture session (4.2), and calls a private constructor with the site, the dependencies, the recorded captures, the initial value, the body and the options. The body is a `move` closure that rebinds each capture by reference at the top of every run; an async or generator body bundles its captures into one `Arc` that each run clones, and a generator's direct `yield x` becomes an await on a yielder that publishes the item (3.6, 16). The options that shape how a node behaves, `batches`, `resilience` and `disposed`, build a `Shape`; each value is wrapped in a block that glob-imports its own option's module (3.2), and `equals` is added to the options after it. The constructor's last argument is a closure that picks the default comparator, or `no_implicit` when `equals` or `no_equals` is given; closures are type-checked after a call's other arguments, so the closure sees the value type the body or value fixed (6.4). `cargo expand` shows the full expansion of any call.
+`node!` expands into a block that declares the call site's `Site` static, gathers the dependencies through `Readable`, takes each capture inside a capture session (4.2), and calls a private constructor with the site, the dependencies, the recorded captures, the initial value, the body and the options. The body, with a dependency's reads dereferenced where a `Ref` cannot stand (3.1), is a `move` closure that rebinds each capture by reference at the top of every run; an async or generator body gathers its captures into one `Arc` that each run clones, and a generator's direct `yield x` becomes an await on a yielder that publishes the item (3.6, 16). The options that shape how a node behaves, `batches`, `resilience` and `disposed`, build a `Shape`; each value is wrapped in a block that glob-imports its own option's module (3.2), and `equals` is added to the options after it. The constructor's last argument is a closure that picks the default comparator, or `no_implicit` when `equals` or `no_equals` is given; closures are type-checked after a call's other arguments, so the closure sees the value type the body or value fixed (6.4). A source node's value is bound once and its type probed through layered references, as for comparators (6.4), to call it, await it or keep it (3.1); a value in parentheses is passed on without the probe. A node with outputs expands into a sub-graph type declared inside the expansion, generic over the outputs' types, which the emitted values fix; each `emit { … }` becomes a call that publishes a partial item naming the outputs it writes (7.6). A node of fields expands into one `node!` per field, in order, each binding its name for the fields after it. `cargo expand` shows the full expansion of any call.
 
 ### 4.6 Compile errors
 
-Each of these inputs gets a dedicated message instead of a generic parse or trait error, pointing at the token at fault, and every such error in one input is reported, not only the first. Every row is covered by a compile-fail test in `lithia-validation` (`tests/ui`), which also fixed which message rustc shows where the spec left it open; a pass test (`tests/pass`) checks that a bare `node!(…);` statement compiles under `#![deny(warnings)]`.
+Each of these inputs gets a dedicated message instead of a generic parse or trait error, pointing at the token at fault. `node!` reports the first error it finds; where one check finds several of one kind, such as unknown or misplaced options, it reports them together (`every_error_reported.rs`). Every row is covered by a compile-fail test in `lithia-validation` (`tests/compile_errors`, grouped by what the error is about, each beside the compiler output it expects), which also fixed which message rustc shows where the spec left it open, except `start_paused` without the `test-util` feature: those tests build lithia with that feature, which `lithia-test` turns on for them. A pass test (`tests/compiles`) checks that a bare `node!(…);` statement compiles under `#![deny(warnings)]`.
 
 | Input | Message |
 | --- | --- |
-| `node!(\|\| x)`, `node!(async \|\| x)`, `node!(move \|\| x)` | "a source node is written `node!(x)`; to store this closure as the value, bind it to a name or wrap it in parentheses" |
+| `node!(\|\| x)`, `node!(async \|\| x)`, `node!(move \|\| x)` | "a closure without parameters is no derived node; to store it as a source node's value, wrap it in parentheses: `node!((\|\| …))`" |
 | `node!(1, 2)` | "expected `name = value` or `no_equals`; wrap tuple values in parentheses" |
 | `node!(a = 3)` | "an assignment is not a value; write `node!(3)`, or put options after a comma" |
 | `yield` inside a nested closure, async block or item | "`yield` publishes the enclosing node! body's items and only works directly in that body" |
@@ -533,16 +627,22 @@ Each of these inputs gets a dedicated message instead of a generic parse or trai
 | `no_equals = …` | "`no_equals` takes no value" |
 | Any other option without a value, such as `node!(0, equals)` | "`x` needs a value: `x = …`" |
 | A value type fixed only after the creation, as in `node!(None)`, that lacks `PartialEq` | rustc's "can't compare `T` with `T`", noting that `EqualsByDefault` is required, with its suggestion to derive `PartialEq` (6.4) |
-| `init` on a synchronous source node | "`init` applies to derived nodes and async source nodes; a source node starts with its value" |
+| `init` on a source node that starts with its value: a literal, array, struct, range or repetition, a value in parentheses, or any value given with `key` | "`init` applies to derived nodes and async source nodes; a source node starts with its value", or "… a keyed source node starts with its value" with `key` |
+| `init` on any other ready value, such as a function's result | "`init` applies to derived nodes and async source nodes; a source node starts with its value", labelled "this value is ready when the node is created", noting that an async function or a future makes an async source node, which takes `init`. rustc shows this `NoInitGiven` message. |
+| `key` on a source node whose value is awaited | "`key` keeps a source node made from a value or a function's result, not from a future", labelled "this value is awaited", noting `node!(async { … .await }, key = …)`. rustc shows this `KeyedSource` message. |
 | `batches` or `resilience` on any source node | "`x` applies to derived nodes only; a source node has no parents" |
 | Another option's constant, or a value of another option's type | rustc's "cannot find value" or mismatched-types error at the value |
-| A parameter that is not a plain identifier, or one named twice | "dependencies are named by plain identifiers, each once" |
+| A parameter that is neither a plain identifier nor an output's path, or one named twice | "dependencies are named by plain identifiers or outputs' paths, each once" |
+| A path that names no output | rustc's "no field `c`" at the path |
 | `init` missing where `K` has no `Default` | "`T` has no `Default`, so this node needs an initial value", labelled "add `init = …` to the node! options". rustc shows this `InitDefault` message. |
 | A `Setter` as a dependency | "`Setter<K>` cannot be read, so it cannot be a dependency", noting that dependencies are nodes or `Accessor`s |
+| A `Setter`, or a handle whose value has no `Display`, formatted with `{}` | rustc's "`T` doesn't implement `std::fmt::Display`" at the argument, `T` being the `Setter` or the value's type (3.3) |
 | A captured value that is not `Clone` | "`T` is captured by a node! body but is not `Clone`", labelled "captured here", with the fix as a note: wrap the part that is not `Clone` in `Arc` and capture node handles beside it, or write `move` (4.2) |
 | An annotated parameter of the wrong type | rustc's mismatched-types error at the annotation |
 | A bare `node!(…).scoped();` | the `#[must_use]` lint: "a scoped node lives only while its handles do; bind this one" |
+| A bare `x.accessor();`, `x.setter();`, `x.try_get();` or `x.changes();` | the `#[must_use]` lint: "an accessor dropped at once anchors and lets go of the node for nothing", "a setter dropped at once anchors and lets go of the node for nothing", "a read has no effect; use the value or drop the call" or "a stream does nothing unless polled" |
 | Moving a captured handle out of an async source block | rustc's mismatched-types error, `&SourceNode<K>` found, with its suggestion to clone (4.2) |
+| A dependency's read taken as the value where a `Ref` can stand, as in `let n: u32 = count.get();` or `double(count.get())` | rustc's mismatched-types error at the read, `Ref<u32>` found, with its suggestion to dereference it, as outside `node!` (3.1) |
 | A key whose type is not `Hash + Eq + Send + Sync + 'static` | "`T` cannot be a node key", labelled "used as `key` here" on the key expression or the closure's body, noting that a key must be `Hash + Eq + Send + Sync + 'static`, like a `HashMap` key shared across threads. rustc shows this `KeyValue` message once per key. |
 | An `async` or `move` key closure | "a `key` closure names variables in scope and runs at once; write it without `async` or `move`" |
 | A key-closure parameter that is not a plain identifier, or one named twice | "`key` parameters name variables in scope by plain identifiers, each once" |
@@ -554,7 +654,28 @@ Each of these inputs gets a dedicated message instead of a generic parse or trai
 | An attribute on the body's closure or async block | "node! does not carry attributes on its closure or block over; put them on the enclosing statement" |
 | `yield` inside a macro call in a body, such as `select!` | "node! cannot see a `yield` inside a macro call such as `select!`; yield what the macro returns, after it" |
 | A name starting with `__lithia` | "names starting with `__lithia` are node!'s own" |
+| `emit` of a name that is not one of the node's outputs | "`x` is not an output of this node", noting the outputs it has |
+| `emit` in a body that declares no outputs, inside or outside a macro call there, or `lithia::emit!` anywhere | "`emit` writes a node's outputs and works only in the body of a node! that declares them"; `emit { … }` written outside any `node!` is rustc's "cannot find struct" |
+| An output named twice in its list, or twice in one `emit` | "output `x` is named twice" |
+| Braces after `\|x\| name` that hold what only a struct literal can | "a struct literal returned from a body is written in parentheses: `\|x\| (name { … })`" |
+| An output without `init` whose type has no `Default`, unless a source host-node's synchronous body is seen to emit it | "this output may be read before it is emitted, and `T` has no `Default`", at the output, labelled "add `init: …` to its options" |
+| `key` on a node with outputs or fields | "`key` does not apply to a node with outputs or fields yet" |
+| `yield` in a body with outputs | "a body with outputs emits; `yield` is for a body without them", at the `yield` |
+| Options given with a node as the value | "options apply to a node `node!` makes; a node given as the value is that node, with its own options" |
+| A node of fields given a body | "a node of fields has no body of its own; declare outputs to give it one: `node!((a, b) { … })`" |
+| A field naming a field after it | rustc's "cannot find value" at the name: a field sees only the fields before it |
 | A capture that is not `Send + Sync + 'static` | "`T` is captured by a node! body but is not `Send + Sync + 'static`", labelled "captured here", noting `Arc` for `Rc` and `Mutex`, `RwLock` or an atomic for `RefCell` and `Cell`. rustc shows only this message. |
+| A field named twice | "field `x` is named twice" |
+| In an output's braces, an unknown option, a repeated one, `equals` beside `no_equals`, or an option given a value of the wrong form | "`x` is not an output's option here; an output takes `init: …`, and `equals: …` or `no_equals`, once each" |
+| Where an output's name is expected, anything but a name | "expected an output's name, its options in braces: `name { init: … }`" |
+| A parameter list never closed by `\|` | "expected `\|` after the dependencies" |
+| `emit` with `..` | "`emit` names the outputs it writes; it takes no `..`" |
+| `emit` with a tuple member | "`emit` names outputs" |
+| A `flavor` other than `"multi_thread"` or `"current_thread"` | "flavor is \"multi_thread\" or \"current_thread\"" |
+| A `start_paused` that is not `true` or `false` | "start_paused is a bool" |
+| `worker_threads` with the `current_thread` flavor | "worker_threads needs the multi_thread flavor" |
+| An attribute argument that is not `name = value` | "expected `flavor = \"…\"`, `worker_threads = N` or `start_paused = bool`" |
+| `start_paused = true` without `flavor = "current_thread"`, where tokio cannot pause time | "start_paused needs `flavor = "current_thread"`" |
 
 ### 4.7 Keyed creation
 
@@ -567,26 +688,27 @@ A keyed `node!` looks its key up before it creates anything, and compares the ca
 
 ## 5. Node model
 
-Every node always holds exactly one value, plus a unique id, a phase word its status derives from, and its graph edges. The record (`Node<K>`, `crates/lithia/src/graph/node.rs`) splits into a type-erased header, which the scheduler works on, and the typed value, body and comparator. The value sits in a cell behind a reader-writer lock, held only to clone or swap the `Arc`, so a write costs the same however many threads have read; the body is empty for source nodes and taken at disposal. The header holds:
+Every node holds exactly one value, plus a unique id, a phase word its status derives from, and its graph edges. The record (`Node<K>`, `crates/lithia/src/graph/node.rs`) splits into a type-erased header, which the scheduler works on, and the typed value, body and comparator. The value sits in a cell behind a reader-writer lock, held only to clone or swap the `Arc`, so a write costs the same however many threads have read; a value of one of the 14 primitive types lives in an atomic word instead, and a value of at most 1 KiB that no reader holds is replaced or overwritten in place (11); the body is empty for source nodes and taken at disposal. The header holds:
 
 - identity: the `NodeId`, the writer identity it writes under (its id, or its lineage if a run created it, 7.4), its site, its creator for diagnostics, its kind and value type, and its key;
 - state: the stamp of its last change or reflow, the phase bits (`PENDING`, `FAILED`, `GHOST`), its failure, the id of its current run, and for an async source block the run id its block runs under;
 - edges: its parents, held strongly, with a sorted id list that numbers them; the writers that may write it and the targets its body may write, both weak; and the generation that holds it, by its creator, weakly;
 - lifetime: its anchor and capture counts, support's self-reference, the scoped flag, a block's lease, and whether support let go of it while it lives (10.1);
-- its shape (`batches`, `resilience`, `disposed`), its runtime and scope, its `changes()` channel and its rerun-rate window;
+- its shape (`batches`, `resilience`, `disposed`), its runtime and scope and its `changes()` channel;
 - a write lock that serialises writers, and the scheduling lock (11.4).
 
 The scheduling lock guards the node's scheduler record:
 
-- entries: one per epoch the node is framed in and no run has taken, in epoch order, each with its waiting set (the releases each parent still owes it, counted per parent), the writer set of the chains that reached it (7.4), the newest change stamp a release carried, the stamp to hand on when it settles, and its flags: a first run, a reflow or a forced run is due, the writer check cut it, it is runnable;
+- entries: one per epoch the node is framed in and no run has taken, in epoch order, each with its waiting set (the releases each parent still owes it, counted per parent), the writer set of the chains that reached it (7.4), the newest change stamp a release carried, the stamp to hand on when it settles, and its flags: a first run, a reflow or a forced run is due, the writer check cut it, it is runnable; whether its children were counted for its release (framed, or opened by an uncounted release, 7.2), and the written node at the head of the chain it came by (origin);
 - the run slot: the run in flight and each epoch it serves, with that epoch's writer set, its open tokens, whether the children were released, and the stamp to hand on; whether the run must restart once it has stopped, and whether it is a replacement still protected (7.3);
 - the epochs a superseded run served, handed to the next run; whether a run task is queued; whether the node is still unseeded (7.1); the stamp when its last run started;
 - its subscribers, weakly and by id; what its runs created, held strongly as the generation, with its keyed nodes and the holdover apart (10.1), and weakly for `settled`; the nodes it wrote without an edge, for `settled` (11.3);
-- the creations it gates (7.2), the epochs whose writes its next run leaves alone (7.4), and the flags `closed` (10.4), releasing a stopped run's generation, and failed through its parents (9.2).
+- the creations it gates (7.2), the epochs whose writes its next run leaves alone (7.4), and the flags `closed` (10.4), releasing a stopped run's generation, and failed through its parents (9.2);
+- its rerun-rate window (12); the count of epochs that became ready while it waited under `batches = WHOLE` (7.2); on the root of a chain, whether it is solo and the waves of its unframed writes (7.2, Framing); the trial deletion that claimed it and what its settling left for the trial (10.1); and whether it has registered as a writer on its targets (10.1).
 
-Each handle is a strong reference to its node plus a count saying whether it is internal (4.2), and, for a handle a `move` body took over, the expansion's lease: outside handles count in `anchors`, internal ones in `captured`, a leased one in `captured` until its lease ends and in `anchors` after, and only a drop of the last anchoring handle starts a sweep (10.1). Each epoch also records the writes runs delivered into it, as writer and written node, for cut reruns (7.4).
+Each handle is a strong reference to its node plus a count saying whether it is internal (4.2), and, for a handle a `move` body took over, the expansion's lease: outside handles count in `anchors`, internal ones in `captured`, a leased one in `captured` until its lease ends and in `anchors` after, and only a drop of the last anchoring handle may settle the node (10.1). Each epoch also records the writes runs delivered into it, as writer and written node, for cut reruns (7.4).
 
-A starting run takes every runnable entry into its run slot, so an entry and a served epoch never coexist for one epoch: at any time a node owes its children at most one release per epoch (7.3).
+A starting run takes every runnable entry into its run slot. An entry may open for an epoch a run still owes (7.2, Framing); when it settles, the run takes over its release, so at any time a node owes its children at most one release per epoch (7.3).
 
 ### 5.1 Identity and site
 
@@ -596,7 +718,7 @@ For diagnostics, a node also points at its `Site`, one static per macro call sit
 
 ### 5.2 Value
 
-A value is never missing. Source nodes start with their value, derived and async source nodes with `init` or `K::default()`. `()` is a real, zero-sized value, so an effect without a return value can still be a parent.
+A value is never missing. Source nodes start with their value, derived and async source nodes with `init` or `K::default()`, and an output not yet emitted holds its `init` or its type's default (3.7). `()` is a real, zero-sized value, so an effect without a return value can still be a parent.
 
 ### 5.3 Status
 
@@ -604,10 +726,12 @@ Status derives from the phase bits in priority order: `GHOST`, then `FAILED`, th
 
 | Status | `get()` returns | Entered when | Left when |
 | --- | --- | --- | --- |
-| `Ready` | the latest item | a synchronous source node is created, a run produces an item or ends without one, or the node is disposed under `disposed = MASK`, for good | a new run starts, a run panics, or the node is disposed |
+| `Ready` | the latest item | a synchronous source node is created, a run produces an item or ends without one, the node is restored after its parents recover (9.2), or the node is disposed under `disposed = MASK`, for good | a new run starts, a run panics, its parents fail it (9.2), its runtime shuts down (11.3), or the node is disposed |
 | `Pending` | the latest item | a derived or async source node is created, a run starts, including on a failed node, or the node is disposed under `disposed = PEND`, for good | the run produces an item, ends or panics, or the node is disposed |
-| `Failed` | the latest item before the failure | a run panics, its parents fail it (9.2), or the node's runtime has shut down (11.3) | a new run starts, or the node is disposed |
+| `Failed` | the latest item before the failure | a run panics, its parents fail it (9.2), or the node's runtime has shut down (11.3) | a new run starts, a write to a source node clears it (6.1), its parents recover without a run (9.2), or the node is disposed |
 | `Ghost` | panics; `try_get` returns `Err(Ghosted)` | the node is disposed under `disposed = FAIL` | never |
+
+An output reports its host-node's status, except that an output of a host-node otherwise `Ready` is `Pending` until it is first emitted a value its `equals` finds different from its `init` (3.7).
 
 ## 6. Writes and batching
 
@@ -617,6 +741,7 @@ A write is visible to every read immediately; only the reruns it causes wait for
 
 - `set`, `update` and `modify` take the node's write lock, store the new value and record the node as changed in the current batch. A write to a source node is a run whose only item is the new value, so it supersedes, and is superseded, like any other run (7.3). It also clears a failure the node carried, such as one left by a panicked async block.
 - `yield` does the same for a derived node's own value (3.6), but never makes the node a writer (7.4).
+- `emit` does the same for a node's outputs: an item naming the outputs it writes (3.7). A write to a source output changes that output alone and supersedes nothing: the host-node's body keeps running, its next emit of the output replaces the written value, and of a write and an emit the later to commit is kept (3.7).
 - `update(|old: &K| -> K)` runs its closure synchronously on the caller's thread, so the closure needs neither `'static` nor `move`.
 - `modify(|v: &mut K|)` does the same through a mutable reference: it clones the current value, runs the closure on the copy and publishes the copy. Reads may begin at any moment, so the copy cannot be skipped; for large values a persistent collection (such as the `im` crate) makes it cheap.
 - Any lithia write inside an `update` or `modify` closure, or inside an `equals` comparator, panics, through a thread-local flag, and so do `lithia::reflow` and `lithia::dispose`. Otherwise two threads updating A and B in opposite nesting order would deadlock on each other's locks. Reading nodes and creating nodes are allowed there.
@@ -627,12 +752,12 @@ A write is visible to every read immediately; only the reruns it causes wait for
 
 ### 6.2 Batch boundaries
 
-1. The end of a poll. In tasks started by `lithia::spawn`, `#[lithia::main]` or `#[lithia::test]`, everything done during one poll forms a batch, delivered when the poll returns. In practice, a batch is everything between two `.await`s that suspend.
+1. The end of a poll. In tasks started by `lithia::spawn`, `#[lithia::main]` or `#[lithia::test]`, everything done during one poll forms a batch, delivered when the poll returns. A batch is everything between two `.await`s that suspend.
 2. Bodies. Bodies run as lithia tasks, so the same rule applies. A body is polled until it suspends at an `.await` or a `yield`, and each suspension delivers a batch. A run's first poll therefore delivers into the epochs that started the run, and every later poll opens child epochs (7.1). The batch is delivered after the poll returns, including when the poll wrapper caught a panic (9.1), so a body that panics still propagates the writes it made (Case AE).
 3. `lithia::flush()`. Delivers the current batch at once; inside a body, as one child epoch per epoch the run serves (11.3).
 4. Blocking work. A `lithia::spawn_blocking` closure collects its own batch, delivered when it returns: inside a body whose run is still in flight, as child epochs of the epochs the run serves, with the run's writer set; otherwise as an outside batch in the caller's scope. Nodes it creates go into its run's generation while the run's node lives, and get no creator once the node is closed or gone (10.1).
 
-Tasks that lithia did not start, such as a plain `tokio::spawn` or a `#[tokio::main]` entry task, have no poll boundary lithia can see. There, each write forms its own batch: still correct, just less batched. A node creation made inside an `update` or `modify` closure or an `equals` comparator is delivered when the closure returns, never while the write lock is held. Guarantees that rely on one batch, such as the single run in Case A, then need `lithia::spawn` or the lithia attributes. Writes made this way from inside a body also carry no writer set (7.4).
+Tasks that lithia did not start, such as a plain `tokio::spawn` or a `#[tokio::main]` entry task, have no poll boundary lithia can see. There, each write forms its own batch: still correct, less batched. A node creation made inside an `update` or `modify` closure or an `equals` comparator is delivered when the closure returns, never while the write lock is held. Guarantees that rely on one batch, such as the single run in Case A, then need `lithia::spawn` or the lithia attributes. Writes made this way from inside a body also carry no writer set (7.4).
 
 ### 6.3 Explicit postponement
 
@@ -699,19 +824,19 @@ Each node has a phase word, which says among other things whether a run is in fl
 
 One obligation per epoch. A node owes its children at most one release per epoch for its runs: an open entry, or a run holding that epoch unreleased; an entry opened while the run still owes the epoch hands its release to the run. This is what keeps a join glitch-free when a writer is framed again in an epoch its run already serves (Case T). A source node owes one release per delivery that writes it. A release is under way from the moment it is gathered until each child has it, and the node may be framed again in the epoch meanwhile, so a child counts in its entry the releases each parent owes it and is ready once it has them all, keeping the newest change any carried. A counted release reaches exactly the children its framing counted (11.4); an uncounted one is described under Framing.
 
-- Framing. When a node changes, each subscriber opens an entry for that epoch that waits on it, and so on downstream, so a diamond's join waits for both paths. When framing reaches a node that already has an entry for the epoch, it sets that parent's bit and stops: the node's subtree is framed already. A node whose run still owes the epoch opens an entry but frames no further, since its children already wait on it. The whole downstream region of a batch is framed before anything in it is released, except below a solo source, one with no node below it that has two parents or `batches = WHOLE`. An outside batch that only writes (no reflow, creation, rerun or keyed refresh in it) does not frame its writes to solo sources. Each such write records a wave on its source, and its release is uncounted, since no entry counts on it. The releases alone order the region, because each of its nodes has one parent and none can be reached except through the source. A framing walk that meets an entry or a run opened by an uncounted release frames on below it and decides that entry again. A node linked under a source whose write is still under way, or a seed landing in the region in that epoch, frames the write again from the source first (Case N), and the write then stands as if it had been framed. The wave stays recorded on its source until its epoch settles. A node with two parents, or with `batches = WHOLE`, ends the cut-off of its parents' sources for later writes.
-- Releasing. Every release names the epoch it serves and carries a change stamp: the parent's version if it changed, the stamp of a reflow, or 0. A counted release reaching a child with no entry in that epoch, or owed nothing by that parent there, is ignored. An uncounted release opens a child's entry in three cases. The change it carries is newer than the start of the child's last run. Or the change is older than that start, so that run read it, and either a run of the child still owes an epoch or the child's version is newer than the change. Or the child's resilience sees its parents' failures (9.2). In every other case the release is ignored. So an equal value stops at the first node, and so does a child whose last run read the change and kept its value. Of a release from a node with ports, a child takes only the change of the ports it reads (7.6).
+- Framing. When a node changes, each subscriber opens an entry for that epoch that waits on it, and so on downstream, so a diamond's join waits for both paths. When framing reaches a node that already has an entry for the epoch, it sets that parent's bit and stops: the node's subtree is framed already. A node whose run still owes the epoch opens an entry but frames no further, since its children already wait on it. The whole downstream region of a batch is framed before anything in it is released, except below a solo source, one with no node below it that has two parents or `batches = WHOLE`. An outside batch that only writes (no reflow, creation, rerun or keyed refresh in it) does not frame its writes to solo sources. Each such write records a wave on its source, and its release is uncounted, since no entry counts on it. The releases alone order the region, because each of its nodes has one parent and none can be reached except through the source. A framing walk that meets an entry or a run opened by an uncounted release frames on below it and decides that entry again. A seed (7.1) opens its node's entry, then frames the node's children: no step decides that entry until the seed has framed them, so a run that another delivery or a cut writer's rerun starts on the node never releases a child before the child waits on it, which would leave the epoch, and `flush`, waiting for ever. A node linked under a source whose write is still under way, or a seed landing in the region in that epoch, frames the write again from the source first (Case N), and the write then stands as if it had been framed. The wave stays recorded on its source until its epoch settles. A node with two parents, or with `batches = WHOLE`, ends the cut-off of its parents' sources for later writes.
+- Releasing. Every release names the epoch it serves and carries a change stamp: the parent's version if it changed, the stamp of a reflow, or 0. A counted release reaching a child with no entry in that epoch, or owed nothing by that parent there, is ignored. An uncounted release opens a child's entry in three cases. The change it carries is newer than the start of the child's last run. Or the change is older than that start, so that run read it, and either a run of the child still owes an epoch or the child's version is newer than the change. Or the child's resilience sees its parents' failures (9.2). In every other case the release is ignored. So an equal value stops at the first node, and so does a child whose last run read the change and kept its value. Of a release from a node with sub-nodes, a child takes only the change of the sub-nodes it reads (7.6).
 - Running. When an entry's waiting set empties, the node becomes runnable for that epoch if a release in it carried a change stamped later than the start of the node's last run; anything stamped earlier was already visible to that run (11.4, step 5). A new node's first run, a reflow and a forced rerun (a disposed parent, a cut writer's rerun, a node recovering from failed parents after a change) are runnable whatever the stamps say. All entries runnable at once coalesce into one run, which takes over their entries (7.3). Every release, and every seeding of a first run or a refresh, first applies the writer check (7.4): a node whose writer identity already wrote on the chain in that epoch is not released to run (Case P).
 - Settling unchanged is the only other way an entry closes: the node closes it and releases its subscribers for that epoch, passing on any stamp it carries, with its own version unchanged. If the node's run still owes that epoch, the entry instead hands its writer set and stamp to the run, which releases once (7.3). An entry whose change is older than the start of the node's last run, which therefore read it, is not settled while that run has not released: it joins the run, which releases its epoch with its first item or when it ends, so `flush` and `defer` wait for the value that includes the change. If that run was superseded and has handed its epochs over, the entry joins the handover, and the successor releases it. Once the run has released, the entry settles with the node's current version as its stamp, so its subscribers test the change in turn. A body reads its parents while it runs, so a run may read a change stamped after it started. An entry that a run takes over or joins, and whose change is older than the node's version, therefore releases with at least that version. A rerun that computes an equal value then still reaches the subscribers that have not run on the value that read the change. An entry settles unchanged in three situations:
   - no release in the entry carried a newer change, so equal values and runs that produced nothing stop there (Case R);
-  - the writer check refuses the node (Case T). This records nothing, so a later real change still runs it, while a batch that merely frames it never does;
+  - the writer check refuses the node (Case T): the node is a cut writer, and reruns once the epoch has settled, leaving alone what it wrote there (7.4);
   - the node can no longer run, because it was freed or disposed, its weak reference cannot be upgraded at release, or its runtime has shut down, including when its run is aborted for one of these reasons.
 - During a run. Framing never disturbs a run in flight: a later epoch simply opens its own entry. Only when an entry becomes runnable with a change, a first run or a forced rerun while a run is in flight is that run superseded (7.3, item 4), and the new run serves the runnable entries together with the old run's, so a restart never reads a half-propagated join. This holds whichever epoch the entry belongs to. An entry runnable only for a reflow does not supersede: it waits for the run in flight to end. Nor does any entry while the run in flight is a replacement that has produced no item yet (7.3, item 4).
 - Resilience. A parent entering `Failed` fails each child whose resilience now gives way, without running it. A parent leaving `Failed` is a status change that only children under `resilience = PARTIAL` or `NONE` see: each such child whose parents no longer fail it reruns if it never ran or a parent's version is newer than the start of its last run, and is otherwise restored, unchanged, to its last value; its own such children recover the same way (9.2, Case BT).
 - Creator order. A node its creator holds (10.1) does not start a run while the creator may still replace or keep it: while the creator has an entry it has not decided, a run it is about to start or restart, or a run under way that has not yet reclaimed the node. The node waits, registered with its creator, and starts again once the creator has settled, started, ended or let go of it. A node let go of with nothing left that can reach it, no anchor, capture or child, does not start the run its own task kept it alive for. So an old child never runs once more on the input that replaces it, a superseded run's creations wait for the restart that lets go of them, and a keyed child runs only with the captures its creator gives it (Case BR). The order holds for every creator the epoch has reached when the child's run would start; a creator reached only later, through a write made during the epoch, cannot stop a run already under way. A run under way does not hold back what it created or reclaimed, so a body can await its own creations.
 - `batches = WHOLE`. Such a node starts no run while one of its entries waits: the last epoch that reached it to become ready, to settle or to join a handover starts one run that serves them all (8, Case BV). Once 64 epochs have become ready while it waits, it runs on them as under `batches = PARTIAL`, and warns once per site (12); the count restarts with each run, and when the node has no entries.
 - `lithia::reflow` raises the node's version when it is called and starts one more run after any run in flight, without superseding it. A derived node reruns; a source node has no body, so it re-emits its value: its children are released with the reflow's stamp. In both cases the node's children rerun even when `equals` judges the new item equal; a source node's reflow sends nothing to `changes()`.
-- Generations. Deciding a node's next run with no run in flight releases its generation (10.1); the release's drops, then its sweep, happen after the step's releases and before its spawns, so an idle old child decided in the same step is freed before its task exists.
+- Generations. Deciding a node's next run with no run in flight releases its generation (10.1); the release's settling, then its drops, happen after the step's releases and before its spawns, so an idle old child decided in the same step is freed before its task exists.
 - Ties are broken in `NodeId` order.
 
 ### 7.3 Runs and items
@@ -719,8 +844,8 @@ One obligation per epoch. A node owes its children at most one release per epoch
 1. A node released to run (7.2) starts a run on the runtime where it was created (11.3), taking over its runnable entries, together with any epochs a superseded run handed over, and recording them as the epochs it serves (5). The start releases whatever its node's generation still holds (10.1). Every run is a stream of items: a body without `yield` produces its return value; a generator produces one item per `yield`, and each `yield` also ends the run's current poll (3.6). An async body may also suspend at any `.await`.
 2. Items produced before a run's first `yield` or suspension belong to the epochs it serves. At that moment the worker running it delivers the poll's batch into those epochs, framing the downstream region of its writes (7.4, 11.4), and releases every node waiting on it, except in an epoch where the node has meanwhile opened an entry: that entry then owes the release and inherits the run's stamp and writers (7.2). A changed item raised the node's version; a run that produced nothing, or only values `equals` judged equal, leaves the version unchanged, so its children see no change. The run closes its entries once it has ended or is suspended (7.1), and keeps their writer sets until it ends (7.4). A run that ends at its first poll ends before the releases its poll gathered are carried out (11.4, step 6), so another thread may find its node idle, with no run in flight, while its release is on the way. Its epoch stays open until the release has reached the children, so `flush` does not return meanwhile.
 3. Items produced later arrive in a later delivery, which opens child epochs (7.1). The node's own new item is framed and released there like a write, with the writer set of the epoch each child descends from, which does not include the node itself.
-4. Supersession. When a new run of a node is due while one is in flight, because an entry became runnable (7.2) or a source node was written (item 5), the old run is superseded: lithia sets its cancel flag and wakes it. An async run is aborted when its current poll returns; a synchronous one is left to return and its result is discarded. Every item checks the cancel flag and the run counter under the write lock, so a superseded run can never publish an item. A run's control, which holds its cancel flag, may be passed on to the run that follows it on the same fast path (11.4, step 4), but only once nothing else refers to it. Its cancel flag is reset before the next run publishes it, so a superseded run's flag never reaches its successor. An item published before the run was superseded keeps its stamp: the run that takes over the epochs releases with it, so the children see the change even if the new item is equal, and a later item is delivered as usual. The batch of the old run's last poll is still delivered, so writes it made stay applied, as after a panic (9.1). The epochs the old run served pass to the new run, which starts once the old one has stopped; what the old run created stays in its generation until then, and is released before the new run is spawned. A new run that took over a superseded run's epochs is protected until its first item: an entry that becomes runnable meanwhile does not supersede it, but waits, coalescing with any later ones, and supersedes it at that item, which for a generator is its first `yield`, or runs after it ends. A node under input faster than its body therefore still publishes, at most one input behind, and a generator that never ends is supersedable again once it has yielded (Case BS). While a protected run finishes, its creations run on newer input like any node, and the run after it decides them: holding them back could deadlock a body that awaits its own creation. Other sections refer to this rule rather than restating it.
-5. A write to a source node is a run that produces the written value as its only item and finishes at once; an equal write is no run at all (6.4). An async block or generator feeding a source node is a run like any other, so a later write supersedes it by item 4 (section 8), and its generation is released once it has stopped (Case AQ).
+4. Supersession. When a new run of a node is due while one is in flight, because an entry became runnable (7.2) or a source node was written (item 5), the old run is superseded: lithia sets its cancel flag and wakes it. An async run is aborted when its current poll returns; a synchronous one is left to return and its result is discarded. Every item checks the cancel flag and the run counter under the write lock, so a superseded run can never publish an item. A run's control, which holds its cancel flag, may be passed on to the run that follows it on the same fast path (11.4, step 4), or kept by the thread for the next run it starts, but only once nothing else refers to it. Its cancel flag is reset before the next run publishes it, so a superseded run's flag never reaches its successor. An item published before the run was superseded keeps its stamp: the run that takes over the epochs releases with it, so the children see the change even if the new item is equal, and a later item is delivered as usual. The batch of the old run's last poll is still delivered, so writes it made stay applied, as after a panic (9.1). The epochs the old run served pass to the new run, which starts once the old one has stopped; what the old run created stays in its generation until then, and is released before the new run is spawned. A new run that took over a superseded run's epochs is protected until its first item: an entry that becomes runnable meanwhile does not supersede it, but waits, coalescing with any later ones, and supersedes it at that item, which for a generator is its first `yield`, or runs after it ends. A node under input faster than its body therefore still publishes, at most one input behind, and a generator that never ends is supersedable again once it has yielded (Case BS). While a protected run finishes, its creations run on newer input like any node, and the run after it decides them: holding them back could deadlock a body that awaits its own creation.
+5. A write to a source node is a run that produces the written value as its only item and finishes at once; an equal write is no run at all (6.4). An async block or generator feeding a source node is a run like any other, so a later write supersedes it by item 4 (section 8), and its generation is released once it has stopped (Case AQ). A host-node is the exception: a write to it or to one of its outputs changes the value it writes and stops no body (3.7 rule 4).
 
 ### 7.4 Writes during propagation
 
@@ -748,33 +873,38 @@ Only nodes that already wrote on the chain are skipped. A pure node inside a loo
 
 Scheduling ties are broken in `NodeId` order, which is topological; between nodes that neither depend on nor created one another, that order is unspecified (5.1). Whether a write joins, restarts or reruns a subscriber depends on timing. Concurrent runs may also observe each other's writes, from the moment they are made (8). Which writer of a cycle is cut may depend on timing, but every cut writer reruns on the settled values (7.4), so a cycle's final values do not. Outside lithia tasks, how far a top-level node's first run gets before support frees an unreachable node depends on timing; the first-run warning reports one that had not got under way (10.1, 12). All of this is accepted.
 
-### 7.6 Ports
+### 7.6 Outputs and sub-nodes
 
-Ports serve crates built on lithia, lithion's cells first among them, and are not part of lithia's public API (3): `node!` takes them only through its hidden `__layer` option, which hands the node's options to a function from such a crate. A node with ports has 1 to 62 value ports and, in place of `equals` (6.4), a diff that names the ports in which a new value differs from the old one; naming none means equal. Each port keeps the stamp of the last change that named it (11.4, step 5), so the node's version is the newest of its value ports' stamps.
+A host-node's outputs (3.7) are its sub-nodes, kept in the host-node: it holds one value, with a change stamp for its own value and one per output, each output's value in a cell of its own, and an output's handle is the host-node's with the output's index. Each change stamp is the stamp of the last change that named what it stamps, an output or the host-node's own value (11.4, step 5), so the node's version is the newest of its change stamps. An `emit`, or a write to a source output, names the sub-nodes it writes, and only those are compared, each by its output's `equals` (6.4); a write of the whole value is compared by a diff that names the sub-nodes in which it differs, and naming none means equal. A diff names only the node's own sub-nodes: a bit it names past them changes no sub-node, and no reader runs for it. A node has at most 62 change stamps, so a host-node's outputs past the 60th share its last (3.7 rule 6). Crates built on lithia also reach sub-nodes directly, through `node!`'s hidden `__layer` option and an access module (below).
 
-- Reads. A child reads a set of ports of each parent with ports: those its crate names for that dependency, or else every value port. A parent without ports it reads whole.
-- Filtered releases. A release from a node with ports is framed, counted and owed as in 7.2 and carries the same stamp. A child takes the newest stamp among the ports it reads, capped at the release's stamp. It takes nothing if that stamp is older than the release's and no newer than the start of its last run, which therefore read it. So a child runs for a change of a port it reads and for no other. An entry whose releases carried only changes of other ports settles unchanged, so `flush` and `defer` never wait for the readers of ports a batch left unchanged, and a join of readers of different ports stays glitch-free. A child recovering from failed parents (9.2) tests the stamps of the ports it reads the same way.
-- Reflow. `lithia::reflow` of a node with ports stamps every value port, so every reader reruns.
-- Reserved ports. A node with ports also has two reserved ports, status and failure, which tell its children its status (5.3) and its `Failure` as they were last told. Whenever the node releases its children, for a write, an entry settling, a run releasing its epochs or ending, or its disposal, it compares its status with the one last told. Each reserved port whose content changed takes a new stamp, and the release carries at least that stamp. Only children that read a reserved port see such a change: every other child reads value ports alone, so a change of status reruns no reader of the value. A node is told `Pending` only while a run that has released its epochs is still under way, suspended or between items, never while a synchronous run passes through. A ghost is told what its status reports (10.5). A reader of a reserved port is still failed through its parents under `resilience = PARTIAL` or `NONE` (9.2), like any child.
-- Access. A crate built on lithia reaches ports through a module of its own, `__<crate>_access_<hash>`, compiled only with lithia's Cargo feature `<crate>-access` and hidden from the documentation. The hash is that of the outline of the module's surface: its public items, their doc comments and the values of its constants. Any change to that surface renames the module, so a crate that names the old one fails to compile; `lithia::__<crate>_access!("<hash>")` imports the module as `lithia_access`, or fails naming both hashes. lithion's feature is `lithion-access`. Ports and these modules are exempt from semantic versioning (README).
+- Reads. A child reads some of each parent's sub-nodes: the outputs it depends on (3.7), the host-node's own value where it names a host-node itself, those its crate names for that dependency, or else every sub-node and the host-node's own value. A parent without sub-nodes it reads whole.
+- Filtered releases. A release from a node with sub-nodes is framed, counted and owed as in 7.2 and carries the same stamp. A write to a source node that no async block or generator feeds goes further: it frames and releases only the children that read a sub-node it changed, when it is first framed and when it is framed again (7.2), so a reader of other sub-nodes is not visited at all. A write to any other node with sub-nodes tells its status (Status stamps) and reaches every child. A child takes the newest change stamp among the sub-nodes it reads, capped at the release's stamp; for a child that reads all of the parent's values, that is the parent's version. It takes nothing if that stamp is older than the release's and no newer than the start of its last run, which therefore read it. So a child runs for a change of a sub-node it reads and for no other. An entry whose releases carried only changes of other sub-nodes settles unchanged, so `flush` and `defer` never wait for the readers of sub-nodes a batch left unchanged, and a join of readers of different sub-nodes stays glitch-free. A child recovering from failed parents (9.2) tests the change stamps of the sub-nodes it reads the same way.
+- Reflow. `lithia::reflow` of a node with sub-nodes moves every change stamp, so every reader reruns.
+- Status stamps. A node with sub-nodes also has two status stamps, status and failure, which tell its children its status (5.3) and its `Failure` as they were last told. Whenever the node releases its children, for a write, an entry settling, a run releasing its epochs or ending, or its disposal, it compares its status with the one last told. A source node that no async block or generator feeds is `Ready` until its disposal, so its writes compare nothing, and a status of the kind last told, other than `Failed`, is found unchanged without taking the lock that keeps what was told (11.4, step 1). Whichever of the two changed takes a new stamp, and the release carries at least that stamp. Only children that read a status stamp see such a change: every other child reads values alone, so a change of status reruns no reader of the value. A node is told `Pending` only while a run that has released its epochs is still under way, suspended or between items, never while a synchronous run passes through. A ghost is told what its status reports (10.5). A reader of a status stamp is still failed through its parents under `resilience = PARTIAL` or `NONE` (9.2), like any child.
+- Access. A crate built on lithia reaches sub-nodes and status stamps through a module of its own, `__<crate>_access_<hash>`, compiled only with lithia's Cargo feature `<crate>-access` and hidden from the documentation. The hash is that of the outline of the module's surface: its public items, their doc comments and the values of its constants. Any change to that surface renames the module, so a crate that names the old one fails to compile; `lithia::__<crate>_access!("<hash>")` imports the module as `lithia_access`, or fails naming both hashes. The one such module is lithion's, behind `lithion-access`; lithion's design concluded without a crate, and the module stays while a crate built on lithia needs sub-nodes beyond outputs. Sub-nodes beyond outputs and these modules are exempt from semantic versioning (README); outputs are not.
 
 ## 8. Pending, async and generators
 
-Every run is asynchronous in principle; a synchronous body is simply one that resolves at once. A pending node never blocks the graph: it keeps its latest item, its children run on that item, and its next item starts a child epoch (7.1).
+Every run is asynchronous in principle; a synchronous body is one that resolves at once. A pending node never blocks the graph: it keeps its latest item, its children run on that item, and its next item starts a child epoch (7.1).
 
 - A node is `Pending` from the start of a run until the run produces an item or ends. Readers and children keep using the latest item meanwhile.
 - A run releases its children at its first `yield` or suspension, so they run optimistically on the latest item (7.1, 7.3).
 - A write cycle stops at the first writer that would run twice on one chain. An async node that does not write is not a writer, so it reruns once and its value catches up.
 - Supersession: works as in 7.3, item 4, so a node whose input outpaces its body still makes progress: the run that replaced another finishes, or yields its first item, before new input replaces it (Case BS).
 
-**Async source nodes (`node!(async { … })`)**
+**Async source nodes (`node!(async { … })`, `node!(fetch_user(7))`)**
 
-- An async block or generator is the source node's first run (3.6). The run is registered when the node is created, so the node is `Pending` from that moment, with `init` or `K::default()`, until the run produces an item; a panic marks it `Failed`.
+- An async block or generator is the source node's first run (3.6), and so is the future of an async function named by `node!`, or a future given as the value (3.1). Such a future is built at the call site as an ordinary value: it gets no automatic capture and owns what it uses. The run is registered when the node is created, so the node is `Pending` from that moment, with `init` or `K::default()`, until the run produces an item; a panic marks it `Failed`.
 - Every write starts a new run (7.3, item 5), so a write supersedes the block by the ordinary rule, even before the block has started: the block is aborted, or never starts, and any late items are discarded (Case G). A single write therefore stops a source fed by a stream for good. An equal write is no run, so it leaves the block running (6.4).
 - The block gets the same automatic capture as closure bodies, and sees its captures by reference (4.2). Its task holds the node only weakly, like every run, so the block lives by its handles, children and captures, exactly like a plain source node (10.1); a discarded one is freed before it runs (Case AN). What the block creates is held by its run's generation, and released once a write has superseded the block and it has stopped (Case AQ).
 - A keyed async source block reclaimed with a changed capture restarts in place: its running block is aborted, late items are discarded, and the new block runs as the node's next run, under the run id `block_run` records (10.1, Keyed nodes; Case BH).
 - `reflow` on a source node re-emits its current value and raises its version, so its children rerun; it sends nothing to `changes()`, since the value did not change. Unlike a write, it does not supersede an async block or generator that is still running.
 - Because a write is just a run, writable derived nodes (Solid's writable memos) would need no new machinery; they remain out of scope and are on the roadmap (16).
+
+**Outputs**
+
+- A body with outputs publishes each `emit` as its yields would (3.7): a synchronous run all at once at its end, an async one as it goes. The node is `Pending` from a run's start until its first item, and an output also until it is first emitted.
+- A source node with outputs whose body is an `async` block runs that block as its first run, as an async source node does; a write to one of its outputs supersedes nothing, unlike a write to an async source node's own value, so the block keeps feeding the other outputs and its next emit of the written one replaces the written value (6.1).
 
 **Generators**
 
@@ -798,7 +928,7 @@ A panicking body puts its node into `Failed`, which behaves like `Pending`: the 
 
 ### 9.1 Panics
 
-- Every run is polled through a wrapper that catches panics (`catch_unwind`). The wrapper catches the panic and marks the node `Failed`, with the panic message and the node's site.
+- Every run is polled through a wrapper that catches panics (`catch_unwind`) and marks the node `Failed`, with the panic message and the node's site.
 - A warning is emitted through `tracing`, with the site and the panic message (12).
 - Only the current run fails its node, as only it publishes (6.4): a run that panics after it was superseded, or after a write stopped its block (7.3), leaves the node as its successor or the write left it.
 - A failed node reruns when a dependency changes or on `lithia::reflow`. A new run clears the failure: the node is `Pending` until the run produces an item, and its children rerun only if that item changed (7.2).
@@ -867,7 +997,7 @@ The line is drawn by syntax, so neither a trailing semicolon nor a generic `K` c
 | --- | --- |
 | A run's generation | the creator's next run is decided, the creator is freed or disposed, or the node is scoped; a keyed node then goes to the holdover instead |
 | A creator's holdover | a run of the creator reclaims the node into its generation, a run ends without being superseded, the creator is freed or disposed, or the node is scoped |
-| Support | a sweep finds that no anchor reaches the node any more, until an anchor's return holds it again (Sweeps, below), or the node is scoped |
+| Support | settling finds that no anchor reaches the node, until an anchor's return holds it again (Counted support, below), or the node is scoped |
 
 Letting go drops one reference. The node is freed only if nothing else holds it: it is never stopped and never made a ghost. `lithia::dispose` stays the one way to stop a node that something still holds.
 
@@ -882,7 +1012,7 @@ A generation is released:
 - at every run start, for whatever the generation still holds; an entry that waits for the run in flight, a reflow, releases nothing;
 - at disposal, which closes the node under its scheduling lock and releases the generation during teardown, and when the creator is freed.
 
-A release drops the generation's references and then sweeps once (Sweeps, below), before the step's spawns; it never warns. A node releasing a stopped run's generation counts as busy until the release is done, so `settled` and `live_nodes` see its result.
+A release takes back each member's creation edge under the creator's lock, drops the generation's references and settles the members once (Counted support, below), before the step's spawns; it never warns. A node releasing a stopped run's generation counts as busy until the release is done, so `settled` and `live_nodes` see its result.
 
 Blocking work started with `lithia::spawn_blocking` keeps a weak reference to its run's node and creates into that node's current generation. A creation whose creator is closed or already freed has no creator: neither a generation nor support holds it, and it lives by its handles. If a handle holds it, it is seeded normally, so its epoch tokens close and `flush` returns; if nothing does, it is freed at once and never runs, with the first-run warning (12) when its creator was freed. A disposed node's body, still running, therefore creates nothing that runs afterwards unless it hands the node to a holder (Case AR).
 
@@ -919,9 +1049,9 @@ Support flows along three kinds of edge:
 - from a run's node to each node in its generation or its holdover, until that holder lets go of it;
 - from a node with a body to each node it captured through a `SourceNode`, `Setter` or `DerivedNode` handle, unless that capture is read-only (4.2), whether or not a run actually writes it.
 
-A node is supported when an anchor reaches it along these edges, with two exceptions for scoped nodes: a scoped node is supported only while it is an anchor itself, and a node that depends on a scoped node with no outside handles, directly or through nodes that have none either, is not supported (10.2). Support is the least fixpoint of this rule, so a cycle that no anchor reaches supports nothing. Support holds every top-level node with parents through a self-reference from its creation until a sweep finds it unsupported. Nodes without parents are never held by support, but they pass it on whenever an anchor reaches them.
+A node is supported when an anchor reaches it along these edges, with two exceptions for scoped nodes: a scoped node is supported only while it is an anchor itself, and a node that depends on a scoped node with no outside handles, directly or through nodes that have none either, is not supported (10.2). Support is the least fixpoint of this rule, so a cycle that no anchor reaches supports nothing. Support holds every top-level node with parents through a self-reference from its creation until settling finds it unsupported. Nodes without parents are never held by support, but they pass it on whenever an anchor reaches them.
 
-In practice:
+For example:
 
 - In the example above, `parent`'s handle is the anchor, so the effect keeps printing for as long as that handle lives, under `#[lithia::main]`, `#[tokio::main]` or any thread that has entered a tokio runtime (Case AI).
 - Support flows only downstream, so nothing a body writes extends its own life. `node!(|local| hits.update(…))` is freed with `local`, however long `hits` lives (Case J), and an effect that only reads `temp` beside a long-lived `clock` gives `temp`'s other watchers nothing (Case AK). A handle a body hands out, into its value, an `Arc`, a task or a channel, is an outside handle and anchors its node like any other (Case AV).
@@ -930,30 +1060,28 @@ In practice:
 - A node that support does not reach, such as an effect whose parents' handles are all gone, is freed when its own handles go, with the first-run warning if its first run had not got under way (Case AU). Outside lithia tasks, how far it got depends on timing, and the warning reports when it had not.
 - A top-level node on long-lived state lives as long as that state: a per-request memo or a per-connection effect runs until it is scoped, disposed or its state goes (Case AT). The unread-memo and growth warnings (12) flag such nodes.
 
-#### Sweeps
+#### Counted support
 
-- Support can be lost when an anchor or an edge goes: a node's last anchoring handle drops, a generation releases nodes, a node is disposed, or a node that may write others is freed. The last trigger matters because a writer held only in memory, by another body's capture or by a child, can go without any of the others.
-- Every operation that drops references, whether a release, a let-go, a disposal or a plain drop, runs in a thread-local operation context. It first drops them, with a node's `Drop` adding its starting points to the context instead of sweeping; then it runs one sweep from every starting point raised, and repeats with whatever that sweep's own let-go raises, until none remain. A release therefore sweeps once, after the released nodes that nothing else holds are gone, and freeing never recurses.
-- A node that support does not hold and that has no outgoing edges needs no sweep, since nothing can lose support through it. This keeps the common case cheap: a nested `node!` that only reads, whose temporary handle drops at the end of its statement.
-- Nor does a node whose last anchor falls while one of its parents is an anchor, as long as no node has been scoped: the parent supports it, so nothing downstream lost support through it. The parent is read after the node's count fell, with a sequentially consistent fence between, so a parent whose last anchor falls at the same moment is raised itself and its sweep, which walks through the node, sees the fall. Only an anchor qualifies, not a parent support holds: a sweep already under way could let go of that parent after passing the node, and nothing would sweep the node again. A drop of a helper's `&x.accessor()`, or of any handle to a node with an anchored parent, therefore takes no lock. The unread-memo warning (12) is checked as the sweep would have.
-- A sweep first checks each starting point by an exact search backward to an anchor, which trusts nothing and gives up after 64 nodes. A starting point that is still supported loses nothing downstream, since support flows only forward, so a temporary anchor on a supported node, such as a helper's `&x.accessor()`, ends its sweep at once.
-- From the starting points that lost support, or whose check gave up, the sweep walks downstream, stopping at anchors, and computes support over the region it walked as a least fixpoint. At the region's border, a node held by support counts as supported, since only nodes downstream of a starting point can have lost support; any other node feeding in is checked by a search backward to an anchor (Case AV). Answers are remembered for the rest of the sweep, in a mark on each node rather than in maps, so a sweep allocates its work lists once instead of for every node it meets. Neither search passes a scoped node that has no outside handles.
-- The sweep lets go of every node held by support that it walked and found unsupported. Letting go drops the self-reference, and the node is then freed if nothing else holds it.
-- An anchor's return holds again what support let go of. While something else keeps a node alive after support let go of it, it still passes support on, which the backward search finds. An anchor count that rises from zero does so without the sweep lock, marked rising, then reads whether a sweep is under way and whether support has let go of a node that still lives, with a sequentially consistent fence before those reads and one in every sweep before it reads a count. Either the sweep reads the new count, or the rise sees the sweep. With neither a sweep nor such a node, the rise is done; otherwise it takes the sweep lock, which orders it after any sweep that missed it, and walks from the node: the node itself and every node downstream of it that support would hold, that still lives and that the anchor now reaches, is held again, the walk stopping at nodes support still holds, at scoped nodes and at nodes a scoped node blocks, though never at the node it starts from (Case BQ). A new writer does the same once its writer edges exist, if it is supported, so a node support let go of that still lives is held again when a writer of its input appears. Both walk only while some node support let go of still lives; otherwise a rise costs two reads. A handle added to a count still marked rising, by another thread, takes the lock and walks as that rise would, so no handle exists while a sweep that missed the rise may still let go of what it reaches; so do the rises of a block's lease as it ends.
+- Each node counts its in-edges from supported nodes in `edges`: one for each supported parent, one for its creator while the creator holds it in its generation or holdover and is supported, and one for each supported writer that has registered. A second count, `blocked`, counts the parents that block it: those that are scoped or blocked and have no outside handles. A node is supported when it is not a ghost and is an anchor, or is not scoped, not blocked and has an edge; it blocks its children when it is not an anchor and is scoped or blocked. Anchors are counted by an atomic beside the node's `Arc`. Counts are signed, so a decrement that lands before the increment it undoes is harmless.
+- Settling. Whether a node is supported and blocks changes only under its own scheduling lock, which reads the counts after a sequentially consistent fence, sets the two flags, takes or drops support's self-reference, and adds ±1 to the counts of every node its edges reach, its children, the creations its generation and holdover hold, and the nodes it may write once it is registered, before it releases the lock. The nodes whose counts it changed are settled after it, one lock at a time, from a worklist in the thread's operation context, so no thread holds two such locks and freeing never recurses. Settling brings the flags in line with the counts it reads, so two threads settling one node do no harm.
+- A change that could change a node's support settles it: its anchor count falling to zero, a release of the generation or holdover that holds it, a scope, a disposal, a freed writer. A last-handle drop on a node that stays supported and lies on no loop costs its atomic and a few loads. It takes a lock only to check whether support is left running a memo nothing reads (12), under the node's support lock, and only for a node support can hold that nothing else anchors, captures or writes through; a drop of a helper's `&x.accessor()`, of a source or of a node a body captures takes none. A child reads its parent's flags under the parent's lock as it subscribes (11.4, step 7), a creation its creator's as it joins the generation, and a writer counts on each target once it has registered under its own lock. A release of a generation or holdover, a scope, a reclaim that lets go and a disposal take back the creation edge under the creator's lock, and settle the member afterwards.
+- Loops. Counts alone cannot let go of a support loop that no anchor reaches, such as a two-way binding (Case AS): its nodes count each other. Two marks find the nodes that may lie on one. *Written above* is set on a writer's targets and spread down children and creations; *writes below* is set on the writer and spread up parents and creator. Both are set before the writer's edges count, are set once and never cleared. Only *written above* passes to new nodes, from their parents and creator at creation; *writes below* never does. Each has a second bit saying its spread below the node is done, so a spread that meets another under way walks on instead of trusting it. Only a node with both marks can lie on a support loop.
+- Trials. A fall that leaves a node with both marks supported, and not an anchor, makes it a candidate; at the end of the operation, a candidate that nothing outside every loop counts (an anchor, or a supported parent, creator or writer without both marks) starts a trial deletion, Bacon and Rajan's synchronous cycle collection run on support edges. The trial claims each supported node with both marks that it reaches along out-edges, under that node's scheduling lock, and reads its counts there; while a node is claimed, its settling is left to the trial, which records it. Edges between claimed nodes are taken off their counts; the claimed nodes left above zero, or anchored, and what they reach, are kept, and the rest are let go of as a fall lets go of them, each under its own lock with its ±1s made before the lock is released. A creator the trial claimed that lets go of one of its creations flags the trial as an increment does, and the trial tries its candidates again. The trial then releases its claims and settles every node it claimed. When two trials meet, the younger releases its claims and hands its candidates to the older, which tries them once it is done; the older waits for the younger's claims to go.
+- Rises. An anchor count that rises from zero, a block's lease as it ends and a writer's registration settle the nodes they raised, then walk from them, settling every node they meet whose flags lag its count, a crossing another thread has counted and not yet made, and going on below a node only while it is supported and marked with a cascade in flight; they walk again until a pass settles nothing, and only then is the handle, or the new node, the caller's. A rise marks the anchor count while it is under way, and a handle another thread adds onto a count still marked waits for the rise to finish. An increment that reaches a node a trial has claimed does not settle it: after a fence it flags the trial, which then lets go of nothing more, settles every node it claimed as it releases it, and tries its candidates again, and the rise waits for that. So once an operation has returned a handle, every node its anchor reaches is held, and a fall on another thread cannot free a node below it. Without the walk, a rise whose settling another thread's crossing made first would return while that thread still had a node below it to settle, and a fall in between could free that node; TLA+ finds this (11.4, step 8).
+- Cascade marks. A crossing up that leaves a node its edges reach still down, which it then settles from its worklist, marks its own node, with one atomic OR under its lock. A child of a supported node can lag only if that node's own crossing up left it behind, since the child's count includes the node's edge, so a walk that stops at unmarked nodes misses no lagging node it could reach. A mark is lifted, under its node's lock, once nothing the node's edges reach lags or is marked: by the thread that set it, once its operation has nothing left to settle, the latest first; a mark that waits for one below it is lifted by the thread that lifts that one, which then looks at the marked nodes with edges into it; and a walk lifts the marks it finds so. A rise with no cascade in flight below what it raised visits those nodes alone: a helper's `&x.accessor()` on a supported node visits `x`, however much lies below it.
+- Operation context. Every operation that changes counts or drops references, whether a release, a let-go, a disposal or a plain drop, runs in a thread-local operation context. It drops what it let go of first on every pass, before it settles the nodes on its worklist and before its trials, which it runs at its end, with a node's `Drop` adding to the context instead of recursing; the drops it gathers run once it ends (10.3). An operation emits a trace event with the falls it counted, its candidates, and its rises with the nodes their walks visited, and each trial one with the nodes it claimed and let go of (12).
 - A block's leased handles count as outside handles before its lease ends, under the lease's lock, so a leased handle another thread drops as an outside handle takes off an anchor that is there.
-- A sweep costs about as much as framing a write over the same region, and a hub held from outside stops the walk at once. The walk is iterative, so a long chain cannot overflow the stack. Each sweep emits a trace event with the number of starting points, nodes walked and nodes let go (12).
-- A node's anchoring handles are counted by an atomic beside its `Arc`. Only a drop from one to zero starts a sweep, and each sweep reads counts after the fence that pairs with the drops', so each sees the decrements of the sweeps before it: a parent and a child whose last handles drop at once are both examined, or the child is skipped because its parent still anchors and then the parent's sweep examines it. A last-handle drop racing a clone on another thread ends in the order the two took effect. The sweep lock's place in the lock order is in 11.4, step 1.
 
 #### Cycles and self-support
 
 - Write cycles, such as clamps and two-way bindings, live while an anchor reaches them and are freed once none does (Case AS). So are a creator and a child that may write the creator's input (Case AX), since a generation is an edge, not an anchor.
-- Self-support: a top-level node whose own value, or an `Arc` its body captured, holds an outside handle to a node upstream of it supports itself until it is scoped or disposed. Two patterns hit it: a selector memo that returns one of its parents' handles, such as `node!(|a, b| if *a.get() > 0 { a.clone() } else { b.clone() })`, and a captured `Arc` of a struct that holds the effect's parent, such as a connection. `.scoped()` on the node avoids it; `lithia::test::live_nodes` and the growth warning catch it (Case AW). A task or channel a body hands a handle to holds only while it lives.
-- Value cycles stay as they were: a source node whose value holds a handle to one of its own subscribers is a leak that only `lithia::test::live_nodes` catches (Case AF).
+- Self-support: a top-level node whose own value, or an `Arc` its body captured, holds an outside handle to a node upstream of it supports itself until it is scoped or disposed. Two patterns hit it: a selector memo that returns one of its parents' handles, such as `node!(|a, b| if a.get() > 0 { a.clone() } else { b.clone() })`, and a captured `Arc` of a struct that holds the effect's parent, such as a connection. `.scoped()` on the node avoids it; `lithia::test::live_nodes` and the growth warning catch it (Case AW). A task or channel a body hands a handle to holds only while it lives.
+- Value cycles: a source node whose value holds a handle to one of its own subscribers is a leak that only `lithia::test::live_nodes` catches (Case AF).
 
 **Consequences**
 
 - Freeing runs bottom-up: a node is freed when its last strong reference goes, which may in turn free its parents. Strong references are plain `Arc`s and weak ones `Weak`s, so the count is `Arc`'s own. A node's `Drop` moves its parents onto a thread-local worklist instead of dropping them recursively, so dropping the end of a long chain cannot overflow the stack. A freed node also removes itself from each parent's subscriber list, so creating nodes on every run does not grow those lists. `lithia::dispose` still frees top-down (10.4).
-- A body holds the handles it captured, so they are released when the body is dropped, which happens off the dropping thread (10.3). A node held only by another node's body is therefore freed shortly after that body, not at the same instant.
+- A body holds the handles it captured, so they are released when the body is dropped, which happens once the thread that let it go holds no lithia lock (10.3). A node held only by another node's body is therefore freed at the end of the operation or step that freed that body, not at the same instant.
 - Dropping the last handle of a top-level node with parents does not stop it while support holds it. To stop it with its handle, scope it; to stop it whatever holds it, dispose it (10.2).
 - A node created in a body is held by the run's generation until the creator's next run is decided, and is freed then unless a handle escapes: into a collection, another node's value or a return value. A keyed node waits in the holdover until that run ends instead, unless the run reclaims it. Nothing accumulates across reruns unless a handle is kept (Case AM).
 - A function can return a derived node: the node keeps its parents alive (Case I).
@@ -987,7 +1115,7 @@ node!(|rows| {
 - what depends on it needs it: while it has no outside handles, a node that depends on it, directly or through nodes that have none either, is not supported, so a dependent with a second, long-lived parent cannot keep it alive and computing;
 - clones of the handle are ordinary handles, and nothing is disposed, so no ghost appears (Case BB);
 - scoping marks the node for every holder and cannot be undone, so a library that scopes a handle it was given changes the node for its caller too;
-- the call runs as an operation with the node as a starting point, which costs nothing while the node still has outside handles. Scoping a node that support already let go of does nothing more.
+- the call runs as an operation that settles the node, which changes nothing while the node still has outside handles. Scoping a node that support already let go of does nothing more.
 
 ```rust
 async fn quote(State(app): State<App>, Query(req): Query<Req>) -> String {
@@ -1004,16 +1132,16 @@ It serves per-request memos, effects owned by a struct field, selector memos tha
 
 **`lithia::dispose`** stops a node whatever holds it (10.4); its other handles become ghosts.
 
-Overlapping generations. Effects held in a replaced value live exactly as long as the old value does. The value's pending drop (10.3) holds it until that drop has run, which may be after the propagation that replaced it, and so does a reader that kept the replaced value, such as a `changes()` consumer holding an item across an `.await`. Until then the old and new effects both react, which can duplicate side effects. Children that depend on the node never cause this, because a change restarts them.
+Overlapping generations. Effects held in a replaced value live exactly as long as the old value does. The value's drop (10.3) runs once the step or write that replaced it ends, and a reader that kept the replaced value holds it longer, such as a `changes()` consumer holding an item across an `.await`. Until then the old and new effects both react, which can duplicate side effects. Children that depend on the node never cause this, because a change restarts them.
 
 ### 10.3 RAII cleanup
 
 - When a new item replaces a node's value, the previous value is dropped. When a node is freed, its value, body, comparator, key and kept inputs are dropped.
-- Drops never run inside the scheduling protocol (11.4). Replaced values, values discarded by `equals` or by a superseded run, the values, bodies, comparators that own data, keys and kept inputs of freed or disposed nodes, and the inputs a reclaimed keyed node replaces, are dropped on lithia's drop threads under `catch_unwind`, inside the node's runtime context, so a `Drop` may spawn tasks, block or write nodes. Its writes are detached work: an outside batch with an empty writer set (7.4). A panicking `Drop` is logged at warn (12).
-- A value whose type has no drop glue (`!needs_drop::<K>()`) is dropped inline, since dropping it can run no user code; so are strings and byte buffers (`String`, `Box<str>`, `Arc<str>`, `Vec<u8>`, `Box<[u8]>`, `Arc<[u8]>`). This keeps plain numbers and strings off the drop threads, whether they are replaced or discarded.
-- The drops one protocol step or one run poll causes are gathered and queued when it ends, as one parcel per runtime, at most 64 to a parcel; each still runs under its own `catch_unwind`. The drops those drops cause in turn, such as nodes whose last handle a dropped value held, are gathered the same way. Drops outside a step, such as a value replaced by a write from a task, are queued one by one.
-- The drop threads are lithia's own, not tokio's blocking pool, whose threads woke and contended for every parcel of a large sweep, and which starts a thread for each task that finds none idle. There is one at first. Another joins when the queue has gone 10 ms with no parcel taken, or holds more than four parcels per thread, up to 64; one beyond the first ends after 10 s without work. A `Drop` that blocks therefore delays the others in its parcel, and those queued behind it for about 10 ms; one `Drop` must not wait for another to run. A node whose runtime has shut down, or that has none, drops the same way, in the context of its runtime if it had one.
-- An old value is dropped only after the node's write lock is released, so a `Drop` that writes nodes cannot deadlock.
+- Drops never run inside the scheduling protocol (11.4) or under any lithia lock. Replaced values, values discarded by `equals` or by a superseded run, the values, bodies, comparators that own data, keys and kept inputs of freed or disposed nodes, and the inputs a reclaimed keyed node replaces, are dropped by the thread that let them go, at the first point where it holds no lithia lock, each under `catch_unwind` and inside the node's runtime context, so a `Drop` may spawn tasks, block or write nodes. Its writes are detached work: an outside batch with an empty writer set (7.4). A panicking `Drop` is logged at warn (12).
+- A value whose type has no drop glue (`!needs_drop::<K>()`) is dropped where it is let go, since dropping it can run no user code; so are strings and byte buffers (`String`, `Box<str>`, `Arc<str>`, `Vec<u8>`, `Box<[u8]>`, `Arc<[u8]>`), whether they are replaced or discarded.
+- The drops one protocol step causes, one operation (10.1), or one poll of a task or `flush` that runs bodies, are gathered and run when it ends, grouped by runtime; gathers nest, so the runs a host runs on the fast path (11.4, step 4) drop theirs when the host's poll ends. The drops those drops cause in turn, such as nodes whose last handle a dropped value held, run in the same loop, so drops never recurse. Drops outside a step and an operation, such as a value replaced by a write from a task, run at once, after the write's lock is released.
+- A `Drop` that blocks therefore blocks the thread that let its value go, and no other; one `Drop` must not wait for another that the same thread has still to run. A node whose runtime has shut down, or that has none, drops the same way, in the context of its runtime if it had one.
+- An old value is dropped only after the node's write lock is released, and what an `update`, `modify`, `equals` or read closure lets go of drops once the closure has returned and its lock or borrow is gone, so a `Drop` that writes nodes cannot deadlock.
 - If a reader still holds the previous value in a `Ref<K>`, the drop happens on that reader's thread when it lets go. `Drop` cannot be async, so graceful async cleanup spawns a task.
 - A freed node wakes its run if one is parked. The run then finds its node gone and drops its future, and with it the captures inside, such as a handle a `move` block took over (Case AN).
 
@@ -1023,7 +1151,7 @@ Overlapping generations. Effects held in a replaced value live exactly as long a
 
 - Descendants are examined in `NodeId` order, which is topological, so a node's parents are decided before it is. A parent that is already a ghost does not count as live.
 - Every freed node first becomes a ghost under its write lock, so no write can land afterwards; then each is torn down: its entries and run settle (7.2), it leaves its parents' subscriber lists, its `changes()` streams end, and its payload is released (10.5). A framing walk opens no entry below a ghost, whose release may have gone by already; its survivors rerun instead.
-- Disposal also closes each freed node, so its body creates under no creator from then on (10.1, Generations), releases its generation, keyed nodes and holdover, and drops its support. All of this runs as one operation, whose sweeps follow: a ghost is never an anchor, so support may be lost downstream of it, through its targets, its generation and its surviving children.
+- Disposal also closes each freed node, so its body creates under no creator from then on (10.1, Generations), releases its generation, keyed nodes and holdover, and drops its support. All of this runs as one operation, which settles what it reaches: a ghost is never an anchor, so support may be lost downstream of it, through its targets, its generation and its surviving children.
 - The surviving children of freed nodes rerun in an outside batch with an empty writer set (7.4), so resilience and the `disposed` option take effect at once (Case AC).
 - `dispose` panics inside an `update`, `modify` or `equals` closure (6.1).
 
@@ -1043,13 +1171,13 @@ The `disposed` option of the freed node decides what readers and children see:
 
 Writes always fail on a ghost, whatever its `disposed` option. `set`, `update`, `modify` and `reflow` panic, and their `try_` forms return an error: `try_set` returns `Err(Rejected(value))` with the value it was given, which moves into the write and could not otherwise come back, and the others `Err(Ghosted)`. `Rejected` implements `Error` whatever `K`, prints no value in `Debug`, and converts into `Ghosted`, so `?` works where `Ghosted` is the error. Inside a body, any of these panics puts that body's node into `Failed`. A ghost's body is dropped at disposal under all three.
 
-When a node becomes a ghost, its surviving children rerun, so resilience and the `disposed` option take effect at once (Case F). A node created later with a ghost among its parents behaves as such a surviving child: it is linked to every parent and sees each ghost through that ghost's `disposed` option, at its first run and after. A node created with only ghosts for parents is disposed at once, as disposal would have done to it, and is a ghost under its own `disposed` option (Case BO). Creation and disposal may race: disposal hands back the children linked by the time each disposed node closes, and handles them as it handles the rest, while a child linked later finds the node closed and handles itself. A node disposed of while it is still being created is never held by support. Its `changes()` streams end when it is freed or disposed, whatever its `disposed` option, and `changes()` on an existing ghost returns a stream that ends at once. A read of a ghost is logged at debug (12).
+When a node becomes a ghost, its surviving children rerun, so resilience and the `disposed` option take effect at once (Case F). A node created later with a ghost among its parents behaves as such a surviving child: it is linked to every parent and sees each ghost through that ghost's `disposed` option, at its first run and after. A node created with only ghosts for parents is disposed at once, as disposal would have done to it, and is a ghost under its own `disposed` option (Case BO). Creation and disposal may race: disposal hands back the children linked by the time each disposed node closes, and handles them as it handles the rest, while a child linked later finds the node closed and handles itself. A node disposed of while it is still being created is let go of before its creation returns; support may hold it for a moment first. Its `changes()` streams end when it is freed or disposed, whatever its `disposed` option, and `changes()` on an existing ghost returns a stream that ends at once. A read of a ghost is logged at debug (12).
 
 ## 11. Concurrency and runtime
 
 lithia runs on tokio's multi-threaded runtime: values live in per-node cells, and scheduling is a protocol on per-node state, with no central thread (11.4).
 
-- Reads: `get()` clones the value's `Arc` under its cell's read lock, from any thread; no write holds the cell for longer than a pointer swap, and reads take it recursively, so a read never waits behind a queued write. `with(|v| …)` reads the value in place, without the clone, under a closure guard, so `f` cannot write. A lock-free cell (`arc-swap`) was measured instead up to v0.5.0: its writes walked a list kept by every thread that had ever read, so a run in a chain cost 1.4 µs with no reader threads and 2.1 µs with 64.
+- Reads: a value of one of the primitive types `Ref` holds itself (3.3) lives in one atomic word under a sequence count: `get()` copies it without a lock, from any thread, and retries only while a write's store and stamp are under way. Any other value lives in an `Arc`: `get()` clones it under its cell's read lock, from any thread; no write holds the cell for longer than a pointer swap, or a copy in place of a value of at most 1 KiB that no reader holds, and its stamp; reads take it recursively, so a read never waits behind a queued write. `with(|v| …)` reads the value in place, without the clone, under a closure guard, so `f` cannot write. A lock-free cell (`arc-swap`) was measured instead up to v0.5.0: its writes walked a list kept by every thread that had ever read, so a run in a chain cost 1.4 µs with no reader threads and 2.1 µs with 64.
 - Writes: applied on the caller's thread under the node's write lock, then recorded in the caller's batch.
 - No coordinator: whichever worker finishes a run or delivers a batch carries out the scheduling, under per-node locks (11.4). There is no central thread to bottleneck on, and none that user code must be kept away from.
 - Bodies: every run runs on the tokio runtime where its node was created. An async body or generator runs in a task of its own. A synchronous body runs in a task of its own, in the task or on the thread whose run or `flush` delivered the write that readied it, or in a runner task with others (11.4, step 4). So the runs one step readies may wait in one task while one of them polls, and run once it returns. A body must not rely on which task or thread that is: `tokio::task::id()` in it is the host's, or panics where there is no task, as under `block_on`, and it sees the host's `task_local!` values.
@@ -1078,6 +1206,7 @@ lithia runs on tokio's multi-threaded runtime: values live in per-node cells, an
     message = "`{Self}` cannot be a node value: values must be `Send + Sync + 'static`",
     note = "replace `Rc` with `Arc`, and `RefCell` or `Cell` with `Mutex`, `RwLock` or an atomic")]
 pub trait NodeValue: Send + Sync + 'static {}
+#[diagnostic::do_not_recommend]
 impl<T: Send + Sync + 'static> NodeValue for T {}
 ```
 
@@ -1085,9 +1214,9 @@ An async body cannot hold a non-`Send` value, such as a std `MutexGuard`, across
 
 ### 11.2 Performance note
 
-Spawning every run costs more than running a body like `a + b`: about 4 µs against about 1 ns for the body inline (15). The fast path (11.4, step 4) therefore runs ready synchronous runs back to back in the task of the run that readied them, or on the thread of the `flush` that delivered the write, on the same runtime, and spreads a wide or heavy step's ready runs over a few runner tasks instead of one task each. It changes no API and no result, only which task or thread polls a body; a run on it costs about 0.6 µs (15).
+Spawning every run costs more than running a body like `a + b`: about 4 µs against about 1 ns for the body inline (15). The fast path (11.4, step 4) therefore runs ready synchronous runs back to back in the task of the run that readied them, or on the thread of the `flush` that delivered the write, on the same runtime, and spreads a wide or heavy step's ready runs over a few runner tasks instead of one task each. It changes no API and no result, only which task or thread polls a body; a run on it costs about 0.5 µs (15).
 
-lithia allocates for every node it creates and frees, so the program's allocator shows on many cores. Windows' default heap scales poorly: on a 16-core desktop, creating a node on each of 32 threads at once took 6.6 µs with it and 2.6 µs with mimalloc as the program's global allocator, against 0.55 µs on one thread, and a sweep that frees nothing ran a quarter faster (15). lithia leaves that choice to the program, which makes it with one declaration: `#[global_allocator] static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;`.
+lithia allocates for every node it creates and frees, so the program's allocator shows on many cores, in freeing most: on a 16-core desktop with 32 threads at once, freeing a plain source node took 3.6 µs with Windows' default heap and 0.9 µs with mimalloc as the program's global allocator, against 0.3 and 0.16 µs on one thread. Creating one took 3.3 and 4.5 µs against 0.45 µs on one thread, so there threads wait for each other whatever the allocator (`docs/BENCHMARKS.md`). lithia leaves the allocator to the program, which makes it with one declaration: `#[global_allocator] static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;`.
 
 ### 11.3 Scopes
 
@@ -1106,27 +1235,27 @@ lithia allocates for every node it creates and frees, so the program's allocator
 
 lithia's scheduler is derived from MV-RP, the thread-safe propagation algorithm of REScala (Drechsler, Mogk, Salvaneschi and Mezini, OOPSLA 2018). It keeps MV-RP's framing phase, exclusive runs per node and pipelining. It leaves out what MV-RP uses to make concurrent updates strictly serializable: per-node version histories, a serialization graph and retroactive repair. lithia promises only eventual consistency between concurrent epochs (8), so it needs none of these, and its bodies write to arbitrary nodes mid-propagation, which MV-RP's up-front framing could not predict anyway.
 
-1. Locks. One short scheduling lock per node guards its entries, its run slot and the epochs it serves, the stamp of its last run, and its subscriber list. Its version and phase are atomics, so others read them without a second lock. A thread holds at most one scheduling lock at a time, except while creating a node (step 7) or starting a run, and never runs user code while holding one: releases, spawns, wakes, diagnostics and token closes are gathered under the lock and carried out after it is released. A write lock may already be held when a scheduling lock is taken, but no thread takes a write lock while holding a scheduling lock, and the protocol itself never takes write locks, so this single order rules out deadlock. A value cell's lock is taken last and held only for a clone, or for a swap and the stamp that follows it (step 5), so it adds no order. Under a scheduling lock, a node creation also takes its creator's scheduling lock and then the new node's `held_by` cell, and deciding whether its parents fail a node takes its parent list and then each parent's failure cell; under a write lock, a change takes the node's stream sender, which wakes the streams' tasks. Debug builds check a scheduling lock's invariants each time it is released: entries in epoch order, no runnable entry still waiting on a parent, every unreleased obligation holding a token, and no handover beside a run in flight.
-   - One sweep lock serializes sweeps, the rises of anchor counts from zero that meet a sweep or a node support let go of, and writers' registration (10.1); other rises and falls take no lock. In the lock order it sits after write locks and a lease's lock, which a lease that ends holds while it counts its handles, and before scheduling locks, of which it takes one at a time. A sweep copies a node's parent list under that list's own lock and releases it before taking any scheduling lock, since deciding whether its parents fail a child takes the child's scheduling lock and then its parent list. It drops the strong references it took, and the self-references it let go of, only after releasing the lock, and emits its warnings then, so no node's teardown runs under it; inside an operation, those drops wait for the operation's end. A sweep may start inside an `update`, `modify` or `equals` closure, with that node's write lock held.
+1. Locks. One short scheduling lock per node guards its entries, its run slot and the epochs it serves, the stamp of its last run, and its subscriber list. Its version and phase are atomics, so others read them without a second lock. A thread holds at most one scheduling lock at a time, except while creating a node (step 7) or starting a run, and never runs user code while holding one: releases, spawns, wakes, diagnostics and token closes are gathered under the lock and carried out after it is released. A write lock may already be held when a scheduling lock is taken, but no thread takes a write lock while holding a scheduling lock, and the protocol itself never takes write locks, so this single order rules out deadlock. A lease's lock comes before the scheduling locks: ending a lease holds it while the anchors it counts are settled, which takes scheduling locks one at a time (10.1). A value cell's lock, or the sequence count of a primitive's word (11), is taken last and held only for a clone, or for a swap, a store, or a copy in place of a value of at most 1 KiB that no reader holds, and the stamp that follows it (step 5), so it adds no order. Under a scheduling lock, a node creation also takes its creator's scheduling lock and then the new node's `held_by` cell, and deciding whether its parents fail a node takes its parent list and then each parent's failure cell; under a write lock, a change takes the node's stream sender, which wakes the streams' tasks. What a node with sub-nodes last told its children (7.6) has a lock of its own, a leaf, taken with or without the node's scheduling lock and held only to compare a status and move the status stamps it changed. Debug builds check a scheduling lock's invariants each time it is released: entries in epoch order, no runnable entry still waiting on a parent, every unreleased obligation holding a token, and no handover beside a run in flight.
+   - Support takes no lock of its own (10.1). Settling a node takes its scheduling lock, and under it the leaf lock of support's self-reference; a writer registers under its own scheduling lock, adding itself to each target's writer list, a leaf; a rise's walk takes one scheduling lock at a time, and so does lifting a cascade mark, which reads the parent list, creator and writers of a node whose mark it lifted each under its own lock, outside any scheduling lock. A trial claims one node at a time under its scheduling lock, recording itself in a leaf lock beside it, and releases that lock before it waits for another trial's claim; it reads a candidate's parent list, creator and writers each under its own lock and outside any scheduling lock. Settling drops the strong references it took, and the self-references it let go of, only after releasing the lock, and emits its warnings then, so no node's teardown runs under it; inside an operation, those drops wait for the operation's end. Settling may run inside an `update`, `modify` or `equals` closure, with that node's write lock held.
    - At a run start a node takes its creator's scheduling lock inside its own, to see whether the creator still decides it (7.2, Creator order), as a new node takes its parents' inside its own (step 7): creators and parents have smaller `NodeId`s than the node (5.1), so every nested pair runs from a larger id to a smaller one and the order stays acyclic. An epoch's record of writes is a leaf: nothing is locked inside it. So is a lineage's record of its creations (7.4), which a run's end takes inside its node's scheduling lock and a creation takes under no other lock, comparing keys only once it has let go of it.
 2. Framing. The thread that delivers a batch frames its whole downstream region, opening an entry on every reachable node (7.2), before it releases any run, except a solo region written by an outside batch of writes alone (7.2), so a join never runs before its second path reaches it. A body's writes are framed when its poll delivers them, before its own subscribers are released. Framing is a graph walk with no user code in it.
 3. Pipelining. Entries are per epoch (7.2), so a later epoch can run a node as soon as an earlier run of it finishes, even while the earlier epoch is still busy further downstream. A release for one epoch never touches another's entry, one scope's `flush` never waits on another scope's traffic through a shared node, and parents in different epochs cannot starve a join. The protected replacement of 7.3, item 4, does the same for async nodes: a node whose input outpaces its body still publishes.
 4. Release. The worker that finishes a run updates each child under that child's lock (7.2) and hands every ready child to the child's runtime. A release is gathered under its node's lock with the node's subscribers at that moment, and reaches exactly those; a write's release, which no entry holds, reaches the subscribers its framing walked, or, for a write left unframed, those it read as it recorded its wave (7.2). A framing walk goes on through the subscribers a node had when its entry opened, so a child is counted once, by a walk or a link, for each release that will reach it. Strong references taken from weak subscriber lists are dropped only after every lock is released. A ready async run or generator gets a task of its own; for a ready synchronous run, the fast path decides (11.2):
-   - Three hosts run the fast path: a run task, a runner task, and a `flush` waiting for a write it delivered itself, which runs on its own thread. While its fast path is open for a runtime, a host keeps every ready synchronous run of that runtime that its steps hand on, with no cap, and runs them after its own run. It runs them each as its task would have, with its own `catch_unwind` and no lock held while its body runs, in a loop rather than by recursion. The fast path is closed while a body polls, so a body that blocks until runs finish never waits for a run only its own poll's end would start; the runs the host holds wait in the saved fast path and come back when the body returns (11). A step that hands on from a closed fast path, such as an async run's poll or a run of another runtime, puts its runs into one runner task.
+   - Three hosts run the fast path: a run task, a runner task, and a `flush` waiting for a write it delivered itself, which runs on its own thread. While its fast path is open for a runtime, a host keeps every ready synchronous run of that runtime that its steps hand on, with no cap, and runs them after its own run. It runs them each as its task would have, with its own `catch_unwind` and no lock held while its body runs, in a loop rather than by recursion, and calls each body as a plain function rather than polling it as a future. The fast path is closed while a body polls, so a body that blocks until runs finish never waits for a run only its own poll's end would start; the runs the host holds wait where they are, in the closed fast path, until the body returns (11). A step that hands on from a closed fast path, such as an async run's poll or a run of another runtime, puts its runs into one runner task.
    - A host spreads what it holds only when that is worth a hand-off to another worker. It reads the clock after its first run and then every fourth run, and estimates the work it holds as the mean time of its runs so far times the runs held. When the runtime has two or more workers, at least two runs are held and the estimate reaches 50 µs, it ends its poll and splits the held runs evenly into runner tasks, at most one per worker, which each measure again. A node also records whether its last timed run took 20 µs or more. A step of at most 16 runs that readies a run of such a node spreads at once: about one runner task per worker, at most 16 runs each, the host keeping the first share. These times decide only where runs go, never what they do.
    - A run or runner task runs at most 32 runs this way, and stops after 50 µs, so it may overshoot by three cheap runs. What is left then goes on as above: split over runner tasks if it is worth spreading, else in one runner task, so a heavy body keeps tokio's own fairness and parallelism, and a task in tokio's LIFO slot, which other workers cannot steal from, waits at most that long.
    - A waiting `flush` has no time slice and no run limit of its own: each run it takes spends one unit of tokio's cooperative budget, the one a task has for each poll, and once the budget is spent it yields. It keeps the runs it holds in its future across the yield, and goes on with them when it is next polled, on whichever thread polls it. Under `block_on`, as in `#[lithia::main]`, the budget is the same and a yield only refills it. If the `flush` is dropped across a yield, each run it kept gets a task of its own, so the write still settles.
    - A run on the fast path closes its tokens when the task's poll ends, after its node's references are gone (10.1), and holds the runs it keeps by weak reference until it polls them. A runner task dropped before it runs, as a runtime that shuts down drops it, hands each run to a task of its own, which ends that run as a shutdown does (11.3).
-5. Clock. Versions and run stamps come from one `AtomicU64`. A node puts its new value in its cell first and then takes its stamp with a `fetch_add` and stores it as its version, all before it releases the cell's lock; a run reads the clock for its `ran_at` before its body's first read. Both use `SeqCst` in v0, so a stamp at or below `ran_at` belongs to a value published before the run read anything, and a node is runnable only for a stamp strictly greater than `ran_at` (7.2). Since no reader sees a value before its stamp is taken, a run that read a change publishes under a newer stamp than the change's, which is how a settling entry tells that the run absorbed it (7.2).
+5. Clock. Versions and run stamps come from one `AtomicU64`. A node puts its new value in its cell first and then takes its stamp with a `fetch_add` and stores it as its version, all before it releases the cell's lock, or before a primitive's sequence count shows the write done; an output's value is stamped the same way under its own cell, so an item that changes several outputs takes a stamp for each, and its release carries the newest; a run reads the clock for its `ran_at` before its body's first read. Both use `SeqCst` in v0, so a stamp at or below `ran_at` belongs to a value published before the run read anything, and a node is runnable only for a stamp strictly greater than `ran_at` (7.2). Since no reader sees a value before its stamp is taken, a run that read a change publishes under a newer stamp than the change's, which is how a settling entry tells that the run absorbed it (7.2).
 6. Epoch accounting. Each epoch counts its open entries atomically, whether a node or the run serving it holds them, and links to its parent epoch, which counts its open sub-epochs; the root's count is the scope's. A run opens its children's entries before it closes its own, so the count never reaches zero while work remains, and always reaches it once work stops (7.2). A run task drops every strong reference to its node before closing its tokens (10.1). A run that ends at its first poll ends in one scheduling-lock section, before the drain that carries out its releases; its tokens close only after that drain, so its children's entries are open before its own close. An uncounted release (7.2) likewise opens its child's entry before the parent's token closes, and a thread that frames an unframed write again holds a token of the epoch, opened only while the epoch is still open. Tokens of one epoch that close together close in one step; opens stay one at a time, since a disposal may close an entry's token while a framing walk is under way. This is a single-process form of the progress tracking in timely dataflow.
 7. Creation mid-propagation. A new node holds its own lock while it takes each parent's lock in turn. For every epoch a parent has a framed open entry in, or still owes a counted release in through its in-flight run or a handover (5), the new node opens an entry that waits on that parent; these entries wait for the node's seed (7.1). Then any write still under way at its parents' sources without having been framed is framed again, from the source (7.2). A node with two parents or `batches = WHOLE` ends its parents' sources' cut-off for later writes. It reads every other parent's settled value (Case N). This is deadlock-free: a thread that reaches the new node through a parent it has already linked to holds no scheduling lock at that moment, and the protocol never holds a parent's lock while taking a child's.
-8. Verification. The protocol and lifetimes are specified in TLA+ (`docs/tla`): TLC checks the scheduling half, with a run's one-step end and the walk cut-off below solo sources as the engine always takes them: framing, releases, runs, supersession and handover, generators, cuts, the epoch tree, `batches = WHOLE`, creator order, panics and resilience, reflows and disposal, creation and first runs, keyed reruns, async source blocks, `defer`, runtime shutdown, a commit whose value lands a step before its stamp, and ports with their reserved ports, for token conservation, waits only on releases still owed, consistency whenever `flush` returns, which `AbsorbedReleased` also checks below a change a run absorbed, following a write down its chains of single synchronous parents, glitch freedom, resilience, first runs only after the seed, reruns after reflows, keyed refreshes and disposal, blocks a write stopped publishing nothing, deferred functions only after their epoch, runs of a port's readers only for changes of the ports they read, and termination; and the lifetimes half, anchors, leases, generations, keyed nodes and holdovers, support, sweeps and their walks, disposal and ghosts, children linked during a disposal, for exact anchor counts, a let-go only of what no anchor reaches, no leak and no early let-go once lithia has nothing left to do, ghosts that hold nothing, and termination. Only the rerun rate, a diagnostic that changes no step, is not modelled. TLC gates a release. The engine itself is model-checked with loom: built with `RUSTFLAGS="--cfg lithia_loom"`, it swaps every mutex, atomic, thread-local, value cell and the version clock for loom's through one shim module, and runs bodies on a small model executor whose wakers move a parked task back to its queue, so a lost wakeup leaves the task parked and fails the model; the cfg is `lithia_loom` rather than `loom`, which tokio itself reacts to. A clippy rule keeps any other lock, atomic or lazy cell out of the engine, except where a use says why loom need not see it. Sweeps walk in an order the graph fixes and keep what they find in marks on the nodes, the hints that let support skip work are loom statics that each execution starts fresh, and tokens that close together close in epoch-id order, so models running side by side explore the same interleavings. `Arc` and `Weak` counts and tokio's internals stay outside loom; every refcount-sensitive path is bracketed by locks or atomics loom does see, and stress runs check the rest. The validation cases (13), edge-case tests, a random differential test, kept mutations, stress runs and Miri complete the checks; `docs/VERIFICATION.md` says what each covers, where it lives and how it runs.
+8. Verification. The protocol and lifetimes are specified in TLA+ (`docs/tla`): TLC checks the scheduling half, with a run's one-step end and the walk cut-off below solo sources as the engine always takes them: framing, releases, runs, supersession and handover, generators, cuts and cut reruns, an async writer's among them, seeds of one node from two deliveries at once, the epoch tree, `batches = WHOLE`, creator order, panics and resilience, reflows and disposal, creation and first runs, keyed reruns, async source blocks, `defer`, runtime shutdown, a commit whose value lands a step before its stamp, sub-nodes with their status stamps, and outputs, with feeds a write does not stop, for token conservation, waits only on releases still owed, consistency whenever `flush` returns, which `AbsorbedReleased` also checks below a change a run absorbed, following a write down its chains of single synchronous parents, glitch freedom, resilience, first runs only after the seed, reruns after reflows, a node reflowed from its own body leaving the rerun to its children, uncut, keyed refreshes and disposal, blocks a write stopped publishing nothing, deferred functions only after their epoch, runs of a sub-node's readers only for changes of the sub-nodes they read, a source's writes framed and released only to the readers of the sub-nodes they changed, unless their delivery told a status, a superseded run's emits never published, a reader of an output failed with its node, no reader's last run on part of an item, and termination; and the lifetimes half, anchors, leases, generations, keyed nodes and holdovers, support counted per node with its marks, trials, the rises' walks and the cascade marks that bound them (`Counted`; the models of the sweeps it replaced stay as their record), disposal and ghosts, children linked during a disposal, for exact anchor counts, counts that match the edges, a let-go only of what no anchor reaches, no node freed while an anchor reaches it, no cascade mark left that nothing can lift, no leak and no early let-go once lithia has nothing left to do, ghosts that hold nothing, and termination. Only the rerun rate, a diagnostic that changes no step, is not modelled. TLC gates a release. The engine itself is model-checked with loom: built with `RUSTFLAGS="--cfg lithia_loom"`, it swaps every mutex, atomic, thread-local, value cell and the version clock for loom's through one shim module, and runs bodies on a small model executor whose wakers move a parked task back to its queue, so a lost wakeup leaves the task parked and fails the model; the cfg is `lithia_loom` rather than `loom`, which tokio itself reacts to. A clippy rule keeps any other lock, atomic or lazy cell out of the engine, except where a use says why loom need not see it. Trials and rises walk in an order the graph fixes, support's one process-wide counter orders trials by age and only the order of ages is compared, and tokens that close together close in epoch-id order, so models running side by side explore the same interleavings. `Arc` and `Weak` counts and tokio's internals stay outside loom; every refcount-sensitive path is bracketed by locks or atomics loom does see, and stress runs check the rest. The validation cases (13), edge-case tests, a random differential test, kept mutations, stress runs and Miri complete the checks; `docs/VERIFICATION.md` says what each covers, where it lives and how it runs.
 
 Unlike in MV-RP, concurrent outside batches are not ordered as if they ran one after another: a join may combine changes from two epochs, unless it has `batches = WHOLE` (8). Within one epoch, everything in section 7 holds unchanged. MV-RP measured 20–25% single-threaded overhead for its full machinery (section 5.2 of the paper); lithia's subset is measured in section 15.
 
 ## 12. Diagnostics
 
-Every node carries its `Site` (4.3): file, line, column, module, function and the macro's tokens as written. Every event below includes the site of the node concerned, except a panicking drop, whose node may be gone, a panicking deferred function and a sweep, which belong to no one node; ghost panics include it in their message. Events are emitted outside every scheduling lock and outside the sweep lock (11.4, step 1). A subscriber that panics is caught where the event is emitted, so it cannot interrupt the protocol; that event is lost.
+Every node carries its `Site` (4.3): file, line, column, module, function and the macro's tokens as written. Every event below includes the site of the node concerned, except a panicking drop, whose node may be gone, a panicking deferred function, and an operation's falls and a trial, which belong to no one node; ghost panics include it in their message. Events are emitted outside every scheduling lock (11.4, step 1). A subscriber that panics is caught where the event is emitted, so it cannot interrupt the protocol; that event is lost.
 
 | Event | `tracing` level | Also includes |
 | --- | --- | --- |
@@ -1135,7 +1264,7 @@ Every node carries its `Site` (4.3): file, line, column, module, function and th
 | First run: a node freed before its first run got under way, meaning finished, yielded an item or was polled a second time | warn | that nothing outside lithia held it or its parents |
 | Growth: support holds 1 000, 10 000, … nodes created at one site | warn | the count, and `.scoped()` or `dispose` as the fix |
 | Unread memo: a memo support keeps running though nothing reads it | warn | `.scoped()` or `dispose` as the fix |
-| A cycle cut a writer that holds a value | warn | the writer's site and the written node's, at the head of the chain |
+| A cycle cut a writer that holds a value | warn | the writer's site and the written node's, at the head of the chain; for a cut decided as a node is seeded (a creation, a reflow, a rerun), the seeded node |
 | A dropped value or body panicked | warn | panic message |
 | A deferred function panicked | warn | panic message |
 | A run created a key twice at one site | warn | the site; the nodes are matched in creation order (10.1) |
@@ -1143,145 +1272,161 @@ Every node carries its `Site` (4.3): file, line, column, module, function and th
 | Node failed through its parents | debug | the first parent failure |
 | A key outside any body, which has nothing to reclaim | debug | the site; the node is created as usual (3.2) |
 | Ghost read under `disposed = MASK` or `PEND` | debug | the `disposed` value |
-| A cycle cut an effect | debug | the writer's site and the written node's; the effect reruns once the epoch settles (7.4) |
+| A cycle cut an effect | debug | the writer's site and the written node's, as above; the effect reruns once the epoch settles (7.4) |
 | Run superseded or aborted | trace | run counter |
-| A sweep | trace | starting points, nodes walked and nodes let go (10.1) |
+| An operation that counted falls or rises | trace | falls, candidates, rises, the nodes their walks visited and the most one visited (10.1) |
+| A trial | trace | candidates, nodes claimed, nodes let go of, and whether an older trial stopped it (10.1) |
 
 First run. Only a top-level node with a body, or a node created under a creator that is gone, can warn: an async source block nothing holds, or an effect whose parents nobody holds (Cases AN, AU). It does not warn when it is freed through its own disposal, an ancestor's disposal that freed it, or its creator's disposal (Case AR). Nodes created by runs never warn, since their generation holds them until their creator's next run is decided, so the check needs no knowledge of value drops. Outside lithia tasks, how far a first run got depends on timing, and the warning reports when it had not.
 
 Growth. Each site counts the nodes support holds, and warns when the count reaches 1 000, then 10 000, and so on; a let-go lowers it. It names the site of a per-request memo or a per-connection effect that was meant to stop, and of a node that holds itself (10.1).
 
-Unread memo. Once per site, when a top-level node whose value is not `()`, which support holds, has no outside handle, captured handle, child or `changes()` stream left, lithia warns. It checks when a sweep starts at or walks the node, and when the node loses its last child, its last captured handle or its last `changes()` stream, so a reader that goes without a sweep is noticed too. Nodes that may write are exempt, since their writes may be what they are for (Case AT). The value's type decides only this warning, never a lifetime.
+Unread memo. Once per site, when a top-level node whose value is not `()`, which support holds, has no outside handle, captured handle, child or `changes()` stream left, lithia warns. It checks when the node's last anchor falls and support keeps it, and when it loses its last child, its last captured handle or its last `changes()` stream. Nodes that may write are exempt, since their writes may be what they are for (Case AT). The value's type decides only this warning, never a lifetime.
 
-Rerun rate. Each node counts its run starts, under the scheduling lock its run start holds, in one-second windows and warns once per window when the count passes the threshold; the clock is read as a window opens, every 1 024 runs and once past the threshold, so a window may close up to 1 023 runs late. The threshold is 50 000 runs per second by default, overridden by the `LITHIA_RERUN_RATE` environment variable, read once per process. One node driven as fast as `flush` allows reruns about 780 000 times a second on the benchmark's machine (15), so the default flags a node long before it reaches that.
+Rerun rate. Each node counts its run starts, under the scheduling lock its run start holds, in one-second windows and warns once per window when the count passes the threshold; the clock is read as a window opens, every 1 024 runs and once past the threshold, so a window may close up to 1 023 runs late. The threshold is 50 000 runs per second by default, overridden by the `LITHIA_RERUN_RATE` environment variable, read once per process; a value of 0, or one that does not parse as a whole number, leaves the default, without notice. One node driven as fast as `flush` allows reruns about 780 000 times a second on the benchmark's machine (15), so the default flags a node long before it reaches that.
 
 Devtools are out of scope and on the roadmap (16).
 
 ## 13. Validation cases
 
-Case A is the agreed acceptance case. Cases B to BX pin down the rules above, and the rules cite them; where a case and the rules disagree, the rules win and the case is corrected. Each case is a test in the `lithia-validation` crate (`crates/validation`), written as the rules require, and all 76 pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every case runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it. Test utilities such as `settled` and `live_nodes` live in `lithia::test`; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
+Case A is the agreed acceptance case. Cases B to CI pin down the rules above, and most rules cite the cases that pin them; where a case and the rules disagree, the rules win and the case is corrected. Each case is a test in the `lithia-validation` crate (`crates/validation`), written as the rules require, in a file of its own in `tests/validation_cases` named for its letter and subject; together they build one test binary, `tests/validation.rs`. `tests/compile.rs` compiles the programs of Cases AH and CI and Case CF's refused form, beside the compile errors of 4.6. All 87 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every case but three runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it; Case AG is a plain `#[test]` and `case_ai_under_a_plain_tokio_runtime` and `case_an_an_aborted_async_block_warns` are `#[tokio::test]`s, on purpose, and run without it. Test utilities such as `settled` and `live_nodes` live in `lithia::test`; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
 
-| Case | What it pins down | In `crates/validation` |
+| Case | What it pins down | File |
 | --- | --- | --- |
-| A | Nested creation and a write-back stop | `tests/cases.rs` |
-| B | Diamond | `tests/cases.rs` |
-| C | Clamping cycle | `tests/cases.rs` |
-| D | Optimistic async | `tests/cases.rs` |
-| E | Panic, recovery and resilience | `tests/cases.rs` |
-| F | Ghosts | `tests/cases.rs` |
-| G | Async source node | `tests/cases.rs` |
-| H | Sibling of a write cycle | `tests/cases.rs` |
-| I | Returning a derived node | `tests/cases.rs` |
-| J | An effect lives while its parent can change | `tests/cases.rs` |
-| K | Generator body | `tests/cases.rs` |
-| L | Yielding before an await | `tests/cases.rs` |
-| M | Clamping through a memo | `tests/cases.rs` |
-| N | Node created mid-propagation | `tests/cases.rs` |
-| O | A run that yields nothing | `tests/cases.rs` |
-| P | Unconditional write-back | `tests/cases.rs` |
-| Q | A cut scoped to its item | `tests/cases.rs` |
-| R | An equal parent stops propagation | `tests/cases.rs` |
-| S | A loop through node creation is cut | `tests/cases.rs` |
-| T | A refused writer releases its children, and reruns once its epoch settles | `tests/cases.rs` |
-| U | A loader feeds its creator | `tests/cases.rs` |
-| V | Reflow reruns children on an equal value | `tests/cases.rs` |
-| W | Reflow from a node's own body | `tests/cases.rs` |
-| X | Defer feeds a value back on purpose | `tests/cases.rs` |
-| Y | Changes() yields the current value first and ends at disposal | `tests/cases.rs` |
-| Z | Modify publishes a changed copy | `tests/cases.rs` |
-| AA | Spawn\_blocking from a body | `tests/cases.rs` |
-| AB | `resilience = PARTIAL` fails only when every parent has failed | `tests/cases.rs` |
-| AC | A ghost with a surviving child | `tests/cases.rs` |
-| AD | A ghost under `disposed = MASK` or `PEND` fails no child, whatever its resilience | `tests/cases.rs` |
-| AE | A panicking body still propagates its writes | `tests/cases.rs` |
-| AF | Live\_nodes catches a value cycle | `tests/cases.rs` |
-| AG | A graph spanning two runtimes | `tests/cases.rs` |
-| AH | A bare effect compiles, and a bare scoped effect warns | `tests/compile.rs`, `tests/ui`, `tests/pass` |
-| AI | The motivating example | `tests/support.rs` |
-| AJ | A writer keeps its target's watchers alive | `tests/support.rs` |
-| AK | A reader keeps nothing alive | `tests/support.rs` |
-| AL | A body rebuilds its children on every run | `tests/support.rs` |
-| AM | A child stored in another node's value outlives its creator's rerun | `tests/support.rs` |
-| AN | An async source block lives by its handles | `tests/support.rs` |
-| AO | An idle child on its creator's parent runs exactly once per change | `tests/support.rs` |
-| AP | Captures through a `Vec`, `self` and a generic helper are internal handles | `tests/support.rs` |
-| AQ | A write that supersedes an async block releases what the block created | `tests/support.rs` |
-| AR | A node disposed while its body runs | `tests/support.rs` |
-| AS | A two-way binding of `move` bodies lives while an anchor reaches it | `tests/support.rs` |
-| AT | Per-request memos | `tests/support.rs` |
-| AU | An effect whose parents nobody holds is freed before its first run, with the warning | `tests/support.rs` |
-| AV | Support returns through a handle a body sends out, and passes through a node let go of | `tests/support.rs` |
-| AW | Self-support | `tests/support.rs` |
-| AX | A creator and a child that may write the creator's parent are freed together | `tests/support.rs` |
-| AY | Field paths classify the handles of a value captured whole | `tests/support.rs` |
-| AZ | An `Accessor` to a plain source node anchors nothing | `tests/support.rs` |
-| BA | A scoped child kept by its run's value lives exactly as long as that value | `tests/support.rs` |
-| BB | An effect owned by a struct field through `.scoped()` | `tests/support.rs` |
-| BC | A plain source node and an async source block behave alike | `tests/support.rs` |
-| BD | Rows keep their nodes by key; only a changed or new row runs, a removed one is freed | `tests/keyed.rs` |
-| BE | A keyed source node takes the list's value when it differs, and keeps its watchers | `tests/keyed.rs` |
-| BF | A keyed node is reclaimed only with the same parents; otherwise a new one is created | `tests/keyed.rs` |
-| BG | Duplicate keys are matched in creation order and warned about | `tests/keyed.rs` |
-| BH | Keyed async nodes keep running when their captures are equal and restart when not | `tests/keyed.rs` |
-| BI | A superseded creator's keyed nodes wait for its follow-up run, which reclaims them | `tests/keyed.rs` |
-| BJ | A key outside any body has nothing to reclaim; the node is created as usual | `tests/keyed.rs` |
-| BK | An `Arc` capture compares by pointer; a capture without `PartialEq` always counts as changed | `tests/keyed.rs` |
-| BL | Every body form sees its captures by reference; a `move` block owns what it moved in | `tests/consistency.rs` |
-| BM | An option's value may be any expression of its type | `tests/consistency.rs` |
-| BN | A reclaim needs the same shape, and takes the creation's comparator | `tests/consistency.rs` |
-| BO | A new child of a ghost behaves as a surviving child; with only ghosts for parents, it is one | `tests/consistency.rs` |
-| BP | A handle a `move` block moves out counts once the block has ended | `tests/consistency.rs` |
-| BQ | An anchor's return holds again what support let go of | `tests/consistency.rs` |
-| BR | A creator decides its children before they run | `tests/consistency.rs` |
-| BS | An async node whose input outpaces its body still publishes | `tests/consistency.rs` |
-| BT | A child failed through a parent that recovers unchanged is restored without running | `tests/consistency.rs` |
-| BU | A cut writer reruns once its epoch has settled | `tests/consistency.rs` |
-| BV | A `batches = WHOLE` join waits for every epoch that has reached it | `tests/consistency.rs` |
-| BW | `lithia::test::settled` follows the subtree's writes | `tests/consistency.rs` |
-| BX | A reader of one port of a node reruns only when that port changes, and a reader of its status port when its status does | `tests/ports.rs` |
+| A | Nested creation and a write-back stop | `a_nested_creation.rs` |
+| B | Diamond | `b_diamond.rs` |
+| C | Clamping cycle | `c_clamp_cycle.rs` |
+| D | Optimistic async | `d_optimistic_async.rs` |
+| E | Panic, recovery and resilience | `e_panic_and_resilience.rs` |
+| F | Ghosts | `f_ghosts_and_views.rs` |
+| G | Async source node | `g_async_source.rs` |
+| H | Sibling of a write cycle | `h_cycle_sibling.rs` |
+| I | Returning a derived node | `i_returned_memo.rs` |
+| J | An effect lives while its parent can change | `j_effect_lives_while_parent_can_change.rs` |
+| K | Generator body | `k_generator.rs` |
+| L | Yielding before an await | `l_yield_before_await.rs` |
+| M | Clamping through a memo | `m_clamp_through_memo.rs` |
+| N | Node created mid-propagation | `n_created_mid_propagation.rs` |
+| O | A run that yields nothing | `o_yield_nothing.rs` |
+| P | Unconditional write-back | `p_unconditional_writeback.rs` |
+| Q | A cut scoped to its item | `q_cut_scoped_to_its_item.rs` |
+| R | An equal parent stops propagation | `r_equal_parent_stops_propagation.rs` |
+| S | A loop through node creation is cut | `s_loop_through_creation.rs` |
+| T | A refused writer releases its children, and reruns once its epoch settles | `t_cut_writer_releases_children.rs` |
+| U | A loader feeds its creator | `u_loader_feeds_its_creator.rs` |
+| V | Reflow reruns children on an equal value | `v_reflow.rs` |
+| W | Reflow from a node's own body | `w_reflow_from_own_body.rs` |
+| X | Defer feeds a value back on purpose | `x_defer_feeds_back.rs` |
+| Y | Changes() yields the current value first and ends at disposal | `y_changes.rs` |
+| Z | Modify publishes a changed copy | `z_modify.rs` |
+| AA | Spawn\_blocking from a body | `aa_spawn_blocking.rs` |
+| AB | `resilience = PARTIAL` fails only when every parent has failed | `ab_partial_resilience.rs` |
+| AC | A ghost with a surviving child | `ac_ghost_with_surviving_child.rs` |
+| AD | A ghost under `disposed = MASK` or `PEND` fails no child, whatever its resilience | `ad_kept_ghosts_fail_no_child.rs` |
+| AE | A panicking body still propagates its writes | `ae_panic_still_propagates_writes.rs` |
+| AF | Live\_nodes catches a value cycle | `af_live_nodes_catch_value_cycle.rs` |
+| AG | A graph spanning two runtimes | `ag_graph_across_runtimes.rs` |
+| AH | A bare effect compiles, and a bare scoped effect warns | `bare_effect.rs`, `must_use.rs` |
+| AI | The motivating example | `ai_effect_needs_no_handle.rs` |
+| AJ | A writer keeps its target's watchers alive | `aj_writer_keeps_watchers_alive.rs` |
+| AK | A reader keeps nothing alive | `ak_reader_keeps_nothing_alive.rs` |
+| AL | A body rebuilds its children on every run | `al_body_rebuilds_children.rs` |
+| AM | A child stored in another node's value outlives its creator's rerun | `am_stored_child_outlives_rerun.rs` |
+| AN | An async source block lives by its handles | `an_async_block_lives_by_handles.rs` |
+| AO | An idle child on its creator's parent runs exactly once per change | `ao_idle_old_child_never_reruns.rs` |
+| AP | Captures through a `Vec`, `self` and a generic helper are internal handles | `ap_captures_are_internal_handles.rs` |
+| AQ | A write that supersedes an async block releases what the block created | `aq_superseding_write_releases_creations.rs` |
+| AR | A node disposed while its body runs | `ar_creations_under_disposed_body.rs` |
+| AS | A two-way binding of `move` bodies lives while an anchor reaches it | `as_move_bodies_take_internal_handles.rs` |
+| AT | Per-request memos | `at_per_request_memos.rs` |
+| AU | An effect whose parents nobody holds is freed before its first run, with the warning | `au_effect_on_nothing_held_never_runs.rs` |
+| AV | Support returns through a handle a body sends out, and passes through a node let go of | `av_support_returns_through_sent_handle.rs` |
+| AW | Self-support | `aw_self_support.rs` |
+| AX | A creator and a child that may write the creator's parent are freed together | `ax_child_writing_creators_parent.rs` |
+| AY | Field paths classify the handles of a value captured whole | `ay_field_paths.rs` |
+| AZ | An `Accessor` to a plain source node anchors nothing | `az_escaping_accessor_anchors_nothing.rs` |
+| BA | A scoped child kept by its run's value lives exactly as long as that value | `ba_scoped_child_lives_with_value.rs` |
+| BB | An effect owned by a struct field through `.scoped()` | `bb_scoped_field.rs` |
+| BC | A plain source node and an async source block behave alike | `bc_both_kinds_of_source_alike.rs` |
+| BD | Rows keep their nodes by key; only a changed or new row runs, a removed one is freed | `bd_rows_keep_their_nodes.rs` |
+| BE | A keyed source node takes the list's value when it differs, and keeps its watchers | `be_keyed_source_takes_new_values.rs` |
+| BF | A keyed node is reclaimed only with the same parents; otherwise a new one is created | `bf_new_parents_make_new_node.rs` |
+| BG | Duplicate keys are matched in creation order and warned about | `bg_duplicate_keys.rs` |
+| BH | Keyed async nodes keep running when their captures are equal and restart when not | `bh_keyed_async_nodes.rs` |
+| BI | A superseded creator's keyed nodes wait for its follow-up run, which reclaims them | `bi_superseded_run_hands_keyed_nodes_on.rs` |
+| BJ | A key outside any body has nothing to reclaim; the node is created as usual | `bj_key_outside_a_body.rs` |
+| BK | An `Arc` capture compares by pointer; a capture without `PartialEq` always counts as changed | `bk_captures_without_partial_eq.rs` |
+| BL | Every body form sees its captures by reference; a `move` block owns what it moved in | `bl_captures_by_reference.rs` |
+| BM | An option's value may be any expression of its type | `bm_computed_option_values.rs` |
+| BN | A reclaim needs the same shape, and takes the creation's comparator | `bn_reclaim_shape_and_comparator.rs` |
+| BO | A new child of a ghost behaves as a surviving child; with only ghosts for parents, it is one | `bo_new_children_of_ghosts.rs` |
+| BP | A handle a `move` block moves out counts once the block has ended | `bp_handle_moved_out_of_block.rs` |
+| BQ | An anchor's return holds again what support let go of | `bq_anchor_returns.rs` |
+| BR | A creator decides its children before they run | `br_creator_order.rs` |
+| BS | An async node whose input outpaces its body still publishes | `bs_progress_under_fast_input.rs` |
+| BT | A child failed through a parent that recovers unchanged is restored without running | `bt_resilience_recovers_by_status.rs` |
+| BU | A cut writer reruns once its epoch has settled | `bu_cut_writer_reruns.rs` |
+| BV | A `batches = WHOLE` join waits for every epoch that has reached it | `bv_batches_whole.rs` |
+| BW | `lithia::test::settled` follows the subtree's writes | `bw_settled_follows_writes.rs` |
+| BX | A reader of one sub-node of a node reruns only when that sub-node changes, and a reader of its status stamp when its status does | `bx_sub_node_readers.rs` |
+| BY | A function named by `node!` is called and an async one awaited, a future value is awaited, and a value in parentheses or of a generic type is kept | `by_functions_and_futures_make_sources.rs` |
+| BZ | A derived node's `emit` changes only the outputs it names: readers of outputs not emitted do not run, and a reader of two outputs settles on each run whole | `bz_emit_changes_only_named_outputs.rs` |
+| CA | A source node with outputs runs its body when it is created: emitted outputs start with their values, the others with `init`, and an async body leaves them pending until emitted | `ca_source_body_runs_at_creation.rs` |
+| CB | A source output is a source node: a write from outside never stops the body, the body's next emit replaces it, the later of a write and an emit is kept, and a write after creation replaces the creation run's emits | `cb_output_write_never_stops_body.rs` |
+| CC | A node of fields: each field any `node!` form, written bare or in `node!(…)`, a field naming the fields before it, and `node!(node!(b: 5))` the same as `node!(b: 5)` | `cc_fields.rs` |
+| CD | A dependency on an output, `\|b.c\|`, reruns only when that output changes, and one on `\|b\|` only when `b`'s own value does; `\|b.c as color\|` gives the body `color` alone | `cd_output_dependencies.rs` |
+| CE | A node given as the value of `node!` is that node; in parentheses it is held as a value | `ce_node_as_value.rs` |
+| CF | `\|x\| name { … }` declares an output with a body; a struct literal returned in parentheses; braces only a struct literal can hold are refused with a hint | `cf_named_output_with_body.rs`, `struct_literal_in_braces.rs` |
+| CG | An output is pending with `init`, or its type's default, until first emitted a different value, unless a top-level `emit` makes it never pending; outputs share their node's failure, emitted or not | `cg_output_pending_until_emitted.rs` |
+| CH | A node of 200 outputs: a write of one runs only that output's readers | `ch_any_number_of_outputs.rs` |
+| CI | A dependency's read is dereferenced where a `Ref` cannot stand, in every body form, and a comparison of values that are not `Copy` moves neither, and a `Ref` compares with a read on either side; elsewhere it is the `Ref`, and taking it as the value fails as outside `node!` | `dereferenced_reads.rs`, `read_is_a_ref.rs` |
 
 ## 14. Temporarily tolerated behavioural inconsistencies
 
-None. Each exception to Behavioural Consistency or Loud Failures (1) that is found is listed here, with where it applies and what to investigate, until it is fixed or turns out to be a rule, which is then stated where it applies. Known faults that are not exceptions to a rule, such as rare races, are in `docs/known_bugs.md`.
+Each exception to Behavioural Consistency or Loud Failures (1) that is found is listed here, with where it applies and what to investigate, until it is fixed or turns out to be a rule, which is then stated where it applies. Known faults that are not exceptions to a rule, such as rare races, are in `docs/known_bugs.md`.
+
+- A cut writer's rerun leaves alone every node its lineage wrote in the epoch it was cut in (7.4), and a host-node's outputs count as written together: a write to one output leaves alone every output of that host-node, so a rerun's write to another of them in that epoch returns as if equal and is lost. It needs a writer whose rerun writes a different output of the same host-node than the one it wrote before. To investigate: leaving alone the outputs written, not the host-node's.
 
 ## 15. Benchmarks
 
-The benchmarks live in the `lithia-bench` crate: `cargo bench -p lithia-bench` prints one table of results, and `cargo bench -p lithia-bench --bench allocs` counts heap allocations per run, per write and per node. `docs/BENCHMARKS.md` holds every recorded result, with the machine and the versions compared. On a 2-core shared cloud machine, in release mode, lithia 1.0.0-rc.2 (the figures against rc.1 are in `docs/BENCHMARKS.md`):
+The benchmarks live in the `lithia-bench` crate: `cargo bench -p lithia-bench` prints one table of results, and `cargo bench -p lithia-bench --bench allocs` counts heap allocations per run, per write and per node. `docs/BENCHMARKS.md` holds every recorded result, with the machine and the versions compared. On a 2-core shared cloud machine, in release mode, lithia 1.0.0-rc.3 (the figures against rc.2 are in `docs/BENCHMARKS.md`):
 
-- runs a synchronous body on the fast path for about 0.6 µs, against about 4 µs as a task of its own (measured at v0.4.0); framing a 1 000-wide fan-out costs about 0.7 ms per write;
-- clones and drops a handle in about 20 ns, against 11 ns for a bare `Arc`, and reads a value in about 19 ns;
-- creates a bound effect in about 0.9 µs, and one held by support in about 0.9 µs; letting go of and freeing 10 000 handle-less watchers of a hub takes about 15–55 ms, varying widely between runs;
-- reruns one node about 780 000 times a second when driven as fast as `flush` allows;
-- makes 0.1 allocations per run on a chain or a fan-out of synchronous runs, 7 per detached write with one child, and 9.2 per node it creates.
+- runs a synchronous body on the fast path for about 0.5 µs, against about 4 µs as a task of its own (measured at v0.4.0); framing a 1 000-wide fan-out costs about 0.7 ms per write;
+- clones and drops a handle in about 23 ns, against 13 ns for a bare `Arc`, and reads a `u64` in about 10 ns;
+- creates a bound effect in about 1.1 µs, and one held by support in about 1.1 µs; dropping a hub's handle lets go of its 10 000 handle-less watchers and frees them on that thread in about 7 ms;
+- reruns one node about 820 000 times a second when driven as fast as `flush` allows;
+- makes under 0.05 allocations per run on a chain or a fan-out of synchronous runs, 2 per detached write with one child, and 8 per node it creates.
 
-They show orders of magnitude and relative costs only. `cargo bench -p lithia-bench --bench scaling`, run only on request, measures the sweep lock, the version clock, value cells and the scheduling locks at 1 to N threads. On a 16-core desktop the version clock scales, and so does a last-handle drop on a supported node, which takes no lock (10.1): about 20 ns on one thread and 26 ns on each of 32 at once, against 0.3 µs and 90 µs while it took the sweep lock twice. Sweeps that let go of nodes still run one at a time, whichever lock serves them (16); most of a sweep that frees was tokio's blocking pool, which deferred drops no longer use (10.3).
+They show orders of magnitude and relative costs only. `cargo bench -p lithia-bench --bench scaling`, run only on request, measures letting go of hubs, the version clock, value cells and the scheduling locks at 1 to N threads. On a 16-core desktop (`docs/BENCHMARKS.md`), a last-handle drop on a supported node, which takes no lock (10.1), costs about 70 ns on each of one to eight threads at once and 150 ns on each of 32; a write to a node of each thread's own, which shares the version clock, about 270 ns and 690 ns. Letting go of nodes takes no process-wide lock either (10.1); how it scales on many cores is still to be measured (16). Letting go of a feedback mesh costs more than with the sweeps counted support replaced: on lithia-bench's `mesh-create` case, 49.7% more instructions (6.20 million against 4.14) and 1.49 times the time on one CPU, since each node let go of runs a trial of its own (10.1); this is being looked at for rc.4.
 
 ## 16. Roadmap
 
 Expected changes, and what they replace. None changes the API or a behaviour this spec states; each lands in a minor or patch release:
 
-- A sweep lock that scales: rises and falls that change nothing take no lock (10.1), and sweeps that let go of nodes still share one process-wide lock; which lock serves them best on many cores is measured by `.github/scripts/lock_bench.py` (15). Further measurements on 8–64 cores: the fast path and the padding of hot statics. All are internal.
+- Letting go on many cores: support takes no process-wide lock (10.1), and measurements on 8–64 cores of letting go, the fast path and the padding of hot statics are still to run. All are internal.
 - Native generators. `yield` in `node!` uses the syntax of Rust's unstable `async gen` blocks; the macro lowers it as the `async-stream` crate does on stable, and will lower generator bodies to native `async gen` blocks once they stabilize. Both allow a borrow across a `yield`, so user code does not change (3.6); the minimum Rust version rises to the release that stabilizes them.
 - `Share` and precise captures. Handles will implement Rust's planned `Share` trait once it stabilizes, and captures of `Share` types will use it; the capture rule stays the same (4.2).
-- Keyed collections. A keyed map over a collection node, which would let a list's rerun visit only the rows that changed instead of probing every row's captures; `key` covers the rows' own nodes today (10.1, Keyed nodes).
+- Keyed collections. A keyed map over a collection node, which would let a list's rerun visit only the rows that changed instead of probing every row's captures; `key` covers the rows' own nodes (10.1, Keyed nodes).
 - An option for waiting on pending parents, such as `parents = READY | ANY`, beside `batches`, whose default keeps today's behaviour; a ghost under `disposed = PEND` would keep a waiting child waiting (3.2, 8, 10.5).
-- Writable derived nodes. Because a write is just a run, Solid-style writable memos need no new machinery (1, 8).
+- Writable derived nodes, derived outputs included. Because a write is just a run, Solid-style writable memos need no new machinery (1, 8): a write overrides the value until the body's next run or emit replaces it, as for source outputs (3.7).
 - Devtools (12), and further performance work guided by the benchmarks in section 15 (11.2).
-- Variants. lithia is the general-purpose core; LiSP, a signal-processing variant with GPU-backed, eagerly caching graphs, and a GUI variant can impose what the core cannot, such as borrowing scopes (1).
+- Variants. lithia is the general-purpose core and takes no usage constraints, in `node!` or in a macro beside it; a variant can impose what the core cannot, such as borrowing scopes (1). lita, a signal-processing variant with GPU-backed, eagerly caching graphs, carries its constraints in `process!`, built on `node!`; a GUI variant is to come.
 
-Two changes would alter stated behaviour, so they come as options or in a major version:
+Three changes would alter stated behaviour after 1.0, so they come as options or in a major version:
 
-- Rewiring a reclaimed node to new parents, which needs a dynamic topological order, such as Pearce and Kelly's, in place of `NodeId` order; today new parents give a new node (10.1).
+- Removing `#[lithia::main]`, once tasks lithia did not start can form batches too (3.5, 6.2, 17).
+- Rewiring a reclaimed node to new parents, which needs a dynamic topological order, such as Pearce and Kelly's, in place of `NodeId` order; new parents give a new node (10.1).
 - Type-directed classification of captures inside containers, so a handle in a captured `Vec` can be read-only, once specialization or a stable equivalent allows it (4.2).
 
 ## 17. Open questions
 
 These are additive, so each can come in a minor release:
 
-- Write cycles in rounds, as an option a node opts into, so that run counts are fixed? Run counts in an eight-way binding mesh vary with scheduling, from 15 to 58 (7.4, 15).
-- Keep the token stream in release builds, or only behind a diagnostics feature?
-- Tasks lithia did not start get one batch per write. Offer a runtime hook to batch them too? Batching cuts the cost of 100 writes to about a seventh (15).
+- Nested outputs, such as `(pos { … } (x, y))`: one change stamp per leaf, with `pos` reading the leaves' stamps, or an output that is itself a sub-graph? Fields of a type declared elsewhere stay one output either way (3.7).
+- Write cycles in rounds, as an option a node opts into, so that run counts are fixed? Run counts in an eight-way binding mesh vary with scheduling, from 16 to 49 (7.4, `docs/BENCHMARKS.md`).
+- Keep `Site`'s tokens (4.3) in release builds, or only behind a diagnostics feature?
+- Tasks lithia did not start get one batch per write. Offer a runtime hook to batch them too? Batching cuts the cost of 100 writes from 133 µs to 17 µs (`docs/BENCHMARKS.md`).
 - The rerun-rate threshold is an environment variable (`LITHIA_RERUN_RATE`); should it also get an API (12)?
-- A truly in-place `modify` would need reads to take a brief lock, which slows every read and lets cross-node reads inside closures deadlock. Worth it, as a method of its own, for large values?
+- An in-place `modify` would need reads to take a brief lock, which slows every read and lets cross-node reads inside closures deadlock. Worth it, as a method of its own, for large values?
 
 Questions resolved in earlier versions are recorded in `CHANGELOG.md`.
