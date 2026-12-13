@@ -185,9 +185,9 @@ meets, so only a lift through a node below, on a third thread, meets such a mark
 
 ### cargo-mutants
 
-`extended.yml` runs cargo-mutants weekly, and on a manual run, over `crates/lithia` in 16 shards, with
-the tests of `lithia-core`, `lithia-validation` and `lithia-test` but the compile-fail cases, and lists the
-mutants they leave alive. `.cargo/mutants.toml` leaves out the mutants reviewed as unable to change
+`extended.yml` runs cargo-mutants weekly, and on a manual run, over `crates/lithia` in 16 shards, each
+taking every 16th mutant, with the tests of `lithia-core`, `lithia-validation` and `lithia-test` but the
+compile-fail cases, and lists the mutants they leave alive. `.cargo/mutants.toml` leaves out the mutants reviewed as unable to change
 what lithia does, one pattern each, under its reason:
 
 - compiled only for loom: the model executor and the loom twins in `sync.rs` and the fast path;
