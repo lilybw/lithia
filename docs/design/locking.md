@@ -3,7 +3,8 @@
 
 # A sweep lock that scales
 
-A plan for discussion, on the branch `optimizations/locking`.
+A plan for discussion, on the branch `optimizations/locking`. Since 1.0.0-rc.3 support is counted and
+there is no sweep lock (spec §10.1); the plan and its figures stay as the record of the sweep lock.
 
 Status (2026-11-28): approach 1 is implemented, modelled and checked (spec §10.1, `docs/tla/README.md`).
 On the 7950X3D a last-handle drop takes 26 ns on each of 32 threads, against 91 µs before. Approach 2a

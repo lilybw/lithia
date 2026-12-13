@@ -4,7 +4,8 @@
 # Creating and freeing nodes on many threads
 
 A survey for discussion, on `optimizations/locking`, after the sweep lock stopped being taken where
-nothing changes (`locking.md`). Nothing here is implemented except where it says so.
+nothing changes (`locking.md`). Nothing here is implemented except where it says so. Approach 7 became
+1.0.0-rc.3's counted support (spec §10.1), which replaced the sweeps that approaches 2 and 8 speak of.
 
 ## What the measurements say
 
@@ -120,7 +121,7 @@ Still unmeasured on many cores: the allocator (`alloc` row, `--features mimalloc
 | 4. Drop threads (done) | freeing | low | no |
 | 5. Allocator, node pool | creation, freeing | low (pool: medium) | no |
 | 6. Generation regions | rebuilt children | medium | no |
-| 7. Counted support | sweeps, without a lock | high, model first | no |
+| 7. Counted support (done) | sweeps, without a lock | high, model first | no |
 | 8. Parallel sweeps | large sweeps | high | no |
 | 9. Thread-local nodes | sweeps | high, speculative | no |
 | 10. Logical-clock ids | creation | medium | ids are no longer in creation order |

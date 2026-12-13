@@ -8,7 +8,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 
 | Check | Where | Runs |
 | --- | --- | --- |
-| Validation cases A–CH (spec §13), one file per case, named for its letter and subject | `crates/validation/tests/validation_cases` | `ci.yml`, on every platform |
+| Validation cases A–CI (spec §13): A–CH one file per case, named for its letter and subject; CI's programs compile or fail to compile | `crates/validation/tests/validation_cases`; `crates/validation/tests/compiles` and `compile_errors` | `ci.yml`, on every platform |
 | Compile errors (spec §4.6), one case per row, grouped by what the error is about; `node!`'s expansions, one snapshot per body form | `crates/validation/tests/compile_errors`; `crates/macro/snapshots` | `ci.yml` |
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
 | Loom models of the real engine, one module per area | `crates/test/tests/loom` | `ci.yml` at bound 3, `extended.yml` at bound 4 |
@@ -49,7 +49,7 @@ each still fails its own model.
   empty first-poll delivery) are taken inside the step before them, a reduction that keeps every
   property and leaves about a fifth of each scheduling model's states.
 - Mutations: 104 rules (S1–S72 but S56, L1–L35 but L24 and L25), each failing its own model by a named
-  property; every model has at least one. When last counted, at 82 rules, the quick tier caught 70.
+  property; 76 of the 95 models have at least one. When last counted, at 82 rules, the quick tier caught 70.
 
 ## Loom
 
@@ -60,7 +60,7 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 79, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 80, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
@@ -174,8 +174,9 @@ C1 a reused run control, B1–B2 tokens held inline, S1–S4 counted support (a 
 candidates and scoped nodes), R1–R6 its fences, trials that meet, a rise's walk and the cascade marks that bound it, K1–K3 the wakes that end a
 stopped, retired or freed run, Q1–Q3 the comparator a node takes by default, D1–D2 where drops run and the
 runtime they run in, and P1–P8 sub-nodes: the filtered releases, readers of some sub-nodes, and the status
-and failure the status stamps tell; N1–N2 what `node!` keeps of a value and its field paths, and N3–N5
-the reads it leaves undereferenced. Two survive, both equivalent to the original: W3 releases a write to a
+and failure the status stamps tell; N1–N2 what `node!` keeps of a value and its field paths, N3–N5
+the reads it leaves undereferenced and N6 a field's value; E1–E7 outputs, their emits and their streams, and V1–V3 the
+word cell's count and fences. Two survive, both equivalent to the original: W3 releases a write to a
 child linked after the write's framing, which waits on the written node only through an entry, run or
 handover of that node that releases it as well, so the child reads the same value whichever release comes
 first; F5 runs the kept share once either way. R6,
