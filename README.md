@@ -10,27 +10,73 @@
 [![loom models](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/lilybw/lithia/stats/docs/badges/loom.json)](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md)
 [![tests](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/lilybw/lithia/stats/docs/badges/tests.json)](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md)
 
-Thread-safe, fine-grained reactivity for Rust, after Solid 2.0's signals. One macro, `node!`, makes
-every kind of node; tokio runs them across threads.
+Parallel and concurrent signal engine for Rust. Minimal yet flexible. General-purpose yet performant. 
 
 **[Documentation](https://lilybw.com/lithia/)** · [API reference](https://lilybw.com/lithia/api/lithia/) ·
 [Design spec](https://lilybw.com/lithia/spec/) · [Releases](https://github.com/lilybw/lithia/releases)
+
+
 
 ```rust
 use lithia::{DerivedNode, SourceNode, node};
 
 #[lithia::main]
 async fn main() {
-    let count: SourceNode<u32> = node!(0);                          // source node
-    let doubled: DerivedNode<u32> = node!(|count| count.get() * 2); // derived node
-    let _log: DerivedNode<()> = node!(|doubled| println!("{doubled}")); // effect
-    count.set(3);
+    let count: SourceNode<u32> = node!(0);                           // source node
+    let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2); // derived node
+    let log: DerivedNode<()> = node!(|doubled| println!("{}", doubled.get())); // effect
+
+    // Fields: one node whose sub-nodes are nodes of their own, reached by name.
+    let user = node!(x: 4u32, y: 1u32, name: "hiiii", sum: node!(|x, y| *x.get() + *y.get()));
+
+    // Named outputs, each a node of its own, and a dependency on one sub-node, renamed.
+    let mediator = node!(|user.x as stored, doubled| (equal { init: false }, value, note { init: "always valid" }) {
+        emit { equal: *stored.get() == *doubled.get() };                // one output
+        emit { value: *stored.get(), note: "just for showcase purposes" }; // or several
+    });
+    let _npm_hint: DerivedNode<()> = node!(|mediator.equal| if *mediator.equal.get() {
+        println!("there is an npm package for that, you know");
+    });
+
+    #[derive(Default)]
+    struct Greeting { text: &'static str }
+    // Parentheses make a struct literal the node's value, not a list of outputs.
+    let greeting: DerivedNode<Greeting> = node!(|log, user.name| (Greeting { text: *user.name.get() }));
+    let _spaghetti: DerivedNode<()> = node!(|greeting| println!("spaghetti says: {}", greeting.get().text));
+
+    count.set(2);
     lithia::flush().await;
-    assert_eq!(*doubled.get(), 6);
+    assert!(*mediator.equal.get());
+    assert_eq!(*user.sum.get(), 5);
 }
 ```
 
-## What it does
+
+## Using it
+
+```toml
+[dependencies]
+lithia-core = "1"
+```
+
+On crates.io the package is `lithia-core`; code names it `lithia`. To follow development instead, pin a
+`nightly` commit: `lithia-core = { git = "https://github.com/lilybw/lithia", rev = "<commit>" }`.
+
+It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithia::main]` and
+`#[lithia::test]`, or use it from inside any tokio runtime.
+
+<details>
+<summary>Versioning</summary>
+lithia follows semantic versioning, except for `lithia::__private`, which only the macros' expansions
+use, `lithia::test`, test utilities that may change in any release, and the access modules of crates
+built on lithia, behind their own Cargo features (`lita-access`), which are renamed whenever their
+surface changes (spec 7.6). `lithia-macro` is pinned to the
+exact version of `lithia-core` it belongs to: depend on `lithia-core` alone. Raising the minimum Rust
+version is a minor release, never a patch. One rise is expected: once Rust stabilizes `async gen` blocks
+and `yield`, `node!` will lower its generator bodies to them instead of by hand.
+</details>
+
+## Validation
 
 - `node!(value)` makes a source node you write to. `node!(|a, b| …)` makes a derived node that reruns
   when `a` or `b` changes; one that returns `()` is an effect.
@@ -55,7 +101,7 @@ creating nodes. It is fast enough for most synchronous work, native GUIs include
 
 \* MV-RP (Multi-Version RP) is the thread-safe propagation algorithm REScala introduced for Scala:
 [Drechsler, Mogk, Salvaneschi and Mezini, *Thread-Safe Reactive Programming*, OOPSLA 2018](https://doi.org/10.1145/3276477).
-"First" is as of November 2026, among the crates we could find.
+"First" is as of November 2026, among the crates that were found.
 
 <!-- comparison charts: written by .github/scripts/compare_plot.py --readme; edits here are replaced -->
 
@@ -154,125 +200,6 @@ creating nodes. It is fast enough for most synchronous work, native GUIs include
 </a>
 
 </details>
-
-### On our own machines
-
-<details>
-<summary><b>minas-tirith</b>: AMD Ryzen 9 7950X3D 16-Core Processor, 16 cores, 32 threads, 63 GiB; Microsoft Windows 11 Home 10.0.26300; mimalloc allocator</summary>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-width-dark.svg">
-  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-width-light.svg" width="100%">
-</picture>
-</a>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-throughput-dark.svg">
-  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-throughput-light.svg" width="100%">
-</picture>
-</a>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-work-dark.svg">
-  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-work-light.svg" width="100%">
-</picture>
-</a>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-dark.svg">
-  <img alt="Time per write in each case, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-light.svg" width="100%">
-</picture>
-</a>
-
-</details>
-
-<details>
-<summary><b>spectra</b>: AMD Ryzen 7 8845HS w/ Radeon 780M Graphics, 8 cores, 16 threads, 13 GiB; CachyOS; mimalloc allocator</summary>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-width-dark.svg">
-  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-width-light.svg" width="100%">
-</picture>
-</a>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-throughput-dark.svg">
-  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-throughput-light.svg" width="100%">
-</picture>
-</a>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-work-dark.svg">
-  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-work-light.svg" width="100%">
-</picture>
-</a>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-dark.svg">
-  <img alt="Time per write in each case, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-light.svg" width="100%">
-</picture>
-</a>
-
-</details>
-
-<!-- end of comparison charts -->
-
-With every release, all four libraries run the same cases on GitHub-hosted Linux, macOS and Windows
-runners, each at its newest compatible release, and every run is checked for the right values; we run
-them on our own machines too.
-[Every set of results](https://github.com/lilybw/lithia/blob/nightly/docs/comparative/README.md) names
-the machine, compiler and versions it was measured with; open a chart and hover ⓘ for the same.
-
-The table sets lithia beside the reactive cores of three Rust UI frameworks. lithia is an engine, not a
-framework, and it is new; "—" means we found no such feature in that project's code or documentation
-(November 2026).
-
-| | lithia | Leptos (`reactive_graph`) | Dioxus (`dioxus-signals`) | Sycamore (`sycamore-reactive`) |
-|---|:-:|:-:|:-:|:-:|
-| Nodes usable from any thread | ✓ | ✓ `Arc` types | signals only | — |
-| Derived values computed on all cores | ✓ | — | — | — |
-| Async derived values | ✓ | ✓ | ✓ in components | ✓ `sycamore` |
-| Dependencies tracked as a body runs, conditional ones too | — declared per node | ✓ | ✓ | ✓ |
-| `Copy` handles | — | ✓ | ✓ | ✓ |
-| Owner scopes that free all they created | — freed when unreachable | ✓ | ✓ | ✓ |
-| Freed when unreachable, without an owner | ✓ | ✓ `Arc` types | — | — |
-| Stores for nested fields | — | ✓ `reactive_stores` | ✓ `dioxus-stores` | — |
-| Runs in the browser (wasm32) | — | ✓ | ✓ | ✓ |
-| A UI framework on top | — | ✓ | ✓ | ✓ |
-| Scheduler checked against a TLA+ model | ✓ | — | — | — |
-| Concurrency model-checked with loom | ✓ | — | — | — |
-| Miri in CI | ✓ | — | — | ✓ |
-| Minimum Rust | 1.95 | 1.88 | 1.79 | 1.94 |
-| First release | 2026 | 2024 (Leptos 2022) | 2023 (Dioxus 2021) | 2021 |
-
-## Using it
-
-```toml
-[dependencies]
-lithia-core = "1"
-```
-
-On crates.io the package is `lithia-core`; code names it `lithia`. To follow development instead, pin a
-`nightly` commit: `lithia-core = { git = "https://github.com/lilybw/lithia", rev = "<commit>" }`.
-
-It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithia::main]` and
-`#[lithia::test]`, or use it from inside any tokio runtime.
-
-lithia follows semantic versioning, except for `lithia::__private`, which only the macros' expansions
-use, `lithia::test`, test utilities that may change in any release, and the access modules of crates
-built on lithia, behind their own Cargo features (`lithion-access`), which are renamed whenever their
-surface changes (spec 7.6). `lithia-macro` is pinned to the
-exact version of `lithia-core` it belongs to: depend on `lithia-core` alone. Raising the minimum Rust
-version is a minor release, never a patch. One rise is expected: once Rust stabilizes `async gen` blocks
-and `yield`, `node!` will lower its generator bodies to them instead of by hand.
 
 ## Releases and docs
 
