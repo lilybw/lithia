@@ -14,8 +14,7 @@ Parallel and concurrent signal engine for Rust. Minimal yet flexible. General-pu
 
 **[Documentation](https://lilybw.com/lithia/)** · [API reference](https://lilybw.com/lithia/api/lithia/) ·
 [Design spec](https://lilybw.com/lithia/spec/) · [Releases](https://github.com/lilybw/lithia/releases)
-
-
+[Development spec]
 
 ```rust
 use lithia::{DerivedNode, SourceNode, node};
@@ -26,10 +25,10 @@ async fn main() {
     let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2); // derived node
     let log: DerivedNode<()> = node!(|doubled| println!("{}", doubled.get())); // effect
 
-    // Fields: one node whose sub-nodes are nodes of their own, reached by name.
+    // Fields: a host-node extending a shorthand for any amount of sub-nodes. Reached as if fields on a struct. 
     let user = node!(x: 4u32, y: 1u32, name: "hiiii", sum: node!(|x, y| *x.get() + *y.get()));
 
-    // Named outputs, each a node of its own, and a dependency on one sub-node, renamed.
+    // Named outputs, each yet but a node! shorthand. Together with the above allows for sub-graph definition of arbitrary size and complexity anyway.
     let mediator = node!(|user.x as stored, doubled| (equal { init: false }, value, note { init: "always valid" }) {
         emit { equal: *stored.get() == *doubled.get() };                // one output
         emit { value: *stored.get(), note: "just for showcase purposes" }; // or several
@@ -40,7 +39,7 @@ async fn main() {
 
     #[derive(Default)]
     struct Greeting { text: &'static str }
-    // Parentheses make a struct literal the node's value, not a list of outputs.
+    // Parentheses escapes what would otherwise be read as named outputs. Same works for functions and closures.
     let greeting: DerivedNode<Greeting> = node!(|log, user.name| (Greeting { text: *user.name.get() }));
     let _spaghetti: DerivedNode<()> = node!(|greeting| println!("spaghetti says: {}", greeting.get().text));
 
