@@ -8,8 +8,8 @@
 
 The results replace this machine's set, docs/comparative/<machine>/<library>/<os>.json, where the
 machine is named by its host name or --machine; the charts go to its charts folder, and its index.html
-shows them all. docs/comparative/README.md and the README's chart block are then rewritten to list
-every machine's set; commit them with it. --out writes elsewhere and leaves those alone. --only runs
+shows them all. docs/comparative/README.md is then rewritten to list every machine's set; commit it
+with them. --out writes elsewhere and leaves it alone. --only runs
 one library and keeps the others' earlier results. --mimalloc runs every library on mimalloc, which
 the charts then name. --update first moves the compared libraries to their newest compatible
 releases, as the workflow does; that changes crates/compare/Cargo.lock.

@@ -14,7 +14,6 @@ Parallel and concurrent signal engine for Rust. Minimal yet flexible. General-pu
 
 **[Documentation](https://lilybw.com/lithia/)** · [API reference](https://lilybw.com/lithia/api/lithia/) ·
 [Design spec](https://lilybw.com/lithia/spec/) · [Releases](https://github.com/lilybw/lithia/releases)
-[Development spec]
 
 ```rust
 use lithia::{DerivedNode, SourceNode, node};
@@ -55,7 +54,7 @@ async fn main() {
 
 ```toml
 [dependencies]
-lithia-core = "1"
+lithia-core = "1.0.0-rc.3"
 ```
 
 On crates.io the package is `lithia-core`; code names it `lithia`. To follow development instead, pin a
@@ -101,8 +100,6 @@ creating nodes. It is fast enough for most synchronous work, native GUIs include
 \* MV-RP (Multi-Version RP) is the thread-safe propagation algorithm REScala introduced for Scala:
 [Drechsler, Mogk, Salvaneschi and Mezini, *Thread-Safe Reactive Programming*, OOPSLA 2018](https://doi.org/10.1145/3276477).
 "First" is as of November 2026, among the crates that were found.
-
-<!-- comparison charts: written by .github/scripts/compare_plot.py --readme; edits here are replaced -->
 
 ### On GitHub's runners
 
