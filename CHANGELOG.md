@@ -19,6 +19,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| Preamble | The note that the spec states rc.3's changes ahead of their release is gone: rc.3 is published | review |
 | 7.2 | A seed holds its node's entry until it has framed the node's children, and no step decides the entry before: two seeds of one node at once, such as two reflows of it or a cut async writer's two reruns, could have one delivery decide both entries and a run release the other's children before they waited on it, so that epoch never settled and `flush` never returned | TLA+ |
 | 11.4 | TLC checks two writers reflowing one node and an async writer cut in two epochs, its cut reruns overlapping its run (`MCReflowTwice`, `MCCutAsync`) | TLA+ |
 | 4.6 | The promise that every error in one input is reported is replaced by what `node!` does: it reports the first error it finds, and where one check finds several of one kind, such as unknown or misplaced options, it reports them together | review |
