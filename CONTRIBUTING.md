@@ -88,7 +88,7 @@ Inside `crates/lithia/src`:
 
 | Module | Holds |
 |---|---|
-| `api.rs`, `handles.rs`, `changes.rs`, `reference.rs`, `task.rs`, `status.rs`, `site.rs`, `options.rs`, `value.rs` | The public API |
+| `api.rs`, `handles.rs`, `sub_graph.rs`, `changes.rs`, `reference.rs`, `task.rs`, `status.rs`, `site.rs`, `options.rs`, `value.rs` | The public API |
 | `expand/` | What the macro's expansions call: creation, keyed reclaim, captures, the hidden traits, the entry points |
 | `graph/` | The node record: ids and the clock, header, scheduler state, sets, epochs, lineages |
 | `protocol/` | The scheduling protocol (§7, §11.4): work done after unlocking, propagation, delivery, the run lifecycle, linking, defers |
@@ -96,6 +96,8 @@ Inside `crates/lithia/src`:
 | `lifetime/` | Operations, counted support and trials, disposal, teardown, drops (§10) |
 | `exec/` | Spawning, the fast path, and the loom executor |
 | `testing/` | What `lithia::test` reads: settledness, its trace of created and written nodes, progress |
+| `place.rs`, `word.rs` | Where a handle's value lives, and the value cells: a primitive of up to eight bytes in one atomic word, any other in an `Arc` |
+| `access/` | What crates built on lithia reach of it (spec §7.6) |
 | `context.rs`, `diag.rs`, `sync.rs` | The run context, diagnostics, and the lock and atomic types every module uses |
 
 ## Commands
