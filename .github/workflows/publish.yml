@@ -57,7 +57,7 @@ jobs:
       prerelease: ${{ steps.check.outputs.prerelease }}
       previous: ${{ steps.check.outputs.previous }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -76,7 +76,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # The toolchain and its components are rust-toolchain.toml's.
       - name: Install Rust
@@ -112,7 +112,7 @@ jobs:
           PREVIOUS: ${{ needs.candidate.outputs.previous }}
         run: cargo semver-checks -p lithia-core --baseline-version "$PREVIOUS"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           # By name: a cached target directory may hold packages of other versions.
@@ -133,7 +133,7 @@ jobs:
       contents: write # the tag and the GitHub release
       id-token: write # trusted publishing
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install Rust
         run: rustup toolchain install
@@ -165,7 +165,7 @@ jobs:
           CRATES_IO_LITHIA_CORE: ${{ secrets.CRATES_IO_LITHIA_CORE }}
         run: python3 .github/scripts/release.py revoke
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: packages
           path: target/dist
