@@ -1,16 +1,11 @@
 # LITHIA design spec v1.0.0
 
-2026-12-12 · Lily
+2026-12-13 · Lily
 
 What changed in each version is in [`CHANGELOG.md`](https://github.com/lilybw/lithia/blob/nightly/CHANGELOG.md). This spec states the design as it
 stands; the validation cases it names live in `crates/validation`, the details of how lithia is verified in
 [`docs/VERIFICATION.md`](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md), the benchmark history in [`docs/BENCHMARKS.md`](https://github.com/lilybw/lithia/blob/nightly/docs/BENCHMARKS.md),
 and what is known to be wrong or missing in [`docs/known_bugs.md`](https://github.com/lilybw/lithia/blob/nightly/docs/known_bugs.md).
-
-On `research-and-development` this spec states 1.0.0-rc.3, which is not yet released: outputs and fields, and
-the forms of `node!` they bring (3.1, 3.7, 4.1, 4.4–4.6, 5.2, 5.3, 6.1, 7.6, 8), with their validation cases,
-BZ to CH (13); and a dependency's read in a body, dereferenced by the macro where a `Ref` cannot stand (3.1,
-Case CI).
 
 ## 1. Overview and scope
 
