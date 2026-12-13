@@ -23,21 +23,25 @@ None.
 
 ## Performance
 
-- Creating children on one hub that many threads share grows 40 times by 32 threads: each takes the
-  hub's scheduling lock to subscribe.
-- A creation costs ten times as much on each of 32 threads as on one, though it takes no lithia lock;
-  not profiled yet.
+- Creating children on one hub that many threads share grows 40 times by 32 threads (a 16-core desktop,
+  2026-11-28, not measured since): each takes the hub's scheduling lock to subscribe.
+- A creation costs seven to ten times as much on each of 32 threads as on one (3.3 µs against 0.47 µs
+  with the system allocator, 4.5 against 0.45 with mimalloc, on a 16-core desktop), though it takes no
+  lithia lock; not profiled yet (`docs/BENCHMARKS.md`).
+- A node's record is 1 048 bytes with its `Arc` counts on a 64-bit target, past the 1 000 that glibc's
+  allocator serves as a small request. The test that holds it to that
+  (`a_node_record_stays_below_the_allocators_large_requests`, in `graph/node.rs`) is ignored.
 
 ## Gaps in verification
 
 - The TLA+ models (`docs/tla`) check small graphs only, one feature or two per model, and leave out
   the rerun rate, a diagnostic. The loom models (`crates/test/tests/loom/`) run with at most three
   preemptions on each push and four on nightly.
-- cargo-mutants makes 1 640 mutants of the engine. `.cargo/mutants.toml` leaves out 169 that are
+- cargo-mutants 27.1.0 makes 2 868 mutants of the engine. `.cargo/mutants.toml` leaves out 196 that are
   compiled only for loom or cannot change what lithia does (`VERIFICATION.md` names the groups). Of
-  the rest, 160 survive the tests (review of 2026-11-27). Most are protocol and lifetime paths that
-  only particular interleavings reach: supersession with handovers, cut reruns, creator gating and its
-  two resume paths, children linked while a parent runs or is disposed, settling deferred to an
+  the rest, 160 survived the tests at the review of 2026-11-27, and the rc.3 reviews below list what
+  they left. Most were protocol and lifetime paths that only particular interleavings reach:
+  supersession with handovers, cut reruns, creator gating and its two resume paths, children linked while a parent runs or is disposed, settling deferred to an
   operation's end, `settled`'s quiet checks between steps. The TLA+ and loom models check those paths;
   cargo-mutants runs neither. Of 11 such mutants run against the loom models at two preemptions, 5
   fail a model. The others no test tells apart: `LITHIA_RERUN_RATE` and
