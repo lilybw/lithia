@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use lithia::{DerivedNode, SourceNode, node};
 
-lithia::__lithion_access!("1333599d");
+lithia::__lita_access!("b56073a1");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
 const FIRST: SubNode = SubNode::value(0);

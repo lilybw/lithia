@@ -106,7 +106,7 @@ enum Compare<K> {
     Plain(fn(&K, &K) -> bool),
     /// The closure, and whether dropping it may run user code.
     Shared(Closure<K>, bool),
-    SubNodes(crate::access::lithion::Diff<K>),
+    SubNodes(crate::access::lita::Diff<K>),
 }
 
 impl<K> Clone for Equals<K> {
@@ -131,7 +131,7 @@ impl<K: 'static> Equals<K> {
     }
 
     /// A node's sub-node diff as its comparator: values are equal when no sub-node differs (spec §7.6).
-    pub(crate) fn sub_nodes(diff: crate::access::lithion::Diff<K>) -> Self {
+    pub(crate) fn sub_nodes(diff: crate::access::lita::Diff<K>) -> Self {
         Equals(Compare::SubNodes(diff))
     }
 
@@ -226,8 +226,8 @@ impl<K> Options<K> {
         Options { equals: None, shape, keyed: None, sub_nodes: None, reads: None }
     }
 
-    /// Gives the node `count` sub-nodes, told apart by `diff` (spec §7.6; `access::lithion::sub_nodes`).
-    pub(crate) fn sub_nodes(mut self, count: u8, diff: crate::access::lithion::Diff<K>) -> Self
+    /// Gives the node `count` sub-nodes, told apart by `diff` (spec §7.6; `access::lita::sub_nodes`).
+    pub(crate) fn sub_nodes(mut self, count: u8, diff: crate::access::lita::Diff<K>) -> Self
     where
         K: 'static,
     {
@@ -236,7 +236,7 @@ impl<K> Options<K> {
         self
     }
 
-    /// Reads only the sub-nodes in `reads[i]` of the `i`-th dependency (spec §7.6; `access::lithion::reads`).
+    /// Reads only the sub-nodes in `reads[i]` of the `i`-th dependency (spec §7.6; `access::lita::reads`).
     pub(crate) fn reads(mut self, reads: &[SubNodeSet]) -> Self {
         self.reads = Some(smallvec::SmallVec::from_slice(reads));
         self
