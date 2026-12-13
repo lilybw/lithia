@@ -4,7 +4,7 @@
 //! Sub-nodes: writes to different sub-nodes of one node, racing, rerun each one's readers once (spec §7.6).
 
 use super::*;
-lithia::__lithion_access!("1333599d");
+lithia::__lita_access!("b56073a1");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
 fn pair_diff(old: &(i32, i32), new: &(i32, i32)) -> SubNodeSet {

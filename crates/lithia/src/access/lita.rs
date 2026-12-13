@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! What lithion reaches of lithia: sub-nodes on a node's options, applied through `node!`'s hidden
+//! What lita reaches of lithia: sub-nodes on a node's options, applied through `node!`'s hidden
 //! `__layer` option (spec §7.6, Access). Not lithia's API: renamed whenever this surface changes.
 
 pub use crate::access::sub_nodes::{SubNode, SubNodeSet};

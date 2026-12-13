@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Stores and cells on sub-nodes (spec §7.6), reached as lithion reaches them: a write to one field
+//! Stores and cells on sub-nodes (spec §7.6), reached through the access module: a write to one field
 //! reruns only that field's readers. They measure what sub-nodes save, and what they cost, against plain nodes.
 
 use super::graphs::follow;
@@ -10,7 +10,7 @@ use crate::cases::{self, Case, READERS};
 use crate::measure::{self, Stats};
 use lithia::{DerivedNode, Readable, SourceNode, node};
 
-lithia::__lithion_access!("1333599d");
+lithia::__lita_access!("b56073a1");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
 /// The sub-nodes in which two stores differ: one per field.

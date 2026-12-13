@@ -67,7 +67,7 @@ It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithi
 <summary>Versioning</summary>
 lithia follows semantic versioning, except for `lithia::__private`, which only the macros' expansions
 use, `lithia::test`, test utilities that may change in any release, and the access modules of crates
-built on lithia, behind their own Cargo features (`lithion-access`), which are renamed whenever their
+built on lithia, behind their own Cargo features (`lita-access`), which are renamed whenever their
 surface changes (spec 7.6). `lithia-macro` is pinned to the
 exact version of `lithia-core` it belongs to: depend on `lithia-core` alone. Raising the minimum Rust
 version is a minor release, never a patch. One rise is expected: once Rust stabilizes `async gen` blocks
