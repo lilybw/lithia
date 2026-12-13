@@ -12,7 +12,7 @@ Reads DIR/<library>/<os>.json (default docs/comparative) and writes, under DIR/c
 <os>-work-<mode>.svg, a line per library as the parallel work grows. DIR/README.md lists every number and the environment behind it.
 Time axes are linear from zero; medians are drawn, with the fastest and slowest sample around them.
 --readme rewrites docs/comparative/README.md, an index of every machine's set under docs/comparative,
-and the chart block of the repository's README, from whatever sets are there.
+from whatever sets are there.
 """
 
 import datetime
@@ -35,18 +35,8 @@ THEMES: dict[str, dict[str, str]] = {
     "dark": {"bg": "#0d1117", "fg": "#e6edf3", "muted": "#8b949e", "grid": "#30363d", "whisker": "#e6edf3"},
 }
 REPO: str = "lilybw/lithia"
-RAW: str = f"https://raw.githubusercontent.com/{REPO}"
 # The folder of GitHub-hosted runners' results, on the `stats` branch.
 RUNNERS: str = "github-runner"
-README_START: str = "<!-- comparison charts: written by .github/scripts/compare_plot.py --readme; edits here are replaced -->"
-README_END: str = "<!-- end of comparison charts -->"
-# Each chart by file name, with what it shows, in the order a README shows them.
-ALT: dict[str, str] = {
-    "width": "Time per write as more nodes do work",
-    "throughput": "Nodes computed per second as more nodes do work",
-    "work": "Time per write as each node's work grows",
-    "cases": "Time per write in each case",
-}
 FONT: str = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 # Each line chart: the series it draws and what it plots of it, time per write or nodes per second.
 CHARTS: dict[str, tuple[str, str]] = {"width": ("width", "time"), "throughput": ("width", "rate"), "work": ("work", "time")}
@@ -527,14 +517,6 @@ def cell(entry: Entry) -> str:
     return f"{duration(stat(entry, 'median_ns'))} ({duration(stat(entry, 'min_ns'))}–{duration(stat(entry, 'max_ns'))})"
 
 
-def picture(base: str, system: str, chart: str, where: str) -> str:
-    """A chart in light and dark for a README, linked to the chart on its own."""
-    alt: str = f"{ALT[chart]}, lithia, Leptos, Dioxus and Sycamore, {where}"
-    return (f'<a href="{base}/{system}-{chart}-light.svg" title="Open the chart; hover ⓘ for the machine and versions">\n'
-            f'<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="{base}/{system}-{chart}-dark.svg">\n'
-            f'  <img alt="{escape(alt)}" src="{base}/{system}-{chart}-light.svg" width="100%">\n</picture>\n</a>')
-
-
 def machines(comparative: Path) -> dict[str, dict[str, dict[str, Result]]]:
     """Each machine's results under `comparative`, by OS, then by library; the runners' set lives on `stats`."""
     found: dict[str, dict[str, dict[str, Result]]] = {}
@@ -542,45 +524,6 @@ def machines(comparative: Path) -> dict[str, dict[str, dict[str, Result]]]:
         if folder.is_dir() and folder.name != RUNNERS and (results := load(folder)):
             found[folder.name] = results
     return found
-
-
-def readme_block(comparative: Path) -> str:
-    """The README's charts: GitHub's runners first, then each machine with a set under `comparative`."""
-    runners: str = f"{RAW}/stats/docs/comparative/{RUNNERS}/charts"
-    out: list[str] = [README_START, "", "### On GitHub's runners", ""]
-    out += ["\n\n".join(picture(runners, "linux", chart, "on a GitHub-hosted Linux runner") for chart in ALT), ""]
-    for system in ("macos", "windows"):
-        name: str = SYSTEMS[system]
-        out += ["<details>", f"<summary>{name}</summary>", "",
-                "\n\n".join(picture(runners, system, chart, f"on a GitHub-hosted {name} runner") for chart in ALT),
-                "", "</details>", ""]
-    sets: dict[str, dict[str, dict[str, Result]]] = machines(comparative)
-    if sets:
-        out += ["### On our own machines", ""]
-    for machine, systems in sets.items():
-        for system, documents in systems.items():
-            env: dict[str, object] = environment(documents)
-            base: str = f"{RAW}/nightly/docs/comparative/{machine}/charts"
-            drawn: list[str] = [c for c in ALT if (comparative / machine / "charts" / f"{system}-{c}-light.svg").exists()]
-            out += ["<details>", f"<summary><b>{escape(machine)}</b>: {escape(hardware(env))}; "
-                    f"{escape(str(env.get('os_version') or SYSTEMS.get(system, system)))}; {escape(allocator(documents))}"
-                    f"</summary>", "", "\n\n".join(picture(base, system, c, f"on {machine}") for c in drawn), "",
-                    "</details>", ""]
-    return "\n".join(out + [README_END])
-
-
-def update_readme(readme: Path, comparative: Path) -> bool:
-    """Replaces the README's chart block; true when that changed it."""
-    current: str = readme.read_text(encoding="utf-8")
-    start: int = current.find(README_START)
-    end: int = current.find(README_END)
-    if start < 0 or end < start:
-        print(f"{readme} has no chart block to replace")
-        return False
-    updated: str = current[:start] + readme_block(comparative) + current[end + len(README_END):]
-    if updated != current:
-        readme.write_text(updated, encoding="utf-8", newline="\n")
-    return updated != current
 
 
 def index(comparative: Path) -> str:
@@ -611,7 +554,6 @@ def main(argv: list[str]) -> int:
         comparative: Path = ROOT / "docs/comparative"
         (comparative / "README.md").write_text(index(comparative), encoding="utf-8", newline="\n")
         print(f"wrote {comparative / 'README.md'}")
-        print("README.md's charts " + ("updated" if update_readme(ROOT / "README.md", comparative) else "unchanged"))
         return 0
     data: Path = Path(argv[argv.index("--data") + 1]) if "--data" in argv[:-1] else ROOT / "docs/comparative"
     found: dict[str, dict[str, Result]] = load(data)
