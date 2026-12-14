@@ -10,10 +10,94 @@
 [![loom models](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/lilybw/lithia/stats/docs/badges/loom.json)](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md)
 [![tests](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/lilybw/lithia/stats/docs/badges/tests.json)](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md)
 
-Parallel and concurrent signal engine for Rust. Minimal yet flexible. General-purpose yet performant. 
+Parallel and concurrent signal engine for Rust. Minimal yet flexible. General-purpose yet performant. First of its class.
 
 **[Documentation](https://lilybw.com/lithia/)** · [API reference](https://lilybw.com/lithia/api/lithia/) ·
 [Design spec](https://lilybw.com/lithia/spec/) · [Releases](https://github.com/lilybw/lithia/releases)
+
+## Mental model
+lithia is a passion project that had a bit of scope creep. 
+The least incorrect way to imagine the reactive graph [1] lithia allows you to build, is like a tangled up fishing net. Messy - like reality. 
+
+Everything is but a node, but that would get hard to reason about, so in a rare moment of ordering chaos, here are some established terms that are subject to change, but good to know:
+
+| Term         | Representing type  | Definition                              | Example |
+| ------------ | ------------------ | --------------------------------------- | ------- |
+| source  | `SourceNode<...>`  | node with no parents                    | `let a = node!(5); node!(SomeStruct {...})` |
+| derived | `DerivedNode<...>` | node with parents                       | `node!(\|a\| println!("{}", a))` |
+| sub-node     | `either`    | node made in a sub-node slot            | `let hostA = node!(sub1: 45, sub2: 57); let hostB = node!(\|...ins\| (sub1, sub2, sub3) { body });` |
+| host-node    | `SubGraph<...?!?>`    | node with sub-nodes                     | `/* see above */` |
+| subtle      | `either` | a sub-node amongst sub-nodes of same host | `let hostA = node!(subtleA: 45, subtleB: 57);` |
+| child        | `DerivedNode`    | any derived node that is not a sub-node | `let parent = node!(5); let child = node!(\|parent\| println!("{}", parent))` |
+| sibling      | `either`    | A child amongst children of same parent | ` let brother = node!(\|parent\|...); let sister = node!(\|parent\|...); let spawn = node!(\|parent\|...);` |
+| parent       | `either`    | any node handle              | `/* see above */` |
+
+<i>Why is there a difference between siblings and subtles? Mental model and batch processing. </i>
+
+The way to make these is the "node!" macro, which has two overall forms:
+
+
+#### Definitions
+Examples below
+
+```ebnf
+visibility = ? Rust Visibility ? ;
+identifier = ? Rust IDENTIFIER ? ;
+expression = ? Rust Expression; a struct literal goes in parentheses ? ;
+body       = ? Rust block contents, with emit ? ;
+
+option  = identifier, ":", expression ;
+options = "{", [ option, { ",", option }, [ "," ] ], "}" ;
+
+call shape = "node!(", (source | derived), ["," options ] ")" ;
+```
+<i>ICO/IEC 14977 EBNF</i> 
+
+#### Source 
+The generalized approach to SourceNodes. Each field is concidered a sub-node.
+```rs
+let user = node!( name: "Gertrude", age: "how dare you...", favorite_animal: "definetly not cats");
+println!("{}", user.age); // => "how dare you..."
+```
+Abstract definition: 
+
+```ebnf
+field value = ? any Rust value literal ? | source | derived ;
+field       = [ visibility ], identifier, ":", field value, [ options ] ;
+
+source = field, { ",", field } ;
+```
+
+To those that know of Stores, this is how lithia does Stores: Its just a short hand for making many nodes easily. 
+
+#### Derived
+The generalized approach to derived/reactive computations, aka DerivedNodes. 
+```rs
+let color = node!(RGB { 255, 255, 255 });
+let upon_color_change = node!( |color| ( r_chan, g_chan, b_chan ) {
+  emit{ r_chan: color.0, g_chan: color.1, b_chan: color.2 };
+});
+```
+Abstract definition: 
+
+```ebnf
+input   = identifier, { ".", identifier }, [ "as", identifier ], [ options ] ;
+inputs  = "|", [ input, { ",", input }, [ "," ] ], "|" ;
+output  = identifier, [ options ] ;
+outputs = "(", [ output, { ",", output }, [ "," ] ], ")" ;
+
+derived = inputs, outputs, "{", body, "}" ;
+```
+
+
+
+
+[1] A reactive graph is a way to structure computations in a way that allows a program (in some places known as a "signal engine") to manage scheduling and tracking dependencies between these.
+From a certain perspective, its the computational sibling to injection and procedural discovery of dependencies - also known as DI containers. 
+
+[2] With carrots added to more clearly show usage. 
+
+# Usage Overview
 
 ```rust
 use lithia::{DerivedNode, SourceNode, node};
@@ -21,25 +105,25 @@ use lithia::{DerivedNode, SourceNode, node};
 #[lithia::main]
 async fn main() {
     let count: SourceNode<u32> = node!(0);                           // source node
-    let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2); // derived node
+    let doubled: DerivedNode<u32> = node!(|count| count.get() * 2); // derived node
     let log: DerivedNode<()> = node!(|doubled| println!("{}", doubled.get())); // effect
 
     // Fields: a host-node extending a shorthand for any amount of sub-nodes. Reached as if fields on a struct. 
-    let user = node!(x: 4u32, y: 1u32, name: "hiiii", sum: node!(|x, y| *x.get() + *y.get()));
+    let user = node!(x: 4u32, y: 1u32, name: "hiiii", sum: node!(|x, y| x.get() + y.get()));
 
     // Named outputs, each yet but a node! shorthand. Together with the above allows for sub-graph definition of arbitrary size and complexity anyway.
     let mediator = node!(|user.x as stored, doubled| (equal { init: false }, value, note { init: "always valid" }) {
-        emit { equal: *stored.get() == *doubled.get() };                // one output
-        emit { value: *stored.get(), note: "just for showcase purposes" }; // or several
+        emit { equal: stored.get() == doubled.get() };                // one output
+        emit { value: stored.get(), note: "just for showcase purposes" }; // or several
     });
-    let _npm_hint: DerivedNode<()> = node!(|mediator.equal| if *mediator.equal.get() {
+    let _npm_hint: DerivedNode<()> = node!(|mediator.equal| if mediator.equal.get() {
         println!("there is an npm package for that, you know");
     });
 
     #[derive(Default)]
     struct Greeting { text: &'static str }
     // Parentheses escapes what would otherwise be read as named outputs. Same works for functions and closures.
-    let greeting: DerivedNode<Greeting> = node!(|log, user.name| (Greeting { text: *user.name.get() }));
+    let greeting: DerivedNode<Greeting> = node!(|log, user.name| (Greeting { text: user.name.get() }));
     let _spaghetti: DerivedNode<()> = node!(|greeting| println!("spaghetti says: {}", greeting.get().text));
 
     count.set(2);
@@ -100,6 +184,8 @@ creating nodes. It is fast enough for most synchronous work, native GUIs include
 \* MV-RP (Multi-Version RP) is the thread-safe propagation algorithm REScala introduced for Scala:
 [Drechsler, Mogk, Salvaneschi and Mezini, *Thread-Safe Reactive Programming*, OOPSLA 2018](https://doi.org/10.1145/3276477).
 "First" is as of November 2026, among the crates that were found.
+
+<!-- comparison charts: written by .github/scripts/compare_plot.py --readme; edits here are replaced -->
 
 ### On GitHub's runners
 
