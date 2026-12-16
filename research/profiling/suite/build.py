@@ -39,7 +39,7 @@ def held(lock: Path | None) -> Iterator[None]:
 def engine(ref: str | None, work: Path) -> tuple[Path, str]:
     """The checkout of `ref`'s engine, a worktree under `work`, or this checkout for none; and its commit."""
     if ref is None:
-        dirty: str = git("status", "--porcelain", "--", "crates/lithia", "crates/macro")
+        dirty: str = git("status", "--porcelain", "--", "crates/lithia", "crates/macro", "crates/parsing")
         commit: str = git("rev-parse", "HEAD")
         return ROOT, commit + ("+changes" if dirty else "")
     commit = git("rev-parse", "--verify", f"{ref}^{{commit}}")

@@ -467,7 +467,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N6", "A field's value read as a plain expression, so a bare `|pair.x| …` field fails to parse",
-        "crates/macro/src/node/hosted.rs",
+        "crates/parsing/src/hosted.rs",
         "    if closure_ahead(input) {\n        parse_derived(input)?;\n",
         "    if false {\n        parse_derived(input)?;\n",
         "compile", "compile_errors",

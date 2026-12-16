@@ -1,17 +1,20 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Parsing and expansion of `node!` (spec §3.1, §3.2, §4).
+//! Expansion of `node!` (spec §3.1, §3.2, §4); its input is parsed by lithia-parsing.
 
 use std::collections::HashSet;
 
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
-use syn::parse::{Parse, ParseStream};
+use syn::parse::ParseStream;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type};
+
+pub(crate) use lithia_parsing::NodeInput;
+use lithia_parsing::{DepPath, FieldSpec, Form, Hosted, OutputSpec, PARAM, is_internal, ungrouped};
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
 
@@ -19,17 +22,13 @@ mod emit;
 mod hosted;
 mod keyed;
 mod options;
-mod parse;
 mod reads;
 mod yields;
-
-pub(crate) use parse::NodeInput;
 
 use emit::*;
 use hosted::*;
 use keyed::*;
 use options::*;
-use parse::*;
 use reads::*;
 use yields::*;
 
@@ -585,6 +584,89 @@ fn lower_emits_expr(
     let mut lower: LowerEmit<'_> = LowerEmit { outputs, errors: None };
     lower.visit_expr_mut(body);
     lower.errors.map_or(Ok(()), Err)
+}
+
+/// Records the identifiers a nested `node!` captures from the enclosing body (spec §4.2).
+pub(crate) fn visit_captures(input: &NodeInput, captures: &mut Captures) {
+    match (&input.hosted, &input.value) {
+        (Some(Hosted::Fields(fields)), _) => {
+            // Each field is a nested `node!`, read again as one, that sees the fields before it as a
+            // later `let` sees an earlier one, so their names are not captured (spec §3.7).
+            captures.push();
+            for field in fields {
+                if let Ok(nested) = syn::parse2::<NodeInput>(field.form.clone()) {
+                    visit_captures(&nested, captures);
+                }
+                captures.bind(&field.name);
+            }
+            captures.pop();
+        }
+        (Some(Hosted::Source(_, block)), _) => captures.expr(&syn::parse_quote!(#block)),
+        (_, Expr::Closure(closure)) => {
+            // A renamed output is a name the body gives it; its host-node is what it captures.
+            let renamed: HashSet<String> =
+                input.paths.iter().filter_map(|path: &DepPath| path.rename.as_ref().map(Ident::to_string)).collect();
+            for param in &closure.inputs {
+                if let Some(ident) = param_ident(param)
+                    && !renamed.contains(&ident.to_string())
+                {
+                    captures.read_ident(ident);
+                }
+            }
+            for path in &input.paths {
+                captures.read_ident(&path.base);
+            }
+            captures.expr(&closure.body);
+        }
+        (_, other) => captures.expr(other),
+    }
+    for output in input.hosted.as_ref().and_then(Hosted::outputs).unwrap_or_default() {
+        for value in [&output.init, &output.equals].into_iter().flatten() {
+            captures.expr(value);
+        }
+    }
+    for option in &input.options {
+        let Some(value) = &option.value else { continue };
+        match (option.name == "key", value) {
+            // A key closure's parameters name variables of the enclosing scope.
+            (true, Expr::Closure(closure)) => {
+                for param in &closure.inputs {
+                    if let Some(ident) = param_ident(param) {
+                        captures.read_ident(ident);
+                    }
+                }
+                captures.expr(&closure.body);
+            }
+            _ => captures.expr(value),
+        }
+    }
+}
+
+/// Adds `error` to those found so far, so every error in the input is reported at once.
+fn combine(errors: &mut Option<syn::Error>, error: syn::Error) {
+    match errors {
+        Some(errors) => errors.combine(error),
+        None => *errors = Some(error),
+    }
+}
+
+/// The identifier of a plain parameter, `name` or `name: Type`.
+fn param_ident(pat: &Pat) -> Option<&Ident> {
+    match pat {
+        Pat::Ident(binding) if binding.by_ref.is_none() && binding.mutability.is_none() && binding.subpat.is_none() => {
+            Some(&binding.ident)
+        }
+        Pat::Type(typed) => param_ident(&typed.pat),
+        _ => None,
+    }
+}
+
+/// The type of a parameter written `name: Type`.
+fn param_type(pat: &Pat) -> Option<&Type> {
+    match pat {
+        Pat::Type(typed) => Some(&typed.ty),
+        _ => None,
+    }
 }
 
 /// Where a body first yields, outside the closures, async blocks and items it holds.

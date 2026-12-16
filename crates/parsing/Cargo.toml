@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 lithia Authors
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "lithia-parsing"
+description = "The syntax tree of lithia's node! macro and its parsers, on syn."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository = "https://github.com/lilybw/lithia"
+homepage = "https://lilybw.com/lithia/"
+documentation = "https://docs.rs/lithia-parsing"
+keywords = ["reactive", "signals", "macro", "parser", "syn"]
+categories = ["development-tools::procedural-macro-helpers"]
+
+[dependencies]
+syn = { workspace = true }
+quote = { workspace = true }
+proc-macro2 = { workspace = true }
+
+[lints]
+workspace = true
