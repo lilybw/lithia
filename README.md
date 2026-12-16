@@ -114,7 +114,7 @@ async fn main() {
     // Named outputs, each yet but a node! shorthand. Together with the above allows for sub-graph definition of arbitrary size and complexity anyway.
     let mediator = node!(|user.x as stored, doubled| (equal { init: false }, value, note { init: "always valid" }) {
         emit { equal: stored.get() == doubled.get() };                // one output
-        emit { value: stored.get(), note: "just for showcase purposes" }; // or several
+        emit { value: *stored.get(), note: "just for showcase purposes" }; // or several
     });
     let _npm_hint: DerivedNode<()> = node!(|mediator.equal| if mediator.equal.get() {
         println!("there is an npm package for that, you know");
@@ -123,7 +123,7 @@ async fn main() {
     #[derive(Default)]
     struct Greeting { text: &'static str }
     // Parentheses escapes what would otherwise be read as named outputs. Same works for functions and closures.
-    let greeting: DerivedNode<Greeting> = node!(|log, user.name| (Greeting { text: user.name.get() }));
+    let greeting: DerivedNode<Greeting> = node!(|log, user.name| (Greeting { text: *user.name.get() }));
     let _spaghetti: DerivedNode<()> = node!(|greeting| println!("spaghetti says: {}", greeting.get().text));
 
     count.set(2);
