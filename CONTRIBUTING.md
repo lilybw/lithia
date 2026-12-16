@@ -72,6 +72,7 @@ publishes a release candidate, which Cargo picks only when asked for it.
 |---|---|---|
 | `crates/lithia` | `lithia-core` | The engine and its public API, as the library `lithia` |
 | `crates/macro` | `lithia-macro` | `node!`, `#[lithia::main]`, `#[lithia::test]` |
+| `crates/parsing` | `lithia-parsing` | The syntax tree of a `node!` call and its parsers, which `lithia-macro` expands |
 | `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, one file per case in `tests/validation_cases` named for its letter and subject (`bv_batches_whole.rs`), built as one binary; the compile-fail cases in `tests/compile_errors`, one folder per domain with each expected error beside its test, and the programs that must compile in `tests/compiles` |
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |
 | `crates/bench` | `lithia-bench` | lithia's workloads (`src/workloads`, by what they exercise) and how they are measured (`src/measure`, `src/cpus.rs`): the spec's benchmarks (§15, `benches/`), and the comparison harness's cases, which its runner `lithia-bench` writes as lithia-compare does and the profiling suite runs |

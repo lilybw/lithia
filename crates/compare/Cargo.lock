@@ -501,6 +501,16 @@ dependencies = [
 name = "lithia-macro"
 version = "1.0.0-rc.3"
 dependencies = [
+ "lithia-parsing",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "lithia-parsing"
+version = "0.1.0"
+dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",

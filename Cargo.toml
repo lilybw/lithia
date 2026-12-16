@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/lithia",
     "crates/macro",
+    "crates/parsing",
     "crates/validation",
     "crates/test",
     "crates/bench",
@@ -22,6 +23,8 @@ documentation = "https://lilybw.com/lithia/api/lithia/"
 lithia = { package = "lithia-core", path = "crates/lithia", version = "1.0.0-rc.3" }
 # Exact: the macro expands to `lithia::__private`, which only the same version of lithia provides.
 lithia-macro = { path = "crates/macro", version = "=1.0.0-rc.3" }
+# Exact: lithia-macro expands the syntax tree as this version parses it.
+lithia-parsing = { path = "crates/parsing", version = "=0.1.0" }
 lithia-test = { path = "crates/test" }
 tokio = { version = "1.47", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
 tokio-stream = { version = "0.1", features = ["sync"] }

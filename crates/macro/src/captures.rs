@@ -536,7 +536,7 @@ impl Captures {
         let known: bool = match name.as_str() {
             "node" => match syn::parse2::<crate::node::NodeInput>(mac.tokens.clone()) {
                 Ok(nested) => {
-                    nested.visit_captures(self);
+                    crate::node::visit_captures(&nested, self);
                     true
                 }
                 Err(_) => false,
