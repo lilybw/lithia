@@ -3,10 +3,12 @@
 
 //! Named sub-graph types across real modules: each module's `types!()` defines the types its `let`s
 //! name, which other modules write in signatures, with their views `Pos<Accessor>` and `Pos<Setter>`;
-//! a named sub-graph does what an unnamed one does (spec §3.7, §4.3).
+//! a named sub-graph does what an unnamed one does, and a field given by name holds what its binding
+//! says (spec §3.7, §4.3).
 #![deny(warnings)]
 
 mod board;
+mod inferred;
 mod shapes;
 
 use lithia::{Accessor, DerivedNode, Generated, Ref, Setter, SourceNode, Status, node};
@@ -117,4 +119,40 @@ async fn code_generic_over_generated_takes_a_named_sub_graph_and_an_unnamed_one_
     );
     assert_eq!(route(&unnamed.accessor()), route(&unnamed));
     assert_eq!(route(&named.accessor()), route(&named));
+}
+
+#[lithia::test]
+async fn a_field_given_by_name_holds_the_handle_and_type_its_binding_says() {
+    let joined: inferred::Joined = inferred::joined(2);
+    lithia::flush().await;
+    let start: &SourceNode<u32> = &joined.start;
+    let doubled: &DerivedNode<u32> = &joined.doubled;
+    let twice: &DerivedNode<u32> = &joined.twice;
+    let read: &Accessor<u32> = &joined.read;
+    let five: &SourceNode<u64> = &joined.five;
+    let size: &inferred::Size = &joined.size;
+    let tripled: &DerivedNode<u32> = &joined.tripled;
+    let (seen, again): (&Accessor<u32>, &Accessor<u32>) = (&joined.seen, &joined.again);
+    assert_eq!((*start.get(), *doubled.get(), *twice.get(), *read.get()), (2, 4, 4, 2));
+    assert_eq!((*five.get(), *size.h.get(), *tripled.get(), *seen.get(), *again.get()), (5, 4, 6, 2, 2));
+    assert_eq!(joined.names(), ["start", "doubled", "twice", "read", "five", "size", "tripled", "seen", "again"]);
+    // A named sub-graph held by name is its own type in the views too.
+    let view: inferred::Joined<Accessor> = joined.accessor();
+    let w: &Accessor<u8> = &view.size.w;
+    let setter: inferred::Joined<Setter> = joined.setter();
+    setter.start.set(7);
+    setter.size.w.set(9);
+    lithia::flush().await;
+    assert_eq!((*w.get(), *size.h.get(), *seen.get(), *view.start.get()), (9, 10, 7, 7));
+    assert_eq!(size.name(), "Size");
+
+    // A field given an existing derived node holds it as one, where it was taken for a source node.
+    let n: SourceNode<u32> = node!(3);
+    let pos: inferred::Pos = inferred::existing(&n);
+    lithia::flush().await;
+    let y: &DerivedNode<u32> = &pos.y;
+    assert_eq!((*pos.x.get(), *y.get()), (1, 6));
+    n.set(5);
+    lithia::flush().await;
+    assert_eq!(*y.get(), 10);
 }

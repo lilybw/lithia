@@ -6,9 +6,9 @@
 
 use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::ext::IdentExt;
-use syn::{Expr, Ident, Type, Visibility};
+use syn::{Expr, GenericArgument, Ident, PathArguments, Type, Visibility};
 
-use crate::{Form, Hosted, NodeInput, ungrouped};
+use crate::{Form, Handle, Hosted, Inferred, NodeInput, ungrouped};
 
 /// Which handle a node is held by in a named type, `Pos<K>`: each maps to one of `Kind`'s types.
 #[derive(Clone)]
@@ -21,6 +21,8 @@ pub enum Role {
     Accessor,
     /// A nested sub-graph, a named type of its own; the tokens of the `node!` input that makes it.
     Graph(TokenStream),
+    /// A named sub-graph bound elsewhere, `Size<K>`, by its type's name (spec §4.3).
+    Named(Ident),
 }
 
 /// One sub-node of a sub-graph: an output, or a field of a node of fields.
@@ -33,6 +35,10 @@ pub struct Sub {
     pub ty: Option<Type>,
     /// The handle it is held by.
     pub role: Role,
+    /// A nested sub-graph's own layout, where its input parses.
+    pub nested: Option<Layout>,
+    /// Why its file does not say its handle or its type, which `node!` reports at it (spec §4.6).
+    pub error: Option<String>,
 }
 
 /// The handles a sub-graph's named type holds: its host-node's, of type `host_ty`, and its sub-nodes'.
@@ -43,6 +49,8 @@ pub struct Layout {
     pub host_ty: Type,
     /// The sub-nodes, in the order they are declared.
     pub subs: Vec<Sub>,
+    /// Whether the sub-nodes are fields, of a node of fields, rather than outputs.
+    pub fields: bool,
 }
 
 impl NodeInput {
@@ -53,14 +61,22 @@ impl NodeInput {
             Hosted::Fields(fields) => {
                 let subs: Vec<Sub> = fields
                     .iter()
-                    .map(|field: &crate::FieldSpec| Sub {
-                        vis: field.vis.clone(),
-                        name: field.name.clone(),
-                        ty: field.ty.clone(),
-                        role: role_of(&field.form),
+                    .map(|field: &crate::FieldSpec| -> Sub {
+                        // A handle's type written at a field, `x: DerivedNode<u32> = d`, is its role and value's type.
+                        let (role, ty): (Role, Option<Type>) =
+                            match (role_of(&field.form), field.ty.as_ref().and_then(handle_type)) {
+                                (Role::Graph(tokens), _) => (Role::Graph(tokens), field.ty.clone()),
+                                (_, Some((role, value))) => (role, value),
+                                (role, None) => (role, field.ty.clone()),
+                            };
+                        let nested: Option<Layout> = match &role {
+                            Role::Graph(tokens) => nested(tokens),
+                            _ => None,
+                        };
+                        Sub { vis: field.vis.clone(), name: field.name.clone(), ty, role, nested, error: None }
                     })
                     .collect();
-                return Some(Layout { host: Role::Source, host_ty: unit, subs });
+                return Some(Layout { host: Role::Source, host_ty: unit, subs, fields: true });
             }
             Hosted::Derived(outputs) => (Role::Derived, outputs),
             Hosted::Source(outputs, _) | Hosted::AsyncSource(outputs) => (Role::Source, outputs),
@@ -72,10 +88,71 @@ impl NodeInput {
                 name: output.name.clone(),
                 ty: output.ty.clone(),
                 role: host.clone(),
+                nested: None,
+                error: None,
             })
             .collect();
-        Some(Layout { host, host_ty: self.ty.clone().unwrap_or(unit), subs })
+        Some(Layout { host, host_ty: self.ty.clone().unwrap_or(unit), subs, fields: false })
     }
+}
+
+/// The layout of a nested sub-graph's input, where it parses.
+fn nested(tokens: &TokenStream) -> Option<Layout> {
+    syn::parse2::<NodeInput>(tokens.clone()).ok().as_ref().and_then(NodeInput::layout)
+}
+
+impl Layout {
+    /// Takes each field's handle, and its type where none is written, from `inferred`, what its site's file
+    /// says of its fields (spec §4.3); a field the file says too little of keeps the error saying why.
+    pub fn infer(&mut self, inferred: &[Inferred]) {
+        self.infer_under(&mut Vec::new(), inferred);
+    }
+
+    /// `infer` for the fields below `path`.
+    fn infer_under(&mut self, path: &mut Vec<String>, inferred: &[Inferred]) {
+        for sub in &mut self.subs {
+            path.push(sub.name.unraw().to_string());
+            if let Some(nested) = &mut sub.nested {
+                nested.infer_under(path, inferred);
+            } else if let Some(found) = inferred.iter().find(|found: &&Inferred| found.path == *path) {
+                sub.role = match &found.handle {
+                    Handle::Source => Role::Source,
+                    Handle::Derived => Role::Derived,
+                    Handle::Accessor => Role::Accessor,
+                    Handle::Named(name) => Role::Named(
+                        syn::parse_str::<Ident>(name)
+                            .unwrap_or_else(|_: syn::Error| Ident::new_raw(name, Span::call_site())),
+                    ),
+                };
+                if sub.ty.is_none() {
+                    sub.ty = found.ty.as_deref().and_then(|ty: &str| syn::parse_str::<Type>(ty).ok());
+                }
+                sub.error.clone_from(&found.error);
+            }
+            path.pop();
+        }
+    }
+}
+
+/// The handle a type names and its value's type, for `SourceNode<T>`, `DerivedNode<T>` and `Accessor<T>` by their
+/// last segment: `lithia::DerivedNode<u32>` is `Derived` of `u32`; the value's type is `None` where it is `_`.
+pub fn handle_type(ty: &Type) -> Option<(Role, Option<Type>)> {
+    let Type::Path(path) = ty else { return None };
+    let last: &syn::PathSegment = path.path.segments.last().filter(|_: &&syn::PathSegment| path.qself.is_none())?;
+    let role: Role = match last.ident.to_string().as_str() {
+        "SourceNode" => Role::Source,
+        "DerivedNode" => Role::Derived,
+        "Accessor" => Role::Accessor,
+        _ => return None,
+    };
+    let PathArguments::AngleBracketed(arguments) = &last.arguments else { return None };
+    let mut arguments: syn::punctuated::Iter<'_, GenericArgument> = arguments.args.iter();
+    let (Some(GenericArgument::Type(value)), None): (Option<&GenericArgument>, Option<&GenericArgument>) =
+        (arguments.next(), arguments.next())
+    else {
+        return None;
+    };
+    Some((role, (!matches!(value, Type::Infer(_))).then(|| value.clone())))
 }
 
 /// The handle a field's form makes: a closure a derived node, a host-node form or a `node!` of one a

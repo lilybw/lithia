@@ -1,18 +1,24 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Where each `node!` call stands in its file, read from the file's text: the module, item and
-//! binding that name the sub-graph types generated for it (spec §3.7, §4.3).
+//! Where each `node!` call stands in its file, read from its text: the module, item and binding that
+//! name its sub-graph's types, and what the names it uses are bound to (spec §3.7, §4.3).
 
+mod bindings;
 mod cache;
+mod infer;
 mod naming;
+#[cfg(test)]
+mod resolving;
 #[cfg(test)]
 mod tests;
 mod walk;
 
 use std::fmt;
 
+pub use bindings::{Bound, BoundBy, DEPTH, Hop, Init, NodeShape, Resolution, Via};
 pub use cache::file_sites;
+pub use infer::{Handle, Inferred};
 pub use naming::{Mismatch, Named, Naming, built_together, pascal};
 
 /// A position in a file, counted from 1 in lines and in characters, as `proc_macro::Span` counts.
@@ -60,6 +66,9 @@ pub struct Site {
     pub sub_graph: bool,
     /// The names its enclosing items bring into scope, which a type defined at module level cannot name.
     pub locals: Vec<Local>,
+    /// For a named sub-graph, what each of its fields holds, as the file says at the field or where its
+    /// value is bound (spec §4.3).
+    pub inferred: Vec<Inferred>,
 }
 
 /// A name an enclosing item brings into a site's scope: a generic parameter, `Self`, or a type
@@ -164,6 +173,7 @@ pub struct FileSites {
     sites: Vec<Site>,
     calls: Vec<Call>,
     declared: Vec<Declared>,
+    scopes: bindings::Scopes,
 }
 
 impl FileSites {
@@ -176,6 +186,30 @@ impl FileSites {
     /// Every site of the file, in the order they are written.
     pub fn sites(&self) -> &[Site] {
         &self.sites
+    }
+
+    /// What `name`, used at `at`, refers to: the latest `let`, parameter or earlier field of a `node!` before
+    /// it, innermost scope first, up to its item (spec §4.3). A use inside another macro's call is not resolved.
+    pub fn resolve(&self, name: &str, at: Position) -> Resolution {
+        self.scopes.resolve(name, at)
+    }
+
+    /// `resolve`, then each binding to another name, as `e` to `d` in `let e = d.clone()`, followed to that
+    /// name's binding, `DEPTH` bindings at most; the last hop is where following stops.
+    pub fn follow(&self, name: &str, at: Position) -> Vec<Hop> {
+        let mut hops: Vec<Hop> = Vec::new();
+        let (mut name, mut at): (String, Position) = (name.to_owned(), at);
+        while hops.len() < DEPTH {
+            let resolution: Resolution = self.resolve(&name, at);
+            let next: Option<(String, Position)> = match &resolution {
+                Resolution::Bound(Bound { init: Init::Name { name, at, .. }, .. }) => Some((name.clone(), *at)),
+                _ => None,
+            };
+            hops.push(Hop { name, at, resolution });
+            let Some(next) = next else { break };
+            (name, at) = next;
+        }
+        hops
     }
 
     /// The site whose `node!` path starts at `line` and `column`.

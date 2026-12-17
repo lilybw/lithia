@@ -89,7 +89,9 @@ pub(crate) fn of_sites(sites: &FileSites, shown: &str, line: usize, column: usiz
     }
     let mut defined: Vec<Defined> = Vec::new();
     for site in &named {
-        let Some(layout): Option<Layout> = site.input().as_ref().and_then(NodeInput::layout) else { continue };
+        let Some(mut layout): Option<Layout> = site.input().as_ref().and_then(NodeInput::layout) else { continue };
+        // A field's handle and type, where not written, are what its file says where its value is bound.
+        layout.infer(&site.inferred);
         let name: String = site.name();
         let place: String = at(site.position);
         let mut refusals: Vec<String> = unnameable(site, &layout, &name, &place);
@@ -187,10 +189,8 @@ impl Mentions {
             if let Some(ty) = &sub.ty {
                 self.visit_type(ty);
             }
-            if let Role::Graph(tokens) = &sub.role
-                && let Some(inner) = nested(tokens)
-            {
-                self.layout(&inner);
+            if let Some(inner) = &sub.nested {
+                self.layout(inner);
             }
         }
     }
@@ -222,8 +222,7 @@ fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &str) -> Vec<
     };
     let mut names: Vec<(String, String)> = Vec::new();
     for sub in &layout.subs {
-        let Role::Graph(tokens) = &sub.role else { continue };
-        let Some(inner) = nested(tokens) else { continue };
+        let Some(inner) = &sub.nested else { continue };
         let field: Ident = sub.name.unraw();
         let nested: Ident = match nested_name(&sub.name) {
             Ok(nested) => nested,
@@ -235,11 +234,11 @@ fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &str) -> Vec<
             }
         };
         names.push((nested.to_string(), format!("the type of the sub-graph `{field}`")));
-        if has_graphs(&inner) {
+        if has_graphs(inner) {
             let nested_module: String = module_name(&nested.to_string()).unraw().to_string();
             names.push((nested_module, format!("the module of the types nested in the sub-graph `{field}`")));
         }
-        refusals.extend(nested_refusals(&inner, &format!("{prefix}::{nested}"), name, place));
+        refusals.extend(nested_refusals(inner, &format!("{prefix}::{nested}"), name, place));
     }
     for (at, (nested, what)) in names.iter().enumerate() {
         if let Some((_, first)) = names[..at].iter().find(|(earlier, _): &&(String, String)| earlier == nested) {
@@ -280,20 +279,7 @@ fn not_found(why: NotFound, shown: &str) -> TokenStream {
 
 /// Whether a layout holds a nested sub-graph, whose type goes in a module of its own.
 fn has_graphs(layout: &Layout) -> bool {
-    layout.subs.iter().any(|sub: &Sub| matches!(sub.role, Role::Graph(_)) && nested_layout(sub).is_some())
-}
-
-/// The layout of a sub-node that is a nested sub-graph whose input parses.
-fn nested_layout(sub: &Sub) -> Option<Layout> {
-    match &sub.role {
-        Role::Graph(tokens) => nested(tokens),
-        _ => None,
-    }
-}
-
-/// The layout of a nested sub-graph's input; its role says it makes one.
-fn nested(tokens: &TokenStream) -> Option<Layout> {
-    syn::parse2::<NodeInput>(tokens.clone()).ok().as_ref().and_then(NodeInput::layout)
+    layout.subs.iter().any(|sub: &Sub| sub.nested.is_some())
 }
 
 /// The kind parameter's name: `K`, unless a type the layout spells names a `K` of its own.
@@ -309,10 +295,11 @@ fn kind_param(layout: &Layout) -> Ident {
         layout.host_ty.to_tokens(out);
         for sub in &layout.subs {
             sub.ty.to_tokens(out);
-            if let Role::Graph(tokens) = &sub.role
-                && let Some(inner) = nested(tokens)
-            {
-                spelled(&inner, out);
+            if let Role::Named(name) = &sub.role {
+                name.to_tokens(out);
+            }
+            if let Some(inner) = &sub.nested {
+                spelled(inner, out);
             }
         }
     }
@@ -330,12 +317,13 @@ fn supers(depth: usize) -> TokenStream {
     quote!(#(#supers)::*)
 }
 
-/// The handle type of `role` in the kind `kind`, for a node of `ty`.
+/// The handle type of `role` in the kind `kind`, for a node of `ty`; a named sub-graph's is its type, `Size<K>`.
 fn role_type(role: &Role, kind: &Ident, ty: &TokenStream) -> TokenStream {
     let member: Ident = match role {
         Role::Derived => format_ident!("Derived"),
         Role::Accessor => format_ident!("Accessor"),
         Role::Source | Role::Graph(_) => format_ident!("Source"),
+        Role::Named(name) => return quote!(#name<#kind>),
     };
     quote!(<#kind as ::lithia::Kind>::#member<#ty>)
 }
@@ -374,8 +362,8 @@ fn define(
     let mut fields: Vec<TokenStream> = Vec::new();
     let mut field_types: Vec<TokenStream> = Vec::new();
     for sub in &layout.subs {
-        let Sub { vis, name: sub_name, ty, role }: &Sub = sub;
-        let inner: Option<(Layout, Ident)> = nested_layout(sub).zip(nested_name(sub_name).ok());
+        let Sub { vis, name: sub_name, ty, role, .. }: &Sub = sub;
+        let inner: Option<(&Layout, Ident)> = sub.nested.as_ref().zip(nested_name(sub_name).ok());
         let (field_type, doc): (TokenStream, String) = match inner {
             Some((inner, nested)) => {
                 let mut inner_chain: Vec<String> = chain.clone();
@@ -388,7 +376,7 @@ fn define(
                 let inner_route: String = format!("{route}/{}", sub_name.unraw());
                 let inner_tree: Tree<'_> =
                     Tree { ident: &inner_ident, chain: inner_chain, shown: inner_shown, depth: depth + 1 };
-                let inner_module: TokenStream = define(&inner, &inner_tree, &inner_route, context, items, impls);
+                let inner_module: TokenStream = define(inner, &inner_tree, &inner_route, context, items, impls);
                 reexports.push(quote! {
                     #[doc(inline)]
                     pub use #up::#inner_ident as #nested;

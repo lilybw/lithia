@@ -272,7 +272,8 @@ pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
             None => Binding::Unbound(ordinal),
         };
         let sub_graph: bool = syn::parse_str::<NodeInput>(&tokens).is_ok_and(|input: NodeInput| input.hosted.is_some());
-        sites.push(Site { position, module, item, binding, named, cfgs, tokens, sub_graph, locals });
+        let inferred: Vec<super::Inferred> = Vec::new();
+        sites.push(Site { position, module, item, binding, named, cfgs, tokens, sub_graph, locals, inferred });
     }
     sites
 }
@@ -399,6 +400,8 @@ pub struct Named {
     pub declared: bool,
     /// What takes the name before the site: an item the module declares, or an earlier named site.
     pub taken: Option<Rival>,
+    /// What each of its fields holds, as its file says (spec §4.3).
+    pub fields: Vec<super::Inferred>,
 }
 
 impl Naming {
@@ -408,6 +411,7 @@ impl Naming {
             name: name.clone(),
             declared: sites.declares_types(&site.module),
             taken: sites.taken(site),
+            fields: site.inferred.clone(),
         });
         Naming { name: site.name(), route: site.url(), named }
     }

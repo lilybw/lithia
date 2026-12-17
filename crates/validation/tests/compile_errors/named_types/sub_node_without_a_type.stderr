@@ -9,3 +9,9 @@ error: a named sub-graph's outputs spell their types: `high: Type`
    |
 13 |     let split: Split = node!(|n| (low: u32, high) {
    |                                             ^^^^
+
+error: a named sub-graph's fields spell their types: `h: Type = …`
+  --> tests/compile_errors/named_types/sub_node_without_a_type.rs:16:49
+   |
+16 |     let rect: Rect = node!(size: node!(w: 2u32, h: |w| *w.get() + 1));
+   |                                                 ^

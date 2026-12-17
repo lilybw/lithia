@@ -519,14 +519,19 @@ pub(super) fn expand_fields(
                 _ => None,
             };
             let form: &TokenStream = nested.as_ref().unwrap_or(&field.form);
-            match &field.ty {
+            let at: Span =
+                form.clone().into_iter().next().map_or(name.span(), |tree: proc_macro2::TokenTree| tree.span());
+            match (&field.ty, field.ty.as_ref().and_then(handle_type)) {
+                // A handle's type written at a field is its node's, and its argument the value's (spec §4.3).
+                (Some(handle), Some((_, Some(value)))) => quote_spanned!(at=>
+                    let #name: #handle = ::lithia::__private::typed_field::<#value, _>(::lithia::node!(#form));
+                ),
+                (Some(handle), Some((_, None))) => quote_spanned!(at=> let #name: #handle = ::lithia::node!(#form);),
                 // A typed field's node holds its type, whatever node its form makes; a mismatch points at its value.
-                Some(ty) => {
-                    let at: Span =
-                        form.clone().into_iter().next().map_or(name.span(), |tree: proc_macro2::TokenTree| tree.span());
+                (Some(ty), None) => {
                     quote_spanned!(at=> let #name = ::lithia::__private::typed_field::<#ty, _>(::lithia::node!(#form));)
                 }
-                None => quote_spanned!(name.span()=> let #name = ::lithia::node!(#form);),
+                (None, _) => quote_spanned!(name.span()=> let #name = ::lithia::node!(#form);),
             }
         })
         .collect();
