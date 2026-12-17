@@ -454,3 +454,26 @@ async fn a_sub_graphs_accessor_and_setter_are_views_of_its_own_nodes() {
     lithia::flush().await;
     assert_eq!((*made.get(), *made.a.get()), (7, 1));
 }
+
+#[lithia::test]
+async fn typed_outputs_and_fields_hold_their_types_and_run_as_untyped_ones() {
+    let n: SourceNode<u32> = node!(42);
+    let split = node!(|n| (pub low: u64 { init: 0 }, high: u8) {
+        emit { low: u64::from(*n.get() % 10), high: 4 };
+    });
+    let rect = node!(pub w: u64 = 2, h: u64 = 3, area: u64 = |w, h| *w.get() * *h.get(), pub view: u64 = w.accessor());
+    let next = node!(|n| pub(crate) next: u64 { emit { next: u64::from(*n.get()) + 1 } });
+    let low: &DerivedNode<u64> = &split.low;
+    let high: &DerivedNode<u8> = &split.high;
+    let w: &SourceNode<u64> = &rect.w;
+    let area: &DerivedNode<u64> = &rect.area;
+    let view: &Accessor<u64> = &rect.view;
+    lithia::test::settled(area).await;
+    lithia::test::settled(&split).await;
+    lithia::test::settled(&next.next).await;
+    assert_eq!((*low.get(), *high.get(), *area.get(), *next.next.get()), (2, 4, 6, 43));
+    w.set(5);
+    n.set(7);
+    lithia::flush().await;
+    assert_eq!((*low.get(), *area.get(), *view.get(), *next.next.get()), (7, 15, 5, 8));
+}

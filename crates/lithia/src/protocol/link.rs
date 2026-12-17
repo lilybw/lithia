@@ -10,7 +10,7 @@ use crate::access::sub_nodes::SubNodeSet;
 /// roots (spec §7.2, §11.4 step 7). Returns whether every parent had been torn down as a ghost.
 pub(crate) fn link(node: &NodeRef, parents: &[NodeRef]) -> bool {
     let all_closed: bool = link_entries(node, parents);
-    // A join or a `batches = WHOLE` node ends its roots' cut-off; a write already under way there is
+    // A join or a `batches: WHOLE` node ends its roots' cut-off; a write already under way there is
     // framed again, so this node waits for its parents in it as framing would have made it (Case N).
     let header: &Header = node.header();
     let joins: bool = header.parent_ids.len() > 1 || header.shape.whole_batches();

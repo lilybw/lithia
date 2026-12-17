@@ -4,5 +4,5 @@
 use lithia::node;
 
 fn main() {
-    let _ = node!(0, disposed = MASK, disposed = PEND);
+    let _ = node!(0, { disposed: MASK, disposed: PEND });
 }

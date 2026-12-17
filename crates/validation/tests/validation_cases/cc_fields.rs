@@ -19,7 +19,7 @@ async fn case_cc_fields_are_nodes_naming_the_fields_before_them() {
         w: 2u32,
         h: 3u32,
         area: node!(|w, h| *w.get() * *h.get()),
-        loaded: node!(fetch(4), init = 0),
+        loaded: node!(fetch(4), { init: 0 }),
         given: shared.clone(),
     );
     assert_eq!(w, 100);

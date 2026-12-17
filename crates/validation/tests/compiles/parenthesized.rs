@@ -13,7 +13,7 @@ fn answer() -> u32 {
 async fn main() {
     let stored: SourceNode<fn() -> u32> = node!((answer));
     let _rows: DerivedNode<u32> = node!(|stored| {
-        let _keyed: SourceNode<u32> = node!((7u32), key = 1u32);
+        let _keyed: SourceNode<u32> = node!((7u32), { key: 1u32 });
         (*stored.get())()
     });
     lithia::flush().await;

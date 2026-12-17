@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use lithia::{DerivedNode, SourceNode, node};
 
-lithia::__lita_access!("b56073a1");
+lithia::__lita_access!("5db57a4c");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
 const FIRST: SubNode = SubNode::value(0);
@@ -39,21 +39,21 @@ fn count(runs: &AtomicU32) -> u32 {
 
 #[lithia::test]
 async fn a_child_of_one_sub_node_reruns_only_when_that_sub_node_changes() {
-    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_sub_nodes);
+    let pair: SourceNode<(u32, u32)> = node!((0, 0), { __layer: two_sub_nodes });
     let (a, b, both): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
     let first: DerivedNode<u32> = node!(
         |pair| {
             a.fetch_add(1, Ordering::SeqCst);
             pair.get().0
         },
-        __layer = first_sub_node
+        { __layer: first_sub_node },
     );
     let second: DerivedNode<u32> = node!(
         |pair| {
             b.fetch_add(1, Ordering::SeqCst);
             pair.get().1
         },
-        __layer = second_sub_node
+        { __layer: second_sub_node },
     );
     let sum: DerivedNode<u32> = node!(|pair| {
         both.fetch_add(1, Ordering::SeqCst);
@@ -78,21 +78,21 @@ async fn a_child_of_one_sub_node_reruns_only_when_that_sub_node_changes() {
 #[lithia::test]
 async fn a_child_of_a_derived_node_with_sub_nodes_reruns_only_when_its_sub_node_changes() {
     let input: SourceNode<(u32, u32)> = node!((0, 0));
-    let pair: DerivedNode<(u32, u32)> = node!(|input| *input.get(), __layer = two_sub_nodes);
+    let pair: DerivedNode<(u32, u32)> = node!(|input| *input.get(), { __layer: two_sub_nodes });
     let (a, b): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
     let first: DerivedNode<u32> = node!(
         |pair| {
             a.fetch_add(1, Ordering::SeqCst);
             pair.get().0
         },
-        __layer = first_sub_node
+        { __layer: first_sub_node },
     );
     let second: DerivedNode<u32> = node!(
         |pair| {
             b.fetch_add(1, Ordering::SeqCst);
             pair.get().1
         },
-        __layer = second_sub_node
+        { __layer: second_sub_node },
     );
     lithia::flush().await;
     assert_eq!((count(&a), count(&b)), (1, 1), "first runs");
@@ -108,7 +108,7 @@ async fn a_child_of_a_derived_node_with_sub_nodes_reruns_only_when_its_sub_node_
 #[lithia::test]
 async fn sub_nodes_filter_framed_releases_below_a_join() {
     // A join below the pair makes its region framed, not solo (spec §7.2, Framing).
-    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_sub_nodes);
+    let pair: SourceNode<(u32, u32)> = node!((0, 0), { __layer: two_sub_nodes });
     let other: SourceNode<u32> = node!(100);
     let (a, j): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
     let first: DerivedNode<u32> = node!(
@@ -116,7 +116,7 @@ async fn sub_nodes_filter_framed_releases_below_a_join() {
             a.fetch_add(1, Ordering::SeqCst);
             pair.get().0
         },
-        __layer = first_sub_node
+        { __layer: first_sub_node },
     );
     let join: DerivedNode<u32> = node!(|first, other| {
         j.fetch_add(1, Ordering::SeqCst);
@@ -136,21 +136,21 @@ async fn a_derived_node_with_sub_nodes_releases_only_changed_sub_nodes() {
     let source: SourceNode<u32> = node!(0);
     // Sub-node 0 is the value halved, sub-node 1 its parity: most writes change only one.
     let split: DerivedNode<(u32, u32)> =
-        node!(|source| (*source.get() / 2, *source.get() % 2), __layer = two_sub_nodes);
+        node!(|source| (*source.get() / 2, *source.get() % 2), { __layer: two_sub_nodes });
     let (half, parity, join): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
     let h: DerivedNode<u32> = node!(
         |split| {
             half.fetch_add(1, Ordering::SeqCst);
             split.get().0
         },
-        __layer = first_sub_node
+        { __layer: first_sub_node },
     );
     let p: DerivedNode<u32> = node!(
         |split| {
             parity.fetch_add(1, Ordering::SeqCst);
             split.get().1
         },
-        __layer = second_sub_node
+        { __layer: second_sub_node },
     );
     // A diamond through both sub-nodes' readers joins consistent values.
     let both: DerivedNode<u32> = node!(|h, p| {
@@ -172,21 +172,21 @@ async fn a_derived_node_with_sub_nodes_releases_only_changed_sub_nodes() {
 
 #[lithia::test]
 async fn a_reflow_reruns_the_readers_of_every_sub_node() {
-    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_sub_nodes);
+    let pair: SourceNode<(u32, u32)> = node!((0, 0), { __layer: two_sub_nodes });
     let (a, b): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
     let _first: DerivedNode<u32> = node!(
         |pair| {
             a.fetch_add(1, Ordering::SeqCst);
             pair.get().0
         },
-        __layer = first_sub_node
+        { __layer: first_sub_node },
     );
     let _second: DerivedNode<u32> = node!(
         |pair| {
             b.fetch_add(1, Ordering::SeqCst);
             pair.get().1
         },
-        __layer = second_sub_node
+        { __layer: second_sub_node },
     );
     lithia::flush().await;
     lithia::reflow(&pair);
@@ -197,16 +197,15 @@ async fn a_reflow_reruns_the_readers_of_every_sub_node() {
 #[lithia::test]
 async fn a_recovered_child_ignores_changes_to_sub_nodes_it_does_not_read() {
     let n: SourceNode<i32> = node!(1);
-    let inv: DerivedNode<i32> = node!(|n| 100 / *n.get(), equals = lithia::eq);
-    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_sub_nodes);
+    let inv: DerivedNode<i32> = node!(|n| 100 / *n.get(), { equals: lithia::eq });
+    let pair: SourceNode<(u32, u32)> = node!((0, 0), { __layer: two_sub_nodes });
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let strict: DerivedNode<i32> = node!(
         |inv, pair| {
             runs.fetch_add(1, Ordering::SeqCst);
             *inv.get() + pair.get().0 as i32
         },
-        resilience = NONE,
-        __layer = |o: Options<i32>| lithia_access::reads(o, &[SubNodeSet::VALUES, FIRST.into()])
+        { resilience: NONE, __layer: |o: Options<i32>| lithia_access::reads(o, &[SubNodeSet::VALUES, FIRST.into()]) },
     );
     lithia::flush().await;
     n.set(0); // `inv` fails, and `strict` with it
@@ -237,7 +236,7 @@ fn open(gate: &Gate) {
 
 #[lithia::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another() {
-    let pair: SourceNode<(u32, u32)> = node!((0, 0), __layer = two_sub_nodes);
+    let pair: SourceNode<(u32, u32)> = node!((0, 0), { __layer: two_sub_nodes });
     let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let gate: Gate = Default::default();
     // A reader of the second sub-node whose run blocks on the test once that sub-node is set.
@@ -250,7 +249,7 @@ async fn a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another() {
             }
             value
         },
-        __layer = second_sub_node
+        { __layer: second_sub_node },
     );
     lithia::flush().await;
     pair.update(|(a, _): &(u32, u32)| (*a, 1));
@@ -273,7 +272,7 @@ async fn a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another() {
 #[lithia::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_change_of_one_sub_node_of_a_derived_node_does_not_wait_for_a_reader_of_another() {
     let input: SourceNode<(u32, u32)> = node!((0, 0));
-    let pair: DerivedNode<(u32, u32)> = node!(|input| *input.get(), __layer = two_sub_nodes);
+    let pair: DerivedNode<(u32, u32)> = node!(|input| *input.get(), { __layer: two_sub_nodes });
     let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let gate: Gate = Default::default();
     let slow: DerivedNode<u32> = node!(
@@ -285,7 +284,7 @@ async fn a_change_of_one_sub_node_of_a_derived_node_does_not_wait_for_a_reader_o
             }
             value
         },
-        __layer = second_sub_node
+        { __layer: second_sub_node },
     );
     lithia::flush().await;
     input.update(|(a, _): &(u32, u32)| (*a, 1));
@@ -330,7 +329,7 @@ async fn readers_of_the_status_stamps_run_when_status_or_failure_changes() {
             assert!(input > 0, "not positive");
             ((100 / input) as u32, (input % 2) as u32)
         },
-        __layer = two_sub_nodes
+        { __layer: two_sub_nodes },
     );
     let (status, failure, value, plain): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) =
         Default::default();
@@ -339,21 +338,21 @@ async fn readers_of_the_status_stamps_run_when_status_or_failure_changes() {
             status.fetch_add(1, Ordering::SeqCst);
             kind(lithia::status(&cell))
         },
-        __layer = status_stamp
+        { __layer: status_stamp },
     );
     let _failure: DerivedNode<u32> = node!(
         |cell| {
             failure.fetch_add(1, Ordering::SeqCst);
             kind(lithia::status(&cell))
         },
-        __layer = failure_stamp
+        { __layer: failure_stamp },
     );
     let _value: DerivedNode<u32> = node!(
         |cell| {
             value.fetch_add(1, Ordering::SeqCst);
             cell.get().1
         },
-        __layer = second_sub_node
+        { __layer: second_sub_node },
     );
     let _plain: DerivedNode<u32> = node!(|cell| {
         plain.fetch_add(1, Ordering::SeqCst);
@@ -388,8 +387,7 @@ async fn a_reader_of_status_sees_an_async_cell_pending_then_ready() {
             }
             (input, 0)
         },
-        init = (0, 0),
-        __layer = two_sub_nodes
+        { init: (0, 0), __layer: two_sub_nodes },
     );
     let (runs, last): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
     let _seen: DerivedNode<u32> = node!(
@@ -398,7 +396,7 @@ async fn a_reader_of_status_sees_an_async_cell_pending_then_ready() {
             last.store(seen, Ordering::SeqCst);
             runs.fetch_add(1, Ordering::SeqCst)
         },
-        __layer = status_stamp
+        { __layer: status_stamp },
     );
     lithia::test::settled(&cell).await;
     lithia::flush().await;

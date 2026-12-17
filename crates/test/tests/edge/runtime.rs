@@ -36,7 +36,7 @@ fn a_runtime_shutting_down_fails_the_strict_children_of_its_runs() {
             tokio::time::sleep(Duration::from_secs(60)).await;
             *n.get()
         });
-        let strict: DerivedNode<u32> = node!(|sleepy| *sleepy.get(), resilience = NONE);
+        let strict: DerivedNode<u32> = node!(|sleepy| *sleepy.get(), { resilience: NONE });
         for _ in 0..500 {
             // Until sleepy suspends and strict has run on its item.
             if matches!(lithia::status(&strict), Status::Ready) {
@@ -533,7 +533,7 @@ fn values_drop_on_their_own_nodes_runtime() {
                     let _ = hub.get();
                     DropsOn(seen.clone(), *on_a)
                 },
-                init = init
+                { init: init },
             );
         });
     }
@@ -584,7 +584,7 @@ fn plain_sources_drop_their_values_on_their_own_runtime() {
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let b_id: tokio::runtime::Id = rt_b.handle().id();
     let seen: Seen = Default::default();
-    let source: SourceNode<DropsOn> = rt_b.block_on(async { node!(DropsOn(seen.clone()), no_equals) });
+    let source: SourceNode<DropsOn> = rt_b.block_on(async { node!(DropsOn(seen.clone()), { no_equals }) });
     rt_a.block_on(async {
         source.set(DropsOn(seen.clone())); // the first value drops on the source's runtime, B
         drop(source); // and so does the second

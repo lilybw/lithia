@@ -8,5 +8,5 @@ async fn fetch(id: u32) -> u32 {
 }
 
 fn main() {
-    let _ = node!(fetch(7), key = 7);
+    let _ = node!(fetch(7), { key: 7 });
 }

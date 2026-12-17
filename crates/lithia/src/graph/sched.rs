@@ -56,11 +56,11 @@ pub(crate) struct Sched {
     /// Epochs whose writes by this node's lineage its next run leaves alone, as a cut writer's
     /// rerun does (spec §7.4); read when that run starts, so writes recorded after the cut count.
     pub(crate) suppress_in: Epochs,
-    /// Epochs that became ready while a `batches = WHOLE` node waited, since its last run started.
+    /// Epochs that became ready while a `batches: WHOLE` node waited, since its last run started.
     pub(crate) whole_deferred: u32,
     /// Run starts in the current window, for the rerun-rate warning (spec §12).
     pub(crate) rate: crate::diag::RateWindow,
-    /// On a chain root: no node below has two parents or `batches = WHOLE`, so a write may go
+    /// On a chain root: no node below has two parents or `batches: WHOLE`, so a write may go
     /// unframed (spec §7.2, Framing).
     pub(crate) solo: bool,
     /// On a chain root: writes delivered unframed whose epochs may still be under way.

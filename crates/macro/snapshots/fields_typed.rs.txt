@@ -1,0 +1,56 @@
+// node!(pub w: u64 = 2, h: 3u64, pub(crate) area: |w, h| *w.get() * *h.get())
+
+{
+    fn __lithia_scope () {
+    } fn __lithia_path () -> & 'static str {
+        :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
+    } static __LITHIA_HELD : :: lithia :: __private :: SiteCounter = :: lithia :: __private :: SiteCounter :: new () ;
+    static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
+        "pub w : u64 = 2 , h : 3u64 , pub (crate) area : | w , h | * w . get () * * h . g…"
+    } else {
+        ""
+    } , & __LITHIA_HELD , ) ;
+    let w = :: lithia :: __private :: typed_field :: < u64 , _ > (:: lithia :: node ! (2 ) ) ;
+    let h = :: lithia :: node ! (3u64 ) ;
+    let area = :: lithia :: node ! (| w , h | * w . get () * * h . get () ) ;
+    let __lithia_host = :: lithia :: __private :: source (& __LITHIA_SITE , () , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ImplicitViaEq as _ , ImplicitViaNone as _
+        } ;
+        (&& __lithia_p ) . __lithia_implicit ()
+    } ) ;
+    # [allow (non_camel_case_types ) ] struct __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
+        pub w : __lithia_T0 , h : __lithia_T1 , pub (crate ) area : __lithia_T2 ,
+    } impl < __lithia_T0 : :: core :: clone :: Clone , __lithia_T1 : :: core :: clone :: Clone , __lithia_T2 : :: core :: clone :: Clone > :: core :: clone :: Clone for __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
+        fn clone (& self ) -> Self {
+            __lithia_Subs {
+                w : :: core :: clone :: Clone :: clone (& self . w ) , h : :: core :: clone :: Clone :: clone (& self . h ) , area : :: core :: clone :: Clone :: clone (& self . area ) ,
+            }
+        }
+    } impl < __lithia_T0 : :: lithia :: Readable + :: core :: clone :: Clone + :: core :: marker :: Send + :: core :: marker :: Sync + 'static , __lithia_T1 : :: lithia :: Readable + :: core :: clone :: Clone + :: core :: marker :: Send + :: core :: marker :: Sync + 'static , __lithia_T2 : :: lithia :: Readable + :: core :: clone :: Clone + :: core :: marker :: Send + :: core :: marker :: Sync + 'static > :: lithia :: __private :: SubNodes for __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
+        fn __lithia_move_dep (& self , read_only : bool ) {
+            :: lithia :: Readable :: __lithia_move_dep (& self . w , read_only ) ;
+            :: lithia :: Readable :: __lithia_move_dep (& self . h , read_only ) ;
+            :: lithia :: Readable :: __lithia_move_dep (& self . area , read_only ) ;
+        } fn __lithia_field (& self ) {
+            :: lithia :: __private :: field_of (& self . w ) ;
+            :: lithia :: __private :: field_of (& self . h ) ;
+            :: lithia :: __private :: field_of (& self . area ) ;
+        }
+    } impl < __lithia_T0 : :: lithia :: __private :: View , __lithia_T1 : :: lithia :: __private :: View , __lithia_T2 : :: lithia :: __private :: View > :: lithia :: __private :: SubViews for __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
+        type Accessors = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: View > :: Accessor , < __lithia_T1 as :: lithia :: __private :: View > :: Accessor , < __lithia_T2 as :: lithia :: __private :: View > :: Accessor > ;
+        type Setters = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: View > :: Setter , < __lithia_T1 as :: lithia :: __private :: View > :: Setter , < __lithia_T2 as :: lithia :: __private :: View > :: Setter > ;
+        fn accessors (& self ) -> Self :: Accessors {
+            __lithia_Subs {
+                w : :: lithia :: __private :: View :: accessor_view (& self . w ) , h : :: lithia :: __private :: View :: accessor_view (& self . h ) , area : :: lithia :: __private :: View :: accessor_view (& self . area ) ,
+            }
+        } fn setters (& self ) -> Self :: Setters {
+            __lithia_Subs {
+                w : :: lithia :: __private :: View :: setter_view (& self . w ) , h : :: lithia :: __private :: View :: setter_view (& self . h ) , area : :: lithia :: __private :: View :: setter_view (& self . area ) ,
+            }
+        }
+    } let __lithia_subs = __lithia_Subs {
+        w : w , h : h , area : area ,
+    } ;
+    :: lithia :: __private :: sub_graph (__lithia_host , __lithia_subs )
+}

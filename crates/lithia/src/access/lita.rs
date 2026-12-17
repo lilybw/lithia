@@ -11,14 +11,14 @@ pub use crate::options::Options;
 pub type Diff<K> = fn(&K, &K) -> SubNodeSet;
 
 /// Gives a node `count` sub-nodes, told apart by `diff`, which takes the place of its comparator.
-/// `node!((0, 0), __layer = |o: Options<(u32, u32)>| lithia_access::sub_nodes(o, 2, pair_diff))`
+/// `node!((0, 0), { __layer: |o: Options<(u32, u32)>| lithia_access::sub_nodes(o, 2, pair_diff) })`
 #[inline]
 pub fn sub_nodes<K: 'static>(options: Options<K>, count: u8, diff: Diff<K>) -> Options<K> {
     options.sub_nodes(count, diff)
 }
 
 /// Reads only `reads[i]` of the `i`-th dependency, ignored for one without sub-nodes; status stamps read its status.
-/// `node!(|pair| pair.get().0, __layer = |o: Options<u32>| lithia_access::reads(o, &[SubNode::value(0).into()]))`
+/// `node!(|pair| pair.get().0, { __layer: |o: Options<u32>| lithia_access::reads(o, &[SubNode::value(0).into()]) })`
 #[inline]
 pub fn reads<K>(options: Options<K>, reads: &[SubNodeSet]) -> Options<K> {
     options.reads(reads)

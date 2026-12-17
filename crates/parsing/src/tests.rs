@@ -4,7 +4,7 @@
 //! Each form's syntax tree, and the errors parsing alone gives (spec §3.1, §3.2, §3.7).
 
 use quote::ToTokens;
-use syn::Ident;
+use syn::{Ident, Type, Visibility};
 
 use crate::{DepPath, FieldSpec, Form, Hosted, NodeInput, OptionArg, OutputSpec};
 
@@ -50,6 +50,20 @@ fn each_form_is_told_apart() {
         ("|| 0", "refused"),
         ("|count| async { 0 }", "refused"),
         ("value = 1", "refused"),
+        ("0, { equals: f }", "source"),
+        ("Point { x: 1, y: 2 }, { init: Point { x: 0, y: 0 } }", "source"),
+        ("(a, b), { no_equals }", "source"),
+        ("|n| (a, b), { no_equals }", "derived"),
+        ("|n| (a, b) { emit { a: 1, b: 2 } }, { disposed: MASK }", "derived"),
+        ("(a) { emit { a: 1 } }, { disposed: MASK }", "source host"),
+        ("x: 0, y: 1, { disposed: MASK }", "fields"),
+        ("pub w: 2, h: u32 = 3", "fields"),
+        ("pub(crate) w: u32 = 2", "fields"),
+        ("(x: u32 { init: 0 }, y: f32, z) { emit { x: 1 } }", "source host"),
+        ("(pub x: u32) async { emit { x: 1 } }", "async source"),
+        ("|n| (pub low: u32, high) { emit { low: 1 } }", "derived"),
+        ("|n| pub next { emit { next: 1 } }", "derived"),
+        ("|n| next: u64 { emit { next: 1 } }", "derived"),
     ];
     for (src, expected) in cases {
         assert_eq!(form(src), *expected, "`{src}`");
@@ -70,14 +84,14 @@ fn a_closure_binds_plain_parameters_then_outputs_paths() {
 
 #[test]
 fn outputs_fields_and_options_keep_what_was_written() {
-    let input: NodeInput = parsed("(a { init: 0, no_equals }, b { equals: f }) { emit { a: 1 } }, disposed = KEEP");
+    let input: NodeInput = parsed("(a { init: 0, no_equals }, b { equals: f }) { emit { a: 1 } }, { disposed: KEEP }");
     let Some(Hosted::Source(outputs, _)) = &input.hosted else { panic!("not a source host-node") };
     assert_eq!(names(outputs), ["a", "b"]);
     assert!(outputs[0].init.is_some() && outputs[0].no_equals && outputs[1].equals.is_some());
     let options: Vec<String> = input.options.iter().map(|option: &OptionArg| option.name.to_string()).collect();
     assert_eq!(options, ["disposed"]);
 
-    let input: NodeInput = parsed("x: 0, y: |x| *x.get() + 1, no_equals");
+    let input: NodeInput = parsed("x: 0, y: |x| *x.get() + 1, { no_equals, }");
     let Some(Hosted::Fields(fields)) = &input.hosted else { panic!("not a node of fields") };
     let forms: Vec<(String, String)> =
         fields.iter().map(|field: &FieldSpec| (field.name.to_string(), field.form.to_string())).collect();
@@ -94,7 +108,11 @@ fn parsing_refuses_what_no_form_can_hold() {
         ("(a, a) { }", "output `a` is named twice"),
         ("(a { init: 0, init: 1 }) { }", "`init` is not an output's option here"),
         ("x: 0, x: 1", "field `x` is named twice"),
-        ("0, (1, 2)", "expected `name = value` or `no_equals`"),
+        ("0, (1, 2)", "expected options in braces, `{ name: value, … }`"),
+        ("0, { equals: f }, 1", "options come last, in one group in braces"),
+        ("0, { equals: f }, { no_equals }", "options come last, in one group in braces"),
+        ("0, { equals = f }", "options in braces are written `name: value`, as `equals: f`"),
+        ("0, { lithia::eq }", "expected `:` and the value of `lithia`"),
     ];
     for (src, expected) in cases {
         let message: String = error(src);
@@ -103,8 +121,154 @@ fn parsing_refuses_what_no_form_can_hold() {
 }
 
 #[test]
+fn options_outside_braces_are_refused_with_their_spelling_in_braces() {
+    let cases: &[(&str, &str)] = &[
+        ("0, equals = f", "write options in braces: `{ equals: f }`"),
+        ("0, no_equals", "write options in braces: `{ no_equals }`"),
+        ("|a| *a.get(), key = k, batches = WHOLE", "write options in braces: `{ key: k, batches: WHOLE }`"),
+        ("x: 0, y: 1, disposed = MASK", "write options in braces: `{ disposed: MASK }`"),
+        ("0, { no_equals }, disposed = MASK", "write options in braces: `{ disposed: MASK }`"),
+        ("0, key = |a, b| (a.0, b.id, b.version, b.group, b.name)", "write options in braces: `{ key: … }`"),
+        ("0, equals = lithia::eq", "write options in braces: `{ equals: lithia::eq }`"),
+        (
+            "fetch(7), init = User::guest(), key = &rows[-1].id",
+            "write options in braces: `{ init: User::guest(), key: &rows[-1].id }`",
+        ),
+        (
+            "0, init = vec![1, 2], equals = |a: &u32, b: &u32| a == b",
+            "write options in braces: `{ init: vec![1, 2], equals: … }`",
+        ),
+        ("0, key = (a.0, b) + 1", "write options in braces: `{ key: … }`"),
+        ("0, { equals = lithia::eq }", "options in braces are written `name: value`, as `equals: lithia::eq`"),
+    ];
+    for (src, expected) in cases {
+        assert_eq!(error(src), *expected, "`{src}`");
+    }
+}
+
+#[test]
 fn internal_names_are_told_apart() {
     let internal = |name: &str| -> bool { crate::is_internal(&syn::parse_str::<Ident>(name).expect("a name")) };
     assert!(internal("__lithia_y") && internal("__LITHIA_SITE") && internal("r#__lithia_x"));
     assert!(!internal("lithia") && !internal("_lithia"));
+}
+
+/// A visibility as written, or `""` for none.
+fn spelled_vis(vis: &Visibility) -> String {
+    vis.to_token_stream().to_string()
+}
+
+/// A type as written, or `""` for none.
+fn spelled_type(ty: Option<&Type>) -> String {
+    ty.map(|ty: &Type| ty.to_token_stream().to_string()).unwrap_or_default()
+}
+
+/// Each output of a host-node form: its visibility, name and type.
+fn outputs_of(src: &str) -> Vec<(String, String, String)> {
+    let input: NodeInput = parsed(src);
+    let outputs: &[OutputSpec] = input.hosted.as_ref().and_then(Hosted::outputs).expect("outputs");
+    outputs
+        .iter()
+        .map(|output: &OutputSpec| -> (String, String, String) {
+            (spelled_vis(&output.vis), output.name.to_string(), spelled_type(output.ty.as_ref()))
+        })
+        .collect()
+}
+
+/// Each field of a node of fields: its visibility, name, type and form.
+fn fields_of(src: &str) -> Vec<(String, String, String, String)> {
+    let input: NodeInput = parsed(src);
+    let Some(Hosted::Fields(fields)) = &input.hosted else { panic!("`{src}` is no node of fields") };
+    fields
+        .iter()
+        .map(|field: &FieldSpec| -> (String, String, String, String) {
+            let ty: String = spelled_type(field.ty.as_ref());
+            (spelled_vis(&field.vis), field.name.to_string(), ty, field.form.to_string())
+        })
+        .collect()
+}
+
+/// Owned copies of `(visibility, name, type)` triples, to compare with `outputs_of`.
+fn triples(parts: &[(&str, &str, &str)]) -> Vec<(String, String, String)> {
+    parts
+        .iter()
+        .map(|(vis, name, ty): &(&str, &str, &str)| (vis.to_string(), name.to_string(), ty.to_string()))
+        .collect()
+}
+
+#[test]
+fn typed_outputs_keep_their_types_and_options() {
+    let outputs: Vec<(String, String, String)> = outputs_of("(x: u32 { init: 0 }, y: f32, z) { emit { x: 1 } }");
+    assert_eq!(outputs, triples(&[("", "x", "u32"), ("", "y", "f32"), ("", "z", "")]));
+
+    let input: NodeInput = parsed("(x: Vec<u32> { init: vec![], equals: f }, y: u8 { no_equals }) { }");
+    let outputs: &[OutputSpec] = input.hosted.as_ref().and_then(Hosted::outputs).expect("outputs");
+    assert_eq!(spelled_type(outputs[0].ty.as_ref()), "Vec < u32 >");
+    assert!(outputs[0].init.is_some() && outputs[0].equals.is_some() && outputs[1].no_equals);
+
+    let single: Vec<(String, String, String)> = outputs_of("|n| next: u64 { emit { next: 1 } }");
+    assert_eq!(single, triples(&[("", "next", "u64")]));
+}
+
+#[test]
+fn visibilities_go_on_fields_and_outputs() {
+    let outputs: Vec<(String, String, String)> =
+        outputs_of("|n| (pub x, pub(crate) y: u8, pub(in crate::a) z { init: 0 }, w) { emit { x: 1 } }");
+    let expected: Vec<(String, String, String)> =
+        triples(&[("pub", "x", ""), ("pub (crate)", "y", "u8"), ("pub (in crate :: a)", "z", ""), ("", "w", "")]);
+    assert_eq!(outputs, expected);
+
+    let single: Vec<(String, String, String)> = outputs_of("|n| pub(super) next { emit { next: 1 } }");
+    assert_eq!(single, triples(&[("pub (super)", "next", "")]));
+
+    let fields: Vec<(String, String, String, String)> =
+        fields_of("pub w: 2, pub(super) h: u8 = 3, d: 1, { no_equals }");
+    let expected: Vec<(String, String, String, String)> = vec![
+        ("pub".to_owned(), "w".to_owned(), String::new(), "2".to_owned()),
+        ("pub (super)".to_owned(), "h".to_owned(), "u8".to_owned(), "3".to_owned()),
+        (String::new(), "d".to_owned(), String::new(), "1".to_owned()),
+    ];
+    assert_eq!(fields, expected);
+}
+
+#[test]
+fn a_field_is_typed_where_a_type_parses_before_a_top_level_assignment() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("w: u32 = 2", "u32", "2"),
+        ("h: 3u32", "", "3u32"),
+        ("x: a = b", "a", "b"),
+        ("x: Vec<u32> = vec![]", "Vec < u32 >", "vec ! []"),
+        ("x: (u32, u32) = (1, 2)", "(u32 , u32)", "(1 , 2)"),
+        ("x: u64 = |w| *w.get() * 2", "u64", "| w | * w . get () * 2"),
+        ("x: a == b", "", "a == b"),
+        ("x: (a, b)", "", "(a , b)"),
+        ("x: (a, b) { emit { a: 1, b: 2 } }", "", "(a , b) { emit { a : 1 , b : 2 } }"),
+        ("x: Point { x: 1 }", "", "Point { x : 1 }"),
+        ("x: &y", "", "& y"),
+        ("x: compute", "", "compute"),
+    ];
+    for (src, ty, form) in cases {
+        let fields: Vec<(String, String, String, String)> = fields_of(src);
+        assert_eq!((fields[0].2.as_str(), fields[0].3.as_str()), (*ty, *form), "`{src}`");
+    }
+}
+
+#[test]
+fn visibilities_and_types_are_refused_where_none_is_taken() {
+    let cases: &[(&str, &str)] = &[
+        ("|pub n| *n.get()", crate::NO_VISIBILITY),
+        ("|n, pub(crate) m| *n.get()", crate::NO_VISIBILITY),
+        ("0, { pub equals: f }", crate::NO_VISIBILITY),
+        ("(low { pub init: 0 }) { }", crate::NO_VISIBILITY),
+        ("|b.c: u32| 0", "a dependency on an output takes no type"),
+        ("|b.c as d: u32| 0", "a dependency on an output takes no type"),
+        ("|n| (x: 2) { }", "expected the output's type after `:`"),
+        ("(w: 2, h: 3) { }", "a node of fields has no body of its own"),
+        ("(w: u32 = 2) { }", "a node of fields has no body of its own"),
+        ("(pub w: 2) { }", "a node of fields has no body of its own"),
+    ];
+    for (src, expected) in cases {
+        let message: String = error(src);
+        assert!(message.starts_with(expected), "`{src}` gave `{message}`");
+    }
 }

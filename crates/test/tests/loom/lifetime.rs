@@ -108,7 +108,7 @@ fn a_creation_races_the_disposal_of_one_parent() {
             let (parent, live): (SourceNode<u32>, SourceNode<u32>) = (p.clone(), k.clone());
             let creator: loom::thread::JoinHandle<(ModelScope, DerivedNode<u32>)> = loom::thread::spawn(move || {
                 let there: ModelScope = ModelScope::new();
-                let strict: DerivedNode<u32> = there.batch(|| node!(|parent, live| *live.get(), resilience = NONE));
+                let strict: DerivedNode<u32> = there.batch(|| node!(|parent, live| *live.get(), { resilience: NONE }));
                 (there, strict)
             });
             lithia::dispose(&p);
@@ -385,7 +385,7 @@ fn a_fall_alongside_a_resilience_decision() {
                 let n: SourceNode<i32> = node!(1);
                 let k: SourceNode<i32> = node!(1);
                 let inv: DerivedNode<i32> = node!(|n| 100 / *n.get());
-                node!(|inv, k| *inv.get() + *k.get(), resilience = NONE);
+                node!(|inv, k| *inv.get() + *k.get(), { resilience: NONE });
                 drop(inv);
                 (n, k)
             });
@@ -466,7 +466,7 @@ fn a_trial_races_an_anchor_s_return() {
             let slot: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
             let kept: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = slot.clone();
             let (s, go, keeper_input): (SourceNode<u32>, SourceNode<bool>, SourceNode<u32>) = scope.batch(|| {
-                let s: SourceNode<u32> = node!(1, equals = lithia::eq);
+                let s: SourceNode<u32> = node!(1, { equals: lithia::eq });
                 let d: DerivedNode<u32> = node!(|s| *s.get());
                 let w: DerivedNode<()> = node!(|d| {
                     if *d.get() > 5 {
@@ -509,7 +509,7 @@ fn a_trial_races_a_new_child() {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
             let (s, go): (SourceNode<u32>, SourceNode<bool>) = scope.batch(|| {
-                let s: SourceNode<u32> = node!(1, equals = lithia::eq);
+                let s: SourceNode<u32> = node!(1, { equals: lithia::eq });
                 let d: DerivedNode<u32> = node!(|s| *s.get());
                 node!(|d| {
                     if *d.get() > 5 {
@@ -544,8 +544,8 @@ fn two_trials_meet_in_one_loop() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (a, b): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
-            let a: SourceNode<u32> = node!(0, equals = lithia::eq);
-            let b: SourceNode<u32> = node!(0, equals = lithia::eq);
+            let a: SourceNode<u32> = node!(0, { equals: lithia::eq });
+            let b: SourceNode<u32> = node!(0, { equals: lithia::eq });
             let (from_a, to_b): (SourceNode<u32>, SourceNode<u32>) = (a.clone(), b.clone());
             node!(move |from_a| to_b.set(*from_a.get()));
             let (from_b, to_a): (SourceNode<u32>, SourceNode<u32>) = (b.clone(), a.clone());
@@ -658,10 +658,10 @@ fn a_younger_trial_hands_over_a_loop_beyond_the_older_one() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (a, b, x, z): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
-            let a: SourceNode<u32> = node!(0, equals = lithia::eq);
-            let b: SourceNode<u32> = node!(0, equals = lithia::eq);
-            let x: SourceNode<u32> = node!(0, equals = lithia::eq);
-            let z: SourceNode<u32> = node!(0, equals = lithia::eq);
+            let a: SourceNode<u32> = node!(0, { equals: lithia::eq });
+            let b: SourceNode<u32> = node!(0, { equals: lithia::eq });
+            let x: SourceNode<u32> = node!(0, { equals: lithia::eq });
+            let z: SourceNode<u32> = node!(0, { equals: lithia::eq });
             let (from_a, to_b): (SourceNode<u32>, SourceNode<u32>) = (a.clone(), b.clone());
             node!(move |from_a| to_b.set(*from_a.get()));
             let (from_b, to_a): (SourceNode<u32>, SourceNode<u32>) = (b.clone(), a.clone());

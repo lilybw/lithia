@@ -11,11 +11,11 @@ use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 
 const CASES: &[(&str, &str)] = &[
     ("source", "0"),
-    ("source_options", "0, equals = |a: &u32, b: &u32| a == b, disposed = MASK"),
-    ("source_no_equals", "0, no_equals"),
-    ("source_keyed", "row.clone(), key = row.id"),
+    ("source_options", "0, { equals: |a: &u32, b: &u32| a == b, disposed: MASK }"),
+    ("source_no_equals", "0, { no_equals }"),
+    ("source_keyed", "row.clone(), { key: row.id }"),
     ("source_named", "fetch_user"),
-    ("source_awaited", "fetch(7), init = User::guest()"),
+    ("source_awaited", "fetch(7), { init: User::guest() }"),
     ("source_parenthesized", "(handler)"),
     ("async_source", "async { lookup().await }"),
     ("async_source_move", "async move { tx.send(1) }"),
@@ -25,8 +25,10 @@ const CASES: &[(&str, &str)] = &[
     ("derived_move", "move |n| tx.send(*n.get())"),
     ("derived_async", "async |n| { tokio::task::yield_now().await; *n.get() }"),
     ("derived_gen", "|n| -> u64 { yield u64::from(*n.get()); }"),
-    ("derived_keyed", "|n| *n.get() * factor, key = id"),
-    ("derived_options", "|n| *n.get(), batches = WHOLE, resilience = NONE"),
+    ("derived_keyed", "|n| *n.get() * factor, { key: id }"),
+    ("derived_options", "|n| *n.get(), { batches: WHOLE, resilience: NONE }"),
+    ("outputs_typed", "|n| (pub low: u32 { init: 0 }, high) { emit { low: *n.get() % 10, high: *n.get() / 10 } }"),
+    ("fields_typed", "pub w: u64 = 2, h: 3u64, pub(crate) area: |w, h| *w.get() * *h.get()"),
 ];
 
 #[test]

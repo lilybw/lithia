@@ -13,7 +13,7 @@ async fn case_bf_new_parents_make_a_new_node() {
     let base: usize = lithia::test::live_nodes().await;
     let made: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_a| {
         let dep: SourceNode<u32> = if *use_a.get() { a.clone() } else { b.clone() };
-        Some(node!(|dep| *dep.get(), key = 0u8))
+        Some(node!(|dep| *dep.get(), { key: 0u8 }))
     });
     let current = || -> DerivedNode<u32> { (*made.get()).clone().expect("made") };
     lithia::flush().await;

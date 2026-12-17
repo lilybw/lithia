@@ -136,7 +136,7 @@ fn a_discarded_value_drops_on_its_nodes_runtime() {
     let b_id: tokio::runtime::Id = rt_b.handle().id();
     let seen: Seen = Seen::default();
     let source: SourceNode<DropsOn> =
-        rt_b.block_on(async { node!(DropsOn(seen.clone()), equals = |_: &DropsOn, _: &DropsOn| true) });
+        rt_b.block_on(async { node!(DropsOn(seen.clone()), { equals: |_: &DropsOn, _: &DropsOn| true }) });
     rt_a.block_on(async {
         source.set(DropsOn(seen.clone())); // equal: this value is discarded
         let _ = lithia::test::live_nodes().await;
@@ -191,9 +191,9 @@ impl Drop for LetsGo {
 #[lithia::test]
 async fn a_drop_that_lets_go_of_a_value_does_not_run_that_drop_inside_itself() {
     let (inner_dropped, seen): (Arc<AtomicBool>, Arc<AtomicBool>) = (Arc::default(), Arc::new(AtomicBool::new(true)));
-    let inner: SourceNode<Flags> = node!(Flags(inner_dropped.clone()), no_equals);
+    let inner: SourceNode<Flags> = node!(Flags(inner_dropped.clone()), { no_equals });
     let outer: SourceNode<LetsGo> =
-        node!(LetsGo { inner: Some(inner), inner_dropped: inner_dropped.clone(), seen: seen.clone() }, no_equals);
+        node!(LetsGo { inner: Some(inner), inner_dropped: inner_dropped.clone(), seen: seen.clone() }, { no_equals });
     drop(outer);
     let _ = lithia::test::live_nodes().await;
     assert!(inner_dropped.load(Ordering::SeqCst), "the inner value drops in the end");

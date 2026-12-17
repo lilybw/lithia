@@ -10,7 +10,7 @@ use crate::cases::{self, Case, READERS};
 use crate::measure::{self, Stats};
 use lithia::{DerivedNode, Readable, SourceNode, node};
 
-lithia::__lita_access!("b56073a1");
+lithia::__lita_access!("5db57a4c");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
 /// The sub-nodes in which two stores differ: one per field.
@@ -30,7 +30,7 @@ fn with_sub_nodes<const N: usize>(options: Options<[u64; N]>) -> Options<[u64; N
 
 /// A store of `N` fields: a source node with a sub-node per field.
 pub fn new_store<const N: usize>(value: [u64; N]) -> SourceNode<[u64; N]> {
-    node!(value, __layer = with_sub_nodes::<N>)
+    node!(value, { __layer: with_sub_nodes::<N> })
 }
 
 /// `readers` nodes for each field of `store`, a store or a cell, the `r`-th reading only its field's sub-node,
@@ -43,7 +43,7 @@ where
         .flat_map(|f: usize| (0..readers).map(move |r: u64| (f, r)))
         .map(|(f, r): (usize, u64)| -> Node {
             let reads: [SubNodeSet; 1] = [field(f).into()];
-            node!(|store| store.get()[*f] + *r, __layer = move |o: Options<u64>| lithia_access::reads(o, &reads))
+            node!(|store| store.get()[*f] + *r, { __layer: move |o: Options<u64>| lithia_access::reads(o, &reads) })
         })
         .collect()
 }
@@ -119,8 +119,7 @@ pub async fn cell<const N: usize>(case: &'static Case) -> Stats {
     let source: SourceNode<u64> = node!(0u64);
     let cell: DerivedNode<[u64; N]> = node!(
         |source| -> [u64; N] { std::array::from_fn(|f: usize| cases::output(*source.get(), N, f)) },
-        init = [0; N],
-        __layer = with_sub_nodes::<N>
+        { init: [0; N], __layer: with_sub_nodes::<N> },
     );
     let nodes: Vec<Node> = sub_node_readers(&cell, READERS);
     measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {

@@ -72,7 +72,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
             (None, _) => {
                 combine(
                     &mut errors,
-                    syn::Error::new_spanned(&option.name, format!("`{name}` needs a value: `{name} = …`")),
+                    syn::Error::new_spanned(&option.name, format!("`{name}` needs a value: `{name}: …`")),
                 );
                 continue;
             }

@@ -42,7 +42,7 @@ pub(crate) mod sealed {
 pub trait Readable: sealed::Sealed + Send + Sync {
     /// The node's value type.
     type Value: NodeValue;
-    /// Current value. Panics if the node is a ghost under `disposed = FAIL`.
+    /// Current value. Panics if the node is a ghost under `disposed: FAIL`.
     fn get(&self) -> Ref<Self::Value>;
     /// Current value, or `Err(Ghosted)` where the node's `disposed` option would make `get` panic.
     fn try_get(&self) -> Result<Ref<Self::Value>, Ghosted>;
@@ -130,7 +130,7 @@ impl<K: NodeValue> Node<K> {
         let header: &Header = &self.header;
         if header.is_ghost() {
             if header.shape.ghost_fails() {
-                panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site);
+                panic!("lithia: read of a disposed node under `disposed: FAIL` ({})", header.site);
             }
             diag::ghost_read(header.site, header.shape.disposed);
         }
@@ -138,7 +138,7 @@ impl<K: NodeValue> Node<K> {
             let _guard: ClosureGuard = ClosureGuard::enter();
             self.value.with(|value: Option<&K>| match value {
                 Some(value) => f(value),
-                None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
+                None => panic!("lithia: read of a disposed node under `disposed: FAIL` ({})", header.site),
             })
         };
         // What the closure let go of drops once the value is no longer borrowed (spec §10.3).
@@ -217,7 +217,7 @@ macro_rules! readable {
         }
 
         impl<K: NodeValue> $ty<K> {
-            /// Current value. Panics if the node is a ghost under `disposed = FAIL`.
+            /// Current value. Panics if the node is a ghost under `disposed: FAIL`.
             #[track_caller]
             pub fn get(&self) -> Ref<K> {
                 self.node.read_or_panic()
@@ -310,7 +310,7 @@ macro_rules! readable {
         /// `let count: SourceNode<u32> = node!(3); assert_eq!(format!("{count:>3}"), "  3");`
         impl<K: NodeValue + fmt::Display> fmt::Display for $ty<K> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                // One read, as `try_get`'s: a ghost under `disposed = FAIL` formats, not panics (spec §3.3, §10.5).
+                // One read, as `try_get`'s: a ghost under `disposed: FAIL` formats, not panics (spec §3.3, §10.5).
                 let read: Result<Ref<K>, Ghosted> = self.node.read();
                 match read {
                     Ok(value) => fmt::Display::fmt(&*value, f),

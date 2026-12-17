@@ -11,14 +11,14 @@ use lithia::{DerivedNode, SourceNode, Status, node};
 #[lithia::test]
 async fn case_bt_resilience_recovers_by_status() {
     let n: SourceNode<i32> = node!(1);
-    let inv: DerivedNode<i32> = node!(|n| 100 / *n.get(), equals = lithia::eq);
+    let inv: DerivedNode<i32> = node!(|n| 100 / *n.get(), { equals: lithia::eq });
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let strict: DerivedNode<i32> = node!(
         |inv| {
             runs.fetch_add(1, Ordering::SeqCst);
             *inv.get() + 1
         },
-        resilience = NONE
+        { resilience: NONE },
     );
     lithia::flush().await;
     n.set(0); // `inv` fails, and `strict` with it, without running

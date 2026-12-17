@@ -205,7 +205,7 @@ fn cut(writer: &Site, is_unit: bool, written: Option<&'static Site>) {
     });
 }
 
-/// Sites already warned that a `batches = WHOLE` node ran before its epochs were whole.
+/// Sites already warned that a `batches: WHOLE` node ran before its epochs were whole.
 #[allow(clippy::disallowed_types)]
 static WHOLE_WARNED: parking_lot::Mutex<BTreeSet<SiteKey>> = parking_lot::Mutex::new(BTreeSet::new());
 
@@ -215,7 +215,7 @@ fn whole_epochs_bound(site: &'static Site) {
             tracing::warn!(
                 site = %site,
                 bound = crate::protocol::WHOLE_EPOCHS_BOUND,
-                "lithia: a `batches = WHOLE` node ran before every batch reached it whole; input never paused"
+                "lithia: a `batches: WHOLE` node ran before every batch reached it whole; input never paused"
             )
         });
     }

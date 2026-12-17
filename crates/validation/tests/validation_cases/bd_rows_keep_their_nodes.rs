@@ -29,7 +29,7 @@ async fn case_bd_rows_keep_their_nodes() {
                         runs.fetch_add(1, Ordering::SeqCst);
                         format!("{}{}", row.title, suffix.get())
                     },
-                    key = row.id
+                    { key: row.id },
                 )
             })
             .collect::<Vec<DerivedNode<String>>>()

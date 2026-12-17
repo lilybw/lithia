@@ -7,7 +7,7 @@ use lithia::{DerivedNode, Ref, SourceNode, node};
 
 #[lithia::test]
 async fn case_z_modify() {
-    let history: SourceNode<Vec<u32>> = node!(Vec::new(), equals = lithia::eq);
+    let history: SourceNode<Vec<u32>> = node!(Vec::new(), { equals: lithia::eq });
     let runs: SourceNode<u32> = node!(0);
     let _watch: DerivedNode<()> = node!(|history| runs.update(|n: &u32| n + 1));
     lithia::flush().await;

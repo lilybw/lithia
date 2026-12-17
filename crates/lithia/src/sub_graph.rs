@@ -129,6 +129,13 @@ pub fn sub_graph<N, F: SubNodes>(host: N, subs: F) -> SubGraph<N, F> {
     SubGraph { host, subs }
 }
 
+/// A typed field's node, checked to hold `T`, whatever node its form makes (spec §3.7).
+/// `let w: SourceNode<u64> = typed_field::<u64, _>(node!(2));`
+#[doc(hidden)]
+pub fn typed_field<T: NodeValue, R: Readable<Value = T>>(node: R) -> R {
+    node
+}
+
 /// Records a sub-node a body reaches by a field path, as one it may write (spec §4.2).
 #[doc(hidden)]
 pub fn field_of<R: Readable>(sub: &R) {
@@ -222,7 +229,7 @@ impl<N: Readable, F: SubNodes> Readable for SubGraph<N, F> {
 }
 
 impl<N: Readable, F: SubNodes> SubGraph<N, F> {
-    /// The host-node's current value. Panics if it is a ghost under `disposed = FAIL`.
+    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
     #[track_caller]
     pub fn get(&self) -> Ref<N::Value> {
         self.host.get()

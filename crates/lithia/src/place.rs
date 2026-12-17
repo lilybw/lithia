@@ -91,13 +91,13 @@ impl<K: NodeValue> Place<K> {
             Place::Output(host, cell) => {
                 let header: &Header = host.header();
                 if ghost_check(header).is_err() {
-                    panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site);
+                    panic!("lithia: read of a disposed node under `disposed: FAIL` ({})", header.site);
                 }
                 let read: R = {
                     let _guard: ClosureGuard = ClosureGuard::enter();
                     cell.value.with(|value: Option<&K>| match value {
                         Some(value) => f(value),
-                        None => panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site),
+                        None => panic!("lithia: read of a disposed node under `disposed: FAIL` ({})", header.site),
                     })
                 };
                 // What the closure let go of drops once the value is no longer borrowed (spec §10.3).
@@ -135,12 +135,12 @@ fn read_output<K: NodeValue>(host: &NodeRef, cell: &OutputCell<K>) -> Result<Ref
     cell.value.load().ok_or(Ghosted)
 }
 
-/// Panics for a read of a disposed node under `disposed = FAIL` (spec §10.5).
+/// Panics for a read of a disposed node under `disposed: FAIL` (spec §10.5).
 #[cold]
 #[inline(never)]
 #[track_caller]
 fn ghost_read_panic(header: &Header) -> ! {
-    panic!("lithia: read of a disposed node under `disposed = FAIL` ({})", header.site)
+    panic!("lithia: read of a disposed node under `disposed: FAIL` ({})", header.site)
 }
 
 /// `Err(Ghosted)` where a disposed node's `disposed` option makes reads fail (spec §10.5).

@@ -111,7 +111,7 @@ impl<T> SourceViaValue for Valued<'_, T> {}
 #[doc(hidden)]
 pub struct NoInit;
 
-/// `init = …`, evaluated only for a node that starts pending.
+/// `init: …`, evaluated only for a node that starts pending.
 #[doc(hidden)]
 pub struct GivenInit<F>(pub F);
 
@@ -246,7 +246,7 @@ impl<N: Readable> NodeMade<N> {
 #[diagnostic::on_unimplemented(
     message = "`key` keeps a source node made from a value or a function's result, not from a future",
     label = "this value is awaited",
-    note = "write `node!(async {{ … .await }}, key = …)` to key a node fed by a future"
+    note = "write `node!(async {{ … .await }}, {{ key: … }})` to key a node fed by a future"
 )]
 pub trait KeyedSource<T> {
     type Value;

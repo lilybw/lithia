@@ -4,6 +4,6 @@
 use lithia::node;
 
 fn main() {
-    let _ = node!(0, init = 1);
-    let _ = node!((1, 2), init = (0, 0)); // a tuple is as ready as a literal
+    let _ = node!(0, { init: 1 });
+    let _ = node!((1, 2), { init: (0, 0) }); // a tuple is as ready as a literal
 }

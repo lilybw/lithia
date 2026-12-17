@@ -8,7 +8,7 @@ use lithia::{DerivedNode, SourceNode, node};
 #[lithia::test]
 async fn case_r_equal_parent_stops_propagation() {
     let a: SourceNode<i32> = node!(1);
-    let parity: DerivedNode<i32> = node!(|a| *a.get() % 2, equals = lithia::eq);
+    let parity: DerivedNode<i32> = node!(|a| *a.get() % 2, { equals: lithia::eq });
     let runs: SourceNode<u32> = node!(0);
     let _e: DerivedNode<()> = node!(|parity| runs.update(|n: &u32| n + 1));
     lithia::flush().await;
