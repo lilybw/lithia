@@ -745,4 +745,7 @@ mod bare {
     assert_eq!(named(3, "x: u32 = 0"), expect("Pos", false, None));
     // A fallback names nothing.
     assert_eq!(named(0, "x: u32 = 9"), None);
+    let found: Vec<Site> = sites("fn f() { let a = node!(1); let b = node!(x: 1); let c = node!(|a| (o) { }); }");
+    let graphs: Vec<bool> = found.iter().map(|site: &Site| site.sub_graph).collect();
+    assert_eq!(graphs, [false, true, true]);
 }

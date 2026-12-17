@@ -56,6 +56,9 @@ pub struct Site {
     pub cfgs: Vec<String>,
     /// The call's tokens inside its delimiters, as their tokens print, for `NodeInput` to parse.
     pub tokens: String,
+    /// Whether the call makes a sub-graph, which has a name and a type; a leaf has neither, and its
+    /// annotation, as in `let n: Count = node!(0)`, names a type declared elsewhere.
+    pub sub_graph: bool,
 }
 
 /// What else takes a colliding site's name.
@@ -194,7 +197,7 @@ impl FileSites {
 
     /// The sites of `module` that make a sub-graph, in order.
     fn graphs(&self, module: &[String]) -> Vec<Site> {
-        self.sites.iter().filter(|site: &&Site| site.module == module && site.makes_sub_graph()).cloned().collect()
+        self.sites.iter().filter(|site: &&Site| site.module == module && site.sub_graph).cloned().collect()
     }
 
     /// The names `module` declares in the type namespace.

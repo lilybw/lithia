@@ -254,7 +254,8 @@ pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
                 Binding::Unbound(*ordinal)
             }
         };
-        sites.push(Site { position, module, item, binding, named, cfgs, tokens });
+        let sub_graph: bool = syn::parse_str::<NodeInput>(&tokens).is_ok_and(|input: NodeInput| input.hosted.is_some());
+        sites.push(Site { position, module, item, binding, named, cfgs, tokens, sub_graph });
     }
     sites
 }
@@ -316,12 +317,6 @@ impl Site {
     /// The call's input, parsed; `None` if it does not parse, which its `node!` reports.
     pub fn input(&self) -> Option<NodeInput> {
         syn::parse_str(&self.tokens).ok()
-    }
-
-    /// Whether the call makes a sub-graph, which has a type and a name; a leaf has neither, and its
-    /// annotation, as in `let n: Count = node!(0)`, names a type declared elsewhere.
-    pub fn makes_sub_graph(&self) -> bool {
-        self.input().is_some_and(|input: NodeInput| input.hosted.is_some())
     }
 }
 
