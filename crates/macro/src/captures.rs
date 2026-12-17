@@ -840,7 +840,7 @@ impl ToTokens for Select {
 pub(crate) enum TracingPart {
     /// A field, a named argument, `target: …` or a format argument: the tokens before its value,
     /// such as `name = %`, and the value.
-    Value(TokenStream, Expr),
+    Value(TokenStream, Box<Expr>),
     /// The message, whose `{name}`s are inline arguments.
     Message(syn::LitStr),
     /// Nothing, as after a trailing comma.
@@ -864,7 +864,7 @@ pub(crate) fn tracing_parts(tokens: TokenStream) -> Option<Vec<TracingPart>> {
             && !message
         {
             let value: Expr = syn::parse2(rest.iter().cloned().collect()).ok()?;
-            parts.push(TracingPart::Value(trees[..2].iter().cloned().collect(), value));
+            parts.push(TracingPart::Value(trees[..2].iter().cloned().collect(), Box::new(value)));
             continue;
         }
         if !message
@@ -883,7 +883,7 @@ pub(crate) fn tracing_parts(tokens: TokenStream) -> Option<Vec<TracingPart>> {
             start += 1;
         }
         let value: Expr = syn::parse2(trees[start..].iter().cloned().collect()).ok()?;
-        parts.push(TracingPart::Value(trees[..start].iter().cloned().collect(), value));
+        parts.push(TracingPart::Value(trees[..start].iter().cloned().collect(), Box::new(value)));
     }
     Some(parts)
 }
