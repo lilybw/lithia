@@ -57,15 +57,17 @@ call shape = "node!(", (source | derived), ["," options ] ")" ;
 <i>ICO/IEC 14977 EBNF</i> 
 </details>
 
-#### Source 
+### Source 
 The generalized approach to SourceNodes. Each field is concidered a sub-node.
 ```rs
 let user = node!( name: "Gertrude", age: "how dare you...", favorite_animal: "definetly not cats");
 println!("{}", user.age); // => "how dare you..."
-```
-Abstract definition: 
+``` 
+<i>To those that know of Stores, lithia aims to make it so convinient to make multiple related SourceNodes that hopefully a dedicated Store implementation never becomes needed. </i>
+
 <details>
 <summary>EBNF Syntax Definition</summary>
+
 ```ebnf
 field value = ? any Rust value literal ? | source | derived ;
 field       = [ visibility ], identifier, ":", field value, [ options ] ;
@@ -73,9 +75,8 @@ field       = [ visibility ], identifier, ":", field value, [ options ] ;
 source = field, { ",", field } ;
 ```
 </details>
-To those that know of Stores, this is how lithia does Stores: Its just a short hand for making many nodes easily. 
 
-#### Derived
+### Derived
 The generalized approach to derived/reactive computations, aka DerivedNodes. 
 ```rs
 let color = node!(RGB { 255, 255, 255 });
@@ -83,7 +84,9 @@ let upon_color_change = node!( |color| ( r_chan, g_chan, b_chan ) {
   emit{ r_chan: color.0, g_chan: color.1, b_chan: color.2 };
 });
 ```
-Abstract definition: 
+
+<details>
+<summary>ENBF Syntax Definition</summary>
 
 ```ebnf
 input   = identifier, { ".", identifier }, [ "as", identifier ], [ options ] ;
@@ -93,6 +96,10 @@ outputs = "(", [ output, { ",", output }, [ "," ] ], ")" ;
 host output type = ? any Rust type ? ;
 derived = inputs, [":", host output type], outputs, "{", body, "}" ;
 ```
+
+</details>
+
+<br/>
 
 # Usage Overview
 
@@ -143,14 +150,6 @@ On crates.io the package is `lithia-core`; code names it `lithia`. To follow dev
 It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithia::main]` and
 `#[lithia::test]`, or use it from inside any tokio runtime.
 
-<b> Rust analyzer is not 100% compatible with rc4 type generation </b> at the moment as
-types!() reads the file it is called in to define named sub-graph types. However, rust-analyzer's default proc-macro protocol doesn't tell a macro which file it is in. So in the editor those types show as unresolved.
-
-rust-analyzer's newer, bidirectional protocol does pass the file, and is set to replace the old one, which its docs list as soon to be deprecated. 
-Until then, opt in with a recent rust-analyzer and toolchain, e.g. in VS Code: "rust-analyzer.server.extraEnv": { "RUST_ANALYZER_USE_POSTCARD": "1" }, and make sure your toolchain version is >= 1.93.0
-
-For more information on this, see: https://github.com/rust-lang/rust-analyzer/discussions/23855
-
 <details>
 <summary>Versioning</summary>
 lithia follows semantic versioning, except for `lithia::__private`, which only the macros' expansions
@@ -162,24 +161,35 @@ version is a minor release, never a patch. One rise is expected: once Rust stabi
 and `yield`, `node!` will lower its generator bodies to them instead of by hand.
 </details>
 
+### Rust Analyser
+Rust Analyzer's current default macro protocol is in compatible with rc4 type generation, and will leave types unresolved in the editor, however `cargo build` is unaffected.
+
+rust-analyzer's newer, bidirectional protocol does work yet is not the default, so until then, opt in with a recent rust-analyzer and toolchain, e.g. in VS Code: "rust-analyzer.server.extraEnv": { "RUST_ANALYZER_USE_POSTCARD": "1" }, and make sure your toolchain version is >= 1.93.0
+
+For more information on this, see: https://github.com/rust-lang/rust-analyzer/discussions/23855
+
+Or https://github.com/rust-lang/rust-analyzer/pull/23857
+
+
+
 ## Validation
 
 - `node!(value)` makes a source node you write to. `node!(|a, b| …)` makes a derived node that reruns
   when `a` or `b` changes; one that returns `()` is an effect.
 - Handles are `Send + Sync`, and bodies run on tokio's worker threads. Within one batch of writes,
   propagation is glitch-free: a node reached along two paths runs once, with both inputs updated.
-  Batches written concurrently can still meet at such a node; `batches: WHOLE` makes it wait for both.
+  Batches written concurrently can still meet at such a node; `batches = WHOLE` makes it wait for both.
 - Bodies can `.await` and can `yield` several values in turn. Pending and failed are states of a node,
   and a panic fails its node, not the program.
 - No owners: a node lives while something outside lithia can still make it run. Nodes created inside
-  a body are rebuilt on each run, or kept with `key: …`, which reruns only those whose inputs changed.
+  a body are rebuilt on each run, or kept with `key = …`, which reruns only those whose inputs changed.
 - Every release passes the tests on Linux, macOS and Windows, the loom models, and TLC on
   [TLA+ models](docs/tla) of scheduling and lifetimes. [`docs/VERIFICATION.md`](docs/VERIFICATION.md)
   lists every check.
 
 ## How it compares
 
-lithia's scheduler is derived from MV-RP,\* and as far as we know lithia is the first signal engine for
+lithia's scheduler is derived from MV-RP\*, and as far as we know lithia is the first signal engine for
 Rust built on it. It leads in parallel work: when node bodies do real work, it runs them on every core.
 In synchronous work it pays for scheduling and thread safety at every node. Sycamore, which runs on one
 thread, is fastest in most of those cases, and lithia ranges from first, on a broad fan-out, to last, at
