@@ -19,6 +19,7 @@ mod expand;
 mod graph;
 mod handles;
 mod lifetime;
+mod named;
 mod options;
 mod place;
 mod protocol;
@@ -36,7 +37,8 @@ mod word;
 pub use api::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, status, try_reflow};
 pub use changes::Changes;
 pub use handles::{Accessor, DerivedNode, Dispose, Readable, Reflow, Setter, SourceNode, Writable};
-pub use lithia_macro::{main, node, test};
+pub use lithia_macro::{main, node, test, types};
+pub use named::{Kind, Own};
 pub use options::{batches, disposed, resilience};
 pub use reference::Ref;
 pub use site::Site;
@@ -82,8 +84,11 @@ pub mod __private {
         SourceViaNode, SourceViaValue, Value, Valued, source_made,
     };
     pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny, OutputDefault};
+    pub use crate::graph::ids::NodeId;
     pub use crate::graph::outputs::{Out, OutputDecl, emit, output_decl};
     pub use crate::handles::NodeHandle;
+    pub use crate::handles::sealed::Sealed;
+    pub use crate::named::{Modify, Scope, Untyped, Update, read_only_clone};
     pub use crate::options::{
         EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, layer, no_implicit,
     };

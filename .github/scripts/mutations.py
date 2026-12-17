@@ -473,6 +473,13 @@ MUTATIONS: list[Mutation] = [
         "compile", "compile_errors",
     ),
     Mutation(
+        "N7", "An emit's name compared with `r#` kept, so `emit { high: … }` cannot write the output `r#high`",
+        "crates/macro/src/node/hosted.rs",
+        "output.name.unraw() == name.unraw()",
+        "output.name == *name",
+        "macro", "forms_with_outputs_parse_and_expand",
+    ),
+    Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
         "crates/lithia/src/protocol/lifecycle.rs",
         "matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some())",
@@ -551,6 +558,7 @@ SUITES: dict[str, list[str]] = {
     "lib": ["-p", "lithia-core", "--lib"],
     "validation": ["-p", "lithia-validation", "--test", "validation"],
     "compile": ["-p", "lithia-validation", "--test", "compile"],
+    "macro": ["-p", "lithia-macro", "--lib"],
 }
 
 

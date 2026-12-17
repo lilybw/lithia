@@ -11,6 +11,7 @@ use syn::{
 };
 
 use super::{Binding, Collision, Declared, Position, Rival, Site};
+use crate::NodeInput;
 
 /// A site as the walk finds it, before its ordinal is counted.
 pub(super) struct Found {
@@ -259,7 +260,7 @@ pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
 }
 
 /// A snake_case, SCREAMING_CASE or PascalCase identifier in PascalCase: `make_store` is `MakeStore`.
-pub(super) fn pascal(word: &str) -> String {
+pub(crate) fn pascal(word: &str) -> String {
     let mut pascal: String = String::new();
     for part in word.strip_prefix("r#").unwrap_or(word).split('_') {
         let shouted: bool = !part.chars().any(char::is_lowercase);
@@ -311,6 +312,17 @@ impl Site {
         let tight = |text: &'_ str| -> String { text.chars().filter(|c: &char| !c.is_whitespace()).collect() };
         tight(&self.tokens) == tight(tokens)
     }
+
+    /// The call's input, parsed; `None` if it does not parse, which its `node!` reports.
+    pub fn input(&self) -> Option<NodeInput> {
+        syn::parse_str(&self.tokens).ok()
+    }
+
+    /// Whether the call makes a sub-graph, which has a type and a name; a leaf has neither, and its
+    /// annotation, as in `let n: Count = node!(0)`, names a type declared elsewhere.
+    pub fn makes_sub_graph(&self) -> bool {
+        self.input().is_some_and(|input: NodeInput| input.hosted.is_some())
+    }
 }
 
 /// What a `node!` call's sub-graph type is known by: its name, and its route below its module (spec §4.3).
@@ -320,19 +332,37 @@ pub struct Naming {
     pub name: String,
     /// The item path and binding joined with `/`, which follow `module_path!()` in the type's URL.
     pub route: String,
+    /// The type the site's `let` names, which its module's `types!()` defines; `None` for an unnamed site.
+    pub named: Option<Named>,
+}
+
+/// A site named by its `let`, `let pos: Pos = node!(…)`, and whether its module's `types!()` defines `Pos` (spec §4.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    /// The type's name, `Pos`.
+    pub name: String,
+    /// Whether the site's module calls `types!()`.
+    pub declared: bool,
+    /// What takes the name before the site: an item the module declares, or an earlier named site.
+    pub taken: Option<Rival>,
 }
 
 impl Naming {
-    /// The naming of a site found in its file.
-    pub fn of(site: &Site) -> Naming {
-        Naming { name: site.name(), route: site.url() }
+    /// The naming of a site found in `sites`, the sites of its file.
+    pub fn of(sites: &super::FileSites, site: &Site) -> Naming {
+        let named: Option<Named> = site.named.as_ref().map(|name: &String| Named {
+            name: name.clone(),
+            declared: sites.declares_types(&site.module),
+            taken: sites.taken(site),
+        });
+        Naming { name: site.name(), route: site.url(), named }
     }
 
     /// The naming of a call whose site is not found: `Node` and its position, `NodeL12C5`, with the item `_`.
     /// It is stable only while nothing above the call moves; see `Naming::of_call` for when it applies.
     pub fn fallback(line: usize, column: usize) -> Naming {
         let name: String = format!("NodeL{line}C{column}");
-        Naming { route: format!("_/{name}"), name }
+        Naming { route: format!("_/{name}"), name, named: None }
     }
 
     /// Names the call at `line` and `column` of `file`, whose input prints as `tokens`; falls back without error.
@@ -345,22 +375,41 @@ impl Naming {
         // macro writes, a field's form, which its sub-graph's own `node!` reads), and a call whose
         // tokens differ from the site's (`include!`, a doctest's shifted lines, a body that rewrote a
         // nested call's tokens). A fallback is never an error.
-        let found: Option<Site> = file
-            .and_then(|file: &std::path::Path| super::file_sites(file).ok())
-            .and_then(|sites: std::sync::Arc<super::FileSites>| sites.locate(line, column).ok());
-        match found {
-            Some(site) if site.written_as(tokens) => Naming::of(&site),
+        let sites: Option<std::sync::Arc<super::FileSites>> =
+            file.and_then(|file: &std::path::Path| super::file_sites(file).ok());
+        let found: Option<Site> =
+            sites.as_ref().and_then(|sites: &std::sync::Arc<super::FileSites>| sites.locate(line, column).ok());
+        match (sites, found) {
+            (Some(sites), Some(site)) if site.written_as(tokens) => Naming::of(&sites, &site),
             _ => Naming::fallback(line, column),
         }
     }
 }
 
 /// Whether two places are built together wherever the one with fewer `cfg`s is: one's include the other's.
-fn built_together(a: &[String], b: &[String]) -> bool {
+pub(super) fn built_together(a: &[String], b: &[String]) -> bool {
     a.iter().all(|cfg: &String| b.contains(cfg)) || b.iter().all(|cfg: &String| a.contains(cfg))
 }
 
-/// Each site of one module whose name an earlier site takes, or, for a named site, an item the module declares.
+/// What takes a named site's name before it: an item the module declares, or an earlier named site of
+/// the module built together with it; `sites` are the module's sub-graph sites, in order.
+pub(super) fn taken(site: &Site, sites: &[Site], declared: &[&Declared]) -> Option<Rival> {
+    let name: &String = site.named.as_ref()?;
+    let item: Option<Rival> = declared
+        .iter()
+        .find(|item: &&&Declared| item.name == *name && built_together(&item.cfgs, &site.cfgs))
+        .map(|item: &&Declared| Rival::Item(item.position));
+    item.or_else(|| {
+        sites
+            .iter()
+            .take_while(|other: &&Site| other.position < site.position)
+            .find(|other: &&Site| other.named.as_ref() == Some(name) && built_together(&other.cfgs, &site.cfgs))
+            .map(|other: &Site| Rival::Site(other.position))
+    })
+}
+
+/// Each site of one module whose name an earlier site takes, or, for a named site, an item the module
+/// declares; `sites` are the module's sub-graph sites, as only a sub-graph has a name.
 pub(super) fn collisions(sites: &[Site], declared: &[&Declared]) -> Vec<Collision> {
     let names: Vec<String> = sites.iter().map(Site::name).collect();
     let mut collisions: Vec<Collision> = Vec::new();

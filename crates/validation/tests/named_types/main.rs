@@ -1,0 +1,100 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Named sub-graph types across real modules: each module's `types!()` defines the types its `let`s
+//! name, which other modules write in signatures, with their views `Pos<Accessor>` and `Pos<Setter>`;
+//! a named sub-graph does what an unnamed one does (spec §3.7, §4.3).
+#![deny(warnings)]
+
+mod board;
+mod shapes;
+
+use lithia::{Accessor, DerivedNode, Generated, Ref, Setter, SourceNode, Status, node};
+
+use shapes::{Counter, Pos, Rect, Till};
+
+/// `Generated`'s constants, read through a bound.
+fn route<G: Generated>(_: &G) -> &'static str {
+    G::URL
+}
+
+#[lithia::test]
+async fn a_named_type_is_written_in_signatures_with_its_views() {
+    let pos: Pos = shapes::pos(1);
+    lithia::flush().await;
+    assert_eq!((*pos.x.get(), *pos.y.get(), *pos.seen.get()), (1, 2, 1));
+    assert_eq!(shapes::hidden(&pos), 7);
+
+    let view: Pos<Accessor> = pos.accessor();
+    assert_eq!(board::sum(&view), 3);
+    let set: Pos<Setter> = pos.setter();
+    board::move_to(&set, 4);
+    lithia::flush().await;
+    assert_eq!(board::sum(&view), 12);
+    let x: &SourceNode<u32> = board::x_of(&pos);
+    let x_view: &Accessor<u32> = board::x_of(&view);
+    assert_eq!((*x.get(), *x_view.get(), *pos.seen.get()), (4, 4, 4));
+}
+
+#[lithia::test]
+async fn a_named_type_has_its_host_nodes_operations() {
+    let n: SourceNode<u32> = node!(3);
+    let till: Till = shapes::till(&n);
+    lithia::flush().await;
+    let host: &DerivedNode<u64> = till.host();
+    let value: Ref<u64> = till.get();
+    assert_eq!((*value, *host.get(), *till.coins.get(), *till.r#high.get()), (300, 300, 3, false));
+    assert!(matches!(lithia::status(&till), Status::Ready));
+    // A dependency on the named sub-graph, its host-node, and on one of its outputs.
+    let doubled: DerivedNode<u64> = node!(|till| *till.get() * 2);
+    let coins: DerivedNode<u32> = node!(|till.coins as coins| *coins.get() + 1);
+    // A body capturing the sub-graph reads it as it would an unnamed one; `till` runs before `doubled`.
+    let captured: DerivedNode<bool> = node!(|doubled| *doubled.get() > 0 && *till.r#high.get());
+    n.set(12);
+    lithia::flush().await;
+    assert_eq!((*doubled.get(), *coins.get(), *captured.get()), (2400, 13, true));
+    assert_eq!(format!("{till}"), "1200");
+
+    let counter: Counter = shapes::counter();
+    let unit: Ref<()> = counter.get();
+    assert_eq!((*unit, *counter.low.get(), *counter.high.get()), ((), 1, 2));
+    counter.set(());
+    counter.update(|_: &()| ());
+    counter.setter().set(());
+    counter.low.set(5);
+    let low: &SourceNode<u32> = &counter.low;
+    assert_eq!(*low.get(), 5);
+    let counter: Counter = counter.scoped();
+    assert_eq!(*counter.high.get(), 2);
+}
+
+#[lithia::test]
+async fn a_named_type_tells_its_name_route_and_sub_nodes() {
+    let pos: Pos = shapes::pos(1);
+    assert_eq!(pos.name(), "Pos");
+    assert!(pos.url().ends_with("named_types::shapes/pos/pos"), "{}", pos.url());
+    assert_eq!(route(&pos), pos.url());
+    assert_eq!(pos.names(), ["x", "y", "seen", "hidden"]);
+    assert!(pos.site().contains("shapes.rs:"), "{}", pos.site());
+    let view: Pos<Accessor> = pos.accessor();
+    assert_eq!((view.name(), pos.setter().names().len()), ("Pos", 4));
+
+    let rect: Rect = shapes::rect();
+    lithia::flush().await;
+    assert_eq!(rect.names(), ["w", "size", "label"]);
+    assert_eq!((rect.size.name(), rect.label.name()), ("rect::Size", "rect::Label"));
+    assert!(rect.size.url().ends_with("shapes/rect/rect/size"), "{}", rect.size.url());
+    assert_eq!(
+        (*rect.size.h.get(), (*rect.label.get()).clone(), (*rect.label.upper.get()).clone()),
+        (4, "w2".to_owned(), "W2".to_owned())
+    );
+    let size: shapes::rect::Size = board::size();
+    lithia::flush().await;
+    assert_eq!(*size.h.get(), 4);
+    let read: shapes::rect::Size<Accessor> = rect.accessor().size;
+    assert_eq!(*read.w.get(), 3);
+
+    let point: shapes::inner::Point = shapes::inner::point();
+    assert_eq!((point.name(), *point.a.get()), ("Point", 1));
+    assert!(point.url().ends_with("shapes::inner/point/point"), "{}", point.url());
+}

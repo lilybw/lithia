@@ -14,7 +14,10 @@ use syn::visit_mut::VisitMut;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type, Visibility};
 
 pub(crate) use lithia_parsing::NodeInput;
-use lithia_parsing::{DepPath, FieldSpec, Form, Hosted, Naming, OutputSpec, PARAM, is_internal, ungrouped};
+use lithia_parsing::{
+    DepPath, FieldSpec, Form, Hosted, Layout, Named, Naming, OutputSpec, PARAM, Rival, Role, Sub, is_internal,
+    module_name, nested_name, role_of, ungrouped, with_type,
+};
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
 
@@ -32,15 +35,88 @@ use options::*;
 use reads::*;
 use yields::*;
 
-/// Names a call's sub-graph type, asked only by a form that makes one (spec §4.3).
-type Namer<'a> = &'a dyn Fn() -> Naming;
+/// What a call's sub-graph is built as (spec §4.3).
+pub(crate) enum Target {
+    /// A struct local to the call, implementing `Generated` with this naming.
+    Local(Naming),
+    /// The named type `types!()` defines, by its path from the call's module.
+    Named(syn::Path),
+}
+
+impl Target {
+    /// Whether the sub-graph is built as a named type.
+    fn is_named(&self) -> bool {
+        matches!(self, Target::Named(_))
+    }
+}
+
+/// The message for a named site whose module does not call `types!()`.
+const NO_TYPES: &str = "names this sub-graph's type, which `lithia::types!()` defines for its module; \
+                        add `lithia::types!();` to this module";
+
+/// What the sub-graph of `input` is built as: the type its `__type` option or its site names, if
+/// either does, else a struct of its own; `name` reads the site from the call's file (spec §4.3).
+fn target(input: &NodeInput, resolved: &Resolved, name: fn(&str) -> Naming) -> syn::Result<Target> {
+    if let Some(path) = &resolved.named {
+        return Ok(Target::Named(path.clone()));
+    }
+    let naming: Naming = name(&input.tokens);
+    let Some(Named { name, declared, taken }) = &naming.named else { return Ok(Target::Local(naming)) };
+    let at: Span = Span::call_site();
+    let refused: Option<String> = match (declared, taken) {
+        (false, _) => Some(format!("`{name}` {NO_TYPES}")),
+        (true, Some(Rival::Item(p))) => Some(format!(
+            "`{name}` is already the name of an item of this module, at line {}, column {}; name this sub-graph apart",
+            p.line, p.column
+        )),
+        (true, Some(Rival::Site(p))) => Some(format!(
+            "`{name}` already names the sub-graph at line {}, column {} of this file; name this one apart",
+            p.line, p.column
+        )),
+        (true, None) => None,
+    };
+    match refused {
+        Some(message) => Err(syn::Error::new(at, message)),
+        None => Ok(Target::Named(Ident::new(name, at).into())),
+    }
+}
+
+/// Refuses a sub-node of a named sub-graph whose type is not written, at its name, with the typed spelling.
+fn untyped(layout: &Layout, fields: bool) -> syn::Result<()> {
+    let mut errors: Option<syn::Error> = None;
+    for Sub { name, ty, role, .. } in &layout.subs {
+        if ty.is_some() || matches!(role, Role::Graph(_)) {
+            continue;
+        }
+        let message: String = if fields {
+            format!("a named sub-graph's fields spell their types: `{name}: Type = …`")
+        } else {
+            format!("a named sub-graph's outputs spell their types: `{name}: Type`")
+        };
+        combine(&mut errors, syn::Error::new_spanned(name, message));
+    }
+    errors.map_or(Ok(()), Err)
+}
 
 /// Expands `input`; `name` gives its sub-graph type's naming from the input's tokens, if it makes one.
 pub(crate) fn expand(input: NodeInput, name: fn(&str) -> Naming) -> syn::Result<TokenStream> {
-    let namer = || -> Naming { name(&input.tokens) };
-    let namer: Namer<'_> = &namer;
     let form: Form<'_> = input.form()?;
     let resolved: Resolved = resolve_options(&input, &form)?;
+    // Only a form that makes a sub-graph is named, so a leaf never reads its file.
+    let target: Target = match &input.hosted {
+        Some(_) => target(&input, &resolved, name)?,
+        None => Target::Local(Naming::fallback(1, 1)),
+    };
+    let unit: Type = syn::parse_quote!(());
+    let mut own_type: Option<&Type> = input.ty.as_ref();
+    if target.is_named()
+        && let Some(layout) = input.layout()
+    {
+        untyped(&layout, matches!(input.hosted, Some(Hosted::Fields(_))))?;
+        // A named type's host-node holds `()` where its own type is not written (spec §4.3).
+        own_type = own_type.or(Some(&unit));
+    }
+    let target: &Target = &target;
     let site: TokenStream = site(&input.tokens);
     let chains: Chains = Chains::of(&resolved);
     let Chains { bind, create: options, same: same_options }: &Chains = &chains;
@@ -129,17 +205,16 @@ pub(crate) fn expand(input: NodeInput, name: fn(&str) -> Naming) -> syn::Result<
                 "`key` does not apply to a node with outputs or fields yet",
             ));
         }
-        (Form::SourceHost(outputs, block), None) => expand_source_host(outputs, block, &site, &chains, namer)?,
-        (Form::Fields(fields), None) => expand_fields(fields, &site, &chains, namer),
+        (Form::SourceHost(outputs, block), None) => expand_source_host(outputs, block, &site, &chains, target)?,
+        (Form::Fields(fields), None) => expand_fields(fields, &site, &chains, target),
         (Form::AsyncSource(block), key) => {
             let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(Hosted::outputs);
-            expand_async_source(block, &site, &init, &chains, key, outputs, namer)?
+            expand_async_source(block, &site, &init, &chains, key, outputs, target)?
         }
         (Form::Derived(closure), key) => {
             let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(Hosted::outputs);
-            let (paths, plain, host): (&[DepPath], Option<&Vec<String>>, Option<&Type>) =
-                (&input.paths, input.plain.as_ref(), input.ty.as_ref());
-            expand_derived(closure, &site, &init, &chains, key, paths, plain, host, outputs, namer)?
+            let (paths, plain): (&[DepPath], Option<&Vec<String>>) = (&input.paths, input.plain.as_ref());
+            expand_derived(closure, &site, &init, &chains, key, paths, plain, own_type, outputs, target)?
         }
     };
     Ok(hygienic(expansion))
@@ -187,7 +262,7 @@ fn expand_async_source(
     chains: &Chains,
     key: Option<&KeyArg>,
     outputs: Option<&[OutputSpec]>,
-    namer: Namer<'_>,
+    target: &Target,
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
     let generator: bool = scan_yields(|scan: &mut YieldScan| scan.visit_block(&block.block))?;
@@ -228,11 +303,12 @@ fn expand_async_source(
     let begin: TokenStream = session_begin();
     let end: TokenStream = session_end();
     let call: TokenStream = if let Some(outputs) = outputs {
-        let ty: Option<TokenStream> = never_completes(&block.block.stmts).then(|| quote!(()));
+        // A named type's source host-node holds `()`, which its block's output must be (spec §4.3).
+        let ty: Option<TokenStream> = (target.is_named() || never_completes(&block.block.stmts)).then(|| quote!(()));
         let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
         let tokens: TokenStream = out_tokens(outputs);
         let decls: TokenStream = declarations(outputs, &HashSet::new(), true);
-        let sub_graph: TokenStream = output_sub_graph(outputs, true, namer);
+        let sub_graph: TokenStream = output_sub_graph(outputs, true, target);
         quote! {
             #tokens
             let __lithia_host = ::lithia::__private::source_host_async(
@@ -310,7 +386,7 @@ fn expand_derived(
     plain: Option<&Vec<String>>,
     host: Option<&Type>,
     outputs: Option<&[OutputSpec]>,
-    namer: Namer<'_>,
+    target: &Target,
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
     // Dependencies: plain identifiers and outputs' paths, each once (spec §4.1, §3.7 rule 7).
@@ -466,7 +542,7 @@ fn expand_derived(
             Some(outputs) => {
                 let tokens: TokenStream = out_tokens(outputs);
                 let decls: TokenStream = declarations(outputs, &never, true);
-                let sub_graph: TokenStream = output_sub_graph(outputs, false, namer);
+                let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
                 quote! {
                     #tokens
                     let __lithia_host = ::lithia::__private::derived_host(
@@ -525,7 +601,7 @@ fn expand_derived(
         let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
         let tokens: TokenStream = out_tokens(outputs);
         let decls: TokenStream = declarations(outputs, &HashSet::new(), true);
-        let sub_graph: TokenStream = output_sub_graph(outputs, false, namer);
+        let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
         quote! {
             #tokens
             let __lithia_host = ::lithia::__private::derived_host_async(

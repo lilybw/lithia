@@ -7,14 +7,16 @@
 #![warn(missing_docs)]
 
 mod hosted;
+mod layout;
 mod parse;
 mod site;
 #[cfg(test)]
 mod tests;
 
 pub use hosted::{DepPath, FieldSpec, Hosted, NO_VISIBILITY, OutputSpec, PARAM};
+pub use layout::{Layout, Role, Sub, module_name, nested_name, role_of, with_type};
 pub use parse::{Form, NodeInput, OptionArg, is_internal, ungrouped};
 pub use site::{
-    Binding, Collision, FileSites, Naming, NotFound, Position, Rival, Site, collisions, file_sites, locate,
+    Binding, Collision, FileSites, Named, Naming, NotFound, Position, Rival, Site, collisions, file_sites, locate,
     module_sites,
 };

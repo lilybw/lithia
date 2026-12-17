@@ -39,6 +39,7 @@ const FORMS: &[(&str, &str)] = &[
     ("own type alone", "|n|: u32 { *n.get() }"),
     ("own type of an async body", "async move |n|: u32 (low) { emit { low: 1 }; 3 }"),
     ("own type in a field's form", "w: 2, h: |w|: u32 (twice) { emit { twice: *w.get() * 2 }; *w.get() }"),
+    ("raw outputs emitted by their plain names", "|n| (r#high, r#low) { emit { high: 1, r#low: 2 } }"),
 ];
 
 /// Inputs the macro refuses, with the message the spec gives for each (§4.6).

@@ -1,0 +1,129 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! The kinds of a named sub-graph's type, `Pos<K>`: its nodes, or one of its views (spec §3.7, §4.3).
+
+use std::fmt;
+
+use crate::handles::{Accessor, DerivedNode, Setter, SourceNode, Writable};
+use crate::{Ghosted, NodeValue, Unsettable};
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// The handles a named sub-graph's type holds, one per role a sub-node takes: `Own`, its nodes, or
+/// the `Accessor` and `Setter` views. `fn width<K: Kind>(pos: &Pos<K>) -> &K::Source<u32> { &pos.w }`
+pub trait Kind: sealed::Sealed {
+    /// A source node of `T`, as this kind holds it.
+    type Source<T: NodeValue>: Clone + Send + Sync + fmt::Debug + 'static;
+    /// A derived node of `T`, as this kind holds it.
+    type Derived<T: NodeValue>: Clone + Send + Sync + fmt::Debug + 'static;
+    /// A sub-node that is an accessor of `T`, as this kind holds it.
+    type Accessor<T: NodeValue>: Clone + Send + Sync + fmt::Debug + 'static;
+}
+
+/// The kind of a named sub-graph that holds its nodes: `Pos` is `Pos<Own>`, whose views are
+/// `Pos<Accessor>` and `Pos<Setter>` (spec §3.7).
+pub enum Own {}
+
+impl sealed::Sealed for Own {}
+
+impl Kind for Own {
+    type Source<T: NodeValue> = SourceNode<T>;
+    type Derived<T: NodeValue> = DerivedNode<T>;
+    type Accessor<T: NodeValue> = Accessor<T>;
+}
+
+impl sealed::Sealed for Accessor {}
+
+/// The read-only view: each source node is its `Accessor`, every other handle stays as it is.
+impl Kind for Accessor {
+    type Source<T: NodeValue> = Accessor<T>;
+    type Derived<T: NodeValue> = DerivedNode<T>;
+    type Accessor<T: NodeValue> = Accessor<T>;
+}
+
+impl sealed::Sealed for Setter {}
+
+/// The set-only view: each source node is its `Setter`, every other an `Unsettable`.
+impl Kind for Setter {
+    type Source<T: NodeValue> = Setter<T>;
+    type Derived<T: NodeValue> = Unsettable<T>;
+    type Accessor<T: NodeValue> = Unsettable<T>;
+}
+
+/// A host-node's handle whose value may be replaced by a function of the old one: a `SourceNode`.
+#[doc(hidden)]
+pub trait Update: Writable {
+    /// `SourceNode::update`.
+    #[track_caller]
+    fn __lithia_update(&self, f: impl FnOnce(&Self::Value) -> Self::Value);
+    /// `SourceNode::try_update`.
+    #[track_caller]
+    fn __lithia_try_update(&self, f: impl FnOnce(&Self::Value) -> Self::Value) -> Result<(), Ghosted>;
+}
+
+impl<K: NodeValue> Update for SourceNode<K> {
+    #[track_caller]
+    fn __lithia_update(&self, f: impl FnOnce(&K) -> K) {
+        self.update(f);
+    }
+
+    #[track_caller]
+    fn __lithia_try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), Ghosted> {
+        self.try_update(f)
+    }
+}
+
+/// A host-node's handle whose value may be mutated in a copy: a `SourceNode` of a `Clone` value.
+#[doc(hidden)]
+pub trait Modify: Writable {
+    /// `SourceNode::modify`.
+    #[track_caller]
+    fn __lithia_modify(&self, f: impl FnOnce(&mut Self::Value));
+    /// `SourceNode::try_modify`.
+    #[track_caller]
+    fn __lithia_try_modify(&self, f: impl FnOnce(&mut Self::Value)) -> Result<(), Ghosted>;
+}
+
+impl<K: NodeValue + Clone> Modify for SourceNode<K> {
+    #[track_caller]
+    fn __lithia_modify(&self, f: impl FnOnce(&mut K)) {
+        self.modify(f);
+    }
+
+    #[track_caller]
+    fn __lithia_try_modify(&self, f: impl FnOnce(&mut K)) -> Result<(), Ghosted> {
+        self.try_modify(f)
+    }
+}
+
+/// A host-node's handle that can make its node live by its handles alone: a node, not a view (spec §10.2).
+#[doc(hidden)]
+pub trait Scope: Sized {
+    /// `SourceNode::scoped` or `DerivedNode::scoped`.
+    fn __lithia_scoped(self) -> Self;
+}
+
+impl<K: NodeValue> Scope for SourceNode<K> {
+    fn __lithia_scoped(self) -> Self {
+        self.scoped()
+    }
+}
+
+impl<K: NodeValue> Scope for DerivedNode<K> {
+    fn __lithia_scoped(self) -> Self {
+        self.scoped()
+    }
+}
+
+/// Clones `value` for a body, recorded as a capture its body only reads (spec §4.2).
+#[doc(hidden)]
+pub fn read_only_clone<T: Clone>(value: &T) -> T {
+    crate::expand::capture::read_only(|| value.clone())
+}
+
+/// Stands for a sub-node's type a named site does not write, which `node!` reports at the sub-node.
+#[doc(hidden)]
+pub enum Untyped {}

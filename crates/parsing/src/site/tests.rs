@@ -12,8 +12,8 @@ use syn::parse::Parser;
 
 use super::naming::pascal;
 use crate::{
-    Binding, Collision, FileSites, Form, Naming, NodeInput, NotFound, Position, Rival, Site, collisions, file_sites,
-    locate, module_sites,
+    Binding, Collision, FileSites, Form, Named, Naming, NodeInput, NotFound, Position, Rival, Site, collisions,
+    file_sites, locate, module_sites,
 };
 
 /// Where each `needle` in `source` starts, as a macro's span would give it.
@@ -418,40 +418,46 @@ struct EX;
 use other::{Velocity, Gear as Torque};
 
 fn a() {
-    let p: Pos = node!(1);
-    let v: Velocity = node!(2);
-    let s: Speed = node!(3);
-    let t: Torque = node!(4);
+    let p: Pos = node!(a: 1);
+    let v: Velocity = node!(a: 2);
+    let s: Speed = node!(a: 3);
+    let t: Torque = node!(a: 4);
 }
 
 fn b() {
-    let s: Speed = node!(5);
+    let s: Speed = node!(a: 5);
 }
 
 #[cfg(feature = "x")]
 fn c() {
-    let x = node!(6);
+    let x = node!(a: 6);
 }
 
 #[cfg(not(feature = "x"))]
 fn c() {
-    let x = node!(7);
+    let x = node!(a: 7);
 }
 
 #[cfg(test)]
 fn d() {
-    let q: Pos = node!(8);
+    let q: Pos = node!(a: 8);
 }
 
 fn e() {
-    let x = node!(9);
+    let x = node!(|q| (b) { emit { b: 9 } });
+}
+
+fn leaves() {
+    let n: Pos = node!(1);
+    let s: Speed = node!(2);
+    let e = node!(3);
 }
 
 mod inner {
     types!();
 
     fn b() {
-        let s: Speed = node!(10);
+        let s: Speed = node!(a: 10);
     }
 }
 "#;
@@ -467,10 +473,27 @@ mod inner {
         collision("Speed", 4, Rival::Site(calls[2])),
         collision("Pos", 7, Rival::Site(calls[0])),
     ];
+    // A leaf takes no name, and its annotation names a type declared elsewhere: none of `leaves` collides.
     let root: Position = first(source, "types!");
     assert_eq!(collisions(source, root.line, root.column), Ok(expected.to_vec()));
     let inner: Position = positions(source, "types!")[1];
     assert_eq!(collisions(source, inner.line, inner.column), Ok(Vec::new()));
+
+    // `types!()` defines a type for each named sub-graph whose name nothing before it takes.
+    let sites: FileSites = FileSites::parse(source).expect("parses");
+    let named: Vec<Position> =
+        sites.named_sites(root.line, root.column).expect("found").iter().map(|site: &Site| site.position).collect();
+    assert_eq!(named, [calls[2]]);
+    let taken =
+        |at: usize| -> Option<Rival> { sites.taken(&sites.locate(calls[at].line, calls[at].column).expect("a site")) };
+    assert_eq!(taken(0), Some(item("Pos;")));
+    assert_eq!(taken(4), Some(Rival::Site(calls[2])));
+    assert_eq!(taken(2), None);
+    assert_eq!(taken(5), None);
+    assert!(sites.declares_types(&[]) && sites.declares_types(&["inner".to_owned()]));
+    assert!(!sites.declares_types(&["other".to_owned()]));
+    assert_eq!(sites.declared(root.line, root.column, "EX", &[]), Ok(Some(first(source, "EX;"))));
+    assert_eq!(sites.declared(root.line, root.column, "pos", &[]), Ok(None));
 }
 
 #[test]
@@ -573,7 +596,7 @@ fn impls_spell_their_generic_arguments() {
 types!();
 
 impl From<u32> for Shop {
-    fn from(n: u32) -> Shop { let stock = node!(n); todo!() }
+    fn from(n: u32) -> Shop { let stock = node!(a: n); todo!() }
 }
 
 impl From<String> for Shop {
@@ -630,7 +653,7 @@ impl Tr for U<V> {
 
     // Impls that would conflict still collide: the check is the backstop.
     let twice: String = format!(
-        "{source}\nimpl From<u32> for Shop {{ fn from(n: u32) -> Shop {{ let stock = node!(n); todo!() }} }}\n"
+        "{source}\nimpl From<u32> for Shop {{ fn from(n: u32) -> Shop {{ let stock = node!(a: n); todo!() }} }}\n"
     );
     let calls: Vec<Position> = positions(&twice, "node!");
     let found: Vec<Collision> = collisions(&twice, root.line, root.column).expect("a types!() call");
@@ -667,7 +690,7 @@ fn a_call_is_named_by_its_site_or_falls_back() {
     fs::write(&path, source).expect("written");
     let at: Position = first(source, "node!");
     let named: Naming = Naming::of_call(Some(&path), at.line, at.column, "x : 0 , y : 1");
-    assert_eq!(named, Naming { name: "MakePos".to_owned(), route: "make/pos".to_owned() });
+    assert_eq!(named, Naming { name: "MakePos".to_owned(), route: "make/pos".to_owned(), named: None });
 
     // Lines inserted above move the call, not its name or route.
     let moved: String = format!("// one\n// two\n\nfn before() {{}}\n{source}");
@@ -679,9 +702,47 @@ fn a_call_is_named_by_its_site_or_falls_back() {
 
     // Tokens that differ, a position without a call, an unread file and no file at all fall back.
     let fallback: Naming = Naming::fallback(moved_at.line, moved_at.column);
-    assert_eq!(fallback, Naming { name: "NodeL7C19".to_owned(), route: "_/NodeL7C19".to_owned() });
+    assert_eq!(fallback, Naming { name: "NodeL7C19".to_owned(), route: "_/NodeL7C19".to_owned(), named: None });
     assert_eq!(Naming::of_call(Some(&path), moved_at.line, moved_at.column, "x: 0, y: 2"), fallback);
     assert_eq!(Naming::of_call(Some(&path), 1, 1, "x: 0, y: 1"), Naming::fallback(1, 1));
     assert_eq!(Naming::of_call(Some(&scratch.0.join("absent.rs")), 3, 9, "1"), Naming::fallback(3, 9));
     assert_eq!(Naming::of_call(None, moved_at.line, moved_at.column, "x: 0, y: 1"), fallback);
+}
+
+#[test]
+fn a_named_site_knows_whether_its_module_defines_its_type() {
+    let scratch: Scratch = Scratch(std::env::temp_dir().join(format!("lithia-parsing-named-{}", std::process::id())));
+    fs::create_dir_all(&scratch.0).expect("a scratch directory");
+    let path: PathBuf = scratch.0.join("named.rs");
+    let source: &str = r#"
+lithia::types!();
+
+struct Taken;
+
+fn make() {
+    let pos: Pos = node!(x: u32 = 0);
+    let again: Pos = node!(y: u32 = 1);
+    let item: Taken = node!(z: u32 = 2);
+}
+
+mod bare {
+    fn make() {
+        let pos: Pos = node!(x: u32 = 0);
+    }
+}
+"#;
+    fs::write(&path, source).expect("written");
+    let calls: Vec<Position> = positions(source, "node!");
+    let named = |at: usize, tokens: &str| -> Option<Named> {
+        Naming::of_call(Some(&path), calls[at].line, calls[at].column, tokens).named
+    };
+    let expect = |name: &str, declared: bool, taken: Option<Rival>| -> Option<Named> {
+        Some(Named { name: name.to_owned(), declared, taken })
+    };
+    assert_eq!(named(0, "x: u32 = 0"), expect("Pos", true, None));
+    assert_eq!(named(1, "y: u32 = 1"), expect("Pos", true, Some(Rival::Site(calls[0]))));
+    assert_eq!(named(2, "z: u32 = 2"), expect("Taken", true, Some(Rival::Item(first(source, "Taken;")))));
+    assert_eq!(named(3, "x: u32 = 0"), expect("Pos", false, None));
+    // A fallback names nothing.
+    assert_eq!(named(0, "x: u32 = 9"), None);
 }

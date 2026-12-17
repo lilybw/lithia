@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Procedural macros of lithia: `node!`, `#[lithia::main]` and `#[lithia::test]`.
+//! Procedural macros of lithia: `node!`, `types!`, `#[lithia::main]` and `#[lithia::test]`.
 //! Use them through the `lithia` crate, whose paths their expansions name.
 
 #![warn(missing_docs)]
@@ -15,6 +15,7 @@ mod node;
 mod outputs;
 #[cfg(test)]
 mod snapshots;
+mod types;
 
 /// Creates a node: a closure with parameters makes a derived node, anything else a source node.
 /// `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);`
@@ -36,6 +37,15 @@ fn call_naming(tokens: &str) -> lithia_parsing::Naming {
     let call: proc_macro::Span = proc_macro::Span::call_site();
     let file: Option<std::path::PathBuf> = call.local_file();
     lithia_parsing::Naming::of_call(file.as_deref(), call.line(), call.column(), tokens)
+}
+
+/// Defines the named sub-graph types of the module it stands in, one per `let pos: Pos = node!(…)`, read from its file.
+/// `lithia::types!(); fn make() -> Pos { let pos: Pos = node!(x: u32 = 1); pos }`
+#[proc_macro]
+pub fn types(input: TokenStream) -> TokenStream {
+    let call: proc_macro::Span = proc_macro::Span::call_site();
+    let file: Option<std::path::PathBuf> = call.local_file();
+    types::expand(input.into(), file.as_deref(), &call.file(), call.line(), call.column()).into()
 }
 
 /// Runs `async fn main` as a lithia task, so its polls form batches and `flush()` is scoped to it.

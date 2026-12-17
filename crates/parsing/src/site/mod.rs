@@ -13,7 +13,8 @@ mod walk;
 use std::fmt;
 
 pub use cache::file_sites;
-pub use naming::Naming;
+pub(crate) use naming::pascal;
+pub use naming::{Named, Naming};
 
 /// A position in a file, counted from 1 in lines and in characters, as `proc_macro::Span` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -148,13 +149,57 @@ impl FileSites {
         Ok(self.sites.iter().filter(|site: &&Site| site.module == module).cloned().collect())
     }
 
-    /// The names taken twice in the module of the `types!()` call at `line` and `column`.
+    /// The names taken twice in the module of the `types!()` call at `line` and `column`; only a call
+    /// that makes a sub-graph takes a name.
     pub fn collisions(&self, line: usize, column: usize) -> Result<Vec<Collision>, NotFound> {
         let module: &[String] = self.module_at(line, column)?;
-        let sites: Vec<Site> = self.module_sites(line, column)?;
-        let declared: Vec<&Declared> =
-            self.declared.iter().filter(|declared: &&Declared| declared.module == module).collect();
-        Ok(naming::collisions(&sites, &declared))
+        Ok(naming::collisions(&self.graphs(module), &self.declared_in(module)))
+    }
+
+    /// The named sites of the module of the `types!()` call at `line` and `column` that it defines a
+    /// type for: each that makes a sub-graph and whose name nothing before it takes, in order.
+    pub fn named_sites(&self, line: usize, column: usize) -> Result<Vec<Site>, NotFound> {
+        let module: &[String] = self.module_at(line, column)?;
+        let graphs: Vec<Site> = self.graphs(module);
+        let declared: Vec<&Declared> = self.declared_in(module);
+        let free = |site: &&Site| -> bool { naming::taken(site, &graphs, &declared).is_none() };
+        Ok(graphs.iter().filter(|site: &&Site| site.named.is_some()).filter(free).cloned().collect())
+    }
+
+    /// Where the module of the `types!()` call at `line` and `column` declares `name` in the type
+    /// namespace, built together with `cfgs`, if it does.
+    pub fn declared(
+        &self,
+        line: usize,
+        column: usize,
+        name: &str,
+        cfgs: &[String],
+    ) -> Result<Option<Position>, NotFound> {
+        let module: &[String] = self.module_at(line, column)?;
+        let found: Option<&Declared> = self.declared.iter().find(|declared: &&Declared| {
+            declared.module == module && declared.name == name && naming::built_together(&declared.cfgs, cfgs)
+        });
+        Ok(found.map(|declared: &Declared| declared.position))
+    }
+
+    /// Whether `module` calls `types!()`, which defines the types its named sites take.
+    pub fn declares_types(&self, module: &[String]) -> bool {
+        self.calls.iter().any(|call: &Call| call.module == module)
+    }
+
+    /// What takes `site`'s name before it, if `site` is named: an item of its module, or an earlier named site.
+    pub fn taken(&self, site: &Site) -> Option<Rival> {
+        naming::taken(site, &self.graphs(&site.module), &self.declared_in(&site.module))
+    }
+
+    /// The sites of `module` that make a sub-graph, in order.
+    fn graphs(&self, module: &[String]) -> Vec<Site> {
+        self.sites.iter().filter(|site: &&Site| site.module == module && site.makes_sub_graph()).cloned().collect()
+    }
+
+    /// The names `module` declares in the type namespace.
+    fn declared_in(&self, module: &[String]) -> Vec<&Declared> {
+        self.declared.iter().filter(|declared: &&Declared| declared.module == module).collect()
     }
 
     /// The module of the `types!()` call at `line` and `column`.
