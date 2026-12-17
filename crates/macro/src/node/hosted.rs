@@ -537,7 +537,17 @@ pub(super) fn expand_fields(
         .collect();
     let vis: Vec<&Visibility> = fields.iter().map(|field: &FieldSpec| &field.vis).collect();
     let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
-    let values: Vec<TokenStream> = names.iter().map(|name: &&Ident| quote!(#name)).collect();
+    // Each value is its field's binding, placed at the field's form, where rustc points at a mismatch.
+    let values: Vec<TokenStream> = fields
+        .iter()
+        .map(|field: &FieldSpec| -> TokenStream {
+            let mut value: Ident = field.name.clone();
+            if let Some(first) = field.form.clone().into_iter().next() {
+                value.set_span(field.name.span().located_at(first.span()));
+            }
+            quote!(#value)
+        })
+        .collect();
     if let Some(errors) = errors {
         return Err(errors);
     }
