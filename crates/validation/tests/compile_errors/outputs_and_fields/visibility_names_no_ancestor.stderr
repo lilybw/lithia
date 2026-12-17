@@ -1,0 +1,11 @@
+error[E0742]: visibilities can only be restricted to ancestor modules
+  --> tests/compile_errors/outputs_and_fields/visibility_names_no_ancestor.rs:10:29
+   |
+10 |     let rect = node!(pub(in crate::shapes) w: 2u32, pub(super) h: 3u32);
+   |                             ^^^^^^^^^^^^^
+
+error[E0433]: too many leading `super` keywords
+  --> tests/compile_errors/outputs_and_fields/visibility_names_no_ancestor.rs:10:57
+   |
+10 |     let rect = node!(pub(in crate::shapes) w: 2u32, pub(super) h: 3u32);
+   |                                                         ^^^^^ there are too many leading `super` keywords

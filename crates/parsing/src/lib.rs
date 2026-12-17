@@ -11,5 +11,5 @@ mod parse;
 #[cfg(test)]
 mod tests;
 
-pub use hosted::{DepPath, FieldSpec, Hosted, OutputSpec, PARAM};
+pub use hosted::{DepPath, FieldSpec, Hosted, NO_VISIBILITY, OutputSpec, PARAM};
 pub use parse::{Form, NodeInput, OptionArg, is_internal, ungrouped};

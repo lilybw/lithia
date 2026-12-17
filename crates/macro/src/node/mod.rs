@@ -11,7 +11,7 @@ use syn::parse::ParseStream;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
-use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type};
+use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type, Visibility};
 
 pub(crate) use lithia_parsing::NodeInput;
 use lithia_parsing::{DepPath, FieldSpec, Form, Hosted, OutputSpec, PARAM, is_internal, ungrouped};

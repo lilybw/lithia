@@ -1,0 +1,5 @@
+error: only fields and outputs take a visibility
+ --> tests/compile_errors/dependencies_and_captures/visibility_on_dependency.rs:9:21
+  |
+9 |     let _b = node!(|pub n| *n.get() + 1);
+  |                     ^^^

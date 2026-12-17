@@ -27,6 +27,8 @@ const CASES: &[(&str, &str)] = &[
     ("derived_gen", "|n| -> u64 { yield u64::from(*n.get()); }"),
     ("derived_keyed", "|n| *n.get() * factor, { key: id }"),
     ("derived_options", "|n| *n.get(), { batches: WHOLE, resilience: NONE }"),
+    ("outputs_typed", "|n| (pub low: u32 { init: 0 }, high) { emit { low: *n.get() % 10, high: *n.get() / 10 } }"),
+    ("fields_typed", "pub w: u64 = 2, h: 3u64, pub(crate) area: |w, h| *w.get() * *h.get()"),
 ];
 
 #[test]
