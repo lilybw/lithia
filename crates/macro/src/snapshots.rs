@@ -29,6 +29,8 @@ const CASES: &[(&str, &str)] = &[
     ("derived_options", "|n| *n.get(), { batches: WHOLE, resilience: NONE }"),
     ("outputs_typed", "|n| (pub low: u32 { init: 0 }, high) { emit { low: *n.get() % 10, high: *n.get() / 10 } }"),
     ("fields_typed", "pub w: u64 = 2, h: 3u64, pub(crate) area: |w, h| *w.get() * *h.get()"),
+    ("outputs_host_typed", "|n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
+    ("outputs_host_typed_async", "async |n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
 ];
 
 #[test]
@@ -38,7 +40,8 @@ fn expansions_match_their_snapshots() {
     let mut stale: Vec<&str> = Vec::new();
     for (name, input) in CASES {
         let parsed: crate::node::NodeInput = syn::parse_str(input).expect("a snapshot case parses");
-        let expansion: String = pretty(crate::node::expand(parsed).expect("a snapshot case expands"));
+        let expansion: String =
+            pretty(crate::node::expand(parsed, crate::node::fixed_naming).expect("a snapshot case expands"));
         let text: String = format!("// node!({input})\n\n{expansion}");
         let path: PathBuf = dir.join(format!("{name}.rs.txt"));
         if overwrite {

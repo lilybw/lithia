@@ -44,7 +44,12 @@ impl Drop for Fallback {
 /// Reads the sites of `source`; every token is dropped before the fallback is released.
 pub(super) fn read(source: &str) -> Result<FileSites, NotFound> {
     let _fallback: Fallback = Fallback::force();
-    walk(source)
+    let sites: Result<FileSites, NotFound> = walk(source);
+    // The sites are owned data, so the lexer's record of this thread's text can go: a long-lived
+    // process, rust-analyzer's macro server, would otherwise keep every file it ever read. Forced
+    // onto the fallback, proc-macro2 does not take this for a procedural macro's thread.
+    proc_macro2::extra::invalidate_current_thread_spans();
+    sites
 }
 
 fn walk(source: &str) -> Result<FileSites, NotFound> {

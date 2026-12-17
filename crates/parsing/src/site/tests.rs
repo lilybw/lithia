@@ -12,8 +12,8 @@ use syn::parse::Parser;
 
 use super::naming::pascal;
 use crate::{
-    Binding, Collision, FileSites, Form, NodeInput, NotFound, Position, Rival, Site, collisions, file_sites, locate,
-    module_sites,
+    Binding, Collision, FileSites, Form, Naming, NodeInput, NotFound, Position, Rival, Site, collisions, file_sites,
+    locate, module_sites,
 };
 
 /// Where each `needle` in `source` starts, as a macro's span would give it.
@@ -126,12 +126,14 @@ trait Store {
         "ShopNewStock",
         "ShopShelfNode1",
         "ShopDefaultDefaultStock",
-        "WrapperDisplayFmtShown",
-        "ShopFromFromCount",
+        "WrapperTDisplayFmtShown",
+        "RefShopFromU32FromCount",
         "StoreMakeItems",
     ];
     assert_eq!(names(source), expected);
-    assert_eq!(sites(source)[2].item, ["Shop", "Default", "default"]);
+    let found: Vec<Site> = sites(source);
+    assert_eq!(found[2].item, ["Shop", "Default", "default"]);
+    assert_eq!(found[4].url(), "RefShop/FromU32/from/count");
 }
 
 #[test]
@@ -256,7 +258,8 @@ fn inline_modules_make_the_path_and_each_module_has_its_own_sites() {
     let modules: Vec<Vec<String>> = found.iter().map(|site: &Site| site.module.clone()).collect();
     let expected: [Vec<&str>; 4] = [vec![], vec!["store"], vec!["store", "inner"], vec![]];
     assert_eq!(modules, expected);
-    assert_eq!(found[2].url(), "store/inner/deep/leaf");
+    // The route leaves the modules to `module_path!()`, which the expansion puts before it.
+    assert_eq!(found[2].url(), "deep/leaf");
 
     let calls: Vec<Position> = positions(MODULES, "types!");
     assert_eq!(module_names(MODULES, calls[0]), ["RootTop", "AfterTail"]);
@@ -562,4 +565,123 @@ fn the_cache_reads_a_file_once_per_change() {
     assert_eq!(file_sites(&path).map(|_: Arc<FileSites>| ()), Err(NotFound::Unparsed));
     fs::remove_file(&path).expect("removed");
     assert_eq!(file_sites(&path).map(|_: Arc<FileSites>| ()), Err(NotFound::Unread));
+}
+
+#[test]
+fn impls_spell_their_generic_arguments() {
+    let source: &str = r#"
+types!();
+
+impl From<u32> for Shop {
+    fn from(n: u32) -> Shop { let stock = node!(n); todo!() }
+}
+
+impl From<String> for Shop {
+    fn from(s: String) -> Shop { let stock = node!(s); todo!() }
+}
+
+impl Shop<u32> {
+    fn new() { let stock = node!(1); }
+}
+
+impl From<Vec<u32>> for Shop {
+    fn from(v: Vec<u32>) -> Shop { let stock = node!(v); todo!() }
+}
+
+impl<'a, T> Tr for (&'a mut [T], [u8; 4], (), *const T) {
+    fn f() { let x = node!(1); }
+}
+
+impl Tr for dyn Fn(u32) -> bool + Send + 'static {
+    fn f() { let x = node!(1); }
+}
+
+impl<I: Iterator<Item = u32>> Tr for Wrap<I, 3, { N }> {
+    fn f() { let x = node!(1); }
+}
+
+impl Tr for <T as Assoc>::Out {
+    fn f() { let x = node!(1); }
+}
+
+impl Tr for U<V> {
+    fn f() { let x = node!(1); }
+}
+"#;
+    let expected: [&str; 9] = [
+        "ShopFromU32FromStock",
+        "ShopFromStringFromStock",
+        "ShopU32NewStock",
+        "ShopFromVecU32FromStock",
+        "TupleRefMutSliceTArray4U8UnitConstPtrTTrFX",
+        "DynFnU32BoolSendTrFX",
+        "WrapI3NTrFX",
+        "TAssocOutTrFX",
+        "UvTrFX",
+    ];
+    assert_eq!(names(source), expected);
+    let found: Vec<Site> = sites(source);
+    assert_eq!(found[0].url(), "Shop/FromU32/from/stock");
+    assert_eq!(found[2].url(), "ShopU32/new/stock");
+    // All-capital spellings are made PascalCase once, so the URL shows what the name does.
+    assert_eq!(found[8].url(), "Uv/Tr/f/x");
+    let root: Position = first(source, "types!");
+    assert_eq!(collisions(source, root.line, root.column), Ok(Vec::new()), "impls that coexist name apart");
+
+    // Impls that would conflict still collide: the check is the backstop.
+    let twice: String = format!(
+        "{source}\nimpl From<u32> for Shop {{ fn from(n: u32) -> Shop {{ let stock = node!(n); todo!() }} }}\n"
+    );
+    let calls: Vec<Position> = positions(&twice, "node!");
+    let found: Vec<Collision> = collisions(&twice, root.line, root.column).expect("a types!() call");
+    let expected: Collision =
+        Collision { name: "ShopFromU32FromStock".to_owned(), site: calls[9], rival: Rival::Site(calls[0]) };
+    assert_eq!(found, [expected]);
+}
+
+#[test]
+fn reading_a_file_releases_the_lexers_spans() {
+    let at = |text: &str| -> String {
+        let tokens: proc_macro2::TokenStream = text.parse().expect("tokens");
+        format!("{:?}", tokens.into_iter().next().expect("a token").span())
+    };
+    let first: FileSites = FileSites::parse(MODULES).expect("a file that parses");
+    // Lexed after the file, `x` starts where the first text lexed on this thread would.
+    let after_first: String = at("x");
+    let second: FileSites = FileSites::parse(MODULES).expect("a file that parses");
+    assert_eq!(at("x"), after_first);
+    assert_eq!(after_first, "bytes(1..2)");
+    let positions = |sites: &FileSites| -> Vec<(Position, String)> {
+        sites.sites().iter().map(|site: &Site| (site.position, site.name())).collect()
+    };
+    assert_eq!(positions(&first), positions(&second));
+    assert_eq!(first.sites().len(), 4);
+}
+
+#[test]
+fn a_call_is_named_by_its_site_or_falls_back() {
+    let scratch: Scratch = Scratch(std::env::temp_dir().join(format!("lithia-parsing-naming-{}", std::process::id())));
+    fs::create_dir_all(&scratch.0).expect("a scratch directory");
+    let path: PathBuf = scratch.0.join("named.rs");
+    let source: &str = "mod store {\n    fn make() {\n        let pos = node!(x: 0, y: 1);\n    }\n}\n";
+    fs::write(&path, source).expect("written");
+    let at: Position = first(source, "node!");
+    let named: Naming = Naming::of_call(Some(&path), at.line, at.column, "x : 0 , y : 1");
+    assert_eq!(named, Naming { name: "MakePos".to_owned(), route: "make/pos".to_owned() });
+
+    // Lines inserted above move the call, not its name or route.
+    let moved: String = format!("// one\n// two\n\nfn before() {{}}\n{source}");
+    fs::write(&path, &moved).expect("written");
+    touch(&path, 2_000_000);
+    let moved_at: Position = first(&moved, "node!");
+    assert_ne!(moved_at, at);
+    assert_eq!(Naming::of_call(Some(&path), moved_at.line, moved_at.column, "x: 0, y: 1"), named);
+
+    // Tokens that differ, a position without a call, an unread file and no file at all fall back.
+    let fallback: Naming = Naming::fallback(moved_at.line, moved_at.column);
+    assert_eq!(fallback, Naming { name: "NodeL7C19".to_owned(), route: "_/NodeL7C19".to_owned() });
+    assert_eq!(Naming::of_call(Some(&path), moved_at.line, moved_at.column, "x: 0, y: 2"), fallback);
+    assert_eq!(Naming::of_call(Some(&path), 1, 1, "x: 0, y: 1"), Naming::fallback(1, 1));
+    assert_eq!(Naming::of_call(Some(&scratch.0.join("absent.rs")), 3, 9, "1"), Naming::fallback(3, 9));
+    assert_eq!(Naming::of_call(None, moved_at.line, moved_at.column, "x: 0, y: 1"), fallback);
 }

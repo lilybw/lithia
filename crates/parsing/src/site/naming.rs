@@ -6,7 +6,9 @@
 use std::collections::HashMap;
 
 use syn::ext::IdentExt;
-use syn::{ItemImpl, Pat, PatIdent, PatType, Path, PathArguments, Type, TypeParamBound};
+use syn::{
+    Expr, GenericArgument, ItemImpl, Lit, Pat, PatIdent, PatType, Path, PathArguments, Stmt, Type, TypeParamBound,
+};
 
 use super::{Binding, Collision, Declared, Position, Rival, Site};
 
@@ -52,33 +54,183 @@ pub(super) fn named_type(ty: &Type) -> Option<String> {
     bare.then(|| segment.ident.unraw().to_string())
 }
 
-/// An `impl`'s part of an item path: its self type, then its trait, each by its last identifier.
+/// An `impl`'s part of an item path: its self type, then its trait, each spelled with its generic
+/// arguments, so two impls' names collide only where the impls would: `impl From<u32> for Shop` is `Shop`, `FromU32`.
 pub(super) fn impl_path(item: &ItemImpl) -> Vec<String> {
-    let mut path: Vec<String> = type_name(&item.self_ty).into_iter().collect();
-    path.extend(item.trait_.as_ref().and_then(|(name, _): &(Path, _)| last_ident(name)));
+    let mut path: Vec<String> = Vec::with_capacity(2);
+    path.extend(spelled(|out: &mut String| spell_type(&item.self_ty, out)));
+    path.extend(
+        item.trait_.as_ref().and_then(|(name, _): &(Path, _)| spelled(|out: &mut String| spell_path(name, out))),
+    );
     path
 }
 
-/// The last identifier of a path, without `r#`.
-fn last_ident(path: &Path) -> Option<String> {
-    path.segments.last().map(|segment: &syn::PathSegment| segment.ident.unraw().to_string())
+/// What `spell` writes, made a fixed point of `pascal` so the name and the URL show it alike; `None` if empty.
+fn spelled(spell: impl FnOnce(&mut String)) -> Option<String> {
+    let mut out: String = String::new();
+    spell(&mut out);
+    (!out.is_empty()).then(|| pascal(&out))
 }
 
-/// The identifier a type is known by: its path's last, through references, pointers and slices.
-fn type_name(ty: &Type) -> Option<String> {
+/// Spells a type as identifiers in PascalCase, in the order written, its lifetimes left out:
+/// `&mut [Vec<u8>; 4]` is `RefMutArray4VecU8`, `(A, B)` is `TupleAB`, `dyn Fn(u32) -> bool` is `DynFnU32Bool`.
+fn spell_type(ty: &Type, out: &mut String) {
     match ty {
-        Type::Path(path) => last_ident(&path.path),
-        Type::Reference(reference) => type_name(&reference.elem),
-        Type::Ptr(pointer) => type_name(&pointer.elem),
-        Type::Paren(paren) => type_name(&paren.elem),
-        Type::Group(group) => type_name(&group.elem),
-        Type::Slice(slice) => type_name(&slice.elem),
-        Type::Array(array) => type_name(&array.elem),
-        Type::TraitObject(object) => object.bounds.iter().find_map(|bound: &TypeParamBound| match bound {
-            TypeParamBound::Trait(bound) => last_ident(&bound.path),
-            _ => None,
-        }),
-        _ => None,
+        Type::Path(path) => {
+            if let Some(qself) = &path.qself {
+                spell_type(&qself.ty, out);
+                // `<T as Trait>::Item` is `T`, `Trait`, `Item`: the trait by its last identifier, as any path.
+                let trait_end: usize = qself.position.min(path.path.segments.len());
+                path.path
+                    .segments
+                    .iter()
+                    .skip(trait_end.saturating_sub(1))
+                    .for_each(|segment: &syn::PathSegment| spell_segment(segment, out));
+            } else {
+                spell_path(&path.path, out);
+            }
+        }
+        Type::Reference(reference) => {
+            out.push_str(if reference.mutability.is_some() { "RefMut" } else { "Ref" });
+            spell_type(&reference.elem, out);
+        }
+        Type::Ptr(pointer) => {
+            out.push_str(match pointer.mutability {
+                syn::PointerMutability::Const(_) => "ConstPtr",
+                syn::PointerMutability::Mut(_) => "MutPtr",
+            });
+            spell_type(&pointer.elem, out);
+        }
+        Type::Slice(slice) => {
+            out.push_str("Slice");
+            spell_type(&slice.elem, out);
+        }
+        Type::Array(array) => {
+            out.push_str("Array");
+            spell_expr(&array.len, out);
+            spell_type(&array.elem, out);
+        }
+        Type::Tuple(tuple) if tuple.elems.is_empty() => out.push_str("Unit"),
+        Type::Tuple(tuple) => {
+            out.push_str("Tuple");
+            tuple.elems.iter().for_each(|elem: &Type| spell_type(elem, out));
+        }
+        Type::Paren(paren) => spell_type(&paren.elem, out),
+        Type::Group(group) => spell_type(&group.elem, out),
+        Type::TraitObject(object) => {
+            out.push_str("Dyn");
+            spell_bounds(object.bounds.iter(), out);
+        }
+        Type::ImplTrait(bounds) => {
+            out.push_str("Impl");
+            spell_bounds(bounds.bounds.iter(), out);
+        }
+        Type::FnPtr(function) => {
+            out.push_str("Fn");
+            function.inputs.iter().for_each(|input: &syn::NamedArg| spell_type(&input.ty, out));
+            if let syn::ReturnType::Type(_, output) = &function.output {
+                spell_type(output, out);
+            }
+        }
+        Type::Never(_) => out.push_str("Never"),
+        Type::Macro(call) => {
+            spell_ident(call.mac.path.segments.last().map(|segment: &syn::PathSegment| &segment.ident), out)
+        }
+        _ => {}
+    }
+}
+
+/// Spells a path by its last segment, with that segment's generic arguments.
+fn spell_path(path: &Path, out: &mut String) {
+    if let Some(last) = path.segments.last() {
+        spell_segment(last, out);
+    }
+}
+
+/// Spells a path segment: its identifier, then its arguments in order, `Fn(A) -> B` as `FnAB`.
+fn spell_segment(segment: &syn::PathSegment, out: &mut String) {
+    spell_ident(Some(&segment.ident), out);
+    match &segment.arguments {
+        PathArguments::None => {}
+        PathArguments::AngleBracketed(arguments) => spell_arguments(arguments, out),
+        PathArguments::Parenthesized(arguments) => {
+            arguments.inputs.iter().for_each(|input: &syn::NamedArg| spell_type(&input.ty, out));
+            if let syn::ReturnType::Type(_, output) = &arguments.output {
+                spell_type(output, out);
+            }
+        }
+    }
+}
+
+/// Spells angle-bracketed arguments in order; `Item = u32` is `ItemU32`, a lifetime nothing.
+fn spell_arguments(arguments: &syn::AngleBracketedGenericArguments, out: &mut String) {
+    for argument in &arguments.args {
+        match argument {
+            GenericArgument::Type(ty) => spell_type(ty, out),
+            GenericArgument::Const(value) => spell_expr(value, out),
+            GenericArgument::AssocType(assoc) => {
+                spell_ident(Some(&assoc.ident), out);
+                assoc
+                    .generics
+                    .iter()
+                    .for_each(|generics: &syn::AngleBracketedGenericArguments| spell_arguments(generics, out));
+                spell_type(&assoc.ty, out);
+            }
+            GenericArgument::AssocConst(assoc) => {
+                spell_ident(Some(&assoc.ident), out);
+                assoc
+                    .generics
+                    .iter()
+                    .for_each(|generics: &syn::AngleBracketedGenericArguments| spell_arguments(generics, out));
+                spell_expr(&assoc.value, out);
+            }
+            GenericArgument::Constraint(constraint) => {
+                spell_ident(Some(&constraint.ident), out);
+                constraint
+                    .generics
+                    .iter()
+                    .for_each(|generics: &syn::AngleBracketedGenericArguments| spell_arguments(generics, out));
+                spell_bounds(constraint.bounds.iter(), out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Spells the traits among bounds, in order; lifetimes and `use<…>` are left out.
+fn spell_bounds<'a>(bounds: impl Iterator<Item = &'a TypeParamBound>, out: &mut String) {
+    for bound in bounds {
+        if let TypeParamBound::Trait(bound) = bound {
+            spell_path(&bound.path, out);
+        }
+    }
+}
+
+/// Spells a const argument or an array's length: a literal's digits or `True`/`False`, a path's last
+/// identifier, a block's one expression; any other expression is left out.
+fn spell_expr(expr: &Expr, out: &mut String) {
+    match expr {
+        Expr::Lit(literal) => match &literal.lit {
+            Lit::Int(int) => out.push_str(int.base10_digits()),
+            Lit::Bool(boolean) => out.push_str(if boolean.value { "True" } else { "False" }),
+            _ => {}
+        },
+        Expr::Path(path) if path.qself.is_none() => spell_path(&path.path, out),
+        Expr::Block(block) => {
+            if let [Stmt::Expr(inner, None)] = block.block.stmts.as_slice() {
+                spell_expr(inner, out);
+            }
+        }
+        Expr::Group(group) => spell_expr(&group.expr, out),
+        Expr::Paren(paren) => spell_expr(&paren.expr, out),
+        _ => {}
+    }
+}
+
+/// Spells an identifier in PascalCase, without `r#`.
+fn spell_ident(ident: Option<&syn::Ident>, out: &mut String) {
+    if let Some(ident) = ident {
+        out.push_str(&pascal(&ident.unraw().to_string()));
     }
 }
 
@@ -142,17 +294,64 @@ impl Site {
         name
     }
 
-    /// The site's path inside its file: its modules, its item and its binding, joined with `/`.
-    /// `let todos = node!(…)` in `fn make_store` of `mod store` is `store/make_store/todos`.
+    /// The site's route below its module: its item path, `_` where it has none, then its binding.
+    /// `let todos = node!(…)` in `fn make_store` is `make_store/todos`, whatever module it is in.
     pub fn url(&self) -> String {
         let binding: String = match &self.binding {
             Binding::Let { name, ordinal: 1 } => name.clone(),
             Binding::Let { name, ordinal } => format!("{name}-{ordinal}"),
             Binding::Unbound(ordinal) => format!("node-{ordinal}"),
         };
-        let parts: Vec<&str> =
-            self.module.iter().chain(&self.item).map(String::as_str).chain([binding.as_str()]).collect();
-        parts.join("/")
+        let item: String = if self.item.is_empty() { "_".to_owned() } else { self.item.join("/") };
+        format!("{item}/{binding}")
+    }
+
+    /// Whether the site's tokens are `tokens`, a macro's input as it prints, whitespace aside.
+    pub fn written_as(&self, tokens: &str) -> bool {
+        let tight = |text: &'_ str| -> String { text.chars().filter(|c: &char| !c.is_whitespace()).collect() };
+        tight(&self.tokens) == tight(tokens)
+    }
+}
+
+/// What a `node!` call's sub-graph type is known by: its name, and its route below its module (spec §4.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Naming {
+    /// The type's name: `Site::name()`, or the fallback's.
+    pub name: String,
+    /// The item path and binding joined with `/`, which follow `module_path!()` in the type's URL.
+    pub route: String,
+}
+
+impl Naming {
+    /// The naming of a site found in its file.
+    pub fn of(site: &Site) -> Naming {
+        Naming { name: site.name(), route: site.url() }
+    }
+
+    /// The naming of a call whose site is not found: `Node` and its position, `NodeL12C5`, with the item `_`.
+    /// It is stable only while nothing above the call moves; see `Naming::of_call` for when it applies.
+    pub fn fallback(line: usize, column: usize) -> Naming {
+        let name: String = format!("NodeL{line}C{column}");
+        Naming { route: format!("_/{name}"), name }
+    }
+
+    /// Names the call at `line` and `column` of `file`, whose input prints as `tokens`; falls back without error.
+    /// `Naming::of_call(None, 3, 9, "5")` is `Naming::fallback(3, 9)`.
+    pub fn of_call(file: Option<&std::path::Path>, line: usize, column: usize, tokens: &str) -> Naming {
+        // The fallback, in one place. The call's site is read from its file, by the position its span
+        // gives, and taken only if its tokens are the macro's own input. Anything else falls back:
+        // a file the compiler names but cannot be read (rust-analyzer, a remapped path), a file that
+        // does not parse, a position no call of the file starts at (a call `macro_rules!` or another
+        // macro writes, a field's form, which its sub-graph's own `node!` reads), and a call whose
+        // tokens differ from the site's (`include!`, a doctest's shifted lines, a body that rewrote a
+        // nested call's tokens). A fallback is never an error.
+        let found: Option<Site> = file
+            .and_then(|file: &std::path::Path| super::file_sites(file).ok())
+            .and_then(|sites: std::sync::Arc<super::FileSites>| sites.locate(line, column).ok());
+        match found {
+            Some(site) if site.written_as(tokens) => Naming::of(&site),
+            _ => Naming::fallback(line, column),
+        }
     }
 }
 

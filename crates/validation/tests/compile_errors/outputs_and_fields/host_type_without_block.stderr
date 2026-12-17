@@ -1,0 +1,5 @@
+error: after the node's own type come its outputs and a block, or a block: `|x|: T (a, b) { … }`, `|x|: T { … }`
+ --> tests/compile_errors/outputs_and_fields/host_type_without_block.rs:9:29
+  |
+9 |     let _a = node!(|n|: u32 *n.get() + 1);
+  |                             ^

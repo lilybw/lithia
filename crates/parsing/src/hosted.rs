@@ -183,6 +183,8 @@ pub(crate) struct Derived {
     /// The names written as plain parameters, each a dependency of its own.
     pub(super) plain: Vec<String>,
     pub(super) outputs: Option<Vec<OutputSpec>>,
+    /// The node's own type, `|x|: T`, if written.
+    pub(super) host: Option<Type>,
 }
 
 /// Parses a derived node's closure; see `Derived`.
@@ -266,8 +268,14 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
         return Err(errors);
     }
     let output: syn::ReturnType = if input.peek(Token![->]) { input.parse()? } else { syn::ReturnType::Default };
+    let host: Option<Type> = match output {
+        syn::ReturnType::Default => host_type(input)?,
+        syn::ReturnType::Type(..) => None,
+    };
+    // Outputs follow the parameters, or the node's own type after them; never `-> T`.
+    let bare: bool = matches!(output, syn::ReturnType::Default);
     let mut outputs: Option<Vec<OutputSpec>> = None;
-    let body: Expr = if matches!(output, syn::ReturnType::Default) && input.peek(syn::token::Paren) && {
+    let body: Expr = if bare && input.peek(syn::token::Paren) && {
         let ahead: ParseBuffer<'_> = input.fork();
         skip_parens(&ahead).is_ok() && ahead.peek(syn::token::Brace)
     } {
@@ -275,26 +283,36 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
         syn::parenthesized!(content in input);
         outputs = Some(parse_outputs(&content, false)?);
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
-    } else if matches!(output, syn::ReturnType::Default) && input.peek(Ident) && input.peek2(syn::token::Brace) {
+    } else if bare && input.peek(Ident) && input.peek2(syn::token::Brace) {
         let ahead: ParseBuffer<'_> = input.fork();
         let name: Ident = ahead.parse()?;
         let content: ParseBuffer<'_>;
         syn::braced!(content in ahead);
         if struct_like(&content) {
-            return Err(syn::Error::new_spanned(
-                &name,
-                "a struct literal returned from a body is written in parentheses: `|x| (name { … })`",
-            ));
+            return Err(syn::Error::new_spanned(&name, struct_literal(host.is_some())));
         }
         let name: Ident = input.parse()?;
         outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
-    } else if matches!(output, syn::ReturnType::Default) && single_output_ahead(input) {
+    } else if bare && single_output_ahead(input) {
         // `|x| pub name: Type { … }`: a visibility or a type makes it an output, as no expression starts so.
         let vis: Visibility = input.parse()?;
         let name: Ident = input.parse()?;
         let ty: Option<Type> = output_type(input)?;
         outputs = Some(vec![OutputSpec::named(vis, name, ty)]);
+        Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
+    } else if host.is_some() {
+        // After the node's own type a block comes, as after `-> T`: an expression there may read
+        // as more of the type, `T <a as B>::c()`, so it is refused rather than guessed.
+        if !input.peek(syn::token::Brace) {
+            return Err(input.error(HOST_BODY));
+        }
+        let ahead: ParseBuffer<'_> = input.fork();
+        let content: ParseBuffer<'_>;
+        syn::braced!(content in ahead);
+        if struct_like(&content) {
+            return Err(input.error(struct_literal(true)));
+        }
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
     } else {
         input.parse()?
@@ -316,7 +334,34 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
     }
     let closure: ExprClosure = syn::parse2(quote!(#asyncness #capture #open #(#bindings),* #close #output #body))?;
     let plain: Vec<String> = plain.iter().map(|(ident, _): &(Ident, Option<Type>)| ident.to_string()).collect();
-    Ok(Derived { closure, paths, plain, outputs })
+    Ok(Derived { closure, paths, plain, outputs, host })
+}
+
+/// The message for what follows the node's own type and is neither outputs and a block nor a block.
+const HOST_BODY: &str =
+    "after the node's own type come its outputs and a block, or a block: `|x|: T (a, b) { … }`, `|x|: T { … }`";
+
+/// The message for a struct literal written as a body; `typed` after the node's own type.
+fn struct_literal(typed: bool) -> &'static str {
+    if typed {
+        "a struct literal returned from a body is written in its block: `|x|: T { Name { … } }`"
+    } else {
+        "a struct literal returned from a body is written in parentheses: `|x| (name { … })`"
+    }
+}
+
+/// The node's own type after its parameters, `|x|: T`, if one is written (spec §3.7); `|x| ::f()` is a body.
+fn host_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
+    if !input.peek(Token![:]) || input.peek(Token![::]) {
+        return Ok(None);
+    }
+    input.parse::<Token![:]>()?;
+    match input.parse() {
+        Ok(ty) => Ok(Some(ty)),
+        Err(error) => {
+            Err(syn::Error::new(error.span(), "expected the node's own type after `:`: `|x|: T (a, b) { … }`"))
+        }
+    }
 }
 
 /// Whether the input starts one output with a visibility or a type, then its body: `pub name: Type { … }`.

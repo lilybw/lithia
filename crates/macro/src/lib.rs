@@ -20,7 +20,7 @@ mod snapshots;
 /// `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);`
 #[proc_macro]
 pub fn node(input: TokenStream) -> TokenStream {
-    match syn::parse::<node::NodeInput>(input).and_then(node::expand) {
+    match syn::parse::<node::NodeInput>(input).and_then(|input: node::NodeInput| node::expand(input, call_naming)) {
         Ok(tokens) => tokens.into(),
         // In a block, so several errors still form one expression.
         Err(error) => {
@@ -28,6 +28,14 @@ pub fn node(input: TokenStream) -> TokenStream {
             quote::quote!({ #errors }).into()
         }
     }
+}
+
+/// What names this call's sub-graph type: its site, read from the file its span names, whose tokens
+/// must be `tokens`, the macro's input; the fallback otherwise (spec §4.3).
+fn call_naming(tokens: &str) -> lithia_parsing::Naming {
+    let call: proc_macro::Span = proc_macro::Span::call_site();
+    let file: Option<std::path::PathBuf> = call.local_file();
+    lithia_parsing::Naming::of_call(file.as_deref(), call.line(), call.column(), tokens)
 }
 
 /// Runs `async fn main` as a lithia task, so its polls form batches and `flush()` is scoped to it.

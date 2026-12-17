@@ -3,6 +3,8 @@
 
 //! Host-nodes: lowering `emit`, declaring outputs, their sub-graphs and nodes of fields (spec §3.7).
 
+use syn::ext::IdentExt;
+
 use super::*;
 
 /// The internal name of output `index`'s token.
@@ -28,7 +30,7 @@ impl LowerEmit<'_> {
 
 /// `value` as an output of type `ty` takes it, so a value of another type is a mismatch at the value,
 /// beside the type; `value` itself where the output's type is inferred.
-fn typed_value(ty: Option<&Type>, value: &Expr) -> TokenStream {
+pub(super) fn typed_value(ty: Option<&Type>, value: &Expr) -> TokenStream {
     match ty {
         Some(ty) => quote!({
             let __lithia_typed: #ty = #value;
@@ -370,10 +372,11 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
 
 /// The sub-nodes struct and the sub-graph of `__lithia_host`: fields `names`, of visibility `vis`, hold `values`.
 /// The struct is generic over its handles' types, so `accessor()` and `setter()` map them (spec §3.7).
-fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream]) -> TokenStream {
+fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], namer: Namer<'_>) -> TokenStream {
     let params: Vec<Ident> = (0..names.len()).map(|i: usize| format_ident!("__lithia_T{}", i)).collect();
     let handle: TokenStream =
         quote!(::lithia::Readable + ::core::clone::Clone + ::core::marker::Send + ::core::marker::Sync + 'static);
+    let generated: TokenStream = generated(&params, names, &namer());
     quote! {
         #[allow(non_camel_case_types)]
         struct __lithia_Subs<#(#params),*> {
@@ -402,13 +405,29 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream]) -
                 __lithia_Subs { #(#names: ::lithia::__private::View::setter_view(&self.#names),)* }
             }
         }
+        #generated
         let __lithia_subs = __lithia_Subs { #(#names: #values,)* };
         ::lithia::__private::sub_graph(__lithia_host, __lithia_subs)
     }
 }
 
+/// The `Generated` impl of the sub-nodes struct, beside it in the call's block, so the impl is
+/// local and `non_local_definitions` has nothing to say (spec §4.3).
+fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream {
+    let Naming { name, route }: &Naming = naming;
+    let labels: Vec<String> = names.iter().map(|name: &&Ident| name.unraw().to_string()).collect();
+    quote! {
+        impl<#(#params),*> ::lithia::Generated for __lithia_Subs<#(#params),*> {
+            const NAME: &'static str = #name;
+            const URL: &'static str = ::core::concat!(::core::module_path!(), "/", #route);
+            const SITE: &'static str = ::core::concat!(::core::file!(), ":", ::core::line!(), ":", ::core::column!());
+            const NAMES: &'static [&'static str] = &[#(#labels),*];
+        }
+    }
+}
+
 /// The sub-graph of a host-node with outputs, its handles from `out` (`derived_out` or `source_out`).
-pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool) -> TokenStream {
+pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool, namer: Namer<'_>) -> TokenStream {
     let vis: Vec<&Visibility> = outputs.iter().map(|output: &OutputSpec| &output.vis).collect();
     let names: Vec<&Ident> = outputs.iter().map(|output: &OutputSpec| &output.name).collect();
     let out: TokenStream = if source { quote!(source_out) } else { quote!(derived_out) };
@@ -418,7 +437,7 @@ pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool) -> TokenStr
             quote!(::lithia::__private::#out(&__lithia_host, #token))
         })
         .collect();
-    sub_graph_of(&vis, &names, &values)
+    sub_graph_of(&vis, &names, &values, namer)
 }
 
 /// Expands a source host-node whose body runs when it is created (spec §3.7 rule 4).
@@ -427,6 +446,7 @@ pub(super) fn expand_source_host(
     block: &syn::Block,
     site: &TokenStream,
     chains: &Chains,
+    namer: Namer<'_>,
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
     // A body with outputs emits, as the derived and async forms check too (spec §4.6).
@@ -444,7 +464,7 @@ pub(super) fn expand_source_host(
     }
     let tokens: TokenStream = out_tokens(outputs);
     let decls: TokenStream = declarations(outputs, &never, false);
-    let sub_graph: TokenStream = output_sub_graph(outputs, true);
+    let sub_graph: TokenStream = output_sub_graph(outputs, true, namer);
     let stmts: &[syn::Stmt] = &body.stmts;
     Ok(quote! {{
         #site
@@ -456,7 +476,12 @@ pub(super) fn expand_source_host(
 
 /// Expands a node of fields: each field `node!(value)` in order, seeing those before it, and a
 /// host-node of `()` holding the node's options (spec §3.7).
-pub(super) fn expand_fields(fields: &[FieldSpec], site: &TokenStream, chains: &Chains) -> TokenStream {
+pub(super) fn expand_fields(
+    fields: &[FieldSpec],
+    site: &TokenStream,
+    chains: &Chains,
+    namer: Namer<'_>,
+) -> TokenStream {
     let options: &TokenStream = &chains.create;
     let lets: Vec<TokenStream> = fields
         .iter()
@@ -477,7 +502,7 @@ pub(super) fn expand_fields(fields: &[FieldSpec], site: &TokenStream, chains: &C
     let vis: Vec<&Visibility> = fields.iter().map(|field: &FieldSpec| &field.vis).collect();
     let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
     let values: Vec<TokenStream> = names.iter().map(|name: &&Ident| quote!(#name)).collect();
-    let sub_graph: TokenStream = sub_graph_of(&vis, &names, &values);
+    let sub_graph: TokenStream = sub_graph_of(&vis, &names, &values, namer);
     quote! {{
         #site
         #(#lets)*

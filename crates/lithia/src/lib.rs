@@ -41,7 +41,7 @@ pub use options::{batches, disposed, resilience};
 pub use reference::Ref;
 pub use site::Site;
 pub use status::{Failure, Ghosted, Rejected, Status};
-pub use sub_graph::{SubGraph, Unsettable};
+pub use sub_graph::{Generated, SubGraph, Unsettable};
 pub use task::{JoinError, JoinHandle};
 pub use value::NodeValue;
 
@@ -98,6 +98,13 @@ pub mod __private {
         pub use crate::exec::model::{ModelScope, WordModel, quiet, reset, run_one, work_until};
     }
 }
+
+/// A sub-graph in a doctest of its own crate, which rustdoc compiles from no file of the call's: it falls back.
+/// (A merged doctest's bundle is a file, and its calls are named in it: `MainPos` there.)
+#[cfg(doctest)]
+#[doc = "```standalone_crate\nlet pos = lithia::node!(x: 0u32, y: 1u32);\nassert!(pos.name().starts_with(\"NodeL\"), \"{}\", pos.name());\n\
+         assert!(pos.url().ends_with(&format!(\"/_/{}\", pos.name())), \"{}\", pos.url());\nassert_eq!(pos.names(), [\"x\", \"y\"]);\n```"]
+struct GeneratedInDoctest;
 
 /// The README's example, compiled and run as a doctest.
 #[cfg(doctest)]

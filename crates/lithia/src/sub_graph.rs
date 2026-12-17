@@ -123,6 +123,19 @@ impl<N: View, F: SubViews> View for SubGraph<N, F> {
     }
 }
 
+/// What `node!` tells of a sub-graph's struct, which it implements beside it: its name, route, call and sub-nodes.
+/// `fn route<G: Generated>(_: &G) -> &'static str { G::URL }` reads it for any sub-graph's sub-nodes (spec §4.3).
+pub trait Generated {
+    /// The struct's stable name, from where its call stands: `MakeStorePos` for `let pos` in `fn make_store`.
+    const NAME: &'static str;
+    /// `module_path!()`, the item path and the binding, joined with `/`: `app::store/make_store/pos`.
+    const URL: &'static str;
+    /// Where the call is written, `file:line:column`; it moves with the code, so it is for messages only.
+    const SITE: &'static str;
+    /// The sub-nodes' names, in the order they are declared.
+    const NAMES: &'static [&'static str];
+}
+
 /// Makes the sub-graph of `host` and its sub-nodes `subs`.
 #[doc(hidden)]
 pub fn sub_graph<N, F: SubNodes>(host: N, subs: F) -> SubGraph<N, F> {
@@ -153,6 +166,29 @@ impl<N, F> SubGraph<N, F> {
     /// The host-node's handle and the sub-nodes, apart.
     pub fn into_parts(self) -> (N, F) {
         (self.host, self.subs)
+    }
+}
+
+/// `Generated`'s constants, read from a sub-graph without naming its type (spec §4.3).
+impl<N, F: Generated> SubGraph<N, F> {
+    /// The stable name of the sub-graph's struct, `Generated::NAME`.
+    pub fn name(&self) -> &'static str {
+        F::NAME
+    }
+
+    /// The sub-graph's route, `Generated::URL`: its module path, item path and binding.
+    pub fn url(&self) -> &'static str {
+        F::URL
+    }
+
+    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
+    pub fn site(&self) -> &'static str {
+        F::SITE
+    }
+
+    /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
+    pub fn names(&self) -> &'static [&'static str] {
+        F::NAMES
     }
 }
 

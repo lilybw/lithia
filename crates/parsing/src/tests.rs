@@ -272,3 +272,48 @@ fn visibilities_and_types_are_refused_where_none_is_taken() {
         assert!(message.starts_with(expected), "`{src}` gave `{message}`");
     }
 }
+
+/// The node's own type, its outputs' names and the body's statement count, of a derived form.
+fn host_of(src: &str) -> (String, Vec<String>) {
+    let input: NodeInput = parsed(src);
+    let outputs: Vec<String> = input.hosted.as_ref().and_then(Hosted::outputs).map(names).unwrap_or_default();
+    (spelled_type(input.ty.as_ref()), outputs)
+}
+
+#[test]
+fn the_nodes_own_type_follows_its_parameters() {
+    let cases: &[(&str, &str, &[&str])] = &[
+        ("|a|: u32 (x, y) { emit { x: 1, y: 2 }; 3 }", "u32", &["x", "y"]),
+        ("|a|: (u32, u32) (x) { (1, 2) }", "(u32 , u32)", &["x"]),
+        ("|a|: Vec<u8> (pub x: u64 { init: 0 }) { vec![] }", "Vec < u8 >", &["x"]),
+        ("|a|: fn() -> u32 (x) { f }", "fn () -> u32", &["x"]),
+        ("async |a|: u32 (x) { 3 }", "u32", &["x"]),
+        ("async move |a|: &'static str (x) { \"hi\" }", "& 'static str", &["x"]),
+        ("|a|: u32 x { 3 }", "u32", &["x"]),
+        ("|a|: u32 pub x: u64 { 3 }", "u32", &["x"]),
+        ("|a|: u32 { 3 }", "u32", &[]),
+        ("|a| (x) { 3 }", "", &["x"]),
+        ("|a| ::core::convert::identity(1)", "", &[]),
+    ];
+    for (src, ty, outputs) in cases {
+        let expected: (String, Vec<String>) =
+            ((*ty).to_owned(), outputs.iter().map(|o: &&str| (*o).to_owned()).collect());
+        assert_eq!(host_of(src), expected, "{src}");
+    }
+    assert_eq!(form("|a|: u32 { 3 }"), "derived");
+    assert_eq!(form("|a|: u32 (x) { 3 }, { disposed: MASK }"), "derived");
+}
+
+#[test]
+fn the_nodes_own_type_takes_a_block_and_a_type() {
+    let body: &str = "after the node's own type come its outputs and a block, or a block";
+    for src in ["|a|: u32 *a.get()", "|a|: u32 a + 1", "|a|: Vec<u8> (x)", "|a|: u32", "|a|: u32 x"] {
+        assert!(error(src).contains(body), "{src}: {}", error(src));
+    }
+    assert!(error("|a|: Point { x: 1 }").contains("written in its block"));
+    assert!(error("|a|: u32 x { y: 1 }").contains("written in its block"));
+    assert!(error("|a|: { 1 }").contains("expected the node's own type after `:`"));
+    // A type in parentheses is a type: `(x)` is `x`, followed by a block.
+    assert_eq!(host_of("|a|: (x) { 1 }"), ("(x)".to_owned(), Vec::new()));
+    assert!(error("|a| -> u32: u32 { 1 }").contains("expected"));
+}
