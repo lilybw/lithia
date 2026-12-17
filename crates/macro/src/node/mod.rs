@@ -226,6 +226,13 @@ pub(crate) fn fixed_naming(_: &str) -> Naming {
     Naming::fallback(1, 1)
 }
 
+/// The naming tests give a call a `let` names `Pos`, in a module whose `types!()` defines it.
+#[cfg(test)]
+pub(crate) fn named_naming(_: &str) -> Naming {
+    let named: Named = Named { name: "Pos".to_owned(), declared: true, taken: None };
+    Naming { name: "Pos".to_owned(), route: "make/pos".to_owned(), named: Some(named) }
+}
+
 /// A value without the parentheses that keep it as it is, which would only draw `unused_parens`.
 fn unparenthesized(value: &Expr) -> &Expr {
     match ungrouped(value) {

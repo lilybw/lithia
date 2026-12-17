@@ -94,6 +94,11 @@ async fn a_named_type_tells_its_name_route_and_sub_nodes() {
     let read: shapes::rect::Size<Accessor> = rect.accessor().size;
     assert_eq!(*read.w.get(), 3);
 
+    let n: SourceNode<u32> = node!(2);
+    let inside: DerivedNode<u32> = shapes::inside(&n);
+    lithia::flush().await;
+    assert_eq!(*inside.get(), 3);
+
     let point: shapes::inner::Point = shapes::inner::point();
     assert_eq!((point.name(), *point.a.get()), ("Point", 1));
     assert!(point.url().ends_with("shapes::inner/point/point"), "{}", point.url());

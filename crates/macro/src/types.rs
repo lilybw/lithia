@@ -630,3 +630,98 @@ fn impls_of(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The messages of the `compile_error!`s in `tokens`, in order.
+    fn errors(tokens: TokenStream) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        let trees: Vec<TokenTree> = tokens.into_iter().collect();
+        for (at, tree) in trees.iter().enumerate() {
+            if let TokenTree::Ident(ident) = tree
+                && ident == "compile_error"
+                && let Some(TokenTree::Group(group)) = trees.get(at + 2)
+            {
+                let message: syn::LitStr = syn::parse2(group.stream()).expect("a message");
+                found.push(message.value());
+            }
+        }
+        found
+    }
+
+    /// The `types!()` of `source` at its first `types!`, its errors only.
+    fn errors_of(source: &str) -> Vec<String> {
+        let sites: FileSites = FileSites::parse(source).expect("the file parses");
+        let line: usize = source.lines().position(|line: &str| line.contains("types!")).expect("a call") + 1;
+        let column: usize =
+            source.lines().nth(line - 1).and_then(|text: &str| text.find("lithia")).expect("a path") + 1;
+        errors(of_sites(&sites, "src/a.rs", line, column))
+    }
+
+    #[test]
+    fn without_a_file_types_defines_nothing_and_says_how_rust_analyzer_gives_one() {
+        let expanded: TokenStream = expand(TokenStream::new(), None, "src/lib.rs", 1, 1);
+        assert_eq!(errors(expanded.clone()), [NO_FILE]);
+        assert!(!expanded.to_string().contains("struct"));
+        assert!(NO_FILE.contains("RUST_ANALYZER_USE_POSTCARD=1") && NO_FILE.contains("1.93"));
+    }
+
+    #[test]
+    fn a_file_not_read_or_a_call_not_found_is_an_error_and_input_is_refused() {
+        let absent: std::path::PathBuf =
+            std::env::temp_dir().join(format!("lithia-types-absent-{}.rs", std::process::id()));
+        assert_eq!(
+            errors(expand(TokenStream::new(), Some(&absent), "src/x.rs", 1, 1)),
+            ["lithia::types!() could not read its file, src/x.rs"]
+        );
+        let sites: FileSites = FileSites::parse("fn main() {}\n").expect("the file parses");
+        assert!(errors(of_sites(&sites, "src/x.rs", 1, 1))[0].contains("is not where its file has it"));
+        let input: TokenStream = quote!(Pos);
+        assert!(errors(expand(input, Some(&absent), "src/x.rs", 1, 1))[0].contains("takes no input"));
+    }
+
+    #[test]
+    fn collisions_name_both_places() {
+        let source: &str = "lithia::types!();\n\nstruct Taken;\nmod pos {}\n\nfn a() {\n    let p: Pos = node!(x: u32 = 1);\n    \
+                            let q: Pos = node!(y: u32 = 2);\n    let t: Taken = node!(z: u32 = 3);\n    \
+                            let n: Pos = node!(1);\n    let r: Rect = node!(inner: node!(w: u32 = 1));\n}\n\nfn b() {\n    \
+                            let s: Spot = node!(size: node!(h: u8 = 2));\n}\n\nmod rect {}\n";
+        assert_eq!(
+            errors_of(source),
+            [
+                "`Pos` names two sub-graphs of this module, at src/a.rs:7:18 and at src/a.rs:8:18",
+                "`Taken` names the sub-graph at src/a.rs:9:20, and this module declares `Taken` at src/a.rs:3:8",
+                "`Rect` at src/a.rs:11:19 holds sub-graphs, whose types go in the module `rect`, and this module \
+                 declares `rect` at src/a.rs:18:5",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_nested_field_keeps_its_reach_from_the_sites_module() {
+        let vis = |text: &str, depth: usize| -> String {
+            let vis: Visibility = syn::parse_str(text).expect("a visibility");
+            widened(&vis, depth).to_string()
+        };
+        assert_eq!(vis("", 0), "");
+        assert_eq!(vis("", 1), "pub (in super)");
+        assert_eq!(vis("", 2), "pub (in super :: super)");
+        assert_eq!(vis("pub", 2), "pub");
+        assert_eq!(vis("pub(crate)", 1), "pub (crate)");
+        assert_eq!(vis("pub(super)", 1), "pub (in super :: super)");
+        assert_eq!(vis("pub(self)", 1), "pub (in super)");
+        assert_eq!(vis("pub(in crate::a)", 1), "pub (in crate :: a)");
+    }
+
+    #[test]
+    fn the_kind_parameter_is_named_apart_from_the_types_spelled() {
+        let layout =
+            |src: &str| -> Layout { syn::parse_str::<NodeInput>(src).expect("parses").layout().expect("a sub-graph") };
+        assert_eq!(kind_param(&layout("a: u32 = 1")), "K");
+        assert_eq!(kind_param(&layout("a: Vec<K> = v")), "Kind");
+        assert_eq!(kind_param(&layout("a: u8 = 1, b: node!(c: Kind = k)")), "K");
+        assert_eq!(kind_param(&layout("a: K = 1, b: node!(c: Kind = k, d: KindOf = d)")), "__LithiaKind");
+    }
+}

@@ -3,7 +3,7 @@
 
 //! Sub-graphs named by their `let`s, of each form, and an inline module with a `types!()` of its own.
 
-use lithia::{SourceNode, node};
+use lithia::{DerivedNode, SourceNode, node};
 
 lithia::types!();
 
@@ -52,6 +52,15 @@ pub fn counter() -> Counter {
         emit { low: 1, high: 2 };
     });
     counter
+}
+
+/// A named site inside another node's body, which makes it on each run.
+pub fn inside(n: &SourceNode<u32>) -> DerivedNode<u32> {
+    let n: SourceNode<u32> = n.clone();
+    node!(|n| {
+        let made: Made = node!(pub a: u32 = 1);
+        *made.a.get() + *n.get()
+    })
 }
 
 /// A module of its own, whose sites its own `types!()` names.

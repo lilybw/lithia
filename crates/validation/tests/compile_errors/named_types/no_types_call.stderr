@@ -1,0 +1,13 @@
+error: `Pos` names this sub-graph's type, which `lithia::types!()` defines for its module; add `lithia::types!();` to this module
+  --> tests/compile_errors/named_types/no_types_call.rs:12:20
+   |
+12 |     let pos: Pos = node!(x: u32 = 1);
+   |                    ^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0425]: cannot find type `Pos` in this scope
+  --> tests/compile_errors/named_types/no_types_call.rs:12:14
+   |
+12 |     let pos: Pos = node!(x: u32 = 1);
+   |              ^^^ not found in this scope

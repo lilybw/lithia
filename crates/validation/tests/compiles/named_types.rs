@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! A named sub-graph of each form builds without a warning, its public items documented, and code written
+//! for a sub-graph reads the same whether its `let` names it or not; a site's `cfg`s go on its type
+//! (spec §3.7, §4.3).
+#![deny(warnings, missing_docs)]
+
+use lithia::{Accessor, DerivedNode, SourceNode, node};
+
+/// Every form of sub-graph, named.
+pub mod forms {
+    use lithia::{SourceNode, node};
+
+    lithia::types!();
+
+    /// A sub-graph of each form, each named by its `let`.
+    pub fn all(n: &SourceNode<u32>) -> (Fields, Derived, Later, Source, Fed) {
+        let n: SourceNode<u32> = n.clone();
+        let fields: Fields = node!(pub w: u32 = 2, pub h: u32 = |w| *w.get() + 1, pub(crate) r: u32 = w.accessor());
+        let derived: Derived = node!(|n|: u64 (pub low: u32) { emit { low: *n.get() }; u64::from(*n.get()) });
+        let later: Later = node!(async |n| (pub low: u32) { emit { low: *n.get() } });
+        let source: Source = node!((pub low: u32) { emit { low: 1 } });
+        let fed: Fed = node!((pub low: u32 { init: 0 }) async { emit { low: 2 } });
+        (fields, derived, later, source, fed)
+    }
+
+    /// Its type is defined only where the site is built: no such type as `Missing` is needed.
+    #[cfg(any())]
+    fn never() {
+        let never: Never = node!(a: Missing = Missing);
+    }
+}
+
+/// What a caller does with a sub-graph, written once for both.
+macro_rules! exercise {
+    ($graph:ident) => {{
+        let _: lithia::Ref<u64> = $graph.get();
+        let _ = ($graph.try_get(), $graph.changes(), $graph.host());
+        let _ = ($graph.name(), $graph.url(), $graph.site(), $graph.names());
+        let low: &DerivedNode<u32> = &$graph.low;
+        let read = $graph.accessor();
+        let _: &DerivedNode<u32> = &read.low;
+        let doubled: DerivedNode<u64> = node!(|$graph| *$graph.get() * 2);
+        let from_low: DerivedNode<u32> = node!(|$graph.low as low| *low.get() + 1);
+        let _ = (low, doubled, from_low, format!("{}", $graph), lithia::status(&$graph));
+        lithia::reflow(&$graph);
+        $graph.scoped()
+    }};
+}
+
+lithia::types!();
+
+#[lithia::main]
+async fn main() {
+    let n: SourceNode<u32> = node!(3);
+    let (fields, derived, later, source, fed) = forms::all(&n);
+    let view: forms::Fields<Accessor> = fields.accessor();
+    let _: (&Accessor<u32>, &DerivedNode<u32>, &Accessor<u32>) = (&view.w, &view.h, &view.r);
+    let _: (&DerivedNode<u32>, &SourceNode<u32>, &SourceNode<u32>) = (&later.low, &source.low, &fed.low);
+    let _ = derived;
+
+    let m: SourceNode<u32> = n.clone();
+    let unnamed = node!(|m|: u64 (pub low: u32) { emit { low: *m.get() }; u64::from(*m.get()) });
+    let _ = exercise!(unnamed);
+    let named: Till = node!(|n|: u64 (pub low: u32) { emit { low: *n.get() }; u64::from(*n.get()) });
+    let _: Till = exercise!(named);
+}

@@ -33,22 +33,56 @@ const CASES: &[(&str, &str)] = &[
     ("outputs_host_typed_async", "async |n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
 ];
 
+/// Sites a `let` names, `let pos: Pos = node!(…)`, whose sub-graphs are built as the type `types!()` defines.
+const NAMED: &[(&str, &str)] = &[
+    ("named_fields", "pub x: u32 = start, y: u32 = |x| *x.get() * 2, size: node!(pub w: u32 = 3, { disposed: MASK })"),
+    ("named_outputs", "|n|: u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) }"),
+    ("named_source_outputs", "(pub low: u32) { emit { low: 1 } }"),
+];
+
+/// A file with a `types!()` call and the sites it names, for the snapshot of what it defines.
+const TYPES: &str = r#"
+lithia::types!();
+
+fn make(start: u32) -> Pos {
+    let pos: Pos = node!(pub x: u32 = start, y: u32 = |x| *x.get() * 2, size: node!(pub w: u32 = 3));
+    pos
+}
+
+fn till(n: &SourceNode<u32>) -> Till {
+    let till: Till = node!(|n|: u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) });
+    till
+}
+"#;
+
+/// Compares `text` with the snapshot `name`, or writes it there when `overwrite`; false if they differ.
+fn matches(name: &str, text: &str, overwrite: bool) -> bool {
+    let path: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("snapshots").join(format!("{name}.rs.txt"));
+    if overwrite {
+        std::fs::write(&path, text).expect("the snapshot is written");
+        return true;
+    }
+    std::fs::read_to_string(&path).ok().as_deref() == Some(text)
+}
+
 #[test]
 fn expansions_match_their_snapshots() {
     let overwrite: bool = std::env::var("LITHIA_SNAPSHOTS").is_ok_and(|mode: String| mode == "overwrite");
-    let dir: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("snapshots");
     let mut stale: Vec<&str> = Vec::new();
-    for (name, input) in CASES {
+    let cases = CASES.iter().map(|case: &(&str, &str)| (case, crate::node::fixed_naming as fn(&str) -> _));
+    let named = NAMED.iter().map(|case: &(&str, &str)| (case, crate::node::named_naming as fn(&str) -> _));
+    for ((name, input), naming) in cases.chain(named) {
         let parsed: crate::node::NodeInput = syn::parse_str(input).expect("a snapshot case parses");
-        let expansion: String =
-            pretty(crate::node::expand(parsed, crate::node::fixed_naming).expect("a snapshot case expands"));
-        let text: String = format!("// node!({input})\n\n{expansion}");
-        let path: PathBuf = dir.join(format!("{name}.rs.txt"));
-        if overwrite {
-            std::fs::write(&path, &text).expect("the snapshot is written");
-        } else if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+        let expansion: String = pretty(crate::node::expand(parsed, naming).expect("a snapshot case expands"));
+        if !matches(name, &format!("// node!({input})\n\n{expansion}"), overwrite) {
             stale.push(name);
         }
+    }
+    let sites: lithia_parsing::FileSites = lithia_parsing::FileSites::parse(TYPES).expect("the file parses");
+    let at: usize = TYPES.lines().position(|line: &str| line.contains("types!")).expect("a types!() call") + 1;
+    let expansion: String = pretty(crate::types::of_sites(&sites, "src/shapes.rs", at, 1));
+    if !matches("types", &format!("// lithia::types!() in{TYPES}\n{expansion}"), overwrite) {
+        stale.push("types");
     }
     assert!(stale.is_empty(), "expansions changed: {stale:?}; review them, then LITHIA_SNAPSHOTS=overwrite");
 }
