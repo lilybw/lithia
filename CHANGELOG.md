@@ -19,6 +19,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 3.2, 3.1, 3.5, 3.7, 4.6 | `node!`'s options are written as one group in braces, after a comma and last in the call: `node!(0, { init: 1, no_equals })` in place of `node!(0, init = 1, no_equals)`, as an output's options already were, so that every option is written one way; no option changes meaning. `name = value` or a bare name outside braces is refused with the new spelling shown, `=` inside the braces is refused, and so is a group that is not last; §4.6 has a row for each | design |
 | Preamble | The note that the spec states rc.3's changes ahead of their release is gone: rc.3 is published | review |
 | 7.6 | The access module, its Cargo feature and its macro are lita's: `lita-access`, `__lita_access!` and `__lita_access_<hash>`, which were lithion's, a design that concluded without a crate | review |
 | 7.2 | A seed holds its node's entry until it has framed the node's children, and no step decides the entry before: two seeds of one node at once, such as two reflows of it or a cut async writer's two reruns, could have one delivery decide both entries and a run release the other's children before they waited on it, so that epoch never settled and `flush` never returned | TLA+ |

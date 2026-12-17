@@ -6,7 +6,7 @@
 (* 11.3, 11.4) at the grain of the engine's lock sections: framing,        *)
 (* releases, deciding and settling entries, runs with supersession,        *)
 (* handover and protection, generators, writer sets with cuts and cut      *)
-(* reruns, the epoch tree's accounting, batches = WHOLE, creator order,    *)
+(* reruns, the epoch tree's accounting, batches: WHOLE, creator order,    *)
 (* panics and resilience, reflows, disposal with its ghosts and survivors' *)
 (* reruns, node creation and first runs, keyed reclaims, async source      *)
 (* blocks, deferred functions and runtime shutdown.                        *)
@@ -36,13 +36,13 @@ CONSTANTS
     Generators, \* async nodes whose bodies yield items: a yield publishes and keeps the run's tokens
     Changing,   \* derived nodes whose runs may change their value; the others always compute an equal one
     Panics,     \* derived nodes whose runs may panic
-    FailAny,    \* derived nodes under resilience = NONE: they fail while any parent is failed
-    FailAll,    \* derived nodes under resilience = PARTIAL: they fail while every parent is failed
-    Whole,      \* derived nodes under batches = WHOLE
+    FailAny,    \* derived nodes under resilience: NONE: they fail while any parent is failed
+    FailAll,    \* derived nodes under resilience: PARTIAL: they fail while every parent is failed
+    Whole,      \* derived nodes under batches: WHOLE
     WholeBound, \* epochs a whole node lets become ready while it waits, before it runs anyway
     CreatedBy,  \* {<<creator, node>>}: nodes a run of their creator made, which it keeps
     Disposed,   \* nodes disposed of from outside, one disposal each
-    GhostFails, \* nodes under disposed = FAIL: as ghosts, they count as failed parents
+    GhostFails, \* nodes under disposed: FAIL: as ghosts, they count as failed parents
     Targets,    \* [1..N -> SUBSET 1..N]: the sources a body may write and the derived nodes it may reflow
     Batches,    \* <<B1, B2, ...>>: one outside writer per batch: it writes its sources, reflows its derived nodes
     Creations,  \* derived nodes created during the behaviour: by their creator's first poll, or from outside
@@ -247,7 +247,7 @@ RootOf(n) == IF Parents[n] = {} THEN n
              ELSE 0
 RootF == [n \in Node |-> RootOf(n)]
 Root(n) == RootF[n]
-\* Sched.solo of a root: no node linked below it has two parents or batches = WHOLE, so its region is
+\* Sched.solo of a root: no node linked below it has two parents or batches: WHOLE, so its region is
 \* the nodes whose chain begins at it, reachable only through it.
 Solo(s) == \A c \in Desc(s) : Root(c) = s
 
@@ -328,7 +328,7 @@ Join(n, e, s, w) ==
 Unreleased(s) ==
     IF s.run.on THEN \E f \in DOMAIN s.run.sv : ~s.run.sv[f].rel ELSE \E f \in DOMAIN s.inh : ~s.inh[f].rel
 
-\* parent_failures (protocol/propagate.rs): a ghost parent counts as failed under disposed = FAIL.
+\* parent_failures (protocol/propagate.rs): a ghost parent counts as failed under disposed: FAIL.
 FailedSeen(q) == IF q \in ghost THEN q \in GhostFails ELSE failed[q]
 \* A child sees its parent's failure through whatever sub-nodes it reads, emitted or not (3.7 rule 5).
 FailedFor(c, q) == FailedSeen(q)
@@ -1741,8 +1741,8 @@ SupersededDiscarded == "superseded" \notin broken
 ReadsWhole == scope = 0 => \A p \in Procs : p[1] = "T" /\ loc[p].n \in Live /\ ~run[loc[p].n].on /\ ~byPar[loc[p].n] =>
     \A x \in loc[p].part : x \in undelivered
 
-\* A failed node fails every output, emitted or not, and a node disposed of under disposed = FAIL
-\* every output with it (rule 5): once delivered, a reader under resilience = NONE of any of its sub-nodes
+\* A failed node fails every output, emitted or not, and a node disposed of under disposed: FAIL
+\* every output with it (rule 5): once delivered, a reader under resilience: NONE of any of its sub-nodes
 \* is failed through it.
 OutputsFail == scope = 0 /\ ~FailUndelivered =>
     \A c \in FailAny \cap (made \ (unseeded \cup ghost)) : \A q \in Parents[c] :
