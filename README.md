@@ -85,17 +85,15 @@ input   = identifier, { ".", identifier }, [ "as", identifier ], [ options ] ;
 inputs  = "|", [ input, { ",", input }, [ "," ] ], "|" ;
 output  = identifier, [ options ] ;
 outputs = "(", [ output, { ",", output }, [ "," ] ], ")" ;
-
-derived = inputs, outputs, "{", body, "}" ;
+host output type = ? any Rust type ? ;
+derived = inputs, [":", host output type], outputs, "{", body, "}" ;
 ```
 
 
 
 
 [1] A reactive graph is a way to structure computations in a way that allows a program (in some places known as a "signal engine") to manage scheduling and tracking dependencies between these.
-From a certain perspective, its the computational sibling to injection and procedural discovery of dependencies - also known as DI containers. 
-
-[2] With carrots added to more clearly show usage. 
+From a certain perspective, its the computational sibling to injection and procedural discovery of capabilities - also known as DI containers (spring, dagger, bevy, boost.di, ... etc). 
 
 # Usage Overview
 
@@ -123,8 +121,8 @@ async fn main() {
     #[derive(Default)]
     struct Greeting { text: &'static str }
     // Parentheses escapes what would otherwise be read as named outputs. Same works for functions and closures.
-    let greeting: DerivedNode<Greeting> = node!(|log, user.name| (Greeting { text: *user.name.get() }));
-    let _spaghetti: DerivedNode<()> = node!(|greeting| println!("spaghetti says: {}", greeting.get().text));
+    let greeting = node!(|log, user.name| (Greeting { text: *user.name.get() }));
+    let _spaghetti = node!(|greeting| println!("spaghetti says: {}", greeting.get().text));
 
     count.set(2);
     lithia::flush().await;
@@ -146,6 +144,15 @@ On crates.io the package is `lithia-core`; code names it `lithia`. To follow dev
 
 It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithia::main]` and
 `#[lithia::test]`, or use it from inside any tokio runtime.
+
+<b>
+Rust analyzer is not 100% compatible with rc4 type generation </b> at the moment as
+types!() reads the file it is called in to define named sub-graph types. However, rust-analyzer's default proc-macro protocol doesn't tell a macro which file it is in. So in the editor those types show as unresolved.
+
+rust-analyzer's newer, bidirectional protocol does pass the file, and is set to replace the old one, which its docs list as soon to be deprecated. 
+Until then, opt in with a recent rust-analyzer and toolchain, e.g. in VS Code: "rust-analyzer.server.extraEnv": { "RUST_ANALYZER_USE_POSTCARD": "1" }, and make sure your toolchain version is >= 1.93.0
+
+For more information on this, see: https://github.com/rust-lang/rust-analyzer/discussions/23855
 
 <details>
 <summary>Versioning</summary>
