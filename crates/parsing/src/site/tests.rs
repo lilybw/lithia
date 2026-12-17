@@ -12,8 +12,8 @@ use syn::parse::Parser;
 
 use super::naming::pascal;
 use crate::{
-    Binding, Collision, FileSites, Form, Named, Naming, NodeInput, NotFound, Position, Rival, Site, collisions,
-    file_sites, locate, module_sites,
+    Binding, Collision, FileSites, Form, Local, LocalKind, Mismatch, Named, Naming, NodeInput, NotFound, Placement,
+    Position, Rival, Site, collisions, file_sites, locate, module_sites,
 };
 
 /// Where each `needle` in `source` starts, as a macro's span would give it.
@@ -471,7 +471,7 @@ mod inner {
         collision("Velocity", 1, item("Velocity,")),
         collision("Torque", 3, item("Torque}")),
         collision("Speed", 4, Rival::Site(calls[2])),
-        collision("Pos", 7, Rival::Site(calls[0])),
+        collision("Pos", 7, item("Pos;")),
     ];
     // A leaf takes no name, and its annotation names a type declared elsewhere: none of `leaves` collides.
     let root: Position = first(source, "types!");
@@ -490,6 +490,12 @@ mod inner {
     assert_eq!(taken(4), Some(Rival::Site(calls[2])));
     assert_eq!(taken(2), None);
     assert_eq!(taken(5), None);
+    // A `node!` reports what `types!()` does: `taken` agrees with `collisions` at every site.
+    for (at, call) in calls.iter().enumerate().take(9) {
+        let reported: Option<Rival> =
+            expected.iter().find(|collision: &&Collision| collision.site == *call).map(|c: &Collision| c.rival);
+        assert_eq!(taken(at), reported, "site {at}");
+    }
     assert!(sites.declares_types(&[]) && sites.declares_types(&["inner".to_owned()]));
     assert!(!sites.declares_types(&["other".to_owned()]));
     assert_eq!(sites.declared(root.line, root.column, "EX", &[]), Ok(Some(first(source, "EX;"))));
@@ -584,6 +590,11 @@ fn the_cache_reads_a_file_once_per_change() {
     touch(&path, 1_000_000);
     assert_eq!(name(&file_sites(&path).expect("read")), "MakesB", "a new length is a change");
 
+    // The same length at the same modification time, as two writes within the clock's resolution give.
+    fs::write(&path, "fn makes() {\n    let c = node!(1);\n}\n").expect("written");
+    touch(&path, 1_000_000);
+    assert_eq!(name(&file_sites(&path).expect("read")), "MakesC", "new content is a change");
+
     fs::write(&path, "fn broken( {\n").expect("written");
     assert_eq!(file_sites(&path).map(|_: Arc<FileSites>| ()), Err(NotFound::Unparsed));
     fs::remove_file(&path).expect("removed");
@@ -658,7 +669,7 @@ impl Tr for U<V> {
     let calls: Vec<Position> = positions(&twice, "node!");
     let found: Vec<Collision> = collisions(&twice, root.line, root.column).expect("a types!() call");
     let expected: Collision =
-        Collision { name: "ShopFromU32FromStock".to_owned(), site: calls[9], rival: Rival::Site(calls[0]) };
+        Collision { name: "Shop/FromU32/from/stock".to_owned(), site: calls[9], rival: Rival::Route(calls[0]) };
     assert_eq!(found, [expected]);
 }
 
@@ -689,7 +700,7 @@ fn a_call_is_named_by_its_site_or_falls_back() {
     let source: &str = "mod store {\n    fn make() {\n        let pos = node!(x: 0, y: 1);\n    }\n}\n";
     fs::write(&path, source).expect("written");
     let at: Position = first(source, "node!");
-    let named: Naming = Naming::of_call(Some(&path), at.line, at.column, "x : 0 , y : 1");
+    let named: Naming = Naming::of_call(Some(&path), at.line, at.column, "x : 0 , y : 1").expect("unnamed");
     assert_eq!(named, Naming { name: "MakePos".to_owned(), route: "make/pos".to_owned(), named: None });
 
     // Lines inserted above move the call, not its name or route.
@@ -698,15 +709,15 @@ fn a_call_is_named_by_its_site_or_falls_back() {
     touch(&path, 2_000_000);
     let moved_at: Position = first(&moved, "node!");
     assert_ne!(moved_at, at);
-    assert_eq!(Naming::of_call(Some(&path), moved_at.line, moved_at.column, "x: 0, y: 1"), named);
+    assert_eq!(Naming::of_call(Some(&path), moved_at.line, moved_at.column, "x: 0, y: 1"), Ok(named));
 
     // Tokens that differ, a position without a call, an unread file and no file at all fall back.
     let fallback: Naming = Naming::fallback(moved_at.line, moved_at.column);
     assert_eq!(fallback, Naming { name: "NodeL7C19".to_owned(), route: "_/NodeL7C19".to_owned(), named: None });
-    assert_eq!(Naming::of_call(Some(&path), moved_at.line, moved_at.column, "x: 0, y: 2"), fallback);
-    assert_eq!(Naming::of_call(Some(&path), 1, 1, "x: 0, y: 1"), Naming::fallback(1, 1));
-    assert_eq!(Naming::of_call(Some(&scratch.0.join("absent.rs")), 3, 9, "1"), Naming::fallback(3, 9));
-    assert_eq!(Naming::of_call(None, moved_at.line, moved_at.column, "x: 0, y: 1"), fallback);
+    assert_eq!(Naming::of_call(Some(&path), moved_at.line, moved_at.column, "x: 0, y: 2"), Ok(fallback.clone()));
+    assert_eq!(Naming::of_call(Some(&path), 1, 1, "x: 0, y: 1"), Ok(Naming::fallback(1, 1)));
+    assert_eq!(Naming::of_call(Some(&scratch.0.join("absent.rs")), 3, 9, "1"), Ok(Naming::fallback(3, 9)));
+    assert_eq!(Naming::of_call(None, moved_at.line, moved_at.column, "x: 0, y: 1"), Ok(fallback));
 }
 
 #[test]
@@ -734,7 +745,7 @@ mod bare {
     fs::write(&path, source).expect("written");
     let calls: Vec<Position> = positions(source, "node!");
     let named = |at: usize, tokens: &str| -> Option<Named> {
-        Naming::of_call(Some(&path), calls[at].line, calls[at].column, tokens).named
+        Naming::of_call(Some(&path), calls[at].line, calls[at].column, tokens).expect("tokens alike").named
     };
     let expect = |name: &str, declared: bool, taken: Option<Rival>| -> Option<Named> {
         Some(Named { name: name.to_owned(), declared, taken })
@@ -743,9 +754,208 @@ mod bare {
     assert_eq!(named(1, "y: u32 = 1"), expect("Pos", true, Some(Rival::Site(calls[0]))));
     assert_eq!(named(2, "z: u32 = 2"), expect("Taken", true, Some(Rival::Item(first(source, "Taken;")))));
     assert_eq!(named(3, "x: u32 = 0"), expect("Pos", false, None));
-    // A fallback names nothing.
-    assert_eq!(named(0, "x: u32 = 9"), None);
+    // A named site whose tokens differ is refused rather than built unnamed, which its `let` would refuse.
+    let differ: Result<Naming, Mismatch> = Naming::of_call(Some(&path), calls[0].line, calls[0].column, "x: u32 = 9");
+    assert_eq!(differ, Err(Mismatch { name: "Pos".to_owned() }));
     let found: Vec<Site> = sites("fn f() { let a = node!(1); let b = node!(x: 1); let c = node!(|a| (o) { }); }");
     let graphs: Vec<bool> = found.iter().map(|site: &Site| site.sub_graph).collect();
     assert_eq!(graphs, [false, true, true]);
+}
+
+#[test]
+fn only_a_predicate_and_its_negation_keep_two_places_apart() {
+    let source: &str = r#"
+types!();
+
+fn make() {
+    #[cfg(unix)]
+    let a = node!(x: 1);
+    #[cfg(not( unix ))]
+    let a = node!(x: 2);
+    let a = node!(x: 3);
+    #[cfg(unix)]
+    let b = node!(x: 4);
+    #[cfg(test)]
+    let b = node!(x: 5);
+    #[cfg(not(unix))]
+    takes(node!(x: 6));
+    #[cfg(unix)]
+    takes(node!(x: 7));
+}
+
+#[cfg(unix)]
+fn c() {
+    let p: Pos = node!(x: 8);
+}
+
+#[cfg(test)]
+fn d() {
+    let q: Pos = node!(x: 9);
+}
+"#;
+    // Alternatives under `cfg(unix)` and `cfg(not(unix))` take one ordinal, so a name is the same on
+    // every platform; a site built with both takes the next.
+    let urls: Vec<String> = sites(source).iter().map(Site::url).collect();
+    let expected: [&str; 9] =
+        ["make/a", "make/a", "make/a-2", "make/b", "make/b-2", "make/node-1", "make/node-1", "c/p", "d/q"];
+    assert_eq!(urls, expected);
+    // `cfg(unix)` and `cfg(test)` are no alternatives: both may be built, and then `Pos` names two sub-graphs.
+    let calls: Vec<Position> = positions(source, "node!");
+    let root: Position = first(source, "types!");
+    let expected: Collision = Collision { name: "Pos".to_owned(), site: calls[8], rival: Rival::Site(calls[7]) };
+    assert_eq!(collisions(source, root.line, root.column), Ok(vec![expected]));
+}
+
+#[test]
+fn unnamed_sites_collide_by_route_and_named_ones_by_name() {
+    let source: &str = r#"
+types!();
+
+fn make_store() { let todos = node!(a: 1); }
+fn make() { let store_todos = node!(a: 2); }
+fn f() { let todos = node!(a: 3); let todos = node!(a: 4); let todos2 = node!(a: 5); }
+fn g() { takes(node!(a: 6)); let node1 = node!(a: 7); }
+trait T { fn f() { let x = node!(a: 8); } }
+fn t_f() { let x = node!(a: 9); }
+"#;
+    // Each pair joins to one PascalCase name, where Rust would keep their items apart; their routes differ.
+    let found: Vec<Site> = sites(source);
+    let names: Vec<String> = found.iter().map(Site::name).collect();
+    let pairs: [(usize, usize); 4] = [(0, 1), (3, 4), (5, 6), (7, 8)];
+    for (a, b) in pairs {
+        assert_eq!(names[a], names[b]);
+        assert_ne!(found[a].url(), found[b].url());
+    }
+    let root: Position = first(source, "types!");
+    assert_eq!(collisions(source, root.line, root.column), Ok(Vec::new()));
+}
+
+#[test]
+fn a_types_call_stands_once_among_its_modules_items() {
+    let source: &str = r#"
+lithia::types!();
+
+mod a {
+    types!();
+    fn f() {}
+    types!();
+}
+
+mod b {
+    fn g() {
+        types!();
+    }
+    impl X {
+        types!();
+    }
+}
+"#;
+    let calls: Vec<Position> = positions(source, "types!");
+    let sites: FileSites = FileSites::parse(source).expect("parses");
+    let placement = |at: usize| -> Placement { sites.placement(calls[at].line, calls[at].column).expect("a call") };
+    let root: Position = first(source, "lithia::types!");
+    assert_eq!(sites.placement(root.line, root.column), Ok(Placement::First));
+    assert_eq!((placement(1), placement(2)), (Placement::First, Placement::Again(calls[1])));
+    assert_eq!((placement(3), placement(4)), (Placement::InItem, Placement::InItem));
+    // A call inside an item defines nothing, so its module has no types of its own.
+    assert!(sites.declares_types(&["a".to_owned()]));
+    assert!(!sites.declares_types(&["b".to_owned()]));
+}
+
+#[test]
+fn only_lithias_paths_call_its_macros() {
+    let source: &str = r#"
+types!();
+
+fn make() {
+    let other: Pos = my::node!(a: 1);
+    let rooted: Pos = ::node!(a: 2);
+    let deep: Pos = lithia::inner::node!(a: 3);
+    let plain: Pos = node!(a: 4);
+}
+
+mod m {
+    my::types!();
+}
+"#;
+    let found: Vec<Site> = FileSites::parse(source).expect("parses").sites().to_vec();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].named.as_deref(), Some("Pos"));
+    let calls: Vec<Position> = positions(source, "types!");
+    assert_eq!(module_sites(source, calls[1].line, calls[1].column), Err(NotFound::NoCall));
+}
+
+#[test]
+fn a_site_knows_the_names_its_items_bring_into_scope() {
+    let source: &str = r#"
+fn make<T: Clone, 'a, const N: usize>() {
+    struct Local;
+    let p: P = node!(x: u32 = 1);
+}
+
+impl<U> Wrap<U> {
+    fn new<V>() { let q: Q = node!(x: u32 = 1); }
+}
+
+impl From<u32> for Shop {
+    fn from(n: u32) -> Self { let r: R = node!(x: u32 = n); todo!() }
+}
+
+trait Tr<W> {
+    fn f() { let s: S = node!(x: u32 = 1); }
+}
+
+fn plain() {
+    let t: T = node!(x: u32 = 1);
+    { struct Later; }
+    mod inner {
+        fn g() { let u: U = node!(x: u32 = 1); }
+    }
+}
+"#;
+    let found: Vec<Site> = sites(source);
+    let locals = |at: usize| -> Vec<(String, LocalKind, String)> {
+        found[at].locals.iter().map(|local: &Local| (local.name.clone(), local.kind, local.owner.clone())).collect()
+    };
+    let local = |name: &str, kind: LocalKind, owner: &str| -> (String, LocalKind, String) {
+        (name.to_owned(), kind, owner.to_owned())
+    };
+    use LocalKind::{Item, Parameter, SelfType};
+    assert_eq!(
+        locals(0),
+        [
+            local("T", Parameter, "fn make"),
+            local("'a", Parameter, "fn make"),
+            local("N", Parameter, "fn make"),
+            local("Local", Item, "fn make")
+        ]
+    );
+    assert_eq!(
+        locals(1),
+        [
+            local("U", Parameter, "impl Wrap<U>"),
+            local("Self", SelfType, "impl Wrap<U>"),
+            local("V", Parameter, "fn new")
+        ]
+    );
+    assert_eq!(locals(2), [local("Self", SelfType, "impl From<u32> for Shop")]);
+    assert_eq!(locals(3), [local("W", Parameter, "trait Tr"), local("Self", SelfType, "trait Tr")]);
+    // A type declared after the site is in scope too; an inline module's items see none of it.
+    assert_eq!(locals(4), [local("Later", Item, "fn plain")]);
+    assert_eq!(locals(5), []);
+}
+
+#[test]
+fn a_call_is_taken_as_written_however_its_tokens_print() {
+    let site: Site = sites(
+        "fn f() {\n    let p = node!(|n| {\n        /// it's here\n        fn g() {}\n        self.z\n    });\n}\n",
+    )
+    .remove(0);
+    // rustc prints a doc comment as written, which the file's reading holds as `#[doc = "…"]`, maybe
+    // with `'` escaped; a body around the call renames `self` to `__self`.
+    assert!(site.written_as("| n | {\n    /// it's here\n    fn g() {} __self.z\n}"), "{}", site.tokens);
+    assert!(site.written_as(r#"|n| { #[doc = " it\'s here"] fn g() {} self.z }"#));
+    assert!(site.written_as(r#"|n| { #[doc = " it's here"] fn g() {} self.z }"#));
+    assert!(!site.written_as("|n| {\n    /// it's there\n    fn g() {} self.z\n}"));
+    assert!(!site.written_as("|n| {\n    /// it's here\n    fn g() {} my__self.z\n}"));
 }

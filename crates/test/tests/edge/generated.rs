@@ -122,16 +122,22 @@ async fn views_and_forms_tell_the_same() {
 }
 
 #[lithia::test]
-async fn sub_graphs_without_a_site_of_their_own_fall_back() {
-    // A field's form is read by a `node!` the outer one writes, at no call of the file: it falls back.
-    let rect = node!(w: 2u32, split: |w| (low, high) { emit { low: *w.get(), high: 0u32 } });
-    assert_eq!(rect.names(), ["w", "split"]);
-    let split: Told = told(&rect.split);
-    assert!(split.name.starts_with("NodeL"), "{}", split.name);
-    assert_eq!(split.url, format!("edge::generated/_/{}", split.name));
-    assert_eq!(split.names, ["low", "high"]);
+async fn a_fields_sub_graph_is_named_by_its_outer_and_its_field() {
+    // A field's form is read by a `node!` the outer one writes, which gives it the outer's name and route
+    // with the field's, in either form; lines above it do not move them.
+    let rect = node!(w: 2u32, split: |w| (low, high) { emit { low: *w.get(), high: 0u32 } }, pair: node!(a: 1u8));
+    assert_eq!(rect.names(), ["w", "split", "pair"]);
+    let (split, pair): (Told, Told) = (told(&rect.split), told(&rect.pair));
+    let outer: &str = "AFieldsSubGraphIsNamedByItsOuterAndItsFieldRect";
+    assert_eq!((split.name, pair.name), (&*format!("{outer}Split"), &*format!("{outer}Pair")));
+    let route: &str = "edge::generated/a_fields_sub_graph_is_named_by_its_outer_and_its_field/rect";
+    assert_eq!((split.url, pair.url), (&*format!("{route}/split"), &*format!("{route}/pair")));
+    assert_eq!((split.names, pair.names), (&["low", "high"][..], &["a"][..]));
+}
 
-    // A call a `macro_rules!` writes stands at no call of the file either.
+#[lithia::test]
+async fn sub_graphs_without_a_site_of_their_own_fall_back() {
+    // A call a `macro_rules!` writes stands at no call of the file.
     macro_rules! pair {
         () => {
             node!(a: 1u8, b: 2u8)

@@ -3,6 +3,7 @@
 
 //! The walk over a file's syntax tree that finds its sites, on tokens lexed by proc-macro2's fallback.
 
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use proc_macro2::{Delimiter, LineColumn, Spacing, Span, TokenStream, TokenTree};
@@ -12,14 +13,19 @@ use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Block, Expr, Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn, ItemImpl, ItemMod, ItemStatic,
-    ItemTrait, Local, Macro, Stmt, StmtMacro, Token, TraitItemConst, TraitItemFn, UseTree,
+    Attribute, Block, Expr, GenericParam, Generics, Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn,
+    ItemImpl, ItemMod, ItemStatic, ItemTrait, Macro, Meta, Stmt, StmtMacro, Token, TraitItemConst, TraitItemFn,
+    UseTree,
 };
 
 use super::naming::{self, Found};
-use super::{Call, Declared, FileSites, NotFound, Position};
+use super::{Call, Declared, FileSites, Local, LocalKind, NotFound, Position};
 
 /// Held while proc-macro2 is forced onto its fallback, which is global to the process.
+// `force()` sets a flag of the process, read by every proc-macro2 call of the copy linked into
+// lithia-macro, on every thread: whatever else that copy lexes while it is set gets fallback tokens,
+// which no `proc_macro` API takes. That is safe only while one expansion runs at a time, as rustc and
+// rust-analyzer expand a crate's macros today; the mutex keeps two reads apart, not a read and an expansion.
 static FALLBACK: Mutex<()> = Mutex::new(());
 
 /// Keeps proc-macro2 on its fallback, whose spans carry positions in lexed text, until dropped.
@@ -52,11 +58,26 @@ pub(super) fn read(source: &str) -> Result<FileSites, NotFound> {
     sites
 }
 
+/// `text` lexed by proc-macro2's fallback and printed as a site's tokens are, so tokens rustc printed
+/// compare with a site's: rustc prints a doc comment as written, the fallback as `#[doc = "…"]`.
+pub(super) fn relexed(text: &str) -> Option<String> {
+    let _fallback: Fallback = Fallback::force();
+    let printed: Option<String> = text.parse::<TokenStream>().ok().map(|tokens: TokenStream| tokens.to_string());
+    proc_macro2::extra::invalidate_current_thread_spans();
+    printed
+}
+
 fn walk(source: &str) -> Result<FileSites, NotFound> {
     let file: syn::File = syn::parse_file(source).map_err(|_: syn::Error| NotFound::Unparsed)?;
     let mut walker: Walker = Walker::default();
     walker.visit_file(&file);
-    let Walker { found, calls, declared, .. }: Walker = walker;
+    let Walker { mut found, calls, declared, chains, locals, .. }: Walker = walker;
+    // A type declared in an item's body is in scope in all of it, before its declaration too, so a
+    // site's locals are read once the whole file is walked.
+    for site in &mut found {
+        let chain: &[usize] = chains.get(&site.scope).map_or(&[], Vec::as_slice);
+        site.locals = chain.iter().filter_map(|scope: &usize| locals.get(scope)).flatten().cloned().collect();
+    }
     Ok(FileSites { sites: naming::number(found), calls, declared })
 }
 
@@ -72,12 +93,13 @@ fn path_start(path: &syn::Path) -> Position {
     position(first.map_or_else(Span::call_site, |token: TokenTree| token.span()))
 }
 
-/// The `#[cfg(…)]` among `attrs`, each written as an outer attribute.
+/// The `#[cfg(…)]` among `attrs`, each written as an outer attribute, its predicate as its tokens
+/// print: `#[cfg(not (unix))]`, which `naming::built_together` reads.
 fn cfgs(attrs: &[Attribute]) -> impl Iterator<Item = String> + '_ {
-    attrs
-        .iter()
-        .filter(|attr: &&Attribute| attr.path().is_ident("cfg"))
-        .map(|attr: &Attribute| format!("#[{}]", attr.meta.to_token_stream()))
+    attrs.iter().filter(|attr: &&Attribute| attr.path().is_ident("cfg")).map(|attr: &Attribute| match &attr.meta {
+        Meta::List(list) => format!("#[cfg({})]", list.tokens),
+        other => format!("#[{}]", other.to_token_stream()),
+    })
 }
 
 /// The names a `use` brings into its module; `self` in a group is the name before it.
@@ -92,6 +114,38 @@ fn use_names<'a>(tree: &'a UseTree, parent: Option<&'a Ident>, names: &mut Vec<&
     }
 }
 
+/// Tokens as a message shows them, as written: `Wrap<T>`, not `Wrap < T >` as they print.
+fn shown(tokens: &TokenStream) -> String {
+    let chars: Vec<char> = tokens.to_string().chars().collect();
+    let mut out: String = String::with_capacity(chars.len());
+    for (at, c) in chars.iter().enumerate() {
+        let before: char = at.checked_sub(1).and_then(|before: usize| chars.get(before)).copied().unwrap_or(' ');
+        let after: char = chars.get(at + 1).copied().unwrap_or(' ');
+        let call: bool = after == '(' && (before.is_alphanumeric() || before == '_');
+        let tight: bool =
+            matches!(after, '<' | '>' | ':' | ',' | ';' | ')' | ']') || matches!(before, '<' | ':' | '&' | '(' | '[');
+        if *c == ' ' && (tight || call) {
+            continue;
+        }
+        out.push(*c);
+    }
+    out
+}
+
+/// The names `generics` bring into scope, as parameters of `owner`.
+fn parameters(generics: &Generics, owner: &str) -> Vec<Local> {
+    let local = |name: String| -> Local { Local { name, kind: LocalKind::Parameter, owner: owner.to_owned() } };
+    generics
+        .params
+        .iter()
+        .map(|param: &GenericParam| match param {
+            GenericParam::Type(ty) => local(ty.ident.unraw().to_string()),
+            GenericParam::Lifetime(lifetime) => local(format!("'{}", lifetime.lifetime.ident)),
+            GenericParam::Const(constant) => local(constant.ident.unraw().to_string()),
+        })
+        .collect()
+}
+
 /// A `let` whose initializer is a `node!` call, waiting for the walk to reach the call.
 struct Bound {
     position: Position,
@@ -99,10 +153,11 @@ struct Bound {
     named: Option<String>,
 }
 
-/// A macro call found in tokens that do not parse: its name, its tokens, and where the walk goes on.
+/// A macro call found in tokens that do not parse: its path, its tokens, and where the walk goes on.
 struct RawCall {
     position: Position,
-    name: String,
+    leading: bool,
+    path: Vec<String>,
     tokens: TokenStream,
     next: usize,
 }
@@ -120,13 +175,14 @@ fn path_sep(trees: &[TokenTree], at: usize) -> bool {
 
 /// The macro call that starts at `at` in `trees`, `path!(…)`; `macro_rules!` yields its name and no tokens.
 fn raw_call(trees: &[TokenTree], at: usize) -> Option<RawCall> {
-    let mut next: usize = if path_sep(trees, at) { at + 2 } else { at };
+    let leading: bool = path_sep(trees, at);
+    let mut next: usize = if leading { at + 2 } else { at };
     let Some(TokenTree::Ident(first)): Option<&TokenTree> = trees.get(next) else { return None };
-    let mut name: &Ident = first;
+    let mut path: Vec<String> = vec![first.to_string()];
     next += 1;
     while path_sep(trees, next) {
         let Some(TokenTree::Ident(segment)): Option<&TokenTree> = trees.get(next + 2) else { return None };
-        name = segment;
+        path.push(segment.to_string());
         next += 3;
     }
     let Some(TokenTree::Punct(bang)): Option<&TokenTree> = trees.get(next) else { return None };
@@ -134,19 +190,20 @@ fn raw_call(trees: &[TokenTree], at: usize) -> Option<RawCall> {
         return None;
     }
     let start: Position = position(trees[at].span());
-    if name == "macro_rules" {
+    if !leading && path == ["macro_rules"] {
         let tokens: TokenStream = TokenStream::new();
-        return Some(RawCall { position: start, name: name.to_string(), tokens, next: next + 3 });
+        return Some(RawCall { position: start, leading, path, tokens, next: next + 3 });
     }
     match trees.get(next + 1) {
         Some(TokenTree::Group(group)) if group.delimiter() != Delimiter::None => {
-            Some(RawCall { position: start, name: name.to_string(), tokens: group.stream(), next: next + 2 })
+            Some(RawCall { position: start, leading, path, tokens: group.stream(), next: next + 2 })
         }
         _ => None,
     }
 }
 
-/// Walks a file in the order it is written, keeping where it is: module, item, `cfg`s.
+/// Walks a file in the order it is written, keeping where it is: module, item, `cfg`s, and the names
+/// its items bring into scope.
 #[derive(Default)]
 struct Walker {
     module: Vec<String>,
@@ -157,10 +214,18 @@ struct Walker {
     /// The item the walk is in, as a number of its own.
     scope: usize,
     scopes: usize,
+    /// The items the walk is in below its module, outermost first, by their numbers.
+    chain: Vec<usize>,
+    /// The item the walk is in, as messages name it: `fn make`.
+    owner: String,
     bound: Option<Bound>,
     found: Vec<Found>,
     calls: Vec<Call>,
     declared: Vec<Declared>,
+    /// Each item's chain, by its number.
+    chains: HashMap<usize, Vec<usize>>,
+    /// The names each item brings into scope, by its number: its parameters, then the types its body declares.
+    locals: HashMap<usize, Vec<Local>>,
 }
 
 impl Walker {
@@ -170,18 +235,32 @@ impl Walker {
         self.scopes
     }
 
-    /// Walks an item that adds `segments` to the item path, with the `cfg`s among its `attrs`.
-    fn within(&mut self, segments: Vec<String>, attrs: &[Attribute], walk: impl FnOnce(&mut Walker)) {
+    /// Walks the item `owner`, which adds `segments` to the item path and `locals` to the names in
+    /// scope, with the `cfg`s among its `attrs`.
+    fn within(
+        &mut self,
+        segments: Vec<String>,
+        attrs: &[Attribute],
+        owner: String,
+        locals: Vec<Local>,
+        walk: impl FnOnce(&mut Walker),
+    ) {
         let (items, cfg_count, scope): (usize, usize, usize) = (self.item.len(), self.cfgs.len(), self.scope);
+        let outer: String = std::mem::replace(&mut self.owner, owner);
         self.item.extend(segments);
         self.cfgs.extend(cfgs(attrs));
         self.depth += 1;
         self.scope = self.fresh_scope();
+        self.chain.push(self.scope);
+        self.chains.insert(self.scope, self.chain.clone());
+        self.locals.insert(self.scope, locals);
         walk(self);
         self.item.truncate(items);
         self.cfgs.truncate(cfg_count);
         self.depth -= 1;
+        self.chain.pop();
         self.scope = scope;
+        self.owner = outer;
     }
 
     /// Walks what `attrs` mark, with their `cfg`s.
@@ -192,13 +271,16 @@ impl Walker {
         self.cfgs.truncate(cfg_count);
     }
 
-    /// Records a macro call by its path's last segment, then walks its tokens.
-    fn call(&mut self, name: &str, position: Position, tokens: &TokenStream) {
-        match name {
-            "macro_rules" => return,
-            "node" => self.site(position, tokens),
-            "types" => self.calls.push(Call { position, module: self.module.clone() }),
-            _ => {}
+    /// Records a call of `node!` or `types!()`, by its whole path, then walks its tokens; a call of
+    /// another macro whose path ends in `node` is none of lithia's.
+    fn call(&mut self, leading: bool, path: &[String], position: Position, tokens: &TokenStream) {
+        if !leading && path == ["macro_rules"] {
+            return;
+        }
+        match naming::lithia_macro(leading, path) {
+            Some("node") => self.site(position, tokens),
+            Some(_) => self.calls.push(Call { position, module: self.module.clone(), depth: self.depth }),
+            None => {}
         }
         self.scan(tokens);
     }
@@ -219,6 +301,7 @@ impl Walker {
             named,
             cfgs: self.cfgs.clone(),
             tokens: tokens.to_string(),
+            locals: Vec::new(),
         });
     }
 
@@ -242,7 +325,7 @@ impl Walker {
         let mut at: usize = 0;
         while at < trees.len() {
             if let Some(call) = raw_call(&trees, at) {
-                self.call(&call.name, call.position, &call.tokens);
+                self.call(call.leading, &call.path, call.position, &call.tokens);
                 at = call.next;
                 continue;
             }
@@ -286,11 +369,57 @@ impl Walker {
             });
         }
     }
+
+    /// Records a type an item's body declares, which a type defined at module level cannot name.
+    fn declare_local(&mut self, item: &Item) {
+        let ident: &Ident = match item {
+            Item::Struct(item) => &item.ident,
+            Item::Enum(item) => &item.ident,
+            Item::Union(item) => &item.ident,
+            Item::Trait(item) => &item.ident,
+            Item::TraitAlias(item) => &item.ident,
+            Item::Type(item) => &item.ident,
+            _ => return,
+        };
+        let local: Local = Local { name: ident.unraw().to_string(), kind: LocalKind::Item, owner: self.owner.clone() };
+        self.locals.entry(self.scope).or_default().push(local);
+    }
+}
+
+/// The attributes of an expression that may stand as a statement, `#[cfg(unix)] takes(node!(…));`.
+fn expr_attrs(expr: &Expr) -> &[Attribute] {
+    match expr {
+        Expr::Assign(expr) => &expr.attrs,
+        Expr::Await(expr) => &expr.attrs,
+        Expr::Binary(expr) => &expr.attrs,
+        Expr::Block(expr) => &expr.attrs,
+        Expr::Call(expr) => &expr.attrs,
+        Expr::Field(expr) => &expr.attrs,
+        Expr::ForLoop(expr) => &expr.attrs,
+        Expr::If(expr) => &expr.attrs,
+        Expr::Loop(expr) => &expr.attrs,
+        Expr::Macro(expr) => &expr.attrs,
+        Expr::Match(expr) => &expr.attrs,
+        Expr::MethodCall(expr) => &expr.attrs,
+        Expr::Paren(expr) => &expr.attrs,
+        Expr::Return(expr) => &expr.attrs,
+        Expr::Try(expr) => &expr.attrs,
+        Expr::Tuple(expr) => &expr.attrs,
+        Expr::Unary(expr) => &expr.attrs,
+        Expr::Unsafe(expr) => &expr.attrs,
+        Expr::While(expr) => &expr.attrs,
+        _ => &[],
+    }
 }
 
 /// An item's identifier as a segment of the item path, without `r#`.
 fn segment(ident: &Ident) -> Vec<String> {
     vec![ident.unraw().to_string()]
+}
+
+/// `Self`, as an impl or a trait `owner` brings it into scope.
+fn self_type(owner: &str) -> Local {
+    Local { name: "Self".to_owned(), kind: LocalKind::SelfType, owner: owner.to_owned() }
 }
 
 impl<'ast> Visit<'ast> for Walker {
@@ -302,6 +431,8 @@ impl<'ast> Visit<'ast> for Walker {
     fn visit_item(&mut self, item: &'ast Item) {
         if self.depth == 0 {
             self.declare(item);
+        } else {
+            self.declare_local(item);
         }
         match item {
             Item::Verbatim(tokens) => self.scan_trees(tokens),
@@ -311,8 +442,8 @@ impl<'ast> Visit<'ast> for Walker {
 
     fn visit_item_mod(&mut self, module: &'ast ItemMod) {
         let Some((_, items)): &Option<(syn::token::Brace, Vec<Item>)> = &module.content else { return };
-        let (item, depth, scope): (Vec<String>, usize, usize) =
-            (std::mem::take(&mut self.item), self.depth, self.scope);
+        let (item, depth, scope, chain): (Vec<String>, usize, usize, Vec<usize>) =
+            (std::mem::take(&mut self.item), self.depth, self.scope, std::mem::take(&mut self.chain));
         let cfg_count: usize = self.cfgs.len();
         self.module.push(module.ident.unraw().to_string());
         self.cfgs.extend(cfgs(&module.attrs));
@@ -321,60 +452,90 @@ impl<'ast> Visit<'ast> for Walker {
         items.iter().for_each(|item: &Item| self.visit_item(item));
         self.module.pop();
         self.cfgs.truncate(cfg_count);
-        (self.item, self.depth, self.scope) = (item, depth, scope);
+        (self.item, self.depth, self.scope, self.chain) = (item, depth, scope, chain);
     }
 
     fn visit_item_fn(&mut self, function: &'ast ItemFn) {
-        self.within(segment(&function.sig.ident), &function.attrs, |walker: &mut Walker| {
+        let owner: String = format!("fn {}", function.sig.ident.unraw());
+        let locals: Vec<Local> = parameters(&function.sig.generics, &owner);
+        self.within(segment(&function.sig.ident), &function.attrs, owner, locals, |walker: &mut Walker| {
             visit::visit_item_fn(walker, function)
         });
     }
 
     fn visit_item_const(&mut self, item: &'ast ItemConst) {
-        self.within(segment(&item.ident), &item.attrs, |walker: &mut Walker| visit::visit_item_const(walker, item));
+        let owner: String = format!("const {}", item.ident.unraw());
+        let locals: Vec<Local> = parameters(&item.generics, &owner);
+        self.within(segment(&item.ident), &item.attrs, owner, locals, |walker: &mut Walker| {
+            visit::visit_item_const(walker, item)
+        });
     }
 
     fn visit_item_static(&mut self, item: &'ast ItemStatic) {
-        self.within(segment(&item.ident), &item.attrs, |walker: &mut Walker| visit::visit_item_static(walker, item));
+        let owner: String = format!("static {}", item.ident.unraw());
+        self.within(segment(&item.ident), &item.attrs, owner, Vec::new(), |walker: &mut Walker| {
+            visit::visit_item_static(walker, item)
+        });
     }
 
     fn visit_item_impl(&mut self, item: &'ast ItemImpl) {
         let path: Vec<String> = naming::impl_path(item);
-        self.within(path, &item.attrs, |walker: &mut Walker| visit::visit_item_impl(walker, item));
+        let mut header: TokenStream = TokenStream::new();
+        if let Some((name, _)) = &item.trait_ {
+            header.extend(quote::quote!(#name for));
+        }
+        item.self_ty.to_tokens(&mut header);
+        let owner: String = format!("impl {}", shown(&header));
+        let mut locals: Vec<Local> = parameters(&item.generics, &owner);
+        locals.push(self_type(&owner));
+        self.within(path, &item.attrs, owner, locals, |walker: &mut Walker| visit::visit_item_impl(walker, item));
     }
 
     fn visit_item_trait(&mut self, item: &'ast ItemTrait) {
-        self.within(segment(&item.ident), &item.attrs, |walker: &mut Walker| visit::visit_item_trait(walker, item));
+        let owner: String = format!("trait {}", item.ident.unraw());
+        let mut locals: Vec<Local> = parameters(&item.generics, &owner);
+        locals.push(self_type(&owner));
+        self.within(segment(&item.ident), &item.attrs, owner, locals, |walker: &mut Walker| {
+            visit::visit_item_trait(walker, item)
+        });
     }
 
     fn visit_impl_item_fn(&mut self, method: &'ast ImplItemFn) {
-        self.within(segment(&method.sig.ident), &method.attrs, |walker: &mut Walker| {
+        let owner: String = format!("fn {}", method.sig.ident.unraw());
+        let locals: Vec<Local> = parameters(&method.sig.generics, &owner);
+        self.within(segment(&method.sig.ident), &method.attrs, owner, locals, |walker: &mut Walker| {
             visit::visit_impl_item_fn(walker, method)
         });
     }
 
     fn visit_impl_item_const(&mut self, item: &'ast ImplItemConst) {
-        self.within(segment(&item.ident), &item.attrs, |walker: &mut Walker| {
+        let owner: String = format!("const {}", item.ident.unraw());
+        let locals: Vec<Local> = parameters(&item.generics, &owner);
+        self.within(segment(&item.ident), &item.attrs, owner, locals, |walker: &mut Walker| {
             visit::visit_impl_item_const(walker, item)
         });
     }
 
     fn visit_trait_item_fn(&mut self, method: &'ast TraitItemFn) {
-        self.within(segment(&method.sig.ident), &method.attrs, |walker: &mut Walker| {
+        let owner: String = format!("fn {}", method.sig.ident.unraw());
+        let locals: Vec<Local> = parameters(&method.sig.generics, &owner);
+        self.within(segment(&method.sig.ident), &method.attrs, owner, locals, |walker: &mut Walker| {
             visit::visit_trait_item_fn(walker, method)
         });
     }
 
     fn visit_trait_item_const(&mut self, item: &'ast TraitItemConst) {
-        self.within(segment(&item.ident), &item.attrs, |walker: &mut Walker| {
+        let owner: String = format!("const {}", item.ident.unraw());
+        let locals: Vec<Local> = parameters(&item.generics, &owner);
+        self.within(segment(&item.ident), &item.attrs, owner, locals, |walker: &mut Walker| {
             visit::visit_trait_item_const(walker, item)
         });
     }
 
-    fn visit_local(&mut self, local: &'ast Local) {
+    fn visit_local(&mut self, local: &'ast syn::Local) {
         if let Some(init) = &local.init
             && let Expr::Macro(call) = &*init.expr
-            && naming::is_node(&call.mac.path)
+            && naming::macro_of(&call.mac.path) == Some("node")
             && let Some((name, ty)) = naming::binding(&local.pat)
         {
             let named: Option<String> = ty.and_then(naming::named_type);
@@ -391,12 +552,13 @@ impl<'ast> Visit<'ast> for Walker {
     fn visit_expr(&mut self, expr: &'ast Expr) {
         match expr {
             Expr::Verbatim(tokens) => self.scan_trees(tokens),
-            _ => visit::visit_expr(self, expr),
+            _ => self.marked(expr_attrs(expr), |walker: &mut Walker| visit::visit_expr(walker, expr)),
         }
     }
 
     fn visit_macro(&mut self, call: &'ast Macro) {
-        let Some(last): Option<&syn::PathSegment> = call.path.segments.last() else { return };
-        self.call(&last.ident.to_string(), path_start(&call.path), &call.tokens);
+        let path: Vec<String> =
+            call.path.segments.iter().map(|segment: &syn::PathSegment| segment.ident.to_string()).collect();
+        self.call(call.path.leading_colon.is_some(), &path, path_start(&call.path), &call.tokens);
     }
 }

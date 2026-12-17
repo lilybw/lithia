@@ -86,7 +86,7 @@ async fn a_named_type_tells_its_name_route_and_sub_nodes() {
     assert!(rect.size.url().ends_with("shapes/rect/rect/size"), "{}", rect.size.url());
     assert_eq!(
         (*rect.size.h.get(), (*rect.label.get()).clone(), (*rect.label.upper.get()).clone()),
-        (4, "w2".to_owned(), "W2".to_owned())
+        (4, shapes::Label("w2".to_owned()), "W2".to_owned())
     );
     let size: shapes::rect::Size = board::size();
     lithia::flush().await;
@@ -96,10 +96,25 @@ async fn a_named_type_tells_its_name_route_and_sub_nodes() {
 
     let n: SourceNode<u32> = node!(2);
     let inside: DerivedNode<u32> = shapes::inside(&n);
+    let stocked: DerivedNode<u32> = shapes::Shop { base: 5 }.stocked(&n);
     lithia::flush().await;
-    assert_eq!(*inside.get(), 3);
+    assert_eq!((*inside.get(), *stocked.get()), (3, 7));
 
     let point: shapes::inner::Point = shapes::inner::point();
     assert_eq!((point.name(), *point.a.get()), ("Point", 1));
     assert!(point.url().ends_with("shapes::inner/point/point"), "{}", point.url());
+}
+
+#[lithia::test]
+async fn code_generic_over_generated_takes_a_named_sub_graph_and_an_unnamed_one_alike() {
+    let named: Pos = shapes::pos(1);
+    let unnamed = node!(x: 1u32, y: 2u32);
+    // The same caller, `route`, for both; an unnamed sub-graph answers by its struct's constants.
+    assert!(route(&named).ends_with("shapes/pos/pos"), "{}", route(&named));
+    assert!(
+        route(&unnamed)
+            .ends_with("/code_generic_over_generated_takes_a_named_sub_graph_and_an_unnamed_one_alike/unnamed")
+    );
+    assert_eq!(route(&unnamed.accessor()), route(&unnamed));
+    assert_eq!(route(&named.accessor()), route(&named));
 }

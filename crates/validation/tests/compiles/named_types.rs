@@ -25,6 +25,25 @@ pub mod forms {
         (fields, derived, later, source, fed)
     }
 
+    /// Named sub-graphs whose bodies end with a call of `()`, or never end, as a host-node of `()` may.
+    pub fn unit_ends(n: &SourceNode<u32>) -> (Logged, Endless) {
+        let n: SourceNode<u32> = n.clone();
+        let logged: Logged = node!(|n| (pub low: u32) {
+            emit { low: *n.get() };
+            log(*n.get())
+        });
+        let endless: Endless = node!((pub high: u32 { init: 0 }) async {
+            emit { high: 1 };
+            loop {
+                tokio::task::yield_now().await;
+            }
+        });
+        (logged, endless)
+    }
+
+    /// Takes a value and gives back `()`.
+    fn log(_: u32) {}
+
     /// Its type is defined only where the site is built: no such type as `Missing` is needed.
     #[cfg(any())]
     fn never() {
@@ -64,6 +83,8 @@ async fn main() {
     let _: (&Accessor<u32>, &DerivedNode<u32>, &Accessor<u32>) = (&view.w, &view.h, &view.r);
     let _: (&DerivedNode<u32>, &SourceNode<u32>, &SourceNode<u32>) = (&later.low, &source.low, &fed.low);
     let _ = derived;
+    let (logged, endless): (forms::Logged, forms::Endless) = forms::unit_ends(&n);
+    let _: (&DerivedNode<u32>, &SourceNode<u32>) = (&logged.low, &endless.high);
 
     let m: SourceNode<u32> = n.clone();
     let unnamed = node!(|m|: u64 (pub low: u32) { emit { low: *m.get() }; u64::from(*m.get()) });

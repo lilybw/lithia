@@ -23,14 +23,19 @@ pub fn hidden(pos: &Pos) -> u32 {
     *pos.hidden.get()
 }
 
-/// A node of fields whose fields hold sub-graphs of their own, one in a nested `node!`, one in a field's form.
+/// A label of this module, whose name a nested sub-graph's type takes too: `rect::Label`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Label(pub String);
+
+/// A node of fields whose fields hold sub-graphs of their own, one in a nested `node!`, one in a field's form;
+/// `label`'s own type is this module's `Label`, which the nested type `rect::Label` does not hide.
 pub fn rect() -> Rect {
     let rect: Rect = node!(
         pub w: u32 = 2,
         pub size: node!(pub w: u32 = 3, pub h: u32 = |w| *w.get() + 1, { disposed: MASK }),
-        pub label: |w|: String (pub upper: String) {
+        pub label: |w|: Label (pub upper: String) {
             emit { upper: format!("W{}", w.get()) };
-            format!("w{}", w.get())
+            Label(format!("w{}", w.get()))
         },
     );
     rect
@@ -40,8 +45,12 @@ pub fn rect() -> Rect {
 pub fn till(n: &SourceNode<u32>) -> Till {
     let n: SourceNode<u32> = n.clone();
     let till: Till = node!(|n|: u64 (pub coins: u32, pub r#high: bool) {
+        /// It's a hundred cents: rustc and the file's own reading print this `'` apart, and agree all the same.
+        fn cents(coins: u32) -> u64 {
+            u64::from(coins) * 100
+        }
         emit { coins: *n.get(), high: *n.get() > 10 };
-        u64::from(*n.get()) * 100
+        cents(*n.get())
     });
     till
 }
@@ -61,6 +70,24 @@ pub fn inside(n: &SourceNode<u32>) -> DerivedNode<u32> {
         let made: Made = node!(pub a: u32 = 1);
         *made.a.get() + *n.get()
     })
+}
+
+/// A shop, whose method names a sub-graph inside a node's body that captures `self`.
+#[derive(Clone)]
+pub struct Shop {
+    /// What each stock starts at.
+    pub base: u32,
+}
+
+impl Shop {
+    /// The body renames `self` in the call nested in it, which is still the call its file has.
+    pub fn stocked(&self, n: &SourceNode<u32>) -> DerivedNode<u32> {
+        let n: SourceNode<u32> = n.clone();
+        node!(|n| {
+            let stock: Stock = node!(pub a: u32 = self.base);
+            *stock.a.get() + *n.get()
+        })
+    }
 }
 
 /// A module of its own, whose sites its own `types!()` names.

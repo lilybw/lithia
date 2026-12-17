@@ -108,6 +108,9 @@ fn parsing_refuses_what_no_form_can_hold() {
         ("(a, a) { }", "output `a` is named twice"),
         ("(a { init: 0, init: 1 }) { }", "`init` is not an output's option here"),
         ("x: 0, x: 1", "field `x` is named twice"),
+        // A raw name is the name without `r#`, as a struct's field is.
+        ("(r#high, high) { }", "output `high` is named twice"),
+        ("r#x: 0, x: 1", "field `x` is named twice"),
         ("0, (1, 2)", "expected options in braces, `{ name: value, … }`"),
         ("0, { equals: f }, 1", "options come last, in one group in braces"),
         ("0, { equals: f }, { no_equals }", "options come last, in one group in braces"),
@@ -360,7 +363,12 @@ fn nested_types_are_named_by_their_field_and_module() {
     );
     assert_eq!([module("Type"), module("Crate"), module("Self_")], ["r#type", "crate_", "self_"]);
     let field: Ident = syn::parse_str("r#inner_size").expect("an identifier");
-    assert_eq!(crate::nested_name(&field).to_string(), "InnerSize");
+    assert_eq!(crate::nested_name(&field).expect("a name").to_string(), "InnerSize");
+    let none = |name: &str| -> String {
+        crate::nested_name(&syn::parse_str(name).expect("an identifier")).expect_err("no type name")
+    };
+    assert_eq!(none("self_"), "`self_` is `Self` in PascalCase, which Rust reserves");
+    assert_eq!(none("__"), "`__` is empty in PascalCase");
 }
 
 #[test]

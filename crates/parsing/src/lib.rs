@@ -14,9 +14,9 @@ mod site;
 mod tests;
 
 pub use hosted::{DepPath, FieldSpec, Hosted, NO_VISIBILITY, OutputSpec, PARAM};
-pub use layout::{Layout, Role, Sub, module_name, nested_name, role_of, with_type};
+pub use layout::{Layout, Role, Sub, module_name, nested_name, role_of, with_option, with_type};
 pub use parse::{Form, NodeInput, OptionArg, is_internal, ungrouped};
 pub use site::{
-    Binding, Collision, FileSites, Named, Naming, NotFound, Position, Rival, Site, collisions, file_sites, locate,
-    module_sites,
+    Binding, Collision, FileSites, Local, LocalKind, Mismatch, Named, Naming, NotFound, Placement, Position, Rival,
+    Site, built_together, collisions, file_sites, locate, module_sites, pascal,
 };

@@ -88,7 +88,7 @@ pub mod __private {
     pub use crate::graph::outputs::{Out, OutputDecl, emit, output_decl};
     pub use crate::handles::NodeHandle;
     pub use crate::handles::sealed::Sealed;
-    pub use crate::named::{Modify, Scope, Untyped, Update, read_only_clone};
+    pub use crate::named::{Modify, Scope, UnitHost, Untyped, Update, read_only_clone, unit_host};
     pub use crate::options::{
         EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, layer, no_implicit,
     };

@@ -13,8 +13,7 @@ mod walk;
 use std::fmt;
 
 pub use cache::file_sites;
-pub(crate) use naming::pascal;
-pub use naming::{Named, Naming};
+pub use naming::{Mismatch, Named, Naming, built_together, pascal};
 
 /// A position in a file, counted from 1 in lines and in characters, as `proc_macro::Span` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -59,21 +58,48 @@ pub struct Site {
     /// Whether the call makes a sub-graph, which has a name and a type; a leaf has neither, and its
     /// annotation, as in `let n: Count = node!(0)`, names a type declared elsewhere.
     pub sub_graph: bool,
+    /// The names its enclosing items bring into scope, which a type defined at module level cannot name.
+    pub locals: Vec<Local>,
 }
 
-/// What else takes a colliding site's name.
+/// A name an enclosing item brings into a site's scope: a generic parameter, `Self`, or a type
+/// declared in the item's body (spec §4.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Local {
+    /// The name as written, without `r#`: `T`, `'a`, `N`, `Self` or a type's.
+    pub name: String,
+    /// How the item brings it in.
+    pub kind: LocalKind,
+    /// The item, as `fn make`, `impl Wrap<T>` or `trait Shape`.
+    pub owner: String,
+}
+
+/// How an item brings a name into scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalKind {
+    /// A generic parameter: a type's, a lifetime's or a const's.
+    Parameter,
+    /// `Self`, in an impl or a trait.
+    SelfType,
+    /// A type the item's body declares.
+    Item,
+}
+
+/// What else takes a colliding site's name or route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rival {
-    /// An earlier site in the same module.
+    /// An earlier named site of the same module, of the same name.
     Site(Position),
     /// An item the module declares, by the position of its name.
     Item(Position),
+    /// An earlier site of the same module, of the same route.
+    Route(Position),
 }
 
-/// A name that two places in one module take, which `types!()` reports as an error.
+/// A name or route that two places in one module take, which `types!()` reports as an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Collision {
-    /// The name both take.
+    /// The name both take, or, for `Rival::Route`, the route.
     pub name: String,
     /// The site that takes it.
     pub site: Position,
@@ -104,11 +130,23 @@ impl fmt::Display for NotFound {
 
 impl std::error::Error for NotFound {}
 
-/// A `types!()` call, and the inline modules around it.
+/// A `types!()` call, the inline modules around it, and how many items it stands inside.
 #[derive(Debug)]
 struct Call {
     position: Position,
     module: Vec<String>,
+    depth: usize,
+}
+
+/// Where a `types!()` call stands, which decides whether it defines its module's types (spec §4.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// Among its module's items, its first call there: it defines the module's types.
+    First,
+    /// Inside an item: a function's body, an impl, a trait or a `const`.
+    InItem,
+    /// Among its module's items, after the module's first call, which stands at this position.
+    Again(Position),
 }
 
 /// A name a module declares in the type namespace: an item, a module or an import.
@@ -152,21 +190,40 @@ impl FileSites {
         Ok(self.sites.iter().filter(|site: &&Site| site.module == module).cloned().collect())
     }
 
-    /// The names taken twice in the module of the `types!()` call at `line` and `column`; only a call
-    /// that makes a sub-graph takes a name.
+    /// The names and routes taken twice in the module of the `types!()` call at `line` and `column`;
+    /// only a call that makes a sub-graph takes either.
     pub fn collisions(&self, line: usize, column: usize) -> Result<Vec<Collision>, NotFound> {
         let module: &[String] = self.module_at(line, column)?;
         Ok(naming::collisions(&self.graphs(module), &self.declared_in(module)))
     }
 
     /// The named sites of the module of the `types!()` call at `line` and `column` that it defines a
-    /// type for: each that makes a sub-graph and whose name nothing before it takes, in order.
+    /// type for: each that makes a sub-graph and collides with nothing before it, in order.
     pub fn named_sites(&self, line: usize, column: usize) -> Result<Vec<Site>, NotFound> {
         let module: &[String] = self.module_at(line, column)?;
         let graphs: Vec<Site> = self.graphs(module);
-        let declared: Vec<&Declared> = self.declared_in(module);
-        let free = |site: &&Site| -> bool { naming::taken(site, &graphs, &declared).is_none() };
-        Ok(graphs.iter().filter(|site: &&Site| site.named.is_some()).filter(free).cloned().collect())
+        let taken: Vec<Position> = naming::collisions(&graphs, &self.declared_in(module))
+            .iter()
+            .map(|collision: &Collision| collision.site)
+            .collect();
+        let free = |site: &&Site| -> bool { site.named.is_some() && !taken.contains(&site.position) };
+        Ok(graphs.iter().filter(free).cloned().collect())
+    }
+
+    /// Where the `types!()` call at `line` and `column` stands: first among its module's items, inside
+    /// an item, or after the module's first call.
+    pub fn placement(&self, line: usize, column: usize) -> Result<Placement, NotFound> {
+        let at: Position = Position { line, column };
+        let call: &Call = self.calls.iter().find(|call: &&Call| call.position == at).ok_or(NotFound::NoCall)?;
+        if call.depth > 0 {
+            return Ok(Placement::InItem);
+        }
+        let first: Option<&Call> =
+            self.calls.iter().find(|other: &&Call| other.module == call.module && other.depth == 0);
+        Ok(match first {
+            Some(first) if first.position != at => Placement::Again(first.position),
+            _ => Placement::First,
+        })
     }
 
     /// Where the module of the `types!()` call at `line` and `column` declares `name` in the type
@@ -185,14 +242,17 @@ impl FileSites {
         Ok(found.map(|declared: &Declared| declared.position))
     }
 
-    /// Whether `module` calls `types!()`, which defines the types its named sites take.
+    /// Whether `module` calls `types!()` among its items, which defines the types its named sites take.
     pub fn declares_types(&self, module: &[String]) -> bool {
-        self.calls.iter().any(|call: &Call| call.module == module)
+        self.calls.iter().any(|call: &Call| call.module == module && call.depth == 0)
     }
 
-    /// What takes `site`'s name before it, if `site` is named: an item of its module, or an earlier named site.
+    /// What `site` collides with, as `collisions` reports it: an item of its module or an earlier
+    /// named site of its name, or an earlier site of its route.
     pub fn taken(&self, site: &Site) -> Option<Rival> {
-        naming::taken(site, &self.graphs(&site.module), &self.declared_in(&site.module))
+        let collisions: Vec<Collision> =
+            naming::collisions(&self.graphs(&site.module), &self.declared_in(&site.module));
+        collisions.into_iter().find(|collision: &Collision| collision.site == site.position).map(|c: Collision| c.rival)
     }
 
     /// The sites of `module` that make a sub-graph, in order.

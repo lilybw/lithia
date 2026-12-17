@@ -45,7 +45,12 @@ const TYPES: &str = r#"
 lithia::types!();
 
 fn make(start: u32) -> Pos {
-    let pos: Pos = node!(pub x: u32 = start, y: u32 = |x| *x.get() * 2, size: node!(pub w: u32 = 3));
+    let pos: Pos = node!(
+        pub x: u32 = start,
+        y: u32 = |x| *x.get() * 2,
+        size: node!(pub w: u32 = 3, inner: node!(d: u8 = 1)),
+        label: |x|: Label (upper: String) { emit { upper: String::new() }; Label }
+    );
     pos
 }
 
@@ -69,7 +74,7 @@ fn matches(name: &str, text: &str, overwrite: bool) -> bool {
 fn expansions_match_their_snapshots() {
     let overwrite: bool = std::env::var("LITHIA_SNAPSHOTS").is_ok_and(|mode: String| mode == "overwrite");
     let mut stale: Vec<&str> = Vec::new();
-    type Naming = fn(&str) -> lithia_parsing::Naming;
+    type Naming = crate::node::NameOf;
     let mut cases: Vec<(&(&str, &str), Naming)> =
         CASES.iter().map(|case: &(&str, &str)| (case, crate::node::fixed_naming as Naming)).collect();
     cases.extend(NAMED.iter().map(|case: &(&str, &str)| (case, crate::node::named_naming as Naming)));
@@ -82,7 +87,9 @@ fn expansions_match_their_snapshots() {
     }
     let sites: lithia_parsing::FileSites = lithia_parsing::FileSites::parse(TYPES).expect("the file parses");
     let at: usize = TYPES.lines().position(|line: &str| line.contains("types!")).expect("a types!() call") + 1;
-    let expansion: String = pretty(crate::types::of_sites(&sites, "src/shapes.rs", at, 1));
+    // What `types!()` defines is items, which prettyplease prints as rustfmt would.
+    let items: syn::File = syn::parse2(crate::types::of_sites(&sites, "src/shapes.rs", at, 1)).expect("items");
+    let expansion: String = prettyplease::unparse(&items);
     if !matches("types", &format!("// lithia::types!() in{TYPES}\n{expansion}"), overwrite) {
         stale.push("types");
     }

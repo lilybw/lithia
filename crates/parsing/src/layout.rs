@@ -100,9 +100,15 @@ pub fn role_of(form: &TokenStream) -> Role {
     }
 }
 
-/// The name of a nested sub-graph's type, its field's name in PascalCase: `size` is `Size`.
-pub fn nested_name(field: &Ident) -> Ident {
-    Ident::new(&crate::site::pascal(&field.unraw().to_string()), field.span())
+/// The name of a nested sub-graph's type, its field's name in PascalCase: `size` is `Size`; why it
+/// has none where that is empty, as for `__`, or `Self`, as for `self_`.
+pub fn nested_name(field: &Ident) -> Result<Ident, String> {
+    let name: String = crate::site::pascal(&field.unraw().to_string());
+    match name.as_str() {
+        "" => Err(format!("`{}` is empty in PascalCase", field.unraw())),
+        "Self" => Err(format!("`{}` is `Self` in PascalCase, which Rust reserves", field.unraw())),
+        _ => Ok(Ident::new(&name, field.span())),
+    }
 }
 
 /// The module that holds a named type's nested types, its name in snake_case: `Pos` is `pos`,
@@ -136,8 +142,13 @@ pub fn module_name(ty: &str) -> Ident {
 /// `tokens`, a `node!` input, with the hidden option `__type: path` added to its options, so the
 /// `node!` it is given to builds the named type at `path` (spec §4.3).
 pub fn with_type(tokens: TokenStream, path: &TokenStream) -> TokenStream {
+    with_option(tokens, quote::quote!(__type: #path))
+}
+
+/// `tokens`, a `node!` input, with `option`, as `name: value`, first among its options (spec §3.2).
+/// `with_option(quote!(a: 1), quote!(__layer: l))` is `a: 1, { __layer: l }`.
+pub fn with_option(tokens: TokenStream, option: TokenStream) -> TokenStream {
     let mut trees: Vec<TokenTree> = tokens.into_iter().collect();
-    let option: TokenStream = quote::quote!(__type: #path);
     let len: usize = trees.len();
     // A group in braces after a comma, last, is the options' group, as `node!` reads it (spec §3.2).
     if let [.., TokenTree::Punct(comma), TokenTree::Group(group)] = trees.as_slice()

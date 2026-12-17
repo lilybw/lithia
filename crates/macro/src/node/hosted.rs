@@ -377,7 +377,7 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], t
     let naming: &Naming = match target {
         Target::Local(naming) => naming,
         // Its fields are the type's, so a value of another handle is rustc's mismatch at the field.
-        Target::Named(path) => return quote!(#path { #(#names: #values,)* __lithia_host: __lithia_host }),
+        Target::Named { path, .. } => return quote!(#path { #(#names: #values,)* __lithia_host: __lithia_host }),
     };
     let params: Vec<Ident> = (0..names.len()).map(|i: usize| format_ident!("__lithia_T{}", i)).collect();
     let handle: TokenStream =
@@ -471,6 +471,9 @@ pub(super) fn expand_source_host(
     let tokens: TokenStream = out_tokens(outputs);
     let decls: TokenStream = declarations(outputs, &never, false);
     let sub_graph: TokenStream = output_sub_graph(outputs, true, target);
+    if target.unit_host() {
+        unit_tail(&mut body.stmts);
+    }
     let stmts: &[syn::Stmt] = &body.stmts;
     // A named type's source host-node holds `()`, which its body's value must be (spec §4.3).
     let ty: TokenStream = if target.is_named() { quote!(-> ()) } else { TokenStream::new() };
@@ -483,15 +486,36 @@ pub(super) fn expand_source_host(
 }
 
 /// Expands a node of fields: each field `node!(value)` in order, seeing those before it, and a host-node of
-/// `()` holding the node's options (spec §3.7); a named type's nested sub-graph is given its type's path (spec §4.3).
-pub(super) fn expand_fields(fields: &[FieldSpec], site: &TokenStream, chains: &Chains, target: &Target) -> TokenStream {
+/// `()` holding the node's options (spec §3.7); a nested sub-graph is given its type or its naming (spec §4.3).
+pub(super) fn expand_fields(
+    fields: &[FieldSpec],
+    site: &TokenStream,
+    chains: &Chains,
+    target: &Target,
+) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
+    let mut errors: Option<syn::Error> = None;
     let lets: Vec<TokenStream> = fields
         .iter()
         .map(|field: &FieldSpec| -> TokenStream {
             let name: &Ident = &field.name;
             let nested: Option<TokenStream> = match (target, role_of(&field.form)) {
-                (Target::Named(path), Role::Graph(tokens)) => Some(with_type(tokens, &nested_path(path, name))),
+                (Target::Named { path, .. }, Role::Graph(tokens)) => match nested_path(path, name) {
+                    Ok(nested) => Some(with_type(tokens, &nested)),
+                    Err(why) => {
+                        let message: String =
+                            format!("this sub-graph has no type of its own: {why}; name the field apart");
+                        combine(&mut errors, syn::Error::new_spanned(name, message));
+                        None
+                    }
+                },
+                (Target::Local(naming), Role::Graph(tokens)) => {
+                    let Naming { name: outer, route, .. }: &Naming = naming;
+                    let field_name: String = name.unraw().to_string();
+                    let nested_name: String = format!("{outer}{}", lithia_parsing::pascal(&field_name));
+                    let nested_route: String = format!("{route}/{field_name}");
+                    Some(with_option(tokens, quote!(__name: (#nested_name, #nested_route))))
+                }
                 _ => None,
             };
             let form: &TokenStream = nested.as_ref().unwrap_or(&field.form);
@@ -509,21 +533,24 @@ pub(super) fn expand_fields(fields: &[FieldSpec], site: &TokenStream, chains: &C
     let vis: Vec<&Visibility> = fields.iter().map(|field: &FieldSpec| &field.vis).collect();
     let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
     let values: Vec<TokenStream> = names.iter().map(|name: &&Ident| quote!(#name)).collect();
+    if let Some(errors) = errors {
+        return Err(errors);
+    }
     let sub_graph: TokenStream = sub_graph_of(&vis, &names, &values, target);
-    quote! {{
+    Ok(quote! {{
         #site
         #(#lets)*
         let __lithia_host = ::lithia::__private::source(&__LITHIA_SITE, (), #options);
         #sub_graph
-    }}
+    }})
 }
 
 /// The path of the type nested in the named type at `outer` for its field `field`: the type's module,
 /// its name in snake_case, then the field's name in PascalCase; `Pos`'s `size` is `pos::Size` (spec §4.3).
-pub(super) fn nested_path(outer: &syn::Path, field: &Ident) -> TokenStream {
+pub(super) fn nested_path(outer: &syn::Path, field: &Ident) -> Result<TokenStream, String> {
     let mut segments: Vec<&Ident> = outer.segments.iter().map(|segment: &syn::PathSegment| &segment.ident).collect();
     let last: Option<&Ident> = segments.pop();
     let module: Option<Ident> = last.map(|last: &Ident| module_name(&last.unraw().to_string()));
-    let nested: Ident = nested_name(field);
-    quote!(#(#segments::)* #module::#nested)
+    let nested: Ident = nested_name(field)?;
+    Ok(quote!(#(#segments::)* #module::#nested))
 }

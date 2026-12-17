@@ -10,7 +10,7 @@ use syn::{
     Expr, GenericArgument, ItemImpl, Lit, Pat, PatIdent, PatType, Path, PathArguments, Stmt, Type, TypeParamBound,
 };
 
-use super::{Binding, Collision, Declared, Position, Rival, Site};
+use super::{Binding, Collision, Declared, Local, Position, Rival, Site};
 use crate::NodeInput;
 
 /// A site as the walk finds it, before its ordinal is counted.
@@ -25,11 +25,25 @@ pub(super) struct Found {
     pub(super) named: Option<String>,
     pub(super) cfgs: Vec<String>,
     pub(super) tokens: String,
+    pub(super) locals: Vec<Local>,
 }
 
-/// Whether a macro path calls `node!`: it ends in `node`.
-pub(super) fn is_node(path: &Path) -> bool {
-    path.segments.last().is_some_and(|segment: &syn::PathSegment| segment.ident == "node")
+/// Which of lithia's macros a path of `segments` calls, `::` before them if `leading`: `node` or `types`,
+/// written bare, as `lithia::node` or as `::lithia::node`; any other path calls neither.
+pub(super) fn lithia_macro(leading: bool, segments: &[String]) -> Option<&'static str> {
+    let name: &str = match segments {
+        [name] if !leading => name,
+        [krate, name] if krate == "lithia" => name,
+        _ => return None,
+    };
+    ["node", "types"].into_iter().find(|known: &&str| *known == name)
+}
+
+/// Which of lithia's macros a macro path calls, as `lithia_macro` reads it.
+pub(super) fn macro_of(path: &Path) -> Option<&'static str> {
+    let segments: Vec<String> =
+        path.segments.iter().map(|segment: &syn::PathSegment| segment.ident.to_string()).collect();
+    lithia_macro(path.leading_colon.is_some(), &segments)
 }
 
 /// The identifier a `let` binds and its annotation, where its pattern is `x` or `mut x`.
@@ -235,33 +249,36 @@ fn spell_ident(ident: Option<&syn::Ident>, out: &mut String) {
     }
 }
 
-/// Counts each item's repeated bindings and unbound sites, in the order they are written.
+/// A site counted already: its `cfg`s and its ordinal.
+type Numbered = (Vec<String>, usize);
+
+/// Counts each item's repeated bindings and unbound sites: one more than the greatest earlier ordinal built
+/// together, so alternatives under `#[cfg(p)]` and `#[cfg(not(p))]` take one ordinal on every platform.
 pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
     found.sort_by_key(|found: &Found| found.position);
-    let mut unbound: HashMap<usize, usize> = HashMap::new();
-    let mut bound: HashMap<(usize, String), usize> = HashMap::new();
+    let mut earlier: HashMap<(usize, Option<String>), Vec<Numbered>> = HashMap::new();
     let mut sites: Vec<Site> = Vec::with_capacity(found.len());
-    for Found { position, module, item, scope, bound: name, named, cfgs, tokens } in found {
+    for Found { position, module, item, scope, bound: name, named, cfgs, tokens, locals } in found {
+        let before: &mut Vec<Numbered> = earlier.entry((scope, name.clone())).or_default();
+        let ordinal: usize = 1 + before
+            .iter()
+            .filter(|(other, _): &&Numbered| built_together(other, &cfgs))
+            .map(|(_, ordinal): &Numbered| *ordinal)
+            .max()
+            .unwrap_or(0);
+        before.push((cfgs.clone(), ordinal));
         let binding: Binding = match name {
-            Some(name) => {
-                let ordinal: &mut usize = bound.entry((scope, pascal(&name))).or_insert(0);
-                *ordinal += 1;
-                Binding::Let { name, ordinal: *ordinal }
-            }
-            None => {
-                let ordinal: &mut usize = unbound.entry(scope).or_insert(0);
-                *ordinal += 1;
-                Binding::Unbound(*ordinal)
-            }
+            Some(name) => Binding::Let { name, ordinal },
+            None => Binding::Unbound(ordinal),
         };
         let sub_graph: bool = syn::parse_str::<NodeInput>(&tokens).is_ok_and(|input: NodeInput| input.hosted.is_some());
-        sites.push(Site { position, module, item, binding, named, cfgs, tokens, sub_graph });
+        sites.push(Site { position, module, item, binding, named, cfgs, tokens, sub_graph, locals });
     }
     sites
 }
 
 /// A snake_case, SCREAMING_CASE or PascalCase identifier in PascalCase: `make_store` is `MakeStore`.
-pub(crate) fn pascal(word: &str) -> String {
+pub fn pascal(word: &str) -> String {
     let mut pascal: String = String::new();
     for part in word.strip_prefix("r#").unwrap_or(word).split('_') {
         let shouted: bool = !part.chars().any(char::is_lowercase);
@@ -308,16 +325,58 @@ impl Site {
         format!("{item}/{binding}")
     }
 
-    /// Whether the site's tokens are `tokens`, a macro's input as it prints, whitespace aside.
+    /// Whether the site's tokens are `tokens`, a macro's input as rustc prints it, whitespace aside; a doc
+    /// comment however printed and `self` renamed `__self` by a body around the call change nothing.
     pub fn written_as(&self, tokens: &str) -> bool {
-        let tight = |text: &'_ str| -> String { text.chars().filter(|c: &char| !c.is_whitespace()).collect() };
-        tight(&self.tokens) == tight(tokens)
+        let relexed: String = super::walk::relexed(tokens).unwrap_or_else(|| tokens.to_owned());
+        comparable(&self.tokens) == comparable(&relexed)
     }
 
     /// The call's input, parsed; `None` if it does not parse, which its `node!` reports.
     pub fn input(&self) -> Option<NodeInput> {
         syn::parse_str(&self.tokens).ok()
     }
+}
+
+/// `tokens`, as proc-macro2's fallback prints them, without whitespace, `\'` as `'`, which a doc attribute
+/// may escape, and `__self` as `self`, which a `node!` body renames in the calls nested in it.
+fn comparable(tokens: &str) -> String {
+    let mut out: String = String::with_capacity(tokens.len());
+    let chars: Vec<char> = tokens.chars().collect();
+    let ident = |c: char| -> bool { c == '_' || c.is_alphanumeric() };
+    let mut at: usize = 0;
+    while at < chars.len() {
+        let c: char = chars[at];
+        if c.is_whitespace() {
+            at += 1;
+        } else if c == '\\' && chars.get(at + 1) == Some(&'\'') {
+            out.push('\'');
+            at += 2;
+        } else if c == '\\' {
+            // An escape's second character is never the start of one.
+            out.push(c);
+            out.extend(chars.get(at + 1));
+            at += 2;
+        } else if chars[at..].starts_with(&['_', '_', 's', 'e', 'l', 'f'])
+            && (at == 0 || !ident(chars[at - 1]))
+            && chars.get(at + 6).is_none_or(|next: &char| !ident(*next))
+        {
+            out.push_str("self");
+            at += 6;
+        } else {
+            out.push(c);
+            at += 1;
+        }
+    }
+    out
+}
+
+/// A named site whose call's tokens are not the file's at its position, which `node!` reports rather
+/// than build the sub-graph unnamed (spec §4.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mismatch {
+    /// The type the site's `let` names.
+    pub name: String,
 }
 
 /// What a `node!` call's sub-graph type is known by: its name, and its route below its module (spec §4.3).
@@ -360,71 +419,79 @@ impl Naming {
         Naming { route: format!("_/{name}"), name, named: None }
     }
 
-    /// Names the call at `line` and `column` of `file`, whose input prints as `tokens`; falls back without error.
-    /// `Naming::of_call(None, 3, 9, "5")` is `Naming::fallback(3, 9)`.
-    pub fn of_call(file: Option<&std::path::Path>, line: usize, column: usize, tokens: &str) -> Naming {
+    /// Names the call at `line` and `column` of `file`, whose input prints as `tokens`; falls back, except
+    /// for a named site whose tokens differ. `Naming::of_call(None, 3, 9, "5")` is `Ok(Naming::fallback(3, 9))`.
+    pub fn of_call(
+        file: Option<&std::path::Path>,
+        line: usize,
+        column: usize,
+        tokens: &str,
+    ) -> Result<Naming, Mismatch> {
         // The fallback, in one place. The call's site is read from its file, by the position its span
         // gives, and taken only if its tokens are the macro's own input. Anything else falls back:
         // a file the compiler names but cannot be read (rust-analyzer, a remapped path), a file that
         // does not parse, a position no call of the file starts at (a call `macro_rules!` or another
-        // macro writes, a field's form, which its sub-graph's own `node!` reads), and a call whose
-        // tokens differ from the site's (`include!`, a doctest's shifted lines, a body that rewrote a
-        // nested call's tokens). A fallback is never an error.
+        // macro writes), and a call whose tokens differ from the site's (`include!`, a doctest's
+        // shifted lines, a macro around the call that rewrote its tokens). Only the last is an error,
+        // and only at a named site, whose type would otherwise go unbuilt while its `let` names it.
         let sites: Option<std::sync::Arc<super::FileSites>> =
             file.and_then(|file: &std::path::Path| super::file_sites(file).ok());
         let found: Option<Site> =
             sites.as_ref().and_then(|sites: &std::sync::Arc<super::FileSites>| sites.locate(line, column).ok());
         match (sites, found) {
-            (Some(sites), Some(site)) if site.written_as(tokens) => Naming::of(&sites, &site),
-            _ => Naming::fallback(line, column),
+            (Some(sites), Some(site)) if site.written_as(tokens) => Ok(Naming::of(&sites, &site)),
+            (Some(_), Some(Site { named: Some(name), sub_graph: true, .. })) => Err(Mismatch { name }),
+            _ => Ok(Naming::fallback(line, column)),
         }
     }
 }
 
-/// Whether two places are built together wherever the one with fewer `cfg`s is: one's include the other's.
-pub(super) fn built_together(a: &[String], b: &[String]) -> bool {
-    a.iter().all(|cfg: &String| b.contains(cfg)) || b.iter().all(|cfg: &String| a.contains(cfg))
+/// Whether two places of `cfgs` as `Site::cfgs` holds them are built together: they are, unless one
+/// carries `#[cfg(p)]` and the other `#[cfg(not(p))]`, `p` written alike; `cfg(unix)` and `cfg(test)` are.
+pub fn built_together(a: &[String], b: &[String]) -> bool {
+    !a.iter().any(|x: &String| b.iter().any(|y: &String| negates(x, y) || negates(y, x)))
 }
 
-/// What takes a named site's name before it: an item the module declares, or an earlier named site of
-/// the module built together with it; `sites` are the module's sub-graph sites, in order.
-pub(super) fn taken(site: &Site, sites: &[Site], declared: &[&Declared]) -> Option<Rival> {
-    let name: &String = site.named.as_ref()?;
-    let item: Option<Rival> = declared
-        .iter()
-        .find(|item: &&&Declared| item.name == *name && built_together(&item.cfgs, &site.cfgs))
-        .map(|item: &&Declared| Rival::Item(item.position));
-    item.or_else(|| {
-        sites
-            .iter()
-            .take_while(|other: &&Site| other.position < site.position)
-            .find(|other: &&Site| other.named.as_ref() == Some(name) && built_together(&other.cfgs, &site.cfgs))
-            .map(|other: &Site| Rival::Site(other.position))
-    })
+/// Whether the `cfg` attribute `other` is `#[cfg(not(p))]` for `cfg`'s `#[cfg(p)]`, as the walk prints them.
+fn negates(cfg: &str, other: &str) -> bool {
+    let predicate = |cfg: &'_ str| -> Option<String> {
+        cfg.strip_prefix("#[cfg(")?.strip_suffix(")]").map(|text: &str| text.trim().to_owned())
+    };
+    let (Some(p), Some(q)) = (predicate(cfg), predicate(other)) else { return false };
+    let inner: Option<&str> = q
+        .strip_prefix("not")
+        .map(str::trim_start)
+        .and_then(|rest: &str| rest.strip_prefix('(').and_then(|rest: &str| rest.strip_suffix(')')).map(str::trim));
+    inner == Some(p.as_str())
 }
 
-/// Each site of one module whose name an earlier site takes, or, for a named site, an item the module
-/// declares; `sites` are the module's sub-graph sites, as only a sub-graph has a name.
+/// Each sub-graph site of one module that collides with an earlier one built together with it, by route,
+/// or, named, by name or with an item of its name; an unnamed site's name is no type, only its `NAME`.
 pub(super) fn collisions(sites: &[Site], declared: &[&Declared]) -> Vec<Collision> {
-    let names: Vec<String> = sites.iter().map(Site::name).collect();
+    let routes: Vec<String> = sites.iter().map(Site::url).collect();
     let mut collisions: Vec<Collision> = Vec::new();
     for (at, site) in sites.iter().enumerate() {
-        let name: &String = &names[at];
-        let earlier: Option<&Site> = sites[..at]
+        let together = |other: &Site| -> bool { built_together(&other.cfgs, &site.cfgs) };
+        let route: Option<Rival> = sites[..at]
             .iter()
-            .zip(&names)
-            .find(|(other, other_name): &(&Site, &String)| {
-                *other_name == name && built_together(&other.cfgs, &site.cfgs)
-            })
-            .map(|(other, _): (&Site, &String)| other);
-        let rival: Option<Rival> = match earlier {
-            Some(other) => Some(Rival::Site(other.position)),
-            None if site.named.is_some() => declared
+            .zip(&routes)
+            .find(|(other, route): &(&Site, &String)| **route == routes[at] && together(other))
+            .map(|(other, _): (&Site, &String)| Rival::Route(other.position));
+        if let Some(rival) = route {
+            collisions.push(Collision { name: routes[at].clone(), site: site.position, rival });
+            continue;
+        }
+        let Some(name) = &site.named else { continue };
+        let item: Option<Rival> = declared
+            .iter()
+            .find(|item: &&&Declared| item.name == *name && built_together(&item.cfgs, &site.cfgs))
+            .map(|item: &&Declared| Rival::Item(item.position));
+        let rival: Option<Rival> = item.or_else(|| {
+            sites[..at]
                 .iter()
-                .find(|item: &&&Declared| item.name == *name && built_together(&item.cfgs, &site.cfgs))
-                .map(|item: &&Declared| Rival::Item(item.position)),
-            None => None,
-        };
+                .find(|other: &&Site| other.named.as_ref() == Some(name) && together(other))
+                .map(|other: &Site| Rival::Site(other.position))
+        });
         if let Some(rival) = rival {
             collisions.push(Collision { name: name.clone(), site: site.position, rival });
         }

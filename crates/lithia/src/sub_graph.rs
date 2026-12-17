@@ -136,6 +136,15 @@ pub trait Generated {
     const NAMES: &'static [&'static str];
 }
 
+/// A sub-graph tells what its struct does, so code generic over `Generated` takes a named sub-graph and
+/// an unnamed one alike: `route(&node!(w: 2u32))` and `route(&pos)` (spec §4.3).
+impl<N, F: Generated> Generated for SubGraph<N, F> {
+    const NAME: &'static str = F::NAME;
+    const URL: &'static str = F::URL;
+    const SITE: &'static str = F::SITE;
+    const NAMES: &'static [&'static str] = F::NAMES;
+}
+
 /// Makes the sub-graph of `host` and its sub-nodes `subs`.
 #[doc(hidden)]
 pub fn sub_graph<N, F: SubNodes>(host: N, subs: F) -> SubGraph<N, F> {
