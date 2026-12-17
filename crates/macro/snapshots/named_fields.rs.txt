@@ -10,11 +10,11 @@
     } else {
         ""
     } , & __LITHIA_HELD , ) ;
-    let x = :: lithia :: __private :: typed_field :: < u32 , _ > (:: lithia :: node ! (start ) ) ;
-    let y = :: lithia :: __private :: typed_field :: < u32 , _ > (:: lithia :: node ! (| x | * x . get () * 2 ) ) ;
-    let size = :: lithia :: node ! (pub w : u32 = 3 , {
+    let x = :: lithia :: __private :: owned (:: lithia :: __private :: typed_field :: < u32 , _ > (:: lithia :: node ! (start ) ) ) ;
+    let y = :: lithia :: __private :: owned (:: lithia :: __private :: typed_field :: < u32 , _ > (:: lithia :: node ! (| x | * x . get () * 2 ) ) ) ;
+    let size = :: lithia :: __private :: owned (:: lithia :: node ! (pub w : u32 = 3 , {
         __type : pos :: Size , disposed : MASK
-    } ) ;
+    } ) ) ;
     let __lithia_host = :: lithia :: __private :: source (& __LITHIA_SITE , () , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             ImplicitViaEq as _ , ImplicitViaNone as _

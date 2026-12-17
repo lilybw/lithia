@@ -253,6 +253,14 @@ where
     }
 }
 impl<K: ::lithia::Kind> ::lithia::__private::Sealed for __lithia_Pos__Size_Inner<K> {}
+#[diagnostic::do_not_recommend]
+impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle
+for __lithia_Pos__Size_Inner<K> {
+    type Handle = Self;
+    fn __lithia_owned(self) -> Self {
+        self
+    }
+}
 impl<K: ::lithia::Kind> ::lithia::Readable for __lithia_Pos__Size_Inner<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
@@ -530,6 +538,13 @@ where
     }
 }
 impl<K: ::lithia::Kind> ::lithia::__private::Sealed for __lithia_Pos__Size<K> {}
+#[diagnostic::do_not_recommend]
+impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle for __lithia_Pos__Size<K> {
+    type Handle = Self;
+    fn __lithia_owned(self) -> Self {
+        self
+    }
+}
 impl<K: ::lithia::Kind> ::lithia::Readable for __lithia_Pos__Size<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
@@ -753,6 +768,13 @@ where
     }
 }
 impl<K: ::lithia::Kind> ::lithia::__private::Sealed for __lithia_Pos__Label<K> {}
+#[diagnostic::do_not_recommend]
+impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle for __lithia_Pos__Label<K> {
+    type Handle = Self;
+    fn __lithia_owned(self) -> Self {
+        self
+    }
+}
 impl<K: ::lithia::Kind> ::lithia::Readable for __lithia_Pos__Label<K>
 where
     <K as ::lithia::Kind>::Derived<Label>: ::lithia::Readable<Value = Label>,
@@ -1020,6 +1042,13 @@ where
     }
 }
 impl<K: ::lithia::Kind> ::lithia::__private::Sealed for Pos<K> {}
+#[diagnostic::do_not_recommend]
+impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle for Pos<K> {
+    type Handle = Self;
+    fn __lithia_owned(self) -> Self {
+        self
+    }
+}
 impl<K: ::lithia::Kind> ::lithia::Readable for Pos<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
@@ -1254,6 +1283,13 @@ where
     }
 }
 impl<K: ::lithia::Kind> ::lithia::__private::Sealed for Till<K> {}
+#[diagnostic::do_not_recommend]
+impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle for Till<K> {
+    type Handle = Self;
+    fn __lithia_owned(self) -> Self {
+        self
+    }
+}
 impl<K: ::lithia::Kind> ::lithia::Readable for Till<K>
 where
     <K as ::lithia::Kind>::Derived<u64>: ::lithia::Readable<Value = u64>,

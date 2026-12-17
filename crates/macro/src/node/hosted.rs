@@ -521,17 +521,39 @@ pub(super) fn expand_fields(
             let form: &TokenStream = nested.as_ref().unwrap_or(&field.form);
             let at: Span =
                 form.clone().into_iter().next().map_or(name.span(), |tree: proc_macro2::TokenTree| tree.span());
+            // A named type's field owns its handle, so a reference to one is cloned, by its type; an unnamed
+            // sub-graph's struct is generic over its fields' types, and holds a `'static` reference (spec §4.3).
+            let owned = |span: Span, made: TokenStream| -> TokenStream {
+                match target {
+                    Target::Named { .. } => quote_spanned!(span=> ::lithia::__private::owned(#made)),
+                    Target::Local(_) => made,
+                }
+            };
             match (&field.ty, field.ty.as_ref().and_then(handle_type)) {
                 // A handle's type written at a field is its node's, and its argument the value's (spec §4.3).
-                (Some(handle), Some((_, Some(value)))) => quote_spanned!(at=>
-                    let #name: #handle = ::lithia::__private::typed_field::<#value, _>(::lithia::node!(#form));
-                ),
-                (Some(handle), Some((_, None))) => quote_spanned!(at=> let #name: #handle = ::lithia::node!(#form);),
+                (Some(handle), Some((_, Some(value)))) => {
+                    let made: TokenStream = owned(
+                        at,
+                        quote_spanned!(at=> ::lithia::__private::typed_field::<#value, _>(::lithia::node!(#form))),
+                    );
+                    quote_spanned!(at=> let #name: #handle = #made;)
+                }
+                (Some(handle), Some((_, None))) => {
+                    let made: TokenStream = owned(at, quote_spanned!(at=> ::lithia::node!(#form)));
+                    quote_spanned!(at=> let #name: #handle = #made;)
+                }
                 // A typed field's node holds its type, whatever node its form makes; a mismatch points at its value.
                 (Some(ty), None) => {
-                    quote_spanned!(at=> let #name = ::lithia::__private::typed_field::<#ty, _>(::lithia::node!(#form));)
+                    let made: TokenStream = owned(
+                        at,
+                        quote_spanned!(at=> ::lithia::__private::typed_field::<#ty, _>(::lithia::node!(#form))),
+                    );
+                    quote_spanned!(at=> let #name = #made;)
                 }
-                (None, _) => quote_spanned!(name.span()=> let #name = ::lithia::node!(#form);),
+                (None, _) => {
+                    let made: TokenStream = owned(name.span(), quote_spanned!(name.span()=> ::lithia::node!(#form)));
+                    quote_spanned!(name.span()=> let #name = #made;)
+                }
             }
         })
         .collect();
