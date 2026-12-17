@@ -1,0 +1,78 @@
+// node!(|n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) })
+
+{
+    fn __lithia_scope () {
+    } fn __lithia_path () -> & 'static str {
+        :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
+    } static __LITHIA_HELD : :: lithia :: __private :: SiteCounter = :: lithia :: __private :: SiteCounter :: new () ;
+    static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
+        "| n |: u64 (low) { emit { low : * n . get () % 10 } ; u64 :: from (* n . get ())…"
+    } else {
+        ""
+    } , & __LITHIA_HELD , ) ;
+    let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 1usize ] = [:: lithia :: __private :: node_ref (& n ) ] ;
+    # [allow (unused_imports ) ] use :: lithia :: __private :: {
+        CaptureAny as _ , FieldAny as _ , MoveAny as _
+    } ;
+    let __lithia_cap = :: lithia :: __private :: Capturing :: begin () ;
+    # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let n = {
+        let __lithia_ro : :: lithia :: __private :: ReadOnly = __lithia_cap . read_only (true ) ;
+        (n ) . __lithia_capture ()
+    } ;
+    let __lithia_captured : :: lithia :: __private :: Captured = __lithia_cap . finish () ;
+    let __lithia_out_0 = :: lithia :: __private :: Out :: new (0u32 ) ;
+    let __lithia_host = :: lithia :: __private :: derived_host (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , move || -> u64 {
+        # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let n = & n ;
+        {
+            :: lithia :: __private :: emit (__lithia_out_0 , * n . get () % 10 ) ;
+        } ;
+        u64 :: from (* n . get () )
+    } , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ImplicitViaEq as _ , ImplicitViaNone as _
+        } ;
+        (&& __lithia_p ) . __lithia_implicit ()
+    } , || -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
+        :: std :: vec ! [:: lithia :: __private :: output_decl (__lithia_out_0 , :: core :: option :: Option :: Some (< _ as :: lithia :: __private :: OutputDefault > :: __lithia_output_init () ) , true , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+            # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                ImplicitViaEq as _ , ImplicitViaNone as _
+            } ;
+            (&& __lithia_p ) . __lithia_implicit ()
+        } , ) ]
+    } , ) ;
+    # [allow (non_camel_case_types ) ] struct __lithia_Subs < __lithia_T0 > {
+        low : __lithia_T0 ,
+    } impl < __lithia_T0 : :: core :: clone :: Clone > :: core :: clone :: Clone for __lithia_Subs < __lithia_T0 > {
+        fn clone (& self ) -> Self {
+            __lithia_Subs {
+                low : :: core :: clone :: Clone :: clone (& self . low ) ,
+            }
+        }
+    } impl < __lithia_T0 : :: lithia :: Readable + :: core :: clone :: Clone + :: core :: marker :: Send + :: core :: marker :: Sync + 'static > :: lithia :: __private :: SubNodes for __lithia_Subs < __lithia_T0 > {
+        fn __lithia_move_dep (& self , read_only : bool ) {
+            :: lithia :: Readable :: __lithia_move_dep (& self . low , read_only ) ;
+        } fn __lithia_field (& self ) {
+            :: lithia :: __private :: field_of (& self . low ) ;
+        }
+    } impl < __lithia_T0 : :: lithia :: __private :: View > :: lithia :: __private :: SubViews for __lithia_Subs < __lithia_T0 > {
+        type Accessors = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: View > :: Accessor > ;
+        type Setters = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: View > :: Setter > ;
+        fn accessors (& self ) -> Self :: Accessors {
+            __lithia_Subs {
+                low : :: lithia :: __private :: View :: accessor_view (& self . low ) ,
+            }
+        } fn setters (& self ) -> Self :: Setters {
+            __lithia_Subs {
+                low : :: lithia :: __private :: View :: setter_view (& self . low ) ,
+            }
+        }
+    } impl < __lithia_T0 > :: lithia :: Generated for __lithia_Subs < __lithia_T0 > {
+        const NAME : & 'static str = "NodeL1C1" ;
+        const URL : & 'static str = :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) ;
+        const SITE : & 'static str = :: core :: concat ! (:: core :: file ! () , ":" , :: core :: line ! () , ":" , :: core :: column ! () ) ;
+        const NAMES : & 'static [& 'static str ] = & ["low" ] ;
+    } let __lithia_subs = __lithia_Subs {
+        low : :: lithia :: __private :: derived_out (& __lithia_host , __lithia_out_0 ) ,
+    } ;
+    :: lithia :: __private :: sub_graph (__lithia_host , __lithia_subs )
+}

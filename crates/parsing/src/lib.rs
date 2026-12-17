@@ -15,5 +15,6 @@ mod tests;
 pub use hosted::{DepPath, FieldSpec, Hosted, NO_VISIBILITY, OutputSpec, PARAM};
 pub use parse::{Form, NodeInput, OptionArg, is_internal, ungrouped};
 pub use site::{
-    Binding, Collision, FileSites, NotFound, Position, Rival, Site, collisions, file_sites, locate, module_sites,
+    Binding, Collision, FileSites, Naming, NotFound, Position, Rival, Site, collisions, file_sites, locate,
+    module_sites,
 };

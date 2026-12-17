@@ -13,6 +13,7 @@ mod walk;
 use std::fmt;
 
 pub use cache::file_sites;
+pub use naming::Naming;
 
 /// A position in a file, counted from 1 in lines and in characters, as `proc_macro::Span` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -124,7 +125,8 @@ pub struct FileSites {
 }
 
 impl FileSites {
-    /// Reads the sites of `source`, the text of a whole file.
+    /// Reads the sites of `source`, the text of a whole file. Spans proc-macro2's fallback made on
+    /// this thread before the call are invalid after it, as its lexer's data is released.
     pub fn parse(source: &str) -> Result<FileSites, NotFound> {
         walk::read(source)
     }

@@ -33,6 +33,12 @@ const FORMS: &[(&str, &str)] = &[
     ("typed async source outputs", "(pub x: u32 { init: 0 }) async { emit { x: 1 } }"),
     ("typed one output", "|n| pub next: u64 { emit { next: 1 } }"),
     ("typed fields", "pub w: u64 = 2, h: 3u64, pub(super) area: u64 = |w, h| *w.get() * *h.get()"),
+    ("own type and outputs", "|n|: u32 (low, high) { emit { low: 1, high: 2 }; 3 }"),
+    ("own type and one output", "|n|: u32 low { emit { low: 1 }; 3 }"),
+    ("own type and one typed output", "|n|: u32 pub low: u8 { emit { low: 1 }; 3 }"),
+    ("own type alone", "|n|: u32 { *n.get() }"),
+    ("own type of an async body", "async move |n|: u32 (low) { emit { low: 1 }; 3 }"),
+    ("own type in a field's form", "w: 2, h: |w|: u32 (twice) { emit { twice: *w.get() * 2 }; *w.get() }"),
 ];
 
 /// Inputs the macro refuses, with the message the spec gives for each (§4.6).
@@ -79,14 +85,21 @@ const ERRORS: &[(&str, &str, &str)] = &[
     ("a visibility on an output's option", "(a { pub init: 0 }) { }", lithia_parsing::NO_VISIBILITY),
     ("a type on an output dependency", "|b.c: u32| *b.c.get()", "a dependency on an output takes no type"),
     ("an output's type missing", "|n| (low: 2) { emit { low: 1 } }", "expected the output's type after `:`"),
+    ("an expression after the own type", "|n|: u32 *n.get()", "after the node's own type come its outputs and a block"),
+    (
+        "a struct literal after the own type",
+        "|n|: Point { x: 1 }",
+        "a struct literal returned from a body is written in its block",
+    ),
+    ("the own type missing", "|n|: { 1 }", "expected the node's own type after `:`"),
 ];
 
 #[test]
 fn forms_with_outputs_parse_and_expand() {
     let mut failed: Vec<String> = Vec::new();
     for (name, input) in FORMS {
-        let expanded: syn::Result<proc_macro2::TokenStream> =
-            syn::parse_str::<crate::node::NodeInput>(input).and_then(crate::node::expand);
+        let expanded: syn::Result<proc_macro2::TokenStream> = syn::parse_str::<crate::node::NodeInput>(input)
+            .and_then(|input: crate::node::NodeInput| crate::node::expand(input, crate::node::fixed_naming));
         if let Err(error) = expanded {
             failed.push(format!("{name}: {error}"));
         }
@@ -98,8 +111,8 @@ fn forms_with_outputs_parse_and_expand() {
 fn errors_of_outputs_carry_the_specs_messages() {
     let mut failed: Vec<String> = Vec::new();
     for (name, input, message) in ERRORS {
-        let expanded: syn::Result<proc_macro2::TokenStream> =
-            syn::parse_str::<crate::node::NodeInput>(input).and_then(crate::node::expand);
+        let expanded: syn::Result<proc_macro2::TokenStream> = syn::parse_str::<crate::node::NodeInput>(input)
+            .and_then(|input: crate::node::NodeInput| crate::node::expand(input, crate::node::fixed_naming));
         match expanded {
             Ok(_) => failed.push(format!("{name}: accepted")),
             Err(error) if !error.to_string().contains(message) => failed.push(format!("{name}: {error}")),

@@ -14,7 +14,7 @@ use syn::visit_mut::VisitMut;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type, Visibility};
 
 pub(crate) use lithia_parsing::NodeInput;
-use lithia_parsing::{DepPath, FieldSpec, Form, Hosted, OutputSpec, PARAM, is_internal, ungrouped};
+use lithia_parsing::{DepPath, FieldSpec, Form, Hosted, Naming, OutputSpec, PARAM, is_internal, ungrouped};
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
 
@@ -32,7 +32,13 @@ use options::*;
 use reads::*;
 use yields::*;
 
-pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
+/// Names a call's sub-graph type, asked only by a form that makes one (spec §4.3).
+type Namer<'a> = &'a dyn Fn() -> Naming;
+
+/// Expands `input`; `name` gives its sub-graph type's naming from the input's tokens, if it makes one.
+pub(crate) fn expand(input: NodeInput, name: fn(&str) -> Naming) -> syn::Result<TokenStream> {
+    let namer = || -> Naming { name(&input.tokens) };
+    let namer: Namer<'_> = &namer;
     let form: Form<'_> = input.form()?;
     let resolved: Resolved = resolve_options(&input, &form)?;
     let site: TokenStream = site(&input.tokens);
@@ -123,18 +129,26 @@ pub(crate) fn expand(input: NodeInput) -> syn::Result<TokenStream> {
                 "`key` does not apply to a node with outputs or fields yet",
             ));
         }
-        (Form::SourceHost(outputs, block), None) => expand_source_host(outputs, block, &site, &chains)?,
-        (Form::Fields(fields), None) => expand_fields(fields, &site, &chains),
+        (Form::SourceHost(outputs, block), None) => expand_source_host(outputs, block, &site, &chains, namer)?,
+        (Form::Fields(fields), None) => expand_fields(fields, &site, &chains, namer),
         (Form::AsyncSource(block), key) => {
             let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(Hosted::outputs);
-            expand_async_source(block, &site, &init, &chains, key, outputs)?
+            expand_async_source(block, &site, &init, &chains, key, outputs, namer)?
         }
         (Form::Derived(closure), key) => {
             let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(Hosted::outputs);
-            expand_derived(closure, &site, &init, &chains, key, &input.paths, input.plain.as_ref(), outputs)?
+            let (paths, plain, host): (&[DepPath], Option<&Vec<String>>, Option<&Type>) =
+                (&input.paths, input.plain.as_ref(), input.ty.as_ref());
+            expand_derived(closure, &site, &init, &chains, key, paths, plain, host, outputs, namer)?
         }
     };
     Ok(hygienic(expansion))
+}
+
+/// The naming tests give every call, as no file is read outside a macro: the fallback at 1:1.
+#[cfg(test)]
+pub(crate) fn fixed_naming(_: &str) -> Naming {
+    Naming::fallback(1, 1)
 }
 
 /// A value without the parentheses that keep it as it is, which would only draw `unused_parens`.
@@ -173,6 +187,7 @@ fn expand_async_source(
     chains: &Chains,
     key: Option<&KeyArg>,
     outputs: Option<&[OutputSpec]>,
+    namer: Namer<'_>,
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
     let generator: bool = scan_yields(|scan: &mut YieldScan| scan.visit_block(&block.block))?;
@@ -217,7 +232,7 @@ fn expand_async_source(
         let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
         let tokens: TokenStream = out_tokens(outputs);
         let decls: TokenStream = declarations(outputs, &HashSet::new(), true);
-        let sub_graph: TokenStream = output_sub_graph(outputs, true);
+        let sub_graph: TokenStream = output_sub_graph(outputs, true, namer);
         quote! {
             #tokens
             let __lithia_host = ::lithia::__private::source_host_async(
@@ -293,7 +308,9 @@ fn expand_derived(
     key: Option<&KeyArg>,
     paths: &[DepPath],
     plain: Option<&Vec<String>>,
+    host: Option<&Type>,
     outputs: Option<&[OutputSpec]>,
+    namer: Namer<'_>,
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
     // Dependencies: plain identifiers and outputs' paths, each once (spec §4.1, §3.7 rule 7).
@@ -410,6 +427,11 @@ fn expand_derived(
     if uses_self && !moved {
         RewriteSelf.visit_expr_mut(&mut body);
     }
+    // An async body's value is its future's output, which the closure's type cannot name: it is
+    // taken as the node's own type where it stands, so a mismatch points at it (spec §3.7).
+    if let (Some(ty), true, false) = (host, is_async, generator) {
+        typed_tail(&mut body, ty);
+    }
     let mut body_tokens: TokenStream = body.to_token_stream();
     {
         // Spliced after the rebinding, so a one-expression block does not trip `unused_braces`.
@@ -434,15 +456,17 @@ fn expand_derived(
             shared.push(format_ident!("__self"));
         }
         let rebind: TokenStream = by_reference(&shared);
-        let closure_tokens: TokenStream = match &closure.output {
-            syn::ReturnType::Type(arrow, ty) => quote!(move || #arrow #ty { #rebind #body_tokens }),
-            syn::ReturnType::Default => quote!(move || { #rebind #body_tokens }),
+        // The node's own type, `|…|: T`, is the closure's, so a body of another type is a mismatch at its value.
+        let closure_tokens: TokenStream = match (&closure.output, host) {
+            (syn::ReturnType::Type(arrow, ty), _) => quote!(move || #arrow #ty { #rebind #body_tokens }),
+            (syn::ReturnType::Default, Some(ty)) => quote!(move || -> #ty { #rebind #body_tokens }),
+            (syn::ReturnType::Default, None) => quote!(move || { #rebind #body_tokens }),
         };
         let call: TokenStream = match outputs {
             Some(outputs) => {
                 let tokens: TokenStream = out_tokens(outputs);
                 let decls: TokenStream = declarations(outputs, &never, true);
-                let sub_graph: TokenStream = output_sub_graph(outputs, false);
+                let sub_graph: TokenStream = output_sub_graph(outputs, false, namer);
                 quote! {
                     #tokens
                     let __lithia_host = ::lithia::__private::derived_host(
@@ -471,10 +495,11 @@ fn expand_derived(
     }
     let unpacked: TokenStream = unpack(&kept);
     let call: TokenStream = if generator {
-        // A generator's `-> T` is the type of its items.
-        let item: TokenStream = match &closure.output {
-            syn::ReturnType::Type(_, ty) => ty.to_token_stream(),
-            syn::ReturnType::Default => quote!(_),
+        // A generator's `-> T`, or its own type `: T`, is the type of its items.
+        let item: TokenStream = match (&closure.output, host) {
+            (syn::ReturnType::Type(_, ty), _) => ty.to_token_stream(),
+            (syn::ReturnType::Default, Some(ty)) => ty.to_token_stream(),
+            (syn::ReturnType::Default, None) => quote!(_),
         };
         quote! {
             ::lithia::__private::derived_gen(
@@ -493,11 +518,14 @@ fn expand_derived(
             )
         }
     } else if let Some(outputs) = outputs {
-        let ty: Option<TokenStream> = never_completes(&body_stmts(&closure.body)).then(|| quote!(()));
+        let ty: Option<TokenStream> = match host {
+            Some(ty) => Some(ty.to_token_stream()),
+            None => never_completes(&body_stmts(&closure.body)).then(|| quote!(())),
+        };
         let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
         let tokens: TokenStream = out_tokens(outputs);
         let decls: TokenStream = declarations(outputs, &HashSet::new(), true);
-        let sub_graph: TokenStream = output_sub_graph(outputs, false);
+        let sub_graph: TokenStream = output_sub_graph(outputs, false, namer);
         quote! {
             #tokens
             let __lithia_host = ::lithia::__private::derived_host_async(
@@ -515,9 +543,10 @@ fn expand_derived(
             #sub_graph
         }
     } else {
-        let ty: Option<TokenStream> = match &closure.output {
-            syn::ReturnType::Type(_, ty) => Some(ty.to_token_stream()),
-            syn::ReturnType::Default => never_completes(&body_stmts(&closure.body)).then(|| quote!(())),
+        let ty: Option<TokenStream> = match (&closure.output, host) {
+            (syn::ReturnType::Type(_, ty), _) => Some(ty.to_token_stream()),
+            (syn::ReturnType::Default, Some(ty)) => Some(ty.to_token_stream()),
+            (syn::ReturnType::Default, None) => never_completes(&body_stmts(&closure.body)).then(|| quote!(())),
         };
         let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
         quote! {
@@ -542,6 +571,15 @@ fn expand_derived(
         let __lithia_caps = ::std::sync::Arc::new((#(#kept,)*));
         #call
     }))
+}
+
+/// Takes the value a block body ends in as `ty`, as a typed output takes its emits.
+fn typed_tail(body: &mut Expr, ty: &Type) {
+    if let Expr::Block(block) = body
+        && let Some(syn::Stmt::Expr(tail, None)) = block.block.stmts.last_mut()
+    {
+        *tail = Expr::Verbatim(typed_value(Some(ty), tail));
+    }
 }
 
 /// Lowers a block body's emits to its outputs, or refuses an `emit` in a body without outputs, a

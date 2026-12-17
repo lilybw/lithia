@@ -7,7 +7,7 @@ use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use quote::{ToTokens, quote};
 use syn::parse::{Parse, ParseBuffer, ParseStream, discouraged::Speculative};
 use syn::punctuated::Punctuated;
-use syn::{Expr, ExprAsync, ExprClosure, Ident, Token};
+use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type};
 
 use crate::hosted::{
     DepPath, Derived, FieldSpec, Hosted, OutputSpec, closure_ahead, fields_ahead, no_visibility, parse_derived,
@@ -162,6 +162,8 @@ pub struct NodeInput {
     pub paths: Vec<DepPath>,
     /// A closure's plain parameters, where its parameters may also bind outputs' paths.
     pub plain: Option<Vec<String>>,
+    /// The node's own type, `|…|: T`, if written; its body's value is of it (spec §3.7).
+    pub ty: Option<Type>,
     /// The options after the value, in the order written.
     pub options: Vec<OptionArg>,
     /// The whole input as text, for the site an expansion records.
@@ -173,11 +175,13 @@ impl Parse for NodeInput {
         reserved(input.cursor().token_stream())?;
         let tokens: String = input.cursor().token_stream().to_string();
         let mut plain: Option<Vec<String>> = None;
+        let mut ty: Option<Type> = None;
         let (value, hosted, paths): (Expr, Option<Hosted>, Vec<DepPath>) = if fields_ahead(input) {
             (syn::parse_quote!(()), Some(Hosted::Fields(parse_fields(input)?)), Vec::new())
         } else if closure_ahead(input) {
             let derived: Derived = parse_derived(input)?;
             plain = Some(derived.plain);
+            ty = derived.host;
             (Expr::Closure(derived.closure), derived.outputs.map(Hosted::Derived), derived.paths)
         } else if source_host_ahead(input) {
             let (value, hosted): (Expr, Hosted) = parse_source_host(input)?;
@@ -186,7 +190,7 @@ impl Parse for NodeInput {
             (input.parse()?, None, Vec::new())
         };
         let options: Vec<OptionArg> = parse_options(input)?;
-        Ok(NodeInput { value, hosted, paths, plain, options, tokens })
+        Ok(NodeInput { value, hosted, paths, plain, ty, options, tokens })
     }
 }
 
