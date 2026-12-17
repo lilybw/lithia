@@ -51,8 +51,13 @@ macro_rules! exercise {
 
 lithia::types!();
 
+/// A leaf's annotation names a type declared elsewhere, as before: `types!()` leaves it alone.
+type Count = SourceNode<u32>;
+
 #[lithia::main]
 async fn main() {
+    let count: Count = node!(0);
+    count.set(1);
     let n: SourceNode<u32> = node!(3);
     let (fields, derived, later, source, fed) = forms::all(&n);
     let view: forms::Fields<Accessor> = fields.accessor();

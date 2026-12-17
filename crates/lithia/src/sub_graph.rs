@@ -123,7 +123,7 @@ impl<N: View, F: SubViews> View for SubGraph<N, F> {
     }
 }
 
-/// What `node!` tells of a sub-graph's struct, which it implements beside it: its name, route, call and sub-nodes.
+/// What `node!`, or `types!()` for a named type, tells of a sub-graph's struct: its name, route, call and sub-nodes.
 /// `fn route<G: Generated>(_: &G) -> &'static str { G::URL }` reads it for any sub-graph's sub-nodes (spec §4.3).
 pub trait Generated {
     /// The struct's stable name, from where its call stands: `MakeStorePos` for `let pos` in `fn make_store`.
