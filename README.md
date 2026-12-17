@@ -17,11 +17,14 @@ Parallel and concurrent signal engine for Rust. Minimal yet flexible. General-pu
 
 ## Mental model
 lithia is a passion project that had a bit of scope creep. 
-The least incorrect way to imagine the reactive graph [1] lithia allows you to build, is like a tangled up fishing net. Messy - like reality. 
+The least incorrect way to imagine the reactive graph lithia allows you to build, is like a tangled up fishing net. Messy - like reality. 
 
-Everything is but a node, but that would get hard to reason about, so in a rare moment of ordering chaos, here are some established terms that are subject to change, but good to know:
+A reactive graph is a way to structure computations in a way that allows a program (in some places known as a "signal engine") to manage scheduling and tracking dependencies between these.
+From a certain perspective, its the computational sibling to injection and procedural discovery of capabilities - also known as DI containers (spring, dagger, bevy, boost.di, ... etc). 
 
-| Term         | Representing type  | Definition                              | Example |
+In lithia, everything is but a node, but that would get hard to reason about, so in a rare moment of ordering chaos, here are some established terms that are subject to change, but good to know:
+
+| Term         | Representing type  | Explanation                              | Example |
 | ------------ | ------------------ | --------------------------------------- | ------- |
 | source  | `SourceNode<...>`  | node with no parents                    | `let a = node!(5); node!(SomeStruct {...})` |
 | derived | `DerivedNode<...>` | node with parents                       | `node!(\|a\| println!("{}", a))` |
@@ -37,8 +40,8 @@ Everything is but a node, but that would get hard to reason about, so in a rare 
 The way to make these is the "node!" macro, which has two overall forms:
 
 
-#### Definitions
-Examples below
+<details> 
+<summary>Shared EBNF Definitions</summary>
 
 ```ebnf
 visibility = ? Rust Visibility ? ;
@@ -52,6 +55,7 @@ options = "{", [ option, { ",", option }, [ "," ] ], "}" ;
 call shape = "node!(", (source | derived), ["," options ] ")" ;
 ```
 <i>ICO/IEC 14977 EBNF</i> 
+</details>
 
 #### Source 
 The generalized approach to SourceNodes. Each field is concidered a sub-node.
@@ -60,14 +64,15 @@ let user = node!( name: "Gertrude", age: "how dare you...", favorite_animal: "de
 println!("{}", user.age); // => "how dare you..."
 ```
 Abstract definition: 
-
+<details>
+<summary>EBNF Syntax Definition</summary>
 ```ebnf
 field value = ? any Rust value literal ? | source | derived ;
 field       = [ visibility ], identifier, ":", field value, [ options ] ;
 
 source = field, { ",", field } ;
 ```
-
+</details>
 To those that know of Stores, this is how lithia does Stores: Its just a short hand for making many nodes easily. 
 
 #### Derived
@@ -88,12 +93,6 @@ outputs = "(", [ output, { ",", output }, [ "," ] ], ")" ;
 host output type = ? any Rust type ? ;
 derived = inputs, [":", host output type], outputs, "{", body, "}" ;
 ```
-
-
-
-
-[1] A reactive graph is a way to structure computations in a way that allows a program (in some places known as a "signal engine") to manage scheduling and tracking dependencies between these.
-From a certain perspective, its the computational sibling to injection and procedural discovery of capabilities - also known as DI containers (spring, dagger, bevy, boost.di, ... etc). 
 
 # Usage Overview
 
@@ -131,7 +130,6 @@ async fn main() {
 }
 ```
 
-
 ## Using it
 
 ```toml
@@ -145,8 +143,7 @@ On crates.io the package is `lithia-core`; code names it `lithia`. To follow dev
 It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithia::main]` and
 `#[lithia::test]`, or use it from inside any tokio runtime.
 
-<b>
-Rust analyzer is not 100% compatible with rc4 type generation </b> at the moment as
+<b> Rust analyzer is not 100% compatible with rc4 type generation </b> at the moment as
 types!() reads the file it is called in to define named sub-graph types. However, rust-analyzer's default proc-macro protocol doesn't tell a macro which file it is in. So in the editor those types show as unresolved.
 
 rust-analyzer's newer, bidirectional protocol does pass the file, and is set to replace the old one, which its docs list as soon to be deprecated. 
