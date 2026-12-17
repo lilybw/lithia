@@ -10,8 +10,8 @@ use syn::punctuated::Punctuated;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Token};
 
 use crate::hosted::{
-    DepPath, Derived, FieldSpec, Hosted, OutputSpec, closure_ahead, fields_ahead, parse_derived, parse_fields,
-    parse_source_host, source_host_ahead,
+    DepPath, Derived, FieldSpec, Hosted, OutputSpec, closure_ahead, fields_ahead, no_visibility, parse_derived,
+    parse_fields, parse_source_host, source_host_ahead,
 };
 
 /// One option in the braces after the value: `name: value`, or a bare `name` flag (spec §3.2).
@@ -24,6 +24,7 @@ pub struct OptionArg {
 
 impl Parse for OptionArg {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        no_visibility(input)?;
         let Ok(name): syn::Result<Ident> = input.parse() else {
             return Err(input.error("expected an option, `name: value` or a flag such as `no_equals`"));
         };
@@ -46,7 +47,7 @@ impl Parse for OptionArg {
 }
 
 /// Whether the input continues with `=`, as in `name = value`, and not with `==` or `=>`.
-fn assign_ahead(input: ParseStream<'_>) -> bool {
+pub(crate) fn assign_ahead(input: ParseStream<'_>) -> bool {
     input.peek(Token![=]) && !input.peek(Token![==]) && !input.peek(Token![=>])
 }
 

@@ -26,6 +26,18 @@ impl LowerEmit<'_> {
     }
 }
 
+/// `value` as an output of type `ty` takes it, so a value of another type is a mismatch at the value,
+/// beside the type; `value` itself where the output's type is inferred.
+fn typed_value(ty: Option<&Type>, value: &Expr) -> TokenStream {
+    match ty {
+        Some(ty) => quote!({
+            let __lithia_typed: #ty = #value;
+            __lithia_typed
+        }),
+        None => value.to_token_stream(),
+    }
+}
+
 /// Whether `expr` is an `emit { … }`.
 pub(super) fn as_emit(expr: &Expr) -> Option<&syn::ExprStruct> {
     match expr {
@@ -81,7 +93,7 @@ impl VisitMut for LowerEmit<'_> {
                 continue;
             }
             let token: Ident = out_token(index);
-            let value: &Expr = &field.expr;
+            let value: TokenStream = typed_value(self.outputs[index].ty.as_ref(), &field.expr);
             calls.push(quote_spanned!(name.span()=> ::lithia::__private::emit(#token, #value)));
         }
         *expr = syn::parse_quote!({ #(#calls;)* });
@@ -297,7 +309,13 @@ pub(super) fn out_tokens(outputs: &[OutputSpec]) -> TokenStream {
         .map(|(index, output): (usize, &OutputSpec)| -> TokenStream {
             let token: Ident = out_token(index);
             let at: u32 = index as u32;
-            quote_spanned!(output.name.span()=> let #token = ::lithia::__private::Out::new(#at);)
+            // A typed output's token holds its type, which its emits and `init` take as well (`typed_value`).
+            match &output.ty {
+                Some(ty) => {
+                    quote_spanned!(output.name.span()=> let #token = ::lithia::__private::Out::<#ty>::new(#at);)
+                }
+                None => quote_spanned!(output.name.span()=> let #token = ::lithia::__private::Out::new(#at);),
+            }
         })
         .collect();
     quote!(#(#tokens)*)
@@ -314,7 +332,10 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
             let name: &Ident = &output.name;
             let never_pending: bool = never.contains(&name.to_string());
             let init: TokenStream = match (&output.init, never_pending && !init_needed) {
-                (Some(init), _) => quote!(::core::option::Option::Some(#init)),
+                (Some(init), _) => {
+                    let init: TokenStream = typed_value(output.ty.as_ref(), init);
+                    quote!(::core::option::Option::Some(#init))
+                }
                 (None, true) => quote!(::core::option::Option::None),
                 (None, false) => quote_spanned!(name.span()=>
                     ::core::option::Option::Some(<_ as ::lithia::__private::OutputDefault>::__lithia_output_init())
@@ -347,16 +368,16 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
     quote!(|| -> ::std::vec::Vec<::lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
 }
 
-/// The sub-nodes struct and the sub-graph of `__lithia_host`, whose fields `names` hold `values`. The
-/// struct is generic over its handles' types, so `accessor()` and `setter()` map them (spec §3.7).
-fn sub_graph_of(names: &[&Ident], values: &[TokenStream]) -> TokenStream {
+/// The sub-nodes struct and the sub-graph of `__lithia_host`: fields `names`, of visibility `vis`, hold `values`.
+/// The struct is generic over its handles' types, so `accessor()` and `setter()` map them (spec §3.7).
+fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream]) -> TokenStream {
     let params: Vec<Ident> = (0..names.len()).map(|i: usize| format_ident!("__lithia_T{}", i)).collect();
     let handle: TokenStream =
         quote!(::lithia::Readable + ::core::clone::Clone + ::core::marker::Send + ::core::marker::Sync + 'static);
     quote! {
         #[allow(non_camel_case_types)]
         struct __lithia_Subs<#(#params),*> {
-            #(pub #names: #params,)*
+            #(#vis #names: #params,)*
         }
         impl<#(#params: ::core::clone::Clone),*> ::core::clone::Clone for __lithia_Subs<#(#params),*> {
             fn clone(&self) -> Self {
@@ -388,6 +409,7 @@ fn sub_graph_of(names: &[&Ident], values: &[TokenStream]) -> TokenStream {
 
 /// The sub-graph of a host-node with outputs, its handles from `out` (`derived_out` or `source_out`).
 pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool) -> TokenStream {
+    let vis: Vec<&Visibility> = outputs.iter().map(|output: &OutputSpec| &output.vis).collect();
     let names: Vec<&Ident> = outputs.iter().map(|output: &OutputSpec| &output.name).collect();
     let out: TokenStream = if source { quote!(source_out) } else { quote!(derived_out) };
     let values: Vec<TokenStream> = (0..outputs.len())
@@ -396,7 +418,7 @@ pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool) -> TokenStr
             quote!(::lithia::__private::#out(&__lithia_host, #token))
         })
         .collect();
-    sub_graph_of(&names, &values)
+    sub_graph_of(&vis, &names, &values)
 }
 
 /// Expands a source host-node whose body runs when it is created (spec §3.7 rule 4).
@@ -441,12 +463,21 @@ pub(super) fn expand_fields(fields: &[FieldSpec], site: &TokenStream, chains: &C
         .map(|field: &FieldSpec| -> TokenStream {
             let name: &Ident = &field.name;
             let form: &TokenStream = &field.form;
-            quote_spanned!(name.span()=> let #name = ::lithia::node!(#form);)
+            match &field.ty {
+                // A typed field's node holds its type, whatever node its form makes; a mismatch points at its value.
+                Some(ty) => {
+                    let at: Span =
+                        form.clone().into_iter().next().map_or(name.span(), |tree: proc_macro2::TokenTree| tree.span());
+                    quote_spanned!(at=> let #name = ::lithia::__private::typed_field::<#ty, _>(::lithia::node!(#form));)
+                }
+                None => quote_spanned!(name.span()=> let #name = ::lithia::node!(#form);),
+            }
         })
         .collect();
+    let vis: Vec<&Visibility> = fields.iter().map(|field: &FieldSpec| &field.vis).collect();
     let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
     let values: Vec<TokenStream> = names.iter().map(|name: &&Ident| quote!(#name)).collect();
-    let sub_graph: TokenStream = sub_graph_of(&names, &values);
+    let sub_graph: TokenStream = sub_graph_of(&vis, &names, &values);
     quote! {{
         #site
         #(#lets)*

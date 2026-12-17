@@ -89,7 +89,7 @@ pub mod __private {
     };
     pub use crate::run::{TaskFuture, YieldItem, Yielder};
     pub use crate::site::{SiteCounter, fn_path};
-    pub use crate::sub_graph::{SubNodes, SubViews, View, field_of, sub_graph};
+    pub use crate::sub_graph::{SubNodes, SubViews, View, field_of, sub_graph, typed_field};
     pub use tokio;
 
     /// Executor and harness for loom models; only under `--cfg lithia_loom`.

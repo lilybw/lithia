@@ -28,6 +28,11 @@ const FORMS: &[(&str, &str)] = &[
     ("output dependency", "|b.c| *b.c.get() + 1"),
     ("renamed output dependency", "|rect.area as area| *area.get() * 2"),
     ("output and node dependencies", "|b, b.c, n| *b.get() + *b.c.get() + *n.get()"),
+    ("typed outputs", "|n| (pub low: u32 { init: 0 }, high: u32, mid) { emit { low: 1, high: 2, mid: 3 } }"),
+    ("typed source outputs", "(pub(crate) x: u32 { init: 0 }, y: f32) { emit { x: 1, y: 2.0 } }"),
+    ("typed async source outputs", "(pub x: u32 { init: 0 }) async { emit { x: 1 } }"),
+    ("typed one output", "|n| pub next: u64 { emit { next: 1 } }"),
+    ("typed fields", "pub w: u64 = 2, h: 3u64, pub(super) area: u64 = |w, h| *w.get() * *h.get()"),
 ];
 
 /// Inputs the macro refuses, with the message the spec gives for each (§4.6).
@@ -69,6 +74,11 @@ const ERRORS: &[(&str, &str, &str)] = &[
         "|b.c, b.c| *b.c.get()",
         "dependencies are named by plain identifiers or outputs' paths, each once",
     ),
+    ("a visibility on a dependency", "|pub n| *n.get()", lithia_parsing::NO_VISIBILITY),
+    ("a visibility on an option", "0, { pub no_equals }", lithia_parsing::NO_VISIBILITY),
+    ("a visibility on an output's option", "(a { pub init: 0 }) { }", lithia_parsing::NO_VISIBILITY),
+    ("a type on an output dependency", "|b.c: u32| *b.c.get()", "a dependency on an output takes no type"),
+    ("an output's type missing", "|n| (low: 2) { emit { low: 1 } }", "expected the output's type after `:`"),
 ];
 
 #[test]

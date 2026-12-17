@@ -1,0 +1,12 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+// An emit of another type than its output's, as written (spec §3.7).
+use lithia::{SourceNode, node};
+
+fn main() {
+    let n: SourceNode<u32> = node!(1);
+    let _b = node!(|n| (low: u32, high) {
+        emit { low: 0.5, high: *n.get() };
+    });
+}

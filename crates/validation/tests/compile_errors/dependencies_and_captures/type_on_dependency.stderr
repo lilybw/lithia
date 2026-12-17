@@ -1,0 +1,17 @@
+error: a dependency on an output takes no type; it has the output's
+  --> tests/compile_errors/dependencies_and_captures/type_on_dependency.rs:10:21
+   |
+10 |     let _b = node!(|split.low: u32| *split.low.get() + 1);
+   |                     ^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/compile_errors/dependencies_and_captures/type_on_dependency.rs:11:21
+   |
+11 |     let _c = node!(|n: u32| *n.get() + 1);
+   |                     ^^^---
+   |                     |  |
+   |                     |  expected due to this
+   |                     expected `&u32`, found `&SourceNode<u32>`
+   |
+   = note: expected reference `&u32`
+              found reference `&SourceNode<u32>`

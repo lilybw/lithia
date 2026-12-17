@@ -10,12 +10,18 @@ use quote::quote;
 use syn::buffer::Cursor;
 use syn::parse::{Parse, ParseBuffer, ParseStream, discouraged::Speculative};
 use syn::punctuated::Punctuated;
-use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type};
+use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type, Visibility};
 
-use crate::parse::combine;
+use crate::parse::{assign_ahead, combine};
 
 /// The message for a parameter that is neither a plain identifier nor an output's path.
 pub const PARAM: &str = "dependencies are named by plain identifiers or outputs' paths, each once";
+
+/// The message for a visibility on what is no field or output: a dependency or an option.
+pub const NO_VISIBILITY: &str = "only fields and outputs take a visibility";
+
+/// The message for a type on a dependency on an output, `|b.c: T|`.
+const TYPED_PATH: &str = "a dependency on an output takes no type; it has the output's";
 
 /// A dependency on an output, `|b.c|` or `|b.c as color|`.
 #[derive(Clone)]
@@ -35,10 +41,14 @@ impl DepPath {
     }
 }
 
-/// One output: its name and the options in braces after it.
+/// One output: its visibility, name and type, and the options in braces after it.
 pub struct OutputSpec {
+    /// Its visibility as a field of the sub-graph; `Inherited`, private, where none is written.
+    pub vis: Visibility,
     /// The output's name.
     pub name: Ident,
+    /// Its type, `name: Type`, if written; the body's emits infer it otherwise.
+    pub ty: Option<Type>,
     /// Its `init: …`, if given.
     pub init: Option<Expr>,
     /// Its `equals: …`, if given.
@@ -47,10 +57,15 @@ pub struct OutputSpec {
     pub no_equals: bool,
 }
 
-/// One field of a node of fields: `name: form`, where the form is any of `node!`'s own (spec §3.7).
+/// One field of a node of fields: `name: form`, where the form is any of `node!`'s own, or
+/// `name: Type = form` (spec §3.7).
 pub struct FieldSpec {
+    /// Its visibility as a field of the sub-graph; `Inherited`, private, where none is written.
+    pub vis: Visibility,
     /// The field's name.
     pub name: Ident,
+    /// The type of its node's value, `name: Type = form`, if written.
+    pub ty: Option<Type>,
     /// The form's tokens, which a nested `node!` reads again.
     pub form: TokenStream,
 }
@@ -110,9 +125,45 @@ fn skip_parens(input: ParseStream<'_>) -> syn::Result<()> {
     Ok(())
 }
 
-/// Whether the input starts a node of fields: `name: value`.
+/// Whether the input starts a node of fields: `name: value`, after any visibility.
 pub(super) fn fields_ahead(input: ParseStream<'_>) -> bool {
+    let ahead: ParseBuffer<'_> = input.fork();
+    ahead.parse::<Visibility>().is_ok() && named_ahead(&ahead)
+}
+
+/// Whether the input starts `name:`, and not `name::`.
+fn named_ahead(input: ParseStream<'_>) -> bool {
     input.peek(Ident) && input.peek2(Token![:]) && !input.peek2(Token![::])
+}
+
+/// Whether the input continues with `: Type` and then `,`, braces or nothing, as a typed output does.
+fn output_type_ahead(input: ParseStream<'_>) -> bool {
+    let ahead: ParseBuffer<'_> = input.fork();
+    ahead.parse::<Token![:]>().is_ok()
+        && ahead.parse::<Type>().is_ok()
+        && (ahead.is_empty() || ahead.peek(Token![,]) || ahead.peek(syn::token::Brace))
+}
+
+/// An output's type after its name, `: Type`, if one is written.
+fn output_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
+    if !input.peek(Token![:]) || input.peek(Token![::]) {
+        return Ok(None);
+    }
+    input.parse::<Token![:]>()?;
+    match input.parse() {
+        Ok(ty) => Ok(Some(ty)),
+        Err(error) => {
+            Err(syn::Error::new(error.span(), "expected the output's type after `:`: `name: Type { init: … }`"))
+        }
+    }
+}
+
+/// A visibility where none is taken, before a dependency or an option: refused, pointing at it.
+pub(crate) fn no_visibility(input: ParseStream<'_>) -> syn::Result<()> {
+    match input.parse::<Visibility>()? {
+        Visibility::Inherited => Ok(()),
+        vis => Err(syn::Error::new_spanned(vis, NO_VISIBILITY)),
+    }
 }
 
 /// Takes what a bad parameter holds, up to the next `,` or `|` at this level.
@@ -147,8 +198,12 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
         if input.is_empty() {
             return Err(input.error("expected `|` after the dependencies"));
         }
+        if let Err(error) = no_visibility(input) {
+            combine(&mut errors, error);
+        }
         let start: Span = input.span();
         let ahead: ParseBuffer<'_> = input.fork();
+        let mut message: &str = PARAM;
         let parsed: Option<()> = (|| -> Option<()> {
             let input: &ParseBuffer<'_> = &ahead;
             if !input.peek(Ident) {
@@ -167,6 +222,10 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
                 } else {
                     None
                 };
+                if input.peek(Token![:]) && !input.peek(Token![::]) {
+                    message = TYPED_PATH;
+                    return None;
+                }
                 let key: String = format!("{base}.{field}");
                 if !names.insert(key) || rename.as_ref().is_some_and(|r: &Ident| !names.insert(r.to_string())) {
                     return None;
@@ -191,9 +250,9 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
             None => {
                 let taken: TokenStream = skip_param(input)?;
                 let error: syn::Error = if taken.is_empty() {
-                    syn::Error::new(start, PARAM)
+                    syn::Error::new(start, message)
                 } else {
-                    syn::Error::new_spanned(taken, PARAM)
+                    syn::Error::new_spanned(taken, message)
                 };
                 combine(&mut errors, error);
             }
@@ -228,7 +287,14 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
             ));
         }
         let name: Ident = input.parse()?;
-        outputs = Some(vec![OutputSpec { name, init: None, equals: None, no_equals: false }]);
+        outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);
+        Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
+    } else if matches!(output, syn::ReturnType::Default) && single_output_ahead(input) {
+        // `|x| pub name: Type { … }`: a visibility or a type makes it an output, as no expression starts so.
+        let vis: Visibility = input.parse()?;
+        let name: Ident = input.parse()?;
+        let ty: Option<Type> = output_type(input)?;
+        outputs = Some(vec![OutputSpec::named(vis, name, ty)]);
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
     } else {
         input.parse()?
@@ -253,13 +319,38 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
     Ok(Derived { closure, paths, plain, outputs })
 }
 
-/// A list of outputs, `a, b { init: 0 }`; `in_source` where `name: value` means fields given a body.
+/// Whether the input starts one output with a visibility or a type, then its body: `pub name: Type { … }`.
+fn single_output_ahead(input: ParseStream<'_>) -> bool {
+    let ahead: ParseBuffer<'_> = input.fork();
+    let Ok(vis): syn::Result<Visibility> = ahead.parse() else { return false };
+    if ahead.parse::<Ident>().is_err() {
+        return false;
+    }
+    let typed: bool = output_type_ahead(&ahead);
+    (typed || !matches!(vis, Visibility::Inherited)) && output_type(&ahead).is_ok() && ahead.peek(syn::token::Brace)
+}
+
+/// Whether an output list continues with `name: value` where a type would be, as fields given a body do.
+fn field_in_outputs(content: ParseStream<'_>) -> bool {
+    let ahead: ParseBuffer<'_> = content.fork();
+    named_ahead(&ahead) && ahead.parse::<Ident>().is_ok() && !output_type_ahead(&ahead)
+}
+
+impl OutputSpec {
+    /// An output without options.
+    fn named(vis: Visibility, name: Ident, ty: Option<Type>) -> OutputSpec {
+        OutputSpec { vis, name, ty, init: None, equals: None, no_equals: false }
+    }
+}
+
+/// A list of outputs, `a, pub b: u32 { init: 0 }`; `in_source` where `name: value` means fields given a body.
 pub(super) fn parse_outputs(content: ParseStream<'_>, in_source: bool) -> syn::Result<Vec<OutputSpec>> {
     let mut outputs: Vec<OutputSpec> = Vec::new();
     let mut errors: Option<syn::Error> = None;
     let mut names: HashSet<String> = HashSet::new();
     while !content.is_empty() {
-        if fields_ahead(content) && in_source {
+        let vis: Visibility = content.parse()?;
+        if in_source && field_in_outputs(content) {
             return Err(content.error(
                 "a node of fields has no body of its own; declare outputs to give it one: `node!((a, b) { … })`",
             ));
@@ -271,7 +362,8 @@ pub(super) fn parse_outputs(content: ParseStream<'_>, in_source: bool) -> syn::R
         if !names.insert(name.to_string()) {
             combine(&mut errors, syn::Error::new_spanned(&name, format!("output `{name}` is named twice")));
         }
-        let mut spec: OutputSpec = OutputSpec { name, init: None, equals: None, no_equals: false };
+        let ty: Option<Type> = output_type(content)?;
+        let mut spec: OutputSpec = OutputSpec::named(vis, name, ty);
         if content.peek(syn::token::Brace) {
             let options: ParseBuffer<'_>;
             syn::braced!(options in content);
@@ -313,6 +405,7 @@ struct OutputOption {
 
 impl Parse for OutputOption {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        no_visibility(input)?;
         let name: Ident = input.parse()?;
         let value: Option<Expr> = if input.peek(Token![:]) {
             input.parse::<Token![:]>()?;
@@ -360,19 +453,32 @@ fn parse_field_form(input: ParseStream<'_>) -> syn::Result<TokenStream> {
     Ok(form)
 }
 
+/// A field's type, `Type =`, where a type parses and a top-level `=` follows it; `x: a = b` is typed.
+fn field_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
+    let ahead: ParseBuffer<'_> = input.fork();
+    let typed: Option<Type> = ahead.parse::<Type>().ok().filter(|_: &Type| assign_ahead(&ahead));
+    if typed.is_some() {
+        input.advance_to(&ahead);
+        input.parse::<Token![=]>()?;
+    }
+    Ok(typed)
+}
+
 /// The fields of a node of fields, up to its options.
 pub(super) fn parse_fields(input: ParseStream<'_>) -> syn::Result<Vec<FieldSpec>> {
     let mut fields: Vec<FieldSpec> = Vec::new();
     let mut names: HashSet<String> = HashSet::new();
     let mut errors: Option<syn::Error> = None;
     loop {
+        let vis: Visibility = input.parse()?;
         let name: Ident = input.parse()?;
         input.parse::<Token![:]>()?;
+        let ty: Option<Type> = field_type(input)?;
         let form: TokenStream = parse_field_form(input)?;
         if !names.insert(name.to_string()) {
             combine(&mut errors, syn::Error::new_spanned(&name, format!("field `{name}` is named twice")));
         }
-        fields.push(FieldSpec { name, form });
+        fields.push(FieldSpec { vis, name, ty, form });
         if !input.peek(Token![,]) {
             break;
         }
