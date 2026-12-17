@@ -1,0 +1,11 @@
+error[E0616]: field `y` of struct `Pos` is private
+  --> tests/compile_errors/named_types/private_field_across_modules.rs:21:17
+   |
+21 |     let _ = pos.y.get();
+   |                 ^ private field
+
+error[E0616]: field `h` of struct `__lithia_Pos__Size` is private
+  --> tests/compile_errors/named_types/private_field_across_modules.rs:22:22
+   |
+22 |     let _ = pos.size.h.get();
+   |                      ^ private field

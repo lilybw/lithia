@@ -1,0 +1,15 @@
+error: `Pos` names the sub-graph at $DIR/tests/compile_errors/named_types/name_of_an_item.rs:14:20, and this module declares `Pos` at $DIR/tests/compile_errors/named_types/name_of_an_item.rs:11:8
+ --> tests/compile_errors/named_types/name_of_an_item.rs:8:1
+  |
+8 | lithia::types!();
+  | ^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `Pos` is already the name of an item of this module, at line 11, column 8; name this sub-graph apart
+  --> tests/compile_errors/named_types/name_of_an_item.rs:14:20
+   |
+14 |     let pos: Pos = node!(x: u32 = 1);
+   |                    ^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

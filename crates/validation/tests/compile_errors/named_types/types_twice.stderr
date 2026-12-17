@@ -1,0 +1,7 @@
+error: lithia::types!() stands once in a module, and this module calls it at $DIR/tests/compile_errors/named_types/types_twice.rs:7:1 already, which defines the types of all its named sub-graphs
+  --> tests/compile_errors/named_types/types_twice.rs:14:1
+   |
+14 | lithia::types!();
+   | ^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)

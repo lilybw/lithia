@@ -1,0 +1,27 @@
+// node!(pub x: u32 = start, y: u32 = |x| *x.get() * 2, size: node!(pub w: u32 = 3, { disposed: MASK }))
+
+{
+    fn __lithia_scope () {
+    } fn __lithia_path () -> & 'static str {
+        :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
+    } static __LITHIA_HELD : :: lithia :: __private :: SiteCounter = :: lithia :: __private :: SiteCounter :: new () ;
+    static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
+        "pub x : u32 = start , y : u32 = | x | * x . get () * 2 , size : node ! (pub w :…"
+    } else {
+        ""
+    } , & __LITHIA_HELD , ) ;
+    let x = :: lithia :: __private :: typed_field :: < u32 , _ > (:: lithia :: node ! (start ) ) ;
+    let y = :: lithia :: __private :: typed_field :: < u32 , _ > (:: lithia :: node ! (| x | * x . get () * 2 ) ) ;
+    let size = :: lithia :: node ! (pub w : u32 = 3 , {
+        __type : pos :: Size , disposed : MASK
+    } ) ;
+    let __lithia_host = :: lithia :: __private :: source (& __LITHIA_SITE , () , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ImplicitViaEq as _ , ImplicitViaNone as _
+        } ;
+        (&& __lithia_p ) . __lithia_implicit ()
+    } ) ;
+    Pos {
+        x : x , y : y , size : size , __lithia_host : __lithia_host
+    }
+}

@@ -108,6 +108,9 @@ fn parsing_refuses_what_no_form_can_hold() {
         ("(a, a) { }", "output `a` is named twice"),
         ("(a { init: 0, init: 1 }) { }", "`init` is not an output's option here"),
         ("x: 0, x: 1", "field `x` is named twice"),
+        // A raw name is the name without `r#`, as a struct's field is.
+        ("(r#high, high) { }", "output `high` is named twice"),
+        ("r#x: 0, x: 1", "field `x` is named twice"),
         ("0, (1, 2)", "expected options in braces, `{ name: value, … }`"),
         ("0, { equals: f }, 1", "options come last, in one group in braces"),
         ("0, { equals: f }, { no_equals }", "options come last, in one group in braces"),
@@ -316,4 +319,69 @@ fn the_nodes_own_type_takes_a_block_and_a_type() {
     // A type in parentheses is a type: `(x)` is `x`, followed by a block.
     assert_eq!(host_of("|a|: (x) { 1 }"), ("(x)".to_owned(), Vec::new()));
     assert!(error("|a| -> u32: u32 { 1 }").contains("expected"));
+}
+
+/// The role of each field of `src`, a node of fields: `S`ource, `D`erived, `A`ccessor or `G`raph.
+fn roles(src: &str) -> String {
+    let layout: crate::Layout = parsed(src).layout().expect("a sub-graph");
+    layout
+        .subs
+        .iter()
+        .map(|sub: &crate::Sub| match sub.role {
+            crate::Role::Source => 'S',
+            crate::Role::Derived => 'D',
+            crate::Role::Accessor => 'A',
+            crate::Role::Graph(_) => 'G',
+        })
+        .collect()
+}
+
+#[test]
+fn a_named_types_fields_take_the_handle_their_form_makes() {
+    let fields: &str = "a: 1, b: |a| *a.get(), c: async move |a| 1, d: async { 2 }, e: a.accessor(), \
+                        f: node!(3), g: node!(|a| 4), h: node!(a.accessor()), i: node!(x: 1), \
+                        j: |a| (o) { emit { o: 1 } }, k: (o) { emit { o: 1 } }, l: lithia::node!(|a|: u8 { 5 }), \
+                        m: make(), n: (|| 6)";
+    assert_eq!(roles(fields), "SDDSASDAGGGDSS");
+    let derived: crate::Layout = parsed("|n|: u64 (pub a: u32, b) { }").layout().expect("a sub-graph");
+    assert!(matches!(derived.host, crate::Role::Derived));
+    assert_eq!(derived.host_ty.to_token_stream().to_string(), "u64");
+    assert!(derived.subs.iter().all(|sub: &crate::Sub| matches!(sub.role, crate::Role::Derived)));
+    let source: crate::Layout = parsed("(a: u32) async { }").layout().expect("a sub-graph");
+    assert!(matches!((&source.host, &source.subs[0].role), (crate::Role::Source, crate::Role::Source)));
+    assert_eq!(source.host_ty.to_token_stream().to_string(), "()");
+    assert!(parsed("|n| *n.get()").layout().is_none());
+    assert!(parsed("5").layout().is_none());
+}
+
+#[test]
+fn nested_types_are_named_by_their_field_and_module() {
+    let module = |name: &str| -> String { crate::module_name(name).to_string() };
+    assert_eq!(
+        [module("Pos"), module("HttpServer"), module("HTTPServer"), module("Vec3D")],
+        ["pos", "http_server", "http_server", "vec3_d"]
+    );
+    assert_eq!([module("Type"), module("Crate"), module("Self_")], ["r#type", "crate_", "self_"]);
+    let field: Ident = syn::parse_str("r#inner_size").expect("an identifier");
+    assert_eq!(crate::nested_name(&field).expect("a name").to_string(), "InnerSize");
+    let none = |name: &str| -> String {
+        crate::nested_name(&syn::parse_str(name).expect("an identifier")).expect_err("no type name")
+    };
+    assert_eq!(none("self_"), "`self_` is `Self` in PascalCase, which Rust reserves");
+    assert_eq!(none("__"), "`__` is empty in PascalCase");
+}
+
+#[test]
+fn the_type_option_joins_any_options_given() {
+    let typed = |src: &str| -> String {
+        let tokens: proc_macro2::TokenStream = src.parse().expect("tokens");
+        crate::with_type(tokens, &quote::quote!(pos::Size)).to_string()
+    };
+    assert_eq!(typed("w: 1"), "w : 1 , { __type : pos :: Size }");
+    assert_eq!(typed("w: 1,"), "w : 1 , { __type : pos :: Size }");
+    assert_eq!(typed("w: 1, { disposed: MASK }"), "w : 1 , { __type : pos :: Size , disposed : MASK }");
+    assert_eq!(typed("w: 1, {}"), "w : 1 , { __type : pos :: Size }");
+    assert_eq!(typed("|x| (a) { emit { a: 1 } }"), "| x | (a) { emit { a : 1 } } , { __type : pos :: Size }");
+    let input: NodeInput = syn::parse_str(&typed("w: 1, { disposed: MASK }")).expect("parses");
+    assert_eq!(input.options.len(), 2);
 }

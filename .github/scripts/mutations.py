@@ -473,6 +473,81 @@ MUTATIONS: list[Mutation] = [
         "compile", "compile_errors",
     ),
     Mutation(
+        "N7", "An emit's name compared with `r#` kept, so `emit { high: … }` cannot write the output `r#high`",
+        "crates/macro/src/node/hosted.rs",
+        "output.name.unraw() == name.unraw()",
+        "output.name == *name",
+        "macro", "forms_with_outputs_parse_and_expand",
+    ),
+    Mutation(
+        "N8", "Two places taken as alternatives whenever neither's `cfg`s hold the other's, so `cfg(unix)` and "
+        "`cfg(test)` may share a name", "crates/parsing/src/site/naming.rs",
+        "!a.iter().any(|x: &String| b.iter().any(|y: &String| negates(x, y) || negates(y, x)))",
+        "a.iter().all(|cfg: &String| b.contains(cfg)) || b.iter().all(|cfg: &String| a.contains(cfg))",
+        "parsing", "only_a_predicate_and_its_negation_keep_two_places_apart",
+    ),
+    Mutation(
+        "N9", "Ordinals counted across `cfg` alternatives, so a name differs per platform",
+        "crates/parsing/src/site/naming.rs",
+        ".filter(|(other, _): &&Numbered| built_together(other, &cfgs))",
+        ".filter(|_: &&Numbered| true)",
+        "parsing", "only_a_predicate_and_its_negation_keep_two_places_apart",
+    ),
+    Mutation(
+        "N10", "Unnamed sites compared by their PascalCase names, which collide where Rust's items do not",
+        "crates/parsing/src/site/naming.rs",
+        "let routes: Vec<String> = sites.iter().map(Site::url).collect();",
+        "let routes: Vec<String> = sites.iter().map(Site::name).collect();",
+        "parsing", "unnamed_sites_collide_by_route_and_named_ones_by_name",
+    ),
+    Mutation(
+        "N11", "A file's sites kept whatever its content, so an edit within the clock's resolution goes unseen",
+        "crates/parsing/src/site/cache.rs",
+        "        && entry.content == content\n",
+        "        && entry.sites.is_ok()\n",
+        "parsing", "the_cache_reads_a_file_once_per_change",
+    ),
+    Mutation(
+        "N12", "A `types!()` inside an item taken for its module's", "crates/parsing/src/site/mod.rs",
+        "        if call.depth > 0 {\n            return Ok(Placement::InItem);\n        }\n",
+        "",
+        "parsing", "a_types_call_stands_once_among_its_modules_items",
+    ),
+    Mutation(
+        "N13", "rustc's printing compared as it is, so a doc comment in a named site refuses the site",
+        "crates/parsing/src/site/naming.rs",
+        "let relexed: String = super::walk::relexed(tokens).unwrap_or_else(|| tokens.to_owned());",
+        "let relexed: String = tokens.to_owned();",
+        "parsing", "a_call_is_taken_as_written_however_its_tokens_print",
+    ),
+    Mutation(
+        "N14", "A generic parameter of the site's function left to rustc's \"cannot find type\" at `types!()`",
+        "crates/macro/src/types.rs",
+        "if seen.contains(&local.as_str()) || !mentions.0.contains(local) {",
+        "if seen.contains(&local.as_str()) || true {",
+        "macro", "a_types_items_bring_into_scope_are_refused_with_their_items",
+    ),
+    Mutation(
+        "N15", "A named sub-graph's body of another value than `()` left to rustc's mismatch at the whole `node!`",
+        "crates/macro/src/node/mod.rs",
+        "    if target.unit_host()\n        && let Expr::Block(block) = &mut body\n",
+        "    if false\n        && let Expr::Block(block) = &mut body\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N16", "An unnamed sub-graph's `Generated` constants not its struct's",
+        "crates/lithia/src/sub_graph.rs",
+        "    const URL: &'static str = F::URL;\n",
+        "    const URL: &'static str = F::NAME;\n",
+        "named", "code_generic_over_generated_takes_a_named_sub_graph_and_an_unnamed_one_alike",
+    ),
+    Mutation(
+        "N17", "A field's sub-graph in an unnamed one not given its outer's route", "crates/macro/src/node/hosted.rs",
+        "let nested_route: String = format!(\"{route}/{field_name}\");",
+        "let nested_route: String = format!(\"_/{field_name}\");",
+        "macro", "a_fields_sub_graph_takes_its_outers_name_and_route",
+    ),
+    Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
         "crates/lithia/src/protocol/lifecycle.rs",
         "matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some())",
@@ -551,6 +626,9 @@ SUITES: dict[str, list[str]] = {
     "lib": ["-p", "lithia-core", "--lib"],
     "validation": ["-p", "lithia-validation", "--test", "validation"],
     "compile": ["-p", "lithia-validation", "--test", "compile"],
+    "macro": ["-p", "lithia-macro", "--lib"],
+    "parsing": ["-p", "lithia-parsing", "--lib"],
+    "named": ["-p", "lithia-validation", "--test", "named_types"],
 }
 
 

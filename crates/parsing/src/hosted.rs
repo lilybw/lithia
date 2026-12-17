@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::buffer::Cursor;
+use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseBuffer, ParseStream, discouraged::Speculative};
 use syn::punctuated::Punctuated;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type, Visibility};
@@ -404,8 +405,10 @@ pub(super) fn parse_outputs(content: ParseStream<'_>, in_source: bool) -> syn::R
             Ok(name) => name,
             Err(_) => return Err(content.error("expected an output's name, its options in braces: `name { init: … }`")),
         };
-        if !names.insert(name.to_string()) {
-            combine(&mut errors, syn::Error::new_spanned(&name, format!("output `{name}` is named twice")));
+        // `r#high` and `high` are one name, as a struct's fields are.
+        let plain: Ident = name.unraw();
+        if !names.insert(plain.to_string()) {
+            combine(&mut errors, syn::Error::new_spanned(&name, format!("output `{plain}` is named twice")));
         }
         let ty: Option<Type> = output_type(content)?;
         let mut spec: OutputSpec = OutputSpec::named(vis, name, ty);
@@ -520,8 +523,9 @@ pub(super) fn parse_fields(input: ParseStream<'_>) -> syn::Result<Vec<FieldSpec>
         input.parse::<Token![:]>()?;
         let ty: Option<Type> = field_type(input)?;
         let form: TokenStream = parse_field_form(input)?;
-        if !names.insert(name.to_string()) {
-            combine(&mut errors, syn::Error::new_spanned(&name, format!("field `{name}` is named twice")));
+        let plain: Ident = name.unraw();
+        if !names.insert(plain.to_string()) {
+            combine(&mut errors, syn::Error::new_spanned(&name, format!("field `{plain}` is named twice")));
         }
         fields.push(FieldSpec { vis, name, ty, form });
         if !input.peek(Token![,]) {

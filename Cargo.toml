@@ -38,6 +38,8 @@ syn = { version = "3", features = ["full", "visit", "visit-mut"] }
 quote = "1"
 proc-macro2 = "1"
 trybuild = "1"
+# Prints the items `types!()` defines for its snapshot (lithia-macro's tests).
+prettyplease = "0.3"
 loom = "0.7"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Pins the scaling benchmark's threads (`LITHIA_BENCH_PIN`).

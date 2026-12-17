@@ -29,6 +29,8 @@ impl fmt::Debug for NodeHandle {
 }
 
 pub(crate) mod sealed {
+    /// Keeps the capability traits to lithia's handles, sub-graphs and the types `node!` names.
+    #[doc(hidden)]
     pub trait Sealed {}
 }
 
@@ -335,16 +337,16 @@ pub struct DerivedNode<K: NodeValue> {
     pub(crate) internal: HandleCount,
 }
 
-/// Read-only view of a node.
-/// `let reader: Accessor<u32> = count.accessor();`
-pub struct Accessor<K: NodeValue> {
+/// Read-only view of a node; bare, `Accessor` is also the kind of a named sub-graph's read-only view.
+/// `let reader: Accessor<u32> = count.accessor(); let view: Pos<Accessor> = pos.accessor();`
+pub struct Accessor<K: NodeValue = ()> {
     pub(crate) node: Place<K>,
     pub(crate) internal: HandleCount,
 }
 
-/// Write-only view of a source node; it has no `Display`, since printing the value would read it.
-/// `let writer: Setter<u32> = count.setter();`
-pub struct Setter<K: NodeValue> {
+/// Write-only view of a source node, without `Display`; bare, also the kind of a named sub-graph's set-only view.
+/// `let writer: Setter<u32> = count.setter(); let view: Pos<Setter> = pos.setter();`
+pub struct Setter<K: NodeValue = ()> {
     pub(crate) node: Place<K>,
     pub(crate) internal: HandleCount,
 }

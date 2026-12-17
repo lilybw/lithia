@@ -71,9 +71,9 @@ publishes a release candidate, which Cargo picks only when asked for it.
 | Directory | Package | Holds |
 |---|---|---|
 | `crates/lithia` | `lithia-core` | The engine and its public API, as the library `lithia` |
-| `crates/macro` | `lithia-macro` | `node!`, `#[lithia::main]`, `#[lithia::test]` |
-| `crates/parsing` | `lithia-parsing` | The syntax tree of a `node!` call and its parsers, which `lithia-macro` expands |
-| `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, one file per case in `tests/validation_cases` named for its letter and subject (`bv_batches_whole.rs`), built as one binary; the compile-fail cases in `tests/compile_errors`, one folder per domain with each expected error beside its test, and the programs that must compile in `tests/compiles` |
+| `crates/macro` | `lithia-macro` | `node!`, `types!`, `#[lithia::main]`, `#[lithia::test]` |
+| `crates/parsing` | `lithia-parsing` | The syntax tree of a `node!` call and its parsers, which `lithia-macro` expands, and where each call stands in its file |
+| `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, one file per case in `tests/validation_cases` named for its letter and subject (`bv_batches_whole.rs`), built as one binary; the compile-fail cases in `tests/compile_errors`, one folder per domain with each expected error beside its test, the programs that must compile in `tests/compiles`, and named sub-graph types across real modules in `tests/named_types` |
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |
 | `crates/bench` | `lithia-bench` | lithia's workloads (`src/workloads`, by what they exercise) and how they are measured (`src/measure`, `src/cpus.rs`): the spec's benchmarks (§15, `benches/`), and the comparison harness's cases, which its runner `lithia-bench` writes as lithia-compare does and the profiling suite runs |
 | `crates/compare` | `lithia-compare` | Leptos, Dioxus and Sycamore in the harness's cases, beside lithia's from lithia-bench, each measured by lithia-bench; a workspace of its own, so other builds never compile those libraries |
@@ -89,7 +89,7 @@ Inside `crates/lithia/src`:
 
 | Module | Holds |
 |---|---|
-| `api.rs`, `handles.rs`, `sub_graph.rs`, `changes.rs`, `reference.rs`, `task.rs`, `status.rs`, `site.rs`, `options.rs`, `value.rs` | The public API |
+| `api.rs`, `handles.rs`, `sub_graph.rs`, `named.rs`, `changes.rs`, `reference.rs`, `task.rs`, `status.rs`, `site.rs`, `options.rs`, `value.rs` | The public API |
 | `expand/` | What the macro's expansions call: creation, keyed reclaim, captures, the hidden traits, the entry points |
 | `graph/` | The node record: ids and the clock, header, scheduler state, sets, epochs, lineages |
 | `protocol/` | The scheduling protocol (§7, §11.4): work done after unlocking, propagation, delivery, the run lifecycle, linking, defers |

@@ -39,6 +39,7 @@ const FORMS: &[(&str, &str)] = &[
     ("own type alone", "|n|: u32 { *n.get() }"),
     ("own type of an async body", "async move |n|: u32 (low) { emit { low: 1 }; 3 }"),
     ("own type in a field's form", "w: 2, h: |w|: u32 (twice) { emit { twice: *w.get() * 2 }; *w.get() }"),
+    ("raw outputs emitted by their plain names", "|n| (r#high, r#low) { emit { high: 1, r#low: 2 } }"),
 ];
 
 /// Inputs the macro refuses, with the message the spec gives for each (§4.6).
@@ -120,4 +121,37 @@ fn errors_of_outputs_carry_the_specs_messages() {
         }
     }
     assert!(failed.is_empty(), "errors not given:\n{}", failed.join("\n"));
+}
+
+/// What `node!` of `input` gives, its naming from `name`: its expansion, or its error's message.
+fn expanded(input: &str, name: crate::node::NameOf) -> Result<String, String> {
+    let parsed: crate::node::NodeInput = syn::parse_str(input).expect("the input parses");
+    crate::node::expand(parsed, name)
+        .map(|tokens: proc_macro2::TokenStream| tokens.to_string())
+        .map_err(|error: syn::Error| error.into_compile_error().to_string())
+}
+
+#[test]
+fn a_named_site_is_refused_where_it_cannot_be_built_named() {
+    fn mismatched(_: &str) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
+        Err(lithia_parsing::Mismatch { name: "Pos".to_owned() })
+    }
+    // Tokens that are not the file's: built unnamed, it would not be the `Pos` its `let` names.
+    let refused: String = expanded("x: u32 = 1", mismatched).expect_err("refused");
+    assert!(
+        refused.contains("`Pos` cannot name this sub-graph: its tokens are not those its file has here"),
+        "{refused}"
+    );
+    // A nested sub-graph whose field has no name in PascalCase has no type to build.
+    let refused: String = expanded("self_: node!(z: u8 = 1)", crate::node::named_naming).expect_err("refused");
+    assert!(refused.contains("this sub-graph has no type of its own: `self_` is `Self` in PascalCase"), "{refused}");
+}
+
+#[test]
+fn a_fields_sub_graph_takes_its_outers_name_and_route() {
+    let built: String =
+        expanded("w: 2u32, split: |w| (low) { emit { low: *w.get() } }", crate::node::fixed_naming).expect("expands");
+    assert!(built.contains(r#"__name : ("NodeL1C1Split" , "_/NodeL1C1/split")"#), "{built}");
+    let named: String = expanded("size: node!(pub w: u32 = 3)", crate::node::named_naming).expect("expands");
+    assert!(named.contains("__type : pos :: Size") && !named.contains("__name"), "{named}");
 }

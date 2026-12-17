@@ -19,8 +19,9 @@ pub(super) struct LowerEmit<'a> {
 }
 
 impl LowerEmit<'_> {
+    /// The output `name` writes, by its name without `r#`: `emit { high: … }` writes `r#high`.
     fn index(&self, name: &Ident) -> Option<usize> {
-        self.outputs.iter().position(|output: &OutputSpec| output.name == *name)
+        self.outputs.iter().position(|output: &OutputSpec| output.name.unraw() == name.unraw())
     }
 
     fn names(&self) -> String {
@@ -90,7 +91,7 @@ impl VisitMut for LowerEmit<'_> {
                 );
                 continue;
             };
-            if !seen.insert(name.to_string()) {
+            if !seen.insert(name.unraw().to_string()) {
                 combine(&mut self.errors, syn::Error::new_spanned(name, format!("output `{name}` is named twice")));
                 continue;
             }
@@ -281,7 +282,7 @@ pub(super) fn never_pending(stmts: &[syn::Stmt]) -> HashSet<String> {
             }
             for field in &lit.fields {
                 if let syn::Member::Named(name) = &field.member {
-                    found.insert(name.to_string());
+                    found.insert(name.unraw().to_string());
                 }
             }
             continue;
@@ -332,7 +333,7 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
         .map(|(index, output): (usize, &OutputSpec)| -> TokenStream {
             let token: Ident = out_token(index);
             let name: &Ident = &output.name;
-            let never_pending: bool = never.contains(&name.to_string());
+            let never_pending: bool = never.contains(&name.unraw().to_string());
             let init: TokenStream = match (&output.init, never_pending && !init_needed) {
                 (Some(init), _) => {
                     let init: TokenStream = typed_value(output.ty.as_ref(), init);
@@ -370,13 +371,18 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
     quote!(|| -> ::std::vec::Vec<::lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
 }
 
-/// The sub-nodes struct and the sub-graph of `__lithia_host`: fields `names`, of visibility `vis`, hold `values`.
-/// The struct is generic over its handles' types, so `accessor()` and `setter()` map them (spec §3.7).
-fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], namer: Namer<'_>) -> TokenStream {
+/// The sub-graph of `__lithia_host`, whose sub-nodes `names`, of visibility `vis`, hold `values`: a struct
+/// local to the call, or the named type `types!()` defines (spec §3.7, §4.3).
+fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], target: &Target) -> TokenStream {
+    let naming: &Naming = match target {
+        Target::Local(naming) => naming,
+        // Its fields are the type's, so a value of another handle is rustc's mismatch at the field.
+        Target::Named { path, .. } => return quote!(#path { #(#names: #values,)* __lithia_host: __lithia_host }),
+    };
     let params: Vec<Ident> = (0..names.len()).map(|i: usize| format_ident!("__lithia_T{}", i)).collect();
     let handle: TokenStream =
         quote!(::lithia::Readable + ::core::clone::Clone + ::core::marker::Send + ::core::marker::Sync + 'static);
-    let generated: TokenStream = generated(&params, names, &namer());
+    let generated: TokenStream = generated(&params, names, naming);
     quote! {
         #[allow(non_camel_case_types)]
         struct __lithia_Subs<#(#params),*> {
@@ -414,7 +420,7 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], n
 /// The `Generated` impl of the sub-nodes struct, beside it in the call's block, so the impl is
 /// local and `non_local_definitions` has nothing to say (spec §4.3).
 fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream {
-    let Naming { name, route }: &Naming = naming;
+    let Naming { name, route, .. }: &Naming = naming;
     let labels: Vec<String> = names.iter().map(|name: &&Ident| name.unraw().to_string()).collect();
     quote! {
         impl<#(#params),*> ::lithia::Generated for __lithia_Subs<#(#params),*> {
@@ -427,7 +433,7 @@ fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream
 }
 
 /// The sub-graph of a host-node with outputs, its handles from `out` (`derived_out` or `source_out`).
-pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool, namer: Namer<'_>) -> TokenStream {
+pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool, target: &Target) -> TokenStream {
     let vis: Vec<&Visibility> = outputs.iter().map(|output: &OutputSpec| &output.vis).collect();
     let names: Vec<&Ident> = outputs.iter().map(|output: &OutputSpec| &output.name).collect();
     let out: TokenStream = if source { quote!(source_out) } else { quote!(derived_out) };
@@ -437,7 +443,7 @@ pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool, namer: Name
             quote!(::lithia::__private::#out(&__lithia_host, #token))
         })
         .collect();
-    sub_graph_of(&vis, &names, &values, namer)
+    sub_graph_of(&vis, &names, &values, target)
 }
 
 /// Expands a source host-node whose body runs when it is created (spec §3.7 rule 4).
@@ -446,7 +452,7 @@ pub(super) fn expand_source_host(
     block: &syn::Block,
     site: &TokenStream,
     chains: &Chains,
-    namer: Namer<'_>,
+    target: &Target,
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
     // A body with outputs emits, as the derived and async forms check too (spec §4.6).
@@ -464,30 +470,55 @@ pub(super) fn expand_source_host(
     }
     let tokens: TokenStream = out_tokens(outputs);
     let decls: TokenStream = declarations(outputs, &never, false);
-    let sub_graph: TokenStream = output_sub_graph(outputs, true, namer);
+    let sub_graph: TokenStream = output_sub_graph(outputs, true, target);
+    if target.unit_host() {
+        unit_tail(&mut body.stmts);
+    }
     let stmts: &[syn::Stmt] = &body.stmts;
+    // A named type's source host-node holds `()`, which its body's value must be (spec §4.3).
+    let ty: TokenStream = if target.is_named() { quote!(-> ()) } else { TokenStream::new() };
     Ok(quote! {{
         #site
         #tokens
-        let __lithia_host = ::lithia::__private::source_host(&__LITHIA_SITE, || { #(#stmts)* }, #options, #decls);
+        let __lithia_host = ::lithia::__private::source_host(&__LITHIA_SITE, || #ty { #(#stmts)* }, #options, #decls);
         #sub_graph
     }})
 }
 
-/// Expands a node of fields: each field `node!(value)` in order, seeing those before it, and a
-/// host-node of `()` holding the node's options (spec §3.7).
+/// Expands a node of fields: each field `node!(value)` in order, seeing those before it, and a host-node of
+/// `()` holding the node's options (spec §3.7); a nested sub-graph is given its type or its naming (spec §4.3).
 pub(super) fn expand_fields(
     fields: &[FieldSpec],
     site: &TokenStream,
     chains: &Chains,
-    namer: Namer<'_>,
-) -> TokenStream {
+    target: &Target,
+) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
+    let mut errors: Option<syn::Error> = None;
     let lets: Vec<TokenStream> = fields
         .iter()
         .map(|field: &FieldSpec| -> TokenStream {
             let name: &Ident = &field.name;
-            let form: &TokenStream = &field.form;
+            let nested: Option<TokenStream> = match (target, role_of(&field.form)) {
+                (Target::Named { path, .. }, Role::Graph(tokens)) => match nested_path(path, name) {
+                    Ok(nested) => Some(with_type(tokens, &nested)),
+                    Err(why) => {
+                        let message: String =
+                            format!("this sub-graph has no type of its own: {why}; name the field apart");
+                        combine(&mut errors, syn::Error::new_spanned(name, message));
+                        None
+                    }
+                },
+                (Target::Local(naming), Role::Graph(tokens)) => {
+                    let Naming { name: outer, route, .. }: &Naming = naming;
+                    let field_name: String = name.unraw().to_string();
+                    let nested_name: String = format!("{outer}{}", lithia_parsing::pascal(&field_name));
+                    let nested_route: String = format!("{route}/{field_name}");
+                    Some(with_option(tokens, quote!(__name: (#nested_name, #nested_route))))
+                }
+                _ => None,
+            };
+            let form: &TokenStream = nested.as_ref().unwrap_or(&field.form);
             match &field.ty {
                 // A typed field's node holds its type, whatever node its form makes; a mismatch points at its value.
                 Some(ty) => {
@@ -502,11 +533,24 @@ pub(super) fn expand_fields(
     let vis: Vec<&Visibility> = fields.iter().map(|field: &FieldSpec| &field.vis).collect();
     let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
     let values: Vec<TokenStream> = names.iter().map(|name: &&Ident| quote!(#name)).collect();
-    let sub_graph: TokenStream = sub_graph_of(&vis, &names, &values, namer);
-    quote! {{
+    if let Some(errors) = errors {
+        return Err(errors);
+    }
+    let sub_graph: TokenStream = sub_graph_of(&vis, &names, &values, target);
+    Ok(quote! {{
         #site
         #(#lets)*
         let __lithia_host = ::lithia::__private::source(&__LITHIA_SITE, (), #options);
         #sub_graph
-    }}
+    }})
+}
+
+/// The path of the type nested in the named type at `outer` for its field `field`: the type's module,
+/// its name in snake_case, then the field's name in PascalCase; `Pos`'s `size` is `pos::Size` (spec §4.3).
+pub(super) fn nested_path(outer: &syn::Path, field: &Ident) -> Result<TokenStream, String> {
+    let mut segments: Vec<&Ident> = outer.segments.iter().map(|segment: &syn::PathSegment| &segment.ident).collect();
+    let last: Option<&Ident> = segments.pop();
+    let module: Option<Ident> = last.map(|last: &Ident| module_name(&last.unraw().to_string()));
+    let nested: Ident = nested_name(field)?;
+    Ok(quote!(#(#segments::)* #module::#nested))
 }

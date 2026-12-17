@@ -1,0 +1,35 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Another module, which names the types of `shapes` in its signatures.
+
+use lithia::{Accessor, DerivedNode, Kind, Setter, SourceNode, Unsettable};
+
+use crate::shapes::{Pos, Rect, rect};
+
+/// Reads a position through its read-only view.
+pub fn sum(pos: &Pos<Accessor>) -> u32 {
+    let x: &Accessor<u32> = &pos.x;
+    let y: &DerivedNode<u32> = &pos.y;
+    *x.get() + *y.get()
+}
+
+/// Writes a position through its set-only view; its derived field cannot be set.
+pub fn move_to(pos: &Pos<Setter>, x: u32) {
+    let _: &Unsettable<u32> = &pos.y;
+    let _: &Unsettable<u32> = &pos.seen;
+    pos.x.set(x);
+}
+
+/// A field of any kind of the type, by `Kind`'s types.
+pub fn x_of<K: Kind>(pos: &Pos<K>) -> &K::Source<u32> {
+    &pos.x
+}
+
+/// A nested sub-graph's type, `rect::Size`, from another module.
+pub fn size() -> crate::shapes::rect::Size {
+    let rect: Rect = rect();
+    let w: &SourceNode<u32> = &rect.size.w;
+    assert_eq!(*w.get(), 3);
+    rect.size
+}

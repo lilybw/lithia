@@ -1,0 +1,1333 @@
+// lithia::types!() in
+lithia::types!();
+
+fn make(start: u32) -> Pos {
+    let pos: Pos = node!(
+        pub x: u32 = start,
+        y: u32 = |x| *x.get() * 2,
+        size: node!(pub w: u32 = 3, inner: node!(d: u8 = 1)),
+        label: |x|: Label (upper: String) { emit { upper: String::new() }; Label }
+    );
+    pos
+}
+
+fn till(n: &SourceNode<u32>) -> Till {
+    let till: Till = node!(|n|: u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) });
+    till
+}
+
+///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Inner<Accessor>` and `Inner<Setter>` are its views.
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+#[allow(dead_code)]
+pub struct __lithia_Pos__Size_Inner<K: ::lithia::Kind = ::lithia::Own> {
+    __lithia_host: <K as ::lithia::Kind>::Source<()>,
+    ///The sub-node `d`.
+    d: <K as ::lithia::Kind>::Source<u8>,
+}
+///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Size<Accessor>` and `Size<Setter>` are its views.
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+#[allow(dead_code)]
+pub struct __lithia_Pos__Size<K: ::lithia::Kind = ::lithia::Own> {
+    __lithia_host: <K as ::lithia::Kind>::Source<()>,
+    ///The sub-node `w`.
+    pub w: <K as ::lithia::Kind>::Source<u32>,
+    ///The sub-graph `inner`.
+    inner: __lithia_Pos__Size_Inner<K>,
+}
+///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Label<Accessor>` and `Label<Setter>` are its views.
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+#[allow(dead_code)]
+pub struct __lithia_Pos__Label<K: ::lithia::Kind = ::lithia::Own> {
+    __lithia_host: <K as ::lithia::Kind>::Derived<Label>,
+    ///The sub-node `upper`.
+    upper: <K as ::lithia::Kind>::Derived<String>,
+}
+///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Pos<Accessor>` and `Pos<Setter>` are its views.
+#[allow(dead_code)]
+pub struct Pos<K: ::lithia::Kind = ::lithia::Own> {
+    __lithia_host: <K as ::lithia::Kind>::Source<()>,
+    ///The sub-node `x`.
+    pub x: <K as ::lithia::Kind>::Source<u32>,
+    ///The sub-node `y`.
+    y: <K as ::lithia::Kind>::Derived<u32>,
+    ///The sub-graph `size`.
+    size: __lithia_Pos__Size<K>,
+    ///The sub-graph `label`.
+    label: __lithia_Pos__Label<K>,
+}
+///The types of the sub-graphs nested in `Pos`.
+pub mod pos {
+    #[doc(inline)]
+    pub use super::__lithia_Pos__Size as Size;
+    ///The types of the sub-graphs nested in `Size`.
+    pub mod size {
+        #[doc(inline)]
+        pub use super::super::__lithia_Pos__Size_Inner as Inner;
+    }
+    #[doc(inline)]
+    pub use super::__lithia_Pos__Label as Label;
+}
+impl<K: ::lithia::Kind> ::core::clone::Clone for __lithia_Pos__Size_Inner<K> {
+    fn clone(&self) -> Self {
+        Self {
+            __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
+            d: ::core::clone::Clone::clone(&self.d),
+        }
+    }
+}
+impl<K: ::lithia::Kind> ::core::fmt::Debug for __lithia_Pos__Size_Inner<K> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("pos::size::Inner")
+            .field("host", &self.__lithia_host)
+            .finish_non_exhaustive()
+    }
+}
+/// Formats the host-node's value as its handle does.
+impl<K: ::lithia::Kind> ::core::fmt::Display for __lithia_Pos__Size_Inner<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::core::fmt::Display,
+{
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        ::core::fmt::Display::fmt(&self.__lithia_host, f)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Generated for __lithia_Pos__Size_Inner<K> {
+    const NAME: &'static str = "pos::size::Inner";
+    const URL: &'static str = ::core::concat!(
+        ::core::module_path!(), "/", "make/pos/size/inner"
+    );
+    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
+    const NAMES: &'static [&'static str] = &["d"];
+}
+#[allow(dead_code)]
+impl<K: ::lithia::Kind> __lithia_Pos__Size_Inner<K> {
+    /// The host-node's handle.
+    pub fn host(&self) -> &<K as ::lithia::Kind>::Source<()> {
+        &self.__lithia_host
+    }
+    /// The stable name of this type, `Generated::NAME`.
+    pub fn name(&self) -> &'static str {
+        <Self as ::lithia::Generated>::NAME
+    }
+    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
+    pub fn url(&self) -> &'static str {
+        <Self as ::lithia::Generated>::URL
+    }
+    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
+    pub fn site(&self) -> &'static str {
+        <Self as ::lithia::Generated>::SITE
+    }
+    /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
+    pub fn names(&self) -> &'static [&'static str] {
+        <Self as ::lithia::Generated>::NAMES
+    }
+    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
+    #[track_caller]
+    pub fn get(&self) -> ::lithia::Ref<()>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    {
+        ::lithia::Readable::get(&self.__lithia_host)
+    }
+    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
+    #[must_use = "a read has no effect; use the value or drop the call"]
+    pub fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    {
+        ::lithia::Readable::try_get(&self.__lithia_host)
+    }
+    /// Stream of the host-node's own values from now on.
+    #[must_use = "a stream does nothing unless polled"]
+    pub fn changes(&self) -> ::lithia::Changes<()>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    {
+        ::lithia::Readable::changes(&self.__lithia_host)
+    }
+    /// Lets the host-node live by its handles alone, its sub-nodes' included.
+    #[must_use = "a scoped node lives only while its handles do; bind this one"]
+    pub fn scoped(self) -> Self
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Scope,
+    {
+        Self {
+            __lithia_host: ::lithia::__private::Scope::__lithia_scoped(
+                self.__lithia_host,
+            ),
+            ..self
+        }
+    }
+    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
+    #[track_caller]
+    pub fn set(&self, value: ())
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Writable<Value = ()>,
+    {
+        ::lithia::Writable::set(&self.__lithia_host, value);
+    }
+    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
+    #[track_caller]
+    pub fn try_set(
+        &self,
+        value: (),
+    ) -> ::core::result::Result<(), ::lithia::Rejected<()>>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Writable<Value = ()>,
+    {
+        ::lithia::Writable::try_set(&self.__lithia_host, value)
+    }
+    /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
+    #[track_caller]
+    pub fn update(&self, f: impl ::core::ops::FnOnce(&()) -> ())
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Update<Value = ()>,
+    {
+        ::lithia::__private::Update::__lithia_update(&self.__lithia_host, f);
+    }
+    /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
+    #[track_caller]
+    pub fn try_update(
+        &self,
+        f: impl ::core::ops::FnOnce(&()) -> (),
+    ) -> ::core::result::Result<(), ::lithia::Ghosted>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Update<Value = ()>,
+    {
+        ::lithia::__private::Update::__lithia_try_update(&self.__lithia_host, f)
+    }
+    /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
+    #[track_caller]
+    pub fn modify(&self, f: impl ::core::ops::FnOnce(&mut ()))
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Modify<Value = ()>,
+    {
+        ::lithia::__private::Modify::__lithia_modify(&self.__lithia_host, f);
+    }
+    /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
+    #[track_caller]
+    pub fn try_modify(
+        &self,
+        f: impl ::core::ops::FnOnce(&mut ()),
+    ) -> ::core::result::Result<(), ::lithia::Ghosted>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Modify<Value = ()>,
+    {
+        ::lithia::__private::Modify::__lithia_try_modify(&self.__lithia_host, f)
+    }
+}
+#[allow(dead_code)]
+impl<K: ::lithia::Kind> __lithia_Pos__Size_Inner<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    <K as ::lithia::Kind>::Source<u8>: ::lithia::Readable,
+{
+    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
+    #[doc(hidden)]
+    pub fn __lithia_capture_ro(&self) -> Self {
+        ::lithia::__private::read_only_clone(self)
+    }
+    /// Flags the handles a `move` body is about to take as internal.
+    #[doc(hidden)]
+    pub fn __lithia_move(&self) {
+        ::lithia::Readable::__lithia_move_dep(self, false);
+    }
+    /// Like `__lithia_move`, recorded as a capture its body only reads.
+    #[doc(hidden)]
+    pub fn __lithia_move_ro(&self) {
+        ::lithia::Readable::__lithia_move_dep(self, true);
+    }
+    /// A field path whose value is this sub-graph.
+    #[doc(hidden)]
+    pub fn __lithia_is_handle(&self) -> bool {
+        true
+    }
+    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
+    #[doc(hidden)]
+    pub fn __lithia_field(&self) {
+        ::lithia::__private::field_of(&self.__lithia_host);
+        ::lithia::__private::field_of(&self.d);
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::__private::Sealed for __lithia_Pos__Size_Inner<K> {}
+impl<K: ::lithia::Kind> ::lithia::Readable for __lithia_Pos__Size_Inner<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    <K as ::lithia::Kind>::Source<u8>: ::lithia::Readable,
+{
+    type Value = ();
+    #[track_caller]
+    fn get(&self) -> ::lithia::Ref<()> {
+        ::lithia::Readable::get(&self.__lithia_host)
+    }
+    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
+        ::lithia::Readable::try_get(&self.__lithia_host)
+    }
+    fn changes(&self) -> ::lithia::Changes<()> {
+        ::lithia::Readable::changes(&self.__lithia_host)
+    }
+    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Readable::__lithia_node(&self.__lithia_host)
+    }
+    fn __lithia_move_dep(&self, read_only: bool) {
+        ::lithia::Readable::__lithia_move_dep(&self.__lithia_host, read_only);
+        ::lithia::Readable::__lithia_move_dep(&self.d, read_only);
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Writable for __lithia_Pos__Size_Inner<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Writable<Value = ()>,
+{
+    type Value = ();
+    #[track_caller]
+    fn set(&self, value: ()) {
+        ::lithia::Writable::set(&self.__lithia_host, value);
+    }
+    #[track_caller]
+    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
+        ::lithia::Writable::try_set(&self.__lithia_host, value)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Reflow for __lithia_Pos__Size_Inner<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Reflow,
+{
+    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Dispose for __lithia_Pos__Size_Inner<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Dispose,
+{
+    fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::__private::HandleId for __lithia_Pos__Size_Inner<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::__private::HandleId,
+{
+    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+#[allow(dead_code)]
+impl __lithia_Pos__Size_Inner<::lithia::Own> {
+    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
+    #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
+    pub fn accessor(&self) -> __lithia_Pos__Size_Inner<::lithia::Accessor> {
+        __lithia_Pos__Size_Inner {
+            __lithia_host: ::lithia::__private::View::accessor_view(&self.__lithia_host),
+            d: ::lithia::__private::View::accessor_view(&self.d),
+        }
+    }
+    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
+    #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
+    pub fn setter(&self) -> __lithia_Pos__Size_Inner<::lithia::Setter> {
+        __lithia_Pos__Size_Inner {
+            __lithia_host: ::lithia::__private::View::setter_view(&self.__lithia_host),
+            d: ::lithia::__private::View::setter_view(&self.d),
+        }
+    }
+}
+impl ::lithia::__private::View for __lithia_Pos__Size_Inner<::lithia::Own> {
+    type Accessor = __lithia_Pos__Size_Inner<::lithia::Accessor>;
+    type Setter = __lithia_Pos__Size_Inner<::lithia::Setter>;
+    fn accessor_view(&self) -> Self::Accessor {
+        self.accessor()
+    }
+    fn setter_view(&self) -> Self::Setter {
+        self.setter()
+    }
+}
+impl<K: ::lithia::Kind> ::core::clone::Clone for __lithia_Pos__Size<K> {
+    fn clone(&self) -> Self {
+        Self {
+            __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
+            w: ::core::clone::Clone::clone(&self.w),
+            inner: ::core::clone::Clone::clone(&self.inner),
+        }
+    }
+}
+impl<K: ::lithia::Kind> ::core::fmt::Debug for __lithia_Pos__Size<K> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("pos::Size")
+            .field("host", &self.__lithia_host)
+            .finish_non_exhaustive()
+    }
+}
+/// Formats the host-node's value as its handle does.
+impl<K: ::lithia::Kind> ::core::fmt::Display for __lithia_Pos__Size<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::core::fmt::Display,
+{
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        ::core::fmt::Display::fmt(&self.__lithia_host, f)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Generated for __lithia_Pos__Size<K> {
+    const NAME: &'static str = "pos::Size";
+    const URL: &'static str = ::core::concat!(
+        ::core::module_path!(), "/", "make/pos/size"
+    );
+    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
+    const NAMES: &'static [&'static str] = &["w", "inner"];
+}
+#[allow(dead_code)]
+impl<K: ::lithia::Kind> __lithia_Pos__Size<K> {
+    /// The host-node's handle.
+    pub fn host(&self) -> &<K as ::lithia::Kind>::Source<()> {
+        &self.__lithia_host
+    }
+    /// The stable name of this type, `Generated::NAME`.
+    pub fn name(&self) -> &'static str {
+        <Self as ::lithia::Generated>::NAME
+    }
+    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
+    pub fn url(&self) -> &'static str {
+        <Self as ::lithia::Generated>::URL
+    }
+    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
+    pub fn site(&self) -> &'static str {
+        <Self as ::lithia::Generated>::SITE
+    }
+    /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
+    pub fn names(&self) -> &'static [&'static str] {
+        <Self as ::lithia::Generated>::NAMES
+    }
+    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
+    #[track_caller]
+    pub fn get(&self) -> ::lithia::Ref<()>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    {
+        ::lithia::Readable::get(&self.__lithia_host)
+    }
+    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
+    #[must_use = "a read has no effect; use the value or drop the call"]
+    pub fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    {
+        ::lithia::Readable::try_get(&self.__lithia_host)
+    }
+    /// Stream of the host-node's own values from now on.
+    #[must_use = "a stream does nothing unless polled"]
+    pub fn changes(&self) -> ::lithia::Changes<()>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    {
+        ::lithia::Readable::changes(&self.__lithia_host)
+    }
+    /// Lets the host-node live by its handles alone, its sub-nodes' included.
+    #[must_use = "a scoped node lives only while its handles do; bind this one"]
+    pub fn scoped(self) -> Self
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Scope,
+    {
+        Self {
+            __lithia_host: ::lithia::__private::Scope::__lithia_scoped(
+                self.__lithia_host,
+            ),
+            ..self
+        }
+    }
+    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
+    #[track_caller]
+    pub fn set(&self, value: ())
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Writable<Value = ()>,
+    {
+        ::lithia::Writable::set(&self.__lithia_host, value);
+    }
+    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
+    #[track_caller]
+    pub fn try_set(
+        &self,
+        value: (),
+    ) -> ::core::result::Result<(), ::lithia::Rejected<()>>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Writable<Value = ()>,
+    {
+        ::lithia::Writable::try_set(&self.__lithia_host, value)
+    }
+    /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
+    #[track_caller]
+    pub fn update(&self, f: impl ::core::ops::FnOnce(&()) -> ())
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Update<Value = ()>,
+    {
+        ::lithia::__private::Update::__lithia_update(&self.__lithia_host, f);
+    }
+    /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
+    #[track_caller]
+    pub fn try_update(
+        &self,
+        f: impl ::core::ops::FnOnce(&()) -> (),
+    ) -> ::core::result::Result<(), ::lithia::Ghosted>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Update<Value = ()>,
+    {
+        ::lithia::__private::Update::__lithia_try_update(&self.__lithia_host, f)
+    }
+    /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
+    #[track_caller]
+    pub fn modify(&self, f: impl ::core::ops::FnOnce(&mut ()))
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Modify<Value = ()>,
+    {
+        ::lithia::__private::Modify::__lithia_modify(&self.__lithia_host, f);
+    }
+    /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
+    #[track_caller]
+    pub fn try_modify(
+        &self,
+        f: impl ::core::ops::FnOnce(&mut ()),
+    ) -> ::core::result::Result<(), ::lithia::Ghosted>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Modify<Value = ()>,
+    {
+        ::lithia::__private::Modify::__lithia_try_modify(&self.__lithia_host, f)
+    }
+}
+#[allow(dead_code)]
+impl<K: ::lithia::Kind> __lithia_Pos__Size<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    <K as ::lithia::Kind>::Source<u32>: ::lithia::Readable,
+    __lithia_Pos__Size_Inner<K>: ::lithia::Readable,
+{
+    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
+    #[doc(hidden)]
+    pub fn __lithia_capture_ro(&self) -> Self {
+        ::lithia::__private::read_only_clone(self)
+    }
+    /// Flags the handles a `move` body is about to take as internal.
+    #[doc(hidden)]
+    pub fn __lithia_move(&self) {
+        ::lithia::Readable::__lithia_move_dep(self, false);
+    }
+    /// Like `__lithia_move`, recorded as a capture its body only reads.
+    #[doc(hidden)]
+    pub fn __lithia_move_ro(&self) {
+        ::lithia::Readable::__lithia_move_dep(self, true);
+    }
+    /// A field path whose value is this sub-graph.
+    #[doc(hidden)]
+    pub fn __lithia_is_handle(&self) -> bool {
+        true
+    }
+    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
+    #[doc(hidden)]
+    pub fn __lithia_field(&self) {
+        ::lithia::__private::field_of(&self.__lithia_host);
+        ::lithia::__private::field_of(&self.w);
+        ::lithia::__private::field_of(&self.inner);
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::__private::Sealed for __lithia_Pos__Size<K> {}
+impl<K: ::lithia::Kind> ::lithia::Readable for __lithia_Pos__Size<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    <K as ::lithia::Kind>::Source<u32>: ::lithia::Readable,
+    __lithia_Pos__Size_Inner<K>: ::lithia::Readable,
+{
+    type Value = ();
+    #[track_caller]
+    fn get(&self) -> ::lithia::Ref<()> {
+        ::lithia::Readable::get(&self.__lithia_host)
+    }
+    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
+        ::lithia::Readable::try_get(&self.__lithia_host)
+    }
+    fn changes(&self) -> ::lithia::Changes<()> {
+        ::lithia::Readable::changes(&self.__lithia_host)
+    }
+    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Readable::__lithia_node(&self.__lithia_host)
+    }
+    fn __lithia_move_dep(&self, read_only: bool) {
+        ::lithia::Readable::__lithia_move_dep(&self.__lithia_host, read_only);
+        ::lithia::Readable::__lithia_move_dep(&self.w, read_only);
+        ::lithia::Readable::__lithia_move_dep(&self.inner, read_only);
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Writable for __lithia_Pos__Size<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Writable<Value = ()>,
+{
+    type Value = ();
+    #[track_caller]
+    fn set(&self, value: ()) {
+        ::lithia::Writable::set(&self.__lithia_host, value);
+    }
+    #[track_caller]
+    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
+        ::lithia::Writable::try_set(&self.__lithia_host, value)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Reflow for __lithia_Pos__Size<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Reflow,
+{
+    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Dispose for __lithia_Pos__Size<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Dispose,
+{
+    fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::__private::HandleId for __lithia_Pos__Size<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::__private::HandleId,
+{
+    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+#[allow(dead_code)]
+impl __lithia_Pos__Size<::lithia::Own> {
+    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
+    #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
+    pub fn accessor(&self) -> __lithia_Pos__Size<::lithia::Accessor> {
+        __lithia_Pos__Size {
+            __lithia_host: ::lithia::__private::View::accessor_view(&self.__lithia_host),
+            w: ::lithia::__private::View::accessor_view(&self.w),
+            inner: ::lithia::__private::View::accessor_view(&self.inner),
+        }
+    }
+    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
+    #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
+    pub fn setter(&self) -> __lithia_Pos__Size<::lithia::Setter> {
+        __lithia_Pos__Size {
+            __lithia_host: ::lithia::__private::View::setter_view(&self.__lithia_host),
+            w: ::lithia::__private::View::setter_view(&self.w),
+            inner: ::lithia::__private::View::setter_view(&self.inner),
+        }
+    }
+}
+impl ::lithia::__private::View for __lithia_Pos__Size<::lithia::Own> {
+    type Accessor = __lithia_Pos__Size<::lithia::Accessor>;
+    type Setter = __lithia_Pos__Size<::lithia::Setter>;
+    fn accessor_view(&self) -> Self::Accessor {
+        self.accessor()
+    }
+    fn setter_view(&self) -> Self::Setter {
+        self.setter()
+    }
+}
+impl<K: ::lithia::Kind> ::core::clone::Clone for __lithia_Pos__Label<K> {
+    fn clone(&self) -> Self {
+        Self {
+            __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
+            upper: ::core::clone::Clone::clone(&self.upper),
+        }
+    }
+}
+impl<K: ::lithia::Kind> ::core::fmt::Debug for __lithia_Pos__Label<K> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("pos::Label")
+            .field("host", &self.__lithia_host)
+            .finish_non_exhaustive()
+    }
+}
+/// Formats the host-node's value as its handle does.
+impl<K: ::lithia::Kind> ::core::fmt::Display for __lithia_Pos__Label<K>
+where
+    <K as ::lithia::Kind>::Derived<Label>: ::core::fmt::Display,
+{
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        ::core::fmt::Display::fmt(&self.__lithia_host, f)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Generated for __lithia_Pos__Label<K> {
+    const NAME: &'static str = "pos::Label";
+    const URL: &'static str = ::core::concat!(
+        ::core::module_path!(), "/", "make/pos/label"
+    );
+    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
+    const NAMES: &'static [&'static str] = &["upper"];
+}
+#[allow(dead_code)]
+impl<K: ::lithia::Kind> __lithia_Pos__Label<K> {
+    /// The host-node's handle.
+    pub fn host(&self) -> &<K as ::lithia::Kind>::Derived<Label> {
+        &self.__lithia_host
+    }
+    /// The stable name of this type, `Generated::NAME`.
+    pub fn name(&self) -> &'static str {
+        <Self as ::lithia::Generated>::NAME
+    }
+    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
+    pub fn url(&self) -> &'static str {
+        <Self as ::lithia::Generated>::URL
+    }
+    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
+    pub fn site(&self) -> &'static str {
+        <Self as ::lithia::Generated>::SITE
+    }
+    /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
+    pub fn names(&self) -> &'static [&'static str] {
+        <Self as ::lithia::Generated>::NAMES
+    }
+    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
+    #[track_caller]
+    pub fn get(&self) -> ::lithia::Ref<Label>
+    where
+        <K as ::lithia::Kind>::Derived<Label>: ::lithia::Readable<Value = Label>,
+    {
+        ::lithia::Readable::get(&self.__lithia_host)
+    }
+    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
+    #[must_use = "a read has no effect; use the value or drop the call"]
+    pub fn try_get(
+        &self,
+    ) -> ::core::result::Result<::lithia::Ref<Label>, ::lithia::Ghosted>
+    where
+        <K as ::lithia::Kind>::Derived<Label>: ::lithia::Readable<Value = Label>,
+    {
+        ::lithia::Readable::try_get(&self.__lithia_host)
+    }
+    /// Stream of the host-node's own values from now on.
+    #[must_use = "a stream does nothing unless polled"]
+    pub fn changes(&self) -> ::lithia::Changes<Label>
+    where
+        <K as ::lithia::Kind>::Derived<Label>: ::lithia::Readable<Value = Label>,
+    {
+        ::lithia::Readable::changes(&self.__lithia_host)
+    }
+    /// Lets the host-node live by its handles alone, its sub-nodes' included.
+    #[must_use = "a scoped node lives only while its handles do; bind this one"]
+    pub fn scoped(self) -> Self
+    where
+        <K as ::lithia::Kind>::Derived<Label>: ::lithia::__private::Scope,
+    {
+        Self {
+            __lithia_host: ::lithia::__private::Scope::__lithia_scoped(
+                self.__lithia_host,
+            ),
+            ..self
+        }
+    }
+}
+#[allow(dead_code)]
+impl<K: ::lithia::Kind> __lithia_Pos__Label<K>
+where
+    <K as ::lithia::Kind>::Derived<Label>: ::lithia::Readable<Value = Label>,
+    <K as ::lithia::Kind>::Derived<String>: ::lithia::Readable,
+{
+    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
+    #[doc(hidden)]
+    pub fn __lithia_capture_ro(&self) -> Self {
+        ::lithia::__private::read_only_clone(self)
+    }
+    /// Flags the handles a `move` body is about to take as internal.
+    #[doc(hidden)]
+    pub fn __lithia_move(&self) {
+        ::lithia::Readable::__lithia_move_dep(self, false);
+    }
+    /// Like `__lithia_move`, recorded as a capture its body only reads.
+    #[doc(hidden)]
+    pub fn __lithia_move_ro(&self) {
+        ::lithia::Readable::__lithia_move_dep(self, true);
+    }
+    /// A field path whose value is this sub-graph.
+    #[doc(hidden)]
+    pub fn __lithia_is_handle(&self) -> bool {
+        true
+    }
+    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
+    #[doc(hidden)]
+    pub fn __lithia_field(&self) {
+        ::lithia::__private::field_of(&self.__lithia_host);
+        ::lithia::__private::field_of(&self.upper);
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::__private::Sealed for __lithia_Pos__Label<K> {}
+impl<K: ::lithia::Kind> ::lithia::Readable for __lithia_Pos__Label<K>
+where
+    <K as ::lithia::Kind>::Derived<Label>: ::lithia::Readable<Value = Label>,
+    <K as ::lithia::Kind>::Derived<String>: ::lithia::Readable,
+{
+    type Value = Label;
+    #[track_caller]
+    fn get(&self) -> ::lithia::Ref<Label> {
+        ::lithia::Readable::get(&self.__lithia_host)
+    }
+    fn try_get(
+        &self,
+    ) -> ::core::result::Result<::lithia::Ref<Label>, ::lithia::Ghosted> {
+        ::lithia::Readable::try_get(&self.__lithia_host)
+    }
+    fn changes(&self) -> ::lithia::Changes<Label> {
+        ::lithia::Readable::changes(&self.__lithia_host)
+    }
+    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Readable::__lithia_node(&self.__lithia_host)
+    }
+    fn __lithia_move_dep(&self, read_only: bool) {
+        ::lithia::Readable::__lithia_move_dep(&self.__lithia_host, read_only);
+        ::lithia::Readable::__lithia_move_dep(&self.upper, read_only);
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Reflow for __lithia_Pos__Label<K>
+where
+    <K as ::lithia::Kind>::Derived<Label>: ::lithia::Reflow,
+{
+    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Dispose for __lithia_Pos__Label<K>
+where
+    <K as ::lithia::Kind>::Derived<Label>: ::lithia::Dispose,
+{
+    fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::__private::HandleId for __lithia_Pos__Label<K>
+where
+    <K as ::lithia::Kind>::Derived<Label>: ::lithia::__private::HandleId,
+{
+    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+#[allow(dead_code)]
+impl __lithia_Pos__Label<::lithia::Own> {
+    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
+    #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
+    pub fn accessor(&self) -> __lithia_Pos__Label<::lithia::Accessor> {
+        __lithia_Pos__Label {
+            __lithia_host: ::lithia::__private::View::accessor_view(&self.__lithia_host),
+            upper: ::lithia::__private::View::accessor_view(&self.upper),
+        }
+    }
+    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
+    #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
+    pub fn setter(&self) -> __lithia_Pos__Label<::lithia::Setter> {
+        __lithia_Pos__Label {
+            __lithia_host: ::lithia::__private::View::setter_view(&self.__lithia_host),
+            upper: ::lithia::__private::View::setter_view(&self.upper),
+        }
+    }
+}
+impl ::lithia::__private::View for __lithia_Pos__Label<::lithia::Own> {
+    type Accessor = __lithia_Pos__Label<::lithia::Accessor>;
+    type Setter = __lithia_Pos__Label<::lithia::Setter>;
+    fn accessor_view(&self) -> Self::Accessor {
+        self.accessor()
+    }
+    fn setter_view(&self) -> Self::Setter {
+        self.setter()
+    }
+}
+impl<K: ::lithia::Kind> ::core::clone::Clone for Pos<K> {
+    fn clone(&self) -> Self {
+        Self {
+            __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
+            x: ::core::clone::Clone::clone(&self.x),
+            y: ::core::clone::Clone::clone(&self.y),
+            size: ::core::clone::Clone::clone(&self.size),
+            label: ::core::clone::Clone::clone(&self.label),
+        }
+    }
+}
+impl<K: ::lithia::Kind> ::core::fmt::Debug for Pos<K> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("Pos").field("host", &self.__lithia_host).finish_non_exhaustive()
+    }
+}
+/// Formats the host-node's value as its handle does.
+impl<K: ::lithia::Kind> ::core::fmt::Display for Pos<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::core::fmt::Display,
+{
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        ::core::fmt::Display::fmt(&self.__lithia_host, f)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Generated for Pos<K> {
+    const NAME: &'static str = "Pos";
+    const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "make/pos");
+    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
+    const NAMES: &'static [&'static str] = &["x", "y", "size", "label"];
+}
+#[allow(dead_code)]
+impl<K: ::lithia::Kind> Pos<K> {
+    /// The host-node's handle.
+    pub fn host(&self) -> &<K as ::lithia::Kind>::Source<()> {
+        &self.__lithia_host
+    }
+    /// The stable name of this type, `Generated::NAME`.
+    pub fn name(&self) -> &'static str {
+        <Self as ::lithia::Generated>::NAME
+    }
+    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
+    pub fn url(&self) -> &'static str {
+        <Self as ::lithia::Generated>::URL
+    }
+    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
+    pub fn site(&self) -> &'static str {
+        <Self as ::lithia::Generated>::SITE
+    }
+    /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
+    pub fn names(&self) -> &'static [&'static str] {
+        <Self as ::lithia::Generated>::NAMES
+    }
+    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
+    #[track_caller]
+    pub fn get(&self) -> ::lithia::Ref<()>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    {
+        ::lithia::Readable::get(&self.__lithia_host)
+    }
+    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
+    #[must_use = "a read has no effect; use the value or drop the call"]
+    pub fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    {
+        ::lithia::Readable::try_get(&self.__lithia_host)
+    }
+    /// Stream of the host-node's own values from now on.
+    #[must_use = "a stream does nothing unless polled"]
+    pub fn changes(&self) -> ::lithia::Changes<()>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    {
+        ::lithia::Readable::changes(&self.__lithia_host)
+    }
+    /// Lets the host-node live by its handles alone, its sub-nodes' included.
+    #[must_use = "a scoped node lives only while its handles do; bind this one"]
+    pub fn scoped(self) -> Self
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Scope,
+    {
+        Self {
+            __lithia_host: ::lithia::__private::Scope::__lithia_scoped(
+                self.__lithia_host,
+            ),
+            ..self
+        }
+    }
+    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
+    #[track_caller]
+    pub fn set(&self, value: ())
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Writable<Value = ()>,
+    {
+        ::lithia::Writable::set(&self.__lithia_host, value);
+    }
+    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
+    #[track_caller]
+    pub fn try_set(
+        &self,
+        value: (),
+    ) -> ::core::result::Result<(), ::lithia::Rejected<()>>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::Writable<Value = ()>,
+    {
+        ::lithia::Writable::try_set(&self.__lithia_host, value)
+    }
+    /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
+    #[track_caller]
+    pub fn update(&self, f: impl ::core::ops::FnOnce(&()) -> ())
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Update<Value = ()>,
+    {
+        ::lithia::__private::Update::__lithia_update(&self.__lithia_host, f);
+    }
+    /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
+    #[track_caller]
+    pub fn try_update(
+        &self,
+        f: impl ::core::ops::FnOnce(&()) -> (),
+    ) -> ::core::result::Result<(), ::lithia::Ghosted>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Update<Value = ()>,
+    {
+        ::lithia::__private::Update::__lithia_try_update(&self.__lithia_host, f)
+    }
+    /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
+    #[track_caller]
+    pub fn modify(&self, f: impl ::core::ops::FnOnce(&mut ()))
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Modify<Value = ()>,
+    {
+        ::lithia::__private::Modify::__lithia_modify(&self.__lithia_host, f);
+    }
+    /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
+    #[track_caller]
+    pub fn try_modify(
+        &self,
+        f: impl ::core::ops::FnOnce(&mut ()),
+    ) -> ::core::result::Result<(), ::lithia::Ghosted>
+    where
+        <K as ::lithia::Kind>::Source<()>: ::lithia::__private::Modify<Value = ()>,
+    {
+        ::lithia::__private::Modify::__lithia_try_modify(&self.__lithia_host, f)
+    }
+}
+#[allow(dead_code)]
+impl<K: ::lithia::Kind> Pos<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    <K as ::lithia::Kind>::Source<u32>: ::lithia::Readable,
+    <K as ::lithia::Kind>::Derived<u32>: ::lithia::Readable,
+    __lithia_Pos__Size<K>: ::lithia::Readable,
+    __lithia_Pos__Label<K>: ::lithia::Readable,
+{
+    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
+    #[doc(hidden)]
+    pub fn __lithia_capture_ro(&self) -> Self {
+        ::lithia::__private::read_only_clone(self)
+    }
+    /// Flags the handles a `move` body is about to take as internal.
+    #[doc(hidden)]
+    pub fn __lithia_move(&self) {
+        ::lithia::Readable::__lithia_move_dep(self, false);
+    }
+    /// Like `__lithia_move`, recorded as a capture its body only reads.
+    #[doc(hidden)]
+    pub fn __lithia_move_ro(&self) {
+        ::lithia::Readable::__lithia_move_dep(self, true);
+    }
+    /// A field path whose value is this sub-graph.
+    #[doc(hidden)]
+    pub fn __lithia_is_handle(&self) -> bool {
+        true
+    }
+    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
+    #[doc(hidden)]
+    pub fn __lithia_field(&self) {
+        ::lithia::__private::field_of(&self.__lithia_host);
+        ::lithia::__private::field_of(&self.x);
+        ::lithia::__private::field_of(&self.y);
+        ::lithia::__private::field_of(&self.size);
+        ::lithia::__private::field_of(&self.label);
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::__private::Sealed for Pos<K> {}
+impl<K: ::lithia::Kind> ::lithia::Readable for Pos<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
+    <K as ::lithia::Kind>::Source<u32>: ::lithia::Readable,
+    <K as ::lithia::Kind>::Derived<u32>: ::lithia::Readable,
+    __lithia_Pos__Size<K>: ::lithia::Readable,
+    __lithia_Pos__Label<K>: ::lithia::Readable,
+{
+    type Value = ();
+    #[track_caller]
+    fn get(&self) -> ::lithia::Ref<()> {
+        ::lithia::Readable::get(&self.__lithia_host)
+    }
+    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
+        ::lithia::Readable::try_get(&self.__lithia_host)
+    }
+    fn changes(&self) -> ::lithia::Changes<()> {
+        ::lithia::Readable::changes(&self.__lithia_host)
+    }
+    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Readable::__lithia_node(&self.__lithia_host)
+    }
+    fn __lithia_move_dep(&self, read_only: bool) {
+        ::lithia::Readable::__lithia_move_dep(&self.__lithia_host, read_only);
+        ::lithia::Readable::__lithia_move_dep(&self.x, read_only);
+        ::lithia::Readable::__lithia_move_dep(&self.y, read_only);
+        ::lithia::Readable::__lithia_move_dep(&self.size, read_only);
+        ::lithia::Readable::__lithia_move_dep(&self.label, read_only);
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Writable for Pos<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Writable<Value = ()>,
+{
+    type Value = ();
+    #[track_caller]
+    fn set(&self, value: ()) {
+        ::lithia::Writable::set(&self.__lithia_host, value);
+    }
+    #[track_caller]
+    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
+        ::lithia::Writable::try_set(&self.__lithia_host, value)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Reflow for Pos<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Reflow,
+{
+    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Dispose for Pos<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::Dispose,
+{
+    fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::__private::HandleId for Pos<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::lithia::__private::HandleId,
+{
+    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+#[allow(dead_code)]
+impl Pos<::lithia::Own> {
+    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
+    #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
+    pub fn accessor(&self) -> Pos<::lithia::Accessor> {
+        Pos {
+            __lithia_host: ::lithia::__private::View::accessor_view(&self.__lithia_host),
+            x: ::lithia::__private::View::accessor_view(&self.x),
+            y: ::lithia::__private::View::accessor_view(&self.y),
+            size: ::lithia::__private::View::accessor_view(&self.size),
+            label: ::lithia::__private::View::accessor_view(&self.label),
+        }
+    }
+    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
+    #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
+    pub fn setter(&self) -> Pos<::lithia::Setter> {
+        Pos {
+            __lithia_host: ::lithia::__private::View::setter_view(&self.__lithia_host),
+            x: ::lithia::__private::View::setter_view(&self.x),
+            y: ::lithia::__private::View::setter_view(&self.y),
+            size: ::lithia::__private::View::setter_view(&self.size),
+            label: ::lithia::__private::View::setter_view(&self.label),
+        }
+    }
+}
+impl ::lithia::__private::View for Pos<::lithia::Own> {
+    type Accessor = Pos<::lithia::Accessor>;
+    type Setter = Pos<::lithia::Setter>;
+    fn accessor_view(&self) -> Self::Accessor {
+        self.accessor()
+    }
+    fn setter_view(&self) -> Self::Setter {
+        self.setter()
+    }
+}
+///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Till<Accessor>` and `Till<Setter>` are its views.
+#[allow(dead_code)]
+pub struct Till<K: ::lithia::Kind = ::lithia::Own> {
+    __lithia_host: <K as ::lithia::Kind>::Derived<u64>,
+    ///The sub-node `coins`.
+    pub coins: <K as ::lithia::Kind>::Derived<u32>,
+}
+impl<K: ::lithia::Kind> ::core::clone::Clone for Till<K> {
+    fn clone(&self) -> Self {
+        Self {
+            __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
+            coins: ::core::clone::Clone::clone(&self.coins),
+        }
+    }
+}
+impl<K: ::lithia::Kind> ::core::fmt::Debug for Till<K> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("Till").field("host", &self.__lithia_host).finish_non_exhaustive()
+    }
+}
+/// Formats the host-node's value as its handle does.
+impl<K: ::lithia::Kind> ::core::fmt::Display for Till<K>
+where
+    <K as ::lithia::Kind>::Derived<u64>: ::core::fmt::Display,
+{
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        ::core::fmt::Display::fmt(&self.__lithia_host, f)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Generated for Till<K> {
+    const NAME: &'static str = "Till";
+    const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "till/till");
+    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 15, ":", 22);
+    const NAMES: &'static [&'static str] = &["coins"];
+}
+#[allow(dead_code)]
+impl<K: ::lithia::Kind> Till<K> {
+    /// The host-node's handle.
+    pub fn host(&self) -> &<K as ::lithia::Kind>::Derived<u64> {
+        &self.__lithia_host
+    }
+    /// The stable name of this type, `Generated::NAME`.
+    pub fn name(&self) -> &'static str {
+        <Self as ::lithia::Generated>::NAME
+    }
+    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
+    pub fn url(&self) -> &'static str {
+        <Self as ::lithia::Generated>::URL
+    }
+    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
+    pub fn site(&self) -> &'static str {
+        <Self as ::lithia::Generated>::SITE
+    }
+    /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
+    pub fn names(&self) -> &'static [&'static str] {
+        <Self as ::lithia::Generated>::NAMES
+    }
+    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
+    #[track_caller]
+    pub fn get(&self) -> ::lithia::Ref<u64>
+    where
+        <K as ::lithia::Kind>::Derived<u64>: ::lithia::Readable<Value = u64>,
+    {
+        ::lithia::Readable::get(&self.__lithia_host)
+    }
+    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
+    #[must_use = "a read has no effect; use the value or drop the call"]
+    pub fn try_get(
+        &self,
+    ) -> ::core::result::Result<::lithia::Ref<u64>, ::lithia::Ghosted>
+    where
+        <K as ::lithia::Kind>::Derived<u64>: ::lithia::Readable<Value = u64>,
+    {
+        ::lithia::Readable::try_get(&self.__lithia_host)
+    }
+    /// Stream of the host-node's own values from now on.
+    #[must_use = "a stream does nothing unless polled"]
+    pub fn changes(&self) -> ::lithia::Changes<u64>
+    where
+        <K as ::lithia::Kind>::Derived<u64>: ::lithia::Readable<Value = u64>,
+    {
+        ::lithia::Readable::changes(&self.__lithia_host)
+    }
+    /// Lets the host-node live by its handles alone, its sub-nodes' included.
+    #[must_use = "a scoped node lives only while its handles do; bind this one"]
+    pub fn scoped(self) -> Self
+    where
+        <K as ::lithia::Kind>::Derived<u64>: ::lithia::__private::Scope,
+    {
+        Self {
+            __lithia_host: ::lithia::__private::Scope::__lithia_scoped(
+                self.__lithia_host,
+            ),
+            ..self
+        }
+    }
+}
+#[allow(dead_code)]
+impl<K: ::lithia::Kind> Till<K>
+where
+    <K as ::lithia::Kind>::Derived<u64>: ::lithia::Readable<Value = u64>,
+    <K as ::lithia::Kind>::Derived<u32>: ::lithia::Readable,
+{
+    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
+    #[doc(hidden)]
+    pub fn __lithia_capture_ro(&self) -> Self {
+        ::lithia::__private::read_only_clone(self)
+    }
+    /// Flags the handles a `move` body is about to take as internal.
+    #[doc(hidden)]
+    pub fn __lithia_move(&self) {
+        ::lithia::Readable::__lithia_move_dep(self, false);
+    }
+    /// Like `__lithia_move`, recorded as a capture its body only reads.
+    #[doc(hidden)]
+    pub fn __lithia_move_ro(&self) {
+        ::lithia::Readable::__lithia_move_dep(self, true);
+    }
+    /// A field path whose value is this sub-graph.
+    #[doc(hidden)]
+    pub fn __lithia_is_handle(&self) -> bool {
+        true
+    }
+    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
+    #[doc(hidden)]
+    pub fn __lithia_field(&self) {
+        ::lithia::__private::field_of(&self.__lithia_host);
+        ::lithia::__private::field_of(&self.coins);
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::__private::Sealed for Till<K> {}
+impl<K: ::lithia::Kind> ::lithia::Readable for Till<K>
+where
+    <K as ::lithia::Kind>::Derived<u64>: ::lithia::Readable<Value = u64>,
+    <K as ::lithia::Kind>::Derived<u32>: ::lithia::Readable,
+{
+    type Value = u64;
+    #[track_caller]
+    fn get(&self) -> ::lithia::Ref<u64> {
+        ::lithia::Readable::get(&self.__lithia_host)
+    }
+    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<u64>, ::lithia::Ghosted> {
+        ::lithia::Readable::try_get(&self.__lithia_host)
+    }
+    fn changes(&self) -> ::lithia::Changes<u64> {
+        ::lithia::Readable::changes(&self.__lithia_host)
+    }
+    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Readable::__lithia_node(&self.__lithia_host)
+    }
+    fn __lithia_move_dep(&self, read_only: bool) {
+        ::lithia::Readable::__lithia_move_dep(&self.__lithia_host, read_only);
+        ::lithia::Readable::__lithia_move_dep(&self.coins, read_only);
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Reflow for Till<K>
+where
+    <K as ::lithia::Kind>::Derived<u64>: ::lithia::Reflow,
+{
+    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::Dispose for Till<K>
+where
+    <K as ::lithia::Kind>::Derived<u64>: ::lithia::Dispose,
+{
+    fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
+        ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
+    }
+}
+impl<K: ::lithia::Kind> ::lithia::__private::HandleId for Till<K>
+where
+    <K as ::lithia::Kind>::Derived<u64>: ::lithia::__private::HandleId,
+{
+    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+#[allow(dead_code)]
+impl Till<::lithia::Own> {
+    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
+    #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
+    pub fn accessor(&self) -> Till<::lithia::Accessor> {
+        Till {
+            __lithia_host: ::lithia::__private::View::accessor_view(&self.__lithia_host),
+            coins: ::lithia::__private::View::accessor_view(&self.coins),
+        }
+    }
+    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
+    #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
+    pub fn setter(&self) -> Till<::lithia::Setter> {
+        Till {
+            __lithia_host: ::lithia::__private::View::setter_view(&self.__lithia_host),
+            coins: ::lithia::__private::View::setter_view(&self.coins),
+        }
+    }
+}
+impl ::lithia::__private::View for Till<::lithia::Own> {
+    type Accessor = Till<::lithia::Accessor>;
+    type Setter = Till<::lithia::Setter>;
+    fn accessor_view(&self) -> Self::Accessor {
+        self.accessor()
+    }
+    fn setter_view(&self) -> Self::Setter {
+        self.setter()
+    }
+}
