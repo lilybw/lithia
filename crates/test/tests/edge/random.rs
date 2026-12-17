@@ -218,7 +218,7 @@ impl Graph {
                             let _ = &mine;
                             put(child, mix(&[*p0.get(), 1]))
                         },
-                        key = 0u8
+                        { key: 0u8 },
                     );
                     put(slot, mix(&[*p0.get()]))
                 })
@@ -266,7 +266,7 @@ impl Graph {
                         let _ = &token;
                         put(slot, mix(&[*p0.get(), *p1.get()]))
                     },
-                    batches = WHOLE
+                    { batches: WHOLE },
                 )
             }
             (Kind::Whole, [p0, p1, p2], None) => {
@@ -276,7 +276,7 @@ impl Graph {
                         let _ = &token;
                         put(slot, mix(&[*p0.get(), *p1.get(), *p2.get()]))
                     },
-                    batches = WHOLE
+                    { batches: WHOLE },
                 )
             }
             (_, [p0], None) => {

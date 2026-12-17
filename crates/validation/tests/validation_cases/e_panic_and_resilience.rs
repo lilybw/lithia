@@ -9,7 +9,7 @@ use lithia::{DerivedNode, SourceNode, Status, node};
 async fn case_e_panic_and_resilience() {
     let n: SourceNode<i32> = node!(1);
     let inv: DerivedNode<i32> = node!(|n| 100 / *n.get());
-    let strict: DerivedNode<i32> = node!(|inv| *inv.get() + 1, resilience = NONE);
+    let strict: DerivedNode<i32> = node!(|inv| *inv.get() + 1, { resilience: NONE });
     let lenient: DerivedNode<i32> = node!(|inv| *inv.get() + 2);
     lithia::flush().await;
 

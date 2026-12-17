@@ -7,7 +7,7 @@ use lithia::{DerivedNode, SourceNode, node};
 
 #[lithia::test]
 async fn case_v_reflow() {
-    let a: SourceNode<i32> = node!(1, equals = lithia::eq);
+    let a: SourceNode<i32> = node!(1, { equals: lithia::eq });
     let runs: SourceNode<u32> = node!(0);
     let _child: DerivedNode<()> = node!(|a| runs.update(|n: &u32| n + 1));
     lithia::flush().await;

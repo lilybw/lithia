@@ -21,7 +21,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 ## Random differential test
 
 `random_graphs_settle_on_their_definition_and_free_everything` builds random graphs over a few
-sources: sync, async, `batches = WHOLE`, creator, keyed-creator and writer nodes. Three lithia tasks write
+sources: sync, async, `batches: WHOLE`, creator, keyed-creator and writer nodes. Three lithia tasks write
 at once. When everything has settled, the test checks that every node's last run, and every creator's
 child, computed its definition from the current values. It then drops the handles of nodes nothing
 depends on, checks that support keeps them running, and finally checks that every node and body is
@@ -139,7 +139,7 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | No cut rerun | Case BU |
 | A cut rerun that writes what it wrote | the suppression edge test |
 | A cut rerun's writes to leave alone read when the cut is decided | the edge test of a cut rerun and writes recorded after the cut |
-| `batches = WHOLE` not waiting | Case BV |
+| `batches: WHOLE` not waiting | Case BV |
 | Drop batches that never hand their drops on | the 20 000-node chain test |
 | A freed child left in its parent's subscribers | the unread-memo edge tests |
 | No waker for a run's first poll of a future | Case BI |

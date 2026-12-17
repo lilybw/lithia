@@ -222,7 +222,7 @@ impl<N: Readable, F: SubNodes> Readable for SubGraph<N, F> {
 }
 
 impl<N: Readable, F: SubNodes> SubGraph<N, F> {
-    /// The host-node's current value. Panics if it is a ghost under `disposed = FAIL`.
+    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
     #[track_caller]
     pub fn get(&self) -> Ref<N::Value> {
         self.host.get()

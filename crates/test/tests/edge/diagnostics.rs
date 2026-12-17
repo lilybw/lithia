@@ -110,7 +110,7 @@ async fn an_unattributed_loop_triggers_the_rerun_rate_warning() {
     assert!(event.is_some(), "loop count {}", *n.get());
 }
 
-/// A `batches = WHOLE` join whose input never pauses runs on the ready epochs once 64 of them have
+/// A `batches: WHOLE` join whose input never pauses runs on the ready epochs once 64 of them have
 /// become ready while it waited, and warns once.
 #[lithia::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long() {
@@ -137,7 +137,7 @@ async fn a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long() {
             runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             *a.get() + *slow.get()
         },
-        batches = WHOLE
+        { batches: WHOLE },
     );
     lithia::flush().await;
     let before: u32 = runs.load(std::sync::atomic::Ordering::SeqCst);
@@ -157,7 +157,7 @@ async fn a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long() {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     assert_eq!(*join.get(), 64, "ran on the ready epochs, without `b`'s");
-    let event: Option<Captured> = find(Level::WARN, &["batches = WHOLE", &line], Duration::from_secs(2)).await;
+    let event: Option<Captured> = find(Level::WARN, &["batches: WHOLE", &line], Duration::from_secs(2)).await;
     assert!(event.is_some());
     open.send(()).unwrap();
     lithia::flush().await;
@@ -267,10 +267,12 @@ async fn a_comparator_whose_drop_panics_is_reported_not_raised() {
     let state: PanicsOnDrop = PanicsOnDrop;
     let node: DerivedNode<u32> = node!(
         |input| *input.get(),
-        equals = move |a: &u32, b: &u32| {
-            let _held: &PanicsOnDrop = &state;
-            a == b
-        }
+        {
+            equals: move |a: &u32, b: &u32| {
+                let _held: &PanicsOnDrop = &state;
+                a == b
+            },
+        },
     );
     lithia::flush().await;
     lithia::dispose(&node);
@@ -289,7 +291,7 @@ async fn failures_and_sites_format_their_parts() {
     let root: SourceNode<u32> = node!(0);
     let line: u32 = line!() + 1;
     let failing: DerivedNode<u32> = node!(|root| if *root.get() == 0 { panic!("format-probe-7784") } else { 0 });
-    let through: DerivedNode<u32> = node!(|failing| *failing.get(), resilience = NONE);
+    let through: DerivedNode<u32> = node!(|failing| *failing.get(), { resilience: NONE });
     lithia::flush().await;
     let Status::Failed(own) = lithia::status(&failing) else { panic!("the body panicked") };
     assert_eq!(own.to_string(), format!("{} ({})", own.message, own.site));
@@ -311,7 +313,7 @@ async fn parent_failures_and_ghost_reads_report_at_debug() {
     let root: SourceNode<u32> = node!(0);
     let failing: DerivedNode<u32> = node!(|root| if *root.get() == 0 { panic!("parent-probe-7785") } else { 0 });
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let through: DerivedNode<u32> = node!(|failing| *failing.get(), resilience = NONE);
+    let through: DerivedNode<u32> = node!(|failing| *failing.get(), { resilience: NONE });
     lithia::flush().await;
     assert!(matches!(lithia::status(&through), Status::Failed(_)));
     let event: Option<Captured> =
@@ -320,7 +322,7 @@ async fn parent_failures_and_ghost_reads_report_at_debug() {
     assert!(event.is_some());
 
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let masked: SourceNode<u32> = node!(7, disposed = MASK);
+    let masked: SourceNode<u32> = node!(7, { disposed: MASK });
     lithia::dispose(&masked);
     assert_eq!(*masked.get(), 7);
     let event: Option<Captured> =

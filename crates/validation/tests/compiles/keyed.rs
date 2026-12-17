@@ -23,13 +23,13 @@ async fn main() {
                 .iter()
                 .map(|row: &Row| {
                     (
-                        node!(row.title.clone(), key = row.id),
-                        node!(async { row.title.clone() }, key = |row, user| (row.id, row.group, user.0)),
-                        node!(|tick| row.title.len() + *tick.get() as usize, key = row.id),
-                        node!(async |tick| *tick.get() + row.id, key = (row.id, row.group)),
+                        node!(row.title.clone(), { key: row.id }),
+                        node!(async { row.title.clone() }, { key: |row, user| (row.id, row.group, user.0) }),
+                        node!(|tick| row.title.len() + *tick.get() as usize, { key: row.id }),
+                        node!(async |tick| *tick.get() + row.id, { key: (row.id, row.group) }),
                         node!(|tick| {
                             yield *tick.get();
-                        }, key = row.id),
+                        }, { key: row.id }),
                     )
                 })
                 .collect::<Vec<_>>()

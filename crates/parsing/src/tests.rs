@@ -50,6 +50,13 @@ fn each_form_is_told_apart() {
         ("|| 0", "refused"),
         ("|count| async { 0 }", "refused"),
         ("value = 1", "refused"),
+        ("0, { equals: f }", "source"),
+        ("Point { x: 1, y: 2 }, { init: Point { x: 0, y: 0 } }", "source"),
+        ("(a, b), { no_equals }", "source"),
+        ("|n| (a, b), { no_equals }", "derived"),
+        ("|n| (a, b) { emit { a: 1, b: 2 } }, { disposed: MASK }", "derived"),
+        ("(a) { emit { a: 1 } }, { disposed: MASK }", "source host"),
+        ("x: 0, y: 1, { disposed: MASK }", "fields"),
     ];
     for (src, expected) in cases {
         assert_eq!(form(src), *expected, "`{src}`");
@@ -70,14 +77,14 @@ fn a_closure_binds_plain_parameters_then_outputs_paths() {
 
 #[test]
 fn outputs_fields_and_options_keep_what_was_written() {
-    let input: NodeInput = parsed("(a { init: 0, no_equals }, b { equals: f }) { emit { a: 1 } }, disposed = KEEP");
+    let input: NodeInput = parsed("(a { init: 0, no_equals }, b { equals: f }) { emit { a: 1 } }, { disposed: KEEP }");
     let Some(Hosted::Source(outputs, _)) = &input.hosted else { panic!("not a source host-node") };
     assert_eq!(names(outputs), ["a", "b"]);
     assert!(outputs[0].init.is_some() && outputs[0].no_equals && outputs[1].equals.is_some());
     let options: Vec<String> = input.options.iter().map(|option: &OptionArg| option.name.to_string()).collect();
     assert_eq!(options, ["disposed"]);
 
-    let input: NodeInput = parsed("x: 0, y: |x| *x.get() + 1, no_equals");
+    let input: NodeInput = parsed("x: 0, y: |x| *x.get() + 1, { no_equals, }");
     let Some(Hosted::Fields(fields)) = &input.hosted else { panic!("not a node of fields") };
     let forms: Vec<(String, String)> =
         fields.iter().map(|field: &FieldSpec| (field.name.to_string(), field.form.to_string())).collect();
@@ -94,11 +101,41 @@ fn parsing_refuses_what_no_form_can_hold() {
         ("(a, a) { }", "output `a` is named twice"),
         ("(a { init: 0, init: 1 }) { }", "`init` is not an output's option here"),
         ("x: 0, x: 1", "field `x` is named twice"),
-        ("0, (1, 2)", "expected `name = value` or `no_equals`"),
+        ("0, (1, 2)", "expected options in braces, `{ name: value, … }`"),
+        ("0, { equals: f }, 1", "options come last, in one group in braces"),
+        ("0, { equals: f }, { no_equals }", "options come last, in one group in braces"),
+        ("0, { equals = f }", "options in braces are written `name: value`, as `equals: f`"),
+        ("0, { lithia::eq }", "expected `:` and the value of `lithia`"),
     ];
     for (src, expected) in cases {
         let message: String = error(src);
         assert!(message.starts_with(expected), "`{src}` gave `{message}`");
+    }
+}
+
+#[test]
+fn options_outside_braces_are_refused_with_their_spelling_in_braces() {
+    let cases: &[(&str, &str)] = &[
+        ("0, equals = f", "write options in braces: `{ equals: f }`"),
+        ("0, no_equals", "write options in braces: `{ no_equals }`"),
+        ("|a| *a.get(), key = k, batches = WHOLE", "write options in braces: `{ key: k, batches: WHOLE }`"),
+        ("x: 0, y: 1, disposed = MASK", "write options in braces: `{ disposed: MASK }`"),
+        ("0, { no_equals }, disposed = MASK", "write options in braces: `{ disposed: MASK }`"),
+        ("0, key = |a, b| (a.0, b.id, b.version, b.group, b.name)", "write options in braces: `{ key: … }`"),
+        ("0, equals = lithia::eq", "write options in braces: `{ equals: lithia::eq }`"),
+        (
+            "fetch(7), init = User::guest(), key = &rows[-1].id",
+            "write options in braces: `{ init: User::guest(), key: &rows[-1].id }`",
+        ),
+        (
+            "0, init = vec![1, 2], equals = |a: &u32, b: &u32| a == b",
+            "write options in braces: `{ init: vec![1, 2], equals: … }`",
+        ),
+        ("0, key = (a.0, b) + 1", "write options in braces: `{ key: … }`"),
+        ("0, { equals = lithia::eq }", "options in braces are written `name: value`, as `equals: lithia::eq`"),
+    ];
+    for (src, expected) in cases {
+        assert_eq!(error(src), *expected, "`{src}`");
     }
 }
 

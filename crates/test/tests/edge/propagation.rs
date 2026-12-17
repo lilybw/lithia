@@ -53,10 +53,10 @@ async fn one_node_through_two_handles_is_one_dependency() {
 
 #[lithia::test]
 async fn a_four_way_binding_mesh_terminates_and_agrees() {
-    let a: SourceNode<i32> = node!(0, equals = lithia::eq);
-    let b: SourceNode<i32> = node!(0, equals = lithia::eq);
-    let c: SourceNode<i32> = node!(0, equals = lithia::eq);
-    let d: SourceNode<i32> = node!(0, equals = lithia::eq);
+    let a: SourceNode<i32> = node!(0, { equals: lithia::eq });
+    let b: SourceNode<i32> = node!(0, { equals: lithia::eq });
+    let c: SourceNode<i32> = node!(0, { equals: lithia::eq });
+    let d: SourceNode<i32> = node!(0, { equals: lithia::eq });
     let _ab: DerivedNode<()> = node!(|a| {
         b.set(*a.get());
         c.set(*a.get());
@@ -372,7 +372,7 @@ async fn a_loop_through_a_keyed_creation_is_cut_when_a_new_node_takes_the_key() 
         runs.fetch_add(1, Ordering::SeqCst);
         let strict: bool = (*n.get()).is_multiple_of(2);
         // Another shape on every run, so a new node takes the key, under the key's lineage.
-        node!(|n| n.update(|v: &u32| v + 1), key = 7u8, resilience = if strict { NONE } else { PARTIAL });
+        node!(|n| n.update(|v: &u32| v + 1), { key: 7u8, resilience: if strict { NONE } else { PARTIAL } });
     });
     lithia::flush().await;
     assert_eq!((*n.get(), runs.load(Ordering::SeqCst)), (1, 2));
@@ -380,7 +380,7 @@ async fn a_loop_through_a_keyed_creation_is_cut_when_a_new_node_takes_the_key() 
 
 #[lithia::test]
 async fn a_cut_writer_reruns_once_its_epoch_settles() {
-    let x: SourceNode<i32> = node!(0, no_equals);
+    let x: SourceNode<i32> = node!(0, { no_equals });
     let doubled: DerivedNode<i32> = node!(|x| *x.get() * 2);
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let over: DerivedNode<bool> = node!(|doubled| {
@@ -440,7 +440,7 @@ async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
             let pair: (u32, u32) = (*a.get(), *slow.get());
             seen.lock().unwrap().push(pair);
         },
-        batches = batches
+        { batches: batches },
     );
     lithia::flush().await;
     b.set(1);
@@ -617,7 +617,7 @@ async fn settled_follows_every_node_a_run_creates() {
                         tokio::time::sleep(Duration::from_millis(4 * (MADE - i))).await;
                         *input.get() * 10 + i
                     },
-                    init = value
+                    { init: value },
                 )
             })
             .collect::<Vec<DerivedNode<u64>>>()

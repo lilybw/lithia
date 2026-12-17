@@ -1155,10 +1155,10 @@ mod tests {
     fn sees_keys_of_nested_effects() {
         // A key closure's parameters name variables of the enclosing body, read by reference.
         assert_eq!(
-            captured("node!(|tick| *tick.get(), key = |row, user| (row.id, user.0))"),
+            captured("node!(|tick| *tick.get(), { key: |row, user| (row.id, user.0) })"),
             vec!["tick", "row", "user"]
         );
-        assert_eq!(captured("node!(title.clone(), key = row.id)"), vec!["title", "row"]);
+        assert_eq!(captured("node!(title.clone(), { key: row.id })"), vec!["title", "row"]);
     }
 
     fn classes(src: &str) -> Vec<(String, Class)> {

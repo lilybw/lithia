@@ -9,5 +9,5 @@ fn make() -> u32 {
 }
 
 fn main() {
-    let _ = node!(make(), key = 1u32, init = 0);
+    let _ = node!(make(), { key: 1u32, init: 0 });
 }

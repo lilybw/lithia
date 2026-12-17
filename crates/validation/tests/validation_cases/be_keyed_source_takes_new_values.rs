@@ -16,7 +16,7 @@ async fn case_be_keyed_source_nodes_take_new_values() {
     let items: DerivedNode<Vec<SourceNode<String>>> = node!(|rows| {
         rows.get()
             .iter()
-            .map(|row: &Row| node!(row.title.clone(), key = |row| row.id))
+            .map(|row: &Row| node!(row.title.clone(), { key: |row| row.id }))
             .collect::<Vec<SourceNode<String>>>()
     });
     lithia::flush().await;

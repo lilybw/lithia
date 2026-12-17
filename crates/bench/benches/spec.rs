@@ -355,7 +355,7 @@ fn rebuild_children() -> Row {
     }
 }
 
-/// A list of 100 rows rerun with one kind of edit, with and without `key = row.id`: the time per list
+/// A list of 100 rows rerun with one kind of edit, with and without `key: row.id`: the time per list
 /// rerun, children included.
 fn keyed_list(keyed: bool, edit: Edit) -> Duration {
     const ROWS: u64 = 100;

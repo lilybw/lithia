@@ -26,7 +26,7 @@ async fn the_holdover_keeps_a_handleless_child_until_its_creator_stops_making_it
                     let _ = tick.get();
                     runs.fetch_add(1, Ordering::SeqCst);
                 },
-                key = 0u8
+                { key: 0u8 },
             );
         }
     });
@@ -52,7 +52,7 @@ async fn disposing_the_creator_frees_its_keyed_children() {
     let rows: SourceNode<Vec<u32>> = node!(vec![1, 2, 3]);
     let base: usize = lithia::test::live_nodes().await;
     let list: DerivedNode<Vec<SourceNode<u32>>> =
-        node!(|rows| rows.get().iter().map(|id: &u32| node!(*id * 10, key = *id)).collect::<Vec<SourceNode<u32>>>());
+        node!(|rows| rows.get().iter().map(|id: &u32| node!(*id * 10, { key: *id })).collect::<Vec<SourceNode<u32>>>());
     lithia::flush().await;
     rows.set(vec![3, 1]);
     lithia::flush().await;
@@ -70,7 +70,7 @@ async fn disposing_a_creator_mid_run_frees_its_holdover() {
     let base: usize = lithia::test::live_nodes().await;
     let creator: DerivedNode<()> = node!(async |make| {
         if *make.get() {
-            node!(1u32, key = 0u8);
+            node!(1u32, { key: 0u8 });
         } else {
             parked.fetch_add(1, Ordering::SeqCst);
             gate.notified().await;
@@ -103,7 +103,7 @@ async fn a_scoped_keyed_child_is_never_reclaimed() {
                     runs.fetch_add(1, Ordering::SeqCst);
                     *tick.get()
                 },
-                key = 0u8
+                { key: 0u8 },
             )
             .scoped(),
         )
@@ -132,7 +132,7 @@ async fn a_new_write_target_makes_a_new_node() {
                 }
                 target.set(*tick.get());
             },
-            key = 0u8
+            { key: 0u8 },
         ))
     });
     lithia::flush().await;
@@ -156,7 +156,7 @@ async fn a_swapped_read_handle_reruns_the_same_node() {
     let tick: SourceNode<u32> = node!(0);
     let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_a| {
         let source: SourceNode<u32> = if *use_a.get() { a.clone() } else { b.clone() };
-        Some(node!(|tick| *source.get() + *tick.get(), key = 0u8))
+        Some(node!(|tick| *source.get() + *tick.get(), { key: 0u8 }))
     });
     lithia::flush().await;
     let first: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
@@ -181,7 +181,7 @@ impl Label {
                 runs.fetch_add(1, Ordering::SeqCst);
                 format!("{}{}", self.name, tick.get())
             },
-            key = 0u8
+            { key: 0u8 },
         )
     }
 }
@@ -204,7 +204,7 @@ async fn self_is_compared_by_value() {
 }
 
 fn keyed_source<T: Clone + PartialEq + Send + Sync + 'static>(value: T) -> SourceNode<T> {
-    node!(value, key = 0u8)
+    node!(value, { key: 0u8 })
 }
 
 #[lithia::test]
@@ -244,7 +244,7 @@ async fn a_keyed_generator_is_reclaimed() {
                 yield *tick.get();
                 yield *tick.get() + 1;
             },
-            key = 0u8
+            { key: 0u8 },
         ))
     });
     lithia::flush().await;
@@ -265,7 +265,7 @@ async fn keys_of_other_sites_never_meet() {
     let rerun: SourceNode<u32> = node!(0);
     let made: DerivedNode<Option<(SourceNode<u32>, SourceNode<u32>)>> = node!(|rerun| {
         let _ = rerun.get();
-        Some((node!(1u32, key = 0u8), node!(2u32, key = 0u8)))
+        Some((node!(1u32, { key: 0u8 }), node!(2u32, { key: 0u8 })))
     });
     lithia::flush().await;
     rerun.set(1);
@@ -287,8 +287,7 @@ async fn a_different_shape_makes_a_new_node() {
                 let _ = tick.get();
                 runs.fetch_add(1, Ordering::SeqCst);
             },
-            key = 0u8,
-            resilience = if *strict.get() { NONE } else { PARTIAL }
+            { key: 0u8, resilience: if *strict.get() { NONE } else { PARTIAL } },
         );
     });
     lithia::flush().await;
@@ -309,7 +308,7 @@ async fn a_reclaimed_node_takes_the_new_comparator() {
     let coarse: SourceNode<bool> = node!(false);
     let made: DerivedNode<Option<DerivedNode<u32>>> = node!(|coarse| {
         let by_tens: bool = *coarse.get();
-        Some(node!(|input| *input.get(), key = 0u8, equals = move |a: &u32, b: &u32| by_tens && a / 10 == b / 10))
+        Some(node!(|input| *input.get(), { key: 0u8, equals: move |a: &u32, b: &u32| by_tens && a / 10 == b / 10 }))
     });
     lithia::flush().await;
     let child: DerivedNode<u32> = (*made.get()).clone().expect("made");
@@ -330,7 +329,7 @@ async fn a_refreshed_source_is_written_with_the_new_comparator() {
     let config: SourceNode<(bool, u32)> = node!((false, 5));
     let made: DerivedNode<Option<SourceNode<u32>>> = node!(|config| {
         let (by_tens, value): (bool, u32) = *config.get();
-        Some(node!(value, key = 0u8, equals = move |a: &u32, b: &u32| by_tens && a / 10 == b / 10))
+        Some(node!(value, { key: 0u8, equals: move |a: &u32, b: &u32| by_tens && a / 10 == b / 10 }))
     });
     lithia::flush().await;
     // The value changes along with the comparator: 0 is written with the new one, which finds it
@@ -379,7 +378,7 @@ async fn a_key_comparison_runs_outside_the_creators_lock() {
                 let _ = tick.get();
                 child_runs.fetch_add(1, Ordering::SeqCst);
             },
-            key = WritingKey(7)
+            { key: WritingKey(7) },
         );
         *input.get()
     });
@@ -419,7 +418,7 @@ async fn keys_that_hash_alike_name_lineages_of_their_own() {
                         out.set(*input.get() * 10);
                     }
                 },
-                key = Colliding(u32::from(first))
+                { key: Colliding(u32::from(first)) },
             );
         }
     });
@@ -474,7 +473,7 @@ async fn keys_a_creator_stops_making_are_let_go_of() {
             |keys| {
                 let _ = keys.get();
             },
-            key = CountedKey::new(number, made)
+            { key: CountedKey::new(number, made) },
         );
     });
     lithia::flush().await;
@@ -503,7 +502,7 @@ async fn a_keyed_node_reruns_when_a_captured_arc_is_another_one() {
                 runs.fetch_add(1, Ordering::SeqCst);
                 shared.0
             },
-            key = 0u8
+            { key: 0u8 },
         )]
     });
     lithia::flush().await;
@@ -552,7 +551,7 @@ async fn keys_drop_on_the_thread_that_runs_their_creator() {
             |keys| {
                 let _ = keys.get();
             },
-            key = KeyDropsWhere(number, noted.clone())
+            { key: KeyDropsWhere(number, noted.clone()) },
         );
     });
     lithia::flush().await;
@@ -579,7 +578,7 @@ async fn a_keyed_child_ready_before_its_creator_decides_runs_once_its_creator_ke
                 runs.fetch_add(1, Ordering::SeqCst);
                 *b.get()
             },
-            key = 0u8
+            { key: 0u8 },
         )]
     });
     lithia::flush().await;
@@ -597,7 +596,7 @@ struct Opaque(u32);
 #[lithia::test]
 async fn a_reclaimed_keyed_source_takes_a_new_value_it_cannot_compare() {
     let n: SourceNode<u32> = node!(1);
-    let creator: DerivedNode<Vec<SourceNode<Opaque>>> = node!(|n| vec![node!(Opaque(*n.get()), key = 0u8)]);
+    let creator: DerivedNode<Vec<SourceNode<Opaque>>> = node!(|n| vec![node!(Opaque(*n.get()), { key: 0u8 })]);
     lithia::flush().await;
     assert_eq!(creator.get()[0].get().0, 1);
     n.set(2);

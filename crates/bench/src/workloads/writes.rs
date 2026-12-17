@@ -11,17 +11,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A node of `input` whose value `equals` keeps whatever is written below 10⁹: its runs publish nothing.
 pub fn coarse(input: &SourceNode<u64>) -> Node {
-    node!(|input| *input.get() / 1_000_000_000, equals = lithia::eq)
+    node!(|input| *input.get() / 1_000_000_000, { equals: lithia::eq })
 }
 
 /// A source holding `value` whose `equals` discards a write of the same value.
 pub fn equal(value: u64) -> SourceNode<u64> {
-    node!(value, equals = lithia::eq)
+    node!(value, { equals: lithia::eq })
 }
 
 /// An empty `String` source without a comparator, so every write replaces its value.
 pub fn text() -> SourceNode<String> {
-    node!(String::new(), no_equals)
+    node!(String::new(), { no_equals })
 }
 
 /// Writes `0..writes`, as text, to `text`: replaced strings are dropped inline.

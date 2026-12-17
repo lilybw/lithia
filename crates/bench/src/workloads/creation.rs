@@ -53,7 +53,7 @@ pub const EDITS: [(&str, Edit); 4] = [
     ("all changed", |rows: &mut Vec<Item>| rows.iter_mut().for_each(|item: &mut Item| item.value += 1)),
 ];
 
-/// A list node mapping rows to a derived node each, with or without `key = row.id`: a rerun rebuilds
+/// A list node mapping rows to a derived node each, with or without `key: row.id`: a rerun rebuilds
 /// every row's node, or reclaims each by key and reruns only those whose row changed.
 pub struct KeyedList {
     data: Vec<Item>,
@@ -72,7 +72,7 @@ impl KeyedList {
             node!(|rows| {
                 rows.get()
                     .iter()
-                    .map(|item: &Item| node!(|k| item.value * *k.get(), key = item.id))
+                    .map(|item: &Item| node!(|k| item.value * *k.get(), { key: item.id }))
                     .collect::<Vec<Node>>()
             })
         } else {

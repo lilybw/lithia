@@ -91,7 +91,7 @@ fn two_runs_write_one_source_in_one_epoch() {
             let scope: ModelScope = ModelScope::new();
             let (a, f): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
                 let a: SourceNode<i32> = node!(0);
-                let t: SourceNode<i32> = node!(0, no_equals); // both writes must change it
+                let t: SourceNode<i32> = node!(0, { no_equals }); // both writes must change it
                 let _b: DerivedNode<()> = node!(|a| t.set(*a.get()));
                 let _c: DerivedNode<()> = node!(|a| t.set(*a.get()));
                 let d: DerivedNode<i32> = node!(|t| *t.get() + 1);
@@ -116,7 +116,7 @@ fn a_change_published_before_a_supersede_reaches_the_children() {
             let scope: ModelScope = ModelScope::new();
             let (a, c): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
                 let a: SourceNode<i32> = node!(0);
-                let b: DerivedNode<i32> = node!(|a| *a.get() % 2, equals = lithia::eq);
+                let b: DerivedNode<i32> = node!(|a| *a.get() % 2, { equals: lithia::eq });
                 let c: DerivedNode<i32> = node!(|b| *b.get() + 100);
                 (a, c)
             });
@@ -238,7 +238,7 @@ fn concurrent_reflows_of_one_node_settle() {
     });
 }
 
-/// Two threads write one source at once: a `batches = WHOLE` join of its two paths holds its runs
+/// Two threads write one source at once: a `batches: WHOLE` join of its two paths holds its runs
 /// while an epoch is on its way to it, and ends on the final value.
 #[test]
 fn a_whole_batches_join_converges_under_concurrent_writes() {
@@ -254,7 +254,7 @@ fn a_whole_batches_join_converges_under_concurrent_writes() {
                     let pair: (i32, i32) = (*ones.get(), *tens.get());
                     seen.lock().unwrap().push(pair);
                 },
-                batches = WHOLE
+                { batches: WHOLE },
             );
             (s, join)
         });
@@ -296,16 +296,20 @@ fn a_comparator_reads_its_own_node() {
             let slot: Own<SourceNode<i32>> = own_s.clone();
             let s: SourceNode<i32> = node!(
                 0,
-                equals = move |_: &i32, new: &i32| {
-                    slot.lock().unwrap().as_ref().is_some_and(|s: &SourceNode<i32>| *s.get() == *new)
-                }
+                {
+                    equals: move |_: &i32, new: &i32| {
+                        slot.lock().unwrap().as_ref().is_some_and(|s: &SourceNode<i32>| *s.get() == *new)
+                    },
+                },
             );
             let slot: Own<DerivedNode<i32>> = own_d.clone();
             let d: DerivedNode<i32> = node!(
                 |s| *s.get() / 2,
-                equals = move |_: &i32, new: &i32| {
-                    slot.lock().unwrap().as_ref().is_some_and(|d: &DerivedNode<i32>| *d.get() == *new)
-                }
+                {
+                    equals: move |_: &i32, new: &i32| {
+                        slot.lock().unwrap().as_ref().is_some_and(|d: &DerivedNode<i32>| *d.get() == *new)
+                    },
+                },
             );
             (s, d)
         });

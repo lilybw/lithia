@@ -3,9 +3,10 @@
 
 //! The input of `node!`: its value or closure and its options (spec §3.1, §3.2).
 
-use proc_macro2::TokenStream;
-use quote::ToTokens;
-use syn::parse::{Parse, ParseStream};
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use quote::{ToTokens, quote};
+use syn::parse::{Parse, ParseBuffer, ParseStream, discouraged::Speculative};
+use syn::punctuated::Punctuated;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Token};
 
 use crate::hosted::{
@@ -13,12 +14,140 @@ use crate::hosted::{
     parse_source_host, source_host_ahead,
 };
 
-/// One `name = value` option, or a bare `name` flag.
+/// One option in the braces after the value: `name: value`, or a bare `name` flag (spec §3.2).
 pub struct OptionArg {
     /// The option's name.
     pub name: Ident,
     /// Its value, or `None` for a flag.
     pub value: Option<Expr>,
+}
+
+impl Parse for OptionArg {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let Ok(name): syn::Result<Ident> = input.parse() else {
+            return Err(input.error("expected an option, `name: value` or a flag such as `no_equals`"));
+        };
+        if input.peek(Token![:]) && !input.peek(Token![::]) {
+            input.parse::<Token![:]>()?;
+            return Ok(OptionArg { name, value: Some(input.parse()?) });
+        }
+        if assign_ahead(input) {
+            let eq: Token![=] = input.parse()?;
+            let value: Expr = input.parse()?;
+            let spelled: String = spelling(&name, Some(&value));
+            let message: String = format!("options in braces are written `name: value`, as `{spelled}`");
+            return Err(syn::Error::new_spanned(quote!(#name #eq #value), message));
+        }
+        if !input.is_empty() && !input.peek(Token![,]) {
+            return Err(input.error(format!("expected `:` and the value of `{name}`, or `,` after a flag")));
+        }
+        Ok(OptionArg { name, value: None })
+    }
+}
+
+/// Whether the input continues with `=`, as in `name = value`, and not with `==` or `=>`.
+fn assign_ahead(input: ParseStream<'_>) -> bool {
+    input.peek(Token![=]) && !input.peek(Token![==]) && !input.peek(Token![=>])
+}
+
+/// How long a value an error spells out before it shortens it to `…`.
+const SPELLED_VALUE: usize = 40;
+
+/// An option as it is written in braces, `name: value` or `name`, for an error to show; a value
+/// other than a short path, literal, field, call or macro of such is shown as `…`.
+fn spelling(name: &Ident, value: Option<&Expr>) -> String {
+    let Some(value): Option<&Expr> = value else { return name.to_string() };
+    match tight(value.to_token_stream()) {
+        Some(text) if text.chars().count() <= SPELLED_VALUE => format!("{name}: {text}"),
+        _ => format!("{name}: …"),
+    }
+}
+
+/// Tokens written as source writes them, where they are only paths, literals, fields, calls,
+/// indexes, macros and prefixes `-` and `&`; `None` for any other tokens.
+fn tight(tokens: TokenStream) -> Option<String> {
+    let mut text: String = String::new();
+    let mut word: bool = false;
+    for tree in tokens {
+        match tree {
+            TokenTree::Ident(_) | TokenTree::Literal(_) if !word => text += &tree.to_string(),
+            TokenTree::Punct(punct) if matches!(punct.as_char(), ':' | '.') => text.push(punct.as_char()),
+            TokenTree::Punct(punct)
+                if (punct.as_char() == '!') == word && matches!(punct.as_char(), '!' | '-' | '&') =>
+            {
+                text.push(punct.as_char());
+            }
+            TokenTree::Punct(punct) if punct.as_char() == ',' => text += ", ",
+            TokenTree::Group(group) => {
+                let (open, close): (&str, &str) = match group.delimiter() {
+                    Delimiter::Parenthesis => ("(", ")"),
+                    Delimiter::Bracket => ("[", "]"),
+                    Delimiter::None => ("", ""),
+                    Delimiter::Brace => return None,
+                };
+                text += &format!("{open}{}{close}", tight(group.stream())?);
+            }
+            _ => return None,
+        }
+        word = text.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == ')' || c == ']' || c == '"');
+    }
+    Some(text)
+}
+
+/// The message for a second group of options, or anything after the group.
+const NOT_LAST: &str = "options come last, in one group in braces";
+
+/// The message for what is neither a group of options nor an option outside braces.
+const EXPECTED: &str = "expected options in braces, `{ name: value, … }`; wrap tuple values in parentheses";
+
+/// The options after the value: one group in braces, `{ name: value, … }`, after a comma and last;
+/// options outside braces, `name = value` or a bare flag, are refused with their spelling in braces.
+fn parse_options(input: ParseStream<'_>) -> syn::Result<Vec<OptionArg>> {
+    let mut options: Option<Vec<OptionArg>> = None;
+    let mut old: Vec<(TokenStream, String)> = Vec::new();
+    let mut errors: Option<syn::Error> = None;
+    while !input.is_empty() {
+        input.parse::<Token![,]>()?;
+        if input.is_empty() {
+            break;
+        }
+        if input.peek(syn::token::Brace) {
+            let content: ParseBuffer<'_>;
+            let braces: syn::token::Brace = syn::braced!(content in input);
+            let parsed: Punctuated<OptionArg, Token![,]> = Punctuated::parse_terminated(&content)?;
+            if options.is_some() {
+                combine(&mut errors, syn::Error::new(braces.span.join(), NOT_LAST));
+                continue;
+            }
+            options = Some(parsed.into_iter().collect());
+            continue;
+        }
+        let ahead: ParseBuffer<'_> = input.fork();
+        let name: Option<Ident> = ahead.parse().ok();
+        let old_form: bool = name.is_some() && (assign_ahead(&ahead) || ahead.is_empty() || ahead.peek(Token![,]));
+        let Some(name): Option<Ident> = name.filter(|_: &Ident| old_form) else {
+            combine(&mut errors, input.error(if options.is_some() { NOT_LAST } else { EXPECTED }));
+            break;
+        };
+        input.advance_to(&ahead);
+        if input.peek(Token![=]) {
+            let eq: Token![=] = input.parse()?;
+            let value: Expr = input.parse()?;
+            old.push((quote!(#name #eq #value), spelling(&name, Some(&value))));
+        } else {
+            old.push((name.to_token_stream(), spelling(&name, None)));
+        }
+    }
+    if !old.is_empty() {
+        let tokens: TokenStream = old.iter().map(|(tokens, _): &(TokenStream, String)| tokens.clone()).collect();
+        let spelled: Vec<&str> = old.iter().map(|(_, spelled): &(TokenStream, String)| spelled.as_str()).collect();
+        let message: String = format!("write options in braces: `{{ {} }}`", spelled.join(", "));
+        combine(&mut errors, syn::Error::new_spanned(tokens, message));
+    }
+    match errors {
+        Some(errors) => Err(errors),
+        None => Ok(options.unwrap_or_default()),
+    }
 }
 
 /// The parsed input of `node!`: a value or closure, then options; a host-node's outputs or
@@ -55,27 +184,7 @@ impl Parse for NodeInput {
         } else {
             (input.parse()?, None, Vec::new())
         };
-        let mut options: Vec<OptionArg> = Vec::new();
-        while !input.is_empty() {
-            input.parse::<Token![,]>()?;
-            if input.is_empty() {
-                break;
-            }
-            let is_option: bool = input.peek(Ident) && input.peek2(Token![=]) && !input.peek2(Token![==]);
-            if is_option {
-                let name: Ident = input.parse()?;
-                input.parse::<Token![=]>()?;
-                let value: Expr = input.parse()?;
-                options.push(OptionArg { name, value: Some(value) });
-                continue;
-            }
-            let ahead: ParseStream<'_> = &input.fork();
-            let is_flag: bool = ahead.parse::<Ident>().is_ok() && (ahead.is_empty() || ahead.peek(Token![,]));
-            if !is_flag {
-                return Err(input.error("expected `name = value` or `no_equals`; wrap tuple values in parentheses"));
-            }
-            options.push(OptionArg { name: input.parse()?, value: None });
-        }
+        let options: Vec<OptionArg> = parse_options(input)?;
         Ok(NodeInput { value, hosted, paths, plain, options, tokens })
     }
 }
@@ -151,7 +260,9 @@ impl NodeInput {
                 let right: String = assign.right.to_token_stream().to_string();
                 Err(syn::Error::new_spanned(
                     assign,
-                    format!("an assignment is not a value; write `node!({right})`, or put options after a comma"),
+                    format!(
+                        "an assignment is not a value; write `node!({right})`, or put options in braces after a comma"
+                    ),
                 ))
             }
             other => Ok(Form::Source(other)),

@@ -14,7 +14,7 @@ async fn case_br_creator_order() {
     let seen: Arc<Mutex<Vec<(u32, u32)>>> = Arc::new(Mutex::new(Vec::new()));
     let _creator: DerivedNode<()> = node!(|input| {
         let label: u32 = *input.get();
-        node!(|input| seen.lock().unwrap().push((*label, *input.get())), key = 0u8);
+        node!(|input| seen.lock().unwrap().push((*label, *input.get())), { key: 0u8 });
     });
     lithia::flush().await;
     for value in 1..=3u32 {

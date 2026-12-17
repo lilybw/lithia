@@ -20,9 +20,11 @@ async fn case_bn_reclaim_shape_and_comparator() {
                 runs.fetch_add(1, Ordering::SeqCst);
                 *input.get()
             },
-            key = 0u8,
-            resilience = if strict { NONE } else { PARTIAL },
-            equals = move |a: &u32, b: &u32| by_tens && a / 10 == b / 10
+            {
+                key: 0u8,
+                resilience: if strict { NONE } else { PARTIAL },
+                equals: move |a: &u32, b: &u32| by_tens && a / 10 == b / 10,
+            },
         ))
     });
     lithia::flush().await;

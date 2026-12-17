@@ -8,5 +8,5 @@ fn answer() -> u32 {
 }
 
 fn main() {
-    let _ = node!(answer, init = 1);
+    let _ = node!(answer, { init: 1 });
 }

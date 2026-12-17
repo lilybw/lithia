@@ -35,7 +35,7 @@ async fn case_by_functions_and_futures_make_sources() {
     let called: SourceNode<u32> = node!(answer);
     assert_eq!(*called.get(), 42);
 
-    let user: SourceNode<String> = node!(loaded, init = "guest".to_string());
+    let user: SourceNode<String> = node!(loaded, { init: "guest".to_string() });
     assert!(matches!(lithia::status(&user), Status::Pending));
     assert_eq!(user.get().as_str(), "guest"); // the initial value while pending
     GATE.notify_one();

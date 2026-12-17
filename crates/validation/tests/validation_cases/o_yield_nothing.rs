@@ -14,7 +14,7 @@ async fn case_o_yield_nothing() {
                 yield 7;
             }
         },
-        init = 1
+        { init: 1 },
     );
     lithia::test::settled(&last).await;
     assert_eq!(*last.get(), 7);

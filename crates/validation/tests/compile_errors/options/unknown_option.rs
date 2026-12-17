@@ -4,5 +4,5 @@
 use lithia::node;
 
 fn main() {
-    let _ = node!(0, colour = 1);
+    let _ = node!(0, { colour: 1 });
 }

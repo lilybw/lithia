@@ -11,7 +11,7 @@ use lithia::{DerivedNode, SourceNode, node};
 async fn case_u_loader_feeds_its_creator() {
     let base: usize = lithia::test::live_nodes().await;
     let id: SourceNode<u32> = node!(1);
-    let cache: SourceNode<Option<String>> = node!(None, equals = lithia::eq);
+    let cache: SourceNode<Option<String>> = node!(None, { equals: lithia::eq });
     let view: DerivedNode<(String, Option<DerivedNode<()>>)> = node!(|id, cache| {
         let current: Option<String> = (*cache.get()).clone();
         let loader: Option<DerivedNode<()>> = match current.as_ref() {

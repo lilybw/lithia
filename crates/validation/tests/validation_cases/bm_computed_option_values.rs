@@ -10,8 +10,9 @@ async fn case_bm_computed_option_values() {
     let n: SourceNode<i32> = node!(1);
     let inv: DerivedNode<i32> = node!(|n| 100 / *n.get());
     let policy: lithia::resilience::Resilience = lithia::resilience::NONE;
-    let strict: DerivedNode<i32> = node!(|inv| *inv.get(), resilience = policy);
-    let lenient: DerivedNode<i32> = node!(|inv| *inv.get(), resilience = if policy == NONE { COMPLETE } else { NONE });
+    let strict: DerivedNode<i32> = node!(|inv| *inv.get(), { resilience: policy });
+    let lenient: DerivedNode<i32> =
+        node!(|inv| *inv.get(), { resilience: if policy == NONE { COMPLETE } else { NONE } });
     lithia::flush().await;
     n.set(0); // `inv` fails
     lithia::flush().await;

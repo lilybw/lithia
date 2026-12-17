@@ -26,7 +26,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
             standing(node, creator.as_ref())
         };
         let started: bool = if sched.run.is_some() || whole_epochs_wait(header, sched) {
-            // A `batches = WHOLE` node framed again meanwhile starts once that epoch is ready too.
+            // A `batches: WHOLE` node framed again meanwhile starts once that epoch is ready too.
             false
         } else if standing == Standing::Gated {
             // Its creator decides it first: it starts again once the creator has moved on.
