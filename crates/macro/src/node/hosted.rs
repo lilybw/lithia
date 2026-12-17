@@ -482,9 +482,8 @@ pub(super) fn expand_source_host(
     }})
 }
 
-/// Expands a node of fields: each field `node!(value)` in order, seeing those before it, and a
-/// host-node of `()` holding the node's options (spec §3.7). A named type's nested sub-graph is
-/// built as its own named type, whose path its `node!` is given (spec §4.3).
+/// Expands a node of fields: each field `node!(value)` in order, seeing those before it, and a host-node of
+/// `()` holding the node's options (spec §3.7); a named type's nested sub-graph is given its type's path (spec §4.3).
 pub(super) fn expand_fields(fields: &[FieldSpec], site: &TokenStream, chains: &Chains, target: &Target) -> TokenStream {
     let options: &TokenStream = &chains.create;
     let lets: Vec<TokenStream> = fields

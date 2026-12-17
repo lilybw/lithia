@@ -39,8 +39,7 @@ macro_rules! exercise {
         let _ = ($graph.try_get(), $graph.changes(), $graph.host());
         let _ = ($graph.name(), $graph.url(), $graph.site(), $graph.names());
         let low: &DerivedNode<u32> = &$graph.low;
-        let read = $graph.accessor();
-        let _: &DerivedNode<u32> = &read.low;
+        let _: &DerivedNode<u32> = &$graph.accessor().low;
         let doubled: DerivedNode<u64> = node!(|$graph| *$graph.get() * 2);
         let from_low: DerivedNode<u32> = node!(|$graph.low as low| *low.get() + 1);
         let _ = (low, doubled, from_low, format!("{}", $graph), lithia::status(&$graph));
@@ -59,7 +58,8 @@ async fn main() {
     let count: Count = node!(0);
     count.set(1);
     let n: SourceNode<u32> = node!(3);
-    let (fields, derived, later, source, fed) = forms::all(&n);
+    let (fields, derived, later, source, fed): (forms::Fields, forms::Derived, forms::Later, forms::Source, forms::Fed) =
+        forms::all(&n);
     let view: forms::Fields<Accessor> = fields.accessor();
     let _: (&Accessor<u32>, &DerivedNode<u32>, &Accessor<u32>) = (&view.w, &view.h, &view.r);
     let _: (&DerivedNode<u32>, &SourceNode<u32>, &SourceNode<u32>) = (&later.low, &source.low, &fed.low);

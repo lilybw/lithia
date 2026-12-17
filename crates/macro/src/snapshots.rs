@@ -69,9 +69,11 @@ fn matches(name: &str, text: &str, overwrite: bool) -> bool {
 fn expansions_match_their_snapshots() {
     let overwrite: bool = std::env::var("LITHIA_SNAPSHOTS").is_ok_and(|mode: String| mode == "overwrite");
     let mut stale: Vec<&str> = Vec::new();
-    let cases = CASES.iter().map(|case: &(&str, &str)| (case, crate::node::fixed_naming as fn(&str) -> _));
-    let named = NAMED.iter().map(|case: &(&str, &str)| (case, crate::node::named_naming as fn(&str) -> _));
-    for ((name, input), naming) in cases.chain(named) {
+    type Naming = fn(&str) -> lithia_parsing::Naming;
+    let mut cases: Vec<(&(&str, &str), Naming)> =
+        CASES.iter().map(|case: &(&str, &str)| (case, crate::node::fixed_naming as Naming)).collect();
+    cases.extend(NAMED.iter().map(|case: &(&str, &str)| (case, crate::node::named_naming as Naming)));
+    for ((name, input), naming) in cases {
         let parsed: crate::node::NodeInput = syn::parse_str(input).expect("a snapshot case parses");
         let expansion: String = pretty(crate::node::expand(parsed, naming).expect("a snapshot case expands"));
         if !matches(name, &format!("// node!({input})\n\n{expansion}"), overwrite) {

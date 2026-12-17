@@ -78,9 +78,8 @@ impl NodeInput {
     }
 }
 
-/// The handle a field's form makes: a closure a derived node, a host-node form or a nested `node!` of
-/// one a sub-graph, `x.accessor()` an accessor, anything else a source node; a form that does not parse
-/// is taken for a source node, and `node!` reports it.
+/// The handle a field's form makes: a closure a derived node, a host-node form or a `node!` of one a
+/// sub-graph, `x.accessor()` an accessor, anything else, or a form `node!` will refuse, a source node.
 pub fn role_of(form: &TokenStream) -> Role {
     let Ok(input): syn::Result<NodeInput> = syn::parse2(form.clone()) else { return Role::Source };
     if input.hosted.is_some() {

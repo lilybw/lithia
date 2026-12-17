@@ -27,7 +27,7 @@ pub(crate) fn expand(input: TokenStream, file: Option<&Path>, shown: &str, line:
     if let Some(tree) = input.into_iter().next() {
         return error(tree.span(), "lithia::types!() takes no input; it reads the module it stands in");
     }
-    let Some(file) = file else { return error(Span::call_site(), NO_FILE) };
+    let Some(file): Option<&Path> = file else { return error(Span::call_site(), NO_FILE) };
     match file_sites(file) {
         Ok(sites) => of_sites(&sites, shown, line, column),
         Err(why) => not_found(why, shown),
@@ -58,7 +58,7 @@ pub(crate) fn of_sites(sites: &FileSites, shown: &str, line: usize, column: usiz
         out.extend(error(Span::call_site(), &message));
     }
     for site in &named {
-        let Some(layout) = site.input().as_ref().and_then(NodeInput::layout) else { continue };
+        let Some(layout): Option<Layout> = site.input().as_ref().and_then(NodeInput::layout) else { continue };
         let name: String = site.name();
         if has_graphs(&layout) {
             let module: Ident = module_name(&name);
@@ -165,7 +165,7 @@ fn widened(vis: &Visibility, depth: usize) -> TokenStream {
         return vis.to_token_stream();
     }
     let up: TokenStream = supers(depth);
-    let Visibility::Restricted(restricted) = vis else {
+    let Visibility::Restricted(restricted): &Visibility = vis else {
         return match vis {
             Visibility::Inherited => quote!(pub(in #up)),
             other => other.to_token_stream(),
