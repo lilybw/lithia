@@ -8,7 +8,7 @@ use lithia::{DerivedNode, SourceNode, Status, node};
 #[lithia::test]
 async fn case_ac_ghost_with_a_surviving_child() {
     let kept: SourceNode<i32> = node!(1);
-    let doomed: SourceNode<i32> = node!(10, disposed = PEND);
+    let doomed: SourceNode<i32> = node!(10, { disposed: PEND });
     let both: DerivedNode<i32> = node!(|kept, doomed| *kept.get() + *doomed.get());
     lithia::flush().await;
     lithia::dispose(&doomed); // `both` survives through `kept` (10.4)

@@ -105,7 +105,7 @@ pub(crate) enum ChainRoot {
     Own,
     /// Its one parent's chain begins at this node.
     Of(WeakNodeRef),
-    /// It has two parents or `batches = WHOLE`: no unframed write reaches it.
+    /// It has two parents or `batches: WHOLE`: no unframed write reaches it.
     Joined,
 }
 

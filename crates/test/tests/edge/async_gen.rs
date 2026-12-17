@@ -119,7 +119,7 @@ async fn a_pending_parent_never_blocks_its_children() {
             std::future::pending::<()>().await;
             1
         },
-        init = 7
+        { init: 7 },
     );
     let child: DerivedNode<u32> = node!(|never| *never.get() + 1);
     lithia::flush().await;
@@ -268,8 +268,8 @@ async fn a_failure_after_the_first_suspension_reaches_strict_children() {
         assert!(value != 0, "the poll after the release fails");
         value
     });
-    let strict: DerivedNode<i32> = node!(|slow| *slow.get() + 1, resilience = NONE);
-    let partial: DerivedNode<i32> = node!(|slow, strict| *slow.get() + *strict.get(), resilience = PARTIAL);
+    let strict: DerivedNode<i32> = node!(|slow| *slow.get() + 1, { resilience: NONE });
+    let partial: DerivedNode<i32> = node!(|slow, strict| *slow.get() + *strict.get(), { resilience: PARTIAL });
     let lenient: DerivedNode<i32> = node!(|slow| *slow.get() + 2);
     lithia::test::settled(&slow).await;
     input.set(0);
@@ -296,7 +296,7 @@ async fn a_generator_failing_after_an_item_fails_its_strict_children() {
         assert!(value != 0, "the poll after the item fails");
         tokio::time::sleep(Duration::from_millis(5)).await;
     });
-    let strict: DerivedNode<u32> = node!(|items| *items.get() + 1, resilience = NONE);
+    let strict: DerivedNode<u32> = node!(|items| *items.get() + 1, { resilience: NONE });
     lithia::test::settled(&items).await;
     input.set(0);
     lithia::test::settled(&items).await;

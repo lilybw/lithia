@@ -26,7 +26,7 @@ async fn case_bg_duplicate_keys_match_in_order() {
                         runs.fetch_add(1, Ordering::SeqCst);
                         row.title.clone()
                     },
-                    key = row.id
+                    { key: row.id },
                 )
             })
             .collect::<Vec<DerivedNode<String>>>()

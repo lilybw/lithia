@@ -9,8 +9,8 @@ use lithia::{SourceNode, node};
 async fn case_as_move_bodies_take_internal_handles() {
     let seen: SourceNode<i32> = node!(0);
     let base: usize = lithia::test::live_nodes().await;
-    let a: SourceNode<i32> = node!(0, equals = lithia::eq);
-    let b: SourceNode<i32> = node!(0, equals = lithia::eq);
+    let a: SourceNode<i32> = node!(0, { equals: lithia::eq });
+    let b: SourceNode<i32> = node!(0, { equals: lithia::eq });
     let (from_a, to_b): (SourceNode<i32>, SourceNode<i32>) = (a.clone(), b.clone());
     node!(move |from_a| to_b.set(*from_a.get()));
     let (from_b, to_a): (SourceNode<i32>, SourceNode<i32>) = (b.clone(), a.clone());

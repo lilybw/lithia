@@ -12,7 +12,7 @@ use lithia::{DerivedNode, SourceNode, node};
 async fn case_w_reflow_from_its_own_body() {
     let base: usize = lithia::test::live_nodes().await;
     let me: SourceNode<Option<DerivedNode<u32>>> = node!(None);
-    let tick: SourceNode<u32> = node!(0, no_equals);
+    let tick: SourceNode<u32> = node!(0, { no_equals });
     // Counted outside lithia: a node the body wrote could not show a rerun that leaves its writes alone.
     let body_runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let child_runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
@@ -24,7 +24,7 @@ async fn case_w_reflow_from_its_own_body() {
             }
             *tick.get()
         },
-        equals = lithia::eq
+        { equals: lithia::eq },
     );
     let _child: DerivedNode<()> = node!(|node| {
         child_runs.fetch_add(1, Ordering::SeqCst);

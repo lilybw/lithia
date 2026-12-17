@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case BV: a `batches = WHOLE` join waits for every epoch that has reached it (spec §7.2, §8).
+//! Case BV: a `batches: WHOLE` join waits for every epoch that has reached it (spec §7.2, §8).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -30,7 +30,7 @@ async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
             let pair: (u32, u32) = (*a.get(), *slow.get());
             seen.lock().unwrap().push(pair);
         },
-        batches = batches
+        { batches: batches },
     );
     lithia::flush().await;
     b.set(1);

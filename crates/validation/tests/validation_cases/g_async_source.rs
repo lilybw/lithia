@@ -14,7 +14,7 @@ async fn case_g_async_source() {
             tokio::time::sleep(Duration::from_millis(10)).await;
             "loaded".to_string()
         },
-        init = "guest".to_string()
+        { init: "guest".to_string() },
     );
     assert!(matches!(lithia::status(&user), Status::Pending));
     assert_eq!(user.get().as_str(), "guest"); // initial value while pending

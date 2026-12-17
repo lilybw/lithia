@@ -97,8 +97,8 @@ async fn a_ghost_that_fails_reads_displays_the_error_without_panicking() {
 
 #[lithia::test]
 async fn a_masked_ghost_displays_its_last_value() {
-    let count: SourceNode<u32> = node!(3, disposed = MASK);
-    let name: SourceNode<String> = node!("ada".to_string(), disposed = PEND);
+    let count: SourceNode<u32> = node!(3, { disposed: MASK });
+    let name: SourceNode<String> = node!("ada".to_string(), { disposed: PEND });
     lithia::dispose(&count);
     lithia::dispose(&name);
     assert_eq!(format!("{count} {name}"), "3 ada");

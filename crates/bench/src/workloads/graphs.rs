@@ -217,7 +217,7 @@ impl Mesh {
     /// `n` sources holding 0 and their bindings.
     pub fn new(n: usize) -> Mesh {
         let nodes: Vec<SourceNode<u64>> =
-            (0..n).map(|_: usize| -> SourceNode<u64> { node!(0u64, no_equals) }).collect();
+            (0..n).map(|_: usize| -> SourceNode<u64> { node!(0u64, { no_equals }) }).collect();
         let runs: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
         let mut bindings: Vec<DerivedNode<()>> = Vec::new();
         for index in 0..n {

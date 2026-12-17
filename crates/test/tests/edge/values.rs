@@ -74,10 +74,12 @@ async fn writes_inside_equals_panic() {
     let probe: SourceNode<u32> = other.clone();
     let n: SourceNode<u32> = node!(
         0,
-        equals = move |_old: &u32, _new: &u32| {
-            probe.set(9);
-            false
-        }
+        {
+            equals: move |_old: &u32, _new: &u32| {
+                probe.set(9);
+                false
+            },
+        },
     );
     let outcome: std::thread::Result<()> = catch_unwind(AssertUnwindSafe(|| n.set(1)));
     assert!(outcome.is_err());
@@ -88,12 +90,14 @@ async fn writes_inside_equals_panic() {
 async fn a_panicking_comparator_fails_the_write_and_keeps_the_value() {
     let n: SourceNode<u32> = node!(
         1,
-        equals = |_old: &u32, new: &u32| {
-            if *new == 13 {
-                panic!("unlucky");
-            }
-            false
-        }
+        {
+            equals: |_old: &u32, new: &u32| {
+                if *new == 13 {
+                    panic!("unlucky");
+                }
+                false
+            },
+        },
     );
     let outcome: std::thread::Result<()> = catch_unwind(AssertUnwindSafe(|| n.set(13)));
     assert!(outcome.is_err());
@@ -107,12 +111,14 @@ async fn a_panicking_comparator_fails_the_run() {
     let n: SourceNode<u32> = node!(1);
     let picky: DerivedNode<u32> = node!(
         |n| *n.get(),
-        equals = |_old: &u32, new: &u32| {
-            if *new == 13 {
-                panic!("unlucky");
-            }
-            false
-        }
+        {
+            equals: |_old: &u32, new: &u32| {
+                if *new == 13 {
+                    panic!("unlucky");
+                }
+                false
+            },
+        },
     );
     lithia::flush().await;
     assert_eq!(*picky.get(), 1);
@@ -216,12 +222,12 @@ async fn units_no_equals_and_generic_code_propagate_every_value() {
     tick.set(1);
     lithia::flush().await;
     assert_eq!(after.load(Ordering::SeqCst), 2, "each run of an effect is a change");
-    assert_eq!(reruns_on_an_equal_write(&node!(1u32, no_equals)).await, 1);
-    assert_eq!(reruns_on_an_equal_write(&node!((), no_equals)).await, 1);
+    assert_eq!(reruns_on_an_equal_write(&node!(1u32, { no_equals })).await, 1);
+    assert_eq!(reruns_on_an_equal_write(&node!((), { no_equals })).await, 1);
     assert_eq!(reruns_on_an_equal_write(&node!(())).await, 1, "`()` is never compared");
     assert_eq!(reruns_on_an_equal_write(&created_without_eq(1u32)).await, 1);
     assert_eq!(reruns_on_an_equal_write(&created_with_eq(1u32)).await, 0);
-    let never: SourceNode<u32> = node!(1, equals = |_: &u32, _: &u32| false);
+    let never: SourceNode<u32> = node!(1, { equals: |_: &u32, _: &u32| false });
     assert_eq!(reruns_on_an_equal_write(&never).await, 1, "`equals` replaces the default");
 }
 
@@ -249,7 +255,7 @@ async fn try_operations_report_ghosts() {
     assert_eq!(lithia::try_reflow(&n), Err(Ghosted));
     let read: std::thread::Result<Ref<u32>> = catch_unwind(AssertUnwindSafe(|| n.get()));
     let message: String = match read {
-        Ok(_) => panic!("reading a ghost under `disposed = FAIL` must panic"),
+        Ok(_) => panic!("reading a ghost under `disposed: FAIL` must panic"),
         Err(payload) => payload.downcast_ref::<String>().cloned().unwrap_or_default(),
     };
     assert!(message.contains("values.rs"), "the panic names the site: {message}");
@@ -259,7 +265,7 @@ async fn try_operations_report_ghosts() {
 
 #[lithia::test]
 async fn equal_writes_do_not_reach_changes() {
-    let n: SourceNode<u32> = node!(1, equals = lithia::eq);
+    let n: SourceNode<u32> = node!(1, { equals: lithia::eq });
     let mut stream: Changes<u32> = n.changes();
     assert_eq!(format!("{stream:?}"), "Changes { ended: false }");
     assert_eq!(*stream.next().await.unwrap(), 1);
@@ -274,8 +280,8 @@ async fn equal_writes_do_not_reach_changes() {
 #[lithia::test]
 async fn an_option_value_may_be_any_expression_of_its_type() {
     let mask: lithia::disposed::Disposal = lithia::disposed::MASK;
-    let literal: SourceNode<u32> = node!(1, disposed = MASK);
-    let computed: SourceNode<u32> = node!(2, disposed = mask);
+    let literal: SourceNode<u32> = node!(1, { disposed: MASK });
+    let computed: SourceNode<u32> = node!(2, { disposed: mask });
     lithia::dispose(&literal);
     lithia::dispose(&computed);
     assert_eq!((*literal.get(), *computed.get()), (1, 2));
@@ -292,7 +298,7 @@ async fn reflow_of_a_derived_node_reruns_it_and_its_children() {
             body_runs.update(|n: &u32| n + 1);
             *a.get()
         },
-        equals = lithia::eq
+        { equals: lithia::eq },
     );
     let _child: DerivedNode<()> = node!(|same| child_runs.update(|n: &u32| n + 1));
     lithia::flush().await;
@@ -359,7 +365,7 @@ async fn a_node_failing_through_its_parent_again_stays_failed() {
         assert!(value == 0, "the parent refuses {value}");
         value
     });
-    let child: DerivedNode<u32> = node!(|parent| *parent.get(), resilience = NONE);
+    let child: DerivedNode<u32> = node!(|parent| *parent.get(), { resilience: NONE });
     lithia::flush().await;
     for value in 1..=3 {
         n.set(value); // the parent fails again; the child fails through it again
@@ -386,14 +392,14 @@ async fn a_write_before_the_first_item_keeps_the_block_from_running() {
 #[lithia::test]
 async fn a_non_resilient_child_whose_parent_recovers_unchanged_is_restored_without_running() {
     let n: SourceNode<i32> = node!(1);
-    let inv: DerivedNode<i32> = node!(|n| 100 / *n.get(), equals = lithia::eq);
+    let inv: DerivedNode<i32> = node!(|n| 100 / *n.get(), { equals: lithia::eq });
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let strict: DerivedNode<i32> = node!(
         |inv| {
             runs.fetch_add(1, Ordering::SeqCst);
             *inv.get() + 1
         },
-        resilience = NONE
+        { resilience: NONE },
     );
     lithia::flush().await;
     n.set(0); // `inv` fails, and `strict` with it, without running

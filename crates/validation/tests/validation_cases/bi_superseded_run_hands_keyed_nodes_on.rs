@@ -29,7 +29,7 @@ async fn case_bi_a_superseded_run_hands_its_keyed_nodes_on() {
                         runs.fetch_add(1, Ordering::SeqCst);
                         row.title.clone()
                     },
-                    key = row.id
+                    { key: row.id },
                 )
             })
             .collect();

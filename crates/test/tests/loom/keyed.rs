@@ -21,7 +21,7 @@ fn a_creator_reclaims_its_keyed_child_before_it_runs() {
                             let pair: (u32, u32) = (*label, *input.get());
                             seen.lock().unwrap().push(pair);
                         },
-                        key = 0u8
+                        { key: 0u8 },
                     );
                 });
                 input
@@ -58,7 +58,7 @@ fn a_keyed_child_is_reclaimed_while_its_handle_drops() {
                             runs.update(|n: &u32| n + 1);
                             *k.get()
                         },
-                        key = 0u8
+                        { key: 0u8 },
                     ))
                 });
                 (tick, k, runs, list)
@@ -91,7 +91,7 @@ fn a_creator_is_disposed_while_its_run_reclaims() {
                         |k| {
                             let _ = k.get();
                         },
-                        key = 0u8
+                        { key: 0u8 },
                     );
                 });
                 (tick, k, creator)
@@ -132,7 +132,7 @@ fn a_superseded_creator_hands_its_keyed_child_on() {
                                 let _ = k.get();
                                 runs.update(|n: &u32| n + 1);
                             },
-                            key = 0u8
+                            { key: 0u8 },
                         );
                         created.store(true, Ordering::SeqCst);
                         loom::thread::yield_now(); // the write may land here

@@ -126,7 +126,7 @@ pub(super) fn release_children(
                 // `decide` joins that to a run still owing an epoch or, once the run has released, settles
                 // it with the child's newer version, so the child's own children test it (spec §7.2,
                 // Settling unchanged). It also opens one for a parent's failure or recovery, which a
-                // child under `resilience = PARTIAL` or `NONE` sees (spec §9.2). A ghost, which framing
+                // child under `resilience: PARTIAL` or `NONE` sees (spec §9.2). A ghost, which framing
                 // skips too, is left to disposal.
                 (Some(_), Some(opens))
                     if !header.is_ghost()
@@ -206,10 +206,10 @@ pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
     })
 }
 
-/// Epochs a `batches = WHOLE` node lets become ready while it waits before it runs on them anyway.
+/// Epochs a `batches: WHOLE` node lets become ready while it waits before it runs on them anyway.
 pub(crate) const WHOLE_EPOCHS_BOUND: u32 = 64;
 
-/// Whether a `batches = WHOLE` node still waits for an epoch that has reached it to become ready.
+/// Whether a `batches: WHOLE` node still waits for an epoch that has reached it to become ready.
 pub(super) fn whole_epochs_wait(header: &Header, sched: &Sched) -> bool {
     header.shape.whole_batches()
         && sched.whole_deferred < WHOLE_EPOCHS_BOUND
@@ -309,7 +309,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
         }
     }
     match sched.run.as_mut() {
-        // Under `batches = WHOLE`, the last epoch to become ready starts the run (or `settle` does).
+        // Under `batches: WHOLE`, the last epoch to become ready starts the run (or `settle` does).
         None if whole_wait => false,
         None => {
             sched.take_generation(&mut work.released);
@@ -329,7 +329,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
     }
 }
 
-/// The last epoch a `batches = WHOLE` node waited for has left: the run a handover or the other
+/// The last epoch a `batches: WHOLE` node waited for has left: the run a handover or the other
 /// entries made due starts.
 fn queue_whole(node: &NodeRef, sched: &mut Sched, work: &mut Work) {
     if node.header().shape.whole_batches()

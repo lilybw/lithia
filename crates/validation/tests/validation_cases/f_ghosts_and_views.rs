@@ -10,7 +10,7 @@ async fn case_f_ghosts_and_views() {
     let s: SourceNode<i32> = node!(1);
     let reader: Accessor<i32> = s.accessor();
     let writer: Setter<i32> = s.setter();
-    let t: SourceNode<i32> = node!(5, disposed = MASK);
+    let t: SourceNode<i32> = node!(5, { disposed: MASK });
     let child: DerivedNode<i32> = node!(|s| *s.get() * 2);
     // node!(|writer| 0) would not compile: `Setter` does not implement `Readable`
     lithia::flush().await;

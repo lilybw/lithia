@@ -19,14 +19,14 @@ async fn only_a_key_outside_a_body_is_noted() {
     let plain: SourceNode<u32> = node!(1);
     assert!(!key_note(line), "a node without a key was noted as keyed");
     let line: u32 = line!() + 1;
-    let keyed: SourceNode<u32> = node!(1, key = 0u8);
+    let keyed: SourceNode<u32> = node!(1, { key: 0u8 });
     assert!(key_note(line), "a keyed node outside a body was not noted");
     let (inner, seen): (u32, std::sync::Arc<std::sync::atomic::AtomicU32>) = (line!() + 5, Default::default());
     let marked: std::sync::Arc<std::sync::atomic::AtomicU32> = seen.clone();
     let trigger: SourceNode<u32> = node!(0);
     let _maker: DerivedNode<()> = node!(|trigger| {
         let _ = trigger.get();
-        let _: SourceNode<u32> = node!(2, key = 0u8);
+        let _: SourceNode<u32> = node!(2, { key: 0u8 });
         marked.store(1, std::sync::atomic::Ordering::SeqCst);
     });
     lithia::flush().await;
@@ -75,7 +75,7 @@ async fn a_refreshed_async_node_stops_its_old_block() {
                 std::future::pending::<()>().await;
                 yield 1u32;
             },
-            key = 0u8
+            { key: 0u8 },
         ))
     });
     lithia::flush().await;

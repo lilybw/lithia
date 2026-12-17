@@ -17,7 +17,7 @@ async fn case_bk_captures_without_partial_eq() {
     struct Opaque(u32);
     let service: Arc<Service> = Arc::new(Service(AtomicU32::new(0)));
     let opaque: Opaque = Opaque(0);
-    let rows: SourceNode<Vec<Row>> = node!(vec![row(1, "a")], no_equals);
+    let rows: SourceNode<Vec<Row>> = node!(vec![row(1, "a")], { no_equals });
     let tick: SourceNode<u32> = node!(0);
     let by_arc: DerivedNode<Vec<DerivedNode<u32>>> = node!(|rows| {
         rows.get()
@@ -28,7 +28,7 @@ async fn case_bk_captures_without_partial_eq() {
                         let _ = tick.get();
                         service.0.fetch_add(1, Ordering::SeqCst) + row.id
                     },
-                    key = row.id
+                    { key: row.id },
                 )
             })
             .collect::<Vec<DerivedNode<u32>>>()
@@ -43,7 +43,7 @@ async fn case_bk_captures_without_partial_eq() {
                         let _ = tick.get();
                         opaque_runs.fetch_add(1, Ordering::SeqCst) + opaque.0 + row.id
                     },
-                    key = row.id
+                    { key: row.id },
                 )
             })
             .collect::<Vec<DerivedNode<u32>>>()

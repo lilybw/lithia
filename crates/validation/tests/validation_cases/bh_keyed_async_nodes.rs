@@ -26,7 +26,7 @@ async fn case_bh_keyed_async_nodes() {
                         tokio::time::sleep(Duration::from_millis(5)).await;
                         row.title.to_uppercase()
                     },
-                    key = row.id
+                    { key: row.id },
                 )
             })
             .collect::<Vec<SourceNode<String>>>()
@@ -40,7 +40,7 @@ async fn case_bh_keyed_async_nodes() {
                         tokio::time::sleep(Duration::from_millis(5)).await;
                         format!("{}{}", row.title, tick.get())
                     },
-                    key = row.id
+                    { key: row.id },
                 )
             })
             .collect::<Vec<DerivedNode<String>>>()
