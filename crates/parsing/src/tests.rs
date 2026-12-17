@@ -321,7 +321,7 @@ fn the_nodes_own_type_takes_a_block_and_a_type() {
     assert!(error("|a| -> u32: u32 { 1 }").contains("expected"));
 }
 
-/// The role of each field of `src`, a node of fields: `S`ource, `D`erived, `A`ccessor or `G`raph.
+/// The role of each field of `src`, a node of fields: `S`ource, `D`erived, `A`ccessor, `G`raph or `N`amed.
 fn roles(src: &str) -> String {
     let layout: crate::Layout = parsed(src).layout().expect("a sub-graph");
     layout
@@ -332,6 +332,7 @@ fn roles(src: &str) -> String {
             crate::Role::Derived => 'D',
             crate::Role::Accessor => 'A',
             crate::Role::Graph(_) => 'G',
+            crate::Role::Named(_) => 'N',
         })
         .collect()
 }

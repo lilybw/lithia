@@ -744,11 +744,14 @@ mod bare {
 "#;
     fs::write(&path, source).expect("written");
     let calls: Vec<Position> = positions(source, "node!");
+    // What the fields hold is tested apart.
     let named = |at: usize, tokens: &str| -> Option<Named> {
-        Naming::of_call(Some(&path), calls[at].line, calls[at].column, tokens).expect("tokens alike").named
+        let naming: Naming =
+            Naming::of_call(Some(&path), calls[at].line, calls[at].column, tokens).expect("tokens alike");
+        naming.named.map(|named: Named| Named { fields: Vec::new(), ..named })
     };
     let expect = |name: &str, declared: bool, taken: Option<Rival>| -> Option<Named> {
-        Some(Named { name: name.to_owned(), declared, taken })
+        Some(Named { name: name.to_owned(), declared, taken, fields: Vec::new() })
     };
     assert_eq!(named(0, "x: u32 = 0"), expect("Pos", true, None));
     assert_eq!(named(1, "y: u32 = 1"), expect("Pos", true, Some(Rival::Site(calls[0]))));

@@ -15,8 +15,8 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type, Visibility};
 
 pub(crate) use lithia_parsing::NodeInput;
 use lithia_parsing::{
-    DepPath, FieldSpec, Form, Hosted, Layout, Mismatch, Named, Naming, OutputSpec, PARAM, Rival, Role, Sub,
-    is_internal, module_name, nested_name, role_of, ungrouped, with_option, with_type,
+    DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Named, Naming, OutputSpec, PARAM, Rival, Role, Sub,
+    handle_type, is_internal, module_name, nested_name, role_of, ungrouped, with_option, with_type,
 };
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
@@ -46,6 +46,9 @@ pub(crate) enum Target {
         path: syn::Path,
         /// Whether its host-node holds `()` for want of a type written, `|ins|: T`.
         unit: bool,
+        /// What its file says each field holds (spec §4.3); `None` for a nested sub-graph, whose outer `node!`
+        /// checks its fields.
+        fields: Option<Vec<Inferred>>,
     },
 }
 
@@ -73,7 +76,7 @@ pub(crate) type NameOf = fn(&str) -> Result<Naming, Mismatch>;
 fn target(input: &NodeInput, resolved: &Resolved, name: NameOf) -> syn::Result<Target> {
     let unit: bool = input.ty.is_none();
     if let Some(path) = &resolved.named {
-        return Ok(Target::Named { path: path.clone(), unit });
+        return Ok(Target::Named { path: path.clone(), unit, fields: None });
     }
     if let Some(naming) = &resolved.naming {
         return Ok(Target::Local(naming.clone()));
@@ -87,7 +90,7 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf) -> syn::Result<T
         );
         syn::Error::new(at, message)
     })?;
-    let Some(Named { name, declared, taken }) = &naming.named else { return Ok(Target::Local(naming)) };
+    let Some(Named { name, declared, taken, fields }) = &naming.named else { return Ok(Target::Local(naming)) };
     let refused: Option<String> = match (declared, taken) {
         (false, _) => Some(format!("`{name}` {NO_TYPES}")),
         (true, Some(Rival::Item(p))) => Some(format!(
@@ -106,7 +109,7 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf) -> syn::Result<T
     };
     match refused {
         Some(message) => Err(syn::Error::new(at, message)),
-        None => Ok(Target::Named { path: Ident::new(name, at).into(), unit }),
+        None => Ok(Target::Named { path: Ident::new(name, at).into(), unit, fields: Some(fields.clone()) }),
     }
 }
 
@@ -132,21 +135,23 @@ fn unit_tail(stmts: &mut [syn::Stmt]) {
     }));
 }
 
-/// Refuses a sub-node of a named sub-graph whose type is not written, at its name, with the typed spelling.
-fn untyped(layout: &Layout, fields: bool) -> syn::Result<()> {
-    let mut errors: Option<syn::Error> = None;
-    for Sub { name, ty, role, .. } in &layout.subs {
-        if ty.is_some() || matches!(role, Role::Graph(_)) {
+/// Refuses each sub-node of a named sub-graph, nested ones' included, whose handle or type its file does not
+/// say, at its name: why and the fix where its value was followed, else the typed spelling (spec §4.3, §4.6).
+fn untyped(layout: &Layout, errors: &mut Option<syn::Error>) {
+    for sub in &layout.subs {
+        if let Some(inner) = &sub.nested {
+            untyped(inner, errors);
             continue;
         }
-        let message: String = if fields {
-            format!("a named sub-graph's fields spell their types: `{name}: Type = …`")
-        } else {
-            format!("a named sub-graph's outputs spell their types: `{name}: Type`")
+        let Sub { name, ty, role, error, .. }: &Sub = sub;
+        let message: String = match error {
+            Some(error) => error.clone(),
+            None if ty.is_some() || matches!(role, Role::Graph(_) | Role::Named(_)) => continue,
+            None if layout.fields => format!("a named sub-graph's fields spell their types: `{name}: Type = …`"),
+            None => format!("a named sub-graph's outputs spell their types: `{name}: Type`"),
         };
-        combine(&mut errors, syn::Error::new_spanned(name, message));
+        combine(errors, syn::Error::new_spanned(name, message));
     }
-    errors.map_or(Ok(()), Err)
 }
 
 /// Expands `input`; `name` gives its sub-graph type's naming from the input's tokens, if it makes one.
@@ -161,9 +166,17 @@ pub(crate) fn expand(input: NodeInput, name: NameOf) -> syn::Result<TokenStream>
     let unit: Type = syn::parse_quote!(());
     let mut own_type: Option<&Type> = input.ty.as_ref();
     if target.is_named()
-        && let Some(layout) = input.layout()
+        && let Some(mut layout) = input.layout()
     {
-        untyped(&layout, matches!(input.hosted, Some(Hosted::Fields(_))))?;
+        // The site's `node!` checks every field, its nested sub-graphs' too, by what the file says of each.
+        if let Target::Named { fields: Some(fields), .. } = &target {
+            layout.infer(fields);
+            let mut errors: Option<syn::Error> = None;
+            untyped(&layout, &mut errors);
+            if let Some(errors) = errors {
+                return Err(errors);
+            }
+        }
         // A named type's host-node holds `()` where its own type is not written (spec §4.3).
         own_type = own_type.or(Some(&unit));
     }
@@ -280,7 +293,7 @@ pub(crate) fn fixed_naming(_: &str) -> Result<Naming, Mismatch> {
 /// The naming tests give a call a `let` names `Pos`, in a module whose `types!()` defines it.
 #[cfg(test)]
 pub(crate) fn named_naming(_: &str) -> Result<Naming, Mismatch> {
-    let named: Named = Named { name: "Pos".to_owned(), declared: true, taken: None };
+    let named: Named = Named { name: "Pos".to_owned(), declared: true, taken: None, fields: Vec::new() };
     Ok(Naming { name: "Pos".to_owned(), route: "make/pos".to_owned(), named: Some(named) })
 }
 

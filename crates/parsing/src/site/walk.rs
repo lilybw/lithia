@@ -3,23 +3,26 @@
 
 //! The walk over a file's syntax tree that finds its sites, on tokens lexed by proc-macro2's fallback.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use proc_macro2::{Delimiter, LineColumn, Spacing, Span, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Spacing, Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::ext::IdentExt;
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
+use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Block, Expr, GenericParam, Generics, Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn,
-    ItemImpl, ItemMod, ItemStatic, ItemTrait, Macro, Meta, Stmt, StmtMacro, Token, TraitItemConst, TraitItemFn,
-    UseTree,
+    Arm, Attribute, BinOp, Block, Expr, ExprClosure, ExprForLoop, ExprIf, ExprWhile, FnArg, GenericParam, Generics,
+    Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn, ItemImpl, ItemMod, ItemStatic, ItemTrait, Macro,
+    MacroDelimiter, Meta, Pat, Signature, Stmt, StmtMacro, Token, TraitItemConst, TraitItemFn, Type, UseTree,
 };
 
+use super::bindings::{self, Bound, BoundBy, Init, NodeShape, Region, Scopes, end, start as position};
 use super::naming::{self, Found};
-use super::{Call, Declared, FileSites, Local, LocalKind, NotFound, Position};
+use super::{Call, Declared, FileSites, Local, LocalKind, NotFound, Position, infer};
+use crate::{Hosted, NodeInput, ungrouped};
 
 /// Held while proc-macro2 is forced onto its fallback, which is global to the process.
 // `force()` sets a flag of the process, read by every proc-macro2 call of the copy linked into
@@ -71,20 +74,45 @@ fn walk(source: &str) -> Result<FileSites, NotFound> {
     let file: syn::File = syn::parse_file(source).map_err(|_: syn::Error| NotFound::Unparsed)?;
     let mut walker: Walker = Walker::default();
     walker.visit_file(&file);
-    let Walker { mut found, calls, declared, chains, locals, .. }: Walker = walker;
+    let Walker { mut found, calls, declared, chains, locals, regions, streams, .. }: Walker = walker;
     // A type declared in an item's body is in scope in all of it, before its declaration too, so a
     // site's locals are read once the whole file is walked.
     for site in &mut found {
         let chain: &[usize] = chains.get(&site.scope).map_or(&[], Vec::as_slice);
         site.locals = chain.iter().filter_map(|scope: &usize| locals.get(scope)).flatten().cloned().collect();
     }
-    Ok(FileSites { sites: naming::number(found), calls, declared })
+    let mut sites: FileSites = FileSites { sites: naming::number(found), calls, declared, scopes: regions };
+    // What a named site's fields hold is read while its tokens still carry their positions.
+    infer::fill(&mut sites, &streams);
+    Ok(sites)
 }
 
-/// The position a span starts at.
-fn position(span: Span) -> Position {
-    let start: LineColumn = span.start();
-    Position { line: start.line, column: start.column + 1 }
+/// A type as a message and `Bound::ty` show it, as written: `DerivedNode<u32>`.
+pub(super) fn type_text(ty: &Type) -> String {
+    shown(&ty.to_token_stream())
+}
+
+/// Where an expression ends, read from its last brace where it has one rather than from all its tokens.
+fn end_of(expr: &Expr) -> Position {
+    match expr {
+        Expr::Block(block) => end(block.block.brace_token.span.close()),
+        Expr::Async(block) => end(block.block.brace_token.span.close()),
+        Expr::Unsafe(block) => end(block.block.brace_token.span.close()),
+        other => end(other.span()),
+    }
+}
+
+/// The names the `let`s of a condition bind, `if let Some(a) = x && let Ok(b) = y`.
+fn lets(cond: &Expr) -> Vec<Ident> {
+    match ungrouped(cond) {
+        Expr::Let(binding) => bindings::pattern_names(&binding.pat),
+        Expr::Binary(binary) if matches!(binary.op, BinOp::And(_)) => {
+            let mut names: Vec<Ident> = lets(&binary.left);
+            names.extend(lets(&binary.right));
+            names
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// The position a macro path starts at, its leading `::` included.
@@ -115,7 +143,7 @@ fn use_names<'a>(tree: &'a UseTree, parent: Option<&'a Ident>, names: &mut Vec<&
 }
 
 /// Tokens as a message shows them, as written: `Wrap<T>`, not `Wrap < T >` as they print.
-fn shown(tokens: &TokenStream) -> String {
+pub(super) fn shown(tokens: &TokenStream) -> String {
     let chars: Vec<char> = tokens.to_string().chars().collect();
     let mut out: String = String::with_capacity(chars.len());
     for (at, c) in chars.iter().enumerate() {
@@ -147,7 +175,7 @@ fn parameters(generics: &Generics, owner: &str) -> Vec<Local> {
 }
 
 /// A `let` whose initializer is a `node!` call, waiting for the walk to reach the call.
-struct Bound {
+struct Pending {
     position: Position,
     name: String,
     named: Option<String>,
@@ -156,6 +184,8 @@ struct Bound {
 /// A macro call found in tokens that do not parse: its path, its tokens, and where the walk goes on.
 struct RawCall {
     position: Position,
+    /// The span of its delimiters and what they hold.
+    span: Span,
     leading: bool,
     path: Vec<String>,
     tokens: TokenStream,
@@ -192,11 +222,11 @@ fn raw_call(trees: &[TokenTree], at: usize) -> Option<RawCall> {
     let start: Position = position(trees[at].span());
     if !leading && path == ["macro_rules"] {
         let tokens: TokenStream = TokenStream::new();
-        return Some(RawCall { position: start, leading, path, tokens, next: next + 3 });
+        return Some(RawCall { position: start, span: trees[at].span(), leading, path, tokens, next: next + 3 });
     }
     match trees.get(next + 1) {
         Some(TokenTree::Group(group)) if group.delimiter() != Delimiter::None => {
-            Some(RawCall { position: start, leading, path, tokens: group.stream(), next: next + 2 })
+            Some(RawCall { position: start, span: group.span(), leading, path, tokens: group.stream(), next: next + 2 })
         }
         _ => None,
     }
@@ -218,7 +248,7 @@ struct Walker {
     chain: Vec<usize>,
     /// The item the walk is in, as messages name it: `fn make`.
     owner: String,
-    bound: Option<Bound>,
+    bound: Option<Pending>,
     found: Vec<Found>,
     calls: Vec<Call>,
     declared: Vec<Declared>,
@@ -226,6 +256,14 @@ struct Walker {
     chains: HashMap<usize, Vec<usize>>,
     /// The names each item brings into scope, by its number: its parameters, then the types its body declares.
     locals: HashMap<usize, Vec<Local>>,
+    /// The scopes of the file and the names bound in them.
+    regions: Scopes,
+    /// The scopes the walk is in, innermost last.
+    open: Vec<usize>,
+    /// Where each `node!` closure's `|` stands, whose parameters name its dependencies and bind nothing new.
+    transparent: HashSet<Position>,
+    /// Each named site's tokens, by its position, whose fields are read once the walk is done.
+    streams: HashMap<Position, TokenStream>,
 }
 
 impl Walker {
@@ -235,14 +273,14 @@ impl Walker {
         self.scopes
     }
 
-    /// Walks the item `owner`, which adds `segments` to the item path and `locals` to the names in
-    /// scope, with the `cfg`s among its `attrs`.
+    /// Walks the item `owner`, from `span.0` up to `span.1`, which adds `segments` to the item path and
+    /// `locals` to the names in scope, with the `cfg`s among its `attrs`.
     fn within(
         &mut self,
         segments: Vec<String>,
         attrs: &[Attribute],
-        owner: String,
-        locals: Vec<Local>,
+        (owner, locals): (String, Vec<Local>),
+        span: (Position, Position),
         walk: impl FnOnce(&mut Walker),
     ) {
         let (items, cfg_count, scope): (usize, usize, usize) = (self.item.len(), self.cfgs.len(), self.scope);
@@ -254,13 +292,95 @@ impl Walker {
         self.chain.push(self.scope);
         self.chains.insert(self.scope, self.chain.clone());
         self.locals.insert(self.scope, locals);
-        walk(self);
+        self.scoped(span.0, span.1, Region::Item, walk);
         self.item.truncate(items);
         self.cfgs.truncate(cfg_count);
         self.depth -= 1;
         self.chain.pop();
         self.scope = scope;
         self.owner = outer;
+    }
+
+    /// Walks `walk` in a scope from `start` up to `end`, whose bindings are those made until it returns.
+    fn scoped(&mut self, start: Position, end: Position, region: Region, walk: impl FnOnce(&mut Walker)) {
+        let scope: usize = self.regions.open(start, end, region);
+        self.open.push(scope);
+        walk(self);
+        self.open.pop();
+    }
+
+    /// Binds `name` in the innermost scope, seen from `from` on; at a module's level, outside every
+    /// item, nothing binds a name a `node!` reads.
+    fn bind(&mut self, name: &Ident, from: Position, by: BoundBy, ty: Option<&Type>, init: Init) {
+        let Some(&scope) = self.open.last() else { return };
+        let bound: Bound = Bound { position: position(name.span()), by, ty: ty.map(type_text), init };
+        self.regions.bind(scope, name, from, bound);
+    }
+
+    /// Binds what a parameter's pattern binds, from `from` on: its one name as a parameter, or each of
+    /// its names as a pattern's.
+    fn bind_param(&mut self, pat: &Pat, ty: Option<&Type>, from: Position) {
+        match bindings::simple(pat) {
+            Some((ident, written)) => self.bind(ident, from, BoundBy::Param, written.or(ty), Init::Unread),
+            None => self.bind_pattern(pat, from),
+        }
+    }
+
+    /// Binds each name a pattern binds, from `from` on, as a pattern's, which says nothing of its value.
+    fn bind_pattern(&mut self, pat: &Pat, from: Position) {
+        for ident in bindings::pattern_names(pat) {
+            self.bind(&ident, from, BoundBy::Pattern, None, Init::Unread);
+        }
+    }
+
+    /// Binds a function's parameters in all of its scope.
+    fn bind_inputs(&mut self, sig: &Signature) {
+        let Some(&scope) = self.open.last() else { return };
+        let from: Position = self.regions.start(scope);
+        for input in &sig.inputs {
+            if let FnArg::Typed(typed) = input {
+                self.bind_param(&typed.pat, Some(&typed.ty), from);
+            }
+        }
+    }
+
+    /// Binds what a `node!` input binds in `scope`: its renamed dependencies, and each field, seen by the
+    /// fields after it; a field's form binds its own renames (spec §3.7).
+    fn node_bindings(&mut self, scope: usize, tokens: &TokenStream) {
+        let Ok(input): syn::Result<NodeInput> = syn::parse2(tokens.clone()) else { return };
+        self.renames(scope, &input);
+        let Some(Hosted::Fields(fields)) = &input.hosted else { return };
+        for field in fields {
+            let trees: Vec<TokenTree> = field.form.clone().into_iter().collect();
+            let (Some(first), Some(last)): (Option<&TokenTree>, Option<&TokenTree>) = (trees.first(), trees.last())
+            else {
+                continue;
+            };
+            let (begin, after): (Position, Position) = (position(first.span()), end(last.span()));
+            let form: Option<NodeInput> = syn::parse2(field.form.clone()).ok();
+            if let Some(form) = &form {
+                let inner: usize = self.regions.open(begin, after, Region::Open);
+                self.renames(inner, form);
+            }
+            let init: Init = form.as_ref().map_or(Init::Unread, |form: &NodeInput| Init::Node(bindings::shape(form)));
+            let ty: Option<String> = field.ty.as_ref().map(type_text);
+            let bound: Bound = Bound { position: position(field.name.span()), by: BoundBy::Field, ty, init };
+            self.regions.bind(scope, &field.name, after, bound);
+        }
+    }
+
+    /// Binds a `node!` closure's renamed dependencies in `scope`, and marks its closure, whose other
+    /// parameters name the dependencies around it.
+    fn renames(&mut self, scope: usize, input: &NodeInput) {
+        if let Expr::Closure(closure) = &input.value {
+            self.transparent.insert(position(closure.inputs_begin.spans[0]));
+        }
+        let from: Position = self.regions.start(scope);
+        for rename in input.paths.iter().filter_map(|path: &crate::DepPath| path.rename.as_ref()) {
+            let bound: Bound =
+                Bound { position: position(rename.span()), by: BoundBy::Pattern, ty: None, init: Init::Unread };
+            self.regions.bind(scope, rename, from, bound);
+        }
     }
 
     /// Walks what `attrs` mark, with their `cfg`s.
@@ -271,27 +391,42 @@ impl Walker {
         self.cfgs.truncate(cfg_count);
     }
 
-    /// Records a call of `node!` or `types!()`, by its whole path, then walks its tokens; a call of
-    /// another macro whose path ends in `node` is none of lithia's.
-    fn call(&mut self, leading: bool, path: &[String], position: Position, tokens: &TokenStream) {
+    /// Records a call of `node!` or `types!()`, by its whole path, then walks its tokens, which `span`
+    /// encloses; a call of another macro whose path ends in `node` is none of lithia's.
+    fn call(&mut self, leading: bool, path: &[String], at: Position, span: Span, tokens: &TokenStream) {
         if !leading && path == ["macro_rules"] {
             return;
         }
+        let (begin, after): (Position, Position) = (position(span), end(span));
         match naming::lithia_macro(leading, path) {
-            Some("node") => self.site(position, tokens),
-            Some(_) => self.calls.push(Call { position, module: self.module.clone(), depth: self.depth }),
-            None => {}
+            Some("node") => self.scoped(begin, after, Region::Open, |walker: &mut Walker| {
+                let scope: usize = *walker.open.last().expect("the call's scope");
+                walker.node_bindings(scope, tokens);
+                walker.site(at, tokens);
+                walker.scan(tokens);
+            }),
+            Some(_) => {
+                self.calls.push(Call { position: at, module: self.module.clone(), depth: self.depth });
+                self.scan(tokens);
+            }
+            // Another macro may bind names as it likes, so no name used in its call is resolved.
+            None => {
+                let name: String = path.last().cloned().unwrap_or_default();
+                self.scoped(begin, after, Region::Macro(name), |walker: &mut Walker| walker.scan(tokens));
+            }
         }
-        self.scan(tokens);
     }
 
     /// Records the `node!` call at `position`, bound if the `let` around it waits for it.
     fn site(&mut self, position: Position, tokens: &TokenStream) {
-        let bound: Option<Bound> = self.bound.take_if(|bound: &mut Bound| bound.position == position);
+        let bound: Option<Pending> = self.bound.take_if(|bound: &mut Pending| bound.position == position);
         let (bound, named): (Option<String>, Option<String>) = match bound {
-            Some(Bound { name, named, .. }) => (Some(name), named),
+            Some(Pending { name, named, .. }) => (Some(name), named),
             None => (None, None),
         };
+        if named.is_some() {
+            self.streams.insert(position, tokens.clone());
+        }
         self.found.push(Found {
             position,
             module: self.module.clone(),
@@ -325,12 +460,15 @@ impl Walker {
         let mut at: usize = 0;
         while at < trees.len() {
             if let Some(call) = raw_call(&trees, at) {
-                self.call(call.leading, &call.path, call.position, &call.tokens);
+                self.call(call.leading, &call.path, call.position, call.span, &call.tokens);
                 at = call.next;
                 continue;
             }
             if let TokenTree::Group(group) = &trees[at] {
-                self.scan(&group.stream());
+                let span: Span = group.span();
+                self.scoped(position(span), end(span), Region::Open, |walker: &mut Walker| {
+                    walker.scan(&group.stream());
+                });
             }
             at += 1;
         }
@@ -458,7 +596,10 @@ impl<'ast> Visit<'ast> for Walker {
     fn visit_item_fn(&mut self, function: &'ast ItemFn) {
         let owner: String = format!("fn {}", function.sig.ident.unraw());
         let locals: Vec<Local> = parameters(&function.sig.generics, &owner);
-        self.within(segment(&function.sig.ident), &function.attrs, owner, locals, |walker: &mut Walker| {
+        let span: (Position, Position) =
+            (position(function.sig.fn_token.span), end(function.block.brace_token.span.close()));
+        self.within(segment(&function.sig.ident), &function.attrs, (owner, locals), span, |walker: &mut Walker| {
+            walker.bind_inputs(&function.sig);
             visit::visit_item_fn(walker, function)
         });
     }
@@ -466,14 +607,16 @@ impl<'ast> Visit<'ast> for Walker {
     fn visit_item_const(&mut self, item: &'ast ItemConst) {
         let owner: String = format!("const {}", item.ident.unraw());
         let locals: Vec<Local> = parameters(&item.generics, &owner);
-        self.within(segment(&item.ident), &item.attrs, owner, locals, |walker: &mut Walker| {
+        let span: (Position, Position) = (position(item.const_token.span), end(item.semi_token.spans[0]));
+        self.within(segment(&item.ident), &item.attrs, (owner, locals), span, |walker: &mut Walker| {
             visit::visit_item_const(walker, item)
         });
     }
 
     fn visit_item_static(&mut self, item: &'ast ItemStatic) {
         let owner: String = format!("static {}", item.ident.unraw());
-        self.within(segment(&item.ident), &item.attrs, owner, Vec::new(), |walker: &mut Walker| {
+        let span: (Position, Position) = (position(item.static_token.span), end(item.semi_token.spans[0]));
+        self.within(segment(&item.ident), &item.attrs, (owner, Vec::new()), span, |walker: &mut Walker| {
             visit::visit_item_static(walker, item)
         });
     }
@@ -488,14 +631,18 @@ impl<'ast> Visit<'ast> for Walker {
         let owner: String = format!("impl {}", shown(&header));
         let mut locals: Vec<Local> = parameters(&item.generics, &owner);
         locals.push(self_type(&owner));
-        self.within(path, &item.attrs, owner, locals, |walker: &mut Walker| visit::visit_item_impl(walker, item));
+        let span: (Position, Position) = (position(item.impl_token.span), end(item.brace_token.span.close()));
+        self.within(path, &item.attrs, (owner, locals), span, |walker: &mut Walker| {
+            visit::visit_item_impl(walker, item)
+        });
     }
 
     fn visit_item_trait(&mut self, item: &'ast ItemTrait) {
         let owner: String = format!("trait {}", item.ident.unraw());
         let mut locals: Vec<Local> = parameters(&item.generics, &owner);
         locals.push(self_type(&owner));
-        self.within(segment(&item.ident), &item.attrs, owner, locals, |walker: &mut Walker| {
+        let span: (Position, Position) = (position(item.trait_token.span), end(item.brace_token.span.close()));
+        self.within(segment(&item.ident), &item.attrs, (owner, locals), span, |walker: &mut Walker| {
             visit::visit_item_trait(walker, item)
         });
     }
@@ -503,7 +650,10 @@ impl<'ast> Visit<'ast> for Walker {
     fn visit_impl_item_fn(&mut self, method: &'ast ImplItemFn) {
         let owner: String = format!("fn {}", method.sig.ident.unraw());
         let locals: Vec<Local> = parameters(&method.sig.generics, &owner);
-        self.within(segment(&method.sig.ident), &method.attrs, owner, locals, |walker: &mut Walker| {
+        let span: (Position, Position) =
+            (position(method.sig.fn_token.span), end(method.block.brace_token.span.close()));
+        self.within(segment(&method.sig.ident), &method.attrs, (owner, locals), span, |walker: &mut Walker| {
+            walker.bind_inputs(&method.sig);
             visit::visit_impl_item_fn(walker, method)
         });
     }
@@ -511,7 +661,8 @@ impl<'ast> Visit<'ast> for Walker {
     fn visit_impl_item_const(&mut self, item: &'ast ImplItemConst) {
         let owner: String = format!("const {}", item.ident.unraw());
         let locals: Vec<Local> = parameters(&item.generics, &owner);
-        self.within(segment(&item.ident), &item.attrs, owner, locals, |walker: &mut Walker| {
+        let span: (Position, Position) = (position(item.const_token.span), end(item.semi_token.spans[0]));
+        self.within(segment(&item.ident), &item.attrs, (owner, locals), span, |walker: &mut Walker| {
             visit::visit_impl_item_const(walker, item)
         });
     }
@@ -519,7 +670,14 @@ impl<'ast> Visit<'ast> for Walker {
     fn visit_trait_item_fn(&mut self, method: &'ast TraitItemFn) {
         let owner: String = format!("fn {}", method.sig.ident.unraw());
         let locals: Vec<Local> = parameters(&method.sig.generics, &owner);
-        self.within(segment(&method.sig.ident), &method.attrs, owner, locals, |walker: &mut Walker| {
+        let after: Position = match (&method.default, &method.semi_token) {
+            (Some(block), _) => end(block.brace_token.span.close()),
+            (None, Some(semi)) => end(semi.spans[0]),
+            (None, None) => end(method.sig.span()),
+        };
+        let span: (Position, Position) = (position(method.sig.fn_token.span), after);
+        self.within(segment(&method.sig.ident), &method.attrs, (owner, locals), span, |walker: &mut Walker| {
+            walker.bind_inputs(&method.sig);
             visit::visit_trait_item_fn(walker, method)
         });
     }
@@ -527,9 +685,15 @@ impl<'ast> Visit<'ast> for Walker {
     fn visit_trait_item_const(&mut self, item: &'ast TraitItemConst) {
         let owner: String = format!("const {}", item.ident.unraw());
         let locals: Vec<Local> = parameters(&item.generics, &owner);
-        self.within(segment(&item.ident), &item.attrs, owner, locals, |walker: &mut Walker| {
+        let span: (Position, Position) = (position(item.const_token.span), end(item.semi_token.spans[0]));
+        self.within(segment(&item.ident), &item.attrs, (owner, locals), span, |walker: &mut Walker| {
             visit::visit_trait_item_const(walker, item)
         });
+    }
+
+    fn visit_block(&mut self, block: &'ast Block) {
+        let (open, close): (Span, Span) = (block.brace_token.span.open(), block.brace_token.span.close());
+        self.scoped(position(open), end(close), Region::Open, |walker: &mut Walker| visit::visit_block(walker, block));
     }
 
     fn visit_local(&mut self, local: &'ast syn::Local) {
@@ -539,10 +703,81 @@ impl<'ast> Visit<'ast> for Walker {
             && let Some((name, ty)) = naming::binding(&local.pat)
         {
             let named: Option<String> = ty.and_then(naming::named_type);
-            self.bound = Some(Bound { position: path_start(&call.mac.path), name, named });
+            self.bound = Some(Pending { position: path_start(&call.mac.path), name, named });
         }
         self.marked(&local.attrs, |walker: &mut Walker| visit::visit_local(walker, local));
         self.bound = None;
+        // What a `let` binds is seen after it, so `let d = d.clone();` reads the `d` before it.
+        let from: Position = end(local.semi_token.spans[0]);
+        match bindings::simple(&local.pat) {
+            Some((ident, ty)) => {
+                let init: Init = match local.init.as_ref().map(|init: &syn::LocalInit| bindings::init_of(&init.expr)) {
+                    Some(Init::Node(NodeShape::Graph(_))) => {
+                        Init::Node(NodeShape::Graph(ty.and_then(naming::named_type)))
+                    }
+                    Some(init) => init,
+                    None => Init::Unread,
+                };
+                self.bind(ident, from, BoundBy::Let, ty, init);
+            }
+            None => self.bind_pattern(&local.pat, from),
+        }
+    }
+
+    fn visit_expr_closure(&mut self, closure: &'ast ExprClosure) {
+        let begin: Position = position(closure.inputs_begin.spans[0]);
+        let transparent: bool = self.transparent.contains(&begin);
+        self.scoped(begin, end_of(&closure.body), Region::Open, |walker: &mut Walker| {
+            // A `node!` closure's parameters name its dependencies, the names around it (spec §3.1).
+            if !transparent {
+                closure.inputs.iter().for_each(|input: &Pat| walker.bind_param(input, None, begin));
+            }
+            visit::visit_expr_closure(walker, closure)
+        });
+    }
+
+    fn visit_arm(&mut self, arm: &'ast Arm) {
+        let begin: Position = position(arm.pat.span());
+        self.scoped(begin, end_of(&arm.body), Region::Open, |walker: &mut Walker| {
+            walker.bind_pattern(&arm.pat, begin);
+            visit::visit_arm(walker, arm)
+        });
+    }
+
+    fn visit_expr_if(&mut self, expr: &'ast ExprIf) {
+        // A condition's `let`s bind names seen in the branch it guards, and in the conditions after them.
+        let begin: Position = position(expr.if_token.span);
+        self.scoped(begin, end(expr.then_branch.brace_token.span.close()), Region::Open, |walker: &mut Walker| {
+            for ident in lets(&expr.cond) {
+                walker.bind(&ident, begin, BoundBy::Pattern, None, Init::Unread);
+            }
+            walker.visit_expr(&expr.cond);
+            walker.visit_block(&expr.then_branch);
+        });
+        if let Some((_, otherwise)) = &expr.else_branch {
+            self.visit_expr(otherwise);
+        }
+    }
+
+    fn visit_expr_while(&mut self, expr: &'ast ExprWhile) {
+        let begin: Position = position(expr.while_token.span);
+        self.scoped(begin, end(expr.body.brace_token.span.close()), Region::Open, |walker: &mut Walker| {
+            for ident in lets(&expr.cond) {
+                walker.bind(&ident, begin, BoundBy::Pattern, None, Init::Unread);
+            }
+            visit::visit_expr_while(walker, expr)
+        });
+    }
+
+    fn visit_expr_for_loop(&mut self, expr: &'ast ExprForLoop) {
+        self.visit_pat(&expr.pat);
+        self.visit_expr(&expr.expr);
+        let (open, close): (Span, Span) = (expr.body.brace_token.span.open(), expr.body.brace_token.span.close());
+        let begin: Position = position(open);
+        self.scoped(begin, end(close), Region::Open, |walker: &mut Walker| {
+            walker.bind_pattern(&expr.pat, begin);
+            walker.visit_block(&expr.body)
+        });
     }
 
     fn visit_stmt_macro(&mut self, stmt: &'ast StmtMacro) {
@@ -559,6 +794,11 @@ impl<'ast> Visit<'ast> for Walker {
     fn visit_macro(&mut self, call: &'ast Macro) {
         let path: Vec<String> =
             call.path.segments.iter().map(|segment: &syn::PathSegment| segment.ident.to_string()).collect();
-        self.call(call.path.leading_colon.is_some(), &path, path_start(&call.path), &call.tokens);
+        let span: Span = match &call.delimiter {
+            MacroDelimiter::Paren(paren) => paren.span.join(),
+            MacroDelimiter::Brace(brace) => brace.span.join(),
+            MacroDelimiter::Bracket(bracket) => bracket.span.join(),
+        };
+        self.call(call.path.leading_colon.is_some(), &path, path_start(&call.path), span, &call.tokens);
     }
 }
