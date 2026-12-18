@@ -17,6 +17,7 @@ proc-macro = true
 
 [dependencies]
 lithia-parsing = { workspace = true }
+lithia-ecosystem = { workspace = true }
 syn = { workspace = true }
 quote = { workspace = true }
 proc-macro2 = { workspace = true }

@@ -1,0 +1,62 @@
+// node!(pub w: u64 = 2, h: 3u64)
+
+{
+    fn __lithia_scope () {
+    } fn __lithia_path () -> & 'static str {
+        :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
+    } static __LITHIA_HELD : :: lithia :: __private :: SiteCounter = :: lithia :: __private :: SiteCounter :: new () ;
+    static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
+        "pub w : u64 = 2 , h : 3u64"
+    } else {
+        ""
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) , & __LITHIA_HELD , ) ;
+    let w = :: lithia :: __private :: typed_field :: < u64 , _ > (:: lithia :: node ! (2 , {
+        __name : ("NodeL1C1W" , "_/NodeL1C1/w" )
+    } ) ) ;
+    let h = :: lithia :: node ! (3u64 , {
+        __name : ("NodeL1C1H" , "_/NodeL1C1/h" )
+    } ) ;
+    let __lithia_host = :: lithia :: __private :: source (& __LITHIA_SITE , () , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ImplicitViaEq as _ , ImplicitViaNone as _
+        } ;
+        (&& __lithia_p ) . __lithia_implicit ()
+    } ) ;
+    # [allow (non_camel_case_types ) ] # [cfg_attr (feature = "schema" , derive (:: schema :: Schema ) ) ] struct __lithia_Subs < __lithia_T0 , __lithia_T1 > {
+        pub w : __lithia_T0 , h : __lithia_T1 ,
+    } impl < __lithia_T0 : :: core :: clone :: Clone , __lithia_T1 : :: core :: clone :: Clone > :: core :: clone :: Clone for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
+        fn clone (& self ) -> Self {
+            __lithia_Subs {
+                w : :: core :: clone :: Clone :: clone (& self . w ) , h : :: core :: clone :: Clone :: clone (& self . h ) ,
+            }
+        }
+    } impl < __lithia_T0 : :: lithia :: Readable + :: core :: clone :: Clone + :: core :: marker :: Send + :: core :: marker :: Sync + 'static , __lithia_T1 : :: lithia :: Readable + :: core :: clone :: Clone + :: core :: marker :: Send + :: core :: marker :: Sync + 'static > :: lithia :: __private :: SubNodes for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
+        fn __lithia_move_dep (& self , read_only : bool ) {
+            :: lithia :: Readable :: __lithia_move_dep (& self . w , read_only ) ;
+            :: lithia :: Readable :: __lithia_move_dep (& self . h , read_only ) ;
+        } fn __lithia_field (& self ) {
+            :: lithia :: __private :: field_of (& self . w ) ;
+            :: lithia :: __private :: field_of (& self . h ) ;
+        }
+    } impl < __lithia_T0 : :: lithia :: __private :: View , __lithia_T1 : :: lithia :: __private :: View > :: lithia :: __private :: SubViews for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
+        type Accessors = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: View > :: Accessor , < __lithia_T1 as :: lithia :: __private :: View > :: Accessor > ;
+        type Setters = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: View > :: Setter , < __lithia_T1 as :: lithia :: __private :: View > :: Setter > ;
+        fn accessors (& self ) -> Self :: Accessors {
+            __lithia_Subs {
+                w : :: lithia :: __private :: View :: accessor_view (& self . w ) , h : :: lithia :: __private :: View :: accessor_view (& self . h ) ,
+            }
+        } fn setters (& self ) -> Self :: Setters {
+            __lithia_Subs {
+                w : :: lithia :: __private :: View :: setter_view (& self . w ) , h : :: lithia :: __private :: View :: setter_view (& self . h ) ,
+            }
+        }
+    } impl < __lithia_T0 , __lithia_T1 > :: lithia :: Generated for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
+        const NAME : & 'static str = "NodeL1C1" ;
+        const URL : & 'static str = :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) ;
+        const SITE : & 'static str = :: core :: concat ! (:: core :: file ! () , ":" , :: core :: line ! () , ":" , :: core :: column ! () ) ;
+        const SUBTLES : & 'static [& 'static str ] = & ["w" , "h" ] ;
+    } let __lithia_subs = __lithia_Subs {
+        w : w , h : h ,
+    } ;
+    :: lithia :: __private :: sub_graph (__lithia_host , __lithia_subs )
+}

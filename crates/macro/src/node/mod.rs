@@ -38,8 +38,9 @@ use yields::*;
 
 /// What a call's sub-graph is built as (spec §4.3).
 pub(crate) enum Target {
-    /// A struct local to the call, implementing `Generated` with this naming.
-    Local(Naming),
+    /// A struct local to the call, implementing `Generated` with this naming and carrying these attributes, the
+    /// ecosystem's; a leaf's naming, with none, builds no struct.
+    Local(Naming, TokenStream),
     /// The named type `types!()` defines, by its path from the call's module; `unit` where its
     /// host-node holds `()` as no own type is written.
     Named {
@@ -64,7 +65,7 @@ impl Target {
     /// The name and route of the call, which its site carries, whatever it is built as (spec §4.3).
     pub(super) fn naming(&self) -> &Naming {
         match self {
-            Target::Local(naming) | Target::Named { naming, .. } => naming,
+            Target::Local(naming, _) | Target::Named { naming, .. } => naming,
         }
     }
 
@@ -100,6 +101,10 @@ pub(crate) const TYPES_MODULE: &str = "lithia_types";
 /// Gives a call's naming from its input's tokens, read from its file, for a leaf if the flag says so; `Mismatch`
 /// for a named sub-graph whose tokens are not the file's.
 pub(crate) type NameOf = fn(&str, bool) -> Result<Naming, Mismatch>;
+
+/// Gives the attributes lithia's ecosystem adds to a struct local to a call, which the crate's dependencies ask
+/// for (spec §4.3).
+pub(crate) type Ecosystem = fn() -> TokenStream;
 
 /// Why `node!` refuses a named site, from what its file says: no `types!()`, or what takes its name or route
 /// before it (spec §4.3, §4.6); `what` is "sub-graph" or "node".
@@ -142,8 +147,9 @@ fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
 }
 
 /// What the sub-graph of `input` is built as: the type its `__type` option or its site names, else a struct
-/// of its own, named by its `__name` option or its site, which `name` reads from its file (spec §4.3).
-fn target(input: &NodeInput, resolved: &Resolved, name: NameOf) -> syn::Result<Target> {
+/// of its own, named by its `__name` option or its site, which `name` reads from its file, carrying `ecosystem`'s
+/// attributes (spec §4.3).
+fn target(input: &NodeInput, resolved: &Resolved, name: NameOf, ecosystem: Ecosystem) -> syn::Result<Target> {
     let unit: bool = input.ty.is_none();
     let at: Span = Span::call_site();
     let read = || -> syn::Result<Naming> {
@@ -158,10 +164,10 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf) -> syn::Result<T
         return Ok(Target::Named { path: path.clone(), unit, fields: None, naming });
     }
     if let Some(naming) = &resolved.naming {
-        return Ok(Target::Local(naming.clone()));
+        return Ok(Target::Local(naming.clone(), ecosystem()));
     }
     let naming: Naming = read()?;
-    let Some(named) = &naming.named else { return Ok(Target::Local(naming)) };
+    let Some(named) = &naming.named else { return Ok(Target::Local(naming, ecosystem())) };
     if let Some(message) = refusal(named, &naming.route, "sub-graph") {
         return Err(syn::Error::new(at, message));
     }
@@ -252,14 +258,15 @@ fn untyped(layout: &Layout, errors: &mut Option<syn::Error>) {
     }
 }
 
-/// Expands `input`; `name` gives its sub-graph type's naming from the input's tokens, if it makes one.
-pub(crate) fn expand(input: NodeInput, name: NameOf) -> syn::Result<TokenStream> {
+/// Expands `input`; `name` gives its sub-graph type's naming from the input's tokens, if it makes one, and
+/// `ecosystem` the attributes of a struct of its own.
+pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> syn::Result<TokenStream> {
     let form: Form<'_> = input.form()?;
     let resolved: Resolved = resolve_options(&input, &form)?;
     // A leaf builds no type: its naming names its site, and checks a type its `let` names.
     let target: Target = match &input.hosted {
-        Some(_) => target(&input, &resolved, name)?,
-        None => Target::Local(leaf_naming(&input, &form, &resolved, name)?),
+        Some(_) => target(&input, &resolved, name, ecosystem)?,
+        None => Target::Local(leaf_naming(&input, &form, &resolved, name)?, TokenStream::new()),
     };
     let unit: Type = syn::parse_quote!(());
     let mut own_type: Option<&Type> = input.ty.as_ref();
@@ -387,6 +394,20 @@ pub(crate) fn expand(input: NodeInput, name: NameOf) -> syn::Result<TokenStream>
 #[cfg(test)]
 pub(crate) fn fixed_naming(_: &str, _: bool) -> Result<Naming, Mismatch> {
     Ok(Naming::fallback(1, 1))
+}
+
+/// The ecosystem tests give every call: none, as where the crate depends on none of its crates.
+#[cfg(test)]
+pub(crate) fn no_ecosystem() -> TokenStream {
+    TokenStream::new()
+}
+
+/// The ecosystem of a crate that depends on linbo, renamed `schema` and built by the feature `schema`.
+#[cfg(test)]
+pub(crate) fn schema_ecosystem() -> TokenStream {
+    let manifest: &str = "[dependencies]\nschema = { package = \"linbo\", version = \"0.1\", optional = true }\n";
+    let found: Vec<lithia_ecosystem::Attribute> = lithia_ecosystem::attributes(manifest, None).expect("TOML");
+    crate::carried::ecosystem(&found)
 }
 
 /// The naming tests give a call a `let` names `Pos`, in a module whose `types!()` defines it.

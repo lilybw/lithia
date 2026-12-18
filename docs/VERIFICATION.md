@@ -233,11 +233,11 @@ no undefined behaviour. Only the rerun-rate test failed: Miri cannot run a node 
 `.github/scripts/coverage.py` runs the workspace's tests (`cargo test --workspace --features
 lithia-bench/counters`, compile-fail cases included) under
 [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and reports the line, region and function
-coverage of lithia's own crates, `lithia-core`, `lithia-macro` and `lithia-parsing`; the validation
-cases, test helpers and benchmarks (`lithia-validation`, `lithia-test`, `lithia-bench`) run but are left
-out of the report. `lithia-macro` and `lithia-parsing` run inside rustc as it expands `node!` in the
-crates under test, and cargo-llvm-cov counts those expansions as well as their own unit tests. Doctests,
-which cargo-llvm-cov measures only on nightly, do not count, nor do the loom models and Miri, which run
-in jobs of their own. `extended.yml`'s coverage job shows each crate's figures in its run summary; the
-README's badge is the total line coverage, which `compare.yml` measures the same way at each release and
-keeps on the `stats` branch with the other badges.
+coverage of lithia's own crates, `lithia-core`, `lithia-macro`, `lithia-parsing` and `lithia-ecosystem`;
+the validation cases, test helpers and benchmarks (`lithia-validation`, `lithia-test`, `lithia-bench`) run
+but are left out of the report. `lithia-macro`, `lithia-parsing` and `lithia-ecosystem` run inside rustc as
+it expands `node!` in the crates under test, and cargo-llvm-cov counts those expansions as well as their
+own unit tests. Doctests, which cargo-llvm-cov measures only on nightly, do not count, nor do the loom
+models and Miri, which run in jobs of their own. `extended.yml`'s coverage job shows each crate's figures
+in its run summary; the README's badge is the total line coverage, which `compare.yml` measures the same
+way at each release and keeps on the `stats` branch with the other badges.

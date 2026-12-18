@@ -1,0 +1,174 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! The attributes manifests ask of the ecosystem, by how they declare their dependencies (spec §4.3).
+
+use std::path::PathBuf;
+
+use super::*;
+
+/// The attributes `manifest` asks for, as written inside `#[…]`.
+fn asked(manifest: &str, workspace: Option<&str>) -> Vec<String> {
+    let found: Vec<Attribute> = attributes(manifest, workspace).expect("the manifest is TOML");
+    found.iter().map(|attribute: &Attribute| attribute.to_string()).collect()
+}
+
+/// A directory of its own under the system's temporary one, emptied.
+fn scratch(name: &str) -> PathBuf {
+    let dir: PathBuf = std::env::temp_dir().join(format!("lithia-ecosystem-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the directory is made");
+    dir
+}
+
+#[test]
+fn linbo_derives_its_schema_and_lita_adds_nothing() {
+    let linbo: Option<&Member> = MEMBERS.iter().find(|member: &&Member| member.package == "linbo");
+    assert_eq!(linbo.map(|member: &Member| member.attributes), Some(&["derive($crate::Schema)"][..]));
+    assert_eq!(asked("[dependencies]\nlinbo = \"0.1\"\n", None), ["derive(::linbo::Schema)"]);
+    assert_eq!(asked("[dependencies.linbo]\nversion = \"0.1\"\n", None), ["derive(::linbo::Schema)"]);
+    let found: Vec<Attribute> = attributes("[dependencies]\nlinbo = \"0.1\"\n", None).expect("TOML");
+    assert_eq!((found[0].package(), found[0].as_str()), ("linbo", "derive(::linbo::Schema)"));
+    assert!(asked("[dependencies]\nlita = \"0.1\"\ntokio = \"1\"\nserde = \"1\"\n", None).is_empty());
+    assert!(asked("[package]\nname = \"linbo\"\n", None).is_empty());
+}
+
+#[test]
+fn a_renamed_dependency_is_named_by_its_key() {
+    let manifest: &str = "[dependencies]\nschema = { package = \"linbo\", version = \"0.1\" }\n";
+    assert_eq!(asked(manifest, None), ["derive(::schema::Schema)"]);
+    let dashed: &str = "[dependencies]\nmy-schema = { package = \"linbo\", version = \"0.1\" }\n";
+    assert_eq!(asked(dashed, None), ["derive(::my_schema::Schema)"]);
+    // A key of a member's name for another package is that package.
+    assert!(asked("[dependencies]\nlinbo = { package = \"linbo-fork\", version = \"0.1\" }\n", None).is_empty());
+}
+
+#[test]
+fn a_workspace_dependency_is_read_from_its_root() {
+    let member: &str = "[dependencies]\nlinbo = { workspace = true }\nschema = { workspace = true }\n";
+    let root: &str = "[workspace]\nmembers = [\"a\"]\n\n[workspace.dependencies]\nlinbo = \"0.1\"\n\
+                      schema = { package = \"linbo\", version = \"0.1\" }\n";
+    assert_eq!(asked(member, Some(root)), ["derive(::linbo::Schema)", "derive(::schema::Schema)"]);
+    // Without its root, a dependency is the package of its key.
+    assert_eq!(asked(member, None), ["derive(::linbo::Schema)"]);
+    // A package that is its workspace's root inherits from itself.
+    let own: &str = "[workspace.dependencies]\nschema = { package = \"linbo\", version = \"0.1\" }\n\n\
+                     [dependencies]\nschema = { workspace = true }\n";
+    assert_eq!(asked(own, None), ["derive(::schema::Schema)"]);
+}
+
+#[test]
+fn an_optional_dependency_adds_its_attributes_under_the_features_that_build_it() {
+    let implicit: &str = "[dependencies]\nlinbo = { version = \"0.1\", optional = true }\n\n\
+                          [features]\nfull = [\"linbo/derive\"]\n";
+    assert_eq!(asked(implicit, None), ["cfg_attr(feature = \"linbo\", derive(::linbo::Schema))"]);
+    let renamed: &str = "[dependencies]\nschema = { package = \"linbo\", version = \"0.1\", optional = true }\n";
+    assert_eq!(asked(renamed, None), ["cfg_attr(feature = \"schema\", derive(::schema::Schema))"]);
+    let explicit: &str = "[dependencies]\nlinbo = { version = \"0.1\", optional = true }\n\n\
+                          [features]\nnet = [\"dep:linbo\"]\nfull = [\"net\", \"linbo/derive\"]\nlean = [\"linbo?/derive\"]\n";
+    assert_eq!(
+        asked(explicit, None),
+        ["cfg_attr(any(feature = \"full\", feature = \"net\"), derive(::linbo::Schema))"]
+    );
+    let one: &str =
+        "[dependencies]\nlinbo = { version = \"0.1\", optional = true }\n\n[features]\nschema = [\"dep:linbo\"]\n";
+    assert_eq!(asked(one, None), ["cfg_attr(feature = \"schema\", derive(::linbo::Schema))"]);
+    let inherited: &str = "[dependencies]\nlinbo = { workspace = true, optional = true }\n";
+    assert_eq!(
+        asked(inherited, Some("[workspace.dependencies]\nlinbo = \"0.1\"\n")),
+        ["cfg_attr(feature = \"linbo\", derive(::linbo::Schema))"]
+    );
+}
+
+#[test]
+fn a_target_table_adds_its_attributes_under_its_cfg() {
+    let unix: &str = "[target.'cfg(unix)'.dependencies]\nlinbo = \"0.1\"\n";
+    assert_eq!(asked(unix, None), ["cfg_attr(unix, derive(::linbo::Schema))"]);
+    let both: &str = "[target.'cfg(target_os = \"linux\")'.dependencies]\n\
+                      linbo = { version = \"0.1\", optional = true }\n";
+    assert_eq!(
+        asked(both, None),
+        ["cfg_attr(all(target_os = \"linux\", feature = \"linbo\"), derive(::linbo::Schema))"]
+    );
+    let two: &str =
+        "[target.'cfg(unix)'.dependencies]\nlinbo = \"0.1\"\n\n[target.'cfg(windows)'.dependencies]\nlinbo = \"0.1\"\n";
+    assert_eq!(asked(two, None), ["cfg_attr(any(unix, windows), derive(::linbo::Schema))"]);
+    // A table that builds it always makes the attribute unconditional, and it is emitted once.
+    let always: &str = "[dependencies]\nlinbo = \"0.1\"\n\n[target.'cfg(unix)'.dependencies]\nlinbo = \"0.1\"\n";
+    assert_eq!(asked(always, None), ["derive(::linbo::Schema)"]);
+    // No `cfg` names a whole target triple.
+    assert!(asked("[target.x86_64-unknown-linux-gnu.dependencies]\nlinbo = \"0.1\"\n", None).is_empty());
+}
+
+#[test]
+fn dev_and_build_dependencies_add_nothing() {
+    let manifest: &str = "[dev-dependencies]\nlinbo = \"0.1\"\n\n[build-dependencies]\nlinbo = \"0.1\"\n\n\
+                          [target.'cfg(unix)'.dev-dependencies]\nlinbo = \"0.1\"\n\n\
+                          [target.'cfg(unix)'.build-dependencies]\nlinbo = \"0.1\"\n";
+    assert!(asked(manifest, None).is_empty());
+}
+
+#[test]
+fn a_manifest_not_read_or_not_toml_is_an_error_and_the_compiled_crate_then_has_no_attributes() {
+    let absent: PathBuf = scratch("absent").join("nothing");
+    assert!(read(&absent).expect_err("no manifest").to_string().starts_with("could not read"));
+    assert!(cached(&absent).is_empty());
+    assert!(attributes("[dependencies\n", None).expect_err("not TOML").to_string().starts_with("a manifest is not"));
+    let broken: PathBuf = scratch("broken");
+    std::fs::write(broken.join("Cargo.toml"), "[dependencies\n").expect("written");
+    assert!(read(&broken).expect_err("not TOML").to_string().starts_with("could not parse"));
+    assert!(cached(&broken).is_empty());
+    let _ = std::fs::remove_dir_all(broken);
+}
+
+#[test]
+fn a_package_reads_its_workspace_root_as_cargo_finds_it() {
+    let workspace: PathBuf = scratch("workspace");
+    let member: PathBuf = workspace.join("crates").join("a");
+    std::fs::create_dir_all(&member).expect("made");
+    std::fs::write(
+        workspace.join("Cargo.toml"),
+        "[workspace.dependencies]\nschema = { package = \"linbo\", version = \"0.1\" }\n",
+    )
+    .expect("written");
+    // A manifest above that is no workspace's root is passed by.
+    std::fs::write(workspace.join("crates").join("Cargo.toml"), "[package]\nname = \"b\"\n").expect("written");
+    std::fs::write(member.join("Cargo.toml"), "[dependencies]\nschema = { workspace = true }\n").expect("written");
+    assert_eq!(read(&member).expect("read")[0].as_str(), "derive(::schema::Schema)");
+    // `package.workspace` names the root.
+    let elsewhere: PathBuf = workspace.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("made");
+    std::fs::write(
+        elsewhere.join("Cargo.toml"),
+        "[workspace.dependencies]\nlb = { package = \"linbo\", version = \"0.1\" }\n",
+    )
+    .expect("written");
+    std::fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nworkspace = \"../../elsewhere\"\n\n[dependencies]\nlb = { workspace = true }\n",
+    )
+    .expect("written");
+    assert_eq!(read(&member).expect("read")[0].as_str(), "derive(::lb::Schema)");
+    let _ = std::fs::remove_dir_all(workspace);
+}
+
+#[test]
+fn the_compiled_crates_attributes_are_read_again_when_a_manifest_changes() {
+    let dir: PathBuf = scratch("cached");
+    let manifest: PathBuf = dir.join("Cargo.toml");
+    std::fs::write(&manifest, "[dependencies]\nlinbo = \"0.1\"\n").expect("written");
+    assert_eq!(cached(&dir)[0].as_str(), "derive(::linbo::Schema)");
+    let renamed: &str = "[dependencies]\nschema = { package = \"linbo\", version = \"0.1\" }\n";
+    std::fs::write(&manifest, renamed).expect("written");
+    // A file system may keep a modification time no finer than a second, so the change is dated apart.
+    let later: SystemTime = SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::File::options()
+        .write(true)
+        .open(&manifest)
+        .and_then(|file: std::fs::File| file.set_modified(later))
+        .expect("dated");
+    assert_eq!(cached(&dir)[0].as_str(), "derive(::schema::Schema)");
+    std::fs::remove_file(&manifest).expect("removed");
+    assert!(cached(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}

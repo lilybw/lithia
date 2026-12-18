@@ -860,6 +860,7 @@ SUITES: dict[str, list[str]] = {
     "compile": ["-p", "lithia-validation", "--test", "compile"],
     "macro": ["-p", "lithia-macro", "--lib"],
     "parsing": ["-p", "lithia-parsing", "--lib"],
+    "ecosystem": ["-p", "lithia-ecosystem", "--lib"],
     "cost": ["-p", "lithia-parsing", "--test", "cost"],
     "doc": ["-p", "lithia-validation", "--doc"],
     "named": ["-p", "lithia-validation", "--test", "named_types"],
