@@ -448,7 +448,7 @@ MUTATIONS: list[Mutation] = [
         "    fn visit_expr_mut(&mut self, expr: &mut Expr) {\n        match expr {\n",
         "    fn visit_expr_mut(&mut self, expr: &mut Expr) {\n        if self.read(expr).is_some() {\n"
         "            return self.operand(expr);\n        }\n        match expr {\n",
-        "compile", "compile_errors",
+        "macro", "reads_are_dereferenced_where_a_ref_cannot_stand",
     ),
     Mutation(
         "N4", "A closure parameter named like a dependency not shadowing it, so the closure's own `count.get() + 1` "
