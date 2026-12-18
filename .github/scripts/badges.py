@@ -4,14 +4,16 @@
 
 """Writes the verification badges the README shows, as shields.io endpoint JSON.
 
-  badges.py [--out DIR] [--tests N]
+  badges.py [--out DIR] [--tests N] [--coverage FILE]
 
 TLA+ models and their states come from docs/tla/models/counts.tsv, loom models from
 crates/test/tests/loom, and the number of tests from `cargo test --workspace -- --list` unless
---tests gives it.
+--tests gives it. With --coverage, the line coverage in cargo-llvm-cov's JSON summary FILE, as
+coverage.py writes it; without, the coverage badge is left as it is.
 """
 
 import json
+import math
 import re
 import subprocess
 import sys
@@ -52,6 +54,14 @@ def tests() -> int:
     return sum(1 for line in done.stdout.splitlines() if line.endswith(": test"))
 
 
+def coverage(summary: Path) -> str:
+    """The total line coverage of a cargo-llvm-cov JSON summary, to a whole percent."""
+    lines: dict[str, int] = json.loads(summary.read_text(encoding="utf-8"))["data"][0]["totals"]["lines"]
+    if not lines["count"]:
+        raise SystemExit(f"{summary}: no lines measured")
+    return f"{math.floor(100 * lines['covered'] / lines['count'] + 0.5)}%"
+
+
 def millions(n: int) -> str:
     return f"{n / 1e6:.0f}M" if n >= 10_000_000 else f"{n / 1e6:.1f}M"
 
@@ -65,6 +75,7 @@ def write(out: Path, name: str, label: str, message: str) -> None:
 def main(argv: list[str]) -> int:
     out: Path = Path(argv[argv.index("--out") + 1]) if "--out" in argv[:-1] else ROOT / "docs/badges"
     count: int = int(argv[argv.index("--tests") + 1]) if "--tests" in argv[:-1] else tests()
+    covered: str | None = coverage(Path(argv[argv.index("--coverage") + 1])) if "--coverage" in argv[:-1] else None
     out.mkdir(parents=True, exist_ok=True)
     models: int
     states: int
@@ -73,6 +84,8 @@ def main(argv: list[str]) -> int:
     write(out, "tla", "TLA+", f"{models} models · {millions(states)}{'+' if bounded else ''} states")
     write(out, "loom", "loom", f"{loom()} models")
     write(out, "tests", "tests", f"{count}")
+    if covered is not None:
+        write(out, "coverage", "coverage", covered)
     return 0
 
 

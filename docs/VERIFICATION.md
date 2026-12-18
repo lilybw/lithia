@@ -17,6 +17,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 | TLA+ spec mutations, each failing its own model | `.github/scripts/tla_mutations.py` | `extended.yml`, on pull requests, nightly and weekly |
 | Stress runs of every test binary | `.github/scripts/stress.sh` | `extended.yml`, on Linux x86-64 and ARM and macOS |
 | Miri | `extended.yml` | unit tests, validation cases and edge-case tests |
+| Line, region and function coverage of the workspace's tests, with no threshold | `.github/scripts/coverage.py` | `extended.yml`; `compare.yml` at each release, for the README's badge |
 
 ## Random differential test
 
@@ -226,3 +227,17 @@ module (`.github/scripts/miri-shards.py` lists them from the test files), under 
 with sleeps, which Miri's slowness can reorder, so the job fails only on undefined behaviour or on an
 operation Miri cannot run. In the last full run (27ba2d1) every shard finished within two hours, with
 no undefined behaviour. Only the rerun-rate test failed: Miri cannot run a node 50 000 times a second.
+
+## Coverage
+
+`.github/scripts/coverage.py` runs the workspace's tests (`cargo test --workspace --features
+lithia-bench/counters`, compile-fail cases included) under
+[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and reports the line, region and function
+coverage of lithia's own crates, `lithia-core`, `lithia-macro` and `lithia-parsing`; the validation
+cases, test helpers and benchmarks (`lithia-validation`, `lithia-test`, `lithia-bench`) run but are left
+out of the report. `lithia-macro` and `lithia-parsing` run inside rustc as it expands `node!` in the
+crates under test, and cargo-llvm-cov counts those expansions as well as their own unit tests. Doctests,
+which cargo-llvm-cov measures only on nightly, do not count, nor do the loom models and Miri, which run
+in jobs of their own. `extended.yml`'s coverage job shows each crate's figures in its run summary; the
+README's badge is the total line coverage, which `compare.yml` measures the same way at each release and
+keeps on the `stats` branch with the other badges.
