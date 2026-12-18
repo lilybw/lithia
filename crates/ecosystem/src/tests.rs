@@ -65,7 +65,8 @@ fn an_optional_dependency_adds_its_attributes_under_the_features_that_build_it()
     let renamed: &str = "[dependencies]\nschema = { package = \"linbo\", version = \"0.1\", optional = true }\n";
     assert_eq!(asked(renamed, None), ["cfg_attr(feature = \"schema\", derive(::schema::Schema))"]);
     let explicit: &str = "[dependencies]\nlinbo = { version = \"0.1\", optional = true }\n\n\
-                          [features]\nnet = [\"dep:linbo\"]\nfull = [\"net\", \"linbo/derive\"]\nlean = [\"linbo?/derive\"]\n";
+                          [features]\nnet = [\"dep:linbo\"]\nfull = [\"net\", \"linbo/derive\"]\n\
+                          lean = [\"linbo?/derive\"]\n";
     assert_eq!(
         asked(explicit, None),
         ["cfg_attr(any(feature = \"full\", feature = \"net\"), derive(::linbo::Schema))"]

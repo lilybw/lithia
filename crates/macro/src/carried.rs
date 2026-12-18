@@ -135,9 +135,11 @@ mod tests {
         let (kept, _): (String, Vec<String>) =
             read(quote!(#[derive(std::fmt::Debug, core::clone::Clone, fmt::Debug, my::Debug, ::std::fmt::Debug)]));
         assert_eq!(kept, "#[derive(my::Debug)]");
-        let (kept, _): (String, Vec<String>) = read(
-            quote!(#[cfg_attr(feature = "x", derive(Debug), derive(Hash))] #[cfg_attr(test, derive(Clone))] #[cfg_attr(a, cfg_attr(b, derive(Eq, Debug)))]),
-        );
+        let (kept, _): (String, Vec<String>) = read(quote! {
+            #[cfg_attr(feature = "x", derive(Debug), derive(Hash))]
+            #[cfg_attr(test, derive(Clone))]
+            #[cfg_attr(a, cfg_attr(b, derive(Eq, Debug)))]
+        });
         assert_eq!(kept, "#[cfg_attr(feature=\"x\",derive(Hash))]#[cfg_attr(a,cfg_attr(b,derive(Eq)))]");
     }
 

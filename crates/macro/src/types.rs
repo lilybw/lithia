@@ -75,9 +75,8 @@ struct Defined {
     what: String,
 }
 
-/// The types of the module of the `types!()` call at `line` and `column` of `sites`, and of the files it includes,
-/// `inner`, by how messages show them, each struct carrying `attributes`; and an error for each name taken twice
-/// and each type it cannot define.
+/// The types of the module of the `types!()` call at `line` and `column` of `sites`, and of its included files, `inner`
+/// as messages show them, each struct carrying `attributes`; an error for each name taken twice and type not defined.
 pub(crate) fn of_sites(
     sites: &FileSites,
     inner: &[(String, Arc<FileSites>)],
@@ -1328,8 +1327,9 @@ mod tests {
 
     #[test]
     fn attributes_given_and_the_ecosystems_go_on_every_struct_and_no_alias() {
-        let source: &str = "lithia::types!(#[derive(PartialEq, Debug)]);\n\nfn a() {\n    let p: Pos = node!(x: u32 = 1, \
-                            n: node!(w: u16 = 3, i: node!(v: u8 = 4)));\n    let b: Bar = node!(5u32);\n}\n";
+        let source: &str = "lithia::types!(#[derive(PartialEq, Debug)]);\n\nfn a() {\n    \
+                            let p: Pos = node!(x: u32 = 1, n: node!(w: u16 = 3, i: node!(v: u8 = 4)));\n    \
+                            let b: Bar = node!(5u32);\n}\n";
         let file: std::path::PathBuf =
             std::env::temp_dir().join(format!("lithia-types-attributes-{}.rs", std::process::id()));
         std::fs::write(&file, source).expect("written");

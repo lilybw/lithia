@@ -146,9 +146,8 @@ fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
     }
 }
 
-/// What the sub-graph of `input` is built as: the type its `__type` option or its site names, else a struct
-/// of its own, named by its `__name` option or its site, which `name` reads from its file, carrying `ecosystem`'s
-/// attributes (spec §4.3).
+/// What the sub-graph of `input` is built as: the type its `__type` option or its site names, else a struct of its own,
+/// named by its `__name` option or its site, which `name` reads from its file, carrying `ecosystem`'s (spec §4.3).
 fn target(input: &NodeInput, resolved: &Resolved, name: NameOf, ecosystem: Ecosystem) -> syn::Result<Target> {
     let unit: bool = input.ty.is_none();
     let at: Span = Span::call_site();
