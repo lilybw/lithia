@@ -12,12 +12,12 @@
 [![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/lilybw/lithia/stats/docs/badges/coverage.json)](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md#coverage)
 
 Parallel and concurrent signal engine for Rust. Minimal yet flexible. General-purpose yet performant. First of its class.
+A passion project that had a bit of scope creep. 
 
 **[Documentation](https://lilybw.com/lithia/)** · [API reference](https://lilybw.com/lithia/api/lithia/) ·
 [Design spec](https://lilybw.com/lithia/spec/) · [Releases](https://github.com/lilybw/lithia/releases)
 
 ## Mental model
-lithia is a passion project that had a bit of scope creep. 
 The least incorrect way to imagine the reactive graph lithia allows you to build, is like a tangled up fishing net. Messy - like reality. 
 
 A reactive graph is a way to structure computations in a way that allows a program (in some places known as a "signal engine") to manage scheduling and tracking dependencies between these.
@@ -171,6 +171,17 @@ For more information on this, see: https://github.com/rust-lang/rust-analyzer/di
 
 Or https://github.com/rust-lang/rust-analyzer/pull/23857
 
+
+## Engine Approach
+lithia is loosily based on MV-RP, however with a completely differnet design philosphy around accommodating chaos rather than ensuring glitch freedom and correctness.
+Thus lithia only guarantees glitch-freedom within the same epoc, and requires users to manually specify if they dont want to allow partial reads though an option. 
+Of other notable design decisions are:
+
+1. Optimistic pending: All nodes must always have a valid value, and all propegating changes reads the latest regardless of what batch its from (outside of aforementioned setting)
+2. Supersession: No nodes are guaranteed to recieve all updates, a more recent write may propegate and superseed one that is currently being resolved. 
+3. Async first: All node bodies are concidered async iterables and is expected to emit any amount of values at any time. 
+4. Immediate visibility: A write to a node from within a node body is immediatly visible to the writing body itself. Other engines require the epoch to conclude before the change becomes visible. 
+5. New nodes everywhere: A node body may create any amount of new nodes at any time. It could even emit generated nodes to subtles or siblings keyed on itself. <br/> <i> I was too busy seeing if I could, to think about whether I should. </i>    
 
 
 ## Validation
