@@ -121,7 +121,7 @@ for self::lithia_types::__lithia_Pos__Size_Inner<K> {
         ::core::module_path!(), "/", "make/pos/size/inner"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
-    const NAMES: &'static [&'static str] = &["d"];
+    const SUBTLES: &'static [&'static str] = &["d"];
 }
 #[allow(dead_code)]
 impl<K: ::lithia::Kind> self::lithia_types::__lithia_Pos__Size_Inner<K> {
@@ -141,9 +141,9 @@ impl<K: ::lithia::Kind> self::lithia_types::__lithia_Pos__Size_Inner<K> {
     pub fn site(&self) -> &'static str {
         <Self as ::lithia::Generated>::SITE
     }
-    /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
-    pub fn names(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::NAMES
+    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
+    pub fn subtles(&self) -> &'static [&'static str] {
+        <Self as ::lithia::Generated>::SUBTLES
     }
     /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
     #[track_caller]
@@ -409,7 +409,7 @@ for self::lithia_types::__lithia_Pos__Size<K> {
         ::core::module_path!(), "/", "make/pos/size"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
-    const NAMES: &'static [&'static str] = &["w", "inner"];
+    const SUBTLES: &'static [&'static str] = &["w", "inner"];
 }
 #[allow(dead_code)]
 impl<K: ::lithia::Kind> self::lithia_types::__lithia_Pos__Size<K> {
@@ -429,9 +429,9 @@ impl<K: ::lithia::Kind> self::lithia_types::__lithia_Pos__Size<K> {
     pub fn site(&self) -> &'static str {
         <Self as ::lithia::Generated>::SITE
     }
-    /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
-    pub fn names(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::NAMES
+    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
+    pub fn subtles(&self) -> &'static [&'static str] {
+        <Self as ::lithia::Generated>::SUBTLES
     }
     /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
     #[track_caller]
@@ -706,7 +706,7 @@ for self::lithia_types::__lithia_Pos__Label<K> {
         ::core::module_path!(), "/", "make/pos/label"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
-    const NAMES: &'static [&'static str] = &["upper"];
+    const SUBTLES: &'static [&'static str] = &["upper"];
 }
 #[allow(dead_code)]
 impl<K: ::lithia::Kind> self::lithia_types::__lithia_Pos__Label<K> {
@@ -726,9 +726,9 @@ impl<K: ::lithia::Kind> self::lithia_types::__lithia_Pos__Label<K> {
     pub fn site(&self) -> &'static str {
         <Self as ::lithia::Generated>::SITE
     }
-    /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
-    pub fn names(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::NAMES
+    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
+    pub fn subtles(&self) -> &'static [&'static str] {
+        <Self as ::lithia::Generated>::SUBTLES
     }
     /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
     #[track_caller]
@@ -916,7 +916,7 @@ impl<K: ::lithia::Kind> ::lithia::Generated for self::lithia_types::Pos<K> {
     const NAME: &'static str = "Pos";
     const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "make/pos");
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
-    const NAMES: &'static [&'static str] = &["x", "y", "size", "label"];
+    const SUBTLES: &'static [&'static str] = &["x", "y", "size", "label"];
 }
 #[allow(dead_code)]
 impl<K: ::lithia::Kind> self::lithia_types::Pos<K> {
@@ -936,9 +936,9 @@ impl<K: ::lithia::Kind> self::lithia_types::Pos<K> {
     pub fn site(&self) -> &'static str {
         <Self as ::lithia::Generated>::SITE
     }
-    /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
-    pub fn names(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::NAMES
+    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
+    pub fn subtles(&self) -> &'static [&'static str] {
+        <Self as ::lithia::Generated>::SUBTLES
     }
     /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
     #[track_caller]
@@ -1211,7 +1211,7 @@ impl<K: ::lithia::Kind> ::lithia::Generated for self::lithia_types::Till<K> {
     const NAME: &'static str = "Till";
     const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "till/till");
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 15, ":", 22);
-    const NAMES: &'static [&'static str] = &["coins"];
+    const SUBTLES: &'static [&'static str] = &["coins"];
 }
 #[allow(dead_code)]
 impl<K: ::lithia::Kind> self::lithia_types::Till<K> {
@@ -1231,9 +1231,9 @@ impl<K: ::lithia::Kind> self::lithia_types::Till<K> {
     pub fn site(&self) -> &'static str {
         <Self as ::lithia::Generated>::SITE
     }
-    /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
-    pub fn names(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::NAMES
+    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
+    pub fn subtles(&self) -> &'static [&'static str] {
+        <Self as ::lithia::Generated>::SUBTLES
     }
     /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
     #[track_caller]

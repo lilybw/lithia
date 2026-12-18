@@ -14,12 +14,12 @@ struct Told {
     name: &'static str,
     url: &'static str,
     site: &'static str,
-    names: &'static [&'static str],
+    subtles: &'static [&'static str],
 }
 
 fn told<N, F: Generated>(sub: &SubGraph<N, F>) -> Told {
-    assert_eq!((F::NAME, F::URL, F::SITE, F::NAMES), (sub.name(), sub.url(), sub.site(), sub.names()));
-    Told { name: sub.name(), url: sub.url(), site: sub.site(), names: sub.names() }
+    assert_eq!((F::NAME, F::URL, F::SITE, F::SUBTLES), (sub.name(), sub.url(), sub.site(), sub.subtles()));
+    Told { name: sub.name(), url: sub.url(), site: sub.site(), subtles: sub.subtles() }
 }
 
 mod store {
@@ -44,7 +44,7 @@ async fn a_sub_graph_in_a_nested_module_is_named_by_its_item_and_binding() {
         name: "MakePos",
         url: "edge::generated::store::shelf/make/pos",
         site: Box::leak(format!("{}:{line}:23", file!()).into_boxed_str()),
-        names: &["x", "y"],
+        subtles: &["x", "y"],
     };
     assert_eq!(pos, expected);
 }
@@ -90,7 +90,7 @@ async fn a_sub_graph_in_a_method_is_named_by_its_impl_and_method() {
     let n: SourceNode<u32> = node!(42);
     let stock: Told = Shop.stock(&n).await;
     assert_eq!(
-        (stock.name, stock.url, stock.names),
+        (stock.name, stock.url, stock.subtles),
         ("ShopStockShelves", "edge::generated/Shop/stock/shelves", &["low", "high"][..])
     );
     assert!(stock.site.starts_with(file!()), "{}", stock.site);
@@ -105,7 +105,7 @@ async fn a_sub_graph_in_a_method_is_named_by_its_impl_and_method() {
 async fn views_and_forms_tell_the_same() {
     let rect = node!(w: 2u32, h: 3u32);
     let written: Told = told(&rect);
-    assert_eq!((written.name, written.names), ("ViewsAndFormsTellTheSameRect", &["w", "h"][..]));
+    assert_eq!((written.name, written.subtles), ("ViewsAndFormsTellTheSameRect", &["w", "h"][..]));
     assert_eq!(told(&rect.accessor()), written);
     assert_eq!(told(&rect.setter()), written);
 
@@ -126,13 +126,13 @@ async fn a_fields_sub_graph_is_named_by_its_outer_and_its_field() {
     // A field's form is read by a `node!` the outer one writes, which gives it the outer's name and route
     // with the field's, in either form; lines above it do not move them.
     let rect = node!(w: 2u32, split: |w| (low, high) { emit { low: *w.get(), high: 0u32 } }, pair: node!(a: 1u8));
-    assert_eq!(rect.names(), ["w", "split", "pair"]);
+    assert_eq!(rect.subtles(), ["w", "split", "pair"]);
     let (split, pair): (Told, Told) = (told(&rect.split), told(&rect.pair));
     let outer: &str = "AFieldsSubGraphIsNamedByItsOuterAndItsFieldRect";
     assert_eq!((split.name, pair.name), (&*format!("{outer}Split"), &*format!("{outer}Pair")));
     let route: &str = "edge::generated/a_fields_sub_graph_is_named_by_its_outer_and_its_field/rect";
     assert_eq!((split.url, pair.url), (&*format!("{route}/split"), &*format!("{route}/pair")));
-    assert_eq!((split.names, pair.names), (&["low", "high"][..], &["a"][..]));
+    assert_eq!((split.subtles, pair.subtles), (&["low", "high"][..], &["a"][..]));
 }
 
 #[lithia::test]

@@ -777,7 +777,7 @@ fn impls_of(
             const NAME: &'static str = #shown;
             const URL: &'static str = ::core::concat!(::core::module_path!(), "/", #route);
             const SITE: &'static str = ::core::concat!(::core::file!(), ":", #line, ":", #column);
-            const NAMES: &'static [&'static str] = &[#(#labels),*];
+            const SUBTLES: &'static [&'static str] = &[#(#labels),*];
         }
 
         #cfgs
@@ -803,9 +803,9 @@ fn impls_of(
                 <Self as ::lithia::Generated>::SITE
             }
 
-            /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
-            pub fn names(&self) -> &'static [&'static str] {
-                <Self as ::lithia::Generated>::NAMES
+            /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
+            pub fn subtles(&self) -> &'static [&'static str] {
+                <Self as ::lithia::Generated>::SUBTLES
             }
 
             /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.

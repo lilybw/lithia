@@ -427,7 +427,7 @@ fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream
             const NAME: &'static str = #name;
             const URL: &'static str = ::core::concat!(::core::module_path!(), "/", #route);
             const SITE: &'static str = ::core::concat!(::core::file!(), ":", ::core::line!(), ":", ::core::column!());
-            const NAMES: &'static [&'static str] = &[#(#labels),*];
+            const SUBTLES: &'static [&'static str] = &[#(#labels),*];
         }
     }
 }
