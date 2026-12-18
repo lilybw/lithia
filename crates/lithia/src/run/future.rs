@@ -476,7 +476,7 @@ mod tests {
     }
 
     static HELD: SiteCounter = SiteCounter::new();
-    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", &HELD);
+    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", "", "", &HELD);
 
     /// A child of `parent` with the synchronous body `body`.
     fn child<R: Readable>(parent: &R, body: impl Fn() -> u32 + Send + Sync + 'static) -> DerivedNode<u32> {

@@ -301,7 +301,7 @@ mod tests {
     }
 
     static HELD: SiteCounter = SiteCounter::new();
-    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", &HELD);
+    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
 
     /// A source node, which needs no runtime, whose references the tests count.
     fn source() -> SourceNode<u32> {

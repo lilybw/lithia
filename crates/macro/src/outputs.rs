@@ -152,6 +152,11 @@ fn a_fields_sub_graph_takes_its_outers_name_and_route() {
     let built: String =
         expanded("w: 2u32, split: |w| (low) { emit { low: *w.get() } }", crate::node::fixed_naming).expect("expands");
     assert!(built.contains(r#"__name : ("NodeL1C1Split" , "_/NodeL1C1/split")"#), "{built}");
+    // A field's own node takes them too, and its site carries them, as the outer's site carries its own.
+    assert!(built.contains(r#"__name : ("NodeL1C1W" , "_/NodeL1C1/w")"#), "{built}");
+    assert!(built.contains(r#""NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1")"#));
+    // A named sub-graph's nested type is named as its type is, with its outer's route and its field's.
     let named: String = expanded("size: node!(pub w: u32 = 3)", crate::node::named_naming).expect("expands");
-    assert!(named.contains("__type : self :: lithia_types :: pos :: Size") && !named.contains("__name"), "{named}");
+    let given: &str = r#"__name : ("pos::Size" , "make/pos/size") , __type : self :: lithia_types :: pos :: Size"#;
+    assert!(named.contains(given), "{named}");
 }

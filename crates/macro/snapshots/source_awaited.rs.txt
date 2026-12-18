@@ -9,7 +9,7 @@
         "fetch (7) , { init : User :: guest () }"
     } else {
         ""
-    } , & __LITHIA_HELD , ) ;
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_raw = fetch (7 ) ;
     let __lithia_made = {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {

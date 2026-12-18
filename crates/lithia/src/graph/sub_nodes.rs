@@ -304,7 +304,7 @@ mod tests {
         versions.tell(Told { kind: Told::GHOST, failure: None });
         assert!(versions.told_already(Told::GHOST) && !versions.told_already(Told::READY));
         static HELD: crate::site::SiteCounter = crate::site::SiteCounter::new();
-        let site: crate::Site = crate::Site::__new("sub_nodes.rs", 1, 1, "tests", || "tests", "", &HELD);
+        let site: crate::Site = crate::Site::__new("sub_nodes.rs", 1, 1, "tests", || "tests", "", "", "", &HELD);
         let failure: Arc<Failure> = Arc::new(Failure::new("failed", site));
         versions.tell(Told { kind: Told::FAILED, failure: Some(failure) });
         assert!(!versions.told_already(Told::FAILED), "a failure may change while the kind stays");

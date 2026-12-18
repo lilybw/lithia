@@ -9,7 +9,7 @@
         "row . clone () , { key : row . id }"
     } else {
         ""
-    } , & __LITHIA_HELD , ) ;
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_key = :: lithia :: __private :: NodeKey :: new (row . id ) ;
     let __lithia_shape : :: lithia :: __private :: Shape = :: lithia :: __private :: Shape :: new () ;
     let __lithia_value = {

@@ -393,7 +393,7 @@ pub struct Mismatch {
     pub in_macro: Option<String>,
 }
 
-/// What a `node!` call's sub-graph type is known by: its name, and its route below its module (spec §4.3).
+/// What a `node!` call and its sub-graph's type are known by: its name, and its route below its module (spec §4.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Naming {
     /// The type's name: `Site::name()`, or the fallback's.
@@ -510,9 +510,9 @@ impl Naming {
         }
     }
 
-    /// Names the leaf at `line` and `column` of `file`, whose input prints as `tokens`: the fallback, with the
-    /// type its `let` names where the file has a named leaf there of those tokens (spec §4.3); `Mismatch` where a
-    /// `macro_rules!` body names it.
+    /// Names the leaf at `line` and `column` of `file`, whose input prints as `tokens`, as `of_call` does a
+    /// sub-graph, with the type its `let` names (spec §4.3); it falls back where the tokens differ, and is
+    /// `Mismatch` where a `macro_rules!` body names it.
     pub fn of_leaf(
         file: Option<&std::path::Path>,
         line: usize,
@@ -521,19 +521,17 @@ impl Naming {
     ) -> Result<Naming, Mismatch> {
         let looked: Option<(std::sync::Arc<super::FileSites>, super::Position)> = file
             .and_then(|file: &std::path::Path| super::sites_of(file, line, column, super::Looked::Node(tokens)).ok());
-        let mut naming: Naming = Naming::fallback(line, column);
-        let Some((sites, at)) = looked else { return Ok(naming) };
+        let Some((sites, at)) = looked else { return Ok(Naming::fallback(line, column)) };
         let Ok(site) = sites.locate(at.line, at.column) else {
             return match sites.in_macro(line, column) {
                 Some((name, in_macro)) => Err(Mismatch { name, in_macro: Some(in_macro) }),
-                None => Ok(naming),
+                None => Ok(Naming::fallback(line, column)),
             };
         };
-        // Only a named leaf has its tokens compared, so an unnamed one costs a lookup and no lexing.
-        if !site.sub_graph && site.named.is_some() && site.written_as(tokens) {
-            naming.named = Naming::of_in(file, &sites, &site).named;
+        if site.sub_graph || !site.written_as(tokens) {
+            return Ok(Naming::fallback(line, column));
         }
-        Ok(naming)
+        Ok(Naming::of_in(file, &sites, &site))
     }
 }
 

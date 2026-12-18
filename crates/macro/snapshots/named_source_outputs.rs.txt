@@ -9,7 +9,7 @@
         "(pub low : u32) { emit { low : 1 } }"
     } else {
         ""
-    } , & __LITHIA_HELD , ) ;
+    } , "Pos" , :: core :: concat ! (:: core :: module_path ! () , "/" , "make/pos" ) , & __LITHIA_HELD , ) ;
     let __lithia_out_0 = :: lithia :: __private :: Out :: < u32 > :: new (0u32 ) ;
     let __lithia_host = :: lithia :: __private :: source_host (& __LITHIA_SITE , || -> () {
         {

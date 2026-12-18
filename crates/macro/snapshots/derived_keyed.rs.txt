@@ -9,7 +9,7 @@
         "| n | * n . get () * factor , { key : id }"
     } else {
         ""
-    } , & __LITHIA_HELD , ) ;
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 1usize ] = [:: lithia :: __private :: node_ref (& n ) ] ;
     let __lithia_key = :: lithia :: __private :: NodeKey :: new (id ) ;
     let __lithia_shape : :: lithia :: __private :: Shape = :: lithia :: __private :: Shape :: new () ;

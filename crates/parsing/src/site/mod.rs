@@ -69,8 +69,8 @@ pub struct Site {
     pub cfgs: Vec<String>,
     /// The call's tokens inside its delimiters, as their tokens print, for `NodeInput` to parse.
     pub tokens: String,
-    /// Whether the call makes a sub-graph, which has a name, a route and, named, a type; a leaf has a type
-    /// only where its `let` names one, `let n: Count = node!(0u32)`, an alias of its handle.
+    /// Whether the call makes a sub-graph, whose route no other of its module's may take and which, named, has a
+    /// type; a leaf has a type only where its `let` names one, `let n: Count = node!(0u32)`, an alias of its handle.
     pub sub_graph: bool,
     /// The names its enclosing items bring into scope, which a type defined at module level cannot name.
     pub locals: Vec<Local>,

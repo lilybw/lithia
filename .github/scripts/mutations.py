@@ -766,6 +766,20 @@ MUTATIONS: list[Mutation] = [
         "lib", "the_dto_kind_holds_each_role_as_its_value",
     ),
     Mutation(
+        "N49", "An unnamed leaf named by its position, not its site, so its name and URL move with the lines above it",
+        "crates/parsing/src/site/naming.rs",
+        "        if site.sub_graph || !site.written_as(tokens) {\n",
+        "        if site.sub_graph || site.named.is_none() || !site.written_as(tokens) {\n",
+        "parsing", "a_leaf_is_named_by_its_site_and_typed_only_where_its_let_names_it",
+    ),
+    Mutation(
+        "N50", "A field's own node given no name by its outer `node!`, so its site falls back to its position",
+        "crates/macro/src/node/hosted.rs",
+        "                _ => Some(with_option(field.form.clone(), quote!(__name: (#joined, #field_route)))),\n",
+        "                _ => None,\n",
+        "macro", "a_fields_sub_graph_takes_its_outers_name_and_route",
+    ),
+    Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
         "crates/lithia/src/protocol/lifecycle.rs",
         "matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some())",

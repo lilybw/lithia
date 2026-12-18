@@ -157,7 +157,7 @@ mod tests {
     }
 
     static HELD: SiteCounter = SiteCounter::new();
-    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "", &HELD);
+    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "", "", "", &HELD);
 
     /// A stream of an output leaves its host-node's flag unset, so the host's own changes take no
     /// sender's lock for it; a stream of the host-node's own value sets it (spec §3.7 rule 1).

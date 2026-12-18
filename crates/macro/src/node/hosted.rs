@@ -505,13 +505,22 @@ pub(super) fn expand_fields(
             .collect(),
         _ => Vec::new(),
     };
+    let Naming { name: outer, route, .. }: &Naming = target.naming();
     let lets: Vec<TokenStream> = fields
         .iter()
         .map(|field: &FieldSpec| -> TokenStream {
             let name: &Ident = &field.name;
+            // Each field's node takes its outer's name and route with its field's: `MakeRectW` and
+            // `make/rect/w`, and a nested named type its type's name, `pos::Size` (spec §4.3).
+            let field_name: String = name.unraw().to_string();
+            let field_route: String = format!("{route}/{field_name}");
+            let joined: String = format!("{outer}{}", lithia_parsing::pascal(&field_name));
             let nested: Option<TokenStream> = match (target, role_of(&field.form)) {
                 (Target::Named { path, .. }, Role::Graph(tokens)) => match nested_path(path, name) {
-                    Ok(nested) => Some(with_type(tokens, &nested)),
+                    Ok(nested) => {
+                        let shown: String = nested_shown(outer, name).unwrap_or(joined);
+                        Some(with_option(with_type(tokens, &nested), quote!(__name: (#shown, #field_route))))
+                    }
                     Err(why) => {
                         let message: String =
                             format!("this sub-graph has no type of its own: {why}; name the field apart");
@@ -519,14 +528,8 @@ pub(super) fn expand_fields(
                         None
                     }
                 },
-                (Target::Local(naming), Role::Graph(tokens)) => {
-                    let Naming { name: outer, route, .. }: &Naming = naming;
-                    let field_name: String = name.unraw().to_string();
-                    let nested_name: String = format!("{outer}{}", lithia_parsing::pascal(&field_name));
-                    let nested_route: String = format!("{route}/{field_name}");
-                    Some(with_option(tokens, quote!(__name: (#nested_name, #nested_route))))
-                }
-                _ => None,
+                (_, Role::Graph(tokens)) => Some(with_option(tokens, quote!(__name: (#joined, #field_route)))),
+                _ => Some(with_option(field.form.clone(), quote!(__name: (#joined, #field_route)))),
             };
             let form: &TokenStream = nested.as_ref().unwrap_or(&field.form);
             let at: Span =
@@ -594,6 +597,16 @@ pub(super) fn expand_fields(
         let __lithia_host = ::lithia::__private::source(&__LITHIA_SITE, (), #options);
         #sub_graph
     }})
+}
+
+/// The name of the type nested in the named type named `outer` for its field `field`, as its `Generated::NAME`
+/// shows it: `pos::Size` for `Pos`'s `size`, `pos::size::Inner` for `pos::Size`'s `inner` (spec §4.3).
+fn nested_shown(outer: &str, field: &Ident) -> Result<String, String> {
+    let nested: Ident = nested_name(field)?;
+    Ok(match outer.rsplit_once("::") {
+        Some((path, last)) => format!("{path}::{}::{nested}", module_name(last)),
+        None => format!("{}::{nested}", module_name(outer)),
+    })
 }
 
 /// The path of the type nested in the named type at `outer` for its field `field`: the type's module,

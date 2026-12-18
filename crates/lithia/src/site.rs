@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Where a node was created (spec §4.3).
+//! Where a node was created, and the name and URL of that place (spec §4.3).
 
 use std::fmt;
 
@@ -25,6 +25,10 @@ pub struct Site {
     pub function: fn() -> &'static str,
     /// The start of the macro input, stringified; empty in builds without debug assertions.
     pub tokens: &'static str,
+    /// The call's stable name, from where it stands in its file: `MakeStoreTodos` for `let todos` in `fn make_store`.
+    pub name: &'static str,
+    /// `module`, then the item path and binding, joined with `/`, as `Generated::URL`: `app::store/make_store/todos`.
+    pub url: &'static str,
     /// Nodes from this site that support holds, for the pile-up warning (spec §12).
     pub(crate) held: &'static SiteCounter,
 }
@@ -52,6 +56,7 @@ impl Default for SiteCounter {
 impl Site {
     /// Builds a site; only `node!` does, so a field can be added without breaking callers.
     #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
     pub const fn __new(
         file: &'static str,
         line: u32,
@@ -59,9 +64,11 @@ impl Site {
         module: &'static str,
         function: fn() -> &'static str,
         tokens: &'static str,
+        name: &'static str,
+        url: &'static str,
         held: &'static SiteCounter,
     ) -> Site {
-        Site { file, line, column, module, function, tokens, held }
+        Site { file, line, column, module, function, tokens, name, url, held }
     }
 }
 
@@ -74,6 +81,8 @@ impl fmt::Debug for Site {
             .field("module", &self.module)
             .field("function", &(self.function)())
             .field("tokens", &self.tokens)
+            .field("name", &self.name)
+            .field("url", &self.url)
             .finish()
     }
 }

@@ -892,7 +892,7 @@ mod tests {
     }
 
     static HELD: crate::site::SiteCounter = crate::site::SiteCounter::new();
-    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", &HELD);
+    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
 
     /// A source node, which needs no runtime.
     fn source() -> crate::handles::SourceNode<u32> {

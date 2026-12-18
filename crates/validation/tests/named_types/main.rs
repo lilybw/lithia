@@ -20,7 +20,7 @@ mod shapes;
 
 use std::any::TypeId;
 
-use lithia::{Accessor, DTO, DerivedNode, Generated, Ref, Setter, SourceNode, Status, node};
+use lithia::{Accessor, DTO, DerivedNode, Generated, Readable, Ref, Setter, SourceNode, Status, node};
 
 use shapes::{Counter, Pos, Rect, Till};
 
@@ -58,6 +58,31 @@ async fn the_dto_kind_holds_each_sub_nodes_value() {
         (<Pos<DTO> as Generated>::NAME, <Pos<DTO> as Generated>::URL),
         (<Pos as Generated>::NAME, <Pos as Generated>::URL)
     );
+}
+
+/// The site a node's failure carries, once its body has panicked: its name and URL.
+fn failed_at(node: &impl Readable) -> (&'static str, &'static str) {
+    match lithia::status(node) {
+        Status::Failed(failure) => (failure.site.name, failure.site.url),
+        other => panic!("the body panicked, yet the node is {other:?}"),
+    }
+}
+
+#[lithia::test]
+async fn a_named_sites_url_is_its_types() {
+    let n: SourceNode<u32> = node!(1);
+    let (failing, held, leafy): (runtime::Failing, runtime::Held, runtime::Leafy) = runtime::failing(&n);
+    lithia::flush().await;
+    // A named sub-graph's host-node and a nested type's carry their types' names and URLs.
+    let types: [(&str, &str); 2] = [
+        (<runtime::Failing as Generated>::NAME, <runtime::Failing as Generated>::URL),
+        (held.inner.name(), held.inner.url()),
+    ];
+    assert_eq!([failed_at(&failing), failed_at(&held.inner)], types);
+    assert_eq!(types[1].0, "held::Inner");
+    // A field's node takes its outer's name and URL with its field's, and a named leaf its type's name.
+    assert_eq!(failed_at(&held.x), ("HeldX", &*format!("{}/x", held.url())));
+    assert_eq!(failed_at(&leafy), ("Leafy", "named_types::runtime/failing/leafy"));
 }
 
 #[lithia::test]

@@ -9,7 +9,7 @@
         "move | n | tx . send (* n . get ())"
     } else {
         ""
-    } , & __LITHIA_HELD , ) ;
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 1usize ] = [:: lithia :: __private :: node_ref (& n ) ] ;
     # [allow (unused_imports ) ] use :: lithia :: __private :: {
         CaptureAny as _ , FieldAny as _ , MoveAny as _

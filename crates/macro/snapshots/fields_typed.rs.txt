@@ -9,10 +9,16 @@
         "pub w : u64 = 2 , h : 3u64 , pub (crate) area : | w , h | * w . get () * * h . g…"
     } else {
         ""
-    } , & __LITHIA_HELD , ) ;
-    let w = :: lithia :: __private :: typed_field :: < u64 , _ > (:: lithia :: node ! (2 ) ) ;
-    let h = :: lithia :: node ! (3u64 ) ;
-    let area = :: lithia :: node ! (| w , h | * w . get () * * h . get () ) ;
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) , & __LITHIA_HELD , ) ;
+    let w = :: lithia :: __private :: typed_field :: < u64 , _ > (:: lithia :: node ! (2 , {
+        __name : ("NodeL1C1W" , "_/NodeL1C1/w" )
+    } ) ) ;
+    let h = :: lithia :: node ! (3u64 , {
+        __name : ("NodeL1C1H" , "_/NodeL1C1/h" )
+    } ) ;
+    let area = :: lithia :: node ! (| w , h | * w . get () * * h . get () , {
+        __name : ("NodeL1C1Area" , "_/NodeL1C1/area" )
+    } ) ;
     let __lithia_host = :: lithia :: __private :: source (& __LITHIA_SITE , () , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             ImplicitViaEq as _ , ImplicitViaNone as _
