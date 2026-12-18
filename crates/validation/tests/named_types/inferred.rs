@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Fields given by name, whose handles and types come from where their values are bound: an existing
-//! derived node, an accessor, a source node, a named sub-graph, a typed binding and an earlier field.
+//! derived node, an accessor, a source node, a named sub-graph, a typed binding and an earlier field, given
+//! as they are or by reference.
 
 use lithia::{Accessor, DerivedNode, SourceNode, node};
 
@@ -27,6 +28,28 @@ pub fn joined(start: u32) -> Joined {
         pub again: Accessor<u32> = seen.clone(),
     );
     joined
+}
+
+/// A named sub-graph whose fields are given references to nodes, to a named sub-graph and to an earlier
+/// field, and hold clones of the handles they refer to.
+pub fn referenced(
+    n: &SourceNode<u32>,
+    doubled: &DerivedNode<u32>,
+    deep: &&DerivedNode<u32>,
+    size: &Size,
+) -> Referenced {
+    let read: Accessor<u32> = n.accessor();
+    let referenced: Referenced = node!(
+        pub n: n,
+        pub derived: doubled,
+        pub deep: deep,
+        pub again: &doubled,
+        pub typed: DerivedNode<u32> = doubled,
+        pub earlier: &derived,
+        pub read: &read,
+        pub size: size,
+    );
+    referenced
 }
 
 /// A field given an existing derived node, which held it as a source node before its binding was read.

@@ -2,8 +2,9 @@ error[E0308]: mismatched types
   --> tests/compile_errors/named_types/handle_written_at_a_field.rs:12:48
    |
 12 |     let pos: Pos = node!(x: DerivedNode<u32> = n);
-   |                                                ^ expected `DerivedNode<u32>`, found `SourceNode<u32>`
+   |                             ----------------   ^ expected `DerivedNode<u32>`, found `SourceNode<u32>`
+   |                             |
+   |                             expected due to this
    |
    = note: expected struct `DerivedNode<u32>`
               found struct `SourceNode<u32>`
-   = note: this error originates in the macro `::lithia::node` (in Nightly builds, run with -Z macro-backtrace for more info)

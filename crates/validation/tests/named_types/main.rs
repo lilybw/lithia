@@ -4,7 +4,7 @@
 //! Named sub-graph types across real modules: each module's `types!()` defines the types its `let`s
 //! name, which other modules write in signatures, with their views `Pos<Accessor>` and `Pos<Setter>`;
 //! a named sub-graph does what an unnamed one does, and a field given by name holds what its binding
-//! says (spec §3.7, §4.3).
+//! says, a clone of the handle where it is given a reference (spec §3.7, §4.3).
 #![deny(warnings)]
 
 mod board;
@@ -155,4 +155,29 @@ async fn a_field_given_by_name_holds_the_handle_and_type_its_binding_says() {
     n.set(5);
     lithia::flush().await;
     assert_eq!(*y.get(), 10);
+}
+
+#[lithia::test]
+async fn a_field_given_a_reference_holds_a_clone_of_the_handle_it_refers_to() {
+    let n: SourceNode<u32> = node!(2);
+    let doubled: DerivedNode<u32> = node!(|n| *n.get() * 2);
+    let joined: inferred::Joined = inferred::joined(1);
+    let referenced: inferred::Referenced = inferred::referenced(&n, &doubled, &&doubled, &joined.size);
+    lithia::flush().await;
+    // Each field is the node referred to, not one made from it: its id, creator and site are the same.
+    assert_eq!(format!("{:?}", referenced.n), format!("{n:?}"));
+    let fields: [&DerivedNode<u32>; 5] =
+        [&referenced.derived, &referenced.deep, &referenced.again, &referenced.typed, &referenced.earlier];
+    for field in fields {
+        assert_eq!(format!("{field:?}"), format!("{doubled:?}"));
+    }
+    assert_eq!(format!("{:?}", referenced.size), format!("{:?}", joined.size));
+    assert_eq!((*referenced.derived.get(), *referenced.read.get()), (4, 2));
+
+    // A write through a field is a write to the node referred to.
+    referenced.n.set(5);
+    referenced.size.w.set(9);
+    lithia::flush().await;
+    assert_eq!((*n.get(), *doubled.get(), *referenced.deep.get(), *referenced.read.get()), (5, 10, 10, 5));
+    assert_eq!((*joined.size.w.get(), *joined.size.h.get()), (9, 10));
 }

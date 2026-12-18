@@ -690,6 +690,16 @@ fn impls_of(
         #generic ::lithia::__private::Sealed for #path<#k> {}
 
         #cfgs
+        #[diagnostic::do_not_recommend]
+        #generic ::lithia::__private::OwnedHandle for #path<#k> {
+            type Handle = Self;
+
+            fn __lithia_owned(self) -> Self {
+                self
+            }
+        }
+
+        #cfgs
         #generic ::lithia::Readable for #path<#k>
         where
             #readable

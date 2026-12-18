@@ -616,6 +616,13 @@ MUTATIONS: list[Mutation] = [
         "parsing", "following_goes_through_clones_borrows_moves_and_accessors_to_a_depth",
     ),
     Mutation(
+        "N28", "A named site's field given a reference to a handle keeps the reference, which its type cannot hold",
+        "crates/macro/src/node/hosted.rs",
+        "Target::Named { .. } => quote_spanned!(span=> ::lithia::__private::owned(#made)),",
+        "Target::Named { .. } => made,",
+        "compile", "compile_errors",
+    ),
+    Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
         "crates/lithia/src/protocol/lifecycle.rs",
         "matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some())",
