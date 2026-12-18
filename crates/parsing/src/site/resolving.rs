@@ -171,7 +171,7 @@ fn a_node_call_binds_its_fields_and_renames_and_its_dependencies_are_the_names_a
     assert_eq!(shape("kept_node", "kept"), Init::Node(NodeShape::Value { value: Box::new(kept), kept: true }));
     assert_eq!(shape("typed", "typed"), Init::Node(NodeShape::Derived(Some("u64".to_owned()))));
     assert_eq!(shape("returned", "returned"), Init::Node(NodeShape::Derived(Some("u8".to_owned()))));
-    assert_eq!(shape("waited", "waited"), Init::Node(NodeShape::Async));
+    assert_eq!(shape("waited", "waited"), Init::Node(NodeShape::Async(None)));
 }
 
 const CHAIN: &str = r#"
@@ -367,4 +367,117 @@ fn a_field_its_file_says_too_little_of_names_why_and_the_fix() {
         "Source ?".to_owned(),
     ];
     assert_eq!(found.iter().map(held).collect::<Vec<String>>(), expected);
+}
+
+const CASTS: &str = r#"
+fn make(start: u64, given: &Count) -> Pos {
+    let count: Count = node!(start as u32);
+    let small = 3 as u8;
+    let initial = node!(|count| *count.get() + 1, { init: 0u16 });
+    let fetched = node!(async { 1 }, { init: 0 as i8 });
+    let pos: Pos = node!(
+        a: start as u32,
+        b: small,
+        c: count,
+        d: given,
+        e: initial,
+        f: fetched,
+        g: (2 as u64),
+        h: node!(async { 2 }, { init: 1u8 }),
+    );
+    pos
+}
+"#;
+
+#[test]
+fn a_cast_and_a_typed_init_say_their_types_and_a_named_leaf_is_its_handle() {
+    assert_eq!(
+        holds(CASTS, "Pos"),
+        ["Source u32", "Source u8", "Source u32", "Source u32", "Derived u16", "Source i8", "Source u64", "Source u8"]
+    );
+    let sites: FileSites = FileSites::parse(CASTS).expect("parses");
+    let count: &Site = sites.sites().iter().find(|site: &&Site| site.named.as_deref() == Some("Count")).expect("Count");
+    assert_eq!(count.inferred.iter().map(held).collect::<Vec<String>>(), ["Source u32"]);
+    assert!(count.inferred[0].path.is_empty() && !count.sub_graph);
+}
+
+const LEAVES: &str = r#"
+fn leaves(n: SourceNode<u32>, d: DerivedNode<u8>, plain: Pos) {
+    let made = make();
+    let five = 5;
+    let a: A = node!(5u8);
+    let b: B = node!(|n|: u64 { 1 });
+    let c: C = node!(|n| -> i16 { 1 });
+    let e: E = node!(n.accessor());
+    let f: F = node!(d);
+    let g: G = node!("text", { key: 1u8 });
+    let h: H = node!(true as bool);
+    let i: I = node!(5);
+    let j: J = node!(-2.5);
+    let k: K = node!(|n| *n.get());
+    let l: L = node!(async move |n| { *n.get() });
+    let m: M = node!(async { 1 });
+    let o: O = node!(made);
+    let p: P = node!(make());
+    let q: Q = node!(five.clone());
+    let r: R = node!(plain);
+    let s: S = node!(a);
+}
+"#;
+
+#[test]
+fn a_named_leaf_is_its_handle_of_the_type_its_value_says_or_an_error_naming_the_fix() {
+    let sites: FileSites = FileSites::parse(LEAVES).expect("parses");
+    let line =
+        |marker: &str| -> usize { LEAVES.lines().position(|text: &str| text.contains(marker)).expect("a line") + 1 };
+    let leaf = |name: &str| -> String {
+        let site: &Site =
+            sites.sites().iter().find(|site: &&Site| site.named.as_deref() == Some(name)).expect("the leaf");
+        site.inferred.iter().map(held).collect::<Vec<String>>().join("; ")
+    };
+    let typed: Vec<String> = ["A", "B", "C", "E", "F", "G", "H", "S"].map(leaf).to_vec();
+    let expected: [&str; 8] = [
+        "Source u8",
+        "Derived u64",
+        "Derived i16",
+        "Accessor u32",
+        "Derived u8",
+        "Source &'static str",
+        "Source bool",
+        "Source u8",
+    ];
+    assert_eq!(typed, expected);
+    assert_eq!(
+        leaf("I"),
+        "`5` does not say the type of `I`'s value: it is a number without a suffix, whose type rustc infers; write \
+         it, as `5u32` or `5 as u32`"
+    );
+    assert!(leaf("J").contains("write it, as `-2.5f64` or `-2.5 as f64`"), "{}", leaf("J"));
+    assert_eq!(
+        leaf("K"),
+        "this closure does not say the type of `K`'s value; write it after its parameters or its arrow, as `|n|: T \
+         { … }` or `|n| -> T { … }`"
+    );
+    assert!(leaf("L").contains("as `async |n|: T { … }` or `async |n| -> T { … }`"), "{}", leaf("L"));
+    assert_eq!(
+        leaf("M"),
+        "this async block does not say the type of `M`'s value; give it an `init` that says it, as `{ init: 0u32 }`, \
+         or write the node's handle in place of `M`, as `let m: SourceNode<T> = …`"
+    );
+    assert_eq!(
+        leaf("O"),
+        format!(
+            "`made` does not say the type of `O`'s value: `made`, at line {}, column 9, is bound to a value lithia \
+             does not read; write its type where `made` is bound, as `let made: u32 = …` for a value or `let made: \
+             DerivedNode<u32> = …` for a node",
+            line("let made")
+        )
+    );
+    assert_eq!(
+        leaf("P"),
+        "this value does not say the type of `P`'s value, as a literal with a suffix, a cast or a typed closure does; \
+         write one, as `5u32` or `x as u32`, or the node's handle in place of `P`, as `let p: SourceNode<T> = …`"
+    );
+    assert!(leaf("Q").contains("`five`, at line 4, column 9, is a number without a suffix"), "{}", leaf("Q"));
+    assert!(leaf("R").contains("`plain`, at line 2"), "{}", leaf("R"));
 }

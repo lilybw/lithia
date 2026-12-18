@@ -77,8 +77,8 @@ impl Chain {
 /// One diamond below `a`, a source or a node, as in `diamond(&source)`: `b = a + 1`, `c = 2a`, and the
 /// returned `b + c`.
 pub fn diamond<A: Readable<Value = u64> + Clone + Send + Sync + 'static>(a: &A) -> Node {
-    let b: Node = node!(|a| a.get().wrapping_add(1));
-    let c: Node = node!(|a| a.get().wrapping_mul(2));
+    let b: DerivedNode<u64> = node!(|a| a.get().wrapping_add(1));
+    let c: DerivedNode<u64> = node!(|a| a.get().wrapping_mul(2));
     node!(|b, c| b.get().wrapping_add(*c.get()))
 }
 
@@ -172,7 +172,7 @@ impl FanIn {
         let [a, b, c, d, e, f, g, h]: [Node; 8] = std::array::from_fn(|i: usize| level[i].clone());
         let runs: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
         let counter: Arc<AtomicU64> = runs.clone();
-        let join: Node = node!(|a, b, c, d, e, f, g, h| {
+        let join: DerivedNode<u64> = node!(|a, b, c, d, e, f, g, h| {
             counter.fetch_add(1, Ordering::Relaxed);
             *a.get() + *b.get() + *c.get() + *d.get() + *e.get() + *f.get() + *g.get() + *h.get()
         });

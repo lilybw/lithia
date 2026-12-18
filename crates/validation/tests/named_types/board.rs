@@ -5,6 +5,7 @@
 
 use lithia::{Accessor, DerivedNode, Kind, Setter, SourceNode, Unsettable};
 
+use crate::leaves::Bar;
 use crate::shapes::{Pos, Rect, rect};
 
 /// Reads a position through its read-only view.
@@ -32,4 +33,9 @@ pub fn size() -> crate::shapes::rect::Size {
     let w: &SourceNode<u32> = &rect.size.w;
     assert_eq!(*w.get(), 3);
     rect.size
+}
+
+/// A named leaf's read-only view, `leaves::Bar<Accessor>`, from another module.
+pub fn bar_of(bar: &Bar<Accessor>) -> u32 {
+    *bar.get()
 }

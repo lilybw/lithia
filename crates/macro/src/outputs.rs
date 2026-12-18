@@ -133,7 +133,7 @@ fn expanded(input: &str, name: crate::node::NameOf) -> Result<String, String> {
 
 #[test]
 fn a_named_site_is_refused_where_it_cannot_be_built_named() {
-    fn mismatched(_: &str) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
+    fn mismatched(_: &str, _: bool) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
         Err(lithia_parsing::Mismatch { name: "Pos".to_owned() })
     }
     // Tokens that are not the file's: built unnamed, it would not be the `Pos` its `let` names.
@@ -153,5 +153,5 @@ fn a_fields_sub_graph_takes_its_outers_name_and_route() {
         expanded("w: 2u32, split: |w| (low) { emit { low: *w.get() } }", crate::node::fixed_naming).expect("expands");
     assert!(built.contains(r#"__name : ("NodeL1C1Split" , "_/NodeL1C1/split")"#), "{built}");
     let named: String = expanded("size: node!(pub w: u32 = 3)", crate::node::named_naming).expect("expands");
-    assert!(named.contains("__type : pos :: Size") && !named.contains("__name"), "{named}");
+    assert!(named.contains("__type : self :: lithia_types :: pos :: Size") && !named.contains("__name"), "{named}");
 }

@@ -11,7 +11,7 @@ use syn::{Expr, Ident, Lit, Pat, PatIdent, PatType, ReturnType, Type, UnOp};
 
 use super::Position;
 use super::naming;
-use crate::{Form, NodeInput, ungrouped};
+use crate::{Form, NodeInput, OptionArg, ungrouped};
 
 /// How many bindings `FileSites::follow` goes through, from `e` to `d` in `let e = d.clone()`, before it stops.
 pub const DEPTH: usize = 8;
@@ -50,6 +50,8 @@ pub enum Init {
     /// A literal and the type it says: its suffix's, `bool`, `char`, `u8` or `&'static str`; `None` for an
     /// unsuffixed number, whose type rustc infers.
     Literal(Option<String>),
+    /// A cast, `x as T`, and the type it names.
+    Cast(String),
     /// Another name, used at `at`, and how the value is reached from it.
     Name {
         /// The name, without `r#`.
@@ -74,10 +76,11 @@ pub enum NodeShape {
         /// Whether it is written in parentheses.
         kept: bool,
     },
-    /// A derived node of a closure, and its value's type if written, `|x|: T { … }` or `|x| -> T { … }`.
+    /// A derived node of a closure, and its value's type if written, `|x|: T { … }` or `|x| -> T { … }`, or
+    /// said by its `init`.
     Derived(Option<String>),
-    /// An async source node, `node!(async { … })`.
-    Async,
+    /// An async source node, `node!(async { … })`, and its value's type if its `init` says it.
+    Async(Option<String>),
     /// A sub-graph, and the bare type its `let` names it by, if any: `Size` in `let s: Size = node!(…)`.
     Graph(Option<String>),
 }
@@ -257,6 +260,8 @@ fn literal_type(lit: &Lit) -> Option<String> {
         Lit::Char(_) => Some("char".to_owned()),
         Lit::Byte(_) => Some("u8".to_owned()),
         Lit::Str(_) => Some("&'static str".to_owned()),
+        Lit::ByteStr(bytes) => Some(format!("&'static [u8; {}]", bytes.value().len())),
+        Lit::CStr(_) => Some("&'static ::core::ffi::CStr".to_owned()),
         _ => None,
     }
 }
@@ -285,6 +290,8 @@ pub(super) fn init_of(expr: &Expr) -> Init {
             init_of(&unary.expr)
         }
         Expr::Paren(paren) => init_of(&paren.expr),
+        // A cast says the type it names, whatever its operand's (spec §4.3).
+        Expr::Cast(cast) => Init::Cast(super::walk::type_text(&cast.ty)),
         path @ Expr::Path(_) => name_of(path, Via::Move),
         Expr::Reference(reference) => name_of(&reference.expr, Via::Borrow),
         Expr::MethodCall(call) if call.args.is_empty() && call.turbofish.is_none() => {
@@ -315,13 +322,24 @@ pub(super) fn shape(input: &NodeInput) -> NodeShape {
                 ReturnType::Type(_, ty) => Some(ty),
                 ReturnType::Default => None,
             };
-            NodeShape::Derived(input.ty.as_ref().or(returned).map(super::walk::type_text))
+            let written: Option<String> = input.ty.as_ref().or(returned).map(super::walk::type_text);
+            NodeShape::Derived(written.or_else(|| init_type(input)))
         }
-        Ok(Form::AsyncSource(_)) => NodeShape::Async,
+        Ok(Form::AsyncSource(_)) => NodeShape::Async(init_type(input)),
         Ok(Form::Source(value)) => match ungrouped(value) {
             Expr::Paren(paren) => NodeShape::Value { value: Box::new(init_of(&paren.expr)), kept: true },
             other => NodeShape::Value { value: Box::new(init_of(other)), kept: false },
         },
         _ => NodeShape::Value { value: Box::new(Init::Unread), kept: false },
+    }
+}
+
+/// The type an input's `init` says, a literal's or a cast's, which is its node's value's type (spec §4.3).
+fn init_type(input: &NodeInput) -> Option<String> {
+    let init: &Expr = input.options.iter().find(|option: &&OptionArg| option.name == "init")?.value.as_ref()?;
+    match init_of(init) {
+        Init::Literal(ty) => ty,
+        Init::Cast(ty) => Some(ty),
+        _ => None,
     }
 }

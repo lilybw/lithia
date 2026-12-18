@@ -477,6 +477,7 @@ impl Walker {
     /// Records the names a module-level item declares in the type namespace.
     fn declare(&mut self, item: &Item) {
         let mut names: Vec<&Ident> = Vec::new();
+        let import: bool = matches!(item, Item::Use(_));
         let (attrs, ident): (&[Attribute], Option<&Ident>) = match item {
             Item::Struct(item) => (&item.attrs, Some(&item.ident)),
             Item::Enum(item) => (&item.attrs, Some(&item.ident)),
@@ -504,6 +505,7 @@ impl Walker {
                 name: name.unraw().to_string(),
                 position: position(name.span()),
                 cfgs: item_cfgs.clone(),
+                import,
             });
         }
     }

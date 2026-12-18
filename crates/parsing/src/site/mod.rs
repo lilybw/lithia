@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Where each `node!` call stands in its file, read from its text: the module, item and binding that
-//! name its sub-graph's types, and what the names it uses are bound to (spec §3.7, §4.3).
+//! name its types, and what the names it uses are bound to (spec §3.7, §4.3).
 
 mod bindings;
 mod cache;
@@ -61,13 +61,13 @@ pub struct Site {
     pub cfgs: Vec<String>,
     /// The call's tokens inside its delimiters, as their tokens print, for `NodeInput` to parse.
     pub tokens: String,
-    /// Whether the call makes a sub-graph, which has a name and a type; a leaf has neither, and its
-    /// annotation, as in `let n: Count = node!(0)`, names a type declared elsewhere.
+    /// Whether the call makes a sub-graph, which has a name, a route and, named, a type; a leaf has a type
+    /// only where its `let` names one, `let n: Count = node!(0u32)`, an alias of its handle.
     pub sub_graph: bool,
     /// The names its enclosing items bring into scope, which a type defined at module level cannot name.
     pub locals: Vec<Local>,
-    /// For a named sub-graph, what each of its fields holds, as the file says at the field or where its
-    /// value is bound (spec §4.3).
+    /// For a named sub-graph, what each of its fields holds, and for a named leaf, its node, under an empty
+    /// path, as the file says at the field or value or where its value is bound (spec §4.3).
     pub inferred: Vec<Inferred>,
 }
 
@@ -101,6 +101,8 @@ pub enum Rival {
     Site(Position),
     /// An item the module declares, by the position of its name.
     Item(Position),
+    /// A name the module imports by name, `use x::Pos;` or `use x::Point as Pos;`, by its position.
+    Import(Position),
     /// An earlier site of the same module, of the same route.
     Route(Position),
 }
@@ -165,6 +167,8 @@ struct Declared {
     name: String,
     position: Position,
     cfgs: Vec<String>,
+    /// Whether a `use` brings it in by name, rather than an item declaring it.
+    import: bool,
 }
 
 /// The sites of one file and its `types!()` calls, as owned data.
@@ -225,23 +229,23 @@ impl FileSites {
     }
 
     /// The names and routes taken twice in the module of the `types!()` call at `line` and `column`;
-    /// only a call that makes a sub-graph takes either.
+    /// a call that makes a sub-graph takes a route, and one its `let` names a name.
     pub fn collisions(&self, line: usize, column: usize) -> Result<Vec<Collision>, NotFound> {
         let module: &[String] = self.module_at(line, column)?;
-        Ok(naming::collisions(&self.graphs(module), &self.declared_in(module)))
+        Ok(naming::collisions(&self.typed(module), &self.declared_in(module)))
     }
 
     /// The named sites of the module of the `types!()` call at `line` and `column` that it defines a
-    /// type for: each that makes a sub-graph and collides with nothing before it, in order.
+    /// type for: each sub-graph or leaf its `let` names that collides with nothing before it, in order.
     pub fn named_sites(&self, line: usize, column: usize) -> Result<Vec<Site>, NotFound> {
         let module: &[String] = self.module_at(line, column)?;
-        let graphs: Vec<Site> = self.graphs(module);
-        let taken: Vec<Position> = naming::collisions(&graphs, &self.declared_in(module))
+        let typed: Vec<Site> = self.typed(module);
+        let taken: Vec<Position> = naming::collisions(&typed, &self.declared_in(module))
             .iter()
             .map(|collision: &Collision| collision.site)
             .collect();
         let free = |site: &&Site| -> bool { site.named.is_some() && !taken.contains(&site.position) };
-        Ok(graphs.iter().filter(free).cloned().collect())
+        Ok(typed.iter().filter(free).cloned().collect())
     }
 
     /// Where the `types!()` call at `line` and `column` stands: first among its module's items, inside
@@ -281,17 +285,17 @@ impl FileSites {
         self.calls.iter().any(|call: &Call| call.module == module && call.depth == 0)
     }
 
-    /// What `site` collides with, as `collisions` reports it: an item of its module or an earlier
-    /// named site of its name, or an earlier site of its route.
+    /// What `site` collides with, as `collisions` reports it: an item or import of its module or an
+    /// earlier named site of its name, or an earlier site of its route.
     pub fn taken(&self, site: &Site) -> Option<Rival> {
-        let collisions: Vec<Collision> =
-            naming::collisions(&self.graphs(&site.module), &self.declared_in(&site.module));
+        let collisions: Vec<Collision> = naming::collisions(&self.typed(&site.module), &self.declared_in(&site.module));
         collisions.into_iter().find(|collision: &Collision| collision.site == site.position).map(|c: Collision| c.rival)
     }
 
-    /// The sites of `module` that make a sub-graph, in order.
-    fn graphs(&self, module: &[String]) -> Vec<Site> {
-        self.sites.iter().filter(|site: &&Site| site.module == module && site.sub_graph).cloned().collect()
+    /// The sites of `module` that take a route or a name: each sub-graph, and each leaf its `let` names.
+    fn typed(&self, module: &[String]) -> Vec<Site> {
+        let typed = |site: &&Site| -> bool { site.module == module && (site.sub_graph || site.named.is_some()) };
+        self.sites.iter().filter(typed).cloned().collect()
     }
 
     /// The names `module` declares in the type namespace.

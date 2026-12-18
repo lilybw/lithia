@@ -16,61 +16,89 @@ fn till(n: &SourceNode<u32>) -> Till {
     till
 }
 
-///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Inner<Accessor>` and `Inner<Setter>` are its views.
-#[doc(hidden)]
-#[allow(non_camel_case_types)]
-#[allow(dead_code)]
-pub struct __lithia_Pos__Size_Inner<K: ::lithia::Kind = ::lithia::Own> {
-    __lithia_host: <K as ::lithia::Kind>::Source<()>,
-    ///The sub-node `d`.
-    d: <K as ::lithia::Kind>::Source<u8>,
+fn count(start: u32) -> Count {
+    let count: Count = node!(start as u64);
+    let doubled: Doubled = node!(|count|: u64 { *count.get() * 2 });
+    let seen: Seen = node!(count.accessor());
+    count
 }
-///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Size<Accessor>` and `Size<Setter>` are its views.
-#[doc(hidden)]
-#[allow(non_camel_case_types)]
-#[allow(dead_code)]
-pub struct __lithia_Pos__Size<K: ::lithia::Kind = ::lithia::Own> {
-    __lithia_host: <K as ::lithia::Kind>::Source<()>,
-    ///The sub-node `w`.
-    pub w: <K as ::lithia::Kind>::Source<u32>,
-    ///The sub-graph `inner`.
-    inner: __lithia_Pos__Size_Inner<K>,
-}
-///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Label<Accessor>` and `Label<Setter>` are its views.
-#[doc(hidden)]
-#[allow(non_camel_case_types)]
-#[allow(dead_code)]
-pub struct __lithia_Pos__Label<K: ::lithia::Kind = ::lithia::Own> {
-    __lithia_host: <K as ::lithia::Kind>::Derived<Label>,
-    ///The sub-node `upper`.
-    upper: <K as ::lithia::Kind>::Derived<String>,
-}
-///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Pos<Accessor>` and `Pos<Setter>` are its views.
-#[allow(dead_code)]
-pub struct Pos<K: ::lithia::Kind = ::lithia::Own> {
-    __lithia_host: <K as ::lithia::Kind>::Source<()>,
-    ///The sub-node `x`.
-    pub x: <K as ::lithia::Kind>::Source<u32>,
-    ///The sub-node `y`.
-    y: <K as ::lithia::Kind>::Derived<u32>,
-    ///The sub-graph `size`.
-    size: __lithia_Pos__Size<K>,
-    ///The sub-graph `label`.
-    label: __lithia_Pos__Label<K>,
-}
-///The types of the sub-graphs nested in `Pos`.
-pub mod pos {
-    #[doc(inline)]
-    pub use super::__lithia_Pos__Size as Size;
-    ///The types of the sub-graphs nested in `Size`.
-    pub mod size {
-        #[doc(inline)]
-        pub use super::super::__lithia_Pos__Size_Inner as Inner;
+
+///The types lithia::types!() defines for this module, which it brings in by a glob.
+mod lithia_types {
+    #[allow(unused_imports)]
+    use super::*;
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Inner<Accessor>` and `Inner<Setter>` are its views.
+    #[doc(hidden)]
+    #[allow(non_camel_case_types)]
+    #[allow(dead_code)]
+    pub struct __lithia_Pos__Size_Inner<K: ::lithia::Kind = ::lithia::Own> {
+        pub(super) __lithia_host: <K as ::lithia::Kind>::Source<()>,
+        ///The sub-node `d`.
+        pub(super) d: <K as ::lithia::Kind>::Source<u8>,
     }
-    #[doc(inline)]
-    pub use super::__lithia_Pos__Label as Label;
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Size<Accessor>` and `Size<Setter>` are its views.
+    #[doc(hidden)]
+    #[allow(non_camel_case_types)]
+    #[allow(dead_code)]
+    pub struct __lithia_Pos__Size<K: ::lithia::Kind = ::lithia::Own> {
+        pub(super) __lithia_host: <K as ::lithia::Kind>::Source<()>,
+        ///The sub-node `w`.
+        pub w: <K as ::lithia::Kind>::Source<u32>,
+        ///The sub-graph `inner`.
+        pub(super) inner: __lithia_Pos__Size_Inner<K>,
+    }
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Label<Accessor>` and `Label<Setter>` are its views.
+    #[doc(hidden)]
+    #[allow(non_camel_case_types)]
+    #[allow(dead_code)]
+    pub struct __lithia_Pos__Label<K: ::lithia::Kind = ::lithia::Own> {
+        pub(super) __lithia_host: <K as ::lithia::Kind>::Derived<Label>,
+        ///The sub-node `upper`.
+        pub(super) upper: <K as ::lithia::Kind>::Derived<String>,
+    }
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Pos<Accessor>` and `Pos<Setter>` are its views.
+    #[allow(dead_code)]
+    pub struct Pos<K: ::lithia::Kind = ::lithia::Own> {
+        pub(super) __lithia_host: <K as ::lithia::Kind>::Source<()>,
+        ///The sub-node `x`.
+        pub x: <K as ::lithia::Kind>::Source<u32>,
+        ///The sub-node `y`.
+        pub(super) y: <K as ::lithia::Kind>::Derived<u32>,
+        ///The sub-graph `size`.
+        pub(super) size: __lithia_Pos__Size<K>,
+        ///The sub-graph `label`.
+        pub(super) label: __lithia_Pos__Label<K>,
+    }
+    ///The types of the sub-graphs nested in `Pos`.
+    pub mod pos {
+        #[doc(inline)]
+        pub use super::__lithia_Pos__Size as Size;
+        ///The types of the sub-graphs nested in `Size`.
+        pub mod size {
+            #[doc(inline)]
+            pub use super::super::__lithia_Pos__Size_Inner as Inner;
+        }
+        #[doc(inline)]
+        pub use super::__lithia_Pos__Label as Label;
+    }
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Till<Accessor>` and `Till<Setter>` are its views.
+    #[allow(dead_code)]
+    pub struct Till<K: ::lithia::Kind = ::lithia::Own> {
+        pub(super) __lithia_host: <K as ::lithia::Kind>::Derived<u64>,
+        ///The sub-node `coins`.
+        pub coins: <K as ::lithia::Kind>::Derived<u32>,
+    }
+    ///A named node's handle, as its `node!` makes it; `Count<Accessor>` and `Count<Setter>` are its views.
+    pub type Count<K = ::lithia::Own> = <K as ::lithia::Kind>::Source<u64>;
+    ///A named node's handle, as its `node!` makes it; `Doubled<Accessor>` and `Doubled<Setter>` are its views.
+    pub type Doubled<K = ::lithia::Own> = <K as ::lithia::Kind>::Derived<u64>;
+    ///A named node's handle, as its `node!` makes it; `Seen<Accessor>` and `Seen<Setter>` are its views.
+    pub type Seen<K = ::lithia::Own> = <K as ::lithia::Kind>::Accessor<u64>;
 }
-impl<K: ::lithia::Kind> ::core::clone::Clone for __lithia_Pos__Size_Inner<K> {
+#[allow(unused_imports)]
+pub use self::lithia_types::*;
+impl<K: ::lithia::Kind> ::core::clone::Clone
+for self::lithia_types::__lithia_Pos__Size_Inner<K> {
     fn clone(&self) -> Self {
         Self {
             __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
@@ -78,7 +106,8 @@ impl<K: ::lithia::Kind> ::core::clone::Clone for __lithia_Pos__Size_Inner<K> {
         }
     }
 }
-impl<K: ::lithia::Kind> ::core::fmt::Debug for __lithia_Pos__Size_Inner<K> {
+impl<K: ::lithia::Kind> ::core::fmt::Debug
+for self::lithia_types::__lithia_Pos__Size_Inner<K> {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::size::Inner")
             .field("host", &self.__lithia_host)
@@ -86,7 +115,8 @@ impl<K: ::lithia::Kind> ::core::fmt::Debug for __lithia_Pos__Size_Inner<K> {
     }
 }
 /// Formats the host-node's value as its handle does.
-impl<K: ::lithia::Kind> ::core::fmt::Display for __lithia_Pos__Size_Inner<K>
+impl<K: ::lithia::Kind> ::core::fmt::Display
+for self::lithia_types::__lithia_Pos__Size_Inner<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::core::fmt::Display,
 {
@@ -94,7 +124,8 @@ where
         ::core::fmt::Display::fmt(&self.__lithia_host, f)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Generated for __lithia_Pos__Size_Inner<K> {
+impl<K: ::lithia::Kind> ::lithia::Generated
+for self::lithia_types::__lithia_Pos__Size_Inner<K> {
     const NAME: &'static str = "pos::size::Inner";
     const URL: &'static str = ::core::concat!(
         ::core::module_path!(), "/", "make/pos/size/inner"
@@ -103,7 +134,7 @@ impl<K: ::lithia::Kind> ::lithia::Generated for __lithia_Pos__Size_Inner<K> {
     const NAMES: &'static [&'static str] = &["d"];
 }
 #[allow(dead_code)]
-impl<K: ::lithia::Kind> __lithia_Pos__Size_Inner<K> {
+impl<K: ::lithia::Kind> self::lithia_types::__lithia_Pos__Size_Inner<K> {
     /// The host-node's handle.
     pub fn host(&self) -> &<K as ::lithia::Kind>::Source<()> {
         &self.__lithia_host
@@ -220,7 +251,7 @@ impl<K: ::lithia::Kind> __lithia_Pos__Size_Inner<K> {
     }
 }
 #[allow(dead_code)]
-impl<K: ::lithia::Kind> __lithia_Pos__Size_Inner<K>
+impl<K: ::lithia::Kind> self::lithia_types::__lithia_Pos__Size_Inner<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
     <K as ::lithia::Kind>::Source<u8>: ::lithia::Readable,
@@ -252,16 +283,18 @@ where
         ::lithia::__private::field_of(&self.d);
     }
 }
-impl<K: ::lithia::Kind> ::lithia::__private::Sealed for __lithia_Pos__Size_Inner<K> {}
+impl<K: ::lithia::Kind> ::lithia::__private::Sealed
+for self::lithia_types::__lithia_Pos__Size_Inner<K> {}
 #[diagnostic::do_not_recommend]
 impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle
-for __lithia_Pos__Size_Inner<K> {
+for self::lithia_types::__lithia_Pos__Size_Inner<K> {
     type Handle = Self;
     fn __lithia_owned(self) -> Self {
         self
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Readable for __lithia_Pos__Size_Inner<K>
+impl<K: ::lithia::Kind> ::lithia::Readable
+for self::lithia_types::__lithia_Pos__Size_Inner<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
     <K as ::lithia::Kind>::Source<u8>: ::lithia::Readable,
@@ -285,7 +318,8 @@ where
         ::lithia::Readable::__lithia_move_dep(&self.d, read_only);
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Writable for __lithia_Pos__Size_Inner<K>
+impl<K: ::lithia::Kind> ::lithia::Writable
+for self::lithia_types::__lithia_Pos__Size_Inner<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Writable<Value = ()>,
 {
@@ -299,7 +333,8 @@ where
         ::lithia::Writable::try_set(&self.__lithia_host, value)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Reflow for __lithia_Pos__Size_Inner<K>
+impl<K: ::lithia::Kind> ::lithia::Reflow
+for self::lithia_types::__lithia_Pos__Size_Inner<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Reflow,
 {
@@ -307,7 +342,8 @@ where
         ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Dispose for __lithia_Pos__Size_Inner<K>
+impl<K: ::lithia::Kind> ::lithia::Dispose
+for self::lithia_types::__lithia_Pos__Size_Inner<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Dispose,
 {
@@ -315,7 +351,8 @@ where
         ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::__private::HandleId for __lithia_Pos__Size_Inner<K>
+impl<K: ::lithia::Kind> ::lithia::__private::HandleId
+for self::lithia_types::__lithia_Pos__Size_Inner<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::__private::HandleId,
 {
@@ -324,27 +361,32 @@ where
     }
 }
 #[allow(dead_code)]
-impl __lithia_Pos__Size_Inner<::lithia::Own> {
+impl self::lithia_types::__lithia_Pos__Size_Inner<::lithia::Own> {
     /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn accessor(&self) -> __lithia_Pos__Size_Inner<::lithia::Accessor> {
-        __lithia_Pos__Size_Inner {
+    pub fn accessor(
+        &self,
+    ) -> self::lithia_types::__lithia_Pos__Size_Inner<::lithia::Accessor> {
+        self::lithia_types::__lithia_Pos__Size_Inner {
             __lithia_host: ::lithia::__private::View::accessor_view(&self.__lithia_host),
             d: ::lithia::__private::View::accessor_view(&self.d),
         }
     }
     /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn setter(&self) -> __lithia_Pos__Size_Inner<::lithia::Setter> {
-        __lithia_Pos__Size_Inner {
+    pub fn setter(
+        &self,
+    ) -> self::lithia_types::__lithia_Pos__Size_Inner<::lithia::Setter> {
+        self::lithia_types::__lithia_Pos__Size_Inner {
             __lithia_host: ::lithia::__private::View::setter_view(&self.__lithia_host),
             d: ::lithia::__private::View::setter_view(&self.d),
         }
     }
 }
-impl ::lithia::__private::View for __lithia_Pos__Size_Inner<::lithia::Own> {
-    type Accessor = __lithia_Pos__Size_Inner<::lithia::Accessor>;
-    type Setter = __lithia_Pos__Size_Inner<::lithia::Setter>;
+impl ::lithia::__private::View
+for self::lithia_types::__lithia_Pos__Size_Inner<::lithia::Own> {
+    type Accessor = self::lithia_types::__lithia_Pos__Size_Inner<::lithia::Accessor>;
+    type Setter = self::lithia_types::__lithia_Pos__Size_Inner<::lithia::Setter>;
     fn accessor_view(&self) -> Self::Accessor {
         self.accessor()
     }
@@ -352,7 +394,8 @@ impl ::lithia::__private::View for __lithia_Pos__Size_Inner<::lithia::Own> {
         self.setter()
     }
 }
-impl<K: ::lithia::Kind> ::core::clone::Clone for __lithia_Pos__Size<K> {
+impl<K: ::lithia::Kind> ::core::clone::Clone
+for self::lithia_types::__lithia_Pos__Size<K> {
     fn clone(&self) -> Self {
         Self {
             __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
@@ -361,7 +404,8 @@ impl<K: ::lithia::Kind> ::core::clone::Clone for __lithia_Pos__Size<K> {
         }
     }
 }
-impl<K: ::lithia::Kind> ::core::fmt::Debug for __lithia_Pos__Size<K> {
+impl<K: ::lithia::Kind> ::core::fmt::Debug
+for self::lithia_types::__lithia_Pos__Size<K> {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::Size")
             .field("host", &self.__lithia_host)
@@ -369,7 +413,8 @@ impl<K: ::lithia::Kind> ::core::fmt::Debug for __lithia_Pos__Size<K> {
     }
 }
 /// Formats the host-node's value as its handle does.
-impl<K: ::lithia::Kind> ::core::fmt::Display for __lithia_Pos__Size<K>
+impl<K: ::lithia::Kind> ::core::fmt::Display
+for self::lithia_types::__lithia_Pos__Size<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::core::fmt::Display,
 {
@@ -377,7 +422,8 @@ where
         ::core::fmt::Display::fmt(&self.__lithia_host, f)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Generated for __lithia_Pos__Size<K> {
+impl<K: ::lithia::Kind> ::lithia::Generated
+for self::lithia_types::__lithia_Pos__Size<K> {
     const NAME: &'static str = "pos::Size";
     const URL: &'static str = ::core::concat!(
         ::core::module_path!(), "/", "make/pos/size"
@@ -386,7 +432,7 @@ impl<K: ::lithia::Kind> ::lithia::Generated for __lithia_Pos__Size<K> {
     const NAMES: &'static [&'static str] = &["w", "inner"];
 }
 #[allow(dead_code)]
-impl<K: ::lithia::Kind> __lithia_Pos__Size<K> {
+impl<K: ::lithia::Kind> self::lithia_types::__lithia_Pos__Size<K> {
     /// The host-node's handle.
     pub fn host(&self) -> &<K as ::lithia::Kind>::Source<()> {
         &self.__lithia_host
@@ -503,11 +549,11 @@ impl<K: ::lithia::Kind> __lithia_Pos__Size<K> {
     }
 }
 #[allow(dead_code)]
-impl<K: ::lithia::Kind> __lithia_Pos__Size<K>
+impl<K: ::lithia::Kind> self::lithia_types::__lithia_Pos__Size<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
     <K as ::lithia::Kind>::Source<u32>: ::lithia::Readable,
-    __lithia_Pos__Size_Inner<K>: ::lithia::Readable,
+    self::lithia_types::__lithia_Pos__Size_Inner<K>: ::lithia::Readable,
 {
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
@@ -537,19 +583,21 @@ where
         ::lithia::__private::field_of(&self.inner);
     }
 }
-impl<K: ::lithia::Kind> ::lithia::__private::Sealed for __lithia_Pos__Size<K> {}
+impl<K: ::lithia::Kind> ::lithia::__private::Sealed
+for self::lithia_types::__lithia_Pos__Size<K> {}
 #[diagnostic::do_not_recommend]
-impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle for __lithia_Pos__Size<K> {
+impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle
+for self::lithia_types::__lithia_Pos__Size<K> {
     type Handle = Self;
     fn __lithia_owned(self) -> Self {
         self
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Readable for __lithia_Pos__Size<K>
+impl<K: ::lithia::Kind> ::lithia::Readable for self::lithia_types::__lithia_Pos__Size<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
     <K as ::lithia::Kind>::Source<u32>: ::lithia::Readable,
-    __lithia_Pos__Size_Inner<K>: ::lithia::Readable,
+    self::lithia_types::__lithia_Pos__Size_Inner<K>: ::lithia::Readable,
 {
     type Value = ();
     #[track_caller]
@@ -571,7 +619,7 @@ where
         ::lithia::Readable::__lithia_move_dep(&self.inner, read_only);
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Writable for __lithia_Pos__Size<K>
+impl<K: ::lithia::Kind> ::lithia::Writable for self::lithia_types::__lithia_Pos__Size<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Writable<Value = ()>,
 {
@@ -585,7 +633,7 @@ where
         ::lithia::Writable::try_set(&self.__lithia_host, value)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Reflow for __lithia_Pos__Size<K>
+impl<K: ::lithia::Kind> ::lithia::Reflow for self::lithia_types::__lithia_Pos__Size<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Reflow,
 {
@@ -593,7 +641,7 @@ where
         ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Dispose for __lithia_Pos__Size<K>
+impl<K: ::lithia::Kind> ::lithia::Dispose for self::lithia_types::__lithia_Pos__Size<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Dispose,
 {
@@ -601,7 +649,8 @@ where
         ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::__private::HandleId for __lithia_Pos__Size<K>
+impl<K: ::lithia::Kind> ::lithia::__private::HandleId
+for self::lithia_types::__lithia_Pos__Size<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::__private::HandleId,
 {
@@ -610,11 +659,13 @@ where
     }
 }
 #[allow(dead_code)]
-impl __lithia_Pos__Size<::lithia::Own> {
+impl self::lithia_types::__lithia_Pos__Size<::lithia::Own> {
     /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn accessor(&self) -> __lithia_Pos__Size<::lithia::Accessor> {
-        __lithia_Pos__Size {
+    pub fn accessor(
+        &self,
+    ) -> self::lithia_types::__lithia_Pos__Size<::lithia::Accessor> {
+        self::lithia_types::__lithia_Pos__Size {
             __lithia_host: ::lithia::__private::View::accessor_view(&self.__lithia_host),
             w: ::lithia::__private::View::accessor_view(&self.w),
             inner: ::lithia::__private::View::accessor_view(&self.inner),
@@ -622,17 +673,18 @@ impl __lithia_Pos__Size<::lithia::Own> {
     }
     /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn setter(&self) -> __lithia_Pos__Size<::lithia::Setter> {
-        __lithia_Pos__Size {
+    pub fn setter(&self) -> self::lithia_types::__lithia_Pos__Size<::lithia::Setter> {
+        self::lithia_types::__lithia_Pos__Size {
             __lithia_host: ::lithia::__private::View::setter_view(&self.__lithia_host),
             w: ::lithia::__private::View::setter_view(&self.w),
             inner: ::lithia::__private::View::setter_view(&self.inner),
         }
     }
 }
-impl ::lithia::__private::View for __lithia_Pos__Size<::lithia::Own> {
-    type Accessor = __lithia_Pos__Size<::lithia::Accessor>;
-    type Setter = __lithia_Pos__Size<::lithia::Setter>;
+impl ::lithia::__private::View
+for self::lithia_types::__lithia_Pos__Size<::lithia::Own> {
+    type Accessor = self::lithia_types::__lithia_Pos__Size<::lithia::Accessor>;
+    type Setter = self::lithia_types::__lithia_Pos__Size<::lithia::Setter>;
     fn accessor_view(&self) -> Self::Accessor {
         self.accessor()
     }
@@ -640,7 +692,8 @@ impl ::lithia::__private::View for __lithia_Pos__Size<::lithia::Own> {
         self.setter()
     }
 }
-impl<K: ::lithia::Kind> ::core::clone::Clone for __lithia_Pos__Label<K> {
+impl<K: ::lithia::Kind> ::core::clone::Clone
+for self::lithia_types::__lithia_Pos__Label<K> {
     fn clone(&self) -> Self {
         Self {
             __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
@@ -648,7 +701,8 @@ impl<K: ::lithia::Kind> ::core::clone::Clone for __lithia_Pos__Label<K> {
         }
     }
 }
-impl<K: ::lithia::Kind> ::core::fmt::Debug for __lithia_Pos__Label<K> {
+impl<K: ::lithia::Kind> ::core::fmt::Debug
+for self::lithia_types::__lithia_Pos__Label<K> {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::Label")
             .field("host", &self.__lithia_host)
@@ -656,7 +710,8 @@ impl<K: ::lithia::Kind> ::core::fmt::Debug for __lithia_Pos__Label<K> {
     }
 }
 /// Formats the host-node's value as its handle does.
-impl<K: ::lithia::Kind> ::core::fmt::Display for __lithia_Pos__Label<K>
+impl<K: ::lithia::Kind> ::core::fmt::Display
+for self::lithia_types::__lithia_Pos__Label<K>
 where
     <K as ::lithia::Kind>::Derived<Label>: ::core::fmt::Display,
 {
@@ -664,7 +719,8 @@ where
         ::core::fmt::Display::fmt(&self.__lithia_host, f)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Generated for __lithia_Pos__Label<K> {
+impl<K: ::lithia::Kind> ::lithia::Generated
+for self::lithia_types::__lithia_Pos__Label<K> {
     const NAME: &'static str = "pos::Label";
     const URL: &'static str = ::core::concat!(
         ::core::module_path!(), "/", "make/pos/label"
@@ -673,7 +729,7 @@ impl<K: ::lithia::Kind> ::lithia::Generated for __lithia_Pos__Label<K> {
     const NAMES: &'static [&'static str] = &["upper"];
 }
 #[allow(dead_code)]
-impl<K: ::lithia::Kind> __lithia_Pos__Label<K> {
+impl<K: ::lithia::Kind> self::lithia_types::__lithia_Pos__Label<K> {
     /// The host-node's handle.
     pub fn host(&self) -> &<K as ::lithia::Kind>::Derived<Label> {
         &self.__lithia_host
@@ -735,7 +791,7 @@ impl<K: ::lithia::Kind> __lithia_Pos__Label<K> {
     }
 }
 #[allow(dead_code)]
-impl<K: ::lithia::Kind> __lithia_Pos__Label<K>
+impl<K: ::lithia::Kind> self::lithia_types::__lithia_Pos__Label<K>
 where
     <K as ::lithia::Kind>::Derived<Label>: ::lithia::Readable<Value = Label>,
     <K as ::lithia::Kind>::Derived<String>: ::lithia::Readable,
@@ -767,15 +823,17 @@ where
         ::lithia::__private::field_of(&self.upper);
     }
 }
-impl<K: ::lithia::Kind> ::lithia::__private::Sealed for __lithia_Pos__Label<K> {}
+impl<K: ::lithia::Kind> ::lithia::__private::Sealed
+for self::lithia_types::__lithia_Pos__Label<K> {}
 #[diagnostic::do_not_recommend]
-impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle for __lithia_Pos__Label<K> {
+impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle
+for self::lithia_types::__lithia_Pos__Label<K> {
     type Handle = Self;
     fn __lithia_owned(self) -> Self {
         self
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Readable for __lithia_Pos__Label<K>
+impl<K: ::lithia::Kind> ::lithia::Readable for self::lithia_types::__lithia_Pos__Label<K>
 where
     <K as ::lithia::Kind>::Derived<Label>: ::lithia::Readable<Value = Label>,
     <K as ::lithia::Kind>::Derived<String>: ::lithia::Readable,
@@ -801,7 +859,7 @@ where
         ::lithia::Readable::__lithia_move_dep(&self.upper, read_only);
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Reflow for __lithia_Pos__Label<K>
+impl<K: ::lithia::Kind> ::lithia::Reflow for self::lithia_types::__lithia_Pos__Label<K>
 where
     <K as ::lithia::Kind>::Derived<Label>: ::lithia::Reflow,
 {
@@ -809,7 +867,7 @@ where
         ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Dispose for __lithia_Pos__Label<K>
+impl<K: ::lithia::Kind> ::lithia::Dispose for self::lithia_types::__lithia_Pos__Label<K>
 where
     <K as ::lithia::Kind>::Derived<Label>: ::lithia::Dispose,
 {
@@ -817,7 +875,8 @@ where
         ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::__private::HandleId for __lithia_Pos__Label<K>
+impl<K: ::lithia::Kind> ::lithia::__private::HandleId
+for self::lithia_types::__lithia_Pos__Label<K>
 where
     <K as ::lithia::Kind>::Derived<Label>: ::lithia::__private::HandleId,
 {
@@ -826,27 +885,30 @@ where
     }
 }
 #[allow(dead_code)]
-impl __lithia_Pos__Label<::lithia::Own> {
+impl self::lithia_types::__lithia_Pos__Label<::lithia::Own> {
     /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn accessor(&self) -> __lithia_Pos__Label<::lithia::Accessor> {
-        __lithia_Pos__Label {
+    pub fn accessor(
+        &self,
+    ) -> self::lithia_types::__lithia_Pos__Label<::lithia::Accessor> {
+        self::lithia_types::__lithia_Pos__Label {
             __lithia_host: ::lithia::__private::View::accessor_view(&self.__lithia_host),
             upper: ::lithia::__private::View::accessor_view(&self.upper),
         }
     }
     /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn setter(&self) -> __lithia_Pos__Label<::lithia::Setter> {
-        __lithia_Pos__Label {
+    pub fn setter(&self) -> self::lithia_types::__lithia_Pos__Label<::lithia::Setter> {
+        self::lithia_types::__lithia_Pos__Label {
             __lithia_host: ::lithia::__private::View::setter_view(&self.__lithia_host),
             upper: ::lithia::__private::View::setter_view(&self.upper),
         }
     }
 }
-impl ::lithia::__private::View for __lithia_Pos__Label<::lithia::Own> {
-    type Accessor = __lithia_Pos__Label<::lithia::Accessor>;
-    type Setter = __lithia_Pos__Label<::lithia::Setter>;
+impl ::lithia::__private::View
+for self::lithia_types::__lithia_Pos__Label<::lithia::Own> {
+    type Accessor = self::lithia_types::__lithia_Pos__Label<::lithia::Accessor>;
+    type Setter = self::lithia_types::__lithia_Pos__Label<::lithia::Setter>;
     fn accessor_view(&self) -> Self::Accessor {
         self.accessor()
     }
@@ -854,7 +916,7 @@ impl ::lithia::__private::View for __lithia_Pos__Label<::lithia::Own> {
         self.setter()
     }
 }
-impl<K: ::lithia::Kind> ::core::clone::Clone for Pos<K> {
+impl<K: ::lithia::Kind> ::core::clone::Clone for self::lithia_types::Pos<K> {
     fn clone(&self) -> Self {
         Self {
             __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
@@ -865,13 +927,13 @@ impl<K: ::lithia::Kind> ::core::clone::Clone for Pos<K> {
         }
     }
 }
-impl<K: ::lithia::Kind> ::core::fmt::Debug for Pos<K> {
+impl<K: ::lithia::Kind> ::core::fmt::Debug for self::lithia_types::Pos<K> {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Pos").field("host", &self.__lithia_host).finish_non_exhaustive()
     }
 }
 /// Formats the host-node's value as its handle does.
-impl<K: ::lithia::Kind> ::core::fmt::Display for Pos<K>
+impl<K: ::lithia::Kind> ::core::fmt::Display for self::lithia_types::Pos<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::core::fmt::Display,
 {
@@ -879,14 +941,14 @@ where
         ::core::fmt::Display::fmt(&self.__lithia_host, f)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Generated for Pos<K> {
+impl<K: ::lithia::Kind> ::lithia::Generated for self::lithia_types::Pos<K> {
     const NAME: &'static str = "Pos";
     const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "make/pos");
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const NAMES: &'static [&'static str] = &["x", "y", "size", "label"];
 }
 #[allow(dead_code)]
-impl<K: ::lithia::Kind> Pos<K> {
+impl<K: ::lithia::Kind> self::lithia_types::Pos<K> {
     /// The host-node's handle.
     pub fn host(&self) -> &<K as ::lithia::Kind>::Source<()> {
         &self.__lithia_host
@@ -1003,13 +1065,13 @@ impl<K: ::lithia::Kind> Pos<K> {
     }
 }
 #[allow(dead_code)]
-impl<K: ::lithia::Kind> Pos<K>
+impl<K: ::lithia::Kind> self::lithia_types::Pos<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
     <K as ::lithia::Kind>::Source<u32>: ::lithia::Readable,
     <K as ::lithia::Kind>::Derived<u32>: ::lithia::Readable,
-    __lithia_Pos__Size<K>: ::lithia::Readable,
-    __lithia_Pos__Label<K>: ::lithia::Readable,
+    self::lithia_types::__lithia_Pos__Size<K>: ::lithia::Readable,
+    self::lithia_types::__lithia_Pos__Label<K>: ::lithia::Readable,
 {
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
@@ -1041,21 +1103,21 @@ where
         ::lithia::__private::field_of(&self.label);
     }
 }
-impl<K: ::lithia::Kind> ::lithia::__private::Sealed for Pos<K> {}
+impl<K: ::lithia::Kind> ::lithia::__private::Sealed for self::lithia_types::Pos<K> {}
 #[diagnostic::do_not_recommend]
-impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle for Pos<K> {
+impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle for self::lithia_types::Pos<K> {
     type Handle = Self;
     fn __lithia_owned(self) -> Self {
         self
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Readable for Pos<K>
+impl<K: ::lithia::Kind> ::lithia::Readable for self::lithia_types::Pos<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Readable<Value = ()>,
     <K as ::lithia::Kind>::Source<u32>: ::lithia::Readable,
     <K as ::lithia::Kind>::Derived<u32>: ::lithia::Readable,
-    __lithia_Pos__Size<K>: ::lithia::Readable,
-    __lithia_Pos__Label<K>: ::lithia::Readable,
+    self::lithia_types::__lithia_Pos__Size<K>: ::lithia::Readable,
+    self::lithia_types::__lithia_Pos__Label<K>: ::lithia::Readable,
 {
     type Value = ();
     #[track_caller]
@@ -1079,7 +1141,7 @@ where
         ::lithia::Readable::__lithia_move_dep(&self.label, read_only);
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Writable for Pos<K>
+impl<K: ::lithia::Kind> ::lithia::Writable for self::lithia_types::Pos<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Writable<Value = ()>,
 {
@@ -1093,7 +1155,7 @@ where
         ::lithia::Writable::try_set(&self.__lithia_host, value)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Reflow for Pos<K>
+impl<K: ::lithia::Kind> ::lithia::Reflow for self::lithia_types::Pos<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Reflow,
 {
@@ -1101,7 +1163,7 @@ where
         ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Dispose for Pos<K>
+impl<K: ::lithia::Kind> ::lithia::Dispose for self::lithia_types::Pos<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::Dispose,
 {
@@ -1109,7 +1171,7 @@ where
         ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::__private::HandleId for Pos<K>
+impl<K: ::lithia::Kind> ::lithia::__private::HandleId for self::lithia_types::Pos<K>
 where
     <K as ::lithia::Kind>::Source<()>: ::lithia::__private::HandleId,
 {
@@ -1118,11 +1180,11 @@ where
     }
 }
 #[allow(dead_code)]
-impl Pos<::lithia::Own> {
+impl self::lithia_types::Pos<::lithia::Own> {
     /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn accessor(&self) -> Pos<::lithia::Accessor> {
-        Pos {
+    pub fn accessor(&self) -> self::lithia_types::Pos<::lithia::Accessor> {
+        self::lithia_types::Pos {
             __lithia_host: ::lithia::__private::View::accessor_view(&self.__lithia_host),
             x: ::lithia::__private::View::accessor_view(&self.x),
             y: ::lithia::__private::View::accessor_view(&self.y),
@@ -1132,8 +1194,8 @@ impl Pos<::lithia::Own> {
     }
     /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn setter(&self) -> Pos<::lithia::Setter> {
-        Pos {
+    pub fn setter(&self) -> self::lithia_types::Pos<::lithia::Setter> {
+        self::lithia_types::Pos {
             __lithia_host: ::lithia::__private::View::setter_view(&self.__lithia_host),
             x: ::lithia::__private::View::setter_view(&self.x),
             y: ::lithia::__private::View::setter_view(&self.y),
@@ -1142,9 +1204,9 @@ impl Pos<::lithia::Own> {
         }
     }
 }
-impl ::lithia::__private::View for Pos<::lithia::Own> {
-    type Accessor = Pos<::lithia::Accessor>;
-    type Setter = Pos<::lithia::Setter>;
+impl ::lithia::__private::View for self::lithia_types::Pos<::lithia::Own> {
+    type Accessor = self::lithia_types::Pos<::lithia::Accessor>;
+    type Setter = self::lithia_types::Pos<::lithia::Setter>;
     fn accessor_view(&self) -> Self::Accessor {
         self.accessor()
     }
@@ -1152,14 +1214,7 @@ impl ::lithia::__private::View for Pos<::lithia::Own> {
         self.setter()
     }
 }
-///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Till<Accessor>` and `Till<Setter>` are its views.
-#[allow(dead_code)]
-pub struct Till<K: ::lithia::Kind = ::lithia::Own> {
-    __lithia_host: <K as ::lithia::Kind>::Derived<u64>,
-    ///The sub-node `coins`.
-    pub coins: <K as ::lithia::Kind>::Derived<u32>,
-}
-impl<K: ::lithia::Kind> ::core::clone::Clone for Till<K> {
+impl<K: ::lithia::Kind> ::core::clone::Clone for self::lithia_types::Till<K> {
     fn clone(&self) -> Self {
         Self {
             __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
@@ -1167,13 +1222,13 @@ impl<K: ::lithia::Kind> ::core::clone::Clone for Till<K> {
         }
     }
 }
-impl<K: ::lithia::Kind> ::core::fmt::Debug for Till<K> {
+impl<K: ::lithia::Kind> ::core::fmt::Debug for self::lithia_types::Till<K> {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Till").field("host", &self.__lithia_host).finish_non_exhaustive()
     }
 }
 /// Formats the host-node's value as its handle does.
-impl<K: ::lithia::Kind> ::core::fmt::Display for Till<K>
+impl<K: ::lithia::Kind> ::core::fmt::Display for self::lithia_types::Till<K>
 where
     <K as ::lithia::Kind>::Derived<u64>: ::core::fmt::Display,
 {
@@ -1181,14 +1236,14 @@ where
         ::core::fmt::Display::fmt(&self.__lithia_host, f)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Generated for Till<K> {
+impl<K: ::lithia::Kind> ::lithia::Generated for self::lithia_types::Till<K> {
     const NAME: &'static str = "Till";
     const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "till/till");
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 15, ":", 22);
     const NAMES: &'static [&'static str] = &["coins"];
 }
 #[allow(dead_code)]
-impl<K: ::lithia::Kind> Till<K> {
+impl<K: ::lithia::Kind> self::lithia_types::Till<K> {
     /// The host-node's handle.
     pub fn host(&self) -> &<K as ::lithia::Kind>::Derived<u64> {
         &self.__lithia_host
@@ -1250,7 +1305,7 @@ impl<K: ::lithia::Kind> Till<K> {
     }
 }
 #[allow(dead_code)]
-impl<K: ::lithia::Kind> Till<K>
+impl<K: ::lithia::Kind> self::lithia_types::Till<K>
 where
     <K as ::lithia::Kind>::Derived<u64>: ::lithia::Readable<Value = u64>,
     <K as ::lithia::Kind>::Derived<u32>: ::lithia::Readable,
@@ -1282,15 +1337,16 @@ where
         ::lithia::__private::field_of(&self.coins);
     }
 }
-impl<K: ::lithia::Kind> ::lithia::__private::Sealed for Till<K> {}
+impl<K: ::lithia::Kind> ::lithia::__private::Sealed for self::lithia_types::Till<K> {}
 #[diagnostic::do_not_recommend]
-impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle for Till<K> {
+impl<K: ::lithia::Kind> ::lithia::__private::OwnedHandle
+for self::lithia_types::Till<K> {
     type Handle = Self;
     fn __lithia_owned(self) -> Self {
         self
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Readable for Till<K>
+impl<K: ::lithia::Kind> ::lithia::Readable for self::lithia_types::Till<K>
 where
     <K as ::lithia::Kind>::Derived<u64>: ::lithia::Readable<Value = u64>,
     <K as ::lithia::Kind>::Derived<u32>: ::lithia::Readable,
@@ -1314,7 +1370,7 @@ where
         ::lithia::Readable::__lithia_move_dep(&self.coins, read_only);
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Reflow for Till<K>
+impl<K: ::lithia::Kind> ::lithia::Reflow for self::lithia_types::Till<K>
 where
     <K as ::lithia::Kind>::Derived<u64>: ::lithia::Reflow,
 {
@@ -1322,7 +1378,7 @@ where
         ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::Dispose for Till<K>
+impl<K: ::lithia::Kind> ::lithia::Dispose for self::lithia_types::Till<K>
 where
     <K as ::lithia::Kind>::Derived<u64>: ::lithia::Dispose,
 {
@@ -1330,7 +1386,7 @@ where
         ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
     }
 }
-impl<K: ::lithia::Kind> ::lithia::__private::HandleId for Till<K>
+impl<K: ::lithia::Kind> ::lithia::__private::HandleId for self::lithia_types::Till<K>
 where
     <K as ::lithia::Kind>::Derived<u64>: ::lithia::__private::HandleId,
 {
@@ -1339,27 +1395,27 @@ where
     }
 }
 #[allow(dead_code)]
-impl Till<::lithia::Own> {
+impl self::lithia_types::Till<::lithia::Own> {
     /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn accessor(&self) -> Till<::lithia::Accessor> {
-        Till {
+    pub fn accessor(&self) -> self::lithia_types::Till<::lithia::Accessor> {
+        self::lithia_types::Till {
             __lithia_host: ::lithia::__private::View::accessor_view(&self.__lithia_host),
             coins: ::lithia::__private::View::accessor_view(&self.coins),
         }
     }
     /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn setter(&self) -> Till<::lithia::Setter> {
-        Till {
+    pub fn setter(&self) -> self::lithia_types::Till<::lithia::Setter> {
+        self::lithia_types::Till {
             __lithia_host: ::lithia::__private::View::setter_view(&self.__lithia_host),
             coins: ::lithia::__private::View::setter_view(&self.coins),
         }
     }
 }
-impl ::lithia::__private::View for Till<::lithia::Own> {
-    type Accessor = Till<::lithia::Accessor>;
-    type Setter = Till<::lithia::Setter>;
+impl ::lithia::__private::View for self::lithia_types::Till<::lithia::Own> {
+    type Accessor = self::lithia_types::Till<::lithia::Accessor>;
+    type Setter = self::lithia_types::Till<::lithia::Setter>;
     fn accessor_view(&self) -> Self::Accessor {
         self.accessor()
     }

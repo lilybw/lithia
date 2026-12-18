@@ -448,6 +448,24 @@ impl Naming {
             _ => Ok(Naming::fallback(line, column)),
         }
     }
+
+    /// Names the leaf at `line` and `column` of `file`, whose input prints as `tokens`: the fallback, with the
+    /// type its `let` names where the file has a named leaf there of those tokens (spec §4.3).
+    pub fn of_leaf(file: Option<&std::path::Path>, line: usize, column: usize, tokens: &str) -> Naming {
+        let sites: Option<std::sync::Arc<super::FileSites>> =
+            file.and_then(|file: &std::path::Path| super::file_sites(file).ok());
+        let mut naming: Naming = Naming::fallback(line, column);
+        // Only a named leaf has its tokens compared, so an unnamed one costs a lookup and no lexing.
+        if let Some(sites) = sites
+            && let Ok(site) = sites.locate(line, column)
+            && !site.sub_graph
+            && site.named.is_some()
+            && site.written_as(tokens)
+        {
+            naming.named = Naming::of(&sites, &site).named;
+        }
+        naming
+    }
 }
 
 /// Whether two places of `cfgs` as `Site::cfgs` holds them are built together: they are, unless one
@@ -469,27 +487,30 @@ fn negates(cfg: &str, other: &str) -> bool {
     inner == Some(p.as_str())
 }
 
-/// Each sub-graph site of one module that collides with an earlier one built together with it, by route,
-/// or, named, by name or with an item of its name; an unnamed site's name is no type, only its `NAME`.
+/// Each site of one module that collides with an earlier one built together with it: a sub-graph by route, a
+/// named one by name or with an item or import of its name; an unnamed site's name is no type, only its `NAME`.
 pub(super) fn collisions(sites: &[Site], declared: &[&Declared]) -> Vec<Collision> {
     let routes: Vec<String> = sites.iter().map(Site::url).collect();
     let mut collisions: Vec<Collision> = Vec::new();
     for (at, site) in sites.iter().enumerate() {
         let together = |other: &Site| -> bool { built_together(&other.cfgs, &site.cfgs) };
+        // Only a sub-graph has a route; a leaf's `let` names its type, and nothing else names it.
         let route: Option<Rival> = sites[..at]
             .iter()
             .zip(&routes)
-            .find(|(other, route): &(&Site, &String)| **route == routes[at] && together(other))
+            .find(|(other, route): &(&Site, &String)| {
+                site.sub_graph && other.sub_graph && **route == routes[at] && together(other)
+            })
             .map(|(other, _): (&Site, &String)| Rival::Route(other.position));
         if let Some(rival) = route {
             collisions.push(Collision { name: routes[at].clone(), site: site.position, rival });
             continue;
         }
         let Some(name) = &site.named else { continue };
-        let item: Option<Rival> = declared
-            .iter()
-            .find(|item: &&&Declared| item.name == *name && built_together(&item.cfgs, &site.cfgs))
-            .map(|item: &&Declared| Rival::Item(item.position));
+        let item: Option<Rival> =
+            declared.iter().find(|item: &&&Declared| item.name == *name && built_together(&item.cfgs, &site.cfgs)).map(
+                |item: &&Declared| if item.import { Rival::Import(item.position) } else { Rival::Item(item.position) },
+            );
         let rival: Option<Rival> = item.or_else(|| {
             sites[..at]
                 .iter()
