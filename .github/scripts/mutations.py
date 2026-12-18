@@ -543,8 +543,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N17", "A field's sub-graph in an unnamed one not given its outer's route", "crates/macro/src/node/hosted.rs",
-        "let nested_route: String = format!(\"{route}/{field_name}\");",
-        "let nested_route: String = format!(\"_/{field_name}\");",
+        "let field_route: String = format!(\"{route}/{field_name}\");",
+        "let field_route: String = format!(\"_/{field_name}\");",
         "macro", "a_fields_sub_graph_takes_its_outers_name_and_route",
     ),
     Mutation(
@@ -639,8 +639,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N31", "A named leaf's `node!` not checking its file, so a value of no type said is rustc's mismatch elsewhere",
         "crates/macro/src/node/mod.rs",
-        "            named_leaf(&input, &form, name)?;\n",
-        "            let _: (&Form<'_>, NameOf) = (&form, name);\n",
+        "    let Some(named) = &naming.named else { return Ok(naming) };\n",
+        "    let Some(named) = naming.named.as_ref().filter(|_| false) else { return Ok(naming) };\n",
         "compile", "compile_errors",
     ),
     Mutation(
