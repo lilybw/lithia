@@ -1,4 +1,4 @@
-error[E0616]: field `y` of struct `Pos` is private
+error[E0616]: field `y` of struct `lithia_types::Pos` is private
   --> tests/compile_errors/named_types/private_field_across_modules.rs:21:17
    |
 21 |     let _ = pos.y.get();

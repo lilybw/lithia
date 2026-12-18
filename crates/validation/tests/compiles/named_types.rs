@@ -51,6 +51,28 @@ pub mod forms {
     }
 }
 
+/// A named sub-graph whose types are spelled by `self::` and `super::` paths, its fields as visible as written.
+pub mod spelled {
+    use lithia::node;
+
+    lithia::types!();
+
+    /// Its fields read here, where `kept` is private, and in the parent, where `up` is visible.
+    pub fn make() -> Spelled {
+        let spelled: Spelled = node!(pub(super) up: super::Up = super::Up, kept: self::Kept = Kept);
+        let _: &Kept = &spelled.kept.get();
+        spelled
+    }
+
+    /// A value of this module, spelled `self::Kept`.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Kept;
+}
+
+/// A value of this module, which a field of `spelled` spells `super::Up`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Up;
+
 /// What a caller does with a sub-graph, written once for both.
 macro_rules! exercise {
     ($graph:ident) => {{
@@ -69,13 +91,13 @@ macro_rules! exercise {
 
 lithia::types!();
 
-/// A leaf's annotation names a type declared elsewhere, as before: `types!()` leaves it alone.
-type Count = SourceNode<u32>;
-
 #[lithia::main]
 async fn main() {
-    let count: Count = node!(0);
+    // A leaf its `let` names is its handle's type, which `types!()` defines too.
+    let _: Up = (*spelled::make().up.get()).clone();
+    let count: Count = node!(0u32);
     count.set(1);
+    let _: (Count<Accessor>, SourceNode<u32>) = (count.accessor(), count.clone());
     let n: SourceNode<u32> = node!(3);
     let (fields, derived, later, source, fed): (forms::Fields, forms::Derived, forms::Later, forms::Source, forms::Fed) =
         forms::all(&n);

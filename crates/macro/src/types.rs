@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! `lithia::types!()`: the named sub-graph types of a module, read from its file (spec §3.7, §4.3).
+//! `lithia::types!()`: the types of a module's named sub-graphs and leaves, read from its file (spec §3.7, §4.3).
 
 use std::path::Path;
 
@@ -9,12 +9,15 @@ use proc_macro2::{Literal, Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote};
 use syn::ext::IdentExt;
 use syn::visit::{self, Visit};
-use syn::{Ident, Type};
+use syn::visit_mut::{self, VisitMut};
+use syn::{Ident, Type, Visibility};
 
 use lithia_parsing::{
-    Collision, FileSites, Layout, Local, LocalKind, NodeInput, NotFound, Placement, Position, Rival, Role, Site, Sub,
-    built_together, file_sites, module_name, nested_name,
+    Collision, FileSites, Handle, Inferred, Layout, Local, LocalKind, NodeInput, NotFound, Placement, Position, Rival,
+    Role, Site, Sub, built_together, file_sites, module_name, nested_name,
 };
+
+use crate::node::TYPES_MODULE;
 
 /// Why `types!()` defines nothing where it is given no file, and how rust-analyzer gives it one.
 pub(crate) const NO_FILE: &str = "lithia::types!() reads its module's file for the sub-graphs it names, and was \
@@ -69,16 +72,21 @@ pub(crate) fn of_sites(sites: &FileSites, shown: &str, line: usize, column: usiz
             (Err(why), _) | (_, Err(why)) => return not_found(why, shown),
         };
     let mut out: TokenStream = TokenStream::new();
+    let clash = |name: &str, site: Position, verb: &str, item: Position| -> String {
+        format!(
+            "lithia::types!() generates the type `{name}` for the `node!` at {}, whose `let` names it, and this \
+             module {verb} `{name}` at {}; rename one of the two",
+            at(site),
+            at(item)
+        )
+    };
     for Collision { name, site, rival } in &collisions {
         let message: String = match rival {
             Rival::Site(earlier) => {
-                format!("`{name}` names two sub-graphs of this module, at {} and at {}", at(*earlier), at(*site))
+                format!("`{name}` names two `node!`s of this module, at {} and at {}", at(*earlier), at(*site))
             }
-            Rival::Item(item) => format!(
-                "`{name}` names the sub-graph at {}, and this module declares `{name}` at {}",
-                at(*site),
-                at(*item)
-            ),
+            Rival::Item(item) => clash(name, *site, "declares", *item),
+            Rival::Import(item) => clash(name, *site, "imports", *item),
             Rival::Route(earlier) => format!(
                 "two sub-graphs of this module take the route `{name}`, at {} and at {}; bind one by another name",
                 at(*earlier),
@@ -87,14 +95,32 @@ pub(crate) fn of_sites(sites: &FileSites, shown: &str, line: usize, column: usiz
         };
         out.extend(error(Span::call_site(), &message));
     }
+    // The types are defined in a module of their own, whose name the module may not take (spec §4.3).
+    if let Ok(Some(item)) = sites.declared(line, column, TYPES_MODULE, &[]) {
+        let message: String = format!(
+            "this module declares `{TYPES_MODULE}` at {}, the module in which lithia::types!() defines its types; \
+             rename it",
+            at(item)
+        );
+        return error(Span::call_site(), &message);
+    }
+    let mut items: TokenStream = TokenStream::new();
+    let mut impls: TokenStream = TokenStream::new();
     let mut defined: Vec<Defined> = Vec::new();
     for site in &named {
+        if !site.sub_graph {
+            let leaf: Option<TokenStream> = leaf(site, &at(site.position), &mut defined, &mut out);
+            items.extend(leaf);
+            continue;
+        }
         let Some(mut layout): Option<Layout> = site.input().as_ref().and_then(NodeInput::layout) else { continue };
         // A field's handle and type, where not written, are what its file says where its value is bound.
         layout.infer(&site.inferred);
         let name: String = site.name();
         let place: String = at(site.position);
-        let mut refusals: Vec<String> = unnameable(site, &layout, &name, &place);
+        let mut mentions: Mentions = Mentions(Vec::new());
+        mentions.layout(&layout);
+        let mut refusals: Vec<String> = unnameable(site, &mentions, &name, &place);
         refusals.extend(nested_refusals(&layout, &name, &name, &place));
         let mut names: Vec<Defined> = vec![Defined {
             name: name.clone(),
@@ -120,19 +146,84 @@ pub(crate) fn of_sites(sites: &FileSites, shown: &str, line: usize, column: usiz
             continue;
         }
         defined.extend(names);
-        let cfgs: TokenStream = site.cfgs.iter().filter_map(|cfg: &String| cfg.parse::<TokenStream>().ok()).collect();
-        let kind: Ident = kind_param(&layout);
-        let context: Context<'_> = Context { cfgs: &cfgs, kind: &kind, site: site.position };
+        let kind: Ident = kind_param(spelled(&layout));
+        let context: Context<'_> = Context { cfgs: &cfgs_of(site), kind: &kind, site: site.position };
         let ident: Ident = Ident::new(&name, Span::call_site());
-        let mut items: TokenStream = TokenStream::new();
-        let mut impls: TokenStream = TokenStream::new();
         let tree: Tree<'_> = Tree { ident: &ident, chain: vec![name.clone()], shown: name.clone(), depth: 0 };
         let module: TokenStream = define(&layout, &tree, &site.url(), &context, &mut items, &mut impls);
-        out.extend(items);
-        out.extend(module);
-        out.extend(impls);
+        items.extend(module);
     }
+    // Each type is defined in a module of its own and brought in by a glob, so a user's glob import of
+    // another type of its name makes the name ambiguous where it is used, rather than hide that type
+    // (spec §4.3); `use super::*` lets the types they spell resolve as the module's do.
+    let module: Ident = Ident::new(TYPES_MODULE, Span::call_site());
+    out.extend(quote! {
+        #[doc = "The types lithia::types!() defines for this module, which it brings in by a glob."]
+        mod #module {
+            #[allow(unused_imports)]
+            use super::*;
+            #items
+        }
+        #[allow(unused_imports)]
+        pub use self::#module::*;
+        #impls
+    });
     out
+}
+
+/// The `cfg`s of a site as attributes, which every item of its types carries.
+fn cfgs_of(site: &Site) -> TokenStream {
+    site.cfgs.iter().filter_map(|cfg: &String| cfg.parse::<TokenStream>().ok()).collect()
+}
+
+/// The alias a named leaf's `let` names, `pub type Bar<K = Own> = <K as Kind>::Source<u32>;`, its handle in each
+/// kind, defined in the types' module; errors go to `out`, and its name to `defined` (spec §4.3).
+fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &mut TokenStream) -> Option<TokenStream> {
+    let name: String = site.name();
+    let found: Option<&Inferred> = site.inferred.iter().find(|leaf: &&Inferred| leaf.path.is_empty());
+    let ty: Option<Type> =
+        found.and_then(|leaf: &Inferred| leaf.ty.as_deref()).and_then(|ty: &str| syn::parse_str::<Type>(ty).ok());
+    let names: Vec<Defined> =
+        vec![Defined { name: name.clone(), cfgs: site.cfgs.clone(), what: format!("the type of the node at {place}") }];
+    let mut mentions: Mentions = Mentions(Vec::new());
+    if let Some(ty) = &ty {
+        mentions.visit_type(ty);
+    }
+    let mut refusals: Vec<String> = unnameable(site, &mentions, &name, place);
+    refusals.extend(coinciding(&names, defined));
+    if !refusals.is_empty() {
+        refusals.iter().for_each(|message: &String| out.extend(error(Span::call_site(), message)));
+        return None;
+    }
+    defined.extend(names);
+    let ident: Ident = Ident::new(&name, Span::call_site());
+    let kind: Ident = kind_param(ty.to_token_stream());
+    // A type the file does not say is the stand-in, which the leaf's `node!` reports at its value.
+    let value: TokenStream = untyped(ty.map(rebased).as_ref());
+    let member: Ident = match found.map(|leaf: &Inferred| &leaf.handle) {
+        Some(Handle::Named(graph)) => {
+            let graph: Ident = Ident::new(graph, Span::call_site());
+            return Some(alias(site, &ident, &kind, &quote!(#graph<#kind>)));
+        }
+        Some(Handle::Derived) => format_ident!("Derived"),
+        Some(Handle::Accessor) => format_ident!("Accessor"),
+        Some(Handle::Source) | None => format_ident!("Source"),
+    };
+    Some(alias(site, &ident, &kind, &quote!(<#kind as ::lithia::Kind>::#member<#value>)))
+}
+
+/// A named leaf's alias of `handle`, in the kind `kind`, carrying its site's `cfg`s.
+fn alias(site: &Site, ident: &Ident, kind: &Ident, handle: &TokenStream) -> TokenStream {
+    let cfgs: TokenStream = cfgs_of(site);
+    let doc: String = format!(
+        "A named node's handle, as its `node!` makes it; `{ident}<Accessor>` and `{ident}<Setter>` are its views."
+    );
+    // A bound on an alias's parameter is not enforced, so `K` has none: `Kind`'s path is checked where it is used.
+    quote! {
+        #[doc = #doc]
+        #cfgs
+        pub type #ident<#kind = ::lithia::Own> = #handle;
+    }
 }
 
 /// Each of `names`, which one site defines, that coincides with another of them or one `defined` before.
@@ -153,11 +244,9 @@ fn coinciding(names: &[Defined], defined: &[Defined]) -> Vec<String> {
     refusals
 }
 
-/// The names in the types a site spells, in its sub-nodes and own type and its nested sub-graphs', that
-/// its enclosing items bring into scope, which its type, defined among the module's items, cannot name.
-fn unnameable(site: &Site, layout: &Layout, name: &str, place: &str) -> Vec<String> {
-    let mut mentions: Mentions = Mentions(Vec::new());
-    mentions.layout(layout);
+/// The names in the types a site spells, `mentions`, that its enclosing items bring into scope, which its
+/// type, defined at module level, cannot name.
+fn unnameable(site: &Site, mentions: &Mentions, name: &str, place: &str) -> Vec<String> {
     let mut refusals: Vec<String> = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
     for Local { name: local, kind, owner } in &site.locals {
@@ -282,16 +371,9 @@ fn has_graphs(layout: &Layout) -> bool {
     layout.subs.iter().any(|sub: &Sub| sub.nested.is_some())
 }
 
-/// The kind parameter's name: `K`, unless a type the layout spells names a `K` of its own.
-fn kind_param(layout: &Layout) -> Ident {
-    fn mentions(tokens: TokenStream, name: &str) -> bool {
-        tokens.into_iter().any(|tree: TokenTree| match tree {
-            TokenTree::Ident(ident) => ident == name,
-            TokenTree::Group(group) => mentions(group.stream(), name),
-            _ => false,
-        })
-    }
-    fn spelled(layout: &Layout, out: &mut TokenStream) {
+/// The types a layout spells, its nested sub-graphs' included.
+fn spelled(layout: &Layout) -> TokenStream {
+    fn spell(layout: &Layout, out: &mut TokenStream) {
         layout.host_ty.to_tokens(out);
         for sub in &layout.subs {
             sub.ty.to_tokens(out);
@@ -299,12 +381,24 @@ fn kind_param(layout: &Layout) -> Ident {
                 name.to_tokens(out);
             }
             if let Some(inner) = &sub.nested {
-                spelled(inner, out);
+                spell(inner, out);
             }
         }
     }
     let mut types: TokenStream = TokenStream::new();
-    spelled(layout, &mut types);
+    spell(layout, &mut types);
+    types
+}
+
+/// The kind parameter's name: `K`, unless one of the `types` spelled names a `K` of its own.
+fn kind_param(types: TokenStream) -> Ident {
+    fn mentions(tokens: TokenStream, name: &str) -> bool {
+        tokens.into_iter().any(|tree: TokenTree| match tree {
+            TokenTree::Ident(ident) => ident == name,
+            TokenTree::Group(group) => mentions(group.stream(), name),
+            _ => false,
+        })
+    }
     ["K", "Kind", "KindOf"]
         .into_iter()
         .find(|name: &&str| !mentions(types.clone(), name))
@@ -317,15 +411,66 @@ fn supers(depth: usize) -> TokenStream {
     quote!(#(#supers)::*)
 }
 
-/// The handle type of `role` in the kind `kind`, for a node of `ty`; a named sub-graph's is its type, `Size<K>`.
-fn role_type(role: &Role, kind: &Ident, ty: &TokenStream) -> TokenStream {
+/// The handle type of `role` in the kind `kind`, for a node of `ty`; a named sub-graph's is its type, `Size<K>`,
+/// reached by `types`, the path to the types' module from where it is spelled.
+fn role_type(role: &Role, kind: &Ident, ty: &TokenStream, types: &TokenStream) -> TokenStream {
     let member: Ident = match role {
         Role::Derived => format_ident!("Derived"),
         Role::Accessor => format_ident!("Accessor"),
         Role::Source | Role::Graph(_) => format_ident!("Source"),
-        Role::Named(name) => return quote!(#name<#kind>),
+        Role::Named(name) => return quote!(#types #name<#kind>),
     };
     quote!(<#kind as ::lithia::Kind>::#member<#ty>)
+}
+
+/// The path to the types' module from the module `types!()` stands in, `self::lithia_types::`.
+fn types_path() -> TokenStream {
+    let module: Ident = Ident::new(TYPES_MODULE, Span::call_site());
+    quote!(self::#module::)
+}
+
+/// Rewrites a path written in the module `types!()` stands in for the types' module inside it: `self::x` is
+/// `super::x` there, and `super::x` is `super::super::x`.
+struct Rebase;
+
+impl VisitMut for Rebase {
+    fn visit_path_mut(&mut self, path: &mut syn::Path) {
+        if path.leading_colon.is_none()
+            && let Some(first) = path.segments.first_mut()
+        {
+            if first.ident == "self" {
+                first.ident = Ident::new("super", first.ident.span());
+            } else if first.ident == "super" {
+                let up: syn::PathSegment = syn::PathSegment::from(Ident::new("super", first.ident.span()));
+                path.segments.insert(0, up);
+            }
+        }
+        visit_mut::visit_path_mut(self, path);
+    }
+}
+
+/// A type written in the module `types!()` stands in, as the types' module inside it spells it.
+fn rebased(mut ty: Type) -> Type {
+    Rebase.visit_type_mut(&mut ty);
+    ty
+}
+
+/// A visibility written in the module `types!()` stands in, as the types' module inside it spells it, so a field
+/// is visible where it was written to be: private is `pub(super)`, `pub(super)` is `pub(in super::super)`.
+fn rebased_vis(vis: &Visibility) -> TokenStream {
+    match vis {
+        Visibility::Public(_) => quote!(pub),
+        Visibility::Inherited => quote!(pub(super)),
+        Visibility::Restricted(restricted) if restricted.path.is_ident("crate") => vis.to_token_stream(),
+        Visibility::Restricted(restricted) => {
+            let mut path: syn::Path = (*restricted.path).clone();
+            if path.segments.first().is_some_and(|first: &syn::PathSegment| first.ident == "crate") {
+                return vis.to_token_stream();
+            }
+            Rebase.visit_path_mut(&mut path);
+            quote!(pub(in #path))
+        }
+    }
 }
 
 /// One named type: its struct's identifier at the site's module, the names from the site's type to it,
@@ -343,8 +488,8 @@ fn hidden(chain: &[String]) -> Ident {
     format_ident!("__lithia_{}__{}", chain[0], chain[1..].join("_"))
 }
 
-/// Defines `tree`'s type and those nested in it, under hidden names, in `items`, their impls in `impls`;
-/// returns the module naming the nested ones, `pub mod pos { pub use super::__lithia_Pos__Size as Size; }`.
+/// Defines `tree`'s type and those nested in it, under hidden names, in `items`, the types' module's, and their
+/// impls in `impls`; returns the module naming the nested ones, `pub mod pos { pub use super::__lithia_Pos__Size as Size; }`.
 fn define(
     layout: &Layout,
     tree: &Tree<'_>,
@@ -358,13 +503,15 @@ fn define(
     let last: &String = chain.last().unwrap_or(&chain[0]);
     let module: Ident = module_name(last);
     let up: TokenStream = supers(depth + 1);
+    let (here, types): (TokenStream, TokenStream) = (TokenStream::new(), types_path());
     let mut reexports: Vec<TokenStream> = Vec::new();
     let mut fields: Vec<TokenStream> = Vec::new();
+    // The fields' types as the impls spell them, in the module `types!()` stands in.
     let mut field_types: Vec<TokenStream> = Vec::new();
     for sub in &layout.subs {
         let Sub { vis, name: sub_name, ty, role, .. }: &Sub = sub;
         let inner: Option<(&Layout, Ident)> = sub.nested.as_ref().zip(nested_name(sub_name).ok());
-        let (field_type, doc): (TokenStream, String) = match inner {
+        let (field_type, site_type, doc): (TokenStream, TokenStream, String) = match inner {
             Some((inner, nested)) => {
                 let mut inner_chain: Vec<String> = chain.clone();
                 inner_chain.push(nested.to_string());
@@ -382,24 +529,30 @@ fn define(
                     pub use #up::#inner_ident as #nested;
                     #inner_module
                 });
-                (quote!(#inner_ident<#kind>), format!("The sub-graph `{}`.", sub_name.unraw()))
+                let doc: String = format!("The sub-graph `{}`.", sub_name.unraw());
+                (quote!(#inner_ident<#kind>), quote!(#types #inner_ident<#kind>), doc)
             }
             None => {
-                let handle: TokenStream = role_type(role, kind, &untyped(ty.as_ref()));
-                (handle, format!("The sub-node `{}`.", sub_name.unraw()))
+                let rebased_ty: Option<Type> = ty.clone().map(rebased);
+                let handle: TokenStream = role_type(role, kind, &untyped(rebased_ty.as_ref()), &here);
+                let site_type: TokenStream = role_type(role, kind, &untyped(ty.as_ref()), &types);
+                (handle, site_type, format!("The sub-node `{}`.", sub_name.unraw()))
             }
         };
+        let vis: TokenStream = rebased_vis(vis);
         fields.push(quote!(#[doc = #doc] #vis #sub_name: #field_type,));
-        field_types.push(field_type);
+        field_types.push(site_type);
     }
-    let host: TokenStream = role_type(&layout.host, kind, &layout.host_ty.to_token_stream());
+    let host_here: TokenStream =
+        role_type(&layout.host, kind, &rebased(layout.host_ty.clone()).to_token_stream(), &here);
+    let host: TokenStream = role_type(&layout.host, kind, &layout.host_ty.to_token_stream(), &types);
     let name: &str = shown.rsplit("::").next().unwrap_or(shown);
     let doc: String = format!(
         "A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. \
          `{name}<Accessor>` and `{name}<Setter>` are its views."
     );
-    // A nested type is defined among the site module's items, so the types it spells resolve as the
-    // site's do, and is named in its module by a re-export (spec §4.3).
+    // A nested type is defined beside the outer one, so the types it spells resolve as the site's do, and is
+    // named in its module by a re-export (spec §4.3).
     let hidden_attrs: TokenStream =
         if *depth == 0 { TokenStream::new() } else { quote!(#[doc(hidden)] #[allow(non_camel_case_types)]) };
     items.extend(quote! {
@@ -408,11 +561,11 @@ fn define(
         #hidden_attrs
         #[allow(dead_code)]
         pub struct #ident<#kind: ::lithia::Kind = ::lithia::Own> {
-            __lithia_host: #host,
+            pub(super) __lithia_host: #host_here,
             #(#fields)*
         }
     });
-    impls.extend(impls_of(layout, ident, shown, route, &host, &field_types, context));
+    impls.extend(impls_of(layout, &quote!(#types #ident), shown, route, &host, &field_types, context));
     if reexports.is_empty() {
         return TokenStream::new();
     }
@@ -441,7 +594,7 @@ fn untyped(ty: Option<&Type>) -> TokenStream {
 /// operations by what its kind's handle offers, and its views; `host` and `field_types` are its fields' types.
 fn impls_of(
     layout: &Layout,
-    path: &Ident,
+    path: &TokenStream,
     shown: &str,
     route: &str,
     host: &TokenStream,
@@ -862,18 +1015,38 @@ mod tests {
 
     #[test]
     fn collisions_name_both_places() {
-        let source: &str = "lithia::types!();\n\nstruct Taken;\nmod pos {}\n\nfn a() {\n    let p: Pos = node!(x: u32 = 1);\n    \
-                            let q: Pos = node!(y: u32 = 2);\n    let t: Taken = node!(z: u32 = 3);\n    \
-                            let n: Pos = node!(1);\n    let r: Rect = node!(inner: node!(w: u32 = 1));\n}\n\nfn b() {\n    \
-                            let s: Spot = node!(size: node!(h: u8 = 2));\n}\n\nmod rect {}\n";
+        let source: &str = "lithia::types!();\n\nstruct Taken;\nmod pos {}\nuse other::{Used, Point as Renamed};\n\nfn a() {\n    \
+                            let p: Pos = node!(x: u32 = 1);\n    let q: Pos = node!(y: u32 = 2);\n    \
+                            let t: Taken = node!(z: u32 = 3);\n    let n: Pos = node!(1u8);\n    \
+                            let r: Rect = node!(inner: node!(w: u32 = 1));\n    let u: Used = node!(2u8);\n    \
+                            let v: Renamed = node!(w: 3u8);\n}\n\nfn b() {\n    let s: Spot = node!(size: node!(h: u8 = 2));\n}\n\n\
+                            mod rect {}\n";
+        let clash = |name: &str, site: &str, verb: &str, item: &str| -> String {
+            format!(
+                "lithia::types!() generates the type `{name}` for the `node!` at src/a.rs:{site}, whose `let` names \
+                 it, and this module {verb} `{name}` at src/a.rs:{item}; rename one of the two"
+            )
+        };
         assert_eq!(
             errors_of(source),
             [
-                "`Pos` names two sub-graphs of this module, at src/a.rs:7:18 and at src/a.rs:8:18",
-                "`Taken` names the sub-graph at src/a.rs:9:20, and this module declares `Taken` at src/a.rs:3:8",
-                "`Rect` at src/a.rs:11:19 holds sub-graphs, whose types go in the module `rect`, and this module \
-                 declares `rect` at src/a.rs:18:5",
+                "`Pos` names two `node!`s of this module, at src/a.rs:8:18 and at src/a.rs:9:18".to_owned(),
+                clash("Taken", "10:20", "declares", "3:8"),
+                // A leaf its `let` names takes the name as a sub-graph does.
+                "`Pos` names two `node!`s of this module, at src/a.rs:8:18 and at src/a.rs:11:18".to_owned(),
+                clash("Used", "13:19", "imports", "5:13"),
+                clash("Renamed", "14:22", "imports", "5:28"),
+                "`Rect` at src/a.rs:12:19 holds sub-graphs, whose types go in the module `rect`, and this module \
+                 declares `rect` at src/a.rs:21:5"
+                    .to_owned(),
             ]
+        );
+        // The types' module takes its name in the module too.
+        let module: &str = "lithia::types!();\n\nmod lithia_types {}\n";
+        assert_eq!(
+            errors_of(module),
+            ["this module declares `lithia_types` at src/a.rs:3:5, the module in which lithia::types!() defines its \
+              types; rename it"]
         );
     }
 
@@ -958,12 +1131,66 @@ mod tests {
     }
 
     #[test]
+    fn types_and_visibilities_are_spelled_for_the_types_module_inside_the_site_module() {
+        let ty = |src: &str| -> String {
+            rebased(syn::parse_str::<Type>(src).expect("a type")).to_token_stream().to_string().replace(' ', "")
+        };
+        assert_eq!(ty("self::Own"), "super::Own");
+        assert_eq!(ty("Vec<super::Label>"), "Vec<super::super::Label>");
+        assert_eq!(ty("[u8; self::N]"), "[u8;super::N]");
+        assert_eq!(ty("<T as self::Tr>::Item"), "<Tassuper::Tr>::Item");
+        assert_eq!(
+            (ty("crate::a::B"), ty("::std::string::String"), ty("Label")),
+            ("crate::a::B".to_owned(), "::std::string::String".to_owned(), "Label".to_owned())
+        );
+        let vis = |src: &str| -> String {
+            rebased_vis(&syn::parse_str::<Visibility>(src).expect("a visibility")).to_string().replace(' ', "")
+        };
+        let spelled: Vec<String> =
+            ["", "pub", "pub(crate)", "pub(self)", "pub(super)", "pub(in crate::a)", "pub(in super::a)"]
+                .map(vis)
+                .to_vec();
+        let expected: [&str; 7] = [
+            "pub(super)",
+            "pub",
+            "pub(crate)",
+            "pub(insuper)",
+            "pub(insuper::super)",
+            "pub(incrate::a)",
+            "pub(insuper::super::a)",
+        ];
+        assert_eq!(spelled, expected);
+    }
+
+    #[test]
+    fn a_named_leaf_is_an_alias_of_its_handle_in_each_kind() {
+        let source: &str = "lithia::types!();\n\nfn a(n: SourceNode<u32>, p: Pos) {\n    let b: Bar = node!(5u32);\n    \
+                            let d: Doubled = node!(|n|: Vec<K> { Vec::new() });\n    let s: Seen = node!(n.accessor());\n    \
+                            let u: Unknown = node!(5);\n}\n";
+        let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
+        assert!(defined.contains("pubtypeBar<K=::lithia::Own>=<Kas::lithia::Kind>::Source<u32>;"), "{defined}");
+        assert!(
+            defined.contains("pubtypeDoubled<Kind=::lithia::Own>=<Kindas::lithia::Kind>::Derived<Vec<K>>;"),
+            "{defined}"
+        );
+        assert!(defined.contains("pubtypeSeen<K=::lithia::Own>=<Kas::lithia::Kind>::Accessor<u32>;"), "{defined}");
+        // A leaf whose value says no type is defined with the stand-in, which its `node!` reports.
+        assert!(
+            defined
+                .contains("pubtypeUnknown<K=::lithia::Own>=<Kas::lithia::Kind>::Source<::lithia::__private::Untyped>;")
+        );
+        assert!(defined.contains("modlithia_types{#[allow(unused_imports)]usesuper::*;"), "{defined}");
+        assert!(defined.contains("pubuseself::lithia_types::*;"), "{defined}");
+    }
+
+    #[test]
     fn the_kind_parameter_is_named_apart_from_the_types_spelled() {
-        let layout =
-            |src: &str| -> Layout { syn::parse_str::<NodeInput>(src).expect("parses").layout().expect("a sub-graph") };
-        assert_eq!(kind_param(&layout("a: u32 = 1")), "K");
-        assert_eq!(kind_param(&layout("a: Vec<K> = v")), "Kind");
-        assert_eq!(kind_param(&layout("a: u8 = 1, b: node!(c: Kind = k)")), "K");
-        assert_eq!(kind_param(&layout("a: K = 1, b: node!(c: Kind = k, d: KindOf = d)")), "__LithiaKind");
+        let layout = |src: &str| -> TokenStream {
+            spelled(&syn::parse_str::<NodeInput>(src).expect("parses").layout().expect("a sub-graph"))
+        };
+        assert_eq!(kind_param(layout("a: u32 = 1")), "K");
+        assert_eq!(kind_param(layout("a: Vec<K> = v")), "Kind");
+        assert_eq!(kind_param(layout("a: u8 = 1, b: node!(c: Kind = k)")), "K");
+        assert_eq!(kind_param(layout("a: K = 1, b: node!(c: Kind = k, d: KindOf = d)")), "__LithiaKind");
     }
 }

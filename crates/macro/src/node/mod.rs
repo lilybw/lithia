@@ -15,8 +15,8 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type, Visibility};
 
 pub(crate) use lithia_parsing::NodeInput;
 use lithia_parsing::{
-    DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Named, Naming, OutputSpec, PARAM, Rival, Role, Sub,
-    handle_type, is_internal, module_name, nested_name, role_of, ungrouped, with_option, with_type,
+    DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Named, Naming, OutputSpec, PARAM, Position, Rival,
+    Role, Sub, handle_type, is_internal, module_name, nested_name, role_of, ungrouped, with_option, with_type,
 };
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
@@ -64,12 +64,44 @@ impl Target {
     }
 }
 
-/// The message for a named site whose module does not call `types!()`.
-const NO_TYPES: &str = "names this sub-graph's type, which `lithia::types!()` defines for its module; \
-                        add `lithia::types!();` to this module";
+/// The message for a named site whose module does not call `types!()`, after the name and what it names.
+const NO_TYPES: &str = "type, which `lithia::types!()` defines for its module; add `lithia::types!();` to this module";
 
-/// Gives a call's naming, read from its file; `Mismatch` for a named site whose tokens are not the file's.
-pub(crate) type NameOf = fn(&str) -> Result<Naming, Mismatch>;
+/// The module `types!()` defines its types in, which `pub use self::lithia_types::*;` brings into its own
+/// (spec §4.3).
+pub(crate) const TYPES_MODULE: &str = "lithia_types";
+
+/// Gives a call's naming from its input's tokens, read from its file, for a leaf if the flag says so; `Mismatch`
+/// for a named sub-graph whose tokens are not the file's.
+pub(crate) type NameOf = fn(&str, bool) -> Result<Naming, Mismatch>;
+
+/// Why `node!` refuses a named site, from what its file says: no `types!()`, or what takes its name or route
+/// before it (spec §4.3, §4.6); `what` is "sub-graph" or "node".
+fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
+    let Named { name, declared, taken, .. }: &Named = named;
+    let clash = |verb: &str, p: &Position| -> String {
+        format!(
+            "lithia generates the type `{name}` for this `node!`, whose `let` names it, and this module {verb} \
+             `{name}` at line {}, column {}; rename one of the two",
+            p.line, p.column
+        )
+    };
+    match (declared, taken) {
+        (false, _) => Some(format!("`{name}` names this {what}'s {NO_TYPES}")),
+        (true, Some(Rival::Item(p))) => Some(clash("declares", p)),
+        (true, Some(Rival::Import(p))) => Some(clash("imports", p)),
+        (true, Some(Rival::Site(p))) => Some(format!(
+            "`{name}` already names the `node!` at line {}, column {} of this file; name this one apart",
+            p.line, p.column
+        )),
+        (true, Some(Rival::Route(p))) => Some(format!(
+            "the sub-graph at line {}, column {} of this file takes this one's route, `{route}`; bind one by another \
+             name",
+            p.line, p.column
+        )),
+        (true, None) => None,
+    }
+}
 
 /// What the sub-graph of `input` is built as: the type its `__type` option or its site names, else a struct
 /// of its own, named by its `__name` option or its site, which `name` reads from its file (spec §4.3).
@@ -82,7 +114,7 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf) -> syn::Result<T
         return Ok(Target::Local(naming.clone()));
     }
     let at: Span = Span::call_site();
-    let naming: Naming = name(&input.tokens).map_err(|Mismatch { name }: Mismatch| {
+    let naming: Naming = name(&input.tokens, false).map_err(|Mismatch { name }: Mismatch| {
         let message: String = format!(
             "`{name}` cannot name this sub-graph: its tokens are not those its file has here, as where a macro \
              around the call rewrites them, so `lithia::types!()` cannot define its type; write the call where no \
@@ -90,27 +122,45 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf) -> syn::Result<T
         );
         syn::Error::new(at, message)
     })?;
-    let Some(Named { name, declared, taken, fields }) = &naming.named else { return Ok(Target::Local(naming)) };
-    let refused: Option<String> = match (declared, taken) {
-        (false, _) => Some(format!("`{name}` {NO_TYPES}")),
-        (true, Some(Rival::Item(p))) => Some(format!(
-            "`{name}` is already the name of an item of this module, at line {}, column {}; name this sub-graph apart",
-            p.line, p.column
-        )),
-        (true, Some(Rival::Site(p))) => Some(format!(
-            "`{name}` already names the sub-graph at line {}, column {} of this file; name this one apart",
-            p.line, p.column
-        )),
-        (true, Some(Rival::Route(p))) => Some(format!(
-            "the sub-graph at line {}, column {} of this file takes this one's route, `{}`; bind one by another name",
-            p.line, p.column, naming.route
-        )),
-        (true, None) => None,
-    };
-    match refused {
-        Some(message) => Err(syn::Error::new(at, message)),
-        None => Ok(Target::Named { path: Ident::new(name, at).into(), unit, fields: Some(fields.clone()) }),
+    let Some(named) = &naming.named else { return Ok(Target::Local(naming)) };
+    if let Some(message) = refusal(named, &naming.route, "sub-graph") {
+        return Err(syn::Error::new(at, message));
     }
+    // The type is built by its path in the hidden module, which no import of the module can make ambiguous.
+    let module: Ident = Ident::new(TYPES_MODULE, at);
+    let ident: Ident = Ident::new(&named.name, at);
+    Ok(Target::Named { path: syn::parse_quote!(self::#module::#ident), unit, fields: Some(named.fields.clone()) })
+}
+
+/// Checks a leaf its `let` names, `let b: Bar = node!(5u32)`, by what its file says: its module defines the
+/// type, nothing else takes its name, and its value says its type (spec §4.3, §4.6).
+fn named_leaf(input: &NodeInput, form: &Form<'_>, name: NameOf) -> syn::Result<()> {
+    let Ok(Naming { named: Some(named), route, .. }) = name(&input.tokens, true) else { return Ok(()) };
+    if let Some(message) = refusal(&named, &route, "node") {
+        return Err(syn::Error::new(Span::call_site(), message));
+    }
+    let error: Option<&String> = named
+        .fields
+        .iter()
+        .find(|leaf: &&Inferred| leaf.path.is_empty())
+        .and_then(|leaf: &Inferred| leaf.error.as_ref());
+    let Some(error) = error else { return Ok(()) };
+    // The error stands at the value, or at the closure's parameters or the block's `async`.
+    let at: TokenStream = match form {
+        Form::Derived(closure) => {
+            let (asyncness, capture): (&Option<Token![async]>, &Option<Token![move]>) =
+                (&closure.asyncness, &closure.capture);
+            let inputs: &syn::punctuated::Punctuated<Pat, Token![,]> = &closure.inputs;
+            let (or1, or2): (&Token![|], &Token![|]) = (&closure.inputs_begin, &closure.inputs_end);
+            quote!(#asyncness #capture #or1 #inputs #or2)
+        }
+        Form::AsyncSource(block) => {
+            let ExprAsync { async_token, capture, .. }: &ExprAsync = block;
+            quote!(#async_token #capture)
+        }
+        _ => input.value.to_token_stream(),
+    };
+    Err(syn::Error::new_spanned(at, error))
 }
 
 /// Wraps the tail of a named sub-graph's body, whose host-node holds `()` as no type is written, so a
@@ -158,10 +208,13 @@ fn untyped(layout: &Layout, errors: &mut Option<syn::Error>) {
 pub(crate) fn expand(input: NodeInput, name: NameOf) -> syn::Result<TokenStream> {
     let form: Form<'_> = input.form()?;
     let resolved: Resolved = resolve_options(&input, &form)?;
-    // Only a form that makes a sub-graph is named, so a leaf never reads its file.
+    // A leaf builds no type, so its naming only checks one its `let` names.
     let target: Target = match &input.hosted {
         Some(_) => target(&input, &resolved, name)?,
-        None => Target::Local(Naming::fallback(1, 1)),
+        None => {
+            named_leaf(&input, &form, name)?;
+            Target::Local(Naming::fallback(1, 1))
+        }
     };
     let unit: Type = syn::parse_quote!(());
     let mut own_type: Option<&Type> = input.ty.as_ref();
@@ -286,13 +339,13 @@ pub(crate) fn expand(input: NodeInput, name: NameOf) -> syn::Result<TokenStream>
 
 /// The naming tests give every call, as no file is read outside a macro: the fallback at 1:1.
 #[cfg(test)]
-pub(crate) fn fixed_naming(_: &str) -> Result<Naming, Mismatch> {
+pub(crate) fn fixed_naming(_: &str, _: bool) -> Result<Naming, Mismatch> {
     Ok(Naming::fallback(1, 1))
 }
 
 /// The naming tests give a call a `let` names `Pos`, in a module whose `types!()` defines it.
 #[cfg(test)]
-pub(crate) fn named_naming(_: &str) -> Result<Naming, Mismatch> {
+pub(crate) fn named_naming(_: &str, _: bool) -> Result<Naming, Mismatch> {
     let named: Named = Named { name: "Pos".to_owned(), declared: true, taken: None, fields: Vec::new() };
     Ok(Naming { name: "Pos".to_owned(), route: "make/pos".to_owned(), named: Some(named) })
 }

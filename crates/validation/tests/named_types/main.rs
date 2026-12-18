@@ -1,14 +1,16 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Named sub-graph types across real modules: each module's `types!()` defines the types its `let`s
-//! name, which other modules write in signatures, with their views `Pos<Accessor>` and `Pos<Setter>`;
-//! a named sub-graph does what an unnamed one does, and a field given by name holds what its binding
-//! says, a clone of the handle where it is given a reference (spec §3.7, §4.3).
+//! Named sub-graph and leaf types across real modules: each module's `types!()` defines the types its
+//! `let`s name, which other modules write in signatures, with their views `Pos<Accessor>` and
+//! `Pos<Setter>`; a named sub-graph does what an unnamed one does, a named leaf is its handle's type, and
+//! a field given by name holds what its binding says, a clone of the handle where it is given a reference
+//! (spec §3.7, §4.3).
 #![deny(warnings)]
 
 mod board;
 mod inferred;
+mod leaves;
 mod shapes;
 
 use lithia::{Accessor, DerivedNode, Generated, Ref, Setter, SourceNode, Status, node};
@@ -102,6 +104,7 @@ async fn a_named_type_tells_its_name_route_and_sub_nodes() {
     lithia::flush().await;
     assert_eq!((*inside.get(), *stocked.get()), (3, 7));
 
+    assert_eq!(shapes::spelled_fields(), (shapes::Label("a".to_owned()), shapes::inner::Own(2)));
     let point: shapes::inner::Point = shapes::inner::point();
     assert_eq!((point.name(), *point.a.get()), ("Point", 1));
     assert!(point.url().ends_with("shapes::inner/point/point"), "{}", point.url());
@@ -180,4 +183,49 @@ async fn a_field_given_a_reference_holds_a_clone_of_the_handle_it_refers_to() {
     lithia::flush().await;
     assert_eq!((*n.get(), *doubled.get(), *referenced.deep.get(), *referenced.read.get()), (5, 10, 10, 5));
     assert_eq!((*joined.size.w.get(), *joined.size.h.get()), (9, 10));
+}
+
+#[lithia::test]
+async fn a_named_leaf_is_its_handles_type_and_its_views_are_those_of_the_handle() {
+    let bar: leaves::Bar = leaves::bar();
+    let handle: &SourceNode<u32> = &bar;
+    assert_eq!((*handle.get(), leaves::read(&bar.accessor())), (5, 5));
+    leaves::write(&bar.setter(), 6);
+    assert_eq!(board::bar_of(&bar.accessor()), 6);
+
+    // A cast and a typed closure say the values' types.
+    let (count, doubled): (leaves::Count, leaves::Doubled) = leaves::counted(300);
+    let (count, doubled): (SourceNode<u32>, DerivedNode<u64>) = (count, doubled);
+    lithia::flush().await;
+    assert_eq!((*count.get(), *doubled.get()), (300, 600));
+
+    let n: SourceNode<u32> = node!(1);
+    let (arrowed, initial, fetched, seen, keyed, followed): (
+        leaves::Arrowed,
+        leaves::Initial,
+        leaves::Fetched,
+        leaves::Seen,
+        leaves::Keyed,
+        leaves::Followed,
+    ) = leaves::others(&n);
+    let _: (&DerivedNode<u32>, &DerivedNode<u32>, &SourceNode<u8>) = (&arrowed, &initial, &fetched);
+    let _: (&Accessor<u32>, &SourceNode<i64>, &DerivedNode<u32>) = (&seen, &keyed, &followed);
+    n.set(4);
+    lithia::flush().await;
+    assert_eq!((*arrowed.get(), *initial.get(), *fetched.get(), *seen.get()), (5, 6, 7, 4));
+    assert_eq!((*keyed.get(), *followed.get()), (3, 12));
+    // A derived leaf's set-only view cannot set it.
+    let _: fn(leaves::Doubled<Setter>) -> lithia::Unsettable<u64> = |view: leaves::Doubled<Setter>| view;
+}
+
+#[lithia::test]
+async fn a_field_holds_a_cast_or_a_named_leaf_given_by_name() {
+    let given: leaves::Bar = leaves::bar();
+    let casted: leaves::Casted = leaves::casted(70_000, &given);
+    let (low, count, held): (&SourceNode<u32>, &SourceNode<u16>, &SourceNode<u32>) =
+        (&casted.low, &casted.count, &casted.given);
+    assert_eq!((*low.get(), *count.get(), *held.get()), (70_000, 4_464, 5));
+    // The field holds a clone of the leaf it was given a reference to: the same node.
+    given.set(8);
+    assert_eq!(*held.get(), 8);
 }

@@ -585,8 +585,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N23", "A named site's fields never followed to their bindings, so an existing derived node is taken for a source",
         "crates/parsing/src/site/infer.rs",
-        "        reader.fields(&input, &mut Vec::new(), &mut found);\n",
-        "        let _: (&Reader<'_>, &NodeInput) = (&reader, &input);\n",
+        "            _ => reader.fields(&input, &mut Vec::new(), &mut found),\n",
+        "            _ => {}\n",
         "parsing", "a_fields_handle_and_type_follow_its_value_to_its_binding",
     ),
     Mutation(
@@ -620,6 +620,41 @@ MUTATIONS: list[Mutation] = [
         "crates/macro/src/node/hosted.rs",
         "Target::Named { .. } => quote_spanned!(span=> ::lithia::__private::owned(#made)),",
         "Target::Named { .. } => made,",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N29", "A cast read as no type, so `start as u32` at a field or a named leaf says nothing",
+        "crates/parsing/src/site/bindings.rs",
+        "        Expr::Cast(cast) => Init::Cast(super::walk::type_text(&cast.ty)),\n",
+        "        Expr::Cast(_) => Init::Unread,\n",
+        "parsing", "a_cast_and_a_typed_init_say_their_types_and_a_named_leaf_is_its_handle",
+    ),
+    Mutation(
+        "N30", "A leaf its `let` names taking no name, so an item or import of its name is hidden, not reported",
+        "crates/parsing/src/site/mod.rs",
+        "site.module == module && (site.sub_graph || site.named.is_some())",
+        "site.module == module && site.sub_graph",
+        "parsing", "collisions_name_both_places",
+    ),
+    Mutation(
+        "N31", "A named leaf's `node!` not checking its file, so a value of no type said is rustc's mismatch elsewhere",
+        "crates/macro/src/node/mod.rs",
+        "            named_leaf(&input, &form, name)?;\n",
+        "            let _: (&Form<'_>, NameOf) = (&form, name);\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N32", "A named type's private field private to the types' module, which the module it was written in cannot reach",
+        "crates/macro/src/types.rs",
+        "        Visibility::Inherited => quote!(pub(super)),\n",
+        "        Visibility::Inherited => TokenStream::new(),\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N33", "A `super::` path at a named site read from the types' module, where it names the wrong module",
+        "crates/macro/src/types.rs",
+        "            } else if first.ident == \"super\" {\n",
+        "            } else if false {\n",
         "compile", "compile_errors",
     ),
     Mutation(

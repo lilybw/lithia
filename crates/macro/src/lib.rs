@@ -31,16 +31,19 @@ pub fn node(input: TokenStream) -> TokenStream {
     }
 }
 
-/// What names this call's sub-graph type: its site, read from the file its span names, whose tokens
-/// must be `tokens`, the macro's input; the fallback otherwise, or an error for a named site (spec §4.3).
-fn call_naming(tokens: &str) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
+/// What names this call's types: its site, read from the file its span names, whose tokens must be `tokens`,
+/// the macro's input; the fallback otherwise, or an error for a named sub-graph; a `leaf`'s name only (spec §4.3).
+fn call_naming(tokens: &str, leaf: bool) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
     let call: proc_macro::Span = proc_macro::Span::call_site();
     let file: Option<std::path::PathBuf> = call.local_file();
+    if leaf {
+        return Ok(lithia_parsing::Naming::of_leaf(file.as_deref(), call.line(), call.column(), tokens));
+    }
     lithia_parsing::Naming::of_call(file.as_deref(), call.line(), call.column(), tokens)
 }
 
-/// Defines the named sub-graph types of the module it stands in, one per `let pos: Pos = node!(…)`, read from its file.
-/// `lithia::types!(); fn make() -> Pos { let pos: Pos = node!(x: u32 = 1); pos }`
+/// Defines the types the `let`s of its module name, one per `let pos: Pos = node!(…)`, read from its file.
+/// `lithia::types!(); fn make() -> Pos { let pos: Pos = node!(x: u32 = 1); pos }`, or of a leaf, `node!(5u32)`.
 #[proc_macro]
 pub fn types(input: TokenStream) -> TokenStream {
     let call: proc_macro::Span = proc_macro::Span::call_site();

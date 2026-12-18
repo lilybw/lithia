@@ -43,7 +43,7 @@
             (&& __lithia_p ) . __lithia_implicit ()
         } , ) ]
     } , ) ;
-    Pos {
+    self :: lithia_types :: Pos {
         coins : :: lithia :: __private :: derived_out (& __lithia_host , __lithia_out_0 ) , __lithia_host : __lithia_host
     }
 }

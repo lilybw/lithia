@@ -1,0 +1,47 @@
+error: lithia::types!() generates the type `Bar` for the `node!` at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:21:20, whose `let` names it, and this module imports `Bar` at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:16:13; rename one of the two
+  --> tests/compile_errors/named_types/name_of_an_import.rs:18:1
+   |
+18 | lithia::types!();
+   | ^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lithia::types!() generates the type `Pos` for the `node!` at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:22:20, whose `let` names it, and this module imports `Pos` at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:16:33; rename one of the two
+  --> tests/compile_errors/named_types/name_of_an_import.rs:18:1
+   |
+18 | lithia::types!();
+   | ^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lithia::types!() generates the type `Spot` for the `node!` at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:23:22, whose `let` names it, and this module imports `Spot` at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:16:27; rename one of the two
+  --> tests/compile_errors/named_types/name_of_an_import.rs:18:1
+   |
+18 | lithia::types!();
+   | ^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lithia generates the type `Bar` for this `node!`, whose `let` names it, and this module imports `Bar` at line 16, column 13; rename one of the two
+  --> tests/compile_errors/named_types/name_of_an_import.rs:21:20
+   |
+21 |     let bar: Bar = node!(5u32);
+   |                    ^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lithia generates the type `Pos` for this `node!`, whose `let` names it, and this module imports `Pos` at line 16, column 33; rename one of the two
+  --> tests/compile_errors/named_types/name_of_an_import.rs:22:20
+   |
+22 |     let pos: Pos = node!(x: u32 = 1);
+   |                    ^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lithia generates the type `Spot` for this `node!`, whose `let` names it, and this module imports `Spot` at line 16, column 27; rename one of the two
+  --> tests/compile_errors/named_types/name_of_an_import.rs:23:22
+   |
+23 |     let spot: Spot = node!(y: 2u8);
+   |                      ^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

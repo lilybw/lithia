@@ -1,0 +1,15 @@
+error: lithia::types!() generates the type `Count` for the `node!` at $DIR/tests/compile_errors/named_types/leaf_name_of_an_item.rs:15:24, whose `let` names it, and this module declares `Count` at $DIR/tests/compile_errors/named_types/leaf_name_of_an_item.rs:12:6; rename one of the two
+ --> tests/compile_errors/named_types/leaf_name_of_an_item.rs:9:1
+  |
+9 | lithia::types!();
+  | ^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lithia generates the type `Count` for this `node!`, whose `let` names it, and this module declares `Count` at line 12, column 6; rename one of the two
+  --> tests/compile_errors/named_types/leaf_name_of_an_item.rs:15:24
+   |
+15 |     let count: Count = node!(0u32);
+   |                        ^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

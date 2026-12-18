@@ -5,7 +5,7 @@
 //! place, and one node driven as fast as `flush` allows.
 
 use super::{Node, source};
-use lithia::{SourceNode, node};
+use lithia::{DerivedNode, SourceNode, node};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -45,7 +45,7 @@ impl Driven {
         let input: SourceNode<u64> = source(0);
         let runs: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
         let counter: Arc<AtomicU64> = runs.clone();
-        let view: Node = node!(|input| {
+        let view: DerivedNode<u64> = node!(|input| {
             counter.fetch_add(1, Ordering::Relaxed);
             *input.get() * 2
         });

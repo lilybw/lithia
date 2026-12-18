@@ -40,7 +40,7 @@ const NAMED: &[(&str, &str)] = &[
     ("named_source_outputs", "(pub low: u32) { emit { low: 1 } }"),
 ];
 
-/// A file with a `types!()` call and the sites it names, for the snapshot of what it defines.
+/// A file with a `types!()` call and the sub-graphs and leaves it names, for the snapshot of what it defines.
 const TYPES: &str = r#"
 lithia::types!();
 
@@ -57,6 +57,13 @@ fn make(start: u32) -> Pos {
 fn till(n: &SourceNode<u32>) -> Till {
     let till: Till = node!(|n|: u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) });
     till
+}
+
+fn count(start: u32) -> Count {
+    let count: Count = node!(start as u64);
+    let doubled: Doubled = node!(|count|: u64 { *count.get() * 2 });
+    let seen: Seen = node!(count.accessor());
+    count
 }
 "#;
 

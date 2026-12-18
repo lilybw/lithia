@@ -101,4 +101,26 @@ pub mod inner {
         let point: Point = node!(pub a: u8 = 1);
         point
     }
+
+    /// A sub-graph whose types are spelled by `self::` and `super::` paths, and whose fields are visible to
+    /// this module's parent, as written: the types' module resolves both as this module does.
+    pub fn spelled() -> Spelled {
+        let spelled: Spelled = node!(
+            pub(super) label: super::Label = super::Label("a".to_owned()),
+            pub(in crate::shapes) own: self::Own = self::Own(2),
+            kept: u8 = 3,
+        );
+        let _: u8 = *spelled.kept.get();
+        spelled
+    }
+
+    /// A value of this module, spelled `self::Own` at a field.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Own(pub u8);
+}
+
+/// Reads the fields the inner module made visible to this one.
+pub fn spelled_fields() -> (Label, inner::Own) {
+    let spelled: inner::Spelled = inner::spelled();
+    ((*spelled.label.get()).clone(), (*spelled.own.get()).clone())
 }

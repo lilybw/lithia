@@ -12,8 +12,8 @@ use syn::parse::Parser;
 
 use super::naming::pascal;
 use crate::{
-    Binding, Collision, FileSites, Form, Local, LocalKind, Mismatch, Named, Naming, NodeInput, NotFound, Placement,
-    Position, Rival, Site, collisions, file_sites, locate, module_sites,
+    Binding, Collision, FileSites, Form, Inferred, Local, LocalKind, Mismatch, Named, Naming, NodeInput, NotFound,
+    Placement, Position, Rival, Site, collisions, file_sites, locate, module_sites,
 };
 
 /// Where each `needle` in `source` starts, as a macro's span would give it.
@@ -451,6 +451,7 @@ fn leaves() {
     let n: Pos = node!(1);
     let s: Speed = node!(2);
     let e = node!(3);
+    let l: Leaf = node!(4u8);
 }
 
 mod inner {
@@ -463,27 +464,30 @@ mod inner {
 "#;
     let calls: Vec<Position> = positions(source, "node!");
     let item = |needle: &str| -> Rival { Rival::Item(first(source, needle)) };
+    let import = |needle: &str| -> Rival { Rival::Import(first(source, needle)) };
     let collision = |name: &str, site: usize, rival: Rival| -> Collision {
         Collision { name: name.to_owned(), site: calls[site], rival }
     };
-    let expected: [Collision; 5] = [
+    let expected: [Collision; 7] = [
         collision("Pos", 0, item("Pos;")),
-        collision("Velocity", 1, item("Velocity,")),
-        collision("Torque", 3, item("Torque}")),
+        collision("Velocity", 1, import("Velocity,")),
+        collision("Torque", 3, import("Torque}")),
         collision("Speed", 4, Rival::Site(calls[2])),
         collision("Pos", 7, item("Pos;")),
+        // A leaf its `let` names takes the name as a sub-graph does, but no route: `e` collides with nothing.
+        collision("Pos", 9, item("Pos;")),
+        collision("Speed", 10, Rival::Site(calls[2])),
     ];
-    // A leaf takes no name, and its annotation names a type declared elsewhere: none of `leaves` collides.
     let root: Position = first(source, "types!");
     assert_eq!(collisions(source, root.line, root.column), Ok(expected.to_vec()));
     let inner: Position = positions(source, "types!")[1];
     assert_eq!(collisions(source, inner.line, inner.column), Ok(Vec::new()));
 
-    // `types!()` defines a type for each named sub-graph whose name nothing before it takes.
+    // `types!()` defines a type for each named sub-graph or leaf whose name nothing before it takes.
     let sites: FileSites = FileSites::parse(source).expect("parses");
     let named: Vec<Position> =
         sites.named_sites(root.line, root.column).expect("found").iter().map(|site: &Site| site.position).collect();
-    assert_eq!(named, [calls[2]]);
+    assert_eq!(named, [calls[2], calls[12]]);
     let taken =
         |at: usize| -> Option<Rival> { sites.taken(&sites.locate(calls[at].line, calls[at].column).expect("a site")) };
     assert_eq!(taken(0), Some(item("Pos;")));
@@ -491,7 +495,7 @@ mod inner {
     assert_eq!(taken(2), None);
     assert_eq!(taken(5), None);
     // A `node!` reports what `types!()` does: `taken` agrees with `collisions` at every site.
-    for (at, call) in calls.iter().enumerate().take(9) {
+    for (at, call) in calls.iter().enumerate().take(13) {
         let reported: Option<Rival> =
             expected.iter().find(|collision: &&Collision| collision.site == *call).map(|c: &Collision| c.rival);
         assert_eq!(taken(at), reported, "site {at}");
@@ -763,6 +767,30 @@ mod bare {
     let found: Vec<Site> = sites("fn f() { let a = node!(1); let b = node!(x: 1); let c = node!(|a| (o) { }); }");
     let graphs: Vec<bool> = found.iter().map(|site: &Site| site.sub_graph).collect();
     assert_eq!(graphs, [false, true, true]);
+}
+
+#[test]
+fn a_leaf_is_named_only_where_its_let_names_it_and_its_tokens_are_the_files() {
+    let scratch: Scratch = Scratch(std::env::temp_dir().join(format!("lithia-parsing-leaf-{}", std::process::id())));
+    fs::create_dir_all(&scratch.0).expect("a scratch directory");
+    let path: PathBuf = scratch.0.join("leaf.rs");
+    let source: &str = "lithia::types!();\n\nfn make() {\n    let a: Bar = node!(5u32);\n    let b = node!(6u32);\n}\n";
+    fs::write(&path, source).expect("written");
+    let calls: Vec<Position> = positions(source, "node!");
+    let leaf =
+        |at: usize, tokens: &str| -> Naming { Naming::of_leaf(Some(&path), calls[at].line, calls[at].column, tokens) };
+    let named: Named = leaf(0, "5u32").named.expect("named");
+    assert_eq!((named.name.as_str(), named.declared, named.taken), ("Bar", true, None));
+    let fields: Vec<(usize, Option<String>)> =
+        named.fields.iter().map(|leaf: &Inferred| (leaf.path.len(), leaf.ty.clone())).collect();
+    assert_eq!(fields, [(0, Some("u32".to_owned()))]);
+    // An unnamed leaf, tokens that differ and no file name nothing, and fall back as any call does.
+    assert_eq!(leaf(1, "6u32"), Naming::fallback(calls[1].line, calls[1].column));
+    assert_eq!(leaf(0, "7u32"), Naming::fallback(calls[0].line, calls[0].column));
+    assert_eq!(
+        Naming::of_leaf(None, calls[0].line, calls[0].column, "5u32"),
+        Naming::fallback(calls[0].line, calls[0].column)
+    );
 }
 
 #[test]
