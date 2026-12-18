@@ -648,7 +648,8 @@ MUTATIONS: list[Mutation] = [
         "crates/macro/src/types.rs",
         "        Visibility::Inherited => quote!(pub(super)),\n",
         "        Visibility::Inherited => TokenStream::new(),\n",
-        "compile", "compile_errors",
+        # The validation crate's own `hidden` reads such a field, so none of its suites builds under this mutation.
+        "macro", "types_and_visibilities_are_spelled_for_the_types_module_inside_the_site_module",
     ),
     Mutation(
         "N33", "A `super::` path at a named site read from the types' module, where it names the wrong module",
