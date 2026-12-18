@@ -20,9 +20,11 @@ pub(super) struct Found {
     pub(super) item: Vec<String>,
     /// The item it stands in, one number for each item the walk enters.
     pub(super) scope: usize,
-    /// The name its `let` binds, if the `let`'s initializer is the call itself.
+    /// The name its `let` binds, if the `let`'s value is the call itself or ends with it.
     pub(super) bound: Option<String>,
     pub(super) named: Option<String>,
+    /// The earlier site whose `let` this one's is.
+    pub(super) shared: Option<Position>,
     pub(super) cfgs: Vec<String>,
     pub(super) tokens: String,
     pub(super) locals: Vec<Local>,
@@ -257,23 +259,32 @@ type Numbered = (Vec<String>, usize);
 pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
     found.sort_by_key(|found: &Found| found.position);
     let mut earlier: HashMap<(usize, Option<String>), Vec<Numbered>> = HashMap::new();
+    // A site that shares its `let` with an earlier one takes that one's ordinal (spec §4.3).
+    let mut ordinals: HashMap<Position, usize> = HashMap::new();
     let mut sites: Vec<Site> = Vec::with_capacity(found.len());
-    for Found { position, module, item, scope, bound: name, named, cfgs, tokens, locals } in found {
+    for Found { position, module, item, scope, bound: name, named, shared, cfgs, tokens, locals } in found {
         let before: &mut Vec<Numbered> = earlier.entry((scope, name.clone())).or_default();
-        let ordinal: usize = 1 + before
-            .iter()
-            .filter(|(other, _): &&Numbered| built_together(other, &cfgs))
-            .map(|(_, ordinal): &Numbered| *ordinal)
-            .max()
-            .unwrap_or(0);
-        before.push((cfgs.clone(), ordinal));
+        let ordinal: usize = match shared.and_then(|head: Position| ordinals.get(&head)) {
+            Some(head) => *head,
+            None => {
+                let ordinal: usize = 1 + before
+                    .iter()
+                    .filter(|(other, _): &&Numbered| built_together(other, &cfgs))
+                    .map(|(_, ordinal): &Numbered| *ordinal)
+                    .max()
+                    .unwrap_or(0);
+                before.push((cfgs.clone(), ordinal));
+                ordinal
+            }
+        };
+        ordinals.insert(position, ordinal);
         let binding: Binding = match name {
             Some(name) => Binding::Let { name, ordinal },
             None => Binding::Unbound(ordinal),
         };
         let sub_graph: bool = syn::parse_str::<NodeInput>(&tokens).is_ok_and(|input: NodeInput| input.hosted.is_some());
         let inferred: Vec<super::Inferred> = Vec::new();
-        sites.push(Site { position, module, item, binding, named, cfgs, tokens, sub_graph, locals, inferred });
+        sites.push(Site { position, module, item, binding, named, cfgs, tokens, sub_graph, locals, inferred, shared });
     }
     sites
 }
@@ -378,6 +389,8 @@ fn comparable(tokens: &str) -> String {
 pub struct Mismatch {
     /// The type the site's `let` names.
     pub name: String,
+    /// The `macro_rules!` whose body writes the call, where one does: its expansion is no site of the file.
+    pub in_macro: Option<String>,
 }
 
 /// What a `node!` call's sub-graph type is known by: its name, and its route below its module (spec §4.3).
@@ -396,22 +409,63 @@ pub struct Naming {
 pub struct Named {
     /// The type's name, `Pos`.
     pub name: String,
-    /// Whether the site's module calls `types!()`.
+    /// Whether a `types!()` defines the type: its module's, or that of the module that `include!`s its file.
     pub declared: bool,
+    /// Where `types!()` is missing, where it is.
+    pub missing: Missing,
     /// What takes the name before the site: an item the module declares, or an earlier named site.
     pub taken: Option<Rival>,
     /// What each of its fields holds, as its file says (spec §4.3).
     pub fields: Vec<super::Inferred>,
+    /// Where the site shares its `let` with an earlier one whose type differs: the first difference.
+    pub differs: Option<String>,
+}
+
+/// Where the `types!()` that would define a named site's type goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// Among the items of the site's module.
+    Module,
+    /// In the module whose `include!` of the site's file stands at this place, `file:line:column`.
+    Includer(String),
+    /// In the module that includes the site's file, which a build script wrote and no file of the package names.
+    Generated,
 }
 
 impl Naming {
     /// The naming of a site found in `sites`, the sites of its file.
     pub fn of(sites: &super::FileSites, site: &Site) -> Naming {
-        let named: Option<Named> = site.named.as_ref().map(|name: &String| Named {
-            name: name.clone(),
-            declared: sites.declares_types(&site.module),
-            taken: sites.taken(site),
-            fields: site.inferred.clone(),
+        Naming::of_in(None, sites, site)
+    }
+
+    /// The naming of a site found in `sites`, the sites of `file`: a site of the file's root that calls no
+    /// `types!()` takes its types from the module that `include!`s the file, where one does (spec §4.3).
+    pub fn of_in(file: Option<&std::path::Path>, sites: &super::FileSites, site: &Site) -> Naming {
+        let named: Option<Named> = site.named.as_ref().map(|name: &String| {
+            let mut declared: bool = sites.declares_types(&site.module);
+            let mut missing: Missing = Missing::Module;
+            if !declared
+                && site.module.is_empty()
+                && let Some(file) = file
+            {
+                match super::includer(file) {
+                    Some(includer) if includer.types => declared = true,
+                    Some(includer) => {
+                        let at: super::Position = includer.position;
+                        missing = Missing::Includer(format!("{}:{}:{}", includer.file.display(), at.line, at.column));
+                    }
+                    None if super::generated(file) => missing = Missing::Generated,
+                    None => {}
+                }
+            }
+            Named {
+                name: name.clone(),
+                declared,
+                missing,
+                taken: sites.taken(site),
+                fields: site.inferred.clone(),
+                differs: sites.differs(site),
+            }
         });
         Naming { name: site.name(), route: site.url(), named }
     }
@@ -438,33 +492,48 @@ impl Naming {
         // macro writes), and a call whose tokens differ from the site's (`include!`, a doctest's
         // shifted lines, a macro around the call that rewrote its tokens). Only the last is an error,
         // and only at a named site, whose type would otherwise go unbuilt while its `let` names it.
-        let sites: Option<std::sync::Arc<super::FileSites>> =
-            file.and_then(|file: &std::path::Path| super::file_sites(file).ok());
+        let looked: Option<(std::sync::Arc<super::FileSites>, super::Position)> = file
+            .and_then(|file: &std::path::Path| super::sites_of(file, line, column, super::Looked::Node(tokens)).ok());
         let found: Option<Site> =
-            sites.as_ref().and_then(|sites: &std::sync::Arc<super::FileSites>| sites.locate(line, column).ok());
-        match (sites, found) {
-            (Some(sites), Some(site)) if site.written_as(tokens) => Ok(Naming::of(&sites, &site)),
-            (Some(_), Some(Site { named: Some(name), sub_graph: true, .. })) => Err(Mismatch { name }),
+            looked.as_ref().and_then(|(sites, at): &(std::sync::Arc<super::FileSites>, super::Position)| {
+                sites.locate(at.line, at.column).ok()
+            });
+        if let (Some((sites, _)), None) = (&looked, &found)
+            && let Some((name, in_macro)) = sites.in_macro(line, column)
+        {
+            return Err(Mismatch { name, in_macro: Some(in_macro) });
+        }
+        match (looked, found) {
+            (Some((sites, _)), Some(site)) if site.written_as(tokens) => Ok(Naming::of_in(file, &sites, &site)),
+            (Some(_), Some(Site { named: Some(name), sub_graph: true, .. })) => Err(Mismatch { name, in_macro: None }),
             _ => Ok(Naming::fallback(line, column)),
         }
     }
 
     /// Names the leaf at `line` and `column` of `file`, whose input prints as `tokens`: the fallback, with the
-    /// type its `let` names where the file has a named leaf there of those tokens (spec §4.3).
-    pub fn of_leaf(file: Option<&std::path::Path>, line: usize, column: usize, tokens: &str) -> Naming {
-        let sites: Option<std::sync::Arc<super::FileSites>> =
-            file.and_then(|file: &std::path::Path| super::file_sites(file).ok());
+    /// type its `let` names where the file has a named leaf there of those tokens (spec §4.3); `Mismatch` where a
+    /// `macro_rules!` body names it.
+    pub fn of_leaf(
+        file: Option<&std::path::Path>,
+        line: usize,
+        column: usize,
+        tokens: &str,
+    ) -> Result<Naming, Mismatch> {
+        let looked: Option<(std::sync::Arc<super::FileSites>, super::Position)> = file
+            .and_then(|file: &std::path::Path| super::sites_of(file, line, column, super::Looked::Node(tokens)).ok());
         let mut naming: Naming = Naming::fallback(line, column);
+        let Some((sites, at)) = looked else { return Ok(naming) };
+        let Ok(site) = sites.locate(at.line, at.column) else {
+            return match sites.in_macro(line, column) {
+                Some((name, in_macro)) => Err(Mismatch { name, in_macro: Some(in_macro) }),
+                None => Ok(naming),
+            };
+        };
         // Only a named leaf has its tokens compared, so an unnamed one costs a lookup and no lexing.
-        if let Some(sites) = sites
-            && let Ok(site) = sites.locate(line, column)
-            && !site.sub_graph
-            && site.named.is_some()
-            && site.written_as(tokens)
-        {
-            naming.named = Naming::of(&sites, &site).named;
+        if !site.sub_graph && site.named.is_some() && site.written_as(tokens) {
+            naming.named = Naming::of_in(file, &sites, &site).named;
         }
-        naming
+        Ok(naming)
     }
 }
 
@@ -489,35 +558,55 @@ fn negates(cfg: &str, other: &str) -> bool {
 
 /// Each site of one module that collides with an earlier one built together with it: a sub-graph by route, a
 /// named one by name or with an item or import of its name; an unnamed site's name is no type, only its `NAME`.
-pub(super) fn collisions(sites: &[Site], declared: &[&Declared]) -> Vec<Collision> {
-    let routes: Vec<String> = sites.iter().map(Site::url).collect();
+pub(super) fn collisions(sites: &[&Site], declared: &[&Declared]) -> Vec<Collision> {
+    let routes: Vec<String> = sites.iter().map(|site: &&Site| site.url()).collect();
+    // The earlier sites of each route and each name, so a site is compared only with those that may collide.
+    let mut by_route: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut items: HashMap<&str, Vec<&Declared>> = HashMap::new();
+    for item in declared {
+        items.entry(item.name.as_str()).or_default().push(item);
+    }
     let mut collisions: Vec<Collision> = Vec::new();
     for (at, site) in sites.iter().enumerate() {
-        let together = |other: &Site| -> bool { built_together(&other.cfgs, &site.cfgs) };
+        let together = |other: usize| -> bool { built_together(&sites[other].cfgs, &site.cfgs) };
         // Only a sub-graph has a route; a leaf's `let` names its type, and nothing else names it.
-        let route: Option<Rival> = sites[..at]
-            .iter()
-            .zip(&routes)
-            .find(|(other, route): &(&Site, &String)| {
-                site.sub_graph && other.sub_graph && **route == routes[at] && together(other)
-            })
-            .map(|(other, _): (&Site, &String)| Rival::Route(other.position));
+        let route: Option<Rival> = match site.sub_graph {
+            true => by_route
+                .get(routes[at].as_str())
+                .and_then(|earlier: &Vec<usize>| earlier.iter().find(|other: &&usize| together(**other)))
+                .map(|other: &usize| Rival::Route(sites[*other].position)),
+            false => None,
+        };
+        if site.sub_graph {
+            by_route.entry(routes[at].as_str()).or_default().push(at);
+        }
+        let Some(name) = &site.named else {
+            collisions.extend(route.map(|rival: Rival| Collision {
+                name: routes[at].clone(),
+                site: site.position,
+                rival,
+            }));
+            continue;
+        };
+        let earlier: Option<Rival> = by_name
+            .get(name.as_str())
+            .and_then(|earlier: &Vec<usize>| earlier.iter().find(|other: &&usize| together(**other)))
+            .map(|other: &usize| Rival::Site(sites[*other].position));
+        by_name.entry(name.as_str()).or_default().push(at);
         if let Some(rival) = route {
             collisions.push(Collision { name: routes[at].clone(), site: site.position, rival });
             continue;
         }
-        let Some(name) = &site.named else { continue };
-        let item: Option<Rival> =
-            declared.iter().find(|item: &&&Declared| item.name == *name && built_together(&item.cfgs, &site.cfgs)).map(
+        let item: Option<Rival> = items
+            .get(name.as_str())
+            .and_then(|found: &Vec<&Declared>| {
+                found.iter().find(|item: &&&Declared| built_together(&item.cfgs, &site.cfgs))
+            })
+            .map(
                 |item: &&Declared| if item.import { Rival::Import(item.position) } else { Rival::Item(item.position) },
             );
-        let rival: Option<Rival> = item.or_else(|| {
-            sites[..at]
-                .iter()
-                .find(|other: &&Site| other.named.as_ref() == Some(name) && together(other))
-                .map(|other: &Site| Rival::Site(other.position))
-        });
-        if let Some(rival) = rival {
+        if let Some(rival) = item.or(earlier) {
             collisions.push(Collision { name: name.clone(), site: site.position, rival });
         }
     }

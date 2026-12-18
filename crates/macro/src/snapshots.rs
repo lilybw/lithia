@@ -95,7 +95,7 @@ fn expansions_match_their_snapshots() {
     let sites: lithia_parsing::FileSites = lithia_parsing::FileSites::parse(TYPES).expect("the file parses");
     let at: usize = TYPES.lines().position(|line: &str| line.contains("types!")).expect("a types!() call") + 1;
     // What `types!()` defines is items, which prettyplease prints as rustfmt would.
-    let items: syn::File = syn::parse2(crate::types::of_sites(&sites, "src/shapes.rs", at, 1)).expect("items");
+    let items: syn::File = syn::parse2(crate::types::of_sites(&sites, &[], "src/shapes.rs", at, 1)).expect("items");
     let expansion: String = prettyplease::unparse(&items);
     if !matches("types", &format!("// lithia::types!() in{TYPES}\n{expansion}"), overwrite) {
         stale.push("types");

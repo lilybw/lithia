@@ -15,13 +15,14 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
     Arm, Attribute, BinOp, Block, Expr, ExprClosure, ExprForLoop, ExprIf, ExprWhile, FnArg, GenericParam, Generics,
-    Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn, ItemImpl, ItemMod, ItemStatic, ItemTrait, Macro,
-    MacroDelimiter, Meta, Pat, Signature, Stmt, StmtMacro, Token, TraitItemConst, TraitItemFn, Type, UseTree,
+    Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn, ItemImpl, ItemMacro, ItemMod, ItemStatic, ItemTrait,
+    Macro, MacroDelimiter, Meta, Pat, Signature, Stmt, StmtMacro, Token, TraitItemConst, TraitItemFn, Type, UseTree,
 };
 
 use super::bindings::{self, Bound, BoundBy, Init, NodeShape, Region, Scopes, end, start as position};
+use super::include::{Include, Target};
 use super::naming::{self, Found};
-use super::{Call, Declared, FileSites, Local, LocalKind, NotFound, Position, infer};
+use super::{Call, Declared, FileSites, InMacro, Local, LocalKind, NotFound, Position, infer};
 use crate::{Hosted, NodeInput, ungrouped};
 
 /// Held while proc-macro2 is forced onto its fallback, which is global to the process.
@@ -74,16 +75,28 @@ fn walk(source: &str) -> Result<FileSites, NotFound> {
     let file: syn::File = syn::parse_file(source).map_err(|_: syn::Error| NotFound::Unparsed)?;
     let mut walker: Walker = Walker::default();
     walker.visit_file(&file);
-    let Walker { mut found, calls, declared, chains, locals, regions, streams, .. }: Walker = walker;
+    let Walker { mut found, calls, declared, chains, locals, regions, streams, includes, in_macros, modules, .. }: Walker =
+        walker;
     // A type declared in an item's body is in scope in all of it, before its declaration too, so a
     // site's locals are read once the whole file is walked.
     for site in &mut found {
         let chain: &[usize] = chains.get(&site.scope).map_or(&[], Vec::as_slice);
         site.locals = chain.iter().filter_map(|scope: &usize| locals.get(scope)).flatten().cloned().collect();
     }
-    let mut sites: FileSites = FileSites { sites: naming::number(found), calls, declared, scopes: regions };
+    let mut sites: FileSites = FileSites {
+        sites: naming::number(found),
+        calls,
+        declared,
+        scopes: regions,
+        includes,
+        in_macros,
+        modules,
+        collided: HashMap::new(),
+    };
     // What a named site's fields hold is read while its tokens still carry their positions.
     infer::fill(&mut sites, &streams);
+    // Each module's collisions are found once, so a call's lookup costs no more as the file grows.
+    sites.collided = sites.all_collisions();
     Ok(sites)
 }
 
@@ -174,11 +187,85 @@ fn parameters(generics: &Generics, owner: &str) -> Vec<Local> {
         .collect()
 }
 
-/// A `let` whose initializer is a `node!` call, waiting for the walk to reach the call.
+/// A `let` whose value is a `node!` call, or the calls its branches end with, waiting for the walk to reach them.
 struct Pending {
-    position: Position,
+    /// Where each call starts.
+    positions: Vec<Position>,
     name: String,
     named: Option<String>,
+    /// The first of its calls the walk reached, whose type the others share (spec §4.3).
+    head: Option<Position>,
+}
+
+/// Where each `node!` call starts that `expr` may end with: the call itself, or those its branches, arms and
+/// blocks end with, `if c { node!(…) } else { node!(…) }`.
+fn tails(expr: &Expr) -> Vec<Position> {
+    match ungrouped(expr) {
+        Expr::Macro(call) if naming::macro_of(&call.mac.path) == Some("node") => vec![path_start(&call.mac.path)],
+        Expr::Paren(paren) => tails(&paren.expr),
+        Expr::Block(block) => block_tails(&block.block),
+        Expr::Unsafe(block) => block_tails(&block.block),
+        Expr::If(branches) => {
+            let mut found: Vec<Position> = block_tails(&branches.then_branch);
+            if let Some((_, otherwise)) = &branches.else_branch {
+                found.extend(tails(otherwise));
+            }
+            found
+        }
+        Expr::Match(choice) => choice.arms.iter().flat_map(|arm: &Arm| tails(&arm.body)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `tails` of the value a block ends with.
+fn block_tails(block: &Block) -> Vec<Position> {
+    match block.stmts.last() {
+        Some(Stmt::Expr(expr, None)) => tails(expr),
+        Some(Stmt::Macro(call)) if call.semi_token.is_none() && naming::macro_of(&call.mac.path) == Some("node") => {
+            vec![path_start(&call.mac.path)]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The `node!` calls a `macro_rules!` body writes under a `let` that names a type, `let p: Pos = node!(…)` or
+/// `let p: $name = node!(…)`: where each call's path starts, and the type as written.
+fn named_in_body(tokens: &TokenStream, found: &mut Vec<(Position, String)>) {
+    let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let word = |at: usize, text: &str| -> bool { matches!(trees.get(at), Some(TokenTree::Ident(i)) if i == text) };
+    let punct = |at: usize, c: char| -> bool { matches!(trees.get(at), Some(TokenTree::Punct(p)) if p.as_char() == c) };
+    for at in 0..trees.len() {
+        if let TokenTree::Group(group) = &trees[at] {
+            named_in_body(&group.stream(), found);
+        }
+        if !word(at, "let") {
+            continue;
+        }
+        let mut next: usize = at + 1 + usize::from(word(at + 1, "mut"));
+        if !matches!(trees.get(next), Some(TokenTree::Ident(_))) || !punct(next + 1, ':') {
+            continue;
+        }
+        next += 2;
+        let named: String = match (trees.get(next), trees.get(next + 1)) {
+            (Some(TokenTree::Punct(dollar)), Some(TokenTree::Ident(name))) if dollar.as_char() == '$' => {
+                next += 2;
+                format!("${name}")
+            }
+            (Some(TokenTree::Ident(name)), _) => {
+                next += 1;
+                name.to_string()
+            }
+            _ => continue,
+        };
+        if !punct(next, '=') {
+            continue;
+        }
+        if let Some(call) = raw_call(&trees, next + 1)
+            && naming::lithia_macro(call.leading, &call.path) == Some("node")
+        {
+            found.push((call.position, named));
+        }
+    }
 }
 
 /// A macro call found in tokens that do not parse: its path, its tokens, and where the walk goes on.
@@ -203,7 +290,7 @@ fn path_sep(trees: &[TokenTree], at: usize) -> bool {
     colon(at) == Some(Spacing::Joint) && colon(at + 1).is_some()
 }
 
-/// The macro call that starts at `at` in `trees`, `path!(…)`; `macro_rules!` yields its name and no tokens.
+/// The macro call that starts at `at` in `trees`, `path!(…)`; `macro_rules! name { … }` yields its name and body.
 fn raw_call(trees: &[TokenTree], at: usize) -> Option<RawCall> {
     let leading: bool = path_sep(trees, at);
     let mut next: usize = if leading { at + 2 } else { at };
@@ -221,7 +308,15 @@ fn raw_call(trees: &[TokenTree], at: usize) -> Option<RawCall> {
     }
     let start: Position = position(trees[at].span());
     if !leading && path == ["macro_rules"] {
-        let tokens: TokenStream = TokenStream::new();
+        // `macro_rules! name { … }`: its name, then its body, which the walk reads only for the named `let`s in it.
+        let tokens: TokenStream = match (trees.get(next + 1), trees.get(next + 2)) {
+            (Some(TokenTree::Ident(name)), Some(TokenTree::Group(body))) => {
+                let mut tokens: TokenStream = TokenStream::from(TokenTree::Ident(name.clone()));
+                tokens.extend([TokenTree::Group(body.clone())]);
+                tokens
+            }
+            _ => TokenStream::new(),
+        };
         return Some(RawCall { position: start, span: trees[at].span(), leading, path, tokens, next: next + 3 });
     }
     match trees.get(next + 1) {
@@ -248,7 +343,8 @@ struct Walker {
     chain: Vec<usize>,
     /// The item the walk is in, as messages name it: `fn make`.
     owner: String,
-    bound: Option<Pending>,
+    /// The `let`s around the walk whose `node!` calls it has yet to reach, innermost last.
+    bound: Vec<Pending>,
     found: Vec<Found>,
     calls: Vec<Call>,
     declared: Vec<Declared>,
@@ -264,6 +360,12 @@ struct Walker {
     transparent: HashSet<Position>,
     /// Each named site's tokens, by its position, whose fields are read once the walk is done.
     streams: HashMap<Position, TokenStream>,
+    /// The `include!` items among each module's (spec §4.3).
+    includes: Vec<Include>,
+    /// The `node!` calls `macro_rules!` bodies write under a `let` that names a type.
+    in_macros: Vec<InMacro>,
+    /// Each inline module's path, outermost first.
+    modules: Vec<Vec<String>>,
 }
 
 impl Walker {
@@ -395,6 +497,10 @@ impl Walker {
     /// encloses; a call of another macro whose path ends in `node` is none of lithia's.
     fn call(&mut self, leading: bool, path: &[String], at: Position, span: Span, tokens: &TokenStream) {
         if !leading && path == ["macro_rules"] {
+            let mut trees: proc_macro2::token_stream::IntoIter = tokens.clone().into_iter();
+            if let (Some(TokenTree::Ident(name)), Some(TokenTree::Group(body))) = (trees.next(), trees.next()) {
+                self.macro_rules(&name.to_string(), &body.stream());
+            }
             return;
         }
         let (begin, after): (Position, Position) = (position(span), end(span));
@@ -419,10 +525,16 @@ impl Walker {
 
     /// Records the `node!` call at `position`, bound if the `let` around it waits for it.
     fn site(&mut self, position: Position, tokens: &TokenStream) {
-        let bound: Option<Pending> = self.bound.take_if(|bound: &mut Pending| bound.position == position);
-        let (bound, named): (Option<String>, Option<String>) = match bound {
-            Some(Pending { name, named, .. }) => (Some(name), named),
-            None => (None, None),
+        let pending: Option<&mut Pending> =
+            self.bound.iter_mut().rev().find(|bound: &&mut Pending| bound.positions.contains(&position));
+        let (bound, named, shared): (Option<String>, Option<String>, Option<Position>) = match pending {
+            Some(pending) => {
+                pending.positions.retain(|other: &Position| *other != position);
+                let shared: Option<Position> = pending.head;
+                pending.head = pending.head.or(Some(position));
+                (Some(pending.name.clone()), pending.named.clone(), shared)
+            }
+            None => (None, None, None),
         };
         if named.is_some() {
             self.streams.insert(position, tokens.clone());
@@ -434,10 +546,21 @@ impl Walker {
             scope: self.scope,
             bound,
             named,
+            shared,
             cfgs: self.cfgs.clone(),
             tokens: tokens.to_string(),
             locals: Vec::new(),
         });
+    }
+
+    /// Records the `node!` calls the body of `macro_rules! name` writes under a `let` that names a type: they
+    /// stand where the file has no call, and no `types!()` can read what the macro expands to (spec §4.3).
+    fn macro_rules(&mut self, name: &str, body: &TokenStream) {
+        let mut found: Vec<(Position, String)> = Vec::new();
+        named_in_body(body, &mut found);
+        for (position, named) in found {
+            self.in_macros.push(InMacro { position, named, macro_name: name.to_owned() });
+        }
     }
 
     /// Walks a macro's tokens: as statements, as expressions, or else token by token.
@@ -510,8 +633,18 @@ impl Walker {
         }
     }
 
-    /// Records a type an item's body declares, which a type defined at module level cannot name.
+    /// Records a type an item's body declares or imports, which a type defined at module level cannot name.
     fn declare_local(&mut self, item: &Item) {
+        if let Item::Use(import) = item {
+            let mut names: Vec<&Ident> = Vec::new();
+            use_names(&import.tree, None, &mut names);
+            for name in names {
+                let local: Local =
+                    Local { name: name.unraw().to_string(), kind: LocalKind::Import, owner: self.owner.clone() };
+                self.locals.entry(self.scope).or_default().push(local);
+            }
+            return;
+        }
         let ident: &Ident = match item {
             Item::Struct(item) => &item.ident,
             Item::Enum(item) => &item.ident,
@@ -571,6 +704,12 @@ impl<'ast> Visit<'ast> for Walker {
     fn visit_item(&mut self, item: &'ast Item) {
         if self.depth == 0 {
             self.declare(item);
+            if let Item::Macro(call) = item
+                && let Some(target) = Target::of(&call.mac)
+            {
+                let at: Position = path_start(&call.mac.path);
+                self.includes.push(Include { module: self.module.clone(), position: at, target });
+            }
         } else {
             self.declare_local(item);
         }
@@ -580,12 +719,22 @@ impl<'ast> Visit<'ast> for Walker {
         }
     }
 
+    fn visit_item_macro(&mut self, item: &'ast ItemMacro) {
+        match &item.ident {
+            Some(name) if item.mac.path.is_ident("macro_rules") => {
+                self.macro_rules(&name.to_string(), &item.mac.tokens)
+            }
+            _ => visit::visit_item_macro(self, item),
+        }
+    }
+
     fn visit_item_mod(&mut self, module: &'ast ItemMod) {
         let Some((_, items)): &Option<(syn::token::Brace, Vec<Item>)> = &module.content else { return };
         let (item, depth, scope, chain): (Vec<String>, usize, usize, Vec<usize>) =
             (std::mem::take(&mut self.item), self.depth, self.scope, std::mem::take(&mut self.chain));
         let cfg_count: usize = self.cfgs.len();
         self.module.push(module.ident.unraw().to_string());
+        self.modules.push(self.module.clone());
         self.cfgs.extend(cfgs(&module.attrs));
         self.depth = 0;
         self.scope = self.fresh_scope();
@@ -699,16 +848,28 @@ impl<'ast> Visit<'ast> for Walker {
     }
 
     fn visit_local(&mut self, local: &'ast syn::Local) {
+        let mut pending: bool = false;
         if let Some(init) = &local.init
-            && let Expr::Macro(call) = &*init.expr
-            && naming::macro_of(&call.mac.path) == Some("node")
             && let Some((name, ty)) = naming::binding(&local.pat)
         {
             let named: Option<String> = ty.and_then(naming::named_type);
-            self.bound = Some(Pending { position: path_start(&call.mac.path), name, named });
+            let positions: Vec<Position> = match &*init.expr {
+                Expr::Macro(call) if naming::macro_of(&call.mac.path) == Some("node") => {
+                    vec![path_start(&call.mac.path)]
+                }
+                // A `let` that names a type names each `node!` its value may end with (spec §4.3).
+                value if named.is_some() => tails(value),
+                _ => Vec::new(),
+            };
+            if !positions.is_empty() {
+                self.bound.push(Pending { positions, name, named, head: None });
+                pending = true;
+            }
         }
         self.marked(&local.attrs, |walker: &mut Walker| visit::visit_local(walker, local));
-        self.bound = None;
+        if pending {
+            self.bound.pop();
+        }
         // What a `let` binds is seen after it, so `let d = d.clone();` reads the `d` before it.
         let from: Position = end(local.semi_token.spans[0]);
         match bindings::simple(&local.pat) {

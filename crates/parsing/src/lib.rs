@@ -17,7 +17,7 @@ pub use hosted::{DepPath, FieldSpec, Hosted, NO_VISIBILITY, OutputSpec, PARAM};
 pub use layout::{Layout, Role, Sub, handle_type, module_name, nested_name, role_of, with_option, with_type};
 pub use parse::{Form, NodeInput, OptionArg, is_internal, ungrouped};
 pub use site::{
-    Binding, Bound, BoundBy, Collision, DEPTH, FileSites, Handle, Hop, Inferred, Init, Local, LocalKind, Mismatch,
-    Named, Naming, NodeShape, NotFound, Placement, Position, Resolution, Rival, Site, Via, built_together, collisions,
-    file_sites, locate, module_sites, pascal,
+    Binding, Bound, BoundBy, Collision, DEPTH, FileSites, Handle, Hop, Includer, Inferred, Init, Local, LocalKind,
+    Looked, Mismatch, Missing, Named, Naming, NodeShape, NotFound, Placement, Position, Resolution, Rival, Site, Via,
+    built_together, collisions, file_sites, generated, included, includer, locate, module_sites, pascal, sites_of,
 };

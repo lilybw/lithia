@@ -495,6 +495,16 @@ pub(super) fn expand_fields(
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
     let mut errors: Option<syn::Error> = None;
+    // The fields written with a named type, `m: other::Size = made`: that type is what the field holds, not a
+    // node's value's (spec §4.3).
+    let held: Vec<String> = match target {
+        Target::Named { fields: Some(inferred), .. } => inferred
+            .iter()
+            .filter(|found: &&Inferred| found.path.len() == 1 && found.named)
+            .map(|found: &Inferred| found.path[0].clone())
+            .collect(),
+        _ => Vec::new(),
+    };
     let lets: Vec<TokenStream> = fields
         .iter()
         .map(|field: &FieldSpec| -> TokenStream {
@@ -541,6 +551,10 @@ pub(super) fn expand_fields(
                 (Some(handle), Some((_, None))) => {
                     let made: TokenStream = owned(at, quote_spanned!(at=> ::lithia::node!(#form)));
                     quote_spanned!(at=> let #name: #handle = #made;)
+                }
+                (Some(_), None) if held.contains(&name.unraw().to_string()) => {
+                    let made: TokenStream = owned(at, quote_spanned!(at=> ::lithia::node!(#form)));
+                    quote_spanned!(at=> let #name = #made;)
                 }
                 // A typed field's node holds its type, whatever node its form makes; a mismatch points at its value.
                 (Some(ty), None) => {

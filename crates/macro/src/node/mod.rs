@@ -15,8 +15,8 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type, Visibility};
 
 pub(crate) use lithia_parsing::NodeInput;
 use lithia_parsing::{
-    DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Named, Naming, OutputSpec, PARAM, Position, Rival,
-    Role, Sub, handle_type, is_internal, module_name, nested_name, role_of, ungrouped, with_option, with_type,
+    DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Missing, Named, Naming, OutputSpec, PARAM, Position,
+    Rival, Role, Sub, handle_type, is_internal, module_name, nested_name, role_of, ungrouped, with_option, with_type,
 };
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
@@ -67,6 +67,22 @@ impl Target {
 /// The message for a named site whose module does not call `types!()`, after the name and what it names.
 const NO_TYPES: &str = "type, which `lithia::types!()` defines for its module; add `lithia::types!();` to this module";
 
+/// Why a named site's tokens are not its file's: a macro rewrote them, or a `macro_rules!` body writes the call.
+fn mismatch(Mismatch { name, in_macro }: Mismatch, what: &str) -> String {
+    match in_macro {
+        Some(rules) => format!(
+            "`{name}` cannot name this {what}: it stands in the body of `macro_rules! {rules}`, which \
+             `lithia::types!()` does not read; write the `let` that names the type, and its `node!`, where the macro \
+             is called, among its input, or leave the `let` unannotated"
+        ),
+        None => format!(
+            "`{name}` cannot name this {what}: its tokens are not those its file has here, as where a macro around \
+             the call rewrites them, so `lithia::types!()` cannot define its type; write the call where no macro \
+             rewrites it, or leave its `let` unannotated"
+        ),
+    }
+}
+
 /// The module `types!()` defines its types in, which `pub use self::lithia_types::*;` brings into its own
 /// (spec §4.3).
 pub(crate) const TYPES_MODULE: &str = "lithia_types";
@@ -78,7 +94,7 @@ pub(crate) type NameOf = fn(&str, bool) -> Result<Naming, Mismatch>;
 /// Why `node!` refuses a named site, from what its file says: no `types!()`, or what takes its name or route
 /// before it (spec §4.3, §4.6); `what` is "sub-graph" or "node".
 fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
-    let Named { name, declared, taken, .. }: &Named = named;
+    let Named { name, declared, taken, missing, differs, .. }: &Named = named;
     let clash = |verb: &str, p: &Position| -> String {
         format!(
             "lithia generates the type `{name}` for this `node!`, whose `let` names it, and this module {verb} \
@@ -87,7 +103,19 @@ fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
         )
     };
     match (declared, taken) {
-        (false, _) => Some(format!("`{name}` names this {what}'s {NO_TYPES}")),
+        (false, _) => Some(match missing {
+            Missing::Module => format!("`{name}` names this {what}'s {NO_TYPES}"),
+            // A file `include!`d into a module takes that module's types (spec §4.3).
+            Missing::Includer(place) => format!(
+                "`{name}` names this {what}'s type, which `lithia::types!()` defines for the module that includes \
+                 this file, at {place}; add `lithia::types!();` to that module"
+            ),
+            Missing::Generated => format!(
+                "`{name}` names this {what}'s type, which `lithia::types!()` defines for the module that includes \
+                 this file; add `lithia::types!();` to that module, or to this file"
+            ),
+        }),
+        (true, None) if differs.is_some() => differs.clone(),
         (true, Some(Rival::Item(p))) => Some(clash("declares", p)),
         (true, Some(Rival::Import(p))) => Some(clash("imports", p)),
         (true, Some(Rival::Site(p))) => Some(format!(
@@ -114,14 +142,8 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf) -> syn::Result<T
         return Ok(Target::Local(naming.clone()));
     }
     let at: Span = Span::call_site();
-    let naming: Naming = name(&input.tokens, false).map_err(|Mismatch { name }: Mismatch| {
-        let message: String = format!(
-            "`{name}` cannot name this sub-graph: its tokens are not those its file has here, as where a macro \
-             around the call rewrites them, so `lithia::types!()` cannot define its type; write the call where no \
-             macro rewrites it, or leave its `let` unannotated"
-        );
-        syn::Error::new(at, message)
-    })?;
+    let naming: Naming =
+        name(&input.tokens, false).map_err(|why: Mismatch| syn::Error::new(at, mismatch(why, "sub-graph")))?;
     let Some(named) = &naming.named else { return Ok(Target::Local(naming)) };
     if let Some(message) = refusal(named, &naming.route, "sub-graph") {
         return Err(syn::Error::new(at, message));
@@ -135,7 +157,11 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf) -> syn::Result<T
 /// Checks a leaf its `let` names, `let b: Bar = node!(5u32)`, by what its file says: its module defines the
 /// type, nothing else takes its name, and its value says its type (spec §4.3, §4.6).
 fn named_leaf(input: &NodeInput, form: &Form<'_>, name: NameOf) -> syn::Result<()> {
-    let Ok(Naming { named: Some(named), route, .. }) = name(&input.tokens, true) else { return Ok(()) };
+    let Naming { named, route, .. }: Naming = match name(&input.tokens, true) {
+        Ok(naming) => naming,
+        Err(why) => return Err(syn::Error::new(Span::call_site(), mismatch(why, "node"))),
+    };
+    let Some(named) = named else { return Ok(()) };
     if let Some(message) = refusal(&named, &route, "node") {
         return Err(syn::Error::new(Span::call_site(), message));
     }
@@ -346,7 +372,14 @@ pub(crate) fn fixed_naming(_: &str, _: bool) -> Result<Naming, Mismatch> {
 /// The naming tests give a call a `let` names `Pos`, in a module whose `types!()` defines it.
 #[cfg(test)]
 pub(crate) fn named_naming(_: &str, _: bool) -> Result<Naming, Mismatch> {
-    let named: Named = Named { name: "Pos".to_owned(), declared: true, taken: None, fields: Vec::new() };
+    let named: Named = Named {
+        name: "Pos".to_owned(),
+        declared: true,
+        missing: Missing::Module,
+        taken: None,
+        fields: Vec::new(),
+        differs: None,
+    };
     Ok(Naming { name: "Pos".to_owned(), route: "make/pos".to_owned(), named: Some(named) })
 }
 

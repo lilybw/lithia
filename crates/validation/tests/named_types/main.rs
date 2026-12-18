@@ -9,8 +9,13 @@
 #![deny(warnings)]
 
 mod board;
+mod branches;
+mod foreign;
+mod included;
 mod inferred;
 mod leaves;
+mod library;
+mod runtime;
 mod shapes;
 
 use lithia::{Accessor, DerivedNode, Generated, Ref, Setter, SourceNode, Status, node};
@@ -228,4 +233,89 @@ async fn a_field_holds_a_cast_or_a_named_leaf_given_by_name() {
     // The field holds a clone of the leaf it was given a reference to: the same node.
     given.set(8);
     assert_eq!(*held.get(), 8);
+}
+
+#[lithia::test]
+async fn one_named_let_over_several_node_calls_builds_one_type() {
+    let (wide, narrow): (branches::Pick, branches::Pick) = (branches::pick(true), branches::pick(false));
+    let choices: Vec<branches::Choice> = (0..3).map(branches::choose).collect();
+    let (high, low): (branches::Level, branches::Level) = (branches::level(true), branches::level(false));
+    lithia::flush().await;
+    assert_eq!((*wide.w.get(), *narrow.w.get(), *high.get(), *low.get()), (10, 1, 9, 1));
+    let heights: Vec<u32> = choices.iter().map(|choice: &branches::Choice| *choice.h.get()).collect();
+    assert_eq!(heights, [3, 6, 10]);
+    // Every branch is the one site its `let` names: one name, one route.
+    assert_eq!((route(&wide), route(&narrow)), ("named_types::branches/pick/pick", "named_types::branches/pick/pick"));
+    let routes: Vec<&str> = choices.iter().map(route).collect();
+    assert_eq!(routes, ["named_types::branches/choose/choice"; 3]);
+}
+
+#[lithia::test]
+async fn a_field_holds_a_named_type_of_another_module_by_its_path() {
+    let holds: foreign::Holds = foreign::holds();
+    let up: foreign::inner::Up = foreign::inner::up();
+    lithia::flush().await;
+    let (m, w, l): (&foreign::other::Elsewhere, &foreign::other::Elsewhere, &foreign::other::Level) =
+        (&holds.m, &holds.w, &holds.l);
+    let k: &SourceNode<u16> = &holds.k;
+    assert_eq!((*m.a.get(), *w.a.get(), *l.get(), *k.get(), *up.m.a.get()), (1, 2, 3, 3, 4));
+    // The view holds the other module's type in the same kind.
+    let view: foreign::Holds<Accessor> = holds.accessor();
+    let inner: &foreign::other::Elsewhere<Accessor> = &view.m;
+    let level: &Accessor<u16> = &view.l;
+    assert_eq!((*inner.a.get(), *level.get()), (1, 3));
+    holds.setter().w.a.set(5);
+    lithia::flush().await;
+    assert_eq!(*holds.w.a.get(), 5);
+}
+
+#[lithia::test]
+async fn named_types_live_in_collections_tasks_and_threads() {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    let rows: Vec<runtime::Row> = runtime::rows(3);
+    lithia::flush().await;
+    let routes: Vec<&str> = rows.iter().map(route).collect();
+    assert_eq!(routes, ["named_types::runtime/rows/row"; 3]);
+    let map: HashMap<String, runtime::Row> =
+        rows.into_iter().map(|row: runtime::Row| (format!("r{}", row.x.get()), row)).collect();
+    assert_eq!(*map["r2"].y.get(), 20);
+    let moved: runtime::Row = map["r1"].clone();
+    let task: tokio::task::JoinHandle<u32> = tokio::spawn(async move {
+        moved.x.set(5);
+        lithia::flush().await;
+        *moved.y.get()
+    });
+    assert_eq!(task.await.expect("the task ends"), 50);
+    let view: Arc<runtime::Row<Accessor>> = Arc::new(map["r2"].accessor());
+    let other: Arc<runtime::Row<Accessor>> = Arc::clone(&view);
+    let read: u32 = std::thread::spawn(move || *other.x.get()).join().expect("the thread ends");
+    assert_eq!(read, 2);
+    let held: Vec<(u8, Option<runtime::Row>)> = vec![(1, Some(map["r0"].clone())), (2, None)];
+    assert_eq!(*held[0].1.as_ref().expect("held").y.get(), 0);
+}
+
+/// The type nested three deep, by its path.
+fn deepest(inner: &runtime::outer::mid::Inner) -> u8 {
+    *inner.d.get()
+}
+
+#[lithia::test]
+async fn types_nested_three_deep_are_written_by_their_paths() {
+    let outer: runtime::Outer = runtime::tree();
+    lithia::flush().await;
+    let c: &SourceNode<u8> = &outer.mid.inner.c;
+    let lo: &DerivedNode<u8> = &outer.mid.split.lo;
+    assert_eq!((*c.get(), deepest(&outer.mid.inner), *lo.get()), (3, 4, 0));
+    let view: runtime::Outer<Accessor> = outer.accessor();
+    let inner: &runtime::outer::mid::Inner<Accessor> = &view.mid.inner;
+    assert_eq!(*inner.c.get(), 3);
+    let set: runtime::outer::mid::Inner<Setter> = outer.setter().mid.inner;
+    set.c.set(7);
+    lithia::flush().await;
+    assert_eq!(deepest(&outer.mid.inner), 8);
+    let names: [&str; 4] = [outer.name(), outer.mid.name(), outer.mid.inner.name(), outer.mid.split.name()];
+    assert_eq!(names, ["Outer", "outer::Mid", "outer::mid::Inner", "outer::mid::Split"]);
+    assert_eq!(outer.mid.inner.url(), "named_types::runtime/tree/outer/mid/inner");
 }
