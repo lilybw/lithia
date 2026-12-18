@@ -3,7 +3,8 @@
 
 //! `lithia::types!()`: the types of a module's named sub-graphs and leaves, read from its file (spec §3.7, §4.3).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use proc_macro2::{Literal, Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote};
@@ -13,8 +14,8 @@ use syn::visit_mut::{self, VisitMut};
 use syn::{Ident, Type, Visibility};
 
 use lithia_parsing::{
-    Collision, FileSites, Handle, Inferred, Layout, Local, LocalKind, NodeInput, NotFound, Placement, Position, Rival,
-    Role, Site, Sub, built_together, file_sites, module_name, nested_name,
+    Collision, FileSites, Handle, Inferred, Layout, Local, LocalKind, Looked, NodeInput, NotFound, Placement, Position,
+    Rival, Role, Site, Sub, built_together, included, module_name, nested_name, sites_of,
 };
 
 use crate::node::TYPES_MODULE;
@@ -35,10 +36,20 @@ pub(crate) fn expand(input: TokenStream, file: Option<&Path>, shown: &str, line:
         return error(tree.span(), "lithia::types!() takes no input; it reads the module it stands in");
     }
     let Some(file): Option<&Path> = file else { return error(Span::call_site(), NO_FILE) };
-    match file_sites(file) {
-        Ok(sites) => of_sites(&sites, shown, line, column),
-        Err(why) => not_found(why, shown),
-    }
+    // A standalone doctest's call is found in the doc comment its code comes from (spec §4.3).
+    let (sites, at): (Arc<FileSites>, Position) = match sites_of(file, line, column, Looked::Types) {
+        Ok(found) => found,
+        Err(why) => return not_found(why, shown),
+    };
+    // The files the module `include!`s are among its items, and so are their named sites (spec §4.3).
+    let inner: Vec<(String, Arc<FileSites>)> = match sites.call_module(at.line, at.column) {
+        Ok(module) => included(file, &sites, &module)
+            .into_iter()
+            .map(|(path, sites): (PathBuf, Arc<FileSites>)| (path.display().to_string(), sites))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    of_sites(&sites, &inner, shown, at.line, at.column)
 }
 
 /// A name `types!()` defines among its module's items, for a site built under `cfgs`.
@@ -49,9 +60,15 @@ struct Defined {
     what: String,
 }
 
-/// The types of the module of the `types!()` call at `line` and `column` among `sites`, its file's,
-/// and an error for each name the module takes twice and each type it cannot define.
-pub(crate) fn of_sites(sites: &FileSites, shown: &str, line: usize, column: usize) -> TokenStream {
+/// The types of the module of the `types!()` call at `line` and `column` of `sites`, and of the files it includes,
+/// `inner`, by how messages show them; and an error for each name taken twice and each type it cannot define.
+pub(crate) fn of_sites(
+    sites: &FileSites,
+    inner: &[(String, Arc<FileSites>)],
+    shown: &str,
+    line: usize,
+    column: usize,
+) -> TokenStream {
     let at = |position: Position| -> String { format!("{shown}:{}:{}", position.line, position.column) };
     match sites.placement(line, column) {
         Ok(Placement::First) => {}
@@ -72,15 +89,24 @@ pub(crate) fn of_sites(sites: &FileSites, shown: &str, line: usize, column: usiz
             (Err(why), _) | (_, Err(why)) => return not_found(why, shown),
         };
     let mut out: TokenStream = TokenStream::new();
-    let clash = |name: &str, site: Position, verb: &str, item: Position| -> String {
-        format!(
-            "lithia::types!() generates the type `{name}` for the `node!` at {}, whose `let` names it, and this \
-             module {verb} `{name}` at {}; rename one of the two",
-            at(site),
-            at(item)
-        )
-    };
-    for Collision { name, site, rival } in &collisions {
+    // Each named site with how messages show its file: this one's, or an included one's.
+    let mut named: Vec<(Site, &str)> = named.into_iter().map(|site: Site| (site, shown)).collect();
+    let mut collisions: Vec<(Collision, &str)> =
+        collisions.into_iter().map(|collision: Collision| (collision, shown)).collect();
+    for (file, included) in inner {
+        named.extend(included.module_named(&[]).into_iter().map(|site: Site| (site, file.as_str())));
+        collisions.extend(included.module_collisions(&[]).iter().map(|c: &Collision| (c.clone(), file.as_str())));
+    }
+    for (Collision { name, site, rival }, file) in &collisions {
+        let at = |position: Position| -> String { format!("{file}:{}:{}", position.line, position.column) };
+        let clash = |name: &str, site: Position, verb: &str, item: Position| -> String {
+            format!(
+                "lithia::types!() generates the type `{name}` for the `node!` at {}, whose `let` names it, and this \
+                 module {verb} `{name}` at {}; rename one of the two",
+                at(site),
+                at(item)
+            )
+        };
         let message: String = match rival {
             Rival::Site(earlier) => {
                 format!("`{name}` names two `node!`s of this module, at {} and at {}", at(*earlier), at(*site))
@@ -107,7 +133,8 @@ pub(crate) fn of_sites(sites: &FileSites, shown: &str, line: usize, column: usiz
     let mut items: TokenStream = TokenStream::new();
     let mut impls: TokenStream = TokenStream::new();
     let mut defined: Vec<Defined> = Vec::new();
-    for site in &named {
+    for (site, file) in &named {
+        let at = |position: Position| -> String { format!("{file}:{}:{}", position.line, position.column) };
         if !site.sub_graph {
             let leaf: Option<TokenStream> = leaf(site, &at(site.position), &mut defined, &mut out);
             items.extend(leaf);
@@ -133,8 +160,8 @@ pub(crate) fn of_sites(sites: &FileSites, shown: &str, line: usize, column: usiz
             if let Some(item) = declared {
                 refusals.push(format!(
                     "`{name}` at {place} holds sub-graphs, whose types go in the module `{module}`, and this module \
-                     declares `{module}` at {}",
-                    at(item)
+                     declares `{module}` at {shown}:{}:{}",
+                    item.line, item.column
                 ));
             }
             let what: String = format!("the module of the types nested in `{name}` at {place}");
@@ -202,8 +229,10 @@ fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &mut TokenStr
     let value: TokenStream = untyped(ty.map(rebased).as_ref());
     let member: Ident = match found.map(|leaf: &Inferred| &leaf.handle) {
         Some(Handle::Named(graph)) => {
-            let graph: Ident = Ident::new(graph, Span::call_site());
-            return Some(alias(site, &ident, &kind, &quote!(#graph<#kind>)));
+            let graph: syn::Path = syn::parse_str(graph).ok()?;
+            let graph: Role = Role::Named(graph);
+            let handle: TokenStream = role_type(&graph, &kind, &TokenStream::new(), &TokenStream::new(), true);
+            return Some(alias(site, &ident, &kind, &handle));
         }
         Some(Handle::Derived) => format_ident!("Derived"),
         Some(Handle::Accessor) => format_ident!("Accessor"),
@@ -258,6 +287,7 @@ fn unnameable(site: &Site, mentions: &Mentions, name: &str, place: &str) -> Vec<
             LocalKind::Parameter => "a parameter of",
             LocalKind::SelfType => "the self type of",
             LocalKind::Item => "declared inside",
+            LocalKind::Import => "imported inside",
         };
         refusals.push(format!(
             "`{local}` is {what} `{owner}`, which `{name}` at {place} cannot name: lithia::types!() defines it \
@@ -411,14 +441,21 @@ fn supers(depth: usize) -> TokenStream {
     quote!(#(#supers)::*)
 }
 
-/// The handle type of `role` in the kind `kind`, for a node of `ty`; a named sub-graph's is its type, `Size<K>`,
-/// reached by `types`, the path to the types' module from where it is spelled.
-fn role_type(role: &Role, kind: &Ident, ty: &TokenStream, types: &TokenStream) -> TokenStream {
+/// The handle type of `role` in `kind` for a node of `ty`; a named sub-graph's is `Size<K>` by `types`, the types'
+/// module's path, or another module's by its path, written one module up where spelled `inside` the types' module.
+fn role_type(role: &Role, kind: &Ident, ty: &TokenStream, types: &TokenStream, inside: bool) -> TokenStream {
     let member: Ident = match role {
         Role::Derived => format_ident!("Derived"),
         Role::Accessor => format_ident!("Accessor"),
         Role::Source | Role::Graph(_) => format_ident!("Source"),
-        Role::Named(name) => return quote!(#types #name<#kind>),
+        Role::Named(name) if name.segments.len() == 1 => return quote!(#types #name<#kind>),
+        Role::Named(path) => {
+            let mut path: syn::Path = path.clone();
+            if inside {
+                Rebase.visit_path_mut(&mut path);
+            }
+            return quote!(#path<#kind>);
+        }
     };
     quote!(<#kind as ::lithia::Kind>::#member<#ty>)
 }
@@ -534,8 +571,8 @@ fn define(
             }
             None => {
                 let rebased_ty: Option<Type> = ty.clone().map(rebased);
-                let handle: TokenStream = role_type(role, kind, &untyped(rebased_ty.as_ref()), &here);
-                let site_type: TokenStream = role_type(role, kind, &untyped(ty.as_ref()), &types);
+                let handle: TokenStream = role_type(role, kind, &untyped(rebased_ty.as_ref()), &here, true);
+                let site_type: TokenStream = role_type(role, kind, &untyped(ty.as_ref()), &types, false);
                 (handle, site_type, format!("The sub-node `{}`.", sub_name.unraw()))
             }
         };
@@ -544,8 +581,8 @@ fn define(
         field_types.push(site_type);
     }
     let host_here: TokenStream =
-        role_type(&layout.host, kind, &rebased(layout.host_ty.clone()).to_token_stream(), &here);
-    let host: TokenStream = role_type(&layout.host, kind, &layout.host_ty.to_token_stream(), &types);
+        role_type(&layout.host, kind, &rebased(layout.host_ty.clone()).to_token_stream(), &here, true);
+    let host: TokenStream = role_type(&layout.host, kind, &layout.host_ty.to_token_stream(), &types, false);
     let name: &str = shown.rsplit("::").next().unwrap_or(shown);
     let doc: String = format!(
         "A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. \
@@ -696,6 +733,24 @@ fn impls_of(
     } else {
         TokenStream::new()
     };
+    // A host-node of `()` is never `Display`, and an impl that never applies would still conflict with the user's
+    // own (spec §4.3).
+    let display: TokenStream = if matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {
+        TokenStream::new()
+    } else {
+        quote! {
+            /// Formats the host-node's value as its handle does.
+            #cfgs
+            #generic ::core::fmt::Display for #path<#k>
+            where
+                #host: ::core::fmt::Display,
+            {
+                fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                    ::core::fmt::Display::fmt(&self.__lithia_host, f)
+                }
+            }
+        }
+    };
     let own: TokenStream = quote!(#path<::lithia::Own>);
     quote! {
         #cfgs
@@ -715,16 +770,7 @@ fn impls_of(
             }
         }
 
-        /// Formats the host-node's value as its handle does.
-        #cfgs
-        #generic ::core::fmt::Display for #path<#k>
-        where
-            #host: ::core::fmt::Display,
-        {
-            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                ::core::fmt::Display::fmt(&self.__lithia_host, f)
-            }
-        }
+        #display
 
         #cfgs
         #generic ::lithia::Generated for #path<#k> {
@@ -988,7 +1034,7 @@ mod tests {
             })
             .nth(nth)
             .expect("a call");
-        of_sites(&sites, "src/a.rs", line, column)
+        of_sites(&sites, &[], "src/a.rs", line, column)
     }
 
     #[test]
@@ -1008,7 +1054,7 @@ mod tests {
             ["lithia::types!() could not read its file, src/x.rs"]
         );
         let sites: FileSites = FileSites::parse("fn main() {}\n").expect("the file parses");
-        assert!(errors(of_sites(&sites, "src/x.rs", 1, 1))[0].contains("is not where its file has it"));
+        assert!(errors(of_sites(&sites, &[], "src/x.rs", 1, 1))[0].contains("is not where its file has it"));
         let input: TokenStream = quote!(Pos);
         assert!(errors(expand(input, Some(&absent), "src/x.rs", 1, 1))[0].contains("takes no input"));
     }
@@ -1192,5 +1238,29 @@ mod tests {
         assert_eq!(kind_param(layout("a: Vec<K> = v")), "Kind");
         assert_eq!(kind_param(layout("a: u8 = 1, b: node!(c: Kind = k)")), "K");
         assert_eq!(kind_param(layout("a: K = 1, b: node!(c: Kind = k, d: KindOf = d)")), "__LithiaKind");
+    }
+
+    #[test]
+    fn only_a_host_node_of_another_type_than_unit_is_display() {
+        let source: &str = "lithia::types!();\n\nfn a(n: SourceNode<u32>) {\n    let r: Rect = node!(w: u32 = 1);\n    \
+                            let t: Till = node!(|n|: u32 (c: u32) { emit { c: 1 }; 1 });\n    \
+                            let u: Unit = node!(|n|: () (c: u32) { emit { c: 1 }; });\n}\n";
+        let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
+        // A `Display` that never applies would still conflict with a user's own (spec §4.3).
+        let display =
+            |name: &str| -> bool { defined.contains(&format!("::core::fmt::Displayforself::lithia_types::{name}<")) };
+        assert_eq!((display("Rect"), display("Till"), display("Unit")), (false, true, false), "{defined}");
+    }
+
+    #[test]
+    fn a_field_of_another_modules_named_type_is_held_by_its_path_in_the_kind() {
+        let source: &str = "lithia::types!();\n\nmod other {\n    lithia::types!();\n    fn e() {\n        \
+                            let e: Elsewhere = node!(a: u8 = 1);\n        let l: Level = node!(2u16);\n    }\n}\n\n\
+                            fn h(m: other::Elsewhere) {\n    let h: Holds = node!(m: m, s: super::x::Y = y(), l: other::Level = l());\n}\n";
+        let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
+        // In the types' module a path is written one module up; `other` reaches it through the module's glob.
+        assert!(defined.contains("pub(super)m:other::Elsewhere<K>,"), "{defined}");
+        assert!(defined.contains("pub(super)l:<Kas::lithia::Kind>::Source<u16>,"), "{defined}");
+        assert!(defined.contains("pub(super)s:<Kas::lithia::Kind>::Source<super::super::x::Y>,"), "{defined}");
     }
 }

@@ -448,7 +448,7 @@ MUTATIONS: list[Mutation] = [
         "    fn visit_expr_mut(&mut self, expr: &mut Expr) {\n        match expr {\n",
         "    fn visit_expr_mut(&mut self, expr: &mut Expr) {\n        if self.read(expr).is_some() {\n"
         "            return self.operand(expr);\n        }\n        match expr {\n",
-        "compile", "compile_errors",
+        "macro", "reads_are_dereferenced_where_a_ref_cannot_stand",
     ),
     Mutation(
         "N4", "A closure parameter named like a dependency not shadowing it, so the closure's own `count.get() + 1` "
@@ -496,8 +496,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N10", "Unnamed sites compared by their PascalCase names, which collide where Rust's items do not",
         "crates/parsing/src/site/naming.rs",
-        "let routes: Vec<String> = sites.iter().map(Site::url).collect();",
-        "let routes: Vec<String> = sites.iter().map(Site::name).collect();",
+        "let routes: Vec<String> = sites.iter().map(|site: &&Site| site.url()).collect();",
+        "let routes: Vec<String> = sites.iter().map(|site: &&Site| site.name()).collect();",
         "parsing", "unnamed_sites_collide_by_route_and_named_ones_by_name",
     ),
     Mutation(
@@ -632,8 +632,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N30", "A leaf its `let` names taking no name, so an item or import of its name is hidden, not reported",
         "crates/parsing/src/site/mod.rs",
-        "site.module == module && (site.sub_graph || site.named.is_some())",
-        "site.module == module && site.sub_graph",
+        "site.module == module && site.shared.is_none() && (site.sub_graph || site.named.is_some())",
+        "site.module == module && site.shared.is_none() && site.sub_graph",
         "parsing", "collisions_name_both_places",
     ),
     Mutation(
@@ -648,7 +648,8 @@ MUTATIONS: list[Mutation] = [
         "crates/macro/src/types.rs",
         "        Visibility::Inherited => quote!(pub(super)),\n",
         "        Visibility::Inherited => TokenStream::new(),\n",
-        "compile", "compile_errors",
+        # The validation crate's own `hidden` reads such a field, so none of its suites builds under this mutation.
+        "macro", "types_and_visibilities_are_spelled_for_the_types_module_inside_the_site_module",
     ),
     Mutation(
         "N33", "A `super::` path at a named site read from the types' module, where it names the wrong module",
@@ -656,6 +657,106 @@ MUTATIONS: list[Mutation] = [
         "            } else if first.ident == \"super\" {\n",
         "            } else if false {\n",
         "compile", "compile_errors",
+    ),
+    Mutation(
+        "N34", "Each named `node!` finds its module's collisions again, so naming a module's sites costs the square "
+        "of their number", "crates/parsing/src/site/mod.rs",
+        "        self.module_collisions(&site.module)\n            .iter()\n",
+        "        let owned: Vec<Site> = self.typed(&site.module).into_iter().cloned().collect();\n"
+        "        let refs: Vec<&Site> = owned.iter().collect();\n"
+        "        naming::collisions(&refs, &self.declared_in(&site.module))\n            .iter()\n",
+        "cost", "naming_a_modules_sites_costs_in_proportion_to_their_number",
+    ),
+    Mutation(
+        "N35", "A branch of a named `let` counted as another binding of its name, so it takes another route",
+        "crates/parsing/src/site/naming.rs",
+        "        let ordinal: usize = match shared.and_then(|head: Position| ordinals.get(&head)) {\n",
+        "        let ordinal: usize = match None::<&usize> {\n",
+        "parsing", "one_named_let_over_several_calls_names_them_alike",
+    ),
+    Mutation(
+        "N36", "The `node!`s of one named `let` compared without their fields' types",
+        "crates/parsing/src/site/alike.rs",
+        "        if ty_a != ty_b {\n",
+        "        if false {\n",
+        "parsing", "the_calls_of_one_named_let_that_differ_name_both_and_the_first_difference",
+    ),
+    Mutation(
+        "N37", "A `use` in a function's body not counted among the names its site cannot name",
+        "crates/parsing/src/site/walk.rs",
+        "        if let Item::Use(import) = item {\n",
+        "        if let (false, Item::Use(import)) = (true, item) {\n",
+        "parsing", "a_use_in_a_functions_body_is_a_name_its_site_cannot_name",
+    ),
+    Mutation(
+        "N38", "An earlier field written `inner: node!(…)` not read as one that holds a sub-graph",
+        "crates/parsing/src/site/infer.rs",
+        "        Init::Node(NodeShape::Value { value, kept: false }) => holds_graph(value),\n",
+        "        Init::Node(NodeShape::Value { value: _, kept: false }) => false,\n",
+        "parsing", "every_reason_a_field_says_too_little_names_the_value_and_the_fix",
+    ),
+    Mutation(
+        "N39", "A named `let` in a `macro_rules!` body not reported, so its call falls back unnamed",
+        "crates/parsing/src/site/naming.rs",
+        "            && let Some((name, in_macro)) = sites.in_macro(line, column)\n        {\n            return Err(",
+        "            && let Some((name, in_macro)) = None::<(String, String)>\n        {\n            return Err(",
+        "parsing", "a_named_let_in_a_macro_rules_body_names_no_site_and_says_where_it_stands",
+    ),
+    Mutation(
+        "N40", "A module's `include!`d files not followed, so `types!()` defines none of their named types",
+        "crates/parsing/src/site/include.rs",
+        "        follow(&path, &inner, &[], seen, found);\n        found.push((path, inner));\n",
+        "        let _: (PathBuf, std::sync::Arc<FileSites>) = (path, inner);\n",
+        "parsing", "a_modules_included_files_are_followed_and_name_their_includer",
+    ),
+    Mutation(
+        "N41", "A named site of an included file not finding the file that includes it, nor its `types!()`",
+        "crates/parsing/src/site/include.rs",
+        "            if include.target.resolve(&candidate).is_some_and(|path: PathBuf| canonical(&path) == wanted) {\n",
+        "            if false {\n",
+        "parsing", "a_modules_included_files_are_followed_and_name_their_includer",
+    ),
+    Mutation(
+        "N42", "A standalone doctest's hidden lines read with their `# `, so its code does not parse",
+        "crates/parsing/src/site/doctest.rs",
+        "                hidden(&text[cut..])\n",
+        "                text[cut..].to_owned()\n",
+        "parsing", "a_standalone_doctests_calls_are_found_in_the_doc_comment_its_code_comes_from",
+    ),
+    Mutation(
+        "N43", "A standalone doctest's calls looked for at rustdoc's positions in the file, where none stands",
+        "crates/parsing/src/site/doctest.rs",
+        "        Some(offset) => in_doctest(file, offset, line, column, call),\n",
+        "        Some(_) => file_sites(file).map(|sites: Arc<FileSites>| (sites, at)),\n",
+        "doc", "",
+    ),
+    Mutation(
+        "N44", "`Display` generated for a host-node of `()`, which a user's own `Display` then conflicts with",
+        "crates/macro/src/types.rs",
+        "    let display: TokenStream = if matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {\n",
+        "    let display: TokenStream = if false {\n",
+        "macro", "only_a_host_node_of_another_type_than_unit_is_display",
+    ),
+    Mutation(
+        "N45", "A named type's path through the file's inline modules not followed, so the field takes it for a value",
+        "crates/parsing/src/site/infer.rs",
+        "        if !self.sites.has_module(&module) {\n",
+        "        if true {\n",
+        "parsing", "a_named_type_of_an_inline_module_is_held_by_its_path",
+    ),
+    Mutation(
+        "N46", "Following past eight bindings names the last binding followed, not the field's value",
+        "crates/parsing/src/site/infer.rs",
+        "            let origin: &str = if origin.is_empty() { name } else { &origin };\n",
+        "            let origin: &str = if origin.is_empty() { name } else { name };\n",
+        "parsing", "every_reason_a_field_says_too_little_names_the_value_and_the_fix",
+    ),
+    Mutation(
+        "N47", "A `node!` of a value of a written type that is no handle read as saying nothing",
+        "crates/parsing/src/site/infer.rs",
+        "                Says::Typed(ty, _) if explicit => Says::Node(Handle::Source, Ok(ty)),\n",
+        "                Says::Typed(ty, _) if explicit && false => Says::Node(Handle::Source, Ok(ty)),\n",
+        "parsing", "every_reason_a_field_says_too_little_names_the_value_and_the_fix",
     ),
     Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
@@ -738,6 +839,8 @@ SUITES: dict[str, list[str]] = {
     "compile": ["-p", "lithia-validation", "--test", "compile"],
     "macro": ["-p", "lithia-macro", "--lib"],
     "parsing": ["-p", "lithia-parsing", "--lib"],
+    "cost": ["-p", "lithia-parsing", "--test", "cost"],
+    "doc": ["-p", "lithia-validation", "--doc"],
     "named": ["-p", "lithia-validation", "--test", "named_types"],
 }
 

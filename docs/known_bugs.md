@@ -11,7 +11,9 @@ cycle or overlapping generations keep alive until they are scoped, disposed or d
 
 ## Reproduced, not yet fixed
 
-None.
+- clippy's `zero_prefixed_literal` warns at a field given the literal `0` under a written type,
+  `node!(w: u32 = 0)`, "this is a decimal constant", where the field's value is `0` alone; under
+  `#![deny(warnings)]` it fails the build. Its value written `0u32` or another number is passed by.
 
 ## Seen in testing
 

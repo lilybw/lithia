@@ -12,8 +12,8 @@ use syn::parse::Parser;
 
 use super::naming::pascal;
 use crate::{
-    Binding, Collision, FileSites, Form, Inferred, Local, LocalKind, Mismatch, Named, Naming, NodeInput, NotFound,
-    Placement, Position, Rival, Site, collisions, file_sites, locate, module_sites,
+    Binding, Collision, FileSites, Form, Inferred, Local, LocalKind, Mismatch, Missing, Named, Naming, NodeInput,
+    NotFound, Placement, Position, Rival, Site, collisions, file_sites, locate, module_sites,
 };
 
 /// Where each `needle` in `source` starts, as a macro's span would give it.
@@ -755,7 +755,14 @@ mod bare {
         naming.named.map(|named: Named| Named { fields: Vec::new(), ..named })
     };
     let expect = |name: &str, declared: bool, taken: Option<Rival>| -> Option<Named> {
-        Some(Named { name: name.to_owned(), declared, taken, fields: Vec::new() })
+        Some(Named {
+            name: name.to_owned(),
+            declared,
+            missing: Missing::Module,
+            taken,
+            fields: Vec::new(),
+            differs: None,
+        })
     };
     assert_eq!(named(0, "x: u32 = 0"), expect("Pos", true, None));
     assert_eq!(named(1, "y: u32 = 1"), expect("Pos", true, Some(Rival::Site(calls[0]))));
@@ -763,7 +770,7 @@ mod bare {
     assert_eq!(named(3, "x: u32 = 0"), expect("Pos", false, None));
     // A named site whose tokens differ is refused rather than built unnamed, which its `let` would refuse.
     let differ: Result<Naming, Mismatch> = Naming::of_call(Some(&path), calls[0].line, calls[0].column, "x: u32 = 9");
-    assert_eq!(differ, Err(Mismatch { name: "Pos".to_owned() }));
+    assert_eq!(differ, Err(Mismatch { name: "Pos".to_owned(), in_macro: None }));
     let found: Vec<Site> = sites("fn f() { let a = node!(1); let b = node!(x: 1); let c = node!(|a| (o) { }); }");
     let graphs: Vec<bool> = found.iter().map(|site: &Site| site.sub_graph).collect();
     assert_eq!(graphs, [false, true, true]);
@@ -777,8 +784,9 @@ fn a_leaf_is_named_only_where_its_let_names_it_and_its_tokens_are_the_files() {
     let source: &str = "lithia::types!();\n\nfn make() {\n    let a: Bar = node!(5u32);\n    let b = node!(6u32);\n}\n";
     fs::write(&path, source).expect("written");
     let calls: Vec<Position> = positions(source, "node!");
-    let leaf =
-        |at: usize, tokens: &str| -> Naming { Naming::of_leaf(Some(&path), calls[at].line, calls[at].column, tokens) };
+    let leaf = |at: usize, tokens: &str| -> Naming {
+        Naming::of_leaf(Some(&path), calls[at].line, calls[at].column, tokens).expect("no macro writes it")
+    };
     let named: Named = leaf(0, "5u32").named.expect("named");
     assert_eq!((named.name.as_str(), named.declared, named.taken), ("Bar", true, None));
     let fields: Vec<(usize, Option<String>)> =
@@ -789,7 +797,7 @@ fn a_leaf_is_named_only_where_its_let_names_it_and_its_tokens_are_the_files() {
     assert_eq!(leaf(0, "7u32"), Naming::fallback(calls[0].line, calls[0].column));
     assert_eq!(
         Naming::of_leaf(None, calls[0].line, calls[0].column, "5u32"),
-        Naming::fallback(calls[0].line, calls[0].column)
+        Ok(Naming::fallback(calls[0].line, calls[0].column))
     );
 }
 

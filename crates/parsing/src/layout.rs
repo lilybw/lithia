@@ -21,8 +21,9 @@ pub enum Role {
     Accessor,
     /// A nested sub-graph, a named type of its own; the tokens of the `node!` input that makes it.
     Graph(TokenStream),
-    /// A named sub-graph bound elsewhere, `Size<K>`, by its type's name (spec §4.3).
-    Named(Ident),
+    /// A named sub-graph bound elsewhere, `Size<K>`, by its type's path from the site's module, `Size` or
+    /// `other::Size` (spec §4.3).
+    Named(syn::Path),
 }
 
 /// One sub-node of a sub-graph: an output, or a field of a node of fields.
@@ -120,11 +121,12 @@ impl Layout {
                     Handle::Derived => Role::Derived,
                     Handle::Accessor => Role::Accessor,
                     Handle::Named(name) => Role::Named(
-                        syn::parse_str::<Ident>(name)
-                            .unwrap_or_else(|_: syn::Error| Ident::new_raw(name, Span::call_site())),
+                        syn::parse_str::<syn::Path>(name)
+                            .unwrap_or_else(|_: syn::Error| syn::Path::from(Ident::new_raw(name, Span::call_site()))),
                     ),
                 };
-                if sub.ty.is_none() {
+                // A named type written at the field says its handle's value type, which takes its place.
+                if sub.ty.is_none() || found.named {
                     sub.ty = found.ty.as_deref().and_then(|ty: &str| syn::parse_str::<Type>(ty).ok());
                 }
                 sub.error.clone_from(&found.error);

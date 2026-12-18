@@ -114,16 +114,6 @@ for self::lithia_types::__lithia_Pos__Size_Inner<K> {
             .finish_non_exhaustive()
     }
 }
-/// Formats the host-node's value as its handle does.
-impl<K: ::lithia::Kind> ::core::fmt::Display
-for self::lithia_types::__lithia_Pos__Size_Inner<K>
-where
-    <K as ::lithia::Kind>::Source<()>: ::core::fmt::Display,
-{
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        ::core::fmt::Display::fmt(&self.__lithia_host, f)
-    }
-}
 impl<K: ::lithia::Kind> ::lithia::Generated
 for self::lithia_types::__lithia_Pos__Size_Inner<K> {
     const NAME: &'static str = "pos::size::Inner";
@@ -410,16 +400,6 @@ for self::lithia_types::__lithia_Pos__Size<K> {
         f.debug_struct("pos::Size")
             .field("host", &self.__lithia_host)
             .finish_non_exhaustive()
-    }
-}
-/// Formats the host-node's value as its handle does.
-impl<K: ::lithia::Kind> ::core::fmt::Display
-for self::lithia_types::__lithia_Pos__Size<K>
-where
-    <K as ::lithia::Kind>::Source<()>: ::core::fmt::Display,
-{
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        ::core::fmt::Display::fmt(&self.__lithia_host, f)
     }
 }
 impl<K: ::lithia::Kind> ::lithia::Generated
@@ -930,15 +910,6 @@ impl<K: ::lithia::Kind> ::core::clone::Clone for self::lithia_types::Pos<K> {
 impl<K: ::lithia::Kind> ::core::fmt::Debug for self::lithia_types::Pos<K> {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Pos").field("host", &self.__lithia_host).finish_non_exhaustive()
-    }
-}
-/// Formats the host-node's value as its handle does.
-impl<K: ::lithia::Kind> ::core::fmt::Display for self::lithia_types::Pos<K>
-where
-    <K as ::lithia::Kind>::Source<()>: ::core::fmt::Display,
-{
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        ::core::fmt::Display::fmt(&self.__lithia_host, f)
     }
 }
 impl<K: ::lithia::Kind> ::lithia::Generated for self::lithia_types::Pos<K> {

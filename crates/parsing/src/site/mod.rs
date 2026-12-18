@@ -4,22 +4,30 @@
 //! Where each `node!` call stands in its file, read from its text: the module, item and binding that
 //! name its types, and what the names it uses are bound to (spec §3.7, §4.3).
 
+mod alike;
 mod bindings;
 mod cache;
+mod doctest;
+mod include;
 mod infer;
 mod naming;
+#[cfg(test)]
+mod places;
 #[cfg(test)]
 mod resolving;
 #[cfg(test)]
 mod tests;
 mod walk;
 
+use std::collections::HashMap;
 use std::fmt;
 
 pub use bindings::{Bound, BoundBy, DEPTH, Hop, Init, NodeShape, Resolution, Via};
 pub use cache::file_sites;
+pub use doctest::{Call as Looked, sites_of};
+pub use include::{Includer, generated, included, includer};
 pub use infer::{Handle, Inferred};
-pub use naming::{Mismatch, Named, Naming, built_together, pascal};
+pub use naming::{Mismatch, Missing, Named, Naming, built_together, pascal};
 
 /// A position in a file, counted from 1 in lines and in characters, as `proc_macro::Span` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -69,6 +77,9 @@ pub struct Site {
     /// For a named sub-graph, what each of its fields holds, and for a named leaf, its node, under an empty
     /// path, as the file says at the field or value or where its value is bound (spec §4.3).
     pub inferred: Vec<Inferred>,
+    /// The earlier site whose `let` this one's is, as the branches of `let p: Pos = if c { node!(…) } else
+    /// { node!(…) }`: it shares that site's name, route and type (spec §4.3).
+    pub shared: Option<Position>,
 }
 
 /// A name an enclosing item brings into a site's scope: a generic parameter, `Self`, or a type
@@ -92,6 +103,8 @@ pub enum LocalKind {
     SelfType,
     /// A type the item's body declares.
     Item,
+    /// A name a `use` in the item's body brings in.
+    Import,
 }
 
 /// What else takes a colliding site's name or route.
@@ -171,6 +184,17 @@ struct Declared {
     import: bool,
 }
 
+/// A `node!` call a `macro_rules!` body writes under a `let` that names a type, which no `types!()` can read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InMacro {
+    /// Where the call's path starts.
+    position: Position,
+    /// The type as written, `Pos` or `$name`.
+    named: String,
+    /// The macro's name.
+    macro_name: String,
+}
+
 /// The sites of one file and its `types!()` calls, as owned data.
 #[derive(Debug)]
 pub struct FileSites {
@@ -178,6 +202,12 @@ pub struct FileSites {
     calls: Vec<Call>,
     declared: Vec<Declared>,
     scopes: bindings::Scopes,
+    includes: Vec<include::Include>,
+    in_macros: Vec<InMacro>,
+    /// Each inline module's path, outermost first.
+    modules: Vec<Vec<String>>,
+    /// The collisions of each module that has sites, found once.
+    collided: HashMap<Vec<String>, Vec<Collision>>,
 }
 
 impl FileSites {
@@ -232,20 +262,67 @@ impl FileSites {
     /// a call that makes a sub-graph takes a route, and one its `let` names a name.
     pub fn collisions(&self, line: usize, column: usize) -> Result<Vec<Collision>, NotFound> {
         let module: &[String] = self.module_at(line, column)?;
-        Ok(naming::collisions(&self.typed(module), &self.declared_in(module)))
+        Ok(self.module_collisions(module).to_vec())
     }
 
     /// The named sites of the module of the `types!()` call at `line` and `column` that it defines a
     /// type for: each sub-graph or leaf its `let` names that collides with nothing before it, in order.
     pub fn named_sites(&self, line: usize, column: usize) -> Result<Vec<Site>, NotFound> {
         let module: &[String] = self.module_at(line, column)?;
-        let typed: Vec<Site> = self.typed(module);
-        let taken: Vec<Position> = naming::collisions(&typed, &self.declared_in(module))
+        Ok(self.module_named(module))
+    }
+
+    /// The named sites of `module` that its `types!()` defines a type for, as `named_sites` finds them; a site
+    /// that shares its `let` with an earlier one takes that one's type.
+    pub fn module_named(&self, module: &[String]) -> Vec<Site> {
+        let collisions: &[Collision] = self.module_collisions(module);
+        let free = |site: &&Site| -> bool {
+            site.module == module
+                && site.named.is_some()
+                && site.shared.is_none()
+                && !collisions.iter().any(|collision: &Collision| collision.site == site.position)
+        };
+        self.sites.iter().filter(free).cloned().collect()
+    }
+
+    /// The collisions of `module`, found once when the file is read.
+    pub fn module_collisions(&self, module: &[String]) -> &[Collision] {
+        self.collided.get(module).map_or(&[], Vec::as_slice)
+    }
+
+    /// The collisions of every module of the file that has sites.
+    fn all_collisions(&self) -> HashMap<Vec<String>, Vec<Collision>> {
+        let mut modules: Vec<&Vec<String>> = self.sites.iter().map(|site: &Site| &site.module).collect();
+        modules.sort();
+        modules.dedup();
+        modules
+            .into_iter()
+            .map(|module: &Vec<String>| {
+                (module.clone(), naming::collisions(&self.typed(module), &self.declared_in(module)))
+            })
+            .collect()
+    }
+
+    /// Where the named `let` the site `site` shares with an earlier site makes another type than that one's: the
+    /// first difference, naming both sites; `None` where they agree or `site` shares no `let` (spec §4.3).
+    pub fn differs(&self, site: &Site) -> Option<String> {
+        let head: &Site = self.sites.iter().find(|other: &&Site| Some(other.position) == site.shared)?;
+        alike::difference(head, site)
+    }
+
+    /// The type a `macro_rules!` body names at `line` and `column`, where it writes a `node!` under a `let` that
+    /// names one, and the macro's name.
+    pub fn in_macro(&self, line: usize, column: usize) -> Option<(String, String)> {
+        let at: Position = Position { line, column };
+        self.in_macros
             .iter()
-            .map(|collision: &Collision| collision.site)
-            .collect();
-        let free = |site: &&Site| -> bool { site.named.is_some() && !taken.contains(&site.position) };
-        Ok(typed.iter().filter(free).cloned().collect())
+            .find(|found: &&InMacro| found.position == at)
+            .map(|found: &InMacro| (found.named.clone(), found.macro_name.clone()))
+    }
+
+    /// Whether `module` is an inline module of the file, or its root.
+    pub fn has_module(&self, module: &[String]) -> bool {
+        module.is_empty() || self.modules.iter().any(|known: &Vec<String>| known == module)
     }
 
     /// Where the `types!()` call at `line` and `column` stands: first among its module's items, inside
@@ -280,22 +357,34 @@ impl FileSites {
         Ok(found.map(|declared: &Declared| declared.position))
     }
 
+    /// The module of the `types!()` call at `line` and `column`, outermost first.
+    pub fn call_module(&self, line: usize, column: usize) -> Result<Vec<String>, NotFound> {
+        self.module_at(line, column).map(<[String]>::to_vec)
+    }
+
     /// Whether `module` calls `types!()` among its items, which defines the types its named sites take.
     pub fn declares_types(&self, module: &[String]) -> bool {
         self.calls.iter().any(|call: &Call| call.module == module && call.depth == 0)
     }
 
     /// What `site` collides with, as `collisions` reports it: an item or import of its module or an
-    /// earlier named site of its name, or an earlier site of its route.
+    /// earlier named site of its name, or an earlier site of its route; a site that shares its `let` with an
+    /// earlier one, what that one collides with.
     pub fn taken(&self, site: &Site) -> Option<Rival> {
-        let collisions: Vec<Collision> = naming::collisions(&self.typed(&site.module), &self.declared_in(&site.module));
-        collisions.into_iter().find(|collision: &Collision| collision.site == site.position).map(|c: Collision| c.rival)
+        let position: Position = site.shared.unwrap_or(site.position);
+        self.module_collisions(&site.module)
+            .iter()
+            .find(|collision: &&Collision| collision.site == position)
+            .map(|collision: &Collision| collision.rival)
     }
 
-    /// The sites of `module` that take a route or a name: each sub-graph, and each leaf its `let` names.
-    fn typed(&self, module: &[String]) -> Vec<Site> {
-        let typed = |site: &&Site| -> bool { site.module == module && (site.sub_graph || site.named.is_some()) };
-        self.sites.iter().filter(typed).cloned().collect()
+    /// The sites of `module` that take a route or a name: each sub-graph, and each leaf its `let` names; a site
+    /// that shares its `let` with an earlier one takes nothing of its own.
+    fn typed(&self, module: &[String]) -> Vec<&Site> {
+        let typed = |site: &&Site| -> bool {
+            site.module == module && site.shared.is_none() && (site.sub_graph || site.named.is_some())
+        };
+        self.sites.iter().filter(typed).collect()
     }
 
     /// The names `module` declares in the type namespace.

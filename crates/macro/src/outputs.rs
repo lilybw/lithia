@@ -134,7 +134,7 @@ fn expanded(input: &str, name: crate::node::NameOf) -> Result<String, String> {
 #[test]
 fn a_named_site_is_refused_where_it_cannot_be_built_named() {
     fn mismatched(_: &str, _: bool) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
-        Err(lithia_parsing::Mismatch { name: "Pos".to_owned() })
+        Err(lithia_parsing::Mismatch { name: "Pos".to_owned(), in_macro: None })
     }
     // Tokens that are not the file's: built unnamed, it would not be the `Pos` its `let` names.
     let refused: String = expanded("x: u32 = 1", mismatched).expect_err("refused");
