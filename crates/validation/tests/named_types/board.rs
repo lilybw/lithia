@@ -3,7 +3,7 @@
 
 //! Another module, which names the types of `shapes` in its signatures.
 
-use lithia::{Accessor, DerivedNode, Kind, Setter, SourceNode, Unsettable};
+use lithia::{Accessor, DTO, DerivedNode, Kind, Setter, SourceNode, Unsettable};
 
 use crate::leaves::Bar;
 use crate::shapes::{Pos, Rect, rect};
@@ -38,4 +38,9 @@ pub fn size() -> crate::shapes::rect::Size {
 /// A named leaf's read-only view, `leaves::Bar<Accessor>`, from another module.
 pub fn bar_of(bar: &Bar<Accessor>) -> u32 {
     *bar.get()
+}
+
+/// The values of a position, a nested type and a named leaf by the `DTO` kind, each its sub-node's value.
+pub fn values(pos: &Pos<DTO>, size: &rect::Size<DTO>, bar: Bar<DTO>) -> [u32; 6] {
+    [pos.x, pos.y, pos.seen, size.w, size.h, bar]
 }

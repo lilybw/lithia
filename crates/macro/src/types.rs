@@ -245,7 +245,8 @@ fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &mut TokenStr
 fn alias(site: &Site, ident: &Ident, kind: &Ident, handle: &TokenStream) -> TokenStream {
     let cfgs: TokenStream = cfgs_of(site);
     let doc: String = format!(
-        "A named node's handle, as its `node!` makes it; `{ident}<Accessor>` and `{ident}<Setter>` are its views."
+        "A named node's handle, as its `node!` makes it; `{ident}<Accessor>` and `{ident}<Setter>` are its views, \
+         and `{ident}<DTO>` its value."
     );
     // A bound on an alias's parameter is not enforced, so `K` has none: `Kind`'s path is checked where it is used.
     quote! {
@@ -586,7 +587,7 @@ fn define(
     let name: &str = shown.rsplit("::").next().unwrap_or(shown);
     let doc: String = format!(
         "A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. \
-         `{name}<Accessor>` and `{name}<Setter>` are its views."
+         `{name}<Accessor>` and `{name}<Setter>` are its views, and `{name}<DTO>` holds its sub-nodes' values."
     );
     // A nested type is defined beside the outer one, so the types it spells resolve as the site's do, and is
     // named in its module by a re-export (spec §4.3).
@@ -752,9 +753,14 @@ fn impls_of(
         }
     };
     let own: TokenStream = quote!(#path<::lithia::Own>);
+    // A kind may hold values, `DTO`, so the type is `Clone` and `Debug` where what it holds is (spec §4.3).
     quote! {
         #cfgs
-        #generic ::core::clone::Clone for #path<#k> {
+        #generic ::core::clone::Clone for #path<#k>
+        where
+            #host: ::core::clone::Clone,
+            #(#field_types: ::core::clone::Clone,)*
+        {
             fn clone(&self) -> Self {
                 Self {
                     __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
@@ -764,7 +770,10 @@ fn impls_of(
         }
 
         #cfgs
-        #generic ::core::fmt::Debug for #path<#k> {
+        #generic ::core::fmt::Debug for #path<#k>
+        where
+            #host: ::core::fmt::Debug,
+        {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 f.debug_struct(#shown).field("host", &self.__lithia_host).finish_non_exhaustive()
             }
@@ -855,7 +864,10 @@ fn impls_of(
         {
             /// Clones the sub-graph for a body, recorded as a capture its body only reads.
             #[doc(hidden)]
-            pub fn __lithia_capture_ro(&self) -> Self {
+            pub fn __lithia_capture_ro(&self) -> Self
+            where
+                Self: ::core::clone::Clone,
+            {
                 ::lithia::__private::read_only_clone(self)
             }
 

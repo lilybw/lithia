@@ -18,7 +18,9 @@ mod library;
 mod runtime;
 mod shapes;
 
-use lithia::{Accessor, DerivedNode, Generated, Ref, Setter, SourceNode, Status, node};
+use std::any::TypeId;
+
+use lithia::{Accessor, DTO, DerivedNode, Generated, Ref, Setter, SourceNode, Status, node};
 
 use shapes::{Counter, Pos, Rect, Till};
 
@@ -43,6 +45,19 @@ async fn a_named_type_is_written_in_signatures_with_its_views() {
     let x: &SourceNode<u32> = board::x_of(&pos);
     let x_view: &Accessor<u32> = board::x_of(&view);
     assert_eq!((*x.get(), *x_view.get(), *pos.seen.get()), (4, 4, 4));
+}
+
+/// `board::values`, which reads plain values from a type with a sub-node of each role, a nested type and a leaf.
+type Values = fn(&Pos<DTO>, &shapes::rect::Size<DTO>, leaves::Bar<DTO>) -> [u32; 6];
+
+#[lithia::test]
+async fn the_dto_kind_holds_each_sub_nodes_value() {
+    let _: Values = board::values;
+    assert_eq!(TypeId::of::<leaves::Bar<DTO>>(), TypeId::of::<u32>());
+    assert_eq!(
+        (<Pos<DTO> as Generated>::NAME, <Pos<DTO> as Generated>::URL),
+        (<Pos as Generated>::NAME, <Pos as Generated>::URL)
+    );
 }
 
 #[lithia::test]

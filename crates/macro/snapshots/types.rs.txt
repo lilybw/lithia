@@ -27,7 +27,7 @@ fn count(start: u32) -> Count {
 mod lithia_types {
     #[allow(unused_imports)]
     use super::*;
-    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Inner<Accessor>` and `Inner<Setter>` are its views.
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Inner<Accessor>` and `Inner<Setter>` are its views, and `Inner<DTO>` holds its sub-nodes' values.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -36,7 +36,7 @@ mod lithia_types {
         ///The sub-node `d`.
         pub(super) d: <K as ::lithia::Kind>::Source<u8>,
     }
-    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Size<Accessor>` and `Size<Setter>` are its views.
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Size<Accessor>` and `Size<Setter>` are its views, and `Size<DTO>` holds its sub-nodes' values.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -47,7 +47,7 @@ mod lithia_types {
         ///The sub-graph `inner`.
         pub(super) inner: __lithia_Pos__Size_Inner<K>,
     }
-    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Label<Accessor>` and `Label<Setter>` are its views.
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Label<Accessor>` and `Label<Setter>` are its views, and `Label<DTO>` holds its sub-nodes' values.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -56,7 +56,7 @@ mod lithia_types {
         ///The sub-node `upper`.
         pub(super) upper: <K as ::lithia::Kind>::Derived<String>,
     }
-    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Pos<Accessor>` and `Pos<Setter>` are its views.
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Pos<Accessor>` and `Pos<Setter>` are its views, and `Pos<DTO>` holds its sub-nodes' values.
     #[allow(dead_code)]
     pub struct Pos<K: ::lithia::Kind = ::lithia::Own> {
         pub(super) __lithia_host: <K as ::lithia::Kind>::Source<()>,
@@ -81,24 +81,28 @@ mod lithia_types {
         #[doc(inline)]
         pub use super::__lithia_Pos__Label as Label;
     }
-    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Till<Accessor>` and `Till<Setter>` are its views.
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `Till<Accessor>` and `Till<Setter>` are its views, and `Till<DTO>` holds its sub-nodes' values.
     #[allow(dead_code)]
     pub struct Till<K: ::lithia::Kind = ::lithia::Own> {
         pub(super) __lithia_host: <K as ::lithia::Kind>::Derived<u64>,
         ///The sub-node `coins`.
         pub coins: <K as ::lithia::Kind>::Derived<u32>,
     }
-    ///A named node's handle, as its `node!` makes it; `Count<Accessor>` and `Count<Setter>` are its views.
+    ///A named node's handle, as its `node!` makes it; `Count<Accessor>` and `Count<Setter>` are its views, and `Count<DTO>` its value.
     pub type Count<K = ::lithia::Own> = <K as ::lithia::Kind>::Source<u64>;
-    ///A named node's handle, as its `node!` makes it; `Doubled<Accessor>` and `Doubled<Setter>` are its views.
+    ///A named node's handle, as its `node!` makes it; `Doubled<Accessor>` and `Doubled<Setter>` are its views, and `Doubled<DTO>` its value.
     pub type Doubled<K = ::lithia::Own> = <K as ::lithia::Kind>::Derived<u64>;
-    ///A named node's handle, as its `node!` makes it; `Seen<Accessor>` and `Seen<Setter>` are its views.
+    ///A named node's handle, as its `node!` makes it; `Seen<Accessor>` and `Seen<Setter>` are its views, and `Seen<DTO>` its value.
     pub type Seen<K = ::lithia::Own> = <K as ::lithia::Kind>::Accessor<u64>;
 }
 #[allow(unused_imports)]
 pub use self::lithia_types::*;
 impl<K: ::lithia::Kind> ::core::clone::Clone
-for self::lithia_types::__lithia_Pos__Size_Inner<K> {
+for self::lithia_types::__lithia_Pos__Size_Inner<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::core::clone::Clone,
+    <K as ::lithia::Kind>::Source<u8>: ::core::clone::Clone,
+{
     fn clone(&self) -> Self {
         Self {
             __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
@@ -107,7 +111,10 @@ for self::lithia_types::__lithia_Pos__Size_Inner<K> {
     }
 }
 impl<K: ::lithia::Kind> ::core::fmt::Debug
-for self::lithia_types::__lithia_Pos__Size_Inner<K> {
+for self::lithia_types::__lithia_Pos__Size_Inner<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::core::fmt::Debug,
+{
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::size::Inner")
             .field("host", &self.__lithia_host)
@@ -248,7 +255,10 @@ where
 {
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
+    pub fn __lithia_capture_ro(&self) -> Self
+    where
+        Self: ::core::clone::Clone,
+    {
         ::lithia::__private::read_only_clone(self)
     }
     /// Flags the handles a `move` body is about to take as internal.
@@ -385,7 +395,12 @@ for self::lithia_types::__lithia_Pos__Size_Inner<::lithia::Own> {
     }
 }
 impl<K: ::lithia::Kind> ::core::clone::Clone
-for self::lithia_types::__lithia_Pos__Size<K> {
+for self::lithia_types::__lithia_Pos__Size<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::core::clone::Clone,
+    <K as ::lithia::Kind>::Source<u32>: ::core::clone::Clone,
+    self::lithia_types::__lithia_Pos__Size_Inner<K>: ::core::clone::Clone,
+{
     fn clone(&self) -> Self {
         Self {
             __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
@@ -394,8 +409,10 @@ for self::lithia_types::__lithia_Pos__Size<K> {
         }
     }
 }
-impl<K: ::lithia::Kind> ::core::fmt::Debug
-for self::lithia_types::__lithia_Pos__Size<K> {
+impl<K: ::lithia::Kind> ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::core::fmt::Debug,
+{
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::Size")
             .field("host", &self.__lithia_host)
@@ -537,7 +554,10 @@ where
 {
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
+    pub fn __lithia_capture_ro(&self) -> Self
+    where
+        Self: ::core::clone::Clone,
+    {
         ::lithia::__private::read_only_clone(self)
     }
     /// Flags the handles a `move` body is about to take as internal.
@@ -673,7 +693,11 @@ for self::lithia_types::__lithia_Pos__Size<::lithia::Own> {
     }
 }
 impl<K: ::lithia::Kind> ::core::clone::Clone
-for self::lithia_types::__lithia_Pos__Label<K> {
+for self::lithia_types::__lithia_Pos__Label<K>
+where
+    <K as ::lithia::Kind>::Derived<Label>: ::core::clone::Clone,
+    <K as ::lithia::Kind>::Derived<String>: ::core::clone::Clone,
+{
     fn clone(&self) -> Self {
         Self {
             __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
@@ -681,8 +705,10 @@ for self::lithia_types::__lithia_Pos__Label<K> {
         }
     }
 }
-impl<K: ::lithia::Kind> ::core::fmt::Debug
-for self::lithia_types::__lithia_Pos__Label<K> {
+impl<K: ::lithia::Kind> ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Label<K>
+where
+    <K as ::lithia::Kind>::Derived<Label>: ::core::fmt::Debug,
+{
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::Label")
             .field("host", &self.__lithia_host)
@@ -778,7 +804,10 @@ where
 {
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
+    pub fn __lithia_capture_ro(&self) -> Self
+    where
+        Self: ::core::clone::Clone,
+    {
         ::lithia::__private::read_only_clone(self)
     }
     /// Flags the handles a `move` body is about to take as internal.
@@ -896,7 +925,14 @@ for self::lithia_types::__lithia_Pos__Label<::lithia::Own> {
         self.setter()
     }
 }
-impl<K: ::lithia::Kind> ::core::clone::Clone for self::lithia_types::Pos<K> {
+impl<K: ::lithia::Kind> ::core::clone::Clone for self::lithia_types::Pos<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::core::clone::Clone,
+    <K as ::lithia::Kind>::Source<u32>: ::core::clone::Clone,
+    <K as ::lithia::Kind>::Derived<u32>: ::core::clone::Clone,
+    self::lithia_types::__lithia_Pos__Size<K>: ::core::clone::Clone,
+    self::lithia_types::__lithia_Pos__Label<K>: ::core::clone::Clone,
+{
     fn clone(&self) -> Self {
         Self {
             __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
@@ -907,7 +943,10 @@ impl<K: ::lithia::Kind> ::core::clone::Clone for self::lithia_types::Pos<K> {
         }
     }
 }
-impl<K: ::lithia::Kind> ::core::fmt::Debug for self::lithia_types::Pos<K> {
+impl<K: ::lithia::Kind> ::core::fmt::Debug for self::lithia_types::Pos<K>
+where
+    <K as ::lithia::Kind>::Source<()>: ::core::fmt::Debug,
+{
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Pos").field("host", &self.__lithia_host).finish_non_exhaustive()
     }
@@ -1046,7 +1085,10 @@ where
 {
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
+    pub fn __lithia_capture_ro(&self) -> Self
+    where
+        Self: ::core::clone::Clone,
+    {
         ::lithia::__private::read_only_clone(self)
     }
     /// Flags the handles a `move` body is about to take as internal.
@@ -1185,7 +1227,11 @@ impl ::lithia::__private::View for self::lithia_types::Pos<::lithia::Own> {
         self.setter()
     }
 }
-impl<K: ::lithia::Kind> ::core::clone::Clone for self::lithia_types::Till<K> {
+impl<K: ::lithia::Kind> ::core::clone::Clone for self::lithia_types::Till<K>
+where
+    <K as ::lithia::Kind>::Derived<u64>: ::core::clone::Clone,
+    <K as ::lithia::Kind>::Derived<u32>: ::core::clone::Clone,
+{
     fn clone(&self) -> Self {
         Self {
             __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
@@ -1193,7 +1239,10 @@ impl<K: ::lithia::Kind> ::core::clone::Clone for self::lithia_types::Till<K> {
         }
     }
 }
-impl<K: ::lithia::Kind> ::core::fmt::Debug for self::lithia_types::Till<K> {
+impl<K: ::lithia::Kind> ::core::fmt::Debug for self::lithia_types::Till<K>
+where
+    <K as ::lithia::Kind>::Derived<u64>: ::core::fmt::Debug,
+{
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Till").field("host", &self.__lithia_host).finish_non_exhaustive()
     }
@@ -1283,7 +1332,10 @@ where
 {
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
+    pub fn __lithia_capture_ro(&self) -> Self
+    where
+        Self: ::core::clone::Clone,
+    {
         ::lithia::__private::read_only_clone(self)
     }
     /// Flags the handles a `move` body is about to take as internal.
