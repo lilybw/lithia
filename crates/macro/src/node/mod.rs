@@ -148,8 +148,9 @@ fn named_leaf(input: &NodeInput, form: &Form<'_>, name: NameOf) -> syn::Result<(
     // The error stands at the value, or at the closure's parameters or the block's `async`.
     let at: TokenStream = match form {
         Form::Derived(closure) => {
-            let (asyncness, capture, inputs): (&Option<Token![async]>, &Option<Token![move]>, _) =
-                (&closure.asyncness, &closure.capture, &closure.inputs);
+            let (asyncness, capture): (&Option<Token![async]>, &Option<Token![move]>) =
+                (&closure.asyncness, &closure.capture);
+            let inputs: &syn::punctuated::Punctuated<Pat, Token![,]> = &closure.inputs;
             let (or1, or2): (&Token![|], &Token![|]) = (&closure.inputs_begin, &closure.inputs_end);
             quote!(#asyncness #capture #or1 #inputs #or2)
         }

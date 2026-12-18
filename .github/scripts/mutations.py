@@ -648,14 +648,14 @@ MUTATIONS: list[Mutation] = [
         "crates/macro/src/types.rs",
         "        Visibility::Inherited => quote!(pub(super)),\n",
         "        Visibility::Inherited => TokenStream::new(),\n",
-        "named", "a_named_type_is_written_in_signatures_with_its_views",
+        "compile", "compile_errors",
     ),
     Mutation(
         "N33", "A `super::` path at a named site read from the types' module, where it names the wrong module",
         "crates/macro/src/types.rs",
         "            } else if first.ident == \"super\" {\n",
         "            } else if false {\n",
-        "named", "a_named_type_tells_its_name_route_and_sub_nodes",
+        "compile", "compile_errors",
     ),
     Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
