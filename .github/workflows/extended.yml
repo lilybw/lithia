@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # Slower checks: Miri, the loom models at bound 4 with and without the fast path, TLC on the largest
-# TLA+ models and the TLA+ spec mutations (not on pushes of work branches), the kept mutations, and
-# stress runs of every test binary on Linux (x86-64 and ARM) and macOS (ARM). They run on every push to
-# `nightly`, weekly, and on pull requests; a nightly commit is a release candidate for crates.io only
-# once a full run, cargo-mutants included, passes on it.
+# TLA+ models and the TLA+ spec mutations (not on pushes of work branches), the kept mutations, stress
+# runs of every test binary on Linux (x86-64 and ARM) and macOS (ARM), and the tests' coverage. They
+# run on every push to `nightly`, weekly, and on pull requests; a nightly commit is a release candidate
+# for crates.io only once a full run, cargo-mutants included, passes on it.
 name: extended
 
 on:
@@ -157,6 +157,42 @@ jobs:
           name: stress-failures-${{ matrix.os }}
           path: target/stress
           if-no-files-found: ignore
+
+  # Line, region and function coverage of the workspace's tests, per crate of lithia's own, in the step
+  # summary; compare.yml measures the README's badge the same way. Neither loom nor Miri runs here.
+  coverage:
+    name: coverage
+    if: ${{ !inputs.tlc && !inputs.mutants }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+
+      # The toolchain is rust-toolchain.toml's, with LLVM's tools for the reports.
+      - name: Install Rust and LLVM's tools
+        run: |
+          rustup toolchain install
+          rustup component add llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: The workspace's tests, instrumented
+        run: python3 .github/scripts/coverage.py --out target/coverage/summary.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: target/coverage/summary.json
+          if-no-files-found: error
 
   # The models too large for ci.yml, from counts.tsv's extended tier. Pushes of work branches leave
   # them to the pull request, whose run checks them before nightly takes the work.

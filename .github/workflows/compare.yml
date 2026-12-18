@@ -3,8 +3,8 @@
 
 # Runs crates/compare on GitHub-hosted Linux, macOS and Windows runners against the newest
 # compatible releases of the compared libraries, then commits the results and their charts to
-# docs/comparative/github-runner, and the verification badges, on the `stats` branch, which the
-# README's images and badges read. Run by
+# docs/comparative/github-runner, and the verification badges, coverage included, on the `stats` branch,
+# which the README's images and badges read. Run by
 # publish.yml after a release, or by hand. It never fails a run: a job that fails leaves the
 # previous results in place, each still naming the commit and environment it came from.
 name: compare
@@ -61,7 +61,7 @@ jobs:
     needs: run
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 100
     continue-on-error: true
     permissions:
       contents: write
@@ -76,6 +76,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: badges
+
+      # Measured as extended.yml's coverage job measures it. If either step fails, the coverage badge
+      # stays as it was and the others still update.
+      - name: Install cargo-llvm-cov
+        continue-on-error: true
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Coverage of the workspace's tests
+        id: coverage
+        continue-on-error: true
+        timeout-minutes: 60
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+        run: |
+          rustup component add llvm-tools-preview
+          python3 .github/scripts/coverage.py --out target/coverage/summary.json
 
       - uses: actions/download-artifact@v8
         with:
@@ -93,11 +111,13 @@ jobs:
           fi
 
       - name: Results, charts and badges
+        env:
+          COVERAGE: ${{ steps.coverage.outcome == 'success' && 'target/coverage/summary.json' || '' }}
         run: |
           mkdir -p stats/docs/comparative/github-runner
           if [ -d results ]; then cp -R results/. stats/docs/comparative/github-runner/; fi
           python3 .github/scripts/compare_plot.py --data stats/docs/comparative/github-runner
-          python3 .github/scripts/badges.py --out stats/docs/badges
+          python3 .github/scripts/badges.py --out stats/docs/badges ${COVERAGE:+--coverage "$COVERAGE"}
           printf '%s\n' "# stats" "" \
             "Written by \`.github/workflows/compare.yml\` on the \`nightly\` branch; edits here are overwritten." \
             "\`docs/comparative/github-runner\` holds the runners' comparison results and their charts, \`docs/badges\` the README's badges." \

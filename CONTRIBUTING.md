@@ -122,6 +122,7 @@ python3 .github/scripts/check.py full    # fmt, clippy, rustdoc, tests and loom,
 .github/scripts/stress.sh 100 50 50  # every test binary 100 times in release, 50 in debug, 50 on one core
 python3 .github/scripts/site.py snapshot --version 0.0.0 --out target/site-snapshot  # needs pandoc and npx
 python3 .github/scripts/mutants.py crates/lithia/src/api.rs  # cargo-mutants in place on a few files
+python3 .github/scripts/coverage.py  # line, region and function coverage per crate; needs cargo-llvm-cov
 python3 .github/scripts/spec_pdf.py  # reprints the spec's PDF; needs pandoc and Playwright
 python3 .github/scripts/compare_local.py --mimalloc  # this machine's set and the index in docs/comparative
 python3 tools/outline.py show crates/lithia/src --pub  # signatures and docs, no bodies
