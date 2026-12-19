@@ -50,8 +50,8 @@ inline. Against BASE, at one CPU, the merged engine runs `create` in 0.25× the 
 and `deep` with 17.6% fewer instructions ([baseline-adopted](baseline-adopted.md)).
 
 Moving on to rc.4: `mesh-create`'s trials (+49.7% instructions, one trial per node let go, quadratic in
-the mesh) and `hub-drop`'s extra allocations (a one-element `Vec` per node support lets go), recorded on
-`research/ownership/main`; the profiling report's "in" column, which names the wrong case for a function
+the mesh) and `hub-drop`'s extra allocations (a one-element `Vec` per node support lets go), recorded in
+`docs/known_bugs.md`; the profiling report's "in" column, which names the wrong case for a function
 some cases lack; and the node record's size (1 024 bytes), `research/node-size`.
 
 ## Where the rest is

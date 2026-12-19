@@ -33,6 +33,29 @@ None.
 - A node's record is 1 048 bytes with its `Arc` counts on a 64-bit target, past the 1 000 that glibc's
   allocator serves as a small request. The test that holds it to that
   (`a_node_record_stays_below_the_allocators_large_requests`, in `graph/node.rs`) is ignored.
+- Letting go of nodes that write each other through a container takes one trial deletion per node let go:
+  `mesh-create`, 16 sources bound by effects that write all the others through a captured `Vec`, runs 32
+  trials an iteration, each claiming about 17 nodes, about 2n trials of n + 1 claims, quadratic in the mesh;
+  +49.7% instructions and ≈1.49× the time at one CPU against the engine with sweeps (`8ecc78c`). Open:
+  whether one operation's falls can share a trial, why each trial lets go of one node of those it claims,
+  and option C, a count per strongly connected group (`research/ownership/experiments/counted-support.md`,
+  `research/rc3-optimizations/experiments/baseline-adopted.md`).
+- A looped node whose own handle drops starts a trial even when a looped node that counts it is anchored,
+  and the trial then keeps everything: half of `write-loop`'s trials, those of the stores whose
+  synchronizer writes back, find nothing to let go (+5.7% instructions against `8ecc78c`). Counting an
+  anchored in-neighbour as support from outside every loop would spare them
+  (`research/ownership/experiments/counted-support.md`).
+- Each node support lets go of costs one allocation more than it needs: `Change::finish` in
+  `lifetime/support.rs` hands `keep_to_end` a one-element `Vec`, `vec![me]`, +10 000 allocations (+6.3%)
+  when `hub-drop`'s 10 000 watchers go (`research/ownership/README.md`, Handed on).
+- A `move` body's dependency used only through field paths is still captured whole, as if the body might
+  write every field: `node!(move |user.id| user.name.set(…))` gets a writer edge to `id` too, so `id` and
+  the node form a support loop and letting them go takes a trial. Without `move`, the dependency is
+  classified by its paths (spec §4.2) (`research/ownership/experiments/counted-support.md`).
+- Letting go on many threads is not measured since counted support replaced the sweeps: the `let-go` rows
+  at 32 threads, where a hub's drop should wait less than a tenth of its time (the ownership round's
+  threshold 4), need a 16-core machine; rc.3's run on one timed `last-handle`, `create-source` and `clock`
+  (`docs/BENCHMARKS.md`; the command in `research/ownership/experiments/counted-support.md`).
 
 ## Gaps in verification
 

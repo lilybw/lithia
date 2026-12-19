@@ -739,7 +739,7 @@ seven, so `MCCutAsync` keeps the writer to three clock ticks: the outside write 
   a rise, a creation or a lease's end is the caller's once that operation's crossings are made, and an
   anchor added onto a rise not done waits for it; a writer's edges count from when its creation returns.
   Off in the models above `MCTrialRise` in the table,
-  which keep their counts. What it found is in `research/ownership/counted-model/README.md`.
+  which keep their counts. What it found is in `research/ownership/experiments/counted-model.md`.
 
 The engine follows `Counted` (spec §10.1): `MCTrialRise`, `MCTrialTrial`, `MCTrialWriter` and the
 `MC…Counted` models describe its lifetimes. The models without it, the `MC…Trust` ones among them, describe
@@ -890,7 +890,7 @@ handle is the caller's. Every model then keeps every property. A mark on each no
 node below it behind, lifted once nothing below lags or is marked, bounds that walk to where a cascade is
 in flight: with nothing marked a rise walks the node it raised alone, in every model (`MCHubRise` is the
 hub of the known bug in `docs/known_bugs.md`). The traces, the rules the model needed, and what the walks
-cost are in `research/ownership/counted-model/README.md`. Undoing each rule:
+cost are in `research/ownership/experiments/counted-model.md`. Undoing each rule:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
