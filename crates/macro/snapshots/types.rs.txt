@@ -559,6 +559,13 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__Size_In
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__Size_Inner {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
 impl ::lithia::__private::View for self::lithia_types::__lithia_Pos__Size_Inner {
     type Accessor = self::lithia_types::__lithia_Pos__Size_InnerAccessor;
     type Setter = self::lithia_types::__lithia_Pos__Size_InnerSetter;
@@ -702,6 +709,13 @@ for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__Size_InnerAccessor {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     const NAME: &'static str = "pos::size::Inner";
     const URL: &'static str = ::core::concat!(
@@ -797,6 +811,13 @@ impl ::lithia::Reflow for self::lithia_types::__lithia_Pos__Size_InnerSetter {
 impl ::lithia::__private::HandleId
 for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__Size_InnerSetter {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
@@ -1040,6 +1061,13 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__Size {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__Size {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
 impl ::lithia::__private::View for self::lithia_types::__lithia_Pos__Size {
     type Accessor = self::lithia_types::__lithia_Pos__SizeAccessor;
     type Setter = self::lithia_types::__lithia_Pos__SizeSetter;
@@ -1189,6 +1217,13 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__SizeAcc
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__SizeAccessor {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__SizeSetter {
     const NAME: &'static str = "pos::Size";
     const URL: &'static str = ::core::concat!(
@@ -1288,6 +1323,13 @@ impl ::lithia::Reflow for self::lithia_types::__lithia_Pos__SizeSetter {
 }
 impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__SizeSetter {
     fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__SizeSetter {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
@@ -1487,6 +1529,13 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__Label {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__Label {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
 impl ::lithia::__private::View for self::lithia_types::__lithia_Pos__Label {
     type Accessor = self::lithia_types::__lithia_Pos__LabelAccessor;
     type Setter = self::lithia_types::__lithia_Pos__LabelSetter;
@@ -1657,6 +1706,13 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__LabelAc
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__LabelAccessor {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__LabelSetter {
     const NAME: &'static str = "pos::Label";
     const URL: &'static str = ::core::concat!(
@@ -1717,6 +1773,18 @@ impl ::lithia::__private::OwnedHandle for self::lithia_types::__lithia_Pos__Labe
     type Handle = Self;
     fn __lithia_owned(self) -> Self {
         self
+    }
+}
+impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__LabelSetter {
+    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__LabelSetter {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__LabelDto {
@@ -1964,6 +2032,13 @@ impl ::lithia::__private::HandleId for self::lithia_types::Pos {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+#[allow(dead_code)]
+impl self::lithia_types::Pos {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
 impl ::lithia::__private::View for self::lithia_types::Pos {
     type Accessor = self::lithia_types::PosAccessor;
     type Setter = self::lithia_types::PosSetter;
@@ -2113,6 +2188,13 @@ impl ::lithia::__private::HandleId for self::lithia_types::PosAccessor {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+#[allow(dead_code)]
+impl self::lithia_types::PosAccessor {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
 impl ::lithia::Generated for self::lithia_types::PosSetter {
     const NAME: &'static str = "Pos";
     const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "make/pos");
@@ -2209,6 +2291,13 @@ impl ::lithia::Reflow for self::lithia_types::PosSetter {
 }
 impl ::lithia::__private::HandleId for self::lithia_types::PosSetter {
     fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::PosSetter {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
@@ -2403,6 +2492,13 @@ impl ::lithia::__private::HandleId for self::lithia_types::Till {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+#[allow(dead_code)]
+impl self::lithia_types::Till {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
 impl ::lithia::__private::View for self::lithia_types::Till {
     type Accessor = self::lithia_types::TillAccessor;
     type Setter = self::lithia_types::TillSetter;
@@ -2570,6 +2666,13 @@ impl ::lithia::__private::HandleId for self::lithia_types::TillAccessor {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+#[allow(dead_code)]
+impl self::lithia_types::TillAccessor {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
 impl ::lithia::Generated for self::lithia_types::TillSetter {
     const NAME: &'static str = "Till";
     const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "till/till");
@@ -2630,6 +2733,18 @@ impl ::lithia::__private::OwnedHandle for self::lithia_types::TillSetter {
     type Handle = Self;
     fn __lithia_owned(self) -> Self {
         self
+    }
+}
+impl ::lithia::__private::HandleId for self::lithia_types::TillSetter {
+    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::TillSetter {
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
 impl ::lithia::Generated for self::lithia_types::TillDto {

@@ -7,10 +7,10 @@ use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::ops::Deref;
+use std::ops::{Add, BitAnd, BitOr, BitXor, Deref, Div, Mul, Neg, Not, Rem, Shl, Shr, Sub};
 use std::sync::Arc;
 
-use crate::word::Word;
+use crate::word::{Word, is_word, to_bits};
 
 /// A node's value as one read saw it: it derefs to the value, and later writes leave it as it is.
 /// `let seen: Ref<u32> = count.get(); let doubled: u32 = *seen * 2;`
@@ -194,6 +194,164 @@ compared_with_ref! {
     <T> Option<T>; <T> Vec<T>;
 }
 
+/// A `Ref` of `value`, held as a read of a node of it would hold it (spec §3.3).
+/// `let fallback: Ref<String> = Ref::from("none".to_string());`
+impl<K: 'static> From<K> for Ref<K> {
+    fn from(value: K) -> Ref<K> {
+        if is_word::<K>() { Ref::word(Word::of::<K>(to_bits(&value))) } else { Ref::new(Arc::new(value)) }
+    }
+}
+
+/// A `Ref` sharing `value`'s `Arc`, or holding the value itself for a word type (spec §3.3).
+impl<K: 'static> From<Arc<K>> for Ref<K> {
+    fn from(value: Arc<K>) -> Ref<K> {
+        if is_word::<K>() { Ref::word(Word::of::<K>(to_bits(&*value))) } else { Ref::new(value) }
+    }
+}
+
+/// Iterates the value in place, as `for row in &rows.get()` does (spec §3.3).
+impl<'a, K: 'static> IntoIterator for &'a Ref<K>
+where
+    &'a K: IntoIterator,
+{
+    type Item = <&'a K as IntoIterator>::Item;
+    type IntoIter = <&'a K as IntoIterator>::IntoIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        (**self).into_iter()
+    }
+}
+
+// An operator on a `Ref` is the operator on a reference to its value, so it clones nothing and applies where
+// `&K` has it, as for the primitives; the other side is a `K`, a `&K`, a `Ref<K>` or a `&Ref<K>` (spec §3.3).
+macro_rules! operators {
+    ($($op:ident $method:ident;)*) => {$(
+        impl<K: 'static, O> $op<K> for Ref<K>
+        where
+            for<'a> &'a K: $op<K, Output = O>,
+        {
+            type Output = O;
+
+            fn $method(self, other: K) -> O {
+                (&*self).$method(other)
+            }
+        }
+
+        impl<'b, K: 'static, O> $op<&'b K> for Ref<K>
+        where
+            for<'a> &'a K: $op<&'b K, Output = O>,
+        {
+            type Output = O;
+
+            fn $method(self, other: &'b K) -> O {
+                (&*self).$method(other)
+            }
+        }
+
+        impl<K: 'static, O> $op<Ref<K>> for Ref<K>
+        where
+            for<'a, 'b> &'a K: $op<&'b K, Output = O>,
+        {
+            type Output = O;
+
+            fn $method(self, other: Ref<K>) -> O {
+                (&*self).$method(&*other)
+            }
+        }
+
+        impl<'b, K: 'static, O> $op<&'b Ref<K>> for Ref<K>
+        where
+            for<'a> &'a K: $op<&'b K, Output = O>,
+        {
+            type Output = O;
+
+            fn $method(self, other: &'b Ref<K>) -> O {
+                (&*self).$method(&**other)
+            }
+        }
+
+        impl<'s, K: 'static, O> $op<K> for &'s Ref<K>
+        where
+            &'s K: $op<K, Output = O>,
+        {
+            type Output = O;
+
+            fn $method(self, other: K) -> O {
+                (&**self).$method(other)
+            }
+        }
+
+        impl<'s, 'b, K: 'static, O> $op<&'b K> for &'s Ref<K>
+        where
+            &'s K: $op<&'b K, Output = O>,
+        {
+            type Output = O;
+
+            fn $method(self, other: &'b K) -> O {
+                (&**self).$method(other)
+            }
+        }
+
+        impl<'s, K: 'static, O> $op<Ref<K>> for &'s Ref<K>
+        where
+            for<'b> &'s K: $op<&'b K, Output = O>,
+        {
+            type Output = O;
+
+            fn $method(self, other: Ref<K>) -> O {
+                (&**self).$method(&*other)
+            }
+        }
+
+        impl<'s, 'b, K: 'static, O> $op<&'b Ref<K>> for &'s Ref<K>
+        where
+            &'s K: $op<&'b K, Output = O>,
+        {
+            type Output = O;
+
+            fn $method(self, other: &'b Ref<K>) -> O {
+                (&**self).$method(&**other)
+            }
+        }
+    )*};
+}
+
+operators! {
+    Add add; Sub sub; Mul mul; Div div; Rem rem;
+    BitAnd bitand; BitOr bitor; BitXor bitxor; Shl shl; Shr shr;
+}
+
+// `-` and `!` on a `Ref`, as on a reference to its value.
+macro_rules! unary_operators {
+    ($($op:ident $method:ident;)*) => {$(
+        impl<K: 'static, O> $op for Ref<K>
+        where
+            for<'a> &'a K: $op<Output = O>,
+        {
+            type Output = O;
+
+            fn $method(self) -> O {
+                (&*self).$method()
+            }
+        }
+
+        impl<'s, K: 'static, O> $op for &'s Ref<K>
+        where
+            &'s K: $op<Output = O>,
+        {
+            type Output = O;
+
+            fn $method(self) -> O {
+                (&**self).$method()
+            }
+        }
+    )*};
+}
+
+unary_operators! {
+    Neg neg; Not not;
+}
+
 #[cfg(test)]
 mod tests {
     use super::Ref;
@@ -267,5 +425,37 @@ mod tests {
         let not_a_number: f64 = f64::NAN;
         let nan: Ref<f64> = Ref::new(Arc::new(not_a_number));
         assert!(nan != not_a_number && not_a_number != nan && nan.partial_cmp(&0.0).is_none());
+    }
+
+    #[test]
+    fn built_from_a_value_or_an_arc_it_is_held_as_a_read_holds_it() {
+        let word: Ref<u64> = Ref::from(7u64);
+        assert!(Ref::ptr_eq(&word, &Ref::word(Word::of::<u64>(7))));
+        assert!(Ref::ptr_eq(&Ref::from(Arc::new(7u64)), &word));
+        let shared: Arc<String> = Arc::new("lithia".to_string());
+        let read: Ref<String> = Ref::from(Arc::clone(&shared));
+        assert_eq!(format!("{read:p}"), format!("{:p}", Arc::as_ptr(&shared)));
+        assert_eq!(Arc::strong_count(&shared), 2);
+        let built: Ref<String> = "lithia".to_string().into();
+        assert!(built == read && !Ref::ptr_eq(&built, &read));
+    }
+
+    #[test]
+    fn operates_and_iterates_as_a_reference_to_its_value() {
+        use std::num::Wrapping;
+        let (six, four): (Ref<u32>, Ref<u32>) = (Ref::from(6u32), Ref::from(4u32));
+        assert_eq!((six.clone() + 1, six.clone() - &four, &six * four.clone(), &six / &four), (7, 2, 24, 1));
+        assert_eq!((six.clone() % 4, &six & 3, &six | &four, six.clone() ^ &four), (2, 2, 6, 2));
+        assert_eq!((six.clone() << 1u32, &six >> 1u32, !&six, -Ref::from(-2i64)), (12, 3, !6u32, 2));
+        // A value held in its `Arc`: the operator applies to the reference, cloning nothing.
+        let wrapped: Ref<Wrapping<u8>> = Ref::from(Wrapping(250u8));
+        assert_eq!(&wrapped + Wrapping(10), Wrapping(4));
+        assert_eq!(wrapped.clone() * &wrapped, Wrapping(36));
+        let rows: Ref<Vec<u32>> = Ref::from(vec![1, 2, 3]);
+        let mut seen: Vec<u32> = Vec::new();
+        for row in &rows {
+            seen.push(*row);
+        }
+        assert_eq!(seen, *rows);
     }
 }

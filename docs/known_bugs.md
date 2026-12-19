@@ -14,6 +14,10 @@ cycle or overlapping generations keep alive until they are scoped, disposed or d
 - clippy's `zero_prefixed_literal` warns at a field given the literal `0` under a written type,
   `node!(w: u32 = 0)`, "this is a decimal constant", where the field's value is `0` alone; under
   `#![deny(warnings)]` it fails the build. Its value written `0u32` or another number is passed by.
+- A keyed node whose dependency is one output of a host-node in one run and another output of it in
+  the next is refreshed in place (spec §4.7), and its body reads the second, but a change of the
+  second does not rerun it: its parents are compared by host-node, and a refresh keeps the sub-nodes
+  the node read when it was created. A capture is compared by the output's own id and is not affected.
 
 ## Seen in testing
 

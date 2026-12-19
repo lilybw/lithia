@@ -167,6 +167,24 @@ async fn a_swapped_read_handle_reruns_the_same_node() {
     assert_eq!(*first.get(), 2);
 }
 
+/// Two outputs of one host-node are two nodes to a probe, as to whoever uses them (spec §3.7 rule 1, §4.7).
+#[lithia::test]
+async fn a_swapped_output_of_one_host_node_reruns_the_same_node() {
+    let pair = node!((low, high) { emit { low: 1u32, high: 2u32 } });
+    let use_low: SourceNode<bool> = node!(true);
+    let tick: SourceNode<u32> = node!(0);
+    let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_low| {
+        let source: SourceNode<u32> = if *use_low.get() { pair.low.clone() } else { pair.high.clone() };
+        Some(node!(|tick| *source.get() + *tick.get(), { key: 0u8 }))
+    });
+    lithia::flush().await;
+    let first: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    assert_eq!(*first.get(), 1);
+    use_low.set(false);
+    lithia::flush().await;
+    assert_eq!(*first.get(), 2);
+}
+
 #[derive(Clone, PartialEq)]
 struct Label {
     name: String,

@@ -1000,6 +1000,50 @@ MUTATIONS: list[Mutation] = [
         "\n",
         "loom", "a_word_is_read_only_once_its_stamp_is_taken",
     ),
+    Mutation(
+        "I1", "An output's id its host-node's, so two outputs of one host-node and the host-node share one",
+        "crates/lithia/src/place.rs",
+        "            Place::Output(_, cell) => cell.id,\n",
+        "            Place::Output(host, _) => host.header().id,\n",
+        "edge", "each_output_has_an_id_of_its_own_and_a_sub_graph_its_host_nodes",
+    ),
+    Mutation(
+        "I2", "A keyed probe comparing an output's handle by its host-node, so a capture of another output of it "
+        "reclaims the node unchanged", "crates/lithia/src/handles.rs",
+        "            fn __lithia_node_id(&self) -> NodeId {\n                self.node.id()\n",
+        "            fn __lithia_node_id(&self) -> NodeId {\n                self.node.header().id\n",
+        "edge", "a_swapped_output_of_one_host_node_reruns_the_same_node",
+    ),
+    Mutation(
+        "I3", "A `Ref` built from a primitive holding it in an `Arc`, so it is never `ptr_eq` to a read of it",
+        "crates/lithia/src/reference.rs",
+        "        if is_word::<K>() { Ref::word(Word::of::<K>(to_bits(&value))) } else { Ref::new(Arc::new(value)) }\n",
+        "        if false { Ref::word(Word::of::<K>(to_bits(&value))) } else { Ref::new(Arc::new(value)) }\n",
+        "lib", "built_from_a_value_or_an_arc_it_is_held_as_a_read_holds_it",
+    ),
+    Mutation(
+        "I4", "Sites compared by their `function` pointer too, so one call's site may differ from itself",
+        "crates/lithia/src/site.rs",
+        "        (self.file, self.line, self.column, self.name, self.url)\n"
+        "            == (other.file, other.line, other.column, other.name, other.url)\n",
+        "        (self.file, self.line, self.column, self.name, self.url, self.function as usize)\n"
+        "            == (other.file, other.line, other.column, other.name, other.url, other.function as usize)\n",
+        "lib", "sites_are_equal_where_their_calls_are_whatever_their_function_and_count",
+    ),
+    Mutation(
+        "I5", "A stream never saying it has ended, so `select!` polls it past its `None`",
+        "crates/lithia/src/changes.rs",
+        "    fn is_terminated(&self) -> bool {\n        self.inner.is_none()\n",
+        "    fn is_terminated(&self) -> bool {\n        false\n",
+        "edge", "a_stream_is_terminated_once_it_has_ended",
+    ),
+    Mutation(
+        "I6", "An operator between two `Ref`s taking its operands the other way round",
+        "crates/lithia/src/reference.rs",
+        "                (&*self).$method(&*other)\n",
+        "                (&*other).$method(&*self)\n",
+        "edge", "a_read_computes_iterates_and_converts_as_its_value",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

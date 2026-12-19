@@ -13,7 +13,7 @@ use tokio::runtime::Handle;
 
 use crate::Ref;
 use crate::access::sub_nodes::{SubNode, SubNodeSet};
-use crate::graph::ids::Stamp;
+use crate::graph::ids::{NodeId, Stamp};
 use crate::graph::node::{ChangeSender, NodeRef};
 use crate::options::Equals;
 use crate::sync::{AtomicBool, Mutex};
@@ -87,6 +87,8 @@ pub(crate) struct OutputCell<T: NodeValue> {
     /// For an output every run emits: its first emit lands whatever it holds, which is no value of its own.
     first: AtomicBool,
     pub(crate) index: u32,
+    /// The output's own identity, as its handles' `id()` gives it: a node to whoever uses it (spec §3.7 rule 1).
+    pub(crate) id: NodeId,
 }
 
 impl<T: NodeValue> OutputCell<T> {
@@ -253,6 +255,7 @@ pub fn output_decl<T: NodeValue>(
         emitted: AtomicBool::new(never_pending),
         first: AtomicBool::new(never_pending),
         index: out.index(),
+        id: crate::graph::ids::next_node_id(),
     };
     OutputDecl(Arc::new(cell), out.index())
 }
