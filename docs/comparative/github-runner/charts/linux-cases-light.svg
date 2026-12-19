@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="2026" viewBox="0 0 960 2026" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img">
-<title>lithia, Leptos, Dioxus and Sycamore in each case on Linux</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="2282" viewBox="0 0 960 2282" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img">
+<title>lithia, Leptos, Dioxus, Sycamore and Solid 2.0 in each case on Linux</title>
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="36.0" y="44.0" font-size="22" font-weight="600" fill="#1d1d1f" text-anchor="start">From one write until every reader has the new value</text>
-<text x="36.0" y="68.0" font-size="13" font-weight="400" fill="#6e6e73" text-anchor="start">Linux, GitHub-hosted ubuntu26 (20261129.15.1). Median of each case&#x27;s samples; the whisker spans the fastest and slowest</text>
+<text x="36.0" y="68.0" font-size="13" font-weight="400" fill="#6e6e73" text-anchor="start">Linux, GitHub-hosted ubuntu26 (20261214.36.1). Median of each case&#x27;s samples; the whisker spans the fastest and slowest</text>
 <text x="36.0" y="86.0" font-size="13" font-weight="400" fill="#6e6e73" text-anchor="start">sample. Each case has its own scale, starting at zero. Shorter is faster.</text>
 <rect x="36.0" y="108.0" width="12" height="12" rx="3" fill="#69008e"/>
 <text x="54.0" y="118.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
@@ -12,442 +12,504 @@
 <text x="242.0" y="118.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
 <rect x="318.0" y="108.0" width="12" height="12" rx="3" fill="#f47230"/>
 <text x="336.0" y="118.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<rect x="428.0" y="108.0" width="12" height="12" rx="3" fill="#4d6600"/>
+<text x="446.0" y="118.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
 <text x="36.0" y="158.0" font-size="17" font-weight="600" fill="#1d1d1f" text-anchor="start">Parallel work</text>
 <text x="36.0" y="188.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">parallel</text>
 <text x="36.0" y="208.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write a source, then read the 64 nodes that each do the same fixed CPU work on it (20 000 xorshift rounds). lithia runs them</text>
 <text x="36.0" y="224.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">on its worker threads; the others run them on the reading thread.</text>
-<line x1="106.0" y1="240.0" x2="106.0" y2="344.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="106.0" y="358.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="353.3" y1="240.0" x2="353.3" y2="344.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="353.3" y="358.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">1 ms</text>
-<line x1="600.7" y1="240.0" x2="600.7" y2="344.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="600.7" y="358.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">2 ms</text>
-<line x1="848.0" y1="240.0" x2="848.0" y2="344.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="848.0" y="358.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">3 ms</text>
+<line x1="106.0" y1="240.0" x2="106.0" y2="370.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="106.0" y="384.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="291.5" y1="240.0" x2="291.5" y2="370.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="291.5" y="384.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">1 ms</text>
+<line x1="477.0" y1="240.0" x2="477.0" y2="370.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="477.0" y="384.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">2 ms</text>
+<line x1="662.5" y1="240.0" x2="662.5" y2="370.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="662.5" y="384.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">3 ms</text>
+<line x1="848.0" y1="240.0" x2="848.0" y2="370.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="848.0" y="384.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">4 ms</text>
 <text x="36.0" y="257.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M106.0,246.0 h150.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-150.8 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="259.7" y1="253.0" x2="264.2" y2="253.0"/><line x1="259.7" y1="249.0" x2="259.7" y2="257.0"/><line x1="264.2" y1="249.0" x2="264.2" y2="257.0"/></g>
-<g><title>lithia: median 626 µs, fastest 621 µs, slowest 640 µs</title><text x="270.2" y="257.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">626 µs</text></g>
+<path d="M106.0,246.0 h133.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-133.0 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="241.6" y1="253.0" x2="274.0" y2="253.0"/><line x1="241.6" y1="249.0" x2="241.6" y2="257.0"/><line x1="274.0" y1="249.0" x2="274.0" y2="257.0"/></g>
+<g><title>lithia: median 738 µs, fastest 731 µs, slowest 905 µs</title><text x="280.0" y="257.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">738 µs</text></g>
 <text x="36.0" y="283.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M106.0,272.0 h520.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-520.9 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="630.4" y1="279.0" x2="632.1" y2="279.0"/><line x1="630.4" y1="275.0" x2="630.4" y2="283.0"/><line x1="632.1" y1="275.0" x2="632.1" y2="283.0"/></g>
-<g><title>leptos: median 2.12 ms, fastest 2.12 ms, slowest 2.13 ms</title><text x="638.1" y="283.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">2.12 ms</text></g>
+<path d="M106.0,272.0 h444.5 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-444.5 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="553.8" y1="279.0" x2="559.0" y2="279.0"/><line x1="553.8" y1="275.0" x2="553.8" y2="283.0"/><line x1="559.0" y1="275.0" x2="559.0" y2="283.0"/></g>
+<g><title>leptos: median 2.42 ms, fastest 2.41 ms, slowest 2.44 ms</title><text x="565.0" y="283.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">2.42 ms</text></g>
 <text x="36.0" y="309.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M106.0,298.0 h521.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-521.1 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="630.4" y1="305.0" x2="634.3" y2="305.0"/><line x1="630.4" y1="301.0" x2="630.4" y2="309.0"/><line x1="634.3" y1="301.0" x2="634.3" y2="309.0"/></g>
-<g><title>dioxus: median 2.12 ms, fastest 2.12 ms, slowest 2.14 ms</title><text x="640.3" y="309.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">2.12 ms</text></g>
+<path d="M106.0,298.0 h444.4 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-444.4 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="553.9" y1="305.0" x2="557.7" y2="305.0"/><line x1="553.9" y1="301.0" x2="553.9" y2="309.0"/><line x1="557.7" y1="301.0" x2="557.7" y2="309.0"/></g>
+<g><title>dioxus: median 2.42 ms, fastest 2.41 ms, slowest 2.43 ms</title><text x="563.7" y="309.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">2.42 ms</text></g>
 <text x="36.0" y="335.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M106.0,324.0 h516.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-516.1 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="625.2" y1="331.0" x2="628.6" y2="331.0"/><line x1="625.2" y1="327.0" x2="625.2" y2="335.0"/><line x1="628.6" y1="327.0" x2="628.6" y2="335.0"/></g>
-<g><title>sycamore: median 2.10 ms, fastest 2.10 ms, slowest 2.11 ms</title><text x="634.6" y="335.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">2.10 ms</text></g>
-<text x="36.0" y="396.0" font-size="17" font-weight="600" fill="#1d1d1f" text-anchor="start">Synchronous work</text>
-<text x="36.0" y="426.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">deep</text>
-<text x="36.0" y="446.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write a source, then read the end of a chain of 100 nodes.</text>
-<line x1="106.0" y1="462.0" x2="106.0" y2="566.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="106.0" y="580.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="176.0" y1="462.0" x2="176.0" y2="566.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="176.0" y="580.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">100 µs</text>
-<line x1="246.0" y1="462.0" x2="246.0" y2="566.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="246.0" y="580.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">200 µs</text>
-<line x1="316.0" y1="462.0" x2="316.0" y2="566.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="316.0" y="580.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">300 µs</text>
-<line x1="386.0" y1="462.0" x2="386.0" y2="566.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="386.0" y="580.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">400 µs</text>
-<text x="36.0" y="479.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M106.0,468.0 h21.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-21.2 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="131.1" y1="475.0" x2="131.5" y2="475.0"/><line x1="131.1" y1="471.0" x2="131.1" y2="479.0"/><line x1="131.5" y1="471.0" x2="131.5" y2="479.0"/></g>
-<g><title>lithia: median 36.0 µs, fastest 35.9 µs, slowest 36.5 µs</title><text x="137.5" y="479.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">36.0 µs</text></g>
-<text x="36.0" y="505.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M106.0,494.0 h269.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-269.7 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="378.5" y1="501.0" x2="381.0" y2="501.0"/><line x1="378.5" y1="497.0" x2="378.5" y2="505.0"/><line x1="381.0" y1="497.0" x2="381.0" y2="505.0"/></g>
-<g><title>leptos: median 391 µs, fastest 389 µs, slowest 393 µs</title><text x="387.0" y="505.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">391 µs</text></g>
-<text x="36.0" y="531.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M106.0,520.0 h27.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-27.9 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="137.7" y1="527.0" x2="139.0" y2="527.0"/><line x1="137.7" y1="523.0" x2="137.7" y2="531.0"/><line x1="139.0" y1="523.0" x2="139.0" y2="531.0"/></g>
-<g><title>dioxus: median 45.5 µs, fastest 45.3 µs, slowest 47.2 µs</title><text x="145.0" y="531.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">45.5 µs</text></g>
-<text x="36.0" y="557.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M106.0,546.0 h2.8 a2.77594792166267,2.77594792166267 0 0 1 2.77594792166267,2.77594792166267 v8.4 a2.77594792166267,2.77594792166267 0 0 1 -2.77594792166267,2.77594792166267 h-2.8 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="111.5" y1="553.0" x2="111.8" y2="553.0"/><line x1="111.5" y1="549.0" x2="111.5" y2="557.0"/><line x1="111.8" y1="549.0" x2="111.8" y2="557.0"/></g>
-<g><title>sycamore: median 7.93 µs, fastest 7.92 µs, slowest 8.22 µs</title><text x="117.8" y="557.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">7.93 µs</text></g>
-<text x="498.0" y="426.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">broad</text>
-<text x="498.0" y="446.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write a source, then read the 1 000 nodes that read it.</text>
-<line x1="568.0" y1="462.0" x2="568.0" y2="566.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="568.0" y="580.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="638.0" y1="462.0" x2="638.0" y2="566.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="638.0" y="580.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0.5 ms</text>
-<line x1="708.0" y1="462.0" x2="708.0" y2="566.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="708.0" y="580.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">1 ms</text>
-<line x1="778.0" y1="462.0" x2="778.0" y2="566.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="778.0" y="580.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">1.5 ms</text>
-<line x1="848.0" y1="462.0" x2="848.0" y2="566.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="848.0" y="580.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">2 ms</text>
-<text x="498.0" y="479.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M568.0,468.0 h34.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-34.9 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="606.8" y1="475.0" x2="607.5" y2="475.0"/><line x1="606.8" y1="471.0" x2="606.8" y2="479.0"/><line x1="607.5" y1="471.0" x2="607.5" y2="479.0"/></g>
-<g><title>lithia: median 278 µs, fastest 277 µs, slowest 282 µs</title><text x="613.5" y="479.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">278 µs</text></g>
-<text x="498.0" y="505.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M568.0,494.0 h260.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-260.9 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="832.8" y1="501.0" x2="842.2" y2="501.0"/><line x1="832.8" y1="497.0" x2="832.8" y2="505.0"/><line x1="842.2" y1="497.0" x2="842.2" y2="505.0"/></g>
-<g><title>leptos: median 1.89 ms, fastest 1.89 ms, slowest 1.96 ms</title><text x="848.2" y="505.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">1.89 ms</text></g>
-<text x="498.0" y="531.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M568.0,520.0 h91.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-91.0 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="658.4" y1="527.0" x2="665.3" y2="527.0"/><line x1="658.4" y1="523.0" x2="658.4" y2="531.0"/><line x1="665.3" y1="523.0" x2="665.3" y2="531.0"/></g>
-<g><title>dioxus: median 679 µs, fastest 645 µs, slowest 695 µs</title><text x="671.3" y="531.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">679 µs</text></g>
-<text x="498.0" y="557.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M568.0,546.0 h54.6 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-54.6 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="625.3" y1="553.0" x2="628.2" y2="553.0"/><line x1="625.3" y1="549.0" x2="625.3" y2="557.0"/><line x1="628.2" y1="549.0" x2="628.2" y2="557.0"/></g>
-<g><title>sycamore: median 419 µs, fastest 409 µs, slowest 430 µs</title><text x="634.2" y="557.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">419 µs</text></g>
-<text x="36.0" y="620.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">diamonds</text>
-<text x="36.0" y="640.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write a source, then read the end of 10 diamonds in a row.</text>
-<line x1="106.0" y1="656.0" x2="106.0" y2="760.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="106.0" y="774.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="199.3" y1="656.0" x2="199.3" y2="760.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="199.3" y="774.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">200 µs</text>
-<line x1="292.7" y1="656.0" x2="292.7" y2="760.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="292.7" y="774.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">400 µs</text>
-<line x1="386.0" y1="656.0" x2="386.0" y2="760.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="386.0" y="774.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">600 µs</text>
-<text x="36.0" y="673.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M106.0,662.0 h3.2 a3.2481062091503268,3.2481062091503268 0 0 1 3.2481062091503268,3.2481062091503268 v7.5 a3.2481062091503268,3.2481062091503268 0 0 1 -3.2481062091503268,3.2481062091503268 h-3.2 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="112.5" y1="669.0" x2="112.6" y2="669.0"/><line x1="112.5" y1="665.0" x2="112.5" y2="673.0"/><line x1="112.6" y1="665.0" x2="112.6" y2="673.0"/></g>
-<g><title>lithia: median 13.9 µs, fastest 13.9 µs, slowest 14.1 µs</title><text x="118.6" y="673.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">13.9 µs</text></g>
-<text x="36.0" y="699.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M106.0,688.0 h252.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-252.2 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="358.3" y1="695.0" x2="366.7" y2="695.0"/><line x1="358.3" y1="691.0" x2="358.3" y2="699.0"/><line x1="366.7" y1="691.0" x2="366.7" y2="699.0"/></g>
-<g><title>leptos: median 549 µs, fastest 541 µs, slowest 559 µs</title><text x="372.7" y="699.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">549 µs</text></g>
-<text x="36.0" y="725.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M106.0,714.0 h3.5 a3.478961576846307,3.478961576846307 0 0 1 3.478961576846307,3.478961576846307 v7.0 a3.478961576846307,3.478961576846307 0 0 1 -3.478961576846307,3.478961576846307 h-3.5 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="112.9" y1="721.0" x2="113.0" y2="721.0"/><line x1="112.9" y1="717.0" x2="112.9" y2="725.0"/><line x1="113.0" y1="717.0" x2="113.0" y2="725.0"/></g>
-<g><title>dioxus: median 14.9 µs, fastest 14.9 µs, slowest 15.1 µs</title><text x="119.0" y="725.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">14.9 µs</text></g>
-<text x="36.0" y="751.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M106.0,740.0 h0.6 a0.5809174639140652,0.5809174639140652 0 0 1 0.5809174639140652,0.5809174639140652 v12.8 a0.5809174639140652,0.5809174639140652 0 0 1 -0.5809174639140652,0.5809174639140652 h-0.6 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="107.2" y1="747.0" x2="107.2" y2="747.0"/><line x1="107.2" y1="743.0" x2="107.2" y2="751.0"/><line x1="107.2" y1="743.0" x2="107.2" y2="751.0"/></g>
-<g><title>sycamore: median 2.49 µs, fastest 2.48 µs, slowest 2.51 µs</title><text x="113.2" y="751.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">2.49 µs</text></g>
-<text x="498.0" y="620.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">tree</text>
-<text x="498.0" y="640.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write one of 256 sources, then read the root of the binary</text>
-<text x="498.0" y="656.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">tree that sums them.</text>
-<line x1="568.0" y1="672.0" x2="568.0" y2="776.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="568.0" y="790.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="661.3" y1="672.0" x2="661.3" y2="776.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="661.3" y="790.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">2 µs</text>
-<line x1="754.7" y1="672.0" x2="754.7" y2="776.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="754.7" y="790.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">4 µs</text>
-<line x1="848.0" y1="672.0" x2="848.0" y2="776.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="848.0" y="790.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">6 µs</text>
-<text x="498.0" y="689.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M568.0,678.0 h182.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-182.7 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="754.0" y1="685.0" x2="790.4" y2="685.0"/><line x1="754.0" y1="681.0" x2="754.0" y2="689.0"/><line x1="790.4" y1="681.0" x2="790.4" y2="689.0"/></g>
-<g><title>lithia: median 4.00 µs, fastest 3.99 µs, slowest 4.77 µs</title><text x="796.4" y="689.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">4.00 µs</text></g>
-<text x="498.0" y="715.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M568.0,704.0 h245.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-245.7 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="817.4" y1="711.0" x2="819.3" y2="711.0"/><line x1="817.4" y1="707.0" x2="817.4" y2="715.0"/><line x1="819.3" y1="707.0" x2="819.3" y2="715.0"/></g>
-<g><title>leptos: median 5.35 µs, fastest 5.34 µs, slowest 5.39 µs</title><text x="825.3" y="715.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">5.35 µs</text></g>
-<text x="498.0" y="741.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M568.0,730.0 h232.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-232.9 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="803.8" y1="737.0" x2="809.0" y2="737.0"/><line x1="803.8" y1="733.0" x2="803.8" y2="741.0"/><line x1="809.0" y1="733.0" x2="809.0" y2="741.0"/></g>
-<g><title>dioxus: median 5.08 µs, fastest 5.05 µs, slowest 5.17 µs</title><text x="815.0" y="741.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">5.08 µs</text></g>
-<text x="498.0" y="767.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M568.0,756.0 h32.5 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-32.5 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="604.2" y1="763.0" x2="605.1" y2="763.0"/><line x1="604.2" y1="759.0" x2="604.2" y2="767.0"/><line x1="605.1" y1="759.0" x2="605.1" y2="767.0"/></g>
-<g><title>sycamore: median 782 ns, fastest 776 ns, slowest 795 ns</title><text x="611.1" y="767.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">782 ns</text></g>
-<text x="36.0" y="830.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">avoidable</text>
-<text x="36.0" y="850.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write a source whose reader keeps its value, then read the</text>
-<text x="36.0" y="866.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">end of the 100 nodes below that reader.</text>
-<line x1="106.0" y1="882.0" x2="106.0" y2="986.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="106.0" y="1000.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="176.0" y1="882.0" x2="176.0" y2="986.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="176.0" y="1000.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">5 µs</text>
-<line x1="246.0" y1="882.0" x2="246.0" y2="986.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="246.0" y="1000.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">10 µs</text>
-<line x1="316.0" y1="882.0" x2="316.0" y2="986.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="316.0" y="1000.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">15 µs</text>
-<line x1="386.0" y1="882.0" x2="386.0" y2="986.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="386.0" y="1000.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">20 µs</text>
-<text x="36.0" y="899.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M106.0,888.0 h9.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-9.2 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="119.2" y1="895.0" x2="119.9" y2="895.0"/><line x1="119.2" y1="891.0" x2="119.2" y2="899.0"/><line x1="119.9" y1="891.0" x2="119.9" y2="899.0"/></g>
-<g><title>lithia: median 946 ns, fastest 941 ns, slowest 991 ns</title><text x="125.9" y="899.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">946 ns</text></g>
-<text x="36.0" y="925.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M106.0,914.0 h253.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-253.1 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="361.8" y1="921.0" x2="366.4" y2="921.0"/><line x1="361.8" y1="917.0" x2="361.8" y2="925.0"/><line x1="366.4" y1="917.0" x2="366.4" y2="925.0"/></g>
-<g><title>leptos: median 18.4 µs, fastest 18.3 µs, slowest 18.6 µs</title><text x="372.4" y="925.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">18.4 µs</text></g>
-<text x="36.0" y="951.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M106.0,940.0 h3.4 a3.3715541824124196,3.3715541824124196 0 0 1 3.3715541824124196,3.3715541824124196 v7.3 a3.3715541824124196,3.3715541824124196 0 0 1 -3.3715541824124196,3.3715541824124196 h-3.4 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="112.7" y1="947.0" x2="112.8" y2="947.0"/><line x1="112.7" y1="943.0" x2="112.7" y2="951.0"/><line x1="112.8" y1="943.0" x2="112.8" y2="951.0"/></g>
-<g><title>dioxus: median 482 ns, fastest 478 ns, slowest 485 ns</title><text x="118.8" y="951.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">482 ns</text></g>
-<text x="36.0" y="977.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M106.0,966.0 h16.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-16.3 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="126.2" y1="973.0" x2="127.2" y2="973.0"/><line x1="126.2" y1="969.0" x2="126.2" y2="977.0"/><line x1="127.2" y1="969.0" x2="127.2" y2="977.0"/></g>
-<g><title>sycamore: median 1.45 µs, fastest 1.44 µs, slowest 1.51 µs</title><text x="133.2" y="977.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">1.45 µs</text></g>
-<text x="498.0" y="830.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">create</text>
-<text x="498.0" y="850.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Create a source and a chain of 1 000 nodes, read its end,</text>
-<text x="498.0" y="866.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">and drop it all.</text>
-<line x1="568.0" y1="882.0" x2="568.0" y2="986.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="568.0" y="1000.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="638.0" y1="882.0" x2="638.0" y2="986.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="638.0" y="1000.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0.5 ms</text>
-<line x1="708.0" y1="882.0" x2="708.0" y2="986.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="708.0" y="1000.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">1 ms</text>
-<line x1="778.0" y1="882.0" x2="778.0" y2="986.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="778.0" y="1000.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">1.5 ms</text>
-<line x1="848.0" y1="882.0" x2="848.0" y2="986.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="848.0" y="1000.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">2 ms</text>
-<text x="498.0" y="899.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M568.0,888.0 h173.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-173.1 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="743.3" y1="895.0" x2="748.8" y2="895.0"/><line x1="743.3" y1="891.0" x2="743.3" y2="899.0"/><line x1="748.8" y1="891.0" x2="748.8" y2="899.0"/></g>
-<g><title>lithia: median 1.26 ms, fastest 1.25 ms, slowest 1.29 ms</title><text x="754.8" y="899.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">1.26 ms</text></g>
-<text x="498.0" y="925.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M568.0,914.0 h70.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-70.3 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="642.0" y1="921.0" x2="643.8" y2="921.0"/><line x1="642.0" y1="917.0" x2="642.0" y2="925.0"/><line x1="643.8" y1="917.0" x2="643.8" y2="925.0"/></g>
-<g><title>leptos: median 530 µs, fastest 528 µs, slowest 542 µs</title><text x="649.8" y="925.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">530 µs</text></g>
-<text x="498.0" y="951.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M568.0,940.0 h204.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-204.2 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="767.1" y1="947.0" x2="801.5" y2="947.0"/><line x1="767.1" y1="943.0" x2="767.1" y2="951.0"/><line x1="801.5" y1="943.0" x2="801.5" y2="951.0"/></g>
-<g><title>dioxus: median 1.49 ms, fastest 1.42 ms, slowest 1.67 ms</title><text x="807.5" y="951.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">1.49 ms</text></g>
-<text x="498.0" y="977.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M568.0,966.0 h30.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-30.2 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="602.0" y1="973.0" x2="602.6" y2="973.0"/><line x1="602.0" y1="969.0" x2="602.0" y2="977.0"/><line x1="602.6" y1="969.0" x2="602.6" y2="977.0"/></g>
-<g><title>sycamore: median 244 µs, fastest 243 µs, slowest 247 µs</title><text x="608.6" y="977.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">244 µs</text></g>
-<text x="36.0" y="1040.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">store</text>
-<text x="36.0" y="1060.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write one of a store&#x27;s 32 fields, a different one each time,</text>
-<text x="36.0" y="1076.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">then read the 128 nodes that each read one field (4 per</text>
-<text x="36.0" y="1092.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">field). Each library&#x27;s own store: lithia&#x27;s sub-nodes,</text>
-<text x="36.0" y="1108.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Leptos&#x27;s and Dioxus&#x27;s stores indexed by field, Sycamore&#x27;s</text>
-<text x="36.0" y="1124.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">selectors.</text>
-<line x1="106.0" y1="1140.0" x2="106.0" y2="1244.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="106.0" y="1258.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="199.3" y1="1140.0" x2="199.3" y2="1244.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="199.3" y="1258.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">5 µs</text>
-<line x1="292.7" y1="1140.0" x2="292.7" y2="1244.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="292.7" y="1258.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">10 µs</text>
-<line x1="386.0" y1="1140.0" x2="386.0" y2="1244.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="386.0" y="1258.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">15 µs</text>
-<text x="36.0" y="1157.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M106.0,1146.0 h53.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-53.9 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="163.8" y1="1153.0" x2="164.4" y2="1153.0"/><line x1="163.8" y1="1149.0" x2="163.8" y2="1157.0"/><line x1="164.4" y1="1149.0" x2="164.4" y2="1157.0"/></g>
-<g><title>lithia: median 3.10 µs, fastest 3.09 µs, slowest 3.13 µs</title><text x="170.4" y="1157.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">3.10 µs</text></g>
-<text x="36.0" y="1183.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M106.0,1172.0 h236.5 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-236.5 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="346.1" y1="1179.0" x2="350.7" y2="1179.0"/><line x1="346.1" y1="1175.0" x2="346.1" y2="1183.0"/><line x1="350.7" y1="1175.0" x2="350.7" y2="1183.0"/></g>
-<g><title>leptos: median 12.9 µs, fastest 12.9 µs, slowest 13.1 µs</title><text x="356.7" y="1183.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">12.9 µs</text></g>
-<text x="36.0" y="1209.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M106.0,1198.0 h63.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-63.9 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="173.6" y1="1205.0" x2="175.3" y2="1205.0"/><line x1="173.6" y1="1201.0" x2="173.6" y2="1209.0"/><line x1="175.3" y1="1201.0" x2="175.3" y2="1209.0"/></g>
-<g><title>dioxus: median 3.64 µs, fastest 3.62 µs, slowest 3.71 µs</title><text x="181.3" y="1209.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">3.64 µs</text></g>
-<text x="36.0" y="1235.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M106.0,1224.0 h93.5 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-93.5 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="202.7" y1="1231.0" x2="204.7" y2="1231.0"/><line x1="202.7" y1="1227.0" x2="202.7" y2="1235.0"/><line x1="204.7" y1="1227.0" x2="204.7" y2="1235.0"/></g>
-<g><title>sycamore: median 5.22 µs, fastest 5.18 µs, slowest 5.29 µs</title><text x="210.7" y="1235.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">5.22 µs</text></g>
-<text x="498.0" y="1040.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">store-all</text>
-<text x="498.0" y="1060.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write all 32 fields of the store at once, then read the 128</text>
-<text x="498.0" y="1076.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">nodes that each read one field.</text>
-<line x1="568.0" y1="1092.0" x2="568.0" y2="1196.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="568.0" y="1210.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="638.0" y1="1092.0" x2="638.0" y2="1196.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="638.0" y="1210.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">25 µs</text>
-<line x1="708.0" y1="1092.0" x2="708.0" y2="1196.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="708.0" y="1210.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">50 µs</text>
-<line x1="778.0" y1="1092.0" x2="778.0" y2="1196.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="778.0" y="1210.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">75 µs</text>
-<line x1="848.0" y1="1092.0" x2="848.0" y2="1196.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="848.0" y="1210.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">100 µs</text>
-<text x="498.0" y="1109.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M568.0,1098.0 h200.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-200.9 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="769.3" y1="1105.0" x2="776.2" y2="1105.0"/><line x1="769.3" y1="1101.0" x2="769.3" y2="1109.0"/><line x1="776.2" y1="1101.0" x2="776.2" y2="1109.0"/></g>
-<g><title>lithia: median 73.2 µs, fastest 71.9 µs, slowest 74.4 µs</title><text x="782.2" y="1109.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">73.2 µs</text></g>
-<text x="498.0" y="1135.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M568.0,1124.0 h210.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-210.3 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="782.1" y1="1131.0" x2="783.6" y2="1131.0"/><line x1="782.1" y1="1127.0" x2="782.1" y2="1135.0"/><line x1="783.6" y1="1127.0" x2="783.6" y2="1135.0"/></g>
-<g><title>leptos: median 76.5 µs, fastest 76.5 µs, slowest 77.0 µs</title><text x="789.6" y="1135.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">76.5 µs</text></g>
-<text x="498.0" y="1161.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M568.0,1150.0 h242.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-242.8 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="813.7" y1="1157.0" x2="817.0" y2="1157.0"/><line x1="813.7" y1="1153.0" x2="813.7" y2="1161.0"/><line x1="817.0" y1="1153.0" x2="817.0" y2="1161.0"/></g>
-<g><title>dioxus: median 88.1 µs, fastest 87.7 µs, slowest 88.9 µs</title><text x="823.0" y="1161.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">88.1 µs</text></g>
-<text x="498.0" y="1187.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M568.0,1176.0 h32.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-32.1 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="604.0" y1="1183.0" x2="604.3" y2="1183.0"/><line x1="604.0" y1="1179.0" x2="604.0" y2="1187.0"/><line x1="604.3" y1="1179.0" x2="604.3" y2="1187.0"/></g>
-<g><title>sycamore: median 12.9 µs, fastest 12.9 µs, slowest 13.0 µs</title><text x="610.3" y="1187.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">12.9 µs</text></g>
-<text x="36.0" y="1298.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">store-split</text>
-<text x="36.0" y="1318.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">As store, with a source for each of the 32 fields instead of</text>
-<text x="36.0" y="1334.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">one store.</text>
-<line x1="106.0" y1="1350.0" x2="106.0" y2="1454.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="106.0" y="1468.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="176.0" y1="1350.0" x2="176.0" y2="1454.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="176.0" y="1468.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">2.5 µs</text>
-<line x1="246.0" y1="1350.0" x2="246.0" y2="1454.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="246.0" y="1468.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">5 µs</text>
-<line x1="316.0" y1="1350.0" x2="316.0" y2="1454.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="316.0" y="1468.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">7.5 µs</text>
-<line x1="386.0" y1="1350.0" x2="386.0" y2="1454.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="386.0" y="1468.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">10 µs</text>
-<text x="36.0" y="1367.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M106.0,1356.0 h75.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-75.7 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="185.4" y1="1363.0" x2="190.3" y2="1363.0"/><line x1="185.4" y1="1359.0" x2="185.4" y2="1367.0"/><line x1="190.3" y1="1359.0" x2="190.3" y2="1367.0"/></g>
-<g><title>lithia: median 2.85 µs, fastest 2.83 µs, slowest 3.01 µs</title><text x="196.3" y="1367.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">2.85 µs</text></g>
-<text x="36.0" y="1393.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M106.0,1382.0 h256.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-256.8 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="366.3" y1="1389.0" x2="368.2" y2="1389.0"/><line x1="366.3" y1="1385.0" x2="366.3" y2="1393.0"/><line x1="368.2" y1="1385.0" x2="368.2" y2="1393.0"/></g>
-<g><title>leptos: median 9.31 µs, fastest 9.30 µs, slowest 9.36 µs</title><text x="374.2" y="1393.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">9.31 µs</text></g>
-<text x="36.0" y="1419.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M106.0,1408.0 h68.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-68.9 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="178.7" y1="1415.0" x2="192.6" y2="1415.0"/><line x1="178.7" y1="1411.0" x2="178.7" y2="1419.0"/><line x1="192.6" y1="1411.0" x2="192.6" y2="1419.0"/></g>
-<g><title>dioxus: median 2.60 µs, fastest 2.59 µs, slowest 3.09 µs</title><text x="198.6" y="1419.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">2.60 µs</text></g>
-<text x="36.0" y="1445.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M106.0,1434.0 h34.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-34.7 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="144.5" y1="1441.0" x2="145.4" y2="1441.0"/><line x1="144.5" y1="1437.0" x2="144.5" y2="1445.0"/><line x1="145.4" y1="1437.0" x2="145.4" y2="1445.0"/></g>
-<g><title>sycamore: median 1.38 µs, fastest 1.38 µs, slowest 1.41 µs</title><text x="151.4" y="1445.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">1.38 µs</text></g>
-<text x="498.0" y="1298.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">store-projections</text>
-<text x="498.0" y="1318.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">As store, with the 32 fields in one plain source and a node</text>
-<text x="498.0" y="1334.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">projecting each field, which the readers read.</text>
-<line x1="568.0" y1="1350.0" x2="568.0" y2="1454.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="568.0" y="1468.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="638.0" y1="1350.0" x2="638.0" y2="1454.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="638.0" y="1468.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">10 µs</text>
-<line x1="708.0" y1="1350.0" x2="708.0" y2="1454.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="708.0" y="1468.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">20 µs</text>
-<line x1="778.0" y1="1350.0" x2="778.0" y2="1454.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="778.0" y="1468.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">30 µs</text>
-<line x1="848.0" y1="1350.0" x2="848.0" y2="1454.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="848.0" y="1468.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">40 µs</text>
-<text x="498.0" y="1367.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M568.0,1356.0 h116.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-116.3 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="686.6" y1="1363.0" x2="690.7" y2="1363.0"/><line x1="686.6" y1="1359.0" x2="686.6" y2="1367.0"/><line x1="690.7" y1="1359.0" x2="690.7" y2="1367.0"/></g>
-<g><title>lithia: median 17.2 µs, fastest 16.9 µs, slowest 17.5 µs</title><text x="696.7" y="1367.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">17.2 µs</text></g>
-<text x="498.0" y="1393.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M568.0,1382.0 h213.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-213.9 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="785.6" y1="1389.0" x2="786.9" y2="1389.0"/><line x1="785.6" y1="1385.0" x2="785.6" y2="1393.0"/><line x1="786.9" y1="1385.0" x2="786.9" y2="1393.0"/></g>
-<g><title>leptos: median 31.1 µs, fastest 31.1 µs, slowest 31.3 µs</title><text x="792.9" y="1393.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">31.1 µs</text></g>
-<text x="498.0" y="1419.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M568.0,1408.0 h101.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-101.9 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="673.6" y1="1415.0" x2="705.0" y2="1415.0"/><line x1="673.6" y1="1411.0" x2="673.6" y2="1419.0"/><line x1="705.0" y1="1411.0" x2="705.0" y2="1419.0"/></g>
-<g><title>dioxus: median 15.1 µs, fastest 15.1 µs, slowest 19.6 µs</title><text x="711.0" y="1419.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">15.1 µs</text></g>
-<text x="498.0" y="1445.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M568.0,1434.0 h32.6 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-32.6 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="604.5" y1="1441.0" x2="604.9" y2="1441.0"/><line x1="604.5" y1="1437.0" x2="604.5" y2="1445.0"/><line x1="604.9" y1="1437.0" x2="604.9" y2="1445.0"/></g>
-<g><title>sycamore: median 5.23 µs, fastest 5.21 µs, slowest 5.27 µs</title><text x="610.9" y="1445.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">5.23 µs</text></g>
-<text x="36.0" y="1508.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">store-create</text>
-<text x="36.0" y="1528.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Create a store of 32 fields and the 128 nodes that read</text>
-<text x="36.0" y="1544.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">them, read them all, and drop it all.</text>
-<line x1="106.0" y1="1560.0" x2="106.0" y2="1664.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="106.0" y="1678.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="199.3" y1="1560.0" x2="199.3" y2="1664.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="199.3" y="1678.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">100 µs</text>
-<line x1="292.7" y1="1560.0" x2="292.7" y2="1664.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="292.7" y="1678.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">200 µs</text>
-<line x1="386.0" y1="1560.0" x2="386.0" y2="1664.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="386.0" y="1678.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">300 µs</text>
-<text x="36.0" y="1577.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M106.0,1566.0 h198.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-198.7 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="307.0" y1="1573.0" x2="315.3" y2="1573.0"/><line x1="307.0" y1="1569.0" x2="307.0" y2="1577.0"/><line x1="315.3" y1="1569.0" x2="315.3" y2="1577.0"/></g>
-<g><title>lithia: median 217 µs, fastest 215 µs, slowest 224 µs</title><text x="321.3" y="1577.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">217 µs</text></g>
-<text x="36.0" y="1603.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M106.0,1592.0 h104.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-104.3 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="213.6" y1="1599.0" x2="224.1" y2="1599.0"/><line x1="213.6" y1="1595.0" x2="213.6" y2="1603.0"/><line x1="224.1" y1="1595.0" x2="224.1" y2="1603.0"/></g>
-<g><title>leptos: median 116 µs, fastest 115 µs, slowest 126 µs</title><text x="230.1" y="1603.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">116 µs</text></g>
-<text x="36.0" y="1629.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M106.0,1618.0 h161.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-161.7 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="258.8" y1="1625.0" x2="310.5" y2="1625.0"/><line x1="258.8" y1="1621.0" x2="258.8" y2="1629.0"/><line x1="310.5" y1="1621.0" x2="310.5" y2="1629.0"/></g>
-<g><title>dioxus: median 178 µs, fastest 164 µs, slowest 219 µs</title><text x="316.5" y="1629.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">178 µs</text></g>
-<text x="36.0" y="1655.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M106.0,1644.0 h24.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-24.7 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="134.3" y1="1651.0" x2="135.8" y2="1651.0"/><line x1="134.3" y1="1647.0" x2="134.3" y2="1655.0"/><line x1="135.8" y1="1647.0" x2="135.8" y2="1655.0"/></g>
-<g><title>sycamore: median 30.8 µs, fastest 30.3 µs, slowest 31.9 µs</title><text x="141.8" y="1655.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">30.8 µs</text></g>
-<text x="498.0" y="1508.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">cell</text>
-<text x="498.0" y="1528.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write a source, then read the 128 readers of a node</text>
-<text x="498.0" y="1544.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">computing 32 outputs from it, of which one changes per</text>
-<text x="498.0" y="1560.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">write. lithia&#x27;s outputs are sub-nodes; the others project</text>
-<text x="498.0" y="1576.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">each output of a memo.</text>
-<line x1="568.0" y1="1592.0" x2="568.0" y2="1696.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="568.0" y="1710.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="638.0" y1="1592.0" x2="638.0" y2="1696.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="638.0" y="1710.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">10 µs</text>
-<line x1="708.0" y1="1592.0" x2="708.0" y2="1696.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="708.0" y="1710.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">20 µs</text>
-<line x1="778.0" y1="1592.0" x2="778.0" y2="1696.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="778.0" y="1710.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">30 µs</text>
-<line x1="848.0" y1="1592.0" x2="848.0" y2="1696.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="848.0" y="1710.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">40 µs</text>
-<text x="498.0" y="1609.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M568.0,1598.0 h37.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-37.7 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="609.1" y1="1605.0" x2="612.6" y2="1605.0"/><line x1="609.1" y1="1601.0" x2="609.1" y2="1609.0"/><line x1="612.6" y1="1601.0" x2="612.6" y2="1609.0"/></g>
-<g><title>lithia: median 5.96 µs, fastest 5.87 µs, slowest 6.37 µs</title><text x="618.6" y="1609.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">5.96 µs</text></g>
-<text x="498.0" y="1635.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M568.0,1624.0 h269.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-269.9 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="841.3" y1="1631.0" x2="846.9" y2="1631.0"/><line x1="841.3" y1="1627.0" x2="841.3" y2="1635.0"/><line x1="846.9" y1="1627.0" x2="846.9" y2="1635.0"/></g>
-<g><title>leptos: median 39.1 µs, fastest 39.0 µs, slowest 39.8 µs</title><text x="852.9" y="1635.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">39.1 µs</text></g>
-<text x="498.0" y="1661.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M568.0,1650.0 h110.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-110.8 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="682.4" y1="1657.0" x2="684.0" y2="1657.0"/><line x1="682.4" y1="1653.0" x2="682.4" y2="1661.0"/><line x1="684.0" y1="1653.0" x2="684.0" y2="1661.0"/></g>
-<g><title>dioxus: median 16.4 µs, fastest 16.3 µs, slowest 16.6 µs</title><text x="690.0" y="1661.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">16.4 µs</text></g>
-<text x="498.0" y="1687.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M568.0,1676.0 h30.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-30.8 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="602.8" y1="1683.0" x2="603.3" y2="1683.0"/><line x1="602.8" y1="1679.0" x2="602.8" y2="1687.0"/><line x1="603.3" y1="1679.0" x2="603.3" y2="1687.0"/></g>
-<g><title>sycamore: median 4.98 µs, fastest 4.97 µs, slowest 5.05 µs</title><text x="609.3" y="1687.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">4.98 µs</text></g>
-<text x="36.0" y="1750.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">store-outputs</text>
-<text x="36.0" y="1770.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">As store, the store being a source node with 32 source</text>
-<text x="36.0" y="1786.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">outputs (lithia&#x27;s spec §3.7), one written per iteration. The</text>
-<text x="36.0" y="1802.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">others run their store.</text>
-<line x1="106.0" y1="1818.0" x2="106.0" y2="1922.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="106.0" y="1936.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="199.3" y1="1818.0" x2="199.3" y2="1922.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="199.3" y="1936.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">5 µs</text>
-<line x1="292.7" y1="1818.0" x2="292.7" y2="1922.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="292.7" y="1936.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">10 µs</text>
-<line x1="386.0" y1="1818.0" x2="386.0" y2="1922.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="386.0" y="1936.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">15 µs</text>
-<text x="36.0" y="1835.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M106.0,1824.0 h52.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-52.3 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="162.2" y1="1831.0" x2="165.0" y2="1831.0"/><line x1="162.2" y1="1827.0" x2="162.2" y2="1835.0"/><line x1="165.0" y1="1827.0" x2="165.0" y2="1835.0"/></g>
-<g><title>lithia: median 3.02 µs, fastest 3.01 µs, slowest 3.16 µs</title><text x="171.0" y="1835.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">3.02 µs</text></g>
-<text x="36.0" y="1861.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M106.0,1850.0 h235.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-235.7 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="345.5" y1="1857.0" x2="348.7" y2="1857.0"/><line x1="345.5" y1="1853.0" x2="345.5" y2="1861.0"/><line x1="348.7" y1="1853.0" x2="348.7" y2="1861.0"/></g>
-<g><title>leptos: median 12.8 µs, fastest 12.8 µs, slowest 13.0 µs</title><text x="354.7" y="1861.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">12.8 µs</text></g>
-<text x="36.0" y="1887.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M106.0,1876.0 h59.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-59.2 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="168.9" y1="1883.0" x2="171.0" y2="1883.0"/><line x1="168.9" y1="1879.0" x2="168.9" y2="1887.0"/><line x1="171.0" y1="1879.0" x2="171.0" y2="1887.0"/></g>
-<g><title>dioxus: median 3.39 µs, fastest 3.37 µs, slowest 3.48 µs</title><text x="177.0" y="1887.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">3.39 µs</text></g>
-<text x="36.0" y="1913.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M106.0,1902.0 h92.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-92.8 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="202.4" y1="1909.0" x2="203.8" y2="1909.0"/><line x1="202.4" y1="1905.0" x2="202.4" y2="1913.0"/><line x1="203.8" y1="1905.0" x2="203.8" y2="1913.0"/></g>
-<g><title>sycamore: median 5.18 µs, fastest 5.16 µs, slowest 5.24 µs</title><text x="209.8" y="1913.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">5.18 µs</text></g>
-<text x="498.0" y="1750.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">cell-outputs</text>
-<text x="498.0" y="1770.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">As cell, the node computing the 32 outputs being a derived</text>
-<text x="498.0" y="1786.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">node with 32 derived outputs that it emits (lithia&#x27;s spec</text>
-<text x="498.0" y="1802.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">§3.7). The others run their cell.</text>
-<line x1="568.0" y1="1818.0" x2="568.0" y2="1922.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="568.0" y="1936.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
-<line x1="661.3" y1="1818.0" x2="661.3" y2="1922.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="661.3" y="1936.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">20 µs</text>
-<line x1="754.7" y1="1818.0" x2="754.7" y2="1922.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="754.7" y="1936.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">40 µs</text>
-<line x1="848.0" y1="1818.0" x2="848.0" y2="1922.0" stroke="#e8e8ed" stroke-width="1"/>
-<text x="848.0" y="1936.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">60 µs</text>
-<text x="498.0" y="1835.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
-<path d="M568.0,1824.0 h27.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-27.2 z" fill="#69008e"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="598.9" y1="1831.0" x2="600.8" y2="1831.0"/><line x1="598.9" y1="1827.0" x2="598.9" y2="1835.0"/><line x1="600.8" y1="1827.0" x2="600.8" y2="1835.0"/></g>
-<g><title>lithia: median 6.68 µs, fastest 6.61 µs, slowest 7.03 µs</title><text x="606.8" y="1835.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">6.68 µs</text></g>
-<text x="498.0" y="1861.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
-<path d="M568.0,1850.0 h185.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-185.3 z" fill="#257de0"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="757.0" y1="1857.0" x2="758.4" y2="1857.0"/><line x1="757.0" y1="1853.0" x2="757.0" y2="1861.0"/><line x1="758.4" y1="1853.0" x2="758.4" y2="1861.0"/></g>
-<g><title>leptos: median 40.6 µs, fastest 40.5 µs, slowest 40.8 µs</title><text x="764.4" y="1861.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">40.6 µs</text></g>
-<text x="498.0" y="1887.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
-<path d="M568.0,1876.0 h71.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-71.9 z" fill="#00b894"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="643.5" y1="1883.0" x2="648.2" y2="1883.0"/><line x1="643.5" y1="1879.0" x2="643.5" y2="1887.0"/><line x1="648.2" y1="1879.0" x2="648.2" y2="1887.0"/></g>
-<g><title>dioxus: median 16.3 µs, fastest 16.2 µs, slowest 17.2 µs</title><text x="654.2" y="1887.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">16.3 µs</text></g>
-<text x="498.0" y="1913.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
-<path d="M568.0,1902.0 h19.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-19.3 z" fill="#f47230"/>
-<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="591.2" y1="1909.0" x2="592.5" y2="1909.0"/><line x1="591.2" y1="1905.0" x2="591.2" y2="1913.0"/><line x1="592.5" y1="1905.0" x2="592.5" y2="1913.0"/></g>
-<g><title>sycamore: median 4.99 µs, fastest 4.98 µs, slowest 5.24 µs</title><text x="598.5" y="1913.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">4.99 µs</text></g>
-<line x1="36" y1="1968.0" x2="924" y2="1968.0" stroke="#e8e8ed"/>
-<g><title>Linux: GitHub-hosted ubuntu26 (20261129.15.1)
-Machine: AMD EPYC 9V74 80-Core Processor, 2 cores, 4 threads, 16 GiB
-Compiler: rustc 1.97.0 (2d8144b78 2026-07-07), release build, system allocator; tokio 1.54.2
+<path d="M106.0,324.0 h440.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-440.2 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="549.9" y1="331.0" x2="552.3" y2="331.0"/><line x1="549.9" y1="327.0" x2="549.9" y2="335.0"/><line x1="552.3" y1="327.0" x2="552.3" y2="335.0"/></g>
+<g><title>sycamore: median 2.39 ms, fastest 2.39 ms, slowest 2.41 ms</title><text x="558.3" y="335.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">2.39 ms</text></g>
+<text x="36.0" y="361.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M106.0,350.0 h683.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-683.3 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="790.4" y1="357.0" x2="805.0" y2="357.0"/><line x1="790.4" y1="353.0" x2="790.4" y2="361.0"/><line x1="805.0" y1="353.0" x2="805.0" y2="361.0"/></g>
+<g><title>solid: median 3.70 ms, fastest 3.69 ms, slowest 3.77 ms</title><text x="811.0" y="361.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">3.70 ms</text></g>
+<text x="36.0" y="422.0" font-size="17" font-weight="600" fill="#1d1d1f" text-anchor="start">Synchronous work</text>
+<text x="36.0" y="452.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">deep</text>
+<text x="36.0" y="472.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write a source, then read the end of a chain of 100 nodes.</text>
+<line x1="106.0" y1="488.0" x2="106.0" y2="618.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="106.0" y="632.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="199.3" y1="488.0" x2="199.3" y2="618.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="199.3" y="632.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">200 µs</text>
+<line x1="292.7" y1="488.0" x2="292.7" y2="618.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="292.7" y="632.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">400 µs</text>
+<line x1="386.0" y1="488.0" x2="386.0" y2="618.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="386.0" y="632.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">600 µs</text>
+<text x="36.0" y="505.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M106.0,494.0 h16.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-16.8 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="126.7" y1="501.0" x2="127.8" y2="501.0"/><line x1="126.7" y1="497.0" x2="126.7" y2="505.0"/><line x1="127.8" y1="497.0" x2="127.8" y2="505.0"/></g>
+<g><title>lithia: median 44.6 µs, fastest 44.4 µs, slowest 46.8 µs</title><text x="133.8" y="505.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">44.6 µs</text></g>
+<text x="36.0" y="531.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M106.0,520.0 h216.6 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-216.6 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="325.6" y1="527.0" x2="331.9" y2="527.0"/><line x1="325.6" y1="523.0" x2="325.6" y2="531.0"/><line x1="331.9" y1="523.0" x2="331.9" y2="531.0"/></g>
+<g><title>leptos: median 473 µs, fastest 471 µs, slowest 484 µs</title><text x="337.9" y="531.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">473 µs</text></g>
+<text x="36.0" y="557.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M106.0,546.0 h20.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-20.0 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="130.0" y1="553.0" x2="130.5" y2="553.0"/><line x1="130.0" y1="549.0" x2="130.0" y2="557.0"/><line x1="130.5" y1="549.0" x2="130.5" y2="557.0"/></g>
+<g><title>dioxus: median 51.5 µs, fastest 51.4 µs, slowest 52.4 µs</title><text x="136.5" y="557.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">51.5 µs</text></g>
+<text x="36.0" y="583.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M106.0,572.0 h2.1 a2.1020582879612824,2.1020582879612824 0 0 1 2.1020582879612824,2.1020582879612824 v9.8 a2.1020582879612824,2.1020582879612824 0 0 1 -2.1020582879612824,2.1020582879612824 h-2.1 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="110.2" y1="579.0" x2="110.2" y2="579.0"/><line x1="110.2" y1="575.0" x2="110.2" y2="583.0"/><line x1="110.2" y1="575.0" x2="110.2" y2="583.0"/></g>
+<g><title>sycamore: median 9.01 µs, fastest 8.97 µs, slowest 9.03 µs</title><text x="116.2" y="583.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">9.01 µs</text></g>
+<text x="36.0" y="609.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M106.0,598.0 h9.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-9.8 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="119.5" y1="605.0" x2="120.3" y2="605.0"/><line x1="119.5" y1="601.0" x2="119.5" y2="609.0"/><line x1="120.3" y1="601.0" x2="120.3" y2="609.0"/></g>
+<g><title>solid: median 29.6 µs, fastest 29.0 µs, slowest 30.7 µs</title><text x="126.3" y="609.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">29.6 µs</text></g>
+<text x="498.0" y="452.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">broad</text>
+<text x="498.0" y="472.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write a source, then read the 1 000 nodes that read it.</text>
+<line x1="568.0" y1="488.0" x2="568.0" y2="618.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="568.0" y="632.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="661.3" y1="488.0" x2="661.3" y2="618.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="661.3" y="632.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">1 ms</text>
+<line x1="754.7" y1="488.0" x2="754.7" y2="618.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="754.7" y="632.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">2 ms</text>
+<line x1="848.0" y1="488.0" x2="848.0" y2="618.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="848.0" y="632.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">3 ms</text>
+<text x="498.0" y="505.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M568.0,494.0 h29.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-29.3 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="600.9" y1="501.0" x2="603.1" y2="501.0"/><line x1="600.9" y1="497.0" x2="600.9" y2="505.0"/><line x1="603.1" y1="497.0" x2="603.1" y2="505.0"/></g>
+<g><title>lithia: median 357 µs, fastest 352 µs, slowest 376 µs</title><text x="609.1" y="505.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">357 µs</text></g>
+<text x="498.0" y="531.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M568.0,520.0 h208.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-208.1 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="779.7" y1="527.0" x2="782.5" y2="527.0"/><line x1="779.7" y1="523.0" x2="779.7" y2="531.0"/><line x1="782.5" y1="523.0" x2="782.5" y2="531.0"/></g>
+<g><title>leptos: median 2.27 ms, fastest 2.27 ms, slowest 2.30 ms</title><text x="788.5" y="531.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">2.27 ms</text></g>
+<text x="498.0" y="557.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M568.0,546.0 h76.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-76.8 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="645.4" y1="553.0" x2="652.1" y2="553.0"/><line x1="645.4" y1="549.0" x2="645.4" y2="557.0"/><line x1="652.1" y1="549.0" x2="652.1" y2="557.0"/></g>
+<g><title>dioxus: median 865 µs, fastest 830 µs, slowest 901 µs</title><text x="658.1" y="557.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">865 µs</text></g>
+<text x="498.0" y="583.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M568.0,572.0 h44.6 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-44.6 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="616.3" y1="579.0" x2="617.9" y2="579.0"/><line x1="616.3" y1="575.0" x2="616.3" y2="583.0"/><line x1="617.9" y1="575.0" x2="617.9" y2="583.0"/></g>
+<g><title>sycamore: median 521 µs, fastest 518 µs, slowest 534 µs</title><text x="623.9" y="583.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">521 µs</text></g>
+<text x="498.0" y="609.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M568.0,598.0 h16.6 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-16.6 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="588.2" y1="605.0" x2="593.1" y2="605.0"/><line x1="588.2" y1="601.0" x2="588.2" y2="609.0"/><line x1="593.1" y1="601.0" x2="593.1" y2="609.0"/></g>
+<g><title>solid: median 220 µs, fastest 216 µs, slowest 269 µs</title><text x="599.1" y="609.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">220 µs</text></g>
+<text x="36.0" y="672.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">diamonds</text>
+<text x="36.0" y="692.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write a source, then read the end of 10 diamonds in a row.</text>
+<line x1="106.0" y1="708.0" x2="106.0" y2="838.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="106.0" y="852.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="176.0" y1="708.0" x2="176.0" y2="838.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="176.0" y="852.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">200 µs</text>
+<line x1="246.0" y1="708.0" x2="246.0" y2="838.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="246.0" y="852.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">400 µs</text>
+<line x1="316.0" y1="708.0" x2="316.0" y2="838.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="316.0" y="852.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">600 µs</text>
+<line x1="386.0" y1="708.0" x2="386.0" y2="838.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="386.0" y="852.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">800 µs</text>
+<text x="36.0" y="725.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M106.0,714.0 h3.1 a3.1002949820788532,3.1002949820788532 0 0 1 3.1002949820788532,3.1002949820788532 v7.8 a3.1002949820788532,3.1002949820788532 0 0 1 -3.1002949820788532,3.1002949820788532 h-3.1 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="112.2" y1="721.0" x2="112.2" y2="721.0"/><line x1="112.2" y1="717.0" x2="112.2" y2="725.0"/><line x1="112.2" y1="717.0" x2="112.2" y2="725.0"/></g>
+<g><title>lithia: median 17.7 µs, fastest 17.6 µs, slowest 17.8 µs</title><text x="118.2" y="725.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">17.7 µs</text></g>
+<text x="36.0" y="751.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M106.0,740.0 h223.5 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-223.5 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="330.8" y1="747.0" x2="338.9" y2="747.0"/><line x1="330.8" y1="743.0" x2="330.8" y2="751.0"/><line x1="338.9" y1="743.0" x2="338.9" y2="751.0"/></g>
+<g><title>leptos: median 650 µs, fastest 642 µs, slowest 665 µs</title><text x="344.9" y="751.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">650 µs</text></g>
+<text x="36.0" y="777.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M106.0,766.0 h3.1 a3.094255530973451,3.094255530973451 0 0 1 3.094255530973451,3.094255530973451 v7.8 a3.094255530973451,3.094255530973451 0 0 1 -3.094255530973451,3.094255530973451 h-3.1 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="112.2" y1="773.0" x2="112.3" y2="773.0"/><line x1="112.2" y1="769.0" x2="112.2" y2="777.0"/><line x1="112.3" y1="769.0" x2="112.3" y2="777.0"/></g>
+<g><title>dioxus: median 17.7 µs, fastest 17.6 µs, slowest 17.9 µs</title><text x="118.3" y="777.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">17.7 µs</text></g>
+<text x="36.0" y="803.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M106.0,792.0 h0.5 a0.4917532809345255,0.4917532809345255 0 0 1 0.4917532809345255,0.4917532809345255 v13.0 a0.4917532809345255,0.4917532809345255 0 0 1 -0.4917532809345255,0.4917532809345255 h-0.5 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="107.0" y1="799.0" x2="107.0" y2="799.0"/><line x1="107.0" y1="795.0" x2="107.0" y2="803.0"/><line x1="107.0" y1="795.0" x2="107.0" y2="803.0"/></g>
+<g><title>sycamore: median 2.81 µs, fastest 2.81 µs, slowest 2.83 µs</title><text x="113.0" y="803.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">2.81 µs</text></g>
+<text x="36.0" y="829.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M106.0,818.0 h1.9 a1.898707375643225,1.898707375643225 0 0 1 1.898707375643225,1.898707375643225 v10.2 a1.898707375643225,1.898707375643225 0 0 1 -1.898707375643225,1.898707375643225 h-1.9 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="109.7" y1="825.0" x2="111.5" y2="825.0"/><line x1="109.7" y1="821.0" x2="109.7" y2="829.0"/><line x1="111.5" y1="821.0" x2="111.5" y2="829.0"/></g>
+<g><title>solid: median 10.8 µs, fastest 10.5 µs, slowest 15.8 µs</title><text x="117.5" y="829.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">10.8 µs</text></g>
+<text x="498.0" y="672.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">tree</text>
+<text x="498.0" y="692.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write one of 256 sources, then read the root of the binary</text>
+<text x="498.0" y="708.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">tree that sums them.</text>
+<line x1="568.0" y1="724.0" x2="568.0" y2="854.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="568.0" y="868.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="638.0" y1="724.0" x2="638.0" y2="854.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="638.0" y="868.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">2 µs</text>
+<line x1="708.0" y1="724.0" x2="708.0" y2="854.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="708.0" y="868.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">4 µs</text>
+<line x1="778.0" y1="724.0" x2="778.0" y2="854.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="778.0" y="868.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">6 µs</text>
+<line x1="848.0" y1="724.0" x2="848.0" y2="854.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="848.0" y="868.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">8 µs</text>
+<text x="498.0" y="741.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M568.0,730.0 h170.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-170.3 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="741.9" y1="737.0" x2="747.5" y2="737.0"/><line x1="741.9" y1="733.0" x2="741.9" y2="741.0"/><line x1="747.5" y1="733.0" x2="747.5" y2="741.0"/></g>
+<g><title>lithia: median 4.98 µs, fastest 4.97 µs, slowest 5.13 µs</title><text x="753.5" y="741.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">4.98 µs</text></g>
+<text x="498.0" y="767.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M568.0,756.0 h217.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-217.2 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="789.0" y1="763.0" x2="790.4" y2="763.0"/><line x1="789.0" y1="759.0" x2="789.0" y2="767.0"/><line x1="790.4" y1="759.0" x2="790.4" y2="767.0"/></g>
+<g><title>leptos: median 6.32 µs, fastest 6.31 µs, slowest 6.36 µs</title><text x="796.4" y="767.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">6.32 µs</text></g>
+<text x="498.0" y="793.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M568.0,782.0 h207.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-207.0 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="778.2" y1="789.0" x2="782.4" y2="789.0"/><line x1="778.2" y1="785.0" x2="778.2" y2="793.0"/><line x1="782.4" y1="785.0" x2="782.4" y2="793.0"/></g>
+<g><title>dioxus: median 6.03 µs, fastest 6.01 µs, slowest 6.12 µs</title><text x="788.4" y="793.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">6.03 µs</text></g>
+<text x="498.0" y="819.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M568.0,808.0 h29.4 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-29.4 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="601.4" y1="815.0" x2="602.4" y2="815.0"/><line x1="601.4" y1="811.0" x2="601.4" y2="819.0"/><line x1="602.4" y1="811.0" x2="602.4" y2="819.0"/></g>
+<g><title>sycamore: median 955 ns, fastest 953 ns, slowest 982 ns</title><text x="608.4" y="819.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">955 ns</text></g>
+<text x="498.0" y="845.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M568.0,834.0 h125.4 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-125.4 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="693.0" y1="841.0" x2="755.1" y2="841.0"/><line x1="693.0" y1="837.0" x2="693.0" y2="845.0"/><line x1="755.1" y1="837.0" x2="755.1" y2="845.0"/></g>
+<g><title>solid: median 3.70 µs, fastest 3.57 µs, slowest 5.35 µs</title><text x="761.1" y="845.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">3.70 µs</text></g>
+<text x="36.0" y="908.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">avoidable</text>
+<text x="36.0" y="928.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write a source whose reader keeps its value, then read the</text>
+<text x="36.0" y="944.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">end of the 100 nodes below that reader.</text>
+<line x1="106.0" y1="960.0" x2="106.0" y2="1090.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="106.0" y="1104.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="199.3" y1="960.0" x2="199.3" y2="1090.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="199.3" y="1104.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">10 µs</text>
+<line x1="292.7" y1="960.0" x2="292.7" y2="1090.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="292.7" y="1104.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">20 µs</text>
+<line x1="386.0" y1="960.0" x2="386.0" y2="1090.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="386.0" y="1104.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">30 µs</text>
+<text x="36.0" y="977.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M106.0,966.0 h7.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-7.9 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="117.8" y1="973.0" x2="118.0" y2="973.0"/><line x1="117.8" y1="969.0" x2="117.8" y2="977.0"/><line x1="118.0" y1="969.0" x2="118.0" y2="977.0"/></g>
+<g><title>lithia: median 1.27 µs, fastest 1.27 µs, slowest 1.29 µs</title><text x="124.0" y="977.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">1.27 µs</text></g>
+<text x="36.0" y="1003.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M106.0,992.0 h191.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-191.1 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="300.2" y1="999.0" x2="302.6" y2="999.0"/><line x1="300.2" y1="995.0" x2="300.2" y2="1003.0"/><line x1="302.6" y1="995.0" x2="302.6" y2="1003.0"/></g>
+<g><title>leptos: median 20.9 µs, fastest 20.8 µs, slowest 21.1 µs</title><text x="308.6" y="1003.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">20.9 µs</text></g>
+<text x="36.0" y="1029.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M106.0,1018.0 h2.6 a2.590913366336634,2.590913366336634 0 0 1 2.590913366336634,2.590913366336634 v8.8 a2.590913366336634,2.590913366336634 0 0 1 -2.590913366336634,2.590913366336634 h-2.6 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="111.2" y1="1025.0" x2="111.4" y2="1025.0"/><line x1="111.2" y1="1021.0" x2="111.2" y2="1029.0"/><line x1="111.4" y1="1021.0" x2="111.4" y2="1029.0"/></g>
+<g><title>dioxus: median 555 ns, fastest 554 ns, slowest 583 ns</title><text x="117.4" y="1029.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">555 ns</text></g>
+<text x="36.0" y="1055.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M106.0,1044.0 h11.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-11.0 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="121.0" y1="1051.0" x2="121.2" y2="1051.0"/><line x1="121.0" y1="1047.0" x2="121.0" y2="1055.0"/><line x1="121.2" y1="1047.0" x2="121.2" y2="1055.0"/></g>
+<g><title>sycamore: median 1.61 µs, fastest 1.60 µs, slowest 1.62 µs</title><text x="127.2" y="1055.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">1.61 µs</text></g>
+<text x="36.0" y="1081.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M106.0,1070.0 h4.5 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-4.5 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="114.3" y1="1077.0" x2="119.0" y2="1077.0"/><line x1="114.3" y1="1073.0" x2="114.3" y2="1081.0"/><line x1="119.0" y1="1073.0" x2="119.0" y2="1081.0"/></g>
+<g><title>solid: median 911 ns, fastest 889 ns, slowest 1.39 µs</title><text x="125.0" y="1081.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">911 ns</text></g>
+<text x="498.0" y="908.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">create</text>
+<text x="498.0" y="928.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Create a source and a chain of 1 000 nodes, read its end,</text>
+<text x="498.0" y="944.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">and drop it all.</text>
+<line x1="568.0" y1="960.0" x2="568.0" y2="1090.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="568.0" y="1104.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="661.3" y1="960.0" x2="661.3" y2="1090.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="661.3" y="1104.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">1 ms</text>
+<line x1="754.7" y1="960.0" x2="754.7" y2="1090.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="754.7" y="1104.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">2 ms</text>
+<line x1="848.0" y1="960.0" x2="848.0" y2="1090.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="848.0" y="1104.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">3 ms</text>
+<text x="498.0" y="977.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M568.0,966.0 h148.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-148.9 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="720.1" y1="973.0" x2="768.6" y2="973.0"/><line x1="720.1" y1="969.0" x2="720.1" y2="977.0"/><line x1="768.6" y1="969.0" x2="768.6" y2="977.0"/></g>
+<g><title>lithia: median 1.64 ms, fastest 1.63 ms, slowest 2.15 ms</title><text x="774.6" y="977.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">1.64 ms</text></g>
+<text x="498.0" y="1003.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M568.0,992.0 h56.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-56.2 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="627.9" y1="999.0" x2="629.7" y2="999.0"/><line x1="627.9" y1="995.0" x2="627.9" y2="1003.0"/><line x1="629.7" y1="995.0" x2="629.7" y2="1003.0"/></g>
+<g><title>leptos: median 645 µs, fastest 642 µs, slowest 661 µs</title><text x="635.7" y="1003.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">645 µs</text></g>
+<text x="498.0" y="1029.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M568.0,1018.0 h149.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-149.8 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="714.4" y1="1025.0" x2="742.7" y2="1025.0"/><line x1="714.4" y1="1021.0" x2="714.4" y2="1029.0"/><line x1="742.7" y1="1021.0" x2="742.7" y2="1029.0"/></g>
+<g><title>dioxus: median 1.65 ms, fastest 1.57 ms, slowest 1.87 ms</title><text x="748.7" y="1029.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">1.65 ms</text></g>
+<text x="498.0" y="1055.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M568.0,1044.0 h25.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-25.1 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="596.8" y1="1051.0" x2="598.7" y2="1051.0"/><line x1="596.8" y1="1047.0" x2="596.8" y2="1055.0"/><line x1="598.7" y1="1047.0" x2="598.7" y2="1055.0"/></g>
+<g><title>sycamore: median 312 µs, fastest 308 µs, slowest 329 µs</title><text x="604.7" y="1055.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">312 µs</text></g>
+<text x="498.0" y="1081.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M568.0,1070.0 h22.6 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-22.6 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="593.0" y1="1077.0" x2="597.2" y2="1077.0"/><line x1="593.0" y1="1073.0" x2="593.0" y2="1081.0"/><line x1="597.2" y1="1073.0" x2="597.2" y2="1081.0"/></g>
+<g><title>solid: median 286 µs, fastest 268 µs, slowest 313 µs</title><text x="603.2" y="1081.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">286 µs</text></g>
+<text x="36.0" y="1144.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">store</text>
+<text x="36.0" y="1164.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write one of a store&#x27;s 32 fields, a different one each time,</text>
+<text x="36.0" y="1180.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">then read the 128 nodes that each read one field (4 per</text>
+<text x="36.0" y="1196.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">field). Each library&#x27;s own store: lithia&#x27;s sub-nodes,</text>
+<text x="36.0" y="1212.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Leptos&#x27;s and Dioxus&#x27;s stores indexed by field, Sycamore&#x27;s</text>
+<text x="36.0" y="1228.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">selectors, Solid&#x27;s store of an array.</text>
+<line x1="106.0" y1="1244.0" x2="106.0" y2="1374.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="106.0" y="1388.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="176.0" y1="1244.0" x2="176.0" y2="1374.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="176.0" y="1388.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">5 µs</text>
+<line x1="246.0" y1="1244.0" x2="246.0" y2="1374.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="246.0" y="1388.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">10 µs</text>
+<line x1="316.0" y1="1244.0" x2="316.0" y2="1374.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="316.0" y="1388.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">15 µs</text>
+<line x1="386.0" y1="1244.0" x2="386.0" y2="1374.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="386.0" y="1388.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">20 µs</text>
+<text x="36.0" y="1261.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M106.0,1250.0 h50.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-50.3 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="160.0" y1="1257.0" x2="160.6" y2="1257.0"/><line x1="160.0" y1="1253.0" x2="160.0" y2="1261.0"/><line x1="160.6" y1="1253.0" x2="160.6" y2="1261.0"/></g>
+<g><title>lithia: median 3.88 µs, fastest 3.86 µs, slowest 3.90 µs</title><text x="166.6" y="1261.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">3.88 µs</text></g>
+<text x="36.0" y="1287.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M106.0,1276.0 h209.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-209.8 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="319.5" y1="1283.0" x2="322.7" y2="1283.0"/><line x1="319.5" y1="1279.0" x2="319.5" y2="1287.0"/><line x1="322.7" y1="1279.0" x2="322.7" y2="1287.0"/></g>
+<g><title>leptos: median 15.3 µs, fastest 15.2 µs, slowest 15.5 µs</title><text x="328.7" y="1287.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">15.3 µs</text></g>
+<text x="36.0" y="1313.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M106.0,1302.0 h55.4 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-55.4 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="165.2" y1="1309.0" x2="166.2" y2="1309.0"/><line x1="165.2" y1="1305.0" x2="165.2" y2="1313.0"/><line x1="166.2" y1="1305.0" x2="166.2" y2="1313.0"/></g>
+<g><title>dioxus: median 4.25 µs, fastest 4.23 µs, slowest 4.30 µs</title><text x="172.2" y="1313.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">4.25 µs</text></g>
+<text x="36.0" y="1339.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M106.0,1328.0 h78.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-78.2 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="187.1" y1="1335.0" x2="190.0" y2="1335.0"/><line x1="187.1" y1="1331.0" x2="187.1" y2="1339.0"/><line x1="190.0" y1="1331.0" x2="190.0" y2="1339.0"/></g>
+<g><title>sycamore: median 5.87 µs, fastest 5.79 µs, slowest 6.00 µs</title><text x="196.0" y="1339.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">5.87 µs</text></g>
+<text x="36.0" y="1365.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M106.0,1354.0 h87.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-87.7 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="193.9" y1="1361.0" x2="295.3" y2="1361.0"/><line x1="193.9" y1="1357.0" x2="193.9" y2="1365.0"/><line x1="295.3" y1="1357.0" x2="295.3" y2="1365.0"/></g>
+<g><title>solid: median 6.55 µs, fastest 6.28 µs, slowest 13.5 µs</title><text x="301.3" y="1365.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">6.55 µs</text></g>
+<text x="498.0" y="1144.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">store-all</text>
+<text x="498.0" y="1164.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write all 32 fields of the store at once, then read the 128</text>
+<text x="498.0" y="1180.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">nodes that each read one field.</text>
+<line x1="568.0" y1="1196.0" x2="568.0" y2="1326.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="568.0" y="1340.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="661.3" y1="1196.0" x2="661.3" y2="1326.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="661.3" y="1340.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">50 µs</text>
+<line x1="754.7" y1="1196.0" x2="754.7" y2="1326.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="754.7" y="1340.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">100 µs</text>
+<line x1="848.0" y1="1196.0" x2="848.0" y2="1326.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="848.0" y="1340.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">150 µs</text>
+<text x="498.0" y="1213.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M568.0,1202.0 h179.6 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-179.6 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="748.8" y1="1209.0" x2="790.6" y2="1209.0"/><line x1="748.8" y1="1205.0" x2="748.8" y2="1213.0"/><line x1="790.6" y1="1205.0" x2="790.6" y2="1213.0"/></g>
+<g><title>lithia: median 98.4 µs, fastest 96.9 µs, slowest 119 µs</title><text x="796.6" y="1213.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">98.4 µs</text></g>
+<text x="498.0" y="1239.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M568.0,1228.0 h168.6 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-168.6 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="740.3" y1="1235.0" x2="743.2" y2="1235.0"/><line x1="740.3" y1="1231.0" x2="740.3" y2="1239.0"/><line x1="743.2" y1="1231.0" x2="743.2" y2="1239.0"/></g>
+<g><title>leptos: median 92.5 µs, fastest 92.3 µs, slowest 93.9 µs</title><text x="749.2" y="1239.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">92.5 µs</text></g>
+<text x="498.0" y="1265.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M568.0,1254.0 h201.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-201.2 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="771.9" y1="1261.0" x2="778.8" y2="1261.0"/><line x1="771.9" y1="1257.0" x2="771.9" y2="1265.0"/><line x1="778.8" y1="1257.0" x2="778.8" y2="1265.0"/></g>
+<g><title>dioxus: median 110 µs, fastest 109 µs, slowest 113 µs</title><text x="784.8" y="1265.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">110 µs</text></g>
+<text x="498.0" y="1291.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M568.0,1280.0 h24.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-24.7 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="596.5" y1="1287.0" x2="597.2" y2="1287.0"/><line x1="596.5" y1="1283.0" x2="596.5" y2="1291.0"/><line x1="597.2" y1="1283.0" x2="597.2" y2="1291.0"/></g>
+<g><title>sycamore: median 15.4 µs, fastest 15.3 µs, slowest 15.6 µs</title><text x="603.2" y="1291.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">15.4 µs</text></g>
+<text x="498.0" y="1317.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M568.0,1306.0 h142.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-142.0 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="713.6" y1="1313.0" x2="720.1" y2="1313.0"/><line x1="713.6" y1="1309.0" x2="713.6" y2="1317.0"/><line x1="720.1" y1="1309.0" x2="720.1" y2="1317.0"/></g>
+<g><title>solid: median 78.2 µs, fastest 78.0 µs, slowest 81.5 µs</title><text x="726.1" y="1317.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">78.2 µs</text></g>
+<text x="36.0" y="1428.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">store-split</text>
+<text x="36.0" y="1448.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">As store, with a source for each of the 32 fields instead of</text>
+<text x="36.0" y="1464.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">one store.</text>
+<line x1="106.0" y1="1480.0" x2="106.0" y2="1610.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="106.0" y="1624.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="199.3" y1="1480.0" x2="199.3" y2="1610.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="199.3" y="1624.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">5 µs</text>
+<line x1="292.7" y1="1480.0" x2="292.7" y2="1610.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="292.7" y="1624.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">10 µs</text>
+<line x1="386.0" y1="1480.0" x2="386.0" y2="1610.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="386.0" y="1624.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">15 µs</text>
+<text x="36.0" y="1497.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M106.0,1486.0 h63.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-63.0 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="172.7" y1="1493.0" x2="177.0" y2="1493.0"/><line x1="172.7" y1="1489.0" x2="172.7" y2="1497.0"/><line x1="177.0" y1="1489.0" x2="177.0" y2="1497.0"/></g>
+<g><title>lithia: median 3.59 µs, fastest 3.57 µs, slowest 3.80 µs</title><text x="183.0" y="1497.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">3.59 µs</text></g>
+<text x="36.0" y="1523.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M106.0,1512.0 h200.4 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-200.4 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="310.1" y1="1519.0" x2="313.5" y2="1519.0"/><line x1="310.1" y1="1515.0" x2="310.1" y2="1523.0"/><line x1="313.5" y1="1515.0" x2="313.5" y2="1523.0"/></g>
+<g><title>leptos: median 10.9 µs, fastest 10.9 µs, slowest 11.1 µs</title><text x="319.5" y="1523.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">10.9 µs</text></g>
+<text x="36.0" y="1549.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M106.0,1538.0 h54.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-54.0 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="163.6" y1="1545.0" x2="165.7" y2="1545.0"/><line x1="163.6" y1="1541.0" x2="163.6" y2="1549.0"/><line x1="165.7" y1="1541.0" x2="165.7" y2="1549.0"/></g>
+<g><title>dioxus: median 3.11 µs, fastest 3.09 µs, slowest 3.20 µs</title><text x="171.7" y="1549.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">3.11 µs</text></g>
+<text x="36.0" y="1575.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M106.0,1564.0 h21.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-21.1 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="131.1" y1="1571.0" x2="131.2" y2="1571.0"/><line x1="131.1" y1="1567.0" x2="131.1" y2="1575.0"/><line x1="131.2" y1="1567.0" x2="131.2" y2="1575.0"/></g>
+<g><title>sycamore: median 1.35 µs, fastest 1.34 µs, slowest 1.35 µs</title><text x="137.2" y="1575.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">1.35 µs</text></g>
+<text x="36.0" y="1601.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M106.0,1590.0 h86.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-86.1 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="193.6" y1="1597.0" x2="238.4" y2="1597.0"/><line x1="193.6" y1="1593.0" x2="193.6" y2="1601.0"/><line x1="238.4" y1="1593.0" x2="238.4" y2="1601.0"/></g>
+<g><title>solid: median 4.83 µs, fastest 4.69 µs, slowest 7.09 µs</title><text x="244.4" y="1601.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">4.83 µs</text></g>
+<text x="498.0" y="1428.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">store-projections</text>
+<text x="498.0" y="1448.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">As store, with the 32 fields in one plain source and a node</text>
+<text x="498.0" y="1464.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">projecting each field, which the readers read.</text>
+<line x1="568.0" y1="1480.0" x2="568.0" y2="1610.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="568.0" y="1624.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="638.0" y1="1480.0" x2="638.0" y2="1610.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="638.0" y="1624.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">10 µs</text>
+<line x1="708.0" y1="1480.0" x2="708.0" y2="1610.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="708.0" y="1624.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">20 µs</text>
+<line x1="778.0" y1="1480.0" x2="778.0" y2="1610.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="778.0" y="1624.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">30 µs</text>
+<line x1="848.0" y1="1480.0" x2="848.0" y2="1610.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="848.0" y="1624.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">40 µs</text>
+<text x="498.0" y="1497.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M568.0,1486.0 h152.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-152.9 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="721.1" y1="1493.0" x2="747.9" y2="1493.0"/><line x1="721.1" y1="1489.0" x2="721.1" y2="1497.0"/><line x1="747.9" y1="1489.0" x2="747.9" y2="1497.0"/></g>
+<g><title>lithia: median 22.4 µs, fastest 21.9 µs, slowest 25.7 µs</title><text x="753.9" y="1497.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">22.4 µs</text></g>
+<text x="498.0" y="1523.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M568.0,1512.0 h244.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-244.2 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="815.9" y1="1519.0" x2="831.3" y2="1519.0"/><line x1="815.9" y1="1515.0" x2="815.9" y2="1523.0"/><line x1="831.3" y1="1515.0" x2="831.3" y2="1523.0"/></g>
+<g><title>leptos: median 35.5 µs, fastest 35.4 µs, slowest 37.6 µs</title><text x="837.3" y="1523.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">35.5 µs</text></g>
+<text x="498.0" y="1549.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M568.0,1538.0 h128.4 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-128.4 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="699.9" y1="1545.0" x2="708.0" y2="1545.0"/><line x1="699.9" y1="1541.0" x2="699.9" y2="1549.0"/><line x1="708.0" y1="1541.0" x2="708.0" y2="1549.0"/></g>
+<g><title>dioxus: median 18.9 µs, fastest 18.8 µs, slowest 20.0 µs</title><text x="714.0" y="1549.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">18.9 µs</text></g>
+<text x="498.0" y="1575.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M568.0,1564.0 h37.4 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-37.4 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="609.0" y1="1571.0" x2="610.1" y2="1571.0"/><line x1="609.0" y1="1567.0" x2="609.0" y2="1575.0"/><line x1="610.1" y1="1567.0" x2="610.1" y2="1575.0"/></g>
+<g><title>sycamore: median 5.92 µs, fastest 5.86 µs, slowest 6.02 µs</title><text x="616.1" y="1575.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">5.92 µs</text></g>
+<text x="498.0" y="1601.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M568.0,1590.0 h84.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-84.2 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="653.6" y1="1597.0" x2="720.0" y2="1597.0"/><line x1="653.6" y1="1593.0" x2="653.6" y2="1601.0"/><line x1="720.0" y1="1593.0" x2="720.0" y2="1601.0"/></g>
+<g><title>solid: median 12.6 µs, fastest 12.2 µs, slowest 21.7 µs</title><text x="726.0" y="1601.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">12.6 µs</text></g>
+<text x="36.0" y="1664.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">store-create</text>
+<text x="36.0" y="1684.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Create a store of 32 fields and the 128 nodes that read</text>
+<text x="36.0" y="1700.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">them, read them all, and drop it all.</text>
+<line x1="106.0" y1="1716.0" x2="106.0" y2="1846.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="106.0" y="1860.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="199.3" y1="1716.0" x2="199.3" y2="1846.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="199.3" y="1860.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">100 µs</text>
+<line x1="292.7" y1="1716.0" x2="292.7" y2="1846.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="292.7" y="1860.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">200 µs</text>
+<line x1="386.0" y1="1716.0" x2="386.0" y2="1846.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="386.0" y="1860.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">300 µs</text>
+<text x="36.0" y="1733.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M106.0,1722.0 h257.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-257.0 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="364.4" y1="1729.0" x2="378.9" y2="1729.0"/><line x1="364.4" y1="1725.0" x2="364.4" y2="1733.0"/><line x1="378.9" y1="1725.0" x2="378.9" y2="1733.0"/></g>
+<g><title>lithia: median 280 µs, fastest 277 µs, slowest 292 µs</title><text x="384.9" y="1733.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">280 µs</text></g>
+<text x="36.0" y="1759.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M106.0,1748.0 h126.6 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-126.6 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="236.1" y1="1755.0" x2="255.1" y2="1755.0"/><line x1="236.1" y1="1751.0" x2="236.1" y2="1759.0"/><line x1="255.1" y1="1751.0" x2="255.1" y2="1759.0"/></g>
+<g><title>leptos: median 140 µs, fastest 139 µs, slowest 160 µs</title><text x="261.1" y="1759.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">140 µs</text></g>
+<text x="36.0" y="1785.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M106.0,1774.0 h172.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-172.2 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="276.8" y1="1781.0" x2="317.4" y2="1781.0"/><line x1="276.8" y1="1777.0" x2="276.8" y2="1785.0"/><line x1="317.4" y1="1777.0" x2="317.4" y2="1785.0"/></g>
+<g><title>dioxus: median 189 µs, fastest 183 µs, slowest 227 µs</title><text x="323.4" y="1785.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">189 µs</text></g>
+<text x="36.0" y="1811.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M106.0,1800.0 h29.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-29.1 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="138.7" y1="1807.0" x2="141.1" y2="1807.0"/><line x1="138.7" y1="1803.0" x2="138.7" y2="1811.0"/><line x1="141.1" y1="1803.0" x2="141.1" y2="1811.0"/></g>
+<g><title>sycamore: median 35.5 µs, fastest 35.0 µs, slowest 37.6 µs</title><text x="147.1" y="1811.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">35.5 µs</text></g>
+<text x="36.0" y="1837.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M106.0,1826.0 h72.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-72.8 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="182.2" y1="1833.0" x2="188.5" y2="1833.0"/><line x1="182.2" y1="1829.0" x2="182.2" y2="1837.0"/><line x1="188.5" y1="1829.0" x2="188.5" y2="1837.0"/></g>
+<g><title>solid: median 82.3 µs, fastest 81.6 µs, slowest 88.3 µs</title><text x="194.5" y="1837.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">82.3 µs</text></g>
+<text x="498.0" y="1664.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">cell</text>
+<text x="498.0" y="1684.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">Write a source, then read the 128 readers of a node</text>
+<text x="498.0" y="1700.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">computing 32 outputs from it, of which one changes per</text>
+<text x="498.0" y="1716.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">write. lithia&#x27;s outputs are sub-nodes; the others project</text>
+<text x="498.0" y="1732.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">each output of a memo.</text>
+<line x1="568.0" y1="1748.0" x2="568.0" y2="1878.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="568.0" y="1892.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="661.3" y1="1748.0" x2="661.3" y2="1878.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="661.3" y="1892.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">20 µs</text>
+<line x1="754.7" y1="1748.0" x2="754.7" y2="1878.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="754.7" y="1892.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">40 µs</text>
+<line x1="848.0" y1="1748.0" x2="848.0" y2="1878.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="848.0" y="1892.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">60 µs</text>
+<text x="498.0" y="1765.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M568.0,1754.0 h31.3 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-31.3 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="602.8" y1="1761.0" x2="603.9" y2="1761.0"/><line x1="602.8" y1="1757.0" x2="602.8" y2="1765.0"/><line x1="603.9" y1="1757.0" x2="603.9" y2="1765.0"/></g>
+<g><title>lithia: median 7.56 µs, fastest 7.46 µs, slowest 7.70 µs</title><text x="609.9" y="1765.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">7.56 µs</text></g>
+<text x="498.0" y="1791.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M568.0,1780.0 h253.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-253.1 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="824.4" y1="1787.0" x2="830.6" y2="1787.0"/><line x1="824.4" y1="1783.0" x2="824.4" y2="1791.0"/><line x1="830.6" y1="1783.0" x2="830.6" y2="1791.0"/></g>
+<g><title>leptos: median 55.1 µs, fastest 54.9 µs, slowest 56.3 µs</title><text x="836.6" y="1791.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">55.1 µs</text></g>
+<text x="498.0" y="1817.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M568.0,1806.0 h85.9 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-85.9 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="657.6" y1="1813.0" x2="671.2" y2="1813.0"/><line x1="657.6" y1="1809.0" x2="657.6" y2="1817.0"/><line x1="671.2" y1="1809.0" x2="671.2" y2="1817.0"/></g>
+<g><title>dioxus: median 19.3 µs, fastest 19.2 µs, slowest 22.1 µs</title><text x="677.2" y="1817.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">19.3 µs</text></g>
+<text x="498.0" y="1843.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M568.0,1832.0 h24.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-24.0 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="595.8" y1="1839.0" x2="596.1" y2="1839.0"/><line x1="595.8" y1="1835.0" x2="595.8" y2="1843.0"/><line x1="596.1" y1="1835.0" x2="596.1" y2="1843.0"/></g>
+<g><title>sycamore: median 5.99 µs, fastest 5.95 µs, slowest 6.02 µs</title><text x="602.1" y="1843.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">5.99 µs</text></g>
+<text x="498.0" y="1869.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M568.0,1858.0 h75.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-75.1 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="644.9" y1="1865.0" x2="652.4" y2="1865.0"/><line x1="644.9" y1="1861.0" x2="644.9" y2="1869.0"/><line x1="652.4" y1="1861.0" x2="652.4" y2="1869.0"/></g>
+<g><title>solid: median 16.9 µs, fastest 16.5 µs, slowest 18.1 µs</title><text x="658.4" y="1869.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">16.9 µs</text></g>
+<text x="36.0" y="1932.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">store-outputs</text>
+<text x="36.0" y="1952.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">As store, the store being a source node with 32 source</text>
+<text x="36.0" y="1968.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">outputs (lithia&#x27;s spec §3.7), one written per iteration. The</text>
+<text x="36.0" y="1984.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">others run their store.</text>
+<line x1="106.0" y1="2000.0" x2="106.0" y2="2130.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="106.0" y="2144.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="176.0" y1="2000.0" x2="176.0" y2="2130.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="176.0" y="2144.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">5 µs</text>
+<line x1="246.0" y1="2000.0" x2="246.0" y2="2130.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="246.0" y="2144.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">10 µs</text>
+<line x1="316.0" y1="2000.0" x2="316.0" y2="2130.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="316.0" y="2144.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">15 µs</text>
+<line x1="386.0" y1="2000.0" x2="386.0" y2="2130.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="386.0" y="2144.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">20 µs</text>
+<text x="36.0" y="2017.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M106.0,2006.0 h48.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-48.2 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="158.0" y1="2013.0" x2="160.2" y2="2013.0"/><line x1="158.0" y1="2009.0" x2="158.0" y2="2017.0"/><line x1="160.2" y1="2009.0" x2="160.2" y2="2017.0"/></g>
+<g><title>lithia: median 3.73 µs, fastest 3.71 µs, slowest 3.87 µs</title><text x="166.2" y="2017.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">3.73 µs</text></g>
+<text x="36.0" y="2043.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M106.0,2032.0 h206.8 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-206.8 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="316.3" y1="2039.0" x2="343.7" y2="2039.0"/><line x1="316.3" y1="2035.0" x2="316.3" y2="2043.0"/><line x1="343.7" y1="2035.0" x2="343.7" y2="2043.0"/></g>
+<g><title>leptos: median 15.1 µs, fastest 15.0 µs, slowest 17.0 µs</title><text x="349.7" y="2043.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">15.1 µs</text></g>
+<text x="36.0" y="2069.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M106.0,2058.0 h54.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-54.7 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="164.3" y1="2065.0" x2="165.3" y2="2065.0"/><line x1="164.3" y1="2061.0" x2="164.3" y2="2069.0"/><line x1="165.3" y1="2061.0" x2="165.3" y2="2069.0"/></g>
+<g><title>dioxus: median 4.19 µs, fastest 4.16 µs, slowest 4.24 µs</title><text x="171.3" y="2069.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">4.19 µs</text></g>
+<text x="36.0" y="2095.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M106.0,2084.0 h78.7 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-78.7 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="187.5" y1="2091.0" x2="190.4" y2="2091.0"/><line x1="187.5" y1="2087.0" x2="187.5" y2="2095.0"/><line x1="190.4" y1="2087.0" x2="190.4" y2="2095.0"/></g>
+<g><title>sycamore: median 5.91 µs, fastest 5.82 µs, slowest 6.03 µs</title><text x="196.4" y="2095.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">5.91 µs</text></g>
+<text x="36.0" y="2121.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M106.0,2110.0 h92.6 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-92.6 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="196.3" y1="2117.0" x2="281.6" y2="2117.0"/><line x1="196.3" y1="2113.0" x2="196.3" y2="2121.0"/><line x1="281.6" y1="2113.0" x2="281.6" y2="2121.0"/></g>
+<g><title>solid: median 6.90 µs, fastest 6.45 µs, slowest 12.5 µs</title><text x="287.6" y="2121.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">6.90 µs</text></g>
+<text x="498.0" y="1932.0" font-size="15" font-weight="600" fill="#1d1d1f" text-anchor="start">cell-outputs</text>
+<text x="498.0" y="1952.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">As cell, the node computing the 32 outputs being a derived</text>
+<text x="498.0" y="1968.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">node with 32 derived outputs that it emits (lithia&#x27;s spec</text>
+<text x="498.0" y="1984.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">§3.7), and for Solid a projection, its derived store. The</text>
+<text x="498.0" y="2000.0" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start">others run their cell.</text>
+<line x1="568.0" y1="2016.0" x2="568.0" y2="2146.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="568.0" y="2160.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">0</text>
+<line x1="661.3" y1="2016.0" x2="661.3" y2="2146.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="661.3" y="2160.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">20 µs</text>
+<line x1="754.7" y1="2016.0" x2="754.7" y2="2146.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="754.7" y="2160.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">40 µs</text>
+<line x1="848.0" y1="2016.0" x2="848.0" y2="2146.0" stroke="#e8e8ed" stroke-width="1"/>
+<text x="848.0" y="2160.0" font-size="10" font-weight="400" fill="#6e6e73" text-anchor="middle">60 µs</text>
+<text x="498.0" y="2033.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">lithia</text>
+<path d="M568.0,2022.0 h35.0 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-35.0 z" fill="#69008e"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="606.3" y1="2029.0" x2="608.0" y2="2029.0"/><line x1="606.3" y1="2025.0" x2="606.3" y2="2033.0"/><line x1="608.0" y1="2025.0" x2="608.0" y2="2033.0"/></g>
+<g><title>lithia: median 8.36 µs, fastest 8.21 µs, slowest 8.58 µs</title><text x="614.0" y="2033.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">8.36 µs</text></g>
+<text x="498.0" y="2059.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">leptos</text>
+<path d="M568.0,2048.0 h208.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-208.1 z" fill="#257de0"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="779.8" y1="2055.0" x2="784.9" y2="2055.0"/><line x1="779.8" y1="2051.0" x2="779.8" y2="2059.0"/><line x1="784.9" y1="2051.0" x2="784.9" y2="2059.0"/></g>
+<g><title>leptos: median 45.5 µs, fastest 45.4 µs, slowest 46.5 µs</title><text x="790.9" y="2059.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">45.5 µs</text></g>
+<text x="498.0" y="2085.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">dioxus</text>
+<path d="M568.0,2074.0 h93.6 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-93.6 z" fill="#00b894"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="665.2" y1="2081.0" x2="667.7" y2="2081.0"/><line x1="665.2" y1="2077.0" x2="665.2" y2="2085.0"/><line x1="667.7" y1="2077.0" x2="667.7" y2="2085.0"/></g>
+<g><title>dioxus: median 20.9 µs, fastest 20.8 µs, slowest 21.4 µs</title><text x="673.7" y="2085.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">20.9 µs</text></g>
+<text x="498.0" y="2111.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">sycamore</text>
+<path d="M568.0,2100.0 h24.2 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-24.2 z" fill="#f47230"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="596.1" y1="2107.0" x2="596.6" y2="2107.0"/><line x1="596.1" y1="2103.0" x2="596.1" y2="2111.0"/><line x1="596.6" y1="2103.0" x2="596.6" y2="2111.0"/></g>
+<g><title>sycamore: median 6.03 µs, fastest 6.02 µs, slowest 6.14 µs</title><text x="602.6" y="2111.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">6.03 µs</text></g>
+<text x="498.0" y="2137.0" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start">solid 2.0</text>
+<path d="M568.0,2126.0 h113.1 a4.0,4.0 0 0 1 4.0,4.0 v6.0 a4.0,4.0 0 0 1 -4.0,4.0 h-113.1 z" fill="#4d6600"/>
+<g stroke="#1d1d1f" stroke-width="1.25" opacity="0.7"><line x1="681.4" y1="2133.0" x2="798.7" y2="2133.0"/><line x1="681.4" y1="2129.0" x2="681.4" y2="2137.0"/><line x1="798.7" y1="2129.0" x2="798.7" y2="2137.0"/></g>
+<g><title>solid: median 25.1 µs, fastest 24.3 µs, slowest 49.4 µs</title><text x="804.7" y="2137.0" font-size="12" font-weight="500" fill="#1d1d1f" text-anchor="start">25.1 µs</text></g>
+<line x1="36" y1="2192.0" x2="924" y2="2192.0" stroke="#e8e8ed"/>
+<g><title>Linux: GitHub-hosted ubuntu26 (20261214.36.1)
+Machine: AMD EPYC 7763 64-Core Processor, 2 cores, 4 threads, 16 GiB
+Compiler: rustc 1.97.0 (2d8144b78 2026-07-07), release build, system allocator; tokio 1.54.2 · Node v26.15.0 (V8 14.6.202.34-node.58)
 lithia-core 1.0.0-rc.3: SourceNode and DerivedNode from node!; a store&#x27;s fields and a cell&#x27;s outputs are sub-nodes (spec §7.6); as #[lithia::main] runs it: a lithia scope in block_on on a multi-threaded tokio runtime with a worker per logical core; flush() after each write, then every leaf is read
 reactive_graph 0.2.16: ArcRwSignal and ArcMemo, Leptos&#x27;s thread-safe reference-counted signals and memos; a store is reactive_stores 0.4.4&#x27;s ArcStore of a Vec, read by index; on one thread; after each write every leaf is read, and memos recompute when read
 dioxus-signals 0.7.10: Signal and Memo in a VirtualDom with an empty app; a store is dioxus-stores 0.7.10&#x27;s Store of a Vec, read by index; on one thread; process_events() after each write, then every leaf is read
 sycamore-reactive 0.9.4: create_signal and create_selector in a root; a store is a signal of a Vec with a selector per field; on one thread; memos recompute as a write propagates, then every leaf is read
-Commit fe679bd13a82, run 49113064629, 2026-12-13</title><circle cx="45" cy="1993.0" r="9" fill="none" stroke="#6e6e73" stroke-width="1.5"/><text x="45.0" y="1998.0" font-size="12" font-weight="700" fill="#6e6e73" text-anchor="middle">i</text></g>
-<text x="64.0" y="1990.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="start">GitHub-hosted ubuntu26 (20261129.15.1) · AMD EPYC 9V74 80-Core Processor, 2 cores, 4 threads, 16 GiB · rustc 1.97.0 (2d8144b78 2026-07-07)</text>
-<text x="64.0" y="2006.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="start">system allocator · lithia-core 1.0.0-rc.3, reactive_graph 0.2.16, dioxus-signals 0.7.10, sycamore-reactive 0.9.4 · 2026-12-13</text>
+@solidjs/signals 2.0.5: createSignal, createMemo (eager and equality-checked, as by default) and createRoot from @solidjs/signals, Solid 2.0&#x27;s reactive core, which solid-js re-exports in its browser build (on Node, solid-js resolves to its server build, which does not react); a store is createStore of an array, read by index, and cell-outputs&#x27; outputs are a createProjection; on Node&#x27;s one thread, each case in a fresh process; each write runs in flush(), which applies it and recomputes the memos it reaches, then every leaf is read; the parallel cases&#x27; xorshift runs on two 32-bit halves, JavaScript having no 64-bit integer but BigInt; the times include V8&#x27;s garbage collection, and allocations are not counted
+Commit 4503e5b13b1a, run 50538479652, 2026-12-19</title><circle cx="45" cy="2217.0" r="9" fill="none" stroke="#6e6e73" stroke-width="1.5"/><text x="45.0" y="2222.0" font-size="12" font-weight="700" fill="#6e6e73" text-anchor="middle">i</text></g>
+<text x="64.0" y="2214.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="start">GitHub-hosted ubuntu26 (20261214.36.1) · AMD EPYC 7763 64-Core Processor, 2 cores, 4 threads, 16 GiB · rustc 1.97.0 (2d8144b78 2026-07-07) ·</text>
+<text x="64.0" y="2230.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="start">Node v26.15.0 (V8 14.6.202.34-node.58)</text>
+<text x="64.0" y="2246.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="start">system allocator · lithia-core 1.0.0-rc.3, reactive_graph 0.2.16, dioxus-signals 0.7.10, sycamore-reactive 0.9.4, @solidjs/signals 2.0.5 ·</text>
+<text x="64.0" y="2262.0" font-size="11" font-weight="400" fill="#6e6e73" text-anchor="start">2026-12-19</text>
 </svg>

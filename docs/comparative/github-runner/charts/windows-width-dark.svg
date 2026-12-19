@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="644" viewBox="0 0 960 644" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img">
-<title>Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore on Windows</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="660" viewBox="0 0 960 660" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img">
+<title>Time per write as more nodes do work, lithia, Leptos, Dioxus, Sycamore and Solid 2.0 on Windows</title>
 <rect width="100%" height="100%" fill="#0d1117"/>
 <text x="36.0" y="44.0" font-size="22" font-weight="600" fill="#e6edf3" text-anchor="start">Time per write as more nodes do work</text>
-<text x="36.0" y="68.0" font-size="13" font-weight="400" fill="#8b949e" text-anchor="start">Windows, GitHub-hosted win25-vs2026 (20261207.335.1). From 10 to 10 000 nodes, each doing 20 000 xorshift rounds after the</text>
+<text x="36.0" y="68.0" font-size="13" font-weight="400" fill="#8b949e" text-anchor="start">Windows, GitHub-hosted win25-vs2026 (20261213.340.1). From 10 to 10 000 nodes, each doing 20 000 xorshift rounds after the</text>
 <text x="36.0" y="86.0" font-size="13" font-weight="400" fill="#8b949e" text-anchor="start">write; lithia runs them on its worker threads, the others on the reading thread. Lines join medians; bands span the fastest</text>
 <text x="36.0" y="104.0" font-size="13" font-weight="400" fill="#8b949e" text-anchor="start">and slowest sample. Both axes are logarithmic: each gridline is ten times the last, and equal gaps between lines are equal</text>
 <text x="36.0" y="122.0" font-size="13" font-weight="400" fill="#8b949e" text-anchor="start">ratios.</text>
@@ -14,6 +14,8 @@
 <text x="242.0" y="154.0" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">dioxus</text>
 <rect x="318.0" y="144.0" width="12" height="12" rx="3" fill="#e76624"/>
 <text x="336.0" y="154.0" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">sycamore</text>
+<rect x="428.0" y="144.0" width="12" height="12" rx="3" fill="#b5c400"/>
+<text x="446.0" y="154.0" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">solid 2.0</text>
 <line x1="98.0" y1="510.0" x2="820.0" y2="510.0" stroke="#30363d"/>
 <text x="88.0" y="514.0" font-size="11" font-weight="400" fill="#8b949e" text-anchor="end">100 µs</text>
 <line x1="98.0" y1="430.0" x2="820.0" y2="430.0" stroke="#30363d"/>
@@ -32,60 +34,73 @@
 <text x="694.2" y="528.0" font-size="11" font-weight="400" fill="#8b949e" text-anchor="middle">3 000</text>
 <text x="820.0" y="528.0" font-size="11" font-weight="400" fill="#8b949e" text-anchor="middle">10 000</text>
 <text x="459.0" y="550.0" font-size="12" font-weight="400" fill="#8b949e" text-anchor="middle">nodes</text>
-<polygon points="98.0,481.7 212.8,452.2 338.7,415.3 453.5,380.2 579.3,338.2 694.2,300.9 820.0,262.8 820.0,268.5 694.2,310.3 579.3,349.0 453.5,390.2 338.7,425.7 212.8,460.0 98.0,491.3" fill="#b771ff" opacity="0.14"/>
-<polyline points="98.0,489.7 212.8,459.2 338.7,424.9 453.5,389.2 579.3,348.2 694.2,310.1 820.0,268.2" fill="none" stroke="#b771ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<g><title>lithia, 10 nodes: 179.226 µs per write (median; samples from 171.258 µs to 225.795 µs)</title><circle cx="98.0" cy="489.7" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>lithia, 30 nodes: 431.029 µs per write (median; samples from 422.129 µs to 527.814 µs)</title><circle cx="212.8" cy="459.2" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>lithia, 100 nodes: 1.1578 ms per write (median; samples from 1.13147 ms to 1.52567 ms)</title><circle cx="338.7" cy="424.9" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>lithia, 300 nodes: 3.2348 ms per write (median; samples from 3.1467 ms to 4.1979 ms)</title><circle cx="453.5" cy="389.2" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>lithia, 1 000 nodes: 10.5432 ms per write (median; samples from 10.2824 ms to 14.0369 ms)</title><circle cx="579.3" cy="348.2" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>lithia, 3 000 nodes: 31.5303 ms per write (median; samples from 31.314 ms to 41.0381 ms)</title><circle cx="694.2" cy="310.1" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>lithia, 10 000 nodes: 105.241 ms per write (median; samples from 104.321 ms to 123.155 ms)</title><circle cx="820.0" cy="268.2" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
-<polygon points="98.0,462.3 212.8,422.4 338.7,383.0 453.5,344.2 579.3,300.8 694.2,257.4 820.0,206.2 820.0,206.8 694.2,259.2 579.3,301.3 453.5,344.9 338.7,383.6 212.8,424.9 98.0,463.7" fill="#338ced" opacity="0.14"/>
-<polyline points="98.0,463.5 212.8,424.8 338.7,383.4 453.5,344.8 579.3,301.2 694.2,258.7 820.0,206.5" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<g><title>leptos, 10 nodes: 381.057 µs per write (median; samples from 378.686 µs to 394.757 µs)</title><circle cx="98.0" cy="463.5" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>leptos, 30 nodes: 1.16054 ms per write (median; samples from 1.15806 ms to 1.24282 ms)</title><circle cx="212.8" cy="424.8" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>leptos, 100 nodes: 3.8253 ms per write (median; samples from 3.80705 ms to 3.8633 ms)</title><circle cx="338.7" cy="383.4" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>leptos, 300 nodes: 11.6022 ms per write (median; samples from 11.5702 ms to 11.8025 ms)</title><circle cx="453.5" cy="344.8" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>leptos, 1 000 nodes: 40.7919 ms per write (median; samples from 40.597 ms to 41.2035 ms)</title><circle cx="579.3" cy="301.2" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>leptos, 3 000 nodes: 138.422 ms per write (median; samples from 136.367 ms to 143.655 ms)</title><circle cx="694.2" cy="258.7" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>leptos, 10 000 nodes: 621.13 ms per write (median; samples from 616.176 ms to 627.47 ms)</title><circle cx="820.0" cy="206.5" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
-<polygon points="98.0,458.6 212.8,424.8 338.7,382.4 453.5,343.7 579.3,300.6 694.2,252.9 820.0,219.8 820.0,220.6 694.2,263.4 579.3,302.7 453.5,345.2 338.7,383.5 212.8,425.4 98.0,463.6" fill="#00a888" opacity="0.14"/>
-<polyline points="98.0,463.5 212.8,425.3 338.7,383.4 453.5,345.1 579.3,301.9 694.2,262.0 820.0,220.2" fill="none" stroke="#00a888" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<g><title>dioxus, 10 nodes: 381.807 µs per write (median; samples from 380.043 µs to 438.793 µs)</title><circle cx="98.0" cy="463.5" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>dioxus, 30 nodes: 1.14446 ms per write (median; samples from 1.14038 ms to 1.16076 ms)</title><circle cx="212.8" cy="425.3" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>dioxus, 100 nodes: 3.8279 ms per write (median; samples from 3.8084 ms to 3.94045 ms)</title><circle cx="338.7" cy="383.4" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>dioxus, 300 nodes: 11.5192 ms per write (median; samples from 11.468 ms to 11.98 ms)</title><circle cx="453.5" cy="345.1" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>dioxus, 1 000 nodes: 39.8796 ms per write (median; samples from 39.0502 ms to 41.405 ms)</title><circle cx="579.3" cy="301.9" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>dioxus, 3 000 nodes: 126.053 ms per write (median; samples from 120.951 ms to 163.407 ms)</title><circle cx="694.2" cy="262.0" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>dioxus, 10 000 nodes: 418.846 ms per write (median; samples from 414.292 ms to 423.758 ms)</title><circle cx="820.0" cy="220.2" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
-<polygon points="98.0,463.8 212.8,425.4 338.7,383.2 453.5,345.4 579.3,303.0 694.2,263.8 820.0,216.8 820.0,218.3 694.2,264.3 579.3,303.5 453.5,345.8 338.7,384.1 212.8,426.0 98.0,464.2" fill="#e76624" opacity="0.14"/>
-<polyline points="98.0,464.1 212.8,425.8 338.7,384.0 453.5,345.7 579.3,303.4 694.2,264.1 820.0,218.0" fill="none" stroke="#e76624" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<g><title>sycamore, 10 nodes: 375.264 µs per write (median; samples from 373.636 µs to 377.6 µs)</title><circle cx="98.0" cy="464.1" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>sycamore, 30 nodes: 1.12722 ms per write (median; samples from 1.1214 ms to 1.14142 ms)</title><circle cx="212.8" cy="425.8" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>sycamore, 100 nodes: 3.75685 ms per write (median; samples from 3.7449 ms to 3.8501 ms)</title><circle cx="338.7" cy="384.0" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>sycamore, 300 nodes: 11.3147 ms per write (median; samples from 11.2828 ms to 11.4009 ms)</title><circle cx="453.5" cy="345.7" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>sycamore, 1 000 nodes: 38.271 ms per write (median; samples from 38.1032 ms to 38.7231 ms)</title><circle cx="579.3" cy="303.4" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>sycamore, 3 000 nodes: 118.534 ms per write (median; samples from 117.667 ms to 119.56 ms)</title><circle cx="694.2" cy="264.1" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
-<g><title>sycamore, 10 000 nodes: 446.854 ms per write (median; samples from 442.945 ms to 462.145 ms)</title><circle cx="820.0" cy="218.0" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
-<rect x="834.0" y="200.5" width="10" height="3" rx="1.5" fill="#338ced"/>
-<text x="850.0" y="206.5" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">leptos</text>
-<rect x="834.0" y="216.5" width="10" height="3" rx="1.5" fill="#e76624"/>
-<text x="850.0" y="222.5" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">sycamore</text>
-<rect x="834.0" y="232.5" width="10" height="3" rx="1.5" fill="#00a888"/>
-<text x="850.0" y="238.5" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">dioxus</text>
-<rect x="834.0" y="262.2" width="10" height="3" rx="1.5" fill="#b771ff"/>
-<text x="850.0" y="268.2" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">lithia</text>
+<polygon points="98.0,479.9 212.8,452.8 338.7,424.6 453.5,388.3 579.3,339.5 694.2,302.6 820.0,265.3 820.0,269.0 694.2,311.2 579.3,349.8 453.5,390.7 338.7,426.5 212.8,460.2 98.0,489.9" fill="#b771ff" opacity="0.14"/>
+<polyline points="98.0,483.4 212.8,459.5 338.7,425.7 453.5,390.3 579.3,349.3 694.2,310.8 820.0,268.7" fill="none" stroke="#b771ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>lithia, 10 nodes: 215.272 µs per write (median; samples from 178.194 µs to 237.811 µs)</title><circle cx="98.0" cy="483.4" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>lithia, 30 nodes: 427.386 µs per write (median; samples from 419.843 µs to 519.457 µs)</title><circle cx="212.8" cy="459.5" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>lithia, 100 nodes: 1.13287 ms per write (median; samples from 1.1058 ms to 1.16917 ms)</title><circle cx="338.7" cy="425.7" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>lithia, 300 nodes: 3.1359 ms per write (median; samples from 3.0966 ms to 3.3175 ms)</title><circle cx="453.5" cy="390.3" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>lithia, 1 000 nodes: 10.2018 ms per write (median; samples from 10.0539 ms to 13.5324 ms)</title><circle cx="579.3" cy="349.3" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>lithia, 3 000 nodes: 30.9249 ms per write (median; samples from 30.59 ms to 39.1713 ms)</title><circle cx="694.2" cy="310.8" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>lithia, 10 000 nodes: 103.804 ms per write (median; samples from 102.916 ms to 114.612 ms)</title><circle cx="820.0" cy="268.7" r="4" fill="#b771ff" stroke="#0d1117" stroke-width="2"/></g>
+<polygon points="98.0,462.5 212.8,424.9 338.7,382.3 453.5,344.3 579.3,301.0 694.2,259.0 820.0,207.6 820.0,207.8 694.2,259.7 579.3,301.8 453.5,345.0 338.7,383.6 212.8,425.5 98.0,463.8" fill="#338ced" opacity="0.14"/>
+<polyline points="98.0,463.6 212.8,425.4 338.7,383.4 453.5,344.9 579.3,301.7 694.2,259.6 820.0,207.8" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>leptos, 10 nodes: 379.893 µs per write (median; samples from 378.236 µs to 392.429 µs)</title><circle cx="98.0" cy="463.6" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>leptos, 30 nodes: 1.1412 ms per write (median; samples from 1.13682 ms to 1.1565 ms)</title><circle cx="212.8" cy="425.4" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>leptos, 100 nodes: 3.8198 ms per write (median; samples from 3.80645 ms to 3.9505 ms)</title><circle cx="338.7" cy="383.4" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>leptos, 300 nodes: 11.5957 ms per write (median; samples from 11.5461 ms to 11.7868 ms)</title><circle cx="453.5" cy="344.9" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>leptos, 1 000 nodes: 40.123 ms per write (median; samples from 39.9897 ms to 40.9273 ms)</title><circle cx="579.3" cy="301.7" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>leptos, 3 000 nodes: 134.964 ms per write (median; samples from 134.431 ms to 137.079 ms)</title><circle cx="694.2" cy="259.6" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>leptos, 10 000 nodes: 599.776 ms per write (median; samples from 598.25 ms to 602.476 ms)</title><circle cx="820.0" cy="207.8" r="4" fill="#338ced" stroke="#0d1117" stroke-width="2"/></g>
+<polygon points="98.0,462.9 212.8,423.7 338.7,382.4 453.5,344.7 579.3,301.5 694.2,262.6 820.0,219.3 820.0,220.2 694.2,263.7 579.3,303.0 453.5,345.2 338.7,383.5 212.8,425.5 98.0,463.8" fill="#00a888" opacity="0.14"/>
+<polyline points="98.0,463.5 212.8,425.4 338.7,383.4 453.5,345.1 579.3,302.5 694.2,263.3 820.0,220.0" fill="none" stroke="#00a888" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>dioxus, 10 nodes: 380.8 µs per write (median; samples from 378.507 µs to 387.5 µs)</title><circle cx="98.0" cy="463.5" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>dioxus, 30 nodes: 1.14196 ms per write (median; samples from 1.13834 ms to 1.19714 ms)</title><circle cx="212.8" cy="425.4" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>dioxus, 100 nodes: 3.8269 ms per write (median; samples from 3.81025 ms to 3.93745 ms)</title><circle cx="338.7" cy="383.4" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>dioxus, 300 nodes: 11.5301 ms per write (median; samples from 11.4682 ms to 11.6352 ms)</title><circle cx="453.5" cy="345.1" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>dioxus, 1 000 nodes: 39.1902 ms per write (median; samples from 38.6666 ms to 40.3379 ms)</title><circle cx="579.3" cy="302.5" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>dioxus, 3 000 nodes: 121.342 ms per write (median; samples from 119.959 ms to 123.824 ms)</title><circle cx="694.2" cy="263.3" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>dioxus, 10 000 nodes: 421.586 ms per write (median; samples from 419.49 ms to 430.135 ms)</title><circle cx="820.0" cy="220.0" r="4" fill="#00a888" stroke="#0d1117" stroke-width="2"/></g>
+<polygon points="98.0,463.9 212.8,424.9 338.7,382.9 453.5,344.9 579.3,303.1 694.2,264.3 820.0,220.2 820.0,220.4 694.2,264.7 579.3,303.7 453.5,345.9 338.7,384.1 212.8,426.0 98.0,464.2" fill="#e76624" opacity="0.14"/>
+<polyline points="98.0,464.1 212.8,425.9 338.7,384.0 453.5,345.7 579.3,303.6 694.2,264.7 820.0,220.3" fill="none" stroke="#e76624" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>sycamore, 10 nodes: 375.079 µs per write (median; samples from 374.007 µs to 377.4 µs)</title><circle cx="98.0" cy="464.1" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>sycamore, 30 nodes: 1.12498 ms per write (median; samples from 1.12128 ms to 1.15858 ms)</title><circle cx="212.8" cy="425.9" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>sycamore, 100 nodes: 3.75585 ms per write (median; samples from 3.74265 ms to 3.8754 ms)</title><circle cx="338.7" cy="384.0" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>sycamore, 300 nodes: 11.3189 ms per write (median; samples from 11.2641 ms to 11.5693 ms)</title><circle cx="453.5" cy="345.7" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>sycamore, 1 000 nodes: 37.9704 ms per write (median; samples from 37.9017 ms to 38.5294 ms)</title><circle cx="579.3" cy="303.6" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>sycamore, 3 000 nodes: 116.607 ms per write (median; samples from 116.319 ms to 117.69 ms)</title><circle cx="694.2" cy="264.7" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>sycamore, 10 000 nodes: 418.321 ms per write (median; samples from 416.679 ms to 419.307 ms)</title><circle cx="820.0" cy="220.3" r="4" fill="#e76624" stroke="#0d1117" stroke-width="2"/></g>
+<polygon points="98.0,443.3 212.8,405.5 338.7,366.2 453.5,329.0 579.3,287.7 694.2,249.2 820.0,208.2 820.0,209.0 694.2,251.0 579.3,289.1 453.5,330.8 338.7,369.0 212.8,410.8 98.0,448.8" fill="#b5c400" opacity="0.14"/>
+<polyline points="98.0,448.2 212.8,410.5 338.7,368.7 453.5,330.6 579.3,288.8 694.2,250.8 820.0,208.8" fill="none" stroke="#b5c400" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>solid, 10 nodes: 591.75 µs per write (median; samples from 581.938 µs to 682.312 µs)</title><circle cx="98.0" cy="448.2" r="4" fill="#b5c400" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>solid, 30 nodes: 1.7529 ms per write (median; samples from 1.7371 ms to 2.02263 ms)</title><circle cx="212.8" cy="410.5" r="4" fill="#b5c400" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>solid, 100 nodes: 5.8325 ms per write (median; samples from 5.7834 ms to 6.2764 ms)</title><circle cx="338.7" cy="368.7" r="4" fill="#b5c400" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>solid, 300 nodes: 17.5025 ms per write (median; samples from 17.3726 ms to 18.2864 ms)</title><circle cx="453.5" cy="330.6" r="4" fill="#b5c400" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>solid, 1 000 nodes: 58.1526 ms per write (median; samples from 57.6438 ms to 60.142 ms)</title><circle cx="579.3" cy="288.8" r="4" fill="#b5c400" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>solid, 3 000 nodes: 173.955 ms per write (median; samples from 172.836 ms to 181.997 ms)</title><circle cx="694.2" cy="250.8" r="4" fill="#b5c400" stroke="#0d1117" stroke-width="2"/></g>
+<g><title>solid, 10 000 nodes: 582.204 ms per write (median; samples from 578.629 ms to 592.119 ms)</title><circle cx="820.0" cy="208.8" r="4" fill="#b5c400" stroke="#0d1117" stroke-width="2"/></g>
+<rect x="834.0" y="201.8" width="10" height="3" rx="1.5" fill="#338ced"/>
+<text x="850.0" y="207.8" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">leptos</text>
+<rect x="834.0" y="217.8" width="10" height="3" rx="1.5" fill="#b5c400"/>
+<text x="850.0" y="223.8" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">solid 2.0</text>
+<rect x="834.0" y="233.8" width="10" height="3" rx="1.5" fill="#00a888"/>
+<text x="850.0" y="239.8" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">dioxus</text>
+<rect x="834.0" y="249.8" width="10" height="3" rx="1.5" fill="#e76624"/>
+<text x="850.0" y="255.8" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">sycamore</text>
+<rect x="834.0" y="265.8" width="10" height="3" rx="1.5" fill="#b771ff"/>
+<text x="850.0" y="271.8" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">lithia</text>
 <line x1="36" y1="570.0" x2="924" y2="570.0" stroke="#30363d"/>
-<g><title>Windows: GitHub-hosted win25-vs2026 (20261207.335.1)
+<g><title>Windows: GitHub-hosted win25-vs2026 (20261213.340.1)
 Machine: AMD EPYC 7763 64-Core Processor, 2 cores, 4 threads, 16 GiB
-Compiler: rustc 1.97.0 (2d8144b78 2026-07-07), release build, system allocator; tokio 1.54.2
+Compiler: rustc 1.97.0 (2d8144b78 2026-07-07), release build, system allocator; tokio 1.54.2 · Node v26.15.1 (V8 14.6.202.34-node.59)
 lithia-core 1.0.0-rc.3: SourceNode and DerivedNode from node!; a store&#x27;s fields and a cell&#x27;s outputs are sub-nodes (spec §7.6); as #[lithia::main] runs it: a lithia scope in block_on on a multi-threaded tokio runtime with a worker per logical core; flush() after each write, then every leaf is read
 reactive_graph 0.2.16: ArcRwSignal and ArcMemo, Leptos&#x27;s thread-safe reference-counted signals and memos; a store is reactive_stores 0.4.4&#x27;s ArcStore of a Vec, read by index; on one thread; after each write every leaf is read, and memos recompute when read
 dioxus-signals 0.7.10: Signal and Memo in a VirtualDom with an empty app; a store is dioxus-stores 0.7.10&#x27;s Store of a Vec, read by index; on one thread; process_events() after each write, then every leaf is read
 sycamore-reactive 0.9.4: create_signal and create_selector in a root; a store is a signal of a Vec with a selector per field; on one thread; memos recompute as a write propagates, then every leaf is read
-Commit fe679bd13a82, run 49113064629, 2026-12-13</title><circle cx="45" cy="595.0" r="9" fill="none" stroke="#8b949e" stroke-width="1.5"/><text x="45.0" y="600.0" font-size="12" font-weight="700" fill="#8b949e" text-anchor="middle">i</text></g>
-<text x="64.0" y="592.0" font-size="11" font-weight="400" fill="#8b949e" text-anchor="start">GitHub-hosted win25-vs2026 (20261207.335.1) · AMD EPYC 7763 64-Core Processor, 2 cores, 4 threads, 16 GiB · rustc 1.97.0 (2d8144b78</text>
-<text x="64.0" y="608.0" font-size="11" font-weight="400" fill="#8b949e" text-anchor="start">2026-07-07)</text>
-<text x="64.0" y="624.0" font-size="11" font-weight="400" fill="#8b949e" text-anchor="start">system allocator · lithia-core 1.0.0-rc.3, reactive_graph 0.2.16, dioxus-signals 0.7.10, sycamore-reactive 0.9.4 · 2026-12-13</text>
+@solidjs/signals 2.0.5: createSignal, createMemo (eager and equality-checked, as by default) and createRoot from @solidjs/signals, Solid 2.0&#x27;s reactive core, which solid-js re-exports in its browser build (on Node, solid-js resolves to its server build, which does not react); a store is createStore of an array, read by index, and cell-outputs&#x27; outputs are a createProjection; on Node&#x27;s one thread, each case in a fresh process; each write runs in flush(), which applies it and recomputes the memos it reaches, then every leaf is read; the parallel cases&#x27; xorshift runs on two 32-bit halves, JavaScript having no 64-bit integer but BigInt; the times include V8&#x27;s garbage collection, and allocations are not counted
+Commit 4503e5b13b1a, run 50538479652, 2026-12-19</title><circle cx="45" cy="595.0" r="9" fill="none" stroke="#8b949e" stroke-width="1.5"/><text x="45.0" y="600.0" font-size="12" font-weight="700" fill="#8b949e" text-anchor="middle">i</text></g>
+<text x="64.0" y="592.0" font-size="11" font-weight="400" fill="#8b949e" text-anchor="start">GitHub-hosted win25-vs2026 (20261213.340.1) · AMD EPYC 7763 64-Core Processor, 2 cores, 4 threads, 16 GiB · rustc 1.97.0 (2d8144b78</text>
+<text x="64.0" y="608.0" font-size="11" font-weight="400" fill="#8b949e" text-anchor="start">2026-07-07) · Node v26.15.1 (V8 14.6.202.34-node.59)</text>
+<text x="64.0" y="624.0" font-size="11" font-weight="400" fill="#8b949e" text-anchor="start">system allocator · lithia-core 1.0.0-rc.3, reactive_graph 0.2.16, dioxus-signals 0.7.10, sycamore-reactive 0.9.4, @solidjs/signals 2.0.5 ·</text>
+<text x="64.0" y="640.0" font-size="11" font-weight="400" fill="#8b949e" text-anchor="start">2026-12-19</text>
 </svg>
