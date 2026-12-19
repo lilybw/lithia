@@ -8,13 +8,14 @@ use super::*;
 /// How much of the macro input a site keeps, in characters.
 const SITE_TOKENS: usize = 80;
 
-/// The expansion's static `Site`; it keeps the start of the input only in builds with debug
-/// assertions, so a release binary holds no body source.
-pub(super) fn site(tokens: &str) -> TokenStream {
+/// The expansion's static `Site`, named by `naming`; it keeps the start of the input only in builds with
+/// debug assertions, so a release binary holds no body source (spec §4.3).
+pub(super) fn site(tokens: &str, naming: &Naming) -> TokenStream {
     let start: String = match tokens.char_indices().nth(SITE_TOKENS) {
         Some((end, _)) => format!("{}…", tokens[..end].trim_end()),
         None => tokens.to_string(),
     };
+    let Naming { name, route, .. }: &Naming = naming;
     quote! {
         fn __lithia_scope() {}
         fn __lithia_path() -> &'static str {
@@ -28,6 +29,8 @@ pub(super) fn site(tokens: &str) -> TokenStream {
             ::core::module_path!(),
             __lithia_path,
             if ::core::cfg!(debug_assertions) { #start } else { "" },
+            #name,
+            ::core::concat!(::core::module_path!(), "/", #route),
             &__LITHIA_HELD,
         );
     }

@@ -777,23 +777,28 @@ mod bare {
 }
 
 #[test]
-fn a_leaf_is_named_only_where_its_let_names_it_and_its_tokens_are_the_files() {
+fn a_leaf_is_named_by_its_site_and_typed_only_where_its_let_names_it() {
     let scratch: Scratch = Scratch(std::env::temp_dir().join(format!("lithia-parsing-leaf-{}", std::process::id())));
     fs::create_dir_all(&scratch.0).expect("a scratch directory");
     let path: PathBuf = scratch.0.join("leaf.rs");
-    let source: &str = "lithia::types!();\n\nfn make() {\n    let a: Bar = node!(5u32);\n    let b = node!(6u32);\n}\n";
+    let source: &str = "lithia::types!();\n\nfn make() {\n    let a: Bar = node!(5u32);\n    let b = node!(6u32);\n    node!(7u8);\n}\n";
     fs::write(&path, source).expect("written");
     let calls: Vec<Position> = positions(source, "node!");
     let leaf = |at: usize, tokens: &str| -> Naming {
         Naming::of_leaf(Some(&path), calls[at].line, calls[at].column, tokens).expect("no macro writes it")
     };
-    let named: Named = leaf(0, "5u32").named.expect("named");
+    let bar: Naming = leaf(0, "5u32");
+    assert_eq!((bar.name.as_str(), bar.route.as_str()), ("Bar", "make/a"));
+    let named: Named = bar.named.expect("named");
     assert_eq!((named.name.as_str(), named.declared, named.taken), ("Bar", true, None));
     let fields: Vec<(usize, Option<String>)> =
         named.fields.iter().map(|leaf: &Inferred| (leaf.path.len(), leaf.ty.clone())).collect();
     assert_eq!(fields, [(0, Some("u32".to_owned()))]);
-    // An unnamed leaf, tokens that differ and no file name nothing, and fall back as any call does.
-    assert_eq!(leaf(1, "6u32"), Naming::fallback(calls[1].line, calls[1].column));
+    // An unnamed leaf is named as a sub-graph would be, by its binding or its ordinal, and has no type.
+    let name = |naming: Naming| -> (String, String, bool) { (naming.name, naming.route, naming.named.is_some()) };
+    assert_eq!(name(leaf(1, "6u32")), ("MakeB".to_owned(), "make/b".to_owned(), false));
+    assert_eq!(name(leaf(2, "7u8")), ("MakeNode1".to_owned(), "make/node-1".to_owned(), false));
+    // Tokens that differ and no file fall back as any call does.
     assert_eq!(leaf(0, "7u32"), Naming::fallback(calls[0].line, calls[0].column));
     assert_eq!(
         Naming::of_leaf(None, calls[0].line, calls[0].column, "5u32"),

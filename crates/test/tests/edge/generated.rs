@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! What `node!` tells of each sub-graph's struct through `Generated`: the name and route its call's
-//! place in its file gives, where the call is written, and its sub-nodes (spec §4.3).
+//! place in its file gives, where the call is written, and its sub-nodes; and the name and URL every site
+//! carries, a leaf's and a field's node's too (spec §4.3).
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedNode, Generated, SourceNode, SubGraph, node};
+use lithia::{DerivedNode, Generated, Readable, Site, SourceNode, Status, SubGraph, node};
 
 /// A sub-graph's `Generated` constants, read through its value.
 #[derive(Debug, PartialEq, Eq)]
@@ -157,4 +158,61 @@ async fn sub_graphs_without_a_site_of_their_own_fall_back() {
     lithia::flush().await;
     assert_eq!(*outer.get(), 1);
     assert_eq!(seen.lock().expect("unpoisoned").first(), Some(&"SubGraphsWithoutASiteOfTheirOwnFallBackInner"));
+}
+
+/// The site a node's failure carries, once its body has panicked.
+fn failed_at(node: &impl Readable) -> Site {
+    match lithia::status(node) {
+        Status::Failed(failure) => failure.site,
+        other => panic!("the body panicked, yet the node is {other:?}"),
+    }
+}
+
+/// A body's value, or a panic once `n` is above zero.
+fn fails(n: u32) -> u32 {
+    assert!(n == 0, "site-name-probe");
+    n
+}
+
+#[lithia::test]
+async fn every_site_carries_its_name_and_url() {
+    let n: SourceNode<u32> = node!(1);
+    let module: &str = module_path!();
+    let item: &str = "every_site_carries_its_name_and_url";
+    let named = |site: &Site| -> (&'static str, &'static str) { (site.name, site.url) };
+    // A sub-graph's host-node: its site's name and URL are its struct's `Generated` ones.
+    let rect = node!(|n|: u32 (low) {
+        emit { low: 0u32 };
+        fails(*n.get())
+    });
+    // A node of fields: each field's node and a nested sub-graph's take their outer's name and route with
+    // their field's, as the nested one's struct does.
+    let parts = node!(w: 2u32, area: |w| fails(*w.get()), split: |w|: u32 (high) {
+        emit { high: 0u32 };
+        fails(*w.get())
+    });
+    // Leaves, bound by a `let` and by none.
+    let probe: DerivedNode<u32> = node!(|n| fails(*n.get()));
+    let (unbound,): (DerivedNode<u32>,) = (node!(|n| fails(*n.get())),);
+    // A call a `macro_rules!` writes stands at no call of the file, and falls back.
+    macro_rules! failing {
+        ($n:ident) => {
+            node!(|$n| fails(*$n.get()))
+        };
+    }
+    let written: DerivedNode<u32> = failing!(n);
+    lithia::flush().await;
+
+    assert_eq!(named(&failed_at(&rect)), (rect.name(), rect.url()));
+    assert_eq!(rect.url(), format!("{module}/{item}/rect"));
+    assert_eq!(named(&failed_at(&parts.split)), (parts.split.name(), parts.split.url()));
+    let area: (String, String) = (format!("{}Area", parts.name()), format!("{}/area", parts.url()));
+    assert_eq!(named(&failed_at(&parts.area)), (&*area.0, &*area.1));
+    assert_eq!(area.0, "EverySiteCarriesItsNameAndUrlPartsArea");
+    let (probe_at, unbound_at): (Site, Site) = (failed_at(&probe), failed_at(&unbound));
+    assert_eq!(named(&probe_at), ("EverySiteCarriesItsNameAndUrlProbe", &*format!("{module}/{item}/probe")));
+    assert_eq!(named(&unbound_at), ("EverySiteCarriesItsNameAndUrlNode1", &*format!("{module}/{item}/node-1")));
+    let fallback: Site = failed_at(&written);
+    assert!(fallback.name.starts_with("NodeL"), "{}", fallback.name);
+    assert_eq!(fallback.url, format!("{module}/_/{}", fallback.name));
 }

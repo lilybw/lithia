@@ -9,7 +9,7 @@
         "0 , { equals : | a : & u32 , b : & u32 | a == b , disposed : MASK }"
     } else {
         ""
-    } , & __LITHIA_HELD , ) ;
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_raw = 0 ;
     let __lithia_made = {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {

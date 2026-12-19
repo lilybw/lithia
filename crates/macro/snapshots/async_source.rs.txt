@@ -9,7 +9,7 @@
         "async { lookup () . await }"
     } else {
         ""
-    } , & __LITHIA_HELD , ) ;
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) , & __LITHIA_HELD , ) ;
     # [allow (unused_imports ) ] use :: lithia :: __private :: {
         CaptureAny as _ , FieldAny as _ , MoveAny as _
     } ;
