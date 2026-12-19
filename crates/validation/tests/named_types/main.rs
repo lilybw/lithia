@@ -10,6 +10,7 @@
 
 mod board;
 mod branches;
+mod derived;
 mod foreign;
 mod included;
 mod inferred;
@@ -19,10 +20,41 @@ mod runtime;
 mod shapes;
 
 use std::any::TypeId;
+use std::fmt::Debug;
+use std::hash::Hash;
 
 use lithia::{Accessor, DTO, DerivedNode, Generated, Readable, Ref, Setter, SourceNode, Status, node};
 
 use shapes::{Counter, Pos, Rect, Till};
+
+/// Asks `T` for every trait `derived`'s types derive.
+fn derives_all<T: Copy + PartialEq + Eq + PartialOrd + Ord + Hash + Debug>() {}
+
+/// `Clone` and `Debug`, which every named type has where what it holds does.
+fn clone_and_debug<T: Clone + Debug>() {}
+
+#[lithia::test]
+async fn derives_given_to_types_hold_where_what_a_kind_holds_has_them() {
+    // Values, of every role, nested, and of another module's type that derives them too.
+    derives_all::<derived::Order<DTO>>();
+    derives_all::<derived::order::Size<DTO>>();
+    derives_all::<derived::parts::Part<DTO>>();
+    derives_all::<derived::parts::part::Tag<DTO>>();
+    let _: fn(&derived::Order<DTO>) -> u8 = |order: &derived::Order<DTO>| order.size.w + order.part.tag.code;
+    // `Clone` and `Debug` are the types' own, so deriving them changes nothing, and handles have them.
+    clone_and_debug::<derived::Order>();
+    clone_and_debug::<derived::Order<Accessor>>();
+    clone_and_debug::<derived::Holder<DTO>>();
+    let n: SourceNode<u32> = node!(2);
+    let order: derived::Order = derived::order(&n);
+    let holder: derived::Holder = derived::holder();
+    lithia::flush().await;
+    assert_eq!(
+        format!("{:?}", order.part.tag.clone()).split_once(' ').map(|(name, _): (&str, &str)| name),
+        Some("part::Tag")
+    );
+    assert_eq!((*order.total.get(), *order.part.weight.get(), *holder.bare.b.get()), (10, 3, 1));
+}
 
 /// `Generated`'s constants, read through a bound.
 fn route<G: Generated>(_: &G) -> &'static str {

@@ -99,8 +99,10 @@ const ERRORS: &[(&str, &str, &str)] = &[
 fn forms_with_outputs_parse_and_expand() {
     let mut failed: Vec<String> = Vec::new();
     for (name, input) in FORMS {
-        let expanded: syn::Result<proc_macro2::TokenStream> = syn::parse_str::<crate::node::NodeInput>(input)
-            .and_then(|input: crate::node::NodeInput| crate::node::expand(input, crate::node::fixed_naming));
+        let expanded: syn::Result<proc_macro2::TokenStream> =
+            syn::parse_str::<crate::node::NodeInput>(input).and_then(|input: crate::node::NodeInput| {
+                crate::node::expand(input, crate::node::fixed_naming, crate::node::no_ecosystem)
+            });
         if let Err(error) = expanded {
             failed.push(format!("{name}: {error}"));
         }
@@ -112,8 +114,10 @@ fn forms_with_outputs_parse_and_expand() {
 fn errors_of_outputs_carry_the_specs_messages() {
     let mut failed: Vec<String> = Vec::new();
     for (name, input, message) in ERRORS {
-        let expanded: syn::Result<proc_macro2::TokenStream> = syn::parse_str::<crate::node::NodeInput>(input)
-            .and_then(|input: crate::node::NodeInput| crate::node::expand(input, crate::node::fixed_naming));
+        let expanded: syn::Result<proc_macro2::TokenStream> =
+            syn::parse_str::<crate::node::NodeInput>(input).and_then(|input: crate::node::NodeInput| {
+                crate::node::expand(input, crate::node::fixed_naming, crate::node::no_ecosystem)
+            });
         match expanded {
             Ok(_) => failed.push(format!("{name}: accepted")),
             Err(error) if !error.to_string().contains(message) => failed.push(format!("{name}: {error}")),
@@ -126,7 +130,7 @@ fn errors_of_outputs_carry_the_specs_messages() {
 /// What `node!` of `input` gives, its naming from `name`: its expansion, or its error's message.
 fn expanded(input: &str, name: crate::node::NameOf) -> Result<String, String> {
     let parsed: crate::node::NodeInput = syn::parse_str(input).expect("the input parses");
-    crate::node::expand(parsed, name)
+    crate::node::expand(parsed, name, crate::node::no_ecosystem)
         .map(|tokens: proc_macro2::TokenStream| tokens.to_string())
         .map_err(|error: syn::Error| error.into_compile_error().to_string())
 }

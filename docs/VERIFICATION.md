@@ -176,7 +176,7 @@ candidates and scoped nodes), R1–R6 its fences, trials that meet, a rise's wal
 stopped, retired or freed run, Q1–Q3 the comparator a node takes by default, D1–D2 where drops run and the
 runtime they run in, and P1–P8 sub-nodes: the filtered releases, readers of some sub-nodes, and the status
 and failure the status stamps tell; N1–N2 what `node!` keeps of a value and its field paths, N3–N5
-the reads it leaves undereferenced and N6 a field's value, N34–N47 the naming and types of named sites (a module's naming cost, one named `let` over several calls, imports in a function, an earlier field's sub-graph, `macro_rules!` bodies, included files, standalone doctests, `Display` of a host of `()`, other modules' named types, the depth reason and a `node!` of a typed value); E1–E7 outputs, their emits and their streams, and V1–V3 the
+the reads it leaves undereferenced and N6 a field's value, N34–N50 the naming and types of named sites (a module's naming cost, one named `let` over several calls, imports in a function, an earlier field's sub-graph, `macro_rules!` bodies, included files, standalone doctests, `Display` of a host of `()`, other modules' named types, the depth reason, a `node!` of a typed value, the `DTO` kind and the names sites carry), N51–N56 the attributes generated types carry and the fields' spelling that derives bound, and M1–M6 the reading of a manifest for the ecosystem's attributes; E1–E7 outputs, their emits and their streams, and V1–V3 the
 word cell's count and fences. Two survive, both equivalent to the original: W3 releases a write to a
 child linked after the write's framing, which waits on the written node only through an entry, run or
 handover of that node that releases it as well, so the child reads the same value whichever release comes
@@ -233,11 +233,11 @@ no undefined behaviour. Only the rerun-rate test failed: Miri cannot run a node 
 `.github/scripts/coverage.py` runs the workspace's tests (`cargo test --workspace --features
 lithia-bench/counters`, compile-fail cases included) under
 [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and reports the line, region and function
-coverage of lithia's own crates, `lithia-core`, `lithia-macro` and `lithia-parsing`; the validation
-cases, test helpers and benchmarks (`lithia-validation`, `lithia-test`, `lithia-bench`) run but are left
-out of the report. `lithia-macro` and `lithia-parsing` run inside rustc as it expands `node!` in the
-crates under test, and cargo-llvm-cov counts those expansions as well as their own unit tests. Doctests,
-which cargo-llvm-cov measures only on nightly, do not count, nor do the loom models and Miri, which run
-in jobs of their own. `extended.yml`'s coverage job shows each crate's figures in its run summary; the
-README's badge is the total line coverage, which `compare.yml` measures the same way at each release and
-keeps on the `stats` branch with the other badges.
+coverage of lithia's own crates, `lithia-core`, `lithia-macro`, `lithia-parsing` and `lithia-ecosystem`;
+the validation cases, test helpers and benchmarks (`lithia-validation`, `lithia-test`, `lithia-bench`) run
+but are left out of the report. `lithia-macro`, `lithia-parsing` and `lithia-ecosystem` run inside rustc as
+it expands `node!` in the crates under test, and cargo-llvm-cov counts those expansions as well as their
+own unit tests. Doctests, which cargo-llvm-cov measures only on nightly, do not count, nor do the loom
+models and Miri, which run in jobs of their own. `extended.yml`'s coverage job shows each crate's figures
+in its run summary; the README's badge is the total line coverage, which `compare.yml` measures the same
+way at each release and keeps on the `stats` branch with the other badges.

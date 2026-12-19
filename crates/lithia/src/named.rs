@@ -19,10 +19,14 @@ pub trait Kind: sealed::Sealed {
     type Derived<T: NodeValue>: Send + Sync + 'static;
     /// A sub-node that is an accessor of `T`, as this kind holds it.
     type Accessor<T: NodeValue>: Send + Sync + 'static;
+    /// A sub-graph of the named type `G`, already of this kind: `G` in every kind, named through `Kind`
+    /// so that a derive bounds it (spec §4.3). `fn size<K: Kind>(pos: &Pos<K>) -> &K::Graph<pos::Size<K>>`
+    type Graph<G: Send + Sync>: Send + Sync;
 }
 
 /// The kind of a named sub-graph that holds its nodes: `Pos` is `Pos<Own>`, whose views are
 /// `Pos<Accessor>` and `Pos<Setter>` (spec §3.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Own {}
 
 impl sealed::Sealed for Own {}
@@ -31,6 +35,7 @@ impl Kind for Own {
     type Source<T: NodeValue> = SourceNode<T>;
     type Derived<T: NodeValue> = DerivedNode<T>;
     type Accessor<T: NodeValue> = Accessor<T>;
+    type Graph<G: Send + Sync> = G;
 }
 
 impl sealed::Sealed for Accessor {}
@@ -40,6 +45,7 @@ impl Kind for Accessor {
     type Source<T: NodeValue> = Accessor<T>;
     type Derived<T: NodeValue> = DerivedNode<T>;
     type Accessor<T: NodeValue> = Accessor<T>;
+    type Graph<G: Send + Sync> = G;
 }
 
 impl sealed::Sealed for Setter {}
@@ -49,11 +55,13 @@ impl Kind for Setter {
     type Source<T: NodeValue> = Setter<T>;
     type Derived<T: NodeValue> = Unsettable<T>;
     type Accessor<T: NodeValue> = Unsettable<T>;
+    type Graph<G: Send + Sync> = G;
 }
 
 /// The kind of a named sub-graph that holds its sub-nodes' values, not their nodes: `Pos<DTO>` has `x: u32`
 /// where `Pos` has `x: SourceNode<u32>` (spec §3.3, §4.3).
 #[allow(clippy::upper_case_acronyms)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DTO {}
 
 impl sealed::Sealed for DTO {}
@@ -62,6 +70,7 @@ impl Kind for DTO {
     type Source<T: NodeValue> = T;
     type Derived<T: NodeValue> = T;
     type Accessor<T: NodeValue> = T;
+    type Graph<G: Send + Sync> = G;
 }
 
 /// A host-node's handle whose value may be replaced by a function of the old one: a `SourceNode`.
@@ -185,5 +194,16 @@ mod tests {
             TypeId::of::<<DTO as Kind>::Accessor<u32>>(),
         ];
         assert_eq!(held, [TypeId::of::<u32>(); 3]);
+    }
+
+    #[test]
+    fn every_kind_holds_a_named_sub_graph_as_its_type() {
+        let held: [TypeId; 4] = [
+            TypeId::of::<<Own as Kind>::Graph<u32>>(),
+            TypeId::of::<<Accessor as Kind>::Graph<u32>>(),
+            TypeId::of::<<Setter as Kind>::Graph<u32>>(),
+            TypeId::of::<<DTO as Kind>::Graph<u32>>(),
+        ];
+        assert_eq!(held, [TypeId::of::<u32>(); 4]);
     }
 }

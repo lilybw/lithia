@@ -374,8 +374,8 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
 /// The sub-graph of `__lithia_host`, whose sub-nodes `names`, of visibility `vis`, hold `values`: a struct
 /// local to the call, or the named type `types!()` defines (spec §3.7, §4.3).
 fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], target: &Target) -> TokenStream {
-    let naming: &Naming = match target {
-        Target::Local(naming) => naming,
+    let (naming, attributes): (&Naming, &TokenStream) = match target {
+        Target::Local(naming, attributes) => (naming, attributes),
         // Its fields are the type's, so a value of another handle is rustc's mismatch at the field.
         Target::Named { path, .. } => return quote!(#path { #(#names: #values,)* __lithia_host: __lithia_host }),
     };
@@ -385,6 +385,7 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], t
     let generated: TokenStream = generated(&params, names, naming);
     quote! {
         #[allow(non_camel_case_types)]
+        #attributes
         struct __lithia_Subs<#(#params),*> {
             #(#vis #names: #params,)*
         }
@@ -539,7 +540,7 @@ pub(super) fn expand_fields(
             let owned = |span: Span, made: TokenStream| -> TokenStream {
                 match target {
                     Target::Named { .. } => quote_spanned!(span=> ::lithia::__private::owned(#made)),
-                    Target::Local(_) => made,
+                    Target::Local(..) => made,
                 }
             };
             match (&field.ty, field.ty.as_ref().and_then(handle_type)) {

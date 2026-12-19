@@ -54,7 +54,7 @@ STEPS: list[Step] = [
     Step("clippy-loom", ["cargo", "clippy", "-p", "lithia-core", "-p", "lithia-test", "--all-targets", "--locked", "--",
                          "-D", "warnings"], LOOM),
     Step("doc", ["cargo", "doc", "--no-deps", "-p", "lithia-core", "-p", "lithia-macro", "-p", "lithia-parsing",
-                  "--locked"],
+                  "-p", "lithia-ecosystem", "--locked"],
          {"RUSTDOCFLAGS": "-D warnings"}),
     Step("test", ["cargo", "test", "--workspace", "--features", "lithia-bench/counters", "--locked"]),
     Step("loom", ["cargo", "test", "-p", "lithia-test", "--test", "loom", "--release", "--locked"], LOOM),

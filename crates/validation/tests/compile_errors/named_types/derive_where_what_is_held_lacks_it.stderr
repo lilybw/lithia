@@ -1,0 +1,70 @@
+error[E0277]: can't compare `SourceNode<()>` with `SourceNode<()>`
+  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:24:16
+   |
+24 |     compared::<Rect>();
+   |                ^^^^ no implementation for `SourceNode<()> == SourceNode<()>`
+   |
+   = help: the trait `PartialEq` is not implemented for `SourceNode<()>`
+note: required for `lithia_types::Rect` to implement `PartialEq`
+  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
+   |
+ 8 | lithia::types!(#[derive(PartialEq)]);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^---------^^^
+   |                         |
+   |                         type parameter would need to implement `PartialEq`
+   |                         in this derive macro expansion
+   = help: consider manually implementing `PartialEq` to avoid undesired bounds
+note: required by a bound in `compared`
+  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:19:16
+   |
+19 | fn compared<T: PartialEq>() {}
+   |                ^^^^^^^^^ required by this bound in `compared`
+
+error[E0277]: can't compare `SourceNode<u32>` with `SourceNode<u32>`
+  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:24:16
+   |
+24 |     compared::<Rect>();
+   |                ^^^^ no implementation for `SourceNode<u32> == SourceNode<u32>`
+   |
+   = help: the trait `PartialEq` is not implemented for `SourceNode<u32>`
+note: required for `lithia_types::Rect` to implement `PartialEq`
+  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
+   |
+ 8 | lithia::types!(#[derive(PartialEq)]);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^---------^^^
+   |                         |
+   |                         type parameter would need to implement `PartialEq`
+   |                         in this derive macro expansion
+   = help: consider manually implementing `PartialEq` to avoid undesired bounds
+note: required by a bound in `compared`
+  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:19:16
+   |
+19 | fn compared<T: PartialEq>() {}
+   |                ^^^^^^^^^ required by this bound in `compared`
+
+error[E0277]: can't compare `Opaque` with `Opaque`
+  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:25:16
+   |
+25 |     compared::<Held<DTO>>();
+   |                ^^^^^^^^^ no implementation for `Opaque == Opaque`
+   |
+   = help: the trait `PartialEq` is not implemented for `Opaque`
+note: required for `lithia_types::Held<DTO>` to implement `PartialEq`
+  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
+   |
+ 8 | lithia::types!(#[derive(PartialEq)]);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^---------^^^
+   |                         |
+   |                         type parameter would need to implement `PartialEq`
+   |                         in this derive macro expansion
+   = help: consider manually implementing `PartialEq` to avoid undesired bounds
+note: required by a bound in `compared`
+  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:19:16
+   |
+19 | fn compared<T: PartialEq>() {}
+   |                ^^^^^^^^^ required by this bound in `compared`
+help: consider annotating `Opaque` with `#[derive(PartialEq)]`
+   |
+11 + #[derive(PartialEq)]
+12 | struct Opaque;
+   |

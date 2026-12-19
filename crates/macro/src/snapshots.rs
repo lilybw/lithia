@@ -40,9 +40,16 @@ const NAMED: &[(&str, &str)] = &[
     ("named_source_outputs", "(pub low: u32) { emit { low: 1 } }"),
 ];
 
-/// A file with a `types!()` call and the sub-graphs and leaves it names, for the snapshot of what it defines.
+/// Sites whose crate depends on linbo, which the feature `schema` builds, so their local structs derive its schema.
+const ECOSYSTEM: &[(&str, &str)] = &[("fields_ecosystem", "pub w: u64 = 2, h: 3u64")];
+
+/// The attributes the snapshot's `types!(…)` is given.
+const GIVEN: &str = "#[derive(PartialEq, Eq, Hash, Debug)]";
+
+/// A file with a `types!()` call and the sub-graphs and leaves it names, for the snapshot of what it defines, in a
+/// crate that depends on linbo as `ECOSYSTEM`'s does.
 const TYPES: &str = r#"
-lithia::types!();
+lithia::types!(#[derive(PartialEq, Eq, Hash, Debug)]);
 
 fn make(start: u32) -> Pos {
     let pos: Pos = node!(
@@ -82,20 +89,34 @@ fn expansions_match_their_snapshots() {
     let overwrite: bool = std::env::var("LITHIA_SNAPSHOTS").is_ok_and(|mode: String| mode == "overwrite");
     let mut stale: Vec<&str> = Vec::new();
     type Naming = crate::node::NameOf;
-    let mut cases: Vec<(&(&str, &str), Naming)> =
-        CASES.iter().map(|case: &(&str, &str)| (case, crate::node::fixed_naming as Naming)).collect();
-    cases.extend(NAMED.iter().map(|case: &(&str, &str)| (case, crate::node::named_naming as Naming)));
-    for ((name, input), naming) in cases {
+    type Ecosystem = crate::node::Ecosystem;
+    let (fixed, named, none, schema): (Naming, Naming, Ecosystem, Ecosystem) = (
+        crate::node::fixed_naming,
+        crate::node::named_naming,
+        crate::node::no_ecosystem,
+        crate::node::schema_ecosystem,
+    );
+    let mut cases: Vec<(&(&str, &str), Naming, Ecosystem)> =
+        CASES.iter().map(|case: &(&str, &str)| (case, fixed, none)).collect();
+    cases.extend(NAMED.iter().map(|case: &(&str, &str)| (case, named, none)));
+    cases.extend(ECOSYSTEM.iter().map(|case: &(&str, &str)| (case, fixed, schema)));
+    for ((name, input), naming, ecosystem) in cases {
         let parsed: crate::node::NodeInput = syn::parse_str(input).expect("a snapshot case parses");
-        let expansion: String = pretty(crate::node::expand(parsed, naming).expect("a snapshot case expands"));
+        let expansion: String =
+            pretty(crate::node::expand(parsed, naming, ecosystem).expect("a snapshot case expands"));
         if !matches(name, &format!("// node!({input})\n\n{expansion}"), overwrite) {
             stale.push(name);
         }
     }
     let sites: lithia_parsing::FileSites = lithia_parsing::FileSites::parse(TYPES).expect("the file parses");
     let at: usize = TYPES.lines().position(|line: &str| line.contains("types!")).expect("a types!() call") + 1;
+    let (mut attributes, refused): (TokenStream, TokenStream) =
+        crate::carried::given(GIVEN.parse::<TokenStream>().expect("attributes"));
+    assert!(refused.is_empty(), "{refused}");
+    attributes.extend(crate::node::schema_ecosystem());
     // What `types!()` defines is items, which prettyplease prints as rustfmt would.
-    let items: syn::File = syn::parse2(crate::types::of_sites(&sites, &[], "src/shapes.rs", at, 1)).expect("items");
+    let items: syn::File =
+        syn::parse2(crate::types::of_sites(&sites, &[], "src/shapes.rs", at, 1, &attributes)).expect("items");
     let expansion: String = prettyplease::unparse(&items);
     if !matches("types", &format!("// lithia::types!() in{TYPES}\n{expansion}"), overwrite) {
         stale.push("types");

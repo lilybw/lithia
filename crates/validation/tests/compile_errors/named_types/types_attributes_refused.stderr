@@ -1,0 +1,11 @@
+error: lithia::types!() puts no `#[cfg]` on its types, whose impls it writes apart from them; put it on the call, `#[cfg(…)] lithia::types!(…);`
+ --> tests/compile_errors/named_types/types_attributes_refused.rs:8:18
+  |
+8 | lithia::types!(#[cfg(test)] #[derive(PartialEq, Default)]);
+  |                  ^^^
+
+error: the types lithia::types!() defines cannot derive `Default`: a derive asks it of their kind, and no kind has a value; implement it by hand where a type holds values, as `impl Default for Pos<DTO>`
+ --> tests/compile_errors/named_types/types_attributes_refused.rs:8:49
+  |
+8 | lithia::types!(#[cfg(test)] #[derive(PartialEq, Default)]);
+  |                                                 ^^^^^^^

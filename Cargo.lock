@@ -185,9 +185,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lithia-ecosystem"
+version = "0.1.0"
+dependencies = [
+ "toml",
+]
+
+[[package]]
 name = "lithia-macro"
 version = "1.0.0-rc.3"
 dependencies = [
+ "lithia-ecosystem",
  "lithia-parsing",
  "prettyplease",
  "proc-macro2",

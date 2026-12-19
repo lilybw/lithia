@@ -32,7 +32,7 @@ ROOT: Path = Path(__file__).resolve().parents[2]
 # lithia's own code. The tests of every workspace crate run, but the report leaves out the
 # benchmarks and the harness's cases, the validation cases and the test helpers. A crate in neither
 # list fails the run, so a new one is never counted or left out unnoticed.
-REPORTED: list[str] = ["lithia-core", "lithia-macro", "lithia-parsing"]
+REPORTED: list[str] = ["lithia-core", "lithia-macro", "lithia-parsing", "lithia-ecosystem"]
 UNREPORTED: list[str] = ["lithia-bench", "lithia-validation", "lithia-test"]
 METRICS: list[str] = ["lines", "regions", "functions"]
 COMMAND: list[str] = [
