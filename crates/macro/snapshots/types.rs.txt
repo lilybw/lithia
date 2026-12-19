@@ -27,7 +27,7 @@ fn count(start: u32) -> Count {
 mod lithia_types {
     #[allow(unused_imports)]
     use super::*;
-    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `InnerAccessor` and `InnerSetter` are its views, `InnerDto` holds its sub-nodes' values, and `InnerView` is what each of them has.
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `InnerAccessor` and `InnerSetter` are its views, `InnerDto` holds its `pub` sub-nodes' values, and `InnerView` is what each of them has.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -57,23 +57,20 @@ mod lithia_types {
         ///The sub-node `d`.
         pub(super) d: ::lithia::Setter<u8>,
     }
-    ///The values of `Inner`'s sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
+    ///The values of `Inner`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
     #[allow(missing_docs)]
     #[derive(Clone, PartialEq, Debug)]
     #[cfg_attr(feature = "schema", derive(::schema::Schema))]
-    pub struct __lithia_Pos__Size_InnerDto {
-        ///The value of the sub-node `d`.
-        pub(super) d: u8,
-    }
+    pub struct __lithia_Pos__Size_InnerDto {}
     ///What every view of `Inner` has, `Inner` itself, `InnerAccessor`, `InnerSetter` and `InnerDto`: each `pub` sub-node, as that view holds it.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
     pub trait __lithia_Pos__Size_InnerView: ::lithia::Views + ::lithia::Generated {}
-    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `SizeAccessor` and `SizeSetter` are its views, `SizeDto` holds its sub-nodes' values, and `SizeView` is what each of them has.
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `SizeAccessor` and `SizeSetter` are its views, `SizeDto` holds its `pub` sub-nodes' values, and `SizeView` is what each of them has.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -109,7 +106,7 @@ mod lithia_types {
         ///The sub-graph `inner`.
         pub(super) inner: __lithia_Pos__Size_InnerSetter,
     }
-    ///The values of `Size`'s sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
+    ///The values of `Size`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -119,8 +116,6 @@ mod lithia_types {
     pub struct __lithia_Pos__SizeDto {
         ///The value of the sub-node `w`.
         pub w: u32,
-        ///The values of the sub-graph `inner`.
-        pub(super) inner: __lithia_Pos__Size_InnerDto,
     }
     ///What every view of `Size` has, `Size` itself, `SizeAccessor`, `SizeSetter` and `SizeDto`: each `pub` sub-node, as that view holds it.
     #[doc(hidden)]
@@ -132,7 +127,7 @@ mod lithia_types {
         ///The sub-node `w`.
         fn w(&self) -> &<Self as __lithia_Pos__SizeView>::W;
     }
-    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `LabelAccessor` and `LabelSetter` are its views, `LabelDto` holds its sub-nodes' values, and `LabelView` is what each of them has.
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `LabelAccessor` and `LabelSetter` are its views, `LabelDto` holds its `pub` sub-nodes' values, and `LabelView` is what each of them has.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -162,25 +157,20 @@ mod lithia_types {
         ///The sub-node `upper`.
         pub(super) upper: ::lithia::Unsettable<String>,
     }
-    ///The values of `Label`'s host-node and sub-nodes, each of its node's type: plain data, which lithia neither fills from a sub-graph nor writes back. The host-node's is `__lithia_host`, a name no sub-node can take.
+    ///The values of `Label`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
     #[allow(missing_docs)]
     #[derive(Clone, PartialEq, Debug)]
     #[cfg_attr(feature = "schema", derive(::schema::Schema))]
-    pub struct __lithia_Pos__LabelDto {
-        ///The host-node's value.
-        pub __lithia_host: Label,
-        ///The value of the sub-node `upper`.
-        pub(super) upper: String,
-    }
+    pub struct __lithia_Pos__LabelDto {}
     ///What every view of `Label` has, `Label` itself, `LabelAccessor`, `LabelSetter` and `LabelDto`: each `pub` sub-node, as that view holds it.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
     pub trait __lithia_Pos__LabelView: ::lithia::Views + ::lithia::Generated {}
-    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `PosAccessor` and `PosSetter` are its views, `PosDto` holds its sub-nodes' values, and `PosView` is what each of them has.
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `PosAccessor` and `PosSetter` are its views, `PosDto` holds its `pub` sub-nodes' values, and `PosView` is what each of them has.
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct Pos {
@@ -222,7 +212,7 @@ mod lithia_types {
         ///The sub-graph `label`.
         pub(super) label: __lithia_Pos__LabelSetter,
     }
-    ///The values of `Pos`'s sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
+    ///The values of `Pos`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
     #[allow(dead_code)]
     #[allow(missing_docs)]
     #[derive(Clone, PartialEq, Debug)]
@@ -230,12 +220,6 @@ mod lithia_types {
     pub struct PosDto {
         ///The value of the sub-node `x`.
         pub x: u32,
-        ///The value of the sub-node `y`.
-        pub(super) y: u32,
-        ///The values of the sub-graph `size`.
-        pub(super) size: __lithia_Pos__SizeDto,
-        ///The values of the sub-graph `label`.
-        pub(super) label: __lithia_Pos__LabelDto,
     }
     ///What every view of `Pos` has, `Pos` itself, `PosAccessor`, `PosSetter` and `PosDto`: each `pub` sub-node, as that view holds it.
     #[allow(dead_code)]
@@ -281,7 +265,7 @@ mod lithia_types {
         #[doc(inline)]
         pub use super::__lithia_Pos__LabelView as LabelView;
     }
-    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `TillAccessor` and `TillSetter` are its views, `TillDto` holds its sub-nodes' values, and `TillView` is what each of them has.
+    ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `TillAccessor` and `TillSetter` are its views, `TillDto` holds its `pub` sub-nodes' values, and `TillView` is what each of them has.
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct Till {
@@ -305,14 +289,12 @@ mod lithia_types {
         ///The sub-node `coins`.
         pub coins: ::lithia::Unsettable<u32>,
     }
-    ///The values of `Till`'s host-node and sub-nodes, each of its node's type: plain data, which lithia neither fills from a sub-graph nor writes back. The host-node's is `__lithia_host`, a name no sub-node can take.
+    ///The values of `Till`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
     #[allow(dead_code)]
     #[allow(missing_docs)]
     #[derive(Clone, PartialEq, Debug)]
     #[cfg_attr(feature = "schema", derive(::schema::Schema))]
     pub struct TillDto {
-        ///The host-node's value.
-        pub __lithia_host: u64,
         ///The value of the sub-node `coins`.
         pub coins: u32,
     }

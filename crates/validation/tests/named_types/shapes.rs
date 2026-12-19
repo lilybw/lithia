@@ -23,9 +23,21 @@ pub fn hidden(pos: &Pos) -> u32 {
     *pos.hidden.get()
 }
 
-/// A position's values, by a struct literal, which only this module can write: it sees the private field.
+/// A position's values, its `pub` sub-nodes', by a struct literal: the private field is none of them.
 pub fn values(x: u32) -> PosDto {
-    PosDto { x, y: x * 2, seen: x, hidden: 7 }
+    PosDto { x, y: x * 2, seen: x }
+}
+
+/// A node of fields of every visibility and a nested sub-graph that is not `pub`: `open` alone is a value.
+pub fn sealed() -> Sealed {
+    let sealed: Sealed = node!(
+        pub open: u32 = 1,
+        kept: u32 = 2,
+        pub(crate) shared: u32 = 3,
+        pub(super) up: u32 = 4,
+        inner: node!(b: u8 = 5),
+    );
+    sealed
 }
 
 /// A label of this module, whose name a nested sub-graph's type takes too: `rect::Label`.

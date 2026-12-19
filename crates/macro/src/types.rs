@@ -620,7 +620,7 @@ enum Host {
 }
 
 impl Host {
-    /// The handle `view` holds a host-node of `role` by; `None` in the values' view, which holds its value.
+    /// The handle `view` holds a host-node of `role` by; `None` in the values' view, which holds no handle.
     fn of(role: &Role, view: View) -> Option<Host> {
         let derived: bool = matches!(role, Role::Derived);
         match view {
@@ -768,7 +768,6 @@ fn define(
         fields.push(Field { sub, inside, outside });
     }
     let name: &str = shown.rsplit("::").next().unwrap_or(shown);
-    let unit: bool = matches!(&layout.host_ty, Type::Tuple(unit) if unit.elems.is_empty());
     let host_ty: TokenStream = rebased(layout.host_ty.clone()).to_token_stream();
     // A nested type is defined beside the outer one, so the types it spells resolve as the site's do, and is
     // named in its module by a re-export (spec §4.3).
@@ -779,8 +778,8 @@ fn define(
         let doc: String = match view {
             View::Own => format!(
                 "A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. \
-                 `{name}Accessor` and `{name}Setter` are its views, `{name}Dto` holds its sub-nodes' values, and \
-                 `{name}{TRAIT_SUFFIX}` is what each of them has."
+                 `{name}Accessor` and `{name}Setter` are its views, `{name}Dto` holds its `pub` sub-nodes' values, \
+                 and `{name}{TRAIT_SUFFIX}` is what each of them has."
             ),
             View::Accessor => format!(
                 "The read-only view of `{name}`, which its `accessor()` gives: each source node as its `Accessor`, \
@@ -790,26 +789,24 @@ fn define(
                 "The set-only view of `{name}`, which its `setter()` gives: each source node as its `Setter`, any \
                  other an `Unsettable`."
             ),
-            View::Dto if unit => format!(
-                "The values of `{name}`'s sub-nodes, each of its sub-node's type: plain data, which lithia neither \
-                 fills from a sub-graph nor writes back."
-            ),
             View::Dto => format!(
-                "The values of `{name}`'s host-node and sub-nodes, each of its node's type: plain data, which lithia \
-                 neither fills from a sub-graph nor writes back. The host-node's is `__lithia_host`, a name no \
-                 sub-node can take."
+                "The values of `{name}`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia \
+                 neither fills from a sub-graph nor writes back."
             ),
         };
-        let host: TokenStream = match view {
-            View::Dto if unit => TokenStream::new(),
-            View::Dto => quote!(#[doc = "The host-node's value."] pub __lithia_host: #host_ty,),
-            _ => {
-                let handle: TokenStream = held(&layout.host, view, &host_ty);
-                quote!(pub(super) __lithia_host: #handle,)
-            }
+        // The values' view holds no host-node's value, which has no visibility of its own (spec §4.3).
+        let host: TokenStream = if view == View::Dto {
+            TokenStream::new()
+        } else {
+            let handle: TokenStream = held(&layout.host, view, &host_ty);
+            quote!(pub(super) __lithia_host: #handle,)
         };
+        // The values' view holds only `pub` sub-nodes, a nested sub-graph's with all it holds (spec §4.3).
+        let public =
+            |field: &&Field<'_>| -> bool { view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)) };
         let view_fields: Vec<TokenStream> = fields
             .iter()
+            .filter(public)
             .map(|Field { sub, inside, .. }: &Field<'_>| {
                 let (field, nested): (Ident, bool) = (sub.name.unraw(), matches!(inside, Held::Nested(_)));
                 let doc: String = match (view, nested) {
@@ -1616,44 +1613,89 @@ mod tests {
         assert!(defined.contains("typeM=other::ElsewhereSetter;"), "{defined}");
     }
 
+    /// Each field of the struct `name` among the items of `tokens`, its modules' included, as `vis name: type`.
+    fn fields_of(tokens: &TokenStream, name: &str) -> Vec<String> {
+        /// The fields of the struct of its name, as they are found.
+        struct Fields<'a>(&'a str, Vec<String>);
+
+        impl<'ast> Visit<'ast> for Fields<'_> {
+            fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+                if item.ident == self.0 {
+                    for field in &item.fields {
+                        let (vis, ident, ty): (&Visibility, &Option<Ident>, &Type) =
+                            (&field.vis, &field.ident, &field.ty);
+                        self.1.push(quote!(#vis #ident: #ty).to_string().replace(' ', ""));
+                    }
+                }
+            }
+        }
+
+        let file: syn::File = syn::parse2(tokens.clone()).expect("the types parse");
+        let mut fields: Fields<'_> = Fields(name, Vec::new());
+        fields.visit_file(&file);
+        fields.1
+    }
+
     #[test]
     fn every_view_holds_each_sub_node_as_its_role_takes_it_there() {
         let source: &str = "lithia::types!();\n\nfn a(c: SourceNode<u8>) {\n    let size: Size = node!(w: 1u8);\n    \
-                            let p: Pos = node!(x: u32 = 1, d: u8 = |x| 2, a: c.accessor(), n: node!(w: u16 = 3), \
-                            s: size);\n}\n";
-        let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
-        let holds = |view: &str, field: &str, ty: &str| -> bool {
-            let start: Option<usize> = defined.find(&format!("pubstructPos{view}{{"));
-            let body: &str = start.map_or("", |at: usize| &defined[at..]);
-            body[..body.find('}').unwrap_or(0)].contains(&format!("pub(super){field}:{ty},"))
-        };
+                            let p: Pos = node!(pub x: u32 = 1, pub d: u8 = |x| 2, pub a: c.accessor(), \
+                            pub n: node!(w: u16 = 3), pub s: size);\n}\n";
+        let expanded: TokenStream = expanded_at(source, 0);
         let table: [(&str, [&str; 4]); 6] = [
-            ("__lithia_host", ["::lithia::SourceNode<()>", "::lithia::Accessor<()>", "::lithia::Setter<()>", ""]),
-            ("x", ["::lithia::SourceNode<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"]),
-            ("d", ["::lithia::DerivedNode<u8>", "::lithia::DerivedNode<u8>", "::lithia::Unsettable<u8>", "u8"]),
-            ("a", ["::lithia::Accessor<u8>", "::lithia::Accessor<u8>", "::lithia::Unsettable<u8>", "u8"]),
-            ("n", ["__lithia_Pos__N", "__lithia_Pos__NAccessor", "__lithia_Pos__NSetter", "__lithia_Pos__NDto"]),
-            ("s", ["Size", "SizeAccessor", "SizeSetter", "SizeDto"]),
+            (
+                "pub(super)__lithia_host",
+                ["::lithia::SourceNode<()>", "::lithia::Accessor<()>", "::lithia::Setter<()>", ""],
+            ),
+            ("pubx", ["::lithia::SourceNode<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"]),
+            ("pubd", ["::lithia::DerivedNode<u8>", "::lithia::DerivedNode<u8>", "::lithia::Unsettable<u8>", "u8"]),
+            ("puba", ["::lithia::Accessor<u8>", "::lithia::Accessor<u8>", "::lithia::Unsettable<u8>", "u8"]),
+            ("pubn", ["__lithia_Pos__N", "__lithia_Pos__NAccessor", "__lithia_Pos__NSetter", "__lithia_Pos__NDto"]),
+            ("pubs", ["Size", "SizeAccessor", "SizeSetter", "SizeDto"]),
         ];
-        for (field, types) in table {
-            for (view, ty) in ["", "Accessor", "Setter", "Dto"].into_iter().zip(types) {
-                assert_eq!(holds(view, field, ty), !ty.is_empty(), "{field} of Pos{view} in {defined}");
-            }
+        for (at, view) in ["", "Accessor", "Setter", "Dto"].into_iter().enumerate() {
+            let held: Vec<String> = table
+                .iter()
+                .filter(|(_, types): &&(&str, [&str; 4])| !types[at].is_empty())
+                .map(|(field, types): &(&str, [&str; 4])| format!("{field}:{}", types[at]))
+                .collect();
+            assert_eq!(fields_of(&expanded, &format!("Pos{view}")), held, "Pos{view} in {expanded}");
         }
-        // A host-node of `()` is no value of the values' view; a nested type, its views and trait are re-exported.
-        assert!(!defined.contains("pub__lithia_host"), "{defined}");
+        // A nested type, its views and trait are re-exported.
+        let defined: String = expanded.to_string().replace(' ', "");
         for name in ["N", "NAccessor", "NSetter", "NDto", "NView"] {
             assert!(defined.contains(&format!("pubusesuper::__lithia_Pos__{name}as{name};")), "{name} in {defined}");
         }
     }
 
     #[test]
-    fn a_host_nodes_value_is_a_public_field_of_the_values_view() {
+    fn the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value() {
         let source: &str = "lithia::types!();\n\nfn a(n: SourceNode<u32>) {\n    \
-                            let t: Till = node!(|n|: u64 (pub c: u32) { emit { c: 1 }; 1 });\n}\n";
-        let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
-        assert!(defined.contains("pub__lithia_host:u64,"), "{defined}");
-        assert!(defined.contains("pub(super)__lithia_host:::lithia::DerivedNode<u64>,"), "{defined}");
+                            let t: Till = node!(|n|: u64 (pub c: u32, d: u32) { emit { c: 1, d: 2 }; 1 });\n    \
+                            let p: Pos = node!(pub x: u8 = 1, y: u8 = 2, pub(crate) z: u8 = 3, pub(super) v: u8 = 4, \
+                            pub(in crate::a) w: u8 = 5, pub(self) u: u8 = 6, pub s: node!(pub h: u8 = 7, i: u8 = 8), \
+                            m: node!(pub k: u8 = 9));\n}\n";
+        let expanded: TokenStream = expanded_at(source, 0);
+        // A host-node's value has no visibility of its own, so only its views of handles hold it, by its handle.
+        let till: [&str; 3] = [
+            "pub(super)__lithia_host:::lithia::DerivedNode<u64>",
+            "pubc:::lithia::DerivedNode<u32>",
+            "pub(super)d:::lithia::DerivedNode<u32>",
+        ];
+        assert_eq!(
+            (fields_of(&expanded, "Till"), fields_of(&expanded, "TillDto")),
+            (till.map(String::from).to_vec(), vec!["pubc:u32".to_owned()])
+        );
+        // Whatever is not `pub` is left out, a nested sub-graph with all it holds, whose own values hold its `pub` ones.
+        let values: [(&str, Vec<&str>); 3] = [
+            ("PosDto", vec!["pubx:u8", "pubs:__lithia_Pos__SDto"]),
+            ("__lithia_Pos__SDto", vec!["pubh:u8"]),
+            ("__lithia_Pos__MDto", vec!["pubk:u8"]),
+        ];
+        for (name, held) in values {
+            assert_eq!(fields_of(&expanded, name), held, "{name} in {expanded}");
+        }
+        assert_eq!(fields_of(&expanded, "Pos").len(), 9, "{expanded}");
     }
 
     #[test]

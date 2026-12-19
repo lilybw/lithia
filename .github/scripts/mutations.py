@@ -867,6 +867,21 @@ MUTATIONS: list[Mutation] = [
         "macro", "nested_types_without_a_name_of_their_own_are_refused",
     ),
     Mutation(
+        "N63", "The values' view keeping a sub-node that is `pub(crate)`, `pub(super)` or `pub(in …)`, which is never "
+        "networked",
+        "crates/macro/src/types.rs",
+        "view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)) };\n",
+        "view != View::Dto || !matches!(field.sub.vis, Visibility::Inherited) };\n",
+        "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
+    ),
+    Mutation(
+        "N64", "The values' view holding its host-node's value, which has no visibility of its own",
+        "crates/macro/src/types.rs",
+        "        let host: TokenStream = if view == View::Dto {\n",
+        "        let host: TokenStream = if false {\n",
+        "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
+    ),
+    Mutation(
         "M1", "An optional dependency's attributes emitted without the `cfg_attr` of the features that build it",
         "crates/ecosystem/src/lib.rs",
         "        let feature: Option<String> = optional.then(|| enabling(key, features));\n",

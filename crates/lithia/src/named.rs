@@ -13,7 +13,7 @@ pub trait Views {
     type Accessor;
     /// The set-only view, `PosSetter`.
     type Setter;
-    /// The values the nodes hold, `PosDto`.
+    /// The values of the `pub` sub-nodes, `PosDto`.
     type Dto;
 }
 

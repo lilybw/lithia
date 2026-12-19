@@ -26,7 +26,7 @@ pub enum View {
     Accessor,
     /// The set-only view, `PosSetter`.
     Setter,
-    /// The values the nodes hold, `PosDto`.
+    /// The values of the `pub` sub-nodes, `PosDto`.
     Dto,
 }
 

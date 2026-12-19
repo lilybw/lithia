@@ -5,7 +5,7 @@
 //! and their nested types in its signatures, reads `Generated` of them, and depends on them.
 
 use lithia::{DerivedNode, Generated, SourceNode, Views, node};
-use lithia_validation::{Count, CountAccessor, Plot, PlotAccessor, PlotSetter, PlotView, Till};
+use lithia_validation::{Count, CountAccessor, Plot, PlotAccessor, PlotDto, PlotSetter, PlotView, Till};
 
 /// `Generated`'s name and route of a type, through a bound.
 fn named<G: Generated>(_: &G) -> (&'static str, &'static str) {
@@ -55,6 +55,9 @@ async fn another_crate_writes_named_types_their_views_and_nested_types() {
     assert_eq!((*x_of(&plot).get(), *x_of(&plot.accessor()).get()), (1, 1));
     let values: <Plot as Views>::Dto = lithia_validation::values(1);
     assert_eq!((*x_of(&values), values.size.h), (1, 4));
+    // Its values hold only its `pub` sub-nodes, so this crate writes them too.
+    let written: PlotDto = PlotDto { x: 2, y: 4, size: lithia_validation::plot::SizeDto { w: 3, h: 4 } };
+    assert_eq!((*x_of(&written), written.y, written.size.w), (2, 4, 3));
 }
 
 /// The sub-node `x` of any view of the other crate's type.
