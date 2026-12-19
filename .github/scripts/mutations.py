@@ -759,6 +759,13 @@ MUTATIONS: list[Mutation] = [
         "parsing", "every_reason_a_field_says_too_little_names_the_value_and_the_fix",
     ),
     Mutation(
+        "N48", "The `DTO` kind holding a derived sub-node as its node, as the `Accessor` kind does, not as its value",
+        "crates/lithia/src/named.rs",
+        "impl Kind for DTO {\n    type Source<T: NodeValue> = T;\n    type Derived<T: NodeValue> = T;\n",
+        "impl Kind for DTO {\n    type Source<T: NodeValue> = T;\n    type Derived<T: NodeValue> = DerivedNode<T>;\n",
+        "lib", "the_dto_kind_holds_each_role_as_its_value",
+    ),
+    Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
         "crates/lithia/src/protocol/lifecycle.rs",
         "matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some())",

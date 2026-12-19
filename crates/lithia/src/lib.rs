@@ -38,7 +38,7 @@ pub use api::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, status, 
 pub use changes::Changes;
 pub use handles::{Accessor, DerivedNode, Dispose, Readable, Reflow, Setter, SourceNode, Writable};
 pub use lithia_macro::{main, node, test, types};
-pub use named::{Kind, Own};
+pub use named::{DTO, Kind, Own};
 pub use options::{batches, disposed, resilience};
 pub use reference::Ref;
 pub use site::Site;

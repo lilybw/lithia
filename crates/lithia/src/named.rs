@@ -3,8 +3,6 @@
 
 //! The kinds of a named sub-graph's type, `Pos<K>`: its nodes, or one of its views (spec §3.7, §4.3).
 
-use std::fmt;
-
 use crate::handles::{Accessor, DerivedNode, Setter, SourceNode, Writable};
 use crate::{Ghosted, NodeValue, Unsettable};
 
@@ -12,15 +10,15 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// The handles a named sub-graph's type holds, one per role a sub-node takes: `Own`, its nodes, or
-/// the `Accessor` and `Setter` views. `fn width<K: Kind>(pos: &Pos<K>) -> &K::Source<u32> { &pos.w }`
+/// What a named sub-graph's type holds, one per role a sub-node takes: `Own`, its nodes, the `Accessor`
+/// and `Setter` views, or `DTO`, their values. `fn width<K: Kind>(pos: &Pos<K>) -> &K::Source<u32> { &pos.w }`
 pub trait Kind: sealed::Sealed {
     /// A source node of `T`, as this kind holds it.
-    type Source<T: NodeValue>: Clone + Send + Sync + fmt::Debug + 'static;
+    type Source<T: NodeValue>: Send + Sync + 'static;
     /// A derived node of `T`, as this kind holds it.
-    type Derived<T: NodeValue>: Clone + Send + Sync + fmt::Debug + 'static;
+    type Derived<T: NodeValue>: Send + Sync + 'static;
     /// A sub-node that is an accessor of `T`, as this kind holds it.
-    type Accessor<T: NodeValue>: Clone + Send + Sync + fmt::Debug + 'static;
+    type Accessor<T: NodeValue>: Send + Sync + 'static;
 }
 
 /// The kind of a named sub-graph that holds its nodes: `Pos` is `Pos<Own>`, whose views are
@@ -51,6 +49,19 @@ impl Kind for Setter {
     type Source<T: NodeValue> = Setter<T>;
     type Derived<T: NodeValue> = Unsettable<T>;
     type Accessor<T: NodeValue> = Unsettable<T>;
+}
+
+/// The kind of a named sub-graph that holds its sub-nodes' values, not their nodes: `Pos<DTO>` has `x: u32`
+/// where `Pos` has `x: SourceNode<u32>` (spec §3.3, §4.3).
+#[allow(clippy::upper_case_acronyms)]
+pub enum DTO {}
+
+impl sealed::Sealed for DTO {}
+
+impl Kind for DTO {
+    type Source<T: NodeValue> = T;
+    type Derived<T: NodeValue> = T;
+    type Accessor<T: NodeValue> = T;
 }
 
 /// A host-node's handle whose value may be replaced by a function of the old one: a `SourceNode`.
@@ -159,3 +170,20 @@ impl UnitHost for Never {}
 /// Checks the value a named sub-graph's body ends with, where its host-node holds `()` (spec §4.3).
 #[doc(hidden)]
 pub fn unit_host<T: UnitHost>(_: T) {}
+
+#[cfg(test)]
+mod tests {
+    use std::any::TypeId;
+
+    use super::*;
+
+    #[test]
+    fn the_dto_kind_holds_each_role_as_its_value() {
+        let held: [TypeId; 3] = [
+            TypeId::of::<<DTO as Kind>::Source<u32>>(),
+            TypeId::of::<<DTO as Kind>::Derived<u32>>(),
+            TypeId::of::<<DTO as Kind>::Accessor<u32>>(),
+        ];
+        assert_eq!(held, [TypeId::of::<u32>(); 3]);
+    }
+}
