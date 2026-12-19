@@ -4,7 +4,7 @@
 # Ownership
 
 A design round on how lithia's nodes are let go and their values dropped. Started 2026-12-05 from
-`research-and-development` at `BASE`.
+`research-and-development` at `BASE` (`af703d4`). Concluded 2026-12-19.
 
 ## The questions
 
@@ -37,47 +37,61 @@ Nothing holds `user_synchronizer` but `local_user`'s ability to change, and `use
 form a loop that keeps itself "alive" with nothing outside able to change it: freeing it is the normal
 case, not an edge case, and no topological order may be assumed to find it.
 
-## Contents
+## Outcome
 
-- `survey/prior-art.md`: how other reactive libraries and Rust's own patterns own and free.
-- `survey/lithia.md`: what lithia does today, why each part exists, what it costs, and what earlier
-  rounds decided.
-- `design/options.md`: the options for both questions, against lithia's guarantees, its cases and lita's
-  needs; a recommendation, for the maintainer to decide.
-- `counted-model/`: option B in `Lifetimes.tla` (branch `research/ownership/counted-model`). B as designed
-  loses nodes: a rise absorbed by another thread's crossing returns its handle before that thread's ±1s
-  arrive, and a fall frees an effect the risen node reaches (`MCReturnCounted`, 18 states). Repaired
-  without a lock: a crossing makes its ±1s before it releases its node's lock, and a rise crosses the
-  lagging nodes below what it raised before its handle is the caller's. Every counted model then keeps
-  every property; the rise's walk can reach as far as today's sweep region, which is the cost to narrow.
-- `counted-support/`: option B in the engine (branch `research/ownership/counted-support`). Stage 3 builds
-  the repair above (a loom model of the absorbed rise fails without it); the rise's walk then costs about
-  what the sweeps did where a writer registers, half of it a hashed visited set. Earlier stages, before it: Stage 1, counting: `create` −69% instructions (0.28× at one
-  CPU), controls unchanged, but graphs with loops cost more (`write-loop` +36%, `mesh-create` +50%), and
-  more than one fall in ten starts a trial there. Stage 2, drops where the thread first holds no lithia
-  lock, no drop threads: `hub-drop` 0.50×, `store-create` 0.37× at one CPU. Open: two test gaps its
-  mutations showed (a scoped writer's targets; a trial's loop beyond an older trial's walk), and why a
-  body that only reads `user.id` gets a writer edge to it.
+- **Question 2: counted support, in 1.0.0-rc.3.** The maintainer chose option B, counted support with local
+  trial deletion, and declined D, a budget per call (2026-12-05). Its model ([counted-model](experiments/counted-model.md))
+  found B as designed loses nodes, in the counting rather than the trials, and that eager edges and a rise
+  that finishes the cascades below it close the race without a lock; a cascade mark later bounded that walk.
+  Built and measured in the engine ([counted-support](experiments/counted-support.md)) with drops made
+  inline, it was folded into the rc.3 optimization round (2026-12-10) and merged with it as `4242d12`:
+  counted support with its repair `9e91be6`, the walk's list `c02e6b4`, the cascade mark `3b5ab30`, the
+  field-path fix `f631d37`, the TLA+ models `effff09` and `64edbab`. lithia has no sweep lock, no
+  process-wide mode of support and no drop threads since.
+- **The cost:** graphs whose loops lose their handles one at a time pay more than the sweeps did (the
+  round's threshold 3, met), most of all `mesh-create`.
+- **Question 1: the host as the holder of its sub-nodes**, decided (2026-12-05), not built in rc.3.
 
-## Decided (the maintainer, 2026-12-05, evening)
+The decisions, with their dates, and what reached rc.3 are in [ADOPTION.md](ADOPTION.md).
 
-- **Option D is out**: no budget per call. **Option B** (counted support with local trial deletion) is the
-  direction: it removes the global sweep lock, and lithia should keep no global state. Next: an experiment
-  measuring B against the base, and its TLA+ model.
-- **Sub-nodes die with their host.** A host-node holds its sub-nodes (its outputs and fields); when the host
-  goes, each sub-node that nothing else holds goes with it, even if a parent outside could still change it,
-  as a field of a struct goes with the struct. A sub-node's handle cloned out of the bundle keeps that
-  sub-node, as a value moved out of a struct survives the struct's drop, so sub-nodes stay counted. This is
-  an explicit rule for sub-nodes only: elsewhere lithia keeps a node while something can still make it run.
+## Handed on
 
-## After adoption (rc.3, `4242d12`)
+What the round leaves open, each where it now lives:
 
-Counted support, its repair, the cascade mark and inline drops reached `research-and-development` with rc.3.
-The round's new baseline (`research/rc3-optimizations/experiments/baseline-adopted.md`, on `research-and-development`) leaves two questions here:
+- **`mesh-create`'s trials** (+49.7% instructions and ≈1.49× at one CPU against the rc.3 round's base; one
+  trial per node let go, each claiming about 17, quadratic in the mesh; whether one operation's falls can
+  share a trial, why each trial lets go of one node, and option C in reserve): `docs/known_bugs.md`,
+  Performance.
+- **`write-loop`'s trials that end at an anchored neighbour** (half of them; +5.7% instructions):
+  `docs/known_bugs.md`, Performance.
+- **`hub-drop`'s allocation per node let go** (`keep_to_end(vec![me])` in `support.rs`, +6.3%):
+  `docs/known_bugs.md`, Performance.
+- **The writer edge on a body that only reads `user.id`**: fixed for bodies without `move` (`f631d37`, spec
+  §4.2); a `move` body's dependency is still captured whole: `docs/known_bugs.md`, Performance.
+- **The scaling rows of threshold 4** (32 threads letting go of hubs), never measured on counted support:
+  `docs/known_bugs.md`, Performance.
+- **The two test gaps counted-support's mutations showed** (a scoped writer's targets; a trial's loop beyond
+  an older trial's walk): closed at its stage 3 (`84d246a`) and in rc.3, where kept mutations S4 and R2 are
+  caught by `a_scoped_writer_without_handles_supports_none_of_its_targets` and
+  `a_younger_trial_hands_over_a_loop_beyond_the_older_one`. Nothing is left of them.
+- **Sub-nodes die with their host**: decided, not built; [ADOPTION.md](ADOPTION.md), Decided, not built.
 
-- **`mesh-create`:** +49.7% instructions and ≈1.49× at one CPU against the rc.3 round's `BASE`. Letting the
-  mesh go takes 32 trials an iteration, one per node let go, each claiming about 17 nodes (543 claims where
-  `BASE`'s sweeps walked 49); `support::trials` is 19% of the case, and the cost grows with the square of the
-  mesh. Open: whether one operation's falls can share a trial, and why each trial lets go of one node only.
-- **`hub-drop`:** +6.3% allocations, all from `support.rs`'s `keep_to_end(vec![me])`, a one-element list for
-  every node support lets go.
+## Where things are
+
+- [experiments/](experiments/README.md): the two experiments' summaries, with the index.
+- [ADOPTION.md](ADOPTION.md): the maintainer's decisions and what reached rc.3.
+- [survey/prior-art.md](survey/prior-art.md): how other reactive libraries and Rust's own patterns own and
+  free.
+- [survey/lithia.md](survey/lithia.md): what lithia did at `BASE`, why each part exists, what it cost, and
+  what earlier rounds decided.
+- [design/options.md](design/options.md): the options for both questions, against lithia's guarantees, its
+  cases and lita's needs, and the recommendation the maintainer decided on.
+
+| branch | tip | what it holds |
+|---|---|---|
+| `research/ownership/main` | the hub | this folder; the experiment folders at `c6b5521` |
+| `research/ownership/lithia` | `1727f03` | `survey/lithia.md` |
+| `research/ownership/prior-art` | `4c6497d` | `survey/prior-art.md` |
+| `research/ownership/options` | `ee2a0c9` | `design/options.md`, on both surveys |
+| `research/ownership/counted-model` | `6ccd03d` | [counted-model](experiments/counted-model.md) |
+| `research/ownership/counted-support` | `ee2c107` | [counted-support](experiments/counted-support.md) |
