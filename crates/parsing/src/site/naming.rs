@@ -22,9 +22,12 @@ pub(super) struct Found {
     pub(super) scope: usize,
     /// The name its `let` binds, if the `let`'s value is the call itself or ends with it.
     pub(super) bound: Option<String>,
+    /// The type its `let` names, or with no `let`, its function's return type, where the call is the function's value.
     pub(super) named: Option<String>,
-    /// The earlier site whose `let` this one's is.
+    /// The earlier site whose `let` this one's is, or whose function's value it is too.
     pub(super) shared: Option<Position>,
+    /// The outer `node!` of fields whose field's whole form the call is, and the field's name without `r#`.
+    pub(super) field: Option<(Position, String)>,
     pub(super) cfgs: Vec<String>,
     pub(super) tokens: String,
     pub(super) locals: Vec<Local>,
@@ -47,6 +50,21 @@ pub(super) fn macro_of(path: &Path) -> Option<&'static str> {
         path.segments.iter().map(|segment: &syn::PathSegment| segment.ident.to_string()).collect();
     lithia_macro(path.leading_colon.is_some(), &segments)
 }
+
+/// The `node!` call a field's form is, whole, as in `x: node!(5u32)`: lithia's, by its path (spec §4.3).
+/// `field_call(&quote!(node!(5u32)))` is that call, and `field_call(&quote!(node!(5u32) + 1))` is `None`.
+pub fn field_call(form: &proc_macro2::TokenStream) -> Option<syn::Macro> {
+    match syn::parse2::<Expr>(form.clone()).ok()? {
+        Expr::Macro(call) if macro_of(&call.mac.path) == Some("node") && call.attrs.is_empty() => Some(call.mac),
+        _ => None,
+    }
+}
+
+/// How a message names what names a `let`'s site's type, after "whose".
+pub(super) const LET: &str = "`let`";
+
+/// How a message names what names the type of a site its function returns, after "whose".
+const RETURN: &str = "function's return type";
 
 /// The identifier a `let` binds and its annotation, where its pattern is `x` or `mut x`.
 pub(super) fn binding(pat: &Pat) -> Option<(String, Option<&Type>)> {
@@ -261,30 +279,55 @@ pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
     let mut earlier: HashMap<(usize, Option<String>), Vec<Numbered>> = HashMap::new();
     // A site that shares its `let` with an earlier one takes that one's ordinal (spec §4.3).
     let mut ordinals: HashMap<Position, usize> = HashMap::new();
+    // Each site's name and route, and whether it is a type of a named site, which a field's `node!` takes from.
+    let mut outers: HashMap<Position, (String, String, bool)> = HashMap::new();
     let mut sites: Vec<Site> = Vec::with_capacity(found.len());
-    for Found { position, module, item, scope, bound: name, named, shared, cfgs, tokens, locals } in found {
-        let before: &mut Vec<Numbered> = earlier.entry((scope, name.clone())).or_default();
-        let ordinal: usize = match shared.and_then(|head: Position| ordinals.get(&head)) {
-            Some(head) => *head,
-            None => {
-                let ordinal: usize = 1 + before
-                    .iter()
-                    .filter(|(other, _): &&Numbered| built_together(other, &cfgs))
-                    .map(|(_, ordinal): &Numbered| *ordinal)
-                    .max()
-                    .unwrap_or(0);
-                before.push((cfgs.clone(), ordinal));
-                ordinal
+    for Found { position, module, item, scope, bound: name, named, shared, field, cfgs, tokens, locals } in found {
+        let sub_graph: bool = syn::parse_str::<NodeInput>(&tokens).is_ok_and(|input: NodeInput| input.hosted.is_some());
+        // A field's `node!` is its outer's, which stands before it, and takes no ordinal of its item (spec §4.3).
+        let outer: Option<(&(String, String, bool), String)> = field.and_then(|(outer, field): (Position, String)| {
+            outers.get(&outer).map(|named: &(String, String, bool)| (named, field))
+        });
+        // Whether the site is a named sub-graph's type, or a type nested in one, which names its fields' nested types.
+        let mut typed: bool = sub_graph && named.is_some();
+        let binding: Binding = match (outer, name) {
+            (Some(((outer, route, outer_typed), field)), _) => {
+                // A sub-graph in a named one is a type nested in it, `pos::Size`; any other is named as its node.
+                let nested: Option<String> =
+                    if *outer_typed && sub_graph { crate::nested_shown(outer, &field).ok() } else { None };
+                typed = nested.is_some();
+                let name: String = nested.unwrap_or_else(|| format!("{outer}{}", pascal(&field)));
+                Binding::Field { name, route: format!("{route}/{field}") }
+            }
+            (None, name) => {
+                let before: &mut Vec<Numbered> = earlier.entry((scope, name.clone())).or_default();
+                let ordinal: usize = match shared.and_then(|head: Position| ordinals.get(&head)) {
+                    Some(head) => *head,
+                    None => {
+                        let ordinal: usize = 1 + before
+                            .iter()
+                            .filter(|(other, _): &&Numbered| built_together(other, &cfgs))
+                            .map(|(_, ordinal): &Numbered| *ordinal)
+                            .max()
+                            .unwrap_or(0);
+                        before.push((cfgs.clone(), ordinal));
+                        ordinal
+                    }
+                };
+                ordinals.insert(position, ordinal);
+                match name {
+                    Some(name) => Binding::Let { name, ordinal },
+                    // A call no `let` binds whose type is named is its function's value.
+                    None if named.is_some() => Binding::Returned(ordinal),
+                    None => Binding::Unbound(ordinal),
+                }
             }
         };
-        ordinals.insert(position, ordinal);
-        let binding: Binding = match name {
-            Some(name) => Binding::Let { name, ordinal },
-            None => Binding::Unbound(ordinal),
-        };
-        let sub_graph: bool = syn::parse_str::<NodeInput>(&tokens).is_ok_and(|input: NodeInput| input.hosted.is_some());
         let inferred: Vec<super::Inferred> = Vec::new();
-        sites.push(Site { position, module, item, binding, named, cfgs, tokens, sub_graph, locals, inferred, shared });
+        let site: Site =
+            Site { position, module, item, binding, named, cfgs, tokens, sub_graph, locals, inferred, shared };
+        outers.insert(position, (site.name(), site.url(), typed));
+        sites.push(site);
     }
     sites
 }
@@ -320,9 +363,16 @@ impl Site {
                     name.push_str(&ordinal.to_string());
                 }
             }
-            Binding::Unbound(ordinal) => name.push_str(&format!("Node{ordinal}")),
+            Binding::Field { name, .. } => return name.clone(),
+            Binding::Returned(ordinal) | Binding::Unbound(ordinal) => name.push_str(&format!("Node{ordinal}")),
         }
         name
+    }
+
+    /// What names the site's type, as a message says it after "whose": "`let`", or "function's return type" for
+    /// the value its function returns (spec §4.3).
+    pub fn namer(&self) -> &'static str {
+        if matches!(self.binding, Binding::Returned(_)) { RETURN } else { LET }
     }
 
     /// The names a named site's types take in its module: its type's, `Pos`, its views', `PosAccessor`, `PosSetter`
@@ -343,7 +393,8 @@ impl Site {
         let binding: String = match &self.binding {
             Binding::Let { name, ordinal: 1 } => name.clone(),
             Binding::Let { name, ordinal } => format!("{name}-{ordinal}"),
-            Binding::Unbound(ordinal) => format!("node-{ordinal}"),
+            Binding::Field { route, .. } => return route.clone(),
+            Binding::Returned(ordinal) | Binding::Unbound(ordinal) => format!("node-{ordinal}"),
         };
         let item: String = if self.item.is_empty() { "_".to_owned() } else { self.item.join("/") };
         format!("{item}/{binding}")
@@ -416,7 +467,8 @@ pub struct Naming {
     pub named: Option<Named>,
 }
 
-/// A site named by its `let`, `let pos: Pos = node!(…)`, and whether its module's `types!()` defines `Pos` (spec §4.3).
+/// A site named by its `let`, `let pos: Pos = node!(…)`, or its function's return type, and whether its module's
+/// `types!()` defines `Pos` (spec §4.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
     /// The type's name, `Pos`.
@@ -431,6 +483,8 @@ pub struct Named {
     pub fields: Vec<super::Inferred>,
     /// Where the site shares its `let` with an earlier one whose type differs: the first difference.
     pub differs: Option<String>,
+    /// What names the type, as a message says it after "whose": "`let`" or "function's return type".
+    pub namer: &'static str,
 }
 
 /// One of a named site's types, which something takes before it (spec §4.3).
@@ -442,6 +496,8 @@ pub struct Taken {
     pub rival: Rival,
     /// The type a rival site's `let` names, which takes it among its own.
     pub by: Option<String>,
+    /// What names a rival site's type, as a message says it after "whose": "`let`" or "function's return type".
+    pub namer: &'static str,
 }
 
 /// The names of a named type's views after its own, `Pos`: `PosAccessor`, `PosSetter` and `PosDto` (spec §4.3).
@@ -494,6 +550,7 @@ impl Naming {
                 taken: sites.taken(site),
                 fields: site.inferred.clone(),
                 differs: sites.differs(site),
+                namer: site.namer(),
             }
         });
         Naming { name: site.name(), route: site.url(), named }

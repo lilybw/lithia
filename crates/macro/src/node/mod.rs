@@ -16,8 +16,8 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type, Visibility};
 pub(crate) use lithia_parsing::NodeInput;
 use lithia_parsing::{
     DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Missing, Named, Naming, OptionArg, OutputSpec, PARAM,
-    Position, Rival, Role, Sub, Taken, handle_type, is_internal, module_name, nested_name, role_of, ungrouped,
-    with_option, with_type,
+    Position, Rival, Role, Sub, Taken, field_call, handle_type, is_internal, module_name, nested_name, nested_shown,
+    role_of, ungrouped, with_option, with_type,
 };
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
@@ -109,18 +109,19 @@ pub(crate) type Ecosystem = fn() -> TokenStream;
 /// Why `node!` refuses a named site, from what its file says: no `types!()`, or what takes its name or route
 /// before it (spec §4.3, §4.6); `what` is "sub-graph" or "node".
 fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
-    let Named { name, declared, taken, missing, differs, .. }: &Named = named;
-    // How a `let` names the type taken, `Pos` or one of its views' or trait's, for a message.
+    let Named { name, declared, taken, missing, differs, namer, .. }: &Named = named;
+    // How a `let` or a return type names the type taken, `Pos` or one of its views' or trait's, for a message.
     let names = |taken: &str, by: &str| -> String { if taken == by { "it".to_owned() } else { format!("`{by}`") } };
     let clash = |taken: &str, verb: &str, p: &Position| -> String {
         format!(
-            "lithia generates the type `{taken}` for this `node!`, whose `let` names {}, and this module {verb} \
+            "lithia generates the type `{taken}` for this `node!`, whose {namer} names {}, and this module {verb} \
              `{taken}` at line {}, column {}; rename one of the two",
             names(taken, name),
             p.line,
             p.column
         )
     };
+    let rival_namer: &str = taken.as_ref().map_or("", |taken: &Taken| taken.namer);
     let taken: Option<(&str, &Rival, Option<&str>)> =
         taken.as_ref().map(|taken: &Taken| (taken.name.as_str(), &taken.rival, taken.by.as_deref()));
     match (declared, taken) {
@@ -144,8 +145,8 @@ fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
             p.line, p.column
         )),
         (true, Some((taken, Rival::Site(p), by))) => Some(format!(
-            "lithia generates the type `{taken}` for this `node!`, whose `let` names {}, and for the `node!` at line \
-             {}, column {} of this file, whose `let` names {}; name one of the two apart",
+            "lithia generates the type `{taken}` for this `node!`, whose {namer} names {}, and for the `node!` at line \
+             {}, column {} of this file, whose {rival_namer} names {}; name one of the two apart",
             names(taken, name),
             p.line,
             p.column,
@@ -440,6 +441,7 @@ pub(crate) fn named_naming(_: &str, _: bool) -> Result<Naming, Mismatch> {
         taken: None,
         fields: Vec::new(),
         differs: None,
+        namer: "`let`",
     };
     Ok(Naming { name: "Pos".to_owned(), route: "make/pos".to_owned(), named: Some(named) })
 }

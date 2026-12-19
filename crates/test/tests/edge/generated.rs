@@ -186,12 +186,12 @@ async fn every_site_carries_its_name_and_url() {
         fails(*n.get())
     });
     // A node of fields: each field's node and a nested sub-graph's take their outer's name and route with
-    // their field's, as the nested one's struct does.
+    // their field's, as the nested one's struct does, and so does a field written as a `node!`.
     let parts = node!(w: 2u32, area: |w| fails(*w.get()), split: |w|: u32 (high) {
         emit { high: 0u32 };
         fails(*w.get())
-    });
-    // Leaves, bound by a `let` and by none.
+    }, leaf: node!(|w| fails(*w.get())));
+    // Leaves, bound by a `let` and by none; a field's `node!` before them takes no ordinal of the item.
     let probe: DerivedNode<u32> = node!(|n| fails(*n.get()));
     let (unbound,): (DerivedNode<u32>,) = (node!(|n| fails(*n.get())),);
     // A call a `macro_rules!` writes stands at no call of the file, and falls back.
@@ -209,6 +209,8 @@ async fn every_site_carries_its_name_and_url() {
     let area: (String, String) = (format!("{}Area", parts.name()), format!("{}/area", parts.url()));
     assert_eq!(named(&failed_at(&parts.area)), (&*area.0, &*area.1));
     assert_eq!(area.0, "EverySiteCarriesItsNameAndUrlPartsArea");
+    let leaf: (String, String) = (format!("{}Leaf", parts.name()), format!("{}/leaf", parts.url()));
+    assert_eq!(named(&failed_at(&parts.leaf)), (&*leaf.0, &*leaf.1));
     let (probe_at, unbound_at): (Site, Site) = (failed_at(&probe), failed_at(&unbound));
     assert_eq!(named(&probe_at), ("EverySiteCarriesItsNameAndUrlProbe", &*format!("{module}/{item}/probe")));
     assert_eq!(named(&unbound_at), ("EverySiteCarriesItsNameAndUrlNode1", &*format!("{module}/{item}/node-1")));

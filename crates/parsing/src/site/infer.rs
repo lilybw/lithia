@@ -110,7 +110,11 @@ pub(super) fn fill(sites: &mut FileSites, streams: &HashMap<Position, TokenStrea
         let mut found: Vec<Inferred> = Vec::new();
         match (&site.named, &site.binding) {
             (Some(name), Binding::Let { name: bound, .. }) if !site.sub_graph => {
-                found.push(reader.leaf(&input, name, bound));
+                found.push(reader.leaf(&input, name, &format!("let {bound}: SourceNode<T> = …")));
+            }
+            // The value its function returns writes the handle as the function's return type (spec §4.3).
+            (Some(name), Binding::Returned(_)) if !site.sub_graph => {
+                found.push(reader.leaf(&input, name, "-> SourceNode<T>"));
             }
             _ => reader.fields(&input, &mut Vec::new(), &mut found),
         }
@@ -250,9 +254,9 @@ impl Reader<'_> {
         }
     }
 
-    /// What the named leaf `input`, whose `let` binds `bound` and names `name`, is: its handle and its value's
-    /// type, as its value says, or the error naming why it says no type and the fix (spec §4.3, §4.6).
-    fn leaf(&self, input: &NodeInput, name: &str, bound: &str) -> Inferred {
+    /// What the named leaf `input`, whose type is named `name` and whose handle `handle` would write in its place, is:
+    /// its handle and its value's type, as its value says, or why it says no type and the fix (spec §4.3, §4.6).
+    fn leaf(&self, input: &NodeInput, name: &str, handle: &str) -> Inferred {
         let shape: NodeShape = bindings::shape(input);
         *self.origin.borrow_mut() = shape_root(&shape).unwrap_or_default();
         let says: Says = self.shape(&shape, None, 0, true);
@@ -276,7 +280,7 @@ impl Reader<'_> {
             }
             (Ok(Form::AsyncSource(_)), _) => format!(
                 "this async block does not say the type of `{name}`'s value; give it an `init` that says it, as \
-                 `{{ init: 0u32 }}`, or write the node's handle in place of `{name}`, as `let {bound}: SourceNode<T> = …`"
+                 `{{ init: 0u32 }}`, or write the node's handle in place of `{name}`, as `{handle}`"
             ),
             (Ok(Form::Source(value)), says) => {
                 let value: &Expr = unparenthesized(value);
@@ -317,7 +321,7 @@ impl Reader<'_> {
                         _ => format!(
                             "{spelled} does not say the type of `{name}`'s value, as a literal with a suffix, a cast \
                              or a typed closure does; write one, as `5u32` or `x as u32`, or the node's handle in \
-                             place of `{name}`, as `let {bound}: SourceNode<T> = …`"
+                             place of `{name}`, as `{handle}`"
                         ),
                     }
                 }

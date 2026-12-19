@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use super::doctest::{Call, in_doctest};
 use super::include::includer_in;
-use super::{FileSites, LocalKind, Mismatch, Naming, NotFound, Position, Site, included, locate};
+use super::{Binding, FileSites, LocalKind, Mismatch, Naming, NotFound, Position, Site, included, locate};
 
 /// Where each `needle` in `source` starts, as a macro's span would give it: in characters, past a byte-order mark.
 fn positions(source: &str, needle: &str) -> Vec<Position> {
@@ -157,6 +157,188 @@ fn the_calls_of_one_named_let_that_differ_name_both_and_the_first_difference() {
     assert_eq!(differs("1u8", "w: u8 = 1"), "one makes a node and the other a sub-graph");
     assert_eq!(differs("1u8", "2u16"), "one holds `u8` and the other `u16`");
     assert_eq!(differs("1u8", "|c|: u8 { 1 }"), "one is a source node and the other a derived node");
+}
+
+const RETURNED: &str = r#"
+lithia::types!();
+
+fn make(c: bool, k: u8) -> Pos {
+    let helper = node!(1u32);
+    node!(|helper| ());
+    if c {
+        return node!(w: u32 = 1);
+    }
+    match k { 0 => node!(w: u32 = 2), _ => { node!(w: u32 = 3) } }
+}
+
+fn count() -> Count { node!(0u32) }
+
+fn wrapped() -> Option<Pos> { Some(node!(w: u32 = 4)) }
+
+fn generic() -> SourceNode<u32> { node!(5u32) }
+
+fn path() -> other::Pos { node!(w: u32 = 6) }
+
+fn own() -> Own {
+    let inner = || -> u8 { return node!(7u8); };
+    let later = async { return node!(8u8); };
+    fn nested() -> Inner { node!(9u8) }
+    node!(w: u32 = 10)
+}
+
+struct Shop;
+
+impl Shop {
+    fn stock(&self) -> Stock { node!(s: u32 = 11) }
+    fn level() -> Level { return node!(1u8); }
+}
+
+trait Make {
+    fn made() -> Made { node!(m: u32 = 12) }
+}
+"#;
+
+#[test]
+fn a_functions_value_is_named_by_its_return_type() {
+    let found: Vec<Site> = sites(RETURNED);
+    let at: Vec<Position> = positions(RETURNED, "node!");
+    let named: Vec<(String, String, Option<Position>)> =
+        found.iter().map(|site: &Site| (site.name(), site.url(), site.shared)).collect();
+    let site = |name: &str, url: &str, head: Option<usize>| -> (String, String, Option<Position>) {
+        (name.to_owned(), url.to_owned(), head.map(|head: usize| at[head]))
+    };
+    assert_eq!(
+        named,
+        [
+            site("MakeHelper", "make/helper", None),
+            site("MakeNode1", "make/node-1", None),
+            // Its `return`s and its tail are one site, counted among the unbound, its route kept as theirs.
+            site("Pos", "make/node-2", None),
+            site("Pos", "make/node-2", Some(2)),
+            site("Pos", "make/node-2", Some(2)),
+            site("Count", "count/node-1", None),
+            // A path, a generic and a value wrapped in a call name nothing, as for a `let`.
+            site("WrappedNode1", "wrapped/node-1", None),
+            site("GenericNode1", "generic/node-1", None),
+            site("PathNode1", "path/node-1", None),
+            // A closure's and an async block's `return`s are their own, and a nested function names its own value.
+            site("OwnNode1", "own/node-1", None),
+            site("OwnNode2", "own/node-2", None),
+            site("Inner", "own/nested/node-1", None),
+            site("Own", "own/node-3", None),
+            site("Stock", "Shop/stock/node-1", None),
+            site("Level", "Shop/level/node-1", None),
+            site("Made", "Make/made/node-1", None),
+        ]
+    );
+    let returned: Vec<bool> = found.iter().map(|site: &Site| matches!(site.binding, Binding::Returned(_))).collect();
+    assert_eq!(returned.iter().filter(|returned: &&bool| **returned).count(), 9);
+    assert_eq!(found[2].namer(), "function's return type");
+    assert_eq!(found[0].namer(), "`let`");
+    let file: FileSites = FileSites::parse(RETURNED).expect("parses");
+    // A named leaf its function returns is typed as a `let`'s, and the shared calls take one type.
+    assert_eq!(found[5].inferred.first().and_then(|leaf: &super::Inferred| leaf.ty.as_deref()), Some("u32"));
+    let types: Vec<String> = file.module_named(&[]).iter().map(Site::name).collect();
+    assert_eq!(types, ["Pos", "Count", "Inner", "Own", "Stock", "Level", "Made"]);
+    assert_eq!(file.module_collisions(&[]), []);
+    assert_eq!(file.differs(&found[3]), None);
+}
+
+#[test]
+fn a_functions_values_that_differ_or_share_a_name_with_a_let_are_refused() {
+    let source: &str = "lithia::types!();\nfn f(c: bool) -> P {\n    if c { return node!(w: u32 = 1); }\n    \
+                        node!(w: u64 = 1)\n}\nfn g(c: bool) -> Q {\n    let q: Q = node!(1u8);\n    \
+                        if c { return q; }\n    node!(2u8)\n}\nfn h() -> R { node!(5) }\n";
+    let file: FileSites = FileSites::parse(source).expect("parses");
+    let at: Vec<Position> = positions(source, "node!");
+    let later: Site = file.locate(at[1].line, at[1].column).expect("a site");
+    let message: Option<String> = file.differs(&later);
+    let expected: String = format!(
+        "`P` names the `node!`s at line 3, column {} and at line 4, column 5, the values one function may return, \
+         which make one type, but they differ: the field `w` holds `u32` in one and `u64` in the other; make them \
+         alike",
+        at[0].column
+    );
+    assert_eq!(message, Some(expected));
+    // A `let` and the function's value that name one type are two sites, the later one's name taken.
+    let rivals: Vec<(Position, super::Rival)> = file
+        .module_collisions(&[])
+        .iter()
+        .map(|collision: &super::Collision| (collision.site, collision.rival))
+        .collect();
+    assert_eq!(rivals, [(at[3], super::Rival::Site(at[2]))]);
+    let value: Site = file.locate(at[3].line, at[3].column).expect("a site");
+    let taken: Option<super::Taken> = file.taken(&value);
+    assert_eq!(taken.map(|taken: super::Taken| (taken.by, taken.namer)), Some((Some("Q".to_owned()), "`let`")));
+    assert_eq!(file.namer_at(at[3]), "function's return type");
+    // A leaf whose value says no type is told to write its handle as the function's return type.
+    let leaf: Site = file.locate(at[4].line, at[4].column).expect("a site");
+    let error: Option<String> = leaf.inferred.first().and_then(|leaf: &super::Inferred| leaf.error.clone());
+    assert!(error.as_deref().is_some_and(|error: &str| error.starts_with("`5` does not say the type of `R`'s value")));
+    let called: FileSites = FileSites::parse("lithia::types!();\nfn h() -> R { node!(make()) }\n").expect("parses");
+    let error: Option<String> =
+        called.sites()[0].inferred.first().and_then(|leaf: &super::Inferred| leaf.error.clone());
+    assert!(error.is_some_and(|error: String| error.ends_with("in place of `R`, as `-> SourceNode<T>`")));
+}
+
+const FIELDS: &str = r#"
+lithia::types!();
+
+fn make(c: bool) {
+    let rect = node!(x: node!(5u32), size: node!(w: node!(3u8), h: 4u8), y: node!(|x| *x.get()), z: node!(1u8) + 1);
+    node!(|rect| ());
+    let p: P = if c { node!(s: node!(w: 1u32)) } else { node!(s: node!(w: 2u32)) };
+}
+
+fn named() -> Pos {
+    let pos: Pos = node!(pub x: u32 = node!(5u32), pub size: node!(pub w: node!(3u8)));
+    pos
+}
+
+fn returned() -> Ret { node!(a: node!(1u8)) }
+"#;
+
+#[test]
+fn a_fields_node_call_is_named_by_its_outer_and_its_field() {
+    let found: Vec<Site> = sites(FIELDS);
+    let named: Vec<(String, String)> = found.iter().map(|site: &Site| (site.name(), site.url())).collect();
+    let expected: Vec<(String, String)> = [
+        ("MakeRect", "make/rect"),
+        ("MakeRectX", "make/rect/x"),
+        ("MakeRectSize", "make/rect/size"),
+        ("MakeRectSizeW", "make/rect/size/w"),
+        ("MakeRectY", "make/rect/y"),
+        // A field's form that is more than its `node!` leaves the call unbound.
+        ("MakeNode1", "make/node-1"),
+        // Fields' calls take no ordinal of their item.
+        ("MakeNode2", "make/node-2"),
+        ("P", "make/p"),
+        ("p::S", "make/p/s"),
+        ("P", "make/p"),
+        ("p::S", "make/p/s"),
+        ("Pos", "named/pos"),
+        ("PosX", "named/pos/x"),
+        // A sub-graph in a named one is the type nested in it, and its fields' nodes are named by that type.
+        ("pos::Size", "named/pos/size"),
+        ("pos::SizeW", "named/pos/size/w"),
+        ("Ret", "returned/node-1"),
+        ("RetA", "returned/node-1/a"),
+    ]
+    .map(|(name, url): (&str, &str)| (name.to_owned(), url.to_owned()))
+    .to_vec();
+    assert_eq!(named, expected);
+    let fields: Vec<bool> = found.iter().map(|site: &Site| matches!(site.binding, Binding::Field { .. })).collect();
+    assert_eq!(fields.iter().filter(|field: &&bool| **field).count(), 10);
+    // A field's sub-graph is its outer's part and takes no route of its own, so the branches' do not collide.
+    let file: FileSites = FileSites::parse(FIELDS).expect("parses");
+    assert_eq!(file.module_collisions(&[]), []);
+    let types: Vec<String> = file.module_named(&[]).iter().map(Site::name).collect();
+    assert_eq!(types, ["P", "Pos", "Ret"]);
+    // A field's call written by lithia's path is one too.
+    let written: &str =
+        "fn f() { let r = node!(x: lithia::node!(1u8), y: ::lithia::node!(2u8), z: other::node!(3u8)); }";
+    let names: Vec<String> = FileSites::parse(written).expect("parses").sites().iter().map(Site::name).collect();
+    assert_eq!(names, ["FR", "FRX", "FRY"]);
 }
 
 #[test]
@@ -308,11 +490,11 @@ fn line_ends_byte_order_marks_tabs_and_unicode_name_alike() {
     let body: &str = "use lithia::node;\n\nlithia::types!();\n\nfn größe_machen() {\n\tlet ñandú = node!(a: 1u32);\n\
                       \tlet größe: Größe = node!(pub höhe: u32 = 1, pub innen: node!(pub ü: u8 = 2));\n}\n\nfn \
                       r#match() { let r#type = node!(a: 1u32); }\n";
-    // The nested `node!` is a call of the file too, unbound.
+    // The nested `node!` is a call of the file too, its field's: the type nested in `Größe`.
     let expected: Vec<(String, String)> = [
         ("GrößeMachenÑandú", "größe_machen/ñandú"),
         ("Größe", "größe_machen/größe"),
-        ("GrößeMachenNode1", "größe_machen/node-1"),
+        ("größe::Innen", "größe_machen/größe/innen"),
         ("MatchType", "match/type"),
     ]
     .map(|(name, url): (&str, &str)| (name.to_owned(), url.to_owned()))

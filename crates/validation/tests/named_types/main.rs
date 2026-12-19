@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Named sub-graph and leaf types across real modules: each module's `types!()` defines the types its
-//! `let`s name, which other modules write in signatures, with their views `PosAccessor`, `PosSetter` and
+//! `let`s and its functions' return types name, which other modules write in signatures, with their views `PosAccessor`, `PosSetter` and
 //! `PosDto` and their trait `PosView`; a named sub-graph does what an unnamed one does, a named leaf is its
 //! handle's type, and a field given by name holds what its binding says, a clone of the handle where it is
 //! given a reference (spec §3.7, §4.3).
@@ -16,6 +16,7 @@ mod included;
 mod inferred;
 mod leaves;
 mod library;
+mod returned;
 mod runtime;
 mod shapes;
 
@@ -413,6 +414,36 @@ async fn one_named_let_over_several_node_calls_builds_one_type() {
     assert_eq!((route(&wide), route(&narrow)), ("named_types::branches/pick/pick", "named_types::branches/pick/pick"));
     let routes: Vec<&str> = choices.iter().map(route).collect();
     assert_eq!(routes, ["named_types::branches/choose/choice"; 3]);
+}
+
+#[lithia::test]
+async fn a_functions_value_is_named_by_its_return_type() {
+    let (wide, narrow): (returned::Spot, returned::Spot) = (returned::spot(true), returned::spot(false));
+    let tally: returned::Tally = returned::tally(4);
+    let shelf: returned::Shelf = returned::Shop.shelf();
+    let (now, later): (returned::Open, returned::Open) = (returned::Shop::open(true), returned::Shop::open(false));
+    lithia::flush().await;
+    assert_eq!((*wide.h.get(), *narrow.h.get(), *tally.get(), *shelf.items.get()), (11, 2, 4, 3));
+    assert_eq!((*now.get(), *later.get()), (true, false));
+    let _: (returned::SpotAccessor, returned::ShelfDto) = (wide.accessor(), returned::ShelfDto { items: 3 });
+    assert_eq!(TypeId::of::<returned::Tally>(), TypeId::of::<SourceNode<u64>>());
+    assert_eq!(TypeId::of::<returned::OpenDto>(), TypeId::of::<bool>());
+    // A function's `return`s and its tail are one site, whose route is the unbound call's it would be.
+    assert_eq!(
+        (route(&wide), route(&narrow)),
+        ("named_types::returned/spot/node-1", "named_types::returned/spot/node-1")
+    );
+    assert_eq!((wide.name(), route(&shelf)), ("Spot", "named_types::returned/Shop/shelf/node-1"));
+}
+
+#[lithia::test]
+async fn a_field_written_as_a_node_is_named_by_its_outer_and_its_field() {
+    let n: SourceNode<u32> = node!(1);
+    let probe: returned::Probe = returned::probe(&n);
+    lithia::flush().await;
+    let route: &str = "named_types::returned/probe/node-1";
+    assert_eq!(failed_at(&probe.x), ("ProbeX", &*format!("{route}/x")));
+    assert_eq!(failed_at(&probe.size.w), ("probe::SizeW", &*format!("{route}/size/w")));
 }
 
 #[lithia::test]

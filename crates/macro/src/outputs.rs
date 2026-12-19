@@ -164,3 +164,44 @@ fn a_fields_sub_graph_takes_its_outers_name_and_route() {
     let given: &str = r#"__name : ("pos::Size" , "make/pos/size") , __type : self :: lithia_types :: pos :: Size"#;
     assert!(named.contains(given), "{named}");
 }
+
+#[test]
+fn a_field_written_as_a_node_call_is_named_by_its_field() {
+    // The `node!` a field is written as is read as the field's own node, not as a call of the file of its own.
+    let built: String = expanded("x: node!(5u32), y: node!(|x| *x.get(), { equals: same })", crate::node::fixed_naming)
+        .expect("expands");
+    let x: &str = r#":: lithia :: node ! (5u32 , { __name : ("NodeL1C1X" , "_/NodeL1C1/x") })"#;
+    assert!(built.contains(x), "{built}");
+    assert!(built.contains(r#"{ __name : ("NodeL1C1Y" , "_/NodeL1C1/y") , equals : same }"#), "{built}");
+    // In a named sub-graph too, and a form that is more than one `node!` is left whole.
+    let named: String =
+        expanded("pub x: u32 = node!(5u32), z: u8 = node!(1u8) + 1u8", crate::node::named_naming).expect("expands");
+    assert!(named.contains(r#"(5u32 , { __name : ("PosX" , "make/pos/x") })"#), "{named}");
+    assert!(named.contains(r#"node ! (1u8) + 1u8 , { __name : ("PosZ" , "make/pos/z") }"#), "{named}");
+}
+
+#[test]
+fn a_named_site_says_whether_its_let_or_its_functions_return_type_names_it() {
+    fn returned(_: &str, _: bool) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
+        let taken: lithia_parsing::Taken = lithia_parsing::Taken {
+            name: "PosDto".to_owned(),
+            rival: lithia_parsing::Rival::Site(lithia_parsing::Position { line: 4, column: 9 }),
+            by: Some("Pos".to_owned()),
+            namer: "`let`",
+        };
+        let named: lithia_parsing::Named = lithia_parsing::Named {
+            name: "PosDto".to_owned(),
+            declared: true,
+            missing: lithia_parsing::Missing::Module,
+            taken: Some(taken),
+            fields: Vec::new(),
+            differs: None,
+            namer: "function's return type",
+        };
+        Ok(lithia_parsing::Naming { name: "PosDto".to_owned(), route: "make/node-1".to_owned(), named: Some(named) })
+    }
+    let refused: String = expanded("x: u32 = 1", returned).expect_err("refused");
+    let message: &str = "lithia generates the type `PosDto` for this `node!`, whose function's return type names it, \
+                         and for the `node!` at line 4, column 9 of this file, whose `let` names `Pos`";
+    assert!(refused.contains(message), "{refused}");
+}

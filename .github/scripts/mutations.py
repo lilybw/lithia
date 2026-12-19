@@ -889,6 +889,27 @@ MUTATIONS: list[Mutation] = [
         "named", "a_named_type_tells_its_name_route_and_sub_nodes",
     ),
     Mutation(
+        "N66", "A function's `return`s not read, so only its body's tail is named by its return type",
+        "crates/parsing/src/site/walk.rs",
+        "            positions.extend(returns.0);\n",
+        "            drop(returns.0);\n",
+        "parsing", "a_functions_value_is_named_by_its_return_type",
+    ),
+    Mutation(
+        "N67", "A field written as a `node!` built by that call, so a fallback names it as an unbound call",
+        "crates/macro/src/node/hosted.rs",
+        "field_call(&field.form).map_or_else(",
+        "field_call(&field.form).filter(|_: &syn::Macro| false).map_or_else(",
+        "macro", "a_field_written_as_a_node_call_is_named_by_its_field",
+    ),
+    Mutation(
+        "N68", "A field's `node!` named as a call of the file no `let` binds, taking an ordinal of its item",
+        "crates/parsing/src/site/walk.rs",
+        "            if let Some(call) = naming::field_call(&field.form) {\n",
+        "            if let Some(call) = naming::field_call(&field.form).filter(|_: &syn::Macro| false) {\n",
+        "parsing", "a_fields_node_call_is_named_by_its_outer_and_its_field",
+    ),
+    Mutation(
         "M1", "An optional dependency's attributes emitted without the `cfg_attr` of the features that build it",
         "crates/ecosystem/src/lib.rs",
         "        let feature: Option<String> = optional.then(|| enabling(key, features));\n",

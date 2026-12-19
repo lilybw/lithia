@@ -540,7 +540,8 @@ fn a() {
     assert_eq!(collisions(source, root.line, root.column), Ok(expected.to_vec()));
     let sites: FileSites = FileSites::parse(source).expect("parses");
     let site: Site = sites.locate(calls[2].line, calls[2].column).expect("a site");
-    let expected: Taken = Taken { name: "PosDto".to_owned(), rival: Rival::Site(calls[1]), by: Some("Pos".to_owned()) };
+    let expected: Taken =
+        Taken { name: "PosDto".to_owned(), rival: Rival::Site(calls[1]), by: Some("Pos".to_owned()), namer: "`let`" };
     assert_eq!(sites.taken(&site), Some(expected));
     let names: Vec<String> = site.type_names();
     assert_eq!(names, ["PosDto", "PosDtoAccessor", "PosDtoSetter", "PosDtoDto", "PosDtoView"]);
@@ -801,6 +802,7 @@ mod bare {
             name: name.to_owned(),
             rival,
             by: by.map(str::to_owned),
+            namer: "`let`",
         });
         Some(Named {
             name: name.to_owned(),
@@ -809,6 +811,7 @@ mod bare {
             taken,
             fields: Vec::new(),
             differs: None,
+            namer: "`let`",
         })
     };
     assert_eq!(named(0, "x: u32 = 0"), expect("Pos", true, None));

@@ -14,9 +14,10 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Arm, Attribute, BinOp, Block, Expr, ExprClosure, ExprForLoop, ExprIf, ExprWhile, FnArg, GenericParam, Generics,
-    Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn, ItemImpl, ItemMacro, ItemMod, ItemStatic, ItemTrait,
-    Macro, MacroDelimiter, Meta, Pat, Signature, Stmt, StmtMacro, Token, TraitItemConst, TraitItemFn, Type, UseTree,
+    Arm, Attribute, BinOp, Block, Expr, ExprAsync, ExprClosure, ExprForLoop, ExprIf, ExprReturn, ExprWhile, FnArg,
+    GenericParam, Generics, Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn, ItemImpl, ItemMacro, ItemMod,
+    ItemStatic, ItemTrait, Macro, MacroDelimiter, Meta, Pat, ReturnType, Signature, Stmt, StmtMacro, Token,
+    TraitItemConst, TraitItemFn, Type, UseTree,
 };
 
 use super::bindings::{self, Bound, BoundBy, Init, NodeShape, Region, Scopes, end, start as position};
@@ -187,11 +188,13 @@ fn parameters(generics: &Generics, owner: &str) -> Vec<Local> {
         .collect()
 }
 
-/// A `let` whose value is a `node!` call, or the calls its branches end with, waiting for the walk to reach them.
+/// A `let` whose value is a `node!` call, or the calls its branches end with, or the calls a function whose return
+/// type names a type returns, waiting for the walk to reach them.
 struct Pending {
     /// Where each call starts.
     positions: Vec<Position>,
-    name: String,
+    /// The name the `let` binds; `None` for a function's value.
+    name: Option<String>,
     named: Option<String>,
     /// The first of its calls the walk reached, whose type the others share (spec §4.3).
     head: Option<Position>,
@@ -226,6 +229,25 @@ fn block_tails(block: &Block) -> Vec<Position> {
         }
         _ => Vec::new(),
     }
+}
+
+/// Finds where each `node!` call starts that a function's `return`s may return, past the closures, async blocks
+/// and items in its body, whose `return`s are their own.
+struct Returns(Vec<Position>);
+
+impl<'ast> Visit<'ast> for Returns {
+    fn visit_expr_return(&mut self, expr: &'ast ExprReturn) {
+        if let Some(value) = &expr.expr {
+            self.0.extend(tails(value));
+        }
+        visit::visit_expr_return(self, expr);
+    }
+
+    fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}
+
+    fn visit_expr_async(&mut self, _: &'ast ExprAsync) {}
+
+    fn visit_item(&mut self, _: &'ast Item) {}
 }
 
 /// The `node!` calls a `macro_rules!` body writes under a `let` that names a type, `let p: Pos = node!(…)` or
@@ -343,8 +365,10 @@ struct Walker {
     chain: Vec<usize>,
     /// The item the walk is in, as messages name it: `fn make`.
     owner: String,
-    /// The `let`s around the walk whose `node!` calls it has yet to reach, innermost last.
+    /// The `let`s and functions around the walk whose `node!` calls it has yet to reach, innermost last.
     bound: Vec<Pending>,
+    /// Each `node!` call that is a field's whole form, by where it starts: its outer call, and the field's name.
+    field_calls: HashMap<Position, (Position, String)>,
     found: Vec<Found>,
     calls: Vec<Call>,
     declared: Vec<Declared>,
@@ -435,6 +459,30 @@ impl Walker {
         }
     }
 
+    /// Walks `walk`, a function's, while the `node!` calls its value may be, its body's tail's and its `return`s',
+    /// wait to be named by `output`, its return type, where it names a type as an annotation does (spec §4.3).
+    fn returning(&mut self, output: &ReturnType, body: &Block, walk: impl FnOnce(&mut Walker)) {
+        let named: Option<String> = match output {
+            ReturnType::Type(_, ty) => naming::named_type(ty),
+            ReturnType::Default => None,
+        };
+        let mut positions: Vec<Position> = Vec::new();
+        if named.is_some() {
+            positions = block_tails(body);
+            let mut returns: Returns = Returns(Vec::new());
+            returns.visit_block(body);
+            positions.extend(returns.0);
+        }
+        let pending: bool = !positions.is_empty();
+        if pending {
+            self.bound.push(Pending { positions, name: None, named, head: None });
+        }
+        walk(self);
+        if pending {
+            self.bound.pop();
+        }
+    }
+
     /// Binds a function's parameters in all of its scope.
     fn bind_inputs(&mut self, sig: &Signature) {
         let Some(&scope) = self.open.last() else { return };
@@ -446,13 +494,16 @@ impl Walker {
         }
     }
 
-    /// Binds what a `node!` input binds in `scope`: its renamed dependencies, and each field, seen by the
-    /// fields after it; a field's form binds its own renames (spec §3.7).
-    fn node_bindings(&mut self, scope: usize, tokens: &TokenStream) {
+    /// Binds what the `node!` input at `at` binds in `scope`: its renamed dependencies, and each field, seen by the
+    /// fields after it; a field's form binds its own renames (spec §3.7), and one that is a `node!` is the field's.
+    fn node_bindings(&mut self, scope: usize, at: Position, tokens: &TokenStream) {
         let Ok(input): syn::Result<NodeInput> = syn::parse2(tokens.clone()) else { return };
         self.renames(scope, &input);
         let Some(Hosted::Fields(fields)) = &input.hosted else { return };
         for field in fields {
+            if let Some(call) = naming::field_call(&field.form) {
+                self.field_calls.insert(path_start(&call.path), (at, field.name.unraw().to_string()));
+            }
             let trees: Vec<TokenTree> = field.form.clone().into_iter().collect();
             let (Some(first), Some(last)): (Option<&TokenTree>, Option<&TokenTree>) = (trees.first(), trees.last())
             else {
@@ -507,7 +558,7 @@ impl Walker {
         match naming::lithia_macro(leading, path) {
             Some("node") => self.scoped(begin, after, Region::Open, |walker: &mut Walker| {
                 let scope: usize = *walker.open.last().expect("the call's scope");
-                walker.node_bindings(scope, tokens);
+                walker.node_bindings(scope, at, tokens);
                 walker.site(at, tokens);
                 walker.scan(tokens);
             }),
@@ -523,7 +574,8 @@ impl Walker {
         }
     }
 
-    /// Records the `node!` call at `position`, bound if the `let` around it waits for it.
+    /// Records the `node!` call at `position`, bound if the `let` or function around it waits for it, or the field
+    /// of the `node!` whose field's whole form it is.
     fn site(&mut self, position: Position, tokens: &TokenStream) {
         let pending: Option<&mut Pending> =
             self.bound.iter_mut().rev().find(|bound: &&mut Pending| bound.positions.contains(&position));
@@ -532,10 +584,11 @@ impl Walker {
                 pending.positions.retain(|other: &Position| *other != position);
                 let shared: Option<Position> = pending.head;
                 pending.head = pending.head.or(Some(position));
-                (Some(pending.name.clone()), pending.named.clone(), shared)
+                (pending.name.clone(), pending.named.clone(), shared)
             }
             None => (None, None, None),
         };
+        let field: Option<(Position, String)> = self.field_calls.remove(&position);
         if named.is_some() {
             self.streams.insert(position, tokens.clone());
         }
@@ -547,6 +600,7 @@ impl Walker {
             bound,
             named,
             shared,
+            field,
             cfgs: self.cfgs.clone(),
             tokens: tokens.to_string(),
             locals: Vec::new(),
@@ -751,7 +805,9 @@ impl<'ast> Visit<'ast> for Walker {
             (position(function.sig.fn_token.span), end(function.block.brace_token.span.close()));
         self.within(segment(&function.sig.ident), &function.attrs, (owner, locals), span, |walker: &mut Walker| {
             walker.bind_inputs(&function.sig);
-            visit::visit_item_fn(walker, function)
+            walker.returning(&function.sig.output, &function.block, |walker: &mut Walker| {
+                visit::visit_item_fn(walker, function)
+            });
         });
     }
 
@@ -805,7 +861,9 @@ impl<'ast> Visit<'ast> for Walker {
             (position(method.sig.fn_token.span), end(method.block.brace_token.span.close()));
         self.within(segment(&method.sig.ident), &method.attrs, (owner, locals), span, |walker: &mut Walker| {
             walker.bind_inputs(&method.sig);
-            visit::visit_impl_item_fn(walker, method)
+            walker.returning(&method.sig.output, &method.block, |walker: &mut Walker| {
+                visit::visit_impl_item_fn(walker, method)
+            });
         });
     }
 
@@ -829,7 +887,12 @@ impl<'ast> Visit<'ast> for Walker {
         let span: (Position, Position) = (position(method.sig.fn_token.span), after);
         self.within(segment(&method.sig.ident), &method.attrs, (owner, locals), span, |walker: &mut Walker| {
             walker.bind_inputs(&method.sig);
-            visit::visit_trait_item_fn(walker, method)
+            match &method.default {
+                Some(body) => walker.returning(&method.sig.output, body, |walker: &mut Walker| {
+                    visit::visit_trait_item_fn(walker, method)
+                }),
+                None => visit::visit_trait_item_fn(walker, method),
+            }
         });
     }
 
@@ -862,7 +925,7 @@ impl<'ast> Visit<'ast> for Walker {
                 _ => Vec::new(),
             };
             if !positions.is_empty() {
-                self.bound.push(Pending { positions, name, named, head: None });
+                self.bound.push(Pending { positions, name: Some(name), named, head: None });
                 pending = true;
             }
         }

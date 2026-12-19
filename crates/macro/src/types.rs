@@ -117,7 +117,7 @@ pub(crate) fn of_sites(
     }
     for (Collision { name, site, rival }, file, owner) in &collisions {
         let at = |position: Position| -> String { format!("{file}:{}:{}", position.line, position.column) };
-        // How the `let` of the site at a position names the type taken, `Pos` or one of its views' or trait's.
+        // How the `let` or return type of the site at a position names the type taken, `Pos` or one of its views'.
         let names = |position: Position| -> String {
             match owner.named_at(position) {
                 Some(own) if own != name => format!("`{own}`"),
@@ -126,9 +126,10 @@ pub(crate) fn of_sites(
         };
         let clash = |site: Position, verb: &str, item: Position| -> String {
             format!(
-                "lithia::types!() generates the type `{name}` for the `node!` at {}, whose `let` names {}, and this \
+                "lithia::types!() generates the type `{name}` for the `node!` at {}, whose {} names {}, and this \
                  module {verb} `{name}` at {}; rename one of the two",
                 at(site),
+                owner.namer_at(site),
                 names(site),
                 at(item)
             )
@@ -139,11 +140,13 @@ pub(crate) fn of_sites(
                 format!("`{name}` names two `node!`s of this module, at {} and at {}", at(*earlier), at(*site))
             }
             Rival::Site(earlier) => format!(
-                "lithia::types!() generates the type `{name}` for two `node!`s of this module: at {}, whose `let` \
-                 names {}, and at {}, whose `let` names {}; name one of the two apart",
+                "lithia::types!() generates the type `{name}` for two `node!`s of this module: at {}, whose {} names \
+                 {}, and at {}, whose {} names {}; name one of the two apart",
                 at(*earlier),
+                owner.namer_at(*earlier),
                 names(*earlier),
                 at(*site),
+                owner.namer_at(*site),
                 names(*site)
             ),
             Rival::Item(item) => clash(*site, "declares", *item),
@@ -1434,6 +1437,22 @@ mod tests {
             errors_of(module),
             ["this module declares `lithia_types` at src/a.rs:3:5, the module in which lithia::types!() defines its \
               types; rename it"]
+        );
+    }
+
+    #[test]
+    fn a_functions_value_named_by_its_return_type_collides_as_a_lets_does() {
+        let source: &str = "lithia::types!();\n\nstruct Taken;\n\nfn a() -> Taken { node!(1u8) }\n\nfn b() -> Pos { \
+                            node!(x: u32 = 1) }\n\nfn c() -> PosDto { node!(y: u32 = 2) }\n";
+        assert_eq!(
+            errors_of(source),
+            [
+                "lithia::types!() generates the type `Taken` for the `node!` at src/a.rs:5:19, whose function's \
+                 return type names it, and this module declares `Taken` at src/a.rs:3:8; rename one of the two",
+                "lithia::types!() generates the type `PosDto` for two `node!`s of this module: at src/a.rs:7:17, whose \
+                 function's return type names `Pos`, and at src/a.rs:9:20, whose function's return type names it; \
+                 name one of the two apart",
+            ]
         );
     }
 

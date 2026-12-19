@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A node of `input` whose value `equals` keeps whatever is written below 10⁹: its runs publish nothing.
-pub fn coarse(input: &SourceNode<u64>) -> Node {
+pub fn coarse(input: &SourceNode<u64>) -> DerivedNode<u64> {
     node!(|input| *input.get() / 1_000_000_000, { equals: lithia::eq })
 }
 

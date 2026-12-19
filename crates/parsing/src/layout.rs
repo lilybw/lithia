@@ -182,12 +182,27 @@ pub fn role_of(form: &TokenStream) -> Role {
 /// The name of a nested sub-graph's type, its field's name in PascalCase: `size` is `Size`; why it
 /// has none where that is empty, as for `__`, or `Self`, as for `self_`.
 pub fn nested_name(field: &Ident) -> Result<Ident, String> {
-    let name: String = crate::site::pascal(&field.unraw().to_string());
+    nested_text(&field.unraw().to_string()).map(|name: String| Ident::new(&name, field.span()))
+}
+
+/// `nested_name` of a field named `field`, without `r#`, as text.
+fn nested_text(field: &str) -> Result<String, String> {
+    let name: String = crate::site::pascal(field);
     match name.as_str() {
-        "" => Err(format!("`{}` is empty in PascalCase", field.unraw())),
-        "Self" => Err(format!("`{}` is `Self` in PascalCase, which Rust reserves", field.unraw())),
-        _ => Ok(Ident::new(&name, field.span())),
+        "" => Err(format!("`{field}` is empty in PascalCase")),
+        "Self" => Err(format!("`{field}` is `Self` in PascalCase, which Rust reserves")),
+        _ => Ok(name),
     }
+}
+
+/// The name of the type nested in the named type `outer` for its field `field`, without `r#`, as its `NAME`
+/// shows it: `pos::Size` for `Pos`'s `size`, `pos::size::Inner` for `pos::Size`'s `inner` (spec §4.3).
+pub fn nested_shown(outer: &str, field: &str) -> Result<String, String> {
+    let nested: String = nested_text(field)?;
+    Ok(match outer.rsplit_once("::") {
+        Some((path, last)) => format!("{path}::{}::{nested}", module_name(last)),
+        None => format!("{}::{nested}", module_name(outer)),
+    })
 }
 
 /// The module that holds a named type's nested types, its name in snake_case: `Pos` is `pos`,
