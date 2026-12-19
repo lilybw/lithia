@@ -65,7 +65,7 @@ publishes a release candidate, which Cargo picks only when asked for it.
 - **Afterwards.** The job tags `v<version>` and makes a GitHub release with the packages, the docs and
   the spec PDF, then rebuilds the docs site, pre-releases included; each push to
   `research-and-development` rebuilds it too, with that branch as the version in development
-  (`versions/dev/`, never the latest). `compare.yml` then runs `crates/compare` and its Solid runner on
+  (`versions/dev/`, never the latest). `compare.yml` then runs `crates/compare` and its Solid 2.0 runner on
   Linux, macOS and Windows runners and commits the results, their charts and the
   README's verification badges to the `stats` branch; it never fails the release, and can be run by
   hand, when it publishes only from `research-and-development` or `nightly` unless told to.
@@ -132,7 +132,7 @@ python3 .github/scripts/site.py snapshot --version 0.0.0 --out target/site-snaps
 python3 .github/scripts/mutants.py crates/lithia/src/api.rs  # cargo-mutants in place on a few files
 python3 .github/scripts/coverage.py  # line, region and function coverage per crate; needs cargo-llvm-cov
 python3 .github/scripts/spec_pdf.py  # reprints the spec's PDF; needs pandoc and Playwright
-python3 .github/scripts/compare_local.py --mimalloc  # this machine's set and the index in docs/comparative; Solid needs Node
+python3 .github/scripts/compare_local.py --mimalloc  # this machine's set and the index in docs/comparative; Solid 2.0 needs Node
 python3 tools/outline.py show crates/lithia/src --pub  # signatures and docs, no bodies
 ```
 

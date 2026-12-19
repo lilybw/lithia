@@ -26,7 +26,9 @@ ROOT: Path = Path(__file__).resolve().parents[2]
 LIBRARIES: list[str] = ["lithia", "leptos", "dioxus", "sycamore", "solid"]
 # Each library as prose names it, for the charts' labels.
 NAMES: dict[str, str] = {"lithia": "lithia", "leptos": "Leptos", "dioxus": "Dioxus", "sycamore": "Sycamore",
-                         "solid": "Solid"}
+                         "solid": "Solid 2.0"}
+# Each library as its legend and row labels show it, where that is not its name.
+LABELS: dict[str, str] = {"solid": "solid 2.0"}
 SYSTEMS: dict[str, str] = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}
 # Light and dark steps checked for colour-vision separation across all pairs; every series is also labelled.
 COLORS: dict[str, tuple[str, str]] = {
@@ -220,6 +222,11 @@ def versions(documents: dict[str, Result]) -> str:
     return ", ".join(f"{d.get('package')} {d.get('version')}" for lib in LIBRARIES if (d := documents.get(lib)))
 
 
+def shown(library: str) -> str:
+    """The text a chart shows for `library`: `shown("solid")` is `"solid 2.0"`."""
+    return LABELS.get(library, library)
+
+
 def header(system: str, documents: dict[str, Result], title: str, note: str, theme: dict[str, str],
            dark: bool) -> tuple[list[str], float]:
     """Title, subtitle and legend; returns them and the y below."""
@@ -231,8 +238,8 @@ def header(system: str, documents: dict[str, Result], title: str, note: str, the
     x: float = MARGIN
     for library in present(documents):
         body.append(f'<rect x="{x:.1f}" y="{y - 10:.1f}" width="12" height="12" rx="3" fill="{color(library, dark)}"/>')
-        body.append(text(x + 18, y, library, 12, theme["fg"]))
-        x += 18 + 8 * len(library) + 28
+        body.append(text(x + 18, y, shown(library), 12, theme["fg"]))
+        x += 18 + 8 * len(shown(library)) + 28
     return body, y + 28
 
 
@@ -296,7 +303,7 @@ def panel(x: float, y: float, width: float, name: str, what: str, rows: dict[str
     for i, library in enumerate(libraries):
         row_y: float = top + ROW * i + (ROW - BAR) / 2
         mid: float = row_y + BAR / 2
-        out.append(text(x, mid + 4, library, 12, theme["fg"]))
+        out.append(text(x, mid + 4, shown(library), 12, theme["fg"]))
         result: Entry | None = rows.get(library)
         if not result:
             out.append(text(plot_x + 4, mid + 4, "no result", 11, theme["muted"]))
@@ -481,7 +488,7 @@ def line_chart(system: str, documents: dict[str, Result], chart: str, mode: str)
         placed.append(label_y)
         body.append(f'<rect x="{right + 14:.1f}" y="{label_y - 6:.1f}" width="10" height="3" rx="1.5" '
                     f'fill="{color(library, dark)}"/>')
-        body.append(text(right + 30, label_y, library, 12, theme["fg"]))
+        body.append(text(right + 30, label_y, shown(library), 12, theme["fg"]))
     foot: list[str]
     tall: float
     bottom: float = plot_top + plot_h + 60
