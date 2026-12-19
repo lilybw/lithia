@@ -1,0 +1,13 @@
+// #[lithia::test()]
+// async fn counts() { lithia::flush().await; }
+
+#[::lithia::__private::tokio::test(crate = "::lithia::__private::tokio")]
+async fn counts() {
+    ::lithia::__private::entry_test(
+            "counts",
+            async move {
+                lithia::flush().await;
+            },
+        )
+        .await
+}

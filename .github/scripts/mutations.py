@@ -1000,6 +1000,48 @@ MUTATIONS: list[Mutation] = [
         "\n",
         "loom", "a_word_is_read_only_once_its_stamp_is_taken",
     ),
+    Mutation(
+        "T1", "`#[lithia::main]`'s body run as a plain future, so the entry task's writes are batched one by one",
+        "crates/macro/src/attrs.rs",
+        "        Entry::Main => quote_spanned!(span=> ::lithia::__private::entry(async move #body).await),\n",
+        "        Entry::Main => quote_spanned!(span=> (async move #body).await),\n",
+        "validation", "case_ck_main_batches_on_the_runtime_tokio_starts",
+    ),
+    Mutation(
+        "T2", "`#[lithia::test]`'s body run as a plain future, so the entry task's writes are batched one by one",
+        "crates/macro/src/attrs.rs",
+        "            quote_spanned!(span=> ::lithia::__private::entry_test(#name, async move #body).await)\n",
+        "            quote_spanned!(span=> { let _ = #name; (async move #body).await })\n",
+        "validation", "case_ck_batches_on_a_multi_threaded_runtime",
+    ),
+    Mutation(
+        "T3", "A bare attribute's tokio named by the crate's own `tokio`, which a crate need not have",
+        "crates/macro/src/attrs.rs",
+        "    syn::parse_quote!(::lithia::__private::tokio::#name(crate = \"::lithia::__private::tokio\"))\n",
+        "    syn::parse_quote!(::lithia::__private::tokio::#name)\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "T4", "tokio's attribute below lithia's missed, so both start a runtime",
+        "crates/macro/src/attrs.rs",
+        "        && segments.iter().any(|segment: &String| segment == \"tokio\")\n",
+        "        && segments.iter().all(|segment: &String| segment == \"tokio\")\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "T5", "tokio's attribute above lithia's reported as a missing `async`",
+        "crates/macro/src/attrs.rs",
+        "    found == (true, true)\n",
+        "    found == (true, false)\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "T6", "Arguments written as lithia's own taken for no attribute, so the error does not spell tokio's",
+        "crates/macro/src/attrs.rs",
+        "    if metas.iter().all(is_argument) {\n",
+        "    if metas.len() > 9 && metas.iter().all(is_argument) {\n",
+        "compile", "compile_errors",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

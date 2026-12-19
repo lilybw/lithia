@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use lithia::{DerivedNode, SourceNode, node};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn case_n_created_mid_propagation() {
     // The bodies wait on the test, never on each other (spec §11). `slow` lives on a runtime of its
     // own, so neither body's run waits in a task behind the other's.

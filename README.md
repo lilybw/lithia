@@ -149,7 +149,8 @@ On crates.io the package is `lithia-core`; code names it `lithia`. To follow dev
 `nightly` commit: `lithia-core = { git = "https://github.com/lilybw/lithia", rev = "<commit>" }`.
 
 It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithia::main]` and
-`#[lithia::test]`, or use it from inside any tokio runtime.
+`#[lithia::test]`, which take tokio's own attribute with any of its settings,
+`#[lithia::main(tokio::main(flavor = "current_thread"))]`, or use it from inside any tokio runtime.
 
 <details>
 <summary>Versioning</summary>

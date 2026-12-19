@@ -1,0 +1,11 @@
+error: `#[lithia::test]` takes one attribute that starts a tokio runtime, as `tokio::test` or `tokio::test(flavor = "current_thread")`
+ --> tests/compile_errors/attributes/attr_not_one_attribute.rs:5:16
+  |
+5 | #[lithia::test(tokio::test, tokio::test)]
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[lithia::main]` takes one attribute that starts a tokio runtime, as `tokio::main` or `tokio::main(flavor = "current_thread")`
+ --> tests/compile_errors/attributes/attr_not_one_attribute.rs:8:16
+  |
+8 | #[lithia::main(1 + 2)]
+  |                ^^^^^

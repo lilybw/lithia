@@ -366,7 +366,7 @@ impl PartialEq for WritingKey {
 
 impl Eq for WritingKey {}
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_key_comparison_runs_outside_the_creators_lock() {
     let input: SourceNode<u32> = node!(0);
     let _ = WRITTEN_BY_KEY.set(input.clone());
@@ -540,7 +540,7 @@ impl Drop for KeyDropsWhere {
 }
 
 /// A released key drops on the thread that runs its creator, once that thread holds no lithia lock (spec §10.3).
-#[lithia::test(flavor = "current_thread")]
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn keys_drop_on_the_thread_that_runs_their_creator() {
     let threads: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let keys: SourceNode<u32> = node!(0);

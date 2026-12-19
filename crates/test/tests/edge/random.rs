@@ -394,7 +394,7 @@ fn seeds() -> Vec<u64> {
     (1..=count).collect()
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn random_graphs_settle_on_their_definition_and_free_everything() {
     for seed in seeds() {
         let base: usize = lithia::test::live_nodes().await;
