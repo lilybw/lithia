@@ -64,7 +64,7 @@ fn a_derived_node_needs_a_runtime() {
     assert!(created.is_err(), "as tokio::spawn would, creation without a runtime panics");
 }
 
-#[lithia::test(flavor = "current_thread")]
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn the_current_thread_flavour_works() {
     let a: SourceNode<u32> = node!(2);
     let squared: DerivedNode<u32> = node!(|a| *a.get() * *a.get());
@@ -74,7 +74,7 @@ async fn the_current_thread_flavour_works() {
     assert_eq!(*squared.get(), 9);
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
 async fn spawn_blocking_outside_bodies_delivers_in_the_caller_scope() {
     let a: SourceNode<u32> = node!(0);
     let doubled: DerivedNode<u32> = node!(|a| *a.get() * 2);
@@ -84,7 +84,7 @@ async fn spawn_blocking_outside_bodies_delivers_in_the_caller_scope() {
     assert_eq!(*doubled.get(), 42);
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_wide_fan_out_runs_every_child_once_per_write() {
     // More ready children than the workers' runner tasks hold, so they are packed (spec §11.4, step 4).
     const WIDTH: usize = 1000;
@@ -108,7 +108,7 @@ async fn a_wide_fan_out_runs_every_child_once_per_write() {
     assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 4 * WIDTH, "first runs and three writes");
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_chain_longer_than_one_task_runs_in_order() {
     // Past one task's budget the chain goes on in another task, still in order.
     let source: SourceNode<u64> = node!(0);
@@ -127,7 +127,7 @@ async fn a_chain_longer_than_one_task_runs_in_order() {
     }
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_panic_on_the_fast_path_fails_only_its_node() {
     let a: SourceNode<u32> = node!(1);
     let p: DerivedNode<u32> = node!(|a| {
@@ -220,7 +220,7 @@ fn ready_runs_packed_for_a_runtime_that_shuts_down_fail_like_runs() {
     }
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_body_blocking_on_flush_does_not_wait_for_its_own_poll_to_end() {
     let input: SourceNode<u32> = node!(0);
     let out: SourceNode<u32> = node!(0);
@@ -244,7 +244,7 @@ async fn a_body_blocking_on_flush_does_not_wait_for_its_own_poll_to_end() {
 /// Records the thread each run of a node runs on.
 type Threads = std::sync::Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>>;
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_flush_runs_the_synchronous_runs_its_write_readies_on_its_own_thread() {
     let threads: Threads = Threads::default();
     let a: SourceNode<u32> = node!(0);
@@ -368,27 +368,27 @@ async fn held_behind_a_blocked_body(write: Write) {
     assert_eq!(gate.missed.load(std::sync::atomic::Ordering::Relaxed), 0, "a wait at the gate timed out");
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn runs_a_writer_holds_behind_a_blocked_body_run_once_it_returns() {
     held_behind_a_blocked_body(Write::Flush).await;
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
 async fn runs_a_writer_holds_behind_a_blocked_body_run_once_it_returns_on_one_worker() {
     held_behind_a_blocked_body(Write::Flush).await;
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
 async fn runs_a_writer_on_the_only_worker_holds_behind_a_blocked_body_run_once_it_returns() {
     lithia::spawn(held_behind_a_blocked_body(Write::Flush)).await.unwrap();
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn runs_a_runner_task_holds_behind_a_blocked_body_run_once_it_returns() {
     held_behind_a_blocked_body(Write::Ended).await;
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
 async fn runs_a_runner_task_holds_behind_a_blocked_body_run_once_it_returns_on_one_worker() {
     held_behind_a_blocked_body(Write::Ended).await;
 }
@@ -401,7 +401,7 @@ async fn poll_once(flush: &mut Flush) -> std::task::Poll<()> {
     std::future::poll_fn(|cx: &mut std::task::Context<'_>| std::task::Poll::Ready(flush.as_mut().poll(cx))).await
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs() {
     let threads: Threads = Threads::default();
     let a: SourceNode<u32> = node!(0);
@@ -438,7 +438,7 @@ async fn writer_held_under_main() {
     held_behind_a_blocked_body(Write::Flush).await;
 }
 
-#[lithia::main(worker_threads = 1)]
+#[lithia::main(tokio::main(worker_threads = 1))]
 async fn writer_held_under_main_on_one_worker() {
     held_behind_a_blocked_body(Write::Flush).await;
 }
@@ -470,7 +470,7 @@ async fn a_test_may_return_a_result() -> Result<(), String> {
     if *n.get() == 1 { Ok(()) } else { Err(format!("read {}", n.get())) }
 }
 
-#[lithia::test(flavor = "current_thread", start_paused = true)]
+#[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]
 async fn a_test_may_start_with_its_clock_paused() {
     let before: std::time::Instant = std::time::Instant::now();
     tokio::time::sleep(std::time::Duration::from_secs(3600)).await;

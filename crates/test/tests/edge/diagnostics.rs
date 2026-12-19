@@ -115,7 +115,7 @@ async fn an_unattributed_loop_triggers_the_rerun_rate_warning() {
 
 /// A `batches: WHOLE` join whose input never pauses runs on the ready epochs once 64 of them have
 /// become ready while it waited, and warns once.
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long() {
     let _ = events();
     let a: SourceNode<u32> = node!(0);
@@ -231,7 +231,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for PanickingLayer {
     }
 }
 
-#[lithia::test(flavor = "current_thread")]
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn a_panicking_subscriber_leaves_lithia_working() {
     use tracing_subscriber::layer::SubscriberExt;
     let subscriber: tracing_subscriber::layer::Layered<PanickingLayer, tracing_subscriber::Registry> =

@@ -228,7 +228,7 @@ async fn a_replacing_generator_is_superseded_after_its_first_item() {
     lithia::dispose(&ticks);
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_write_outlives_the_panic_of_the_block_it_stopped() {
     let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let flag: Arc<AtomicBool> = started.clone();
