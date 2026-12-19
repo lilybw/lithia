@@ -28,6 +28,7 @@ mod run;
 mod site;
 mod status;
 mod sub_graph;
+mod subtles;
 mod sync;
 mod task;
 mod testing;
@@ -96,6 +97,7 @@ pub mod __private {
     pub use crate::run::{TaskFuture, YieldItem, Yielder};
     pub use crate::site::{SiteCounter, fn_path};
     pub use crate::sub_graph::{OwnedHandle, SubNodes, SubViews, View, field_of, owned, sub_graph, typed_field};
+    pub use crate::subtles::{SubtleHandle, SubtleRole, SubtleVisitor, Subtles};
     pub use tokio;
 
     /// Executor and harness for loom models; only under `--cfg lithia_loom`.

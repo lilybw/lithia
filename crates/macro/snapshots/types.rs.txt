@@ -576,6 +576,13 @@ impl ::lithia::__private::View for self::lithia_types::__lithia_Pos__Size_Inner 
         self.setter()
     }
 }
+impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Size_Inner {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {}
+}
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
     const NAME: &'static str = "pos::size::Inner";
     const PATH: &'static str = ::core::concat!(
@@ -716,6 +723,14 @@ impl self::lithia_types::__lithia_Pos__Size_InnerAccessor {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+impl ::lithia::__private::Subtles
+for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {}
+}
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     const NAME: &'static str = "pos::size::Inner";
     const PATH: &'static str = ::core::concat!(
@@ -820,6 +835,14 @@ impl self::lithia_types::__lithia_Pos__Size_InnerSetter {
     pub fn id(&self) -> ::lithia::NodeId {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
+}
+impl ::lithia::__private::Subtles
+for self::lithia_types::__lithia_Pos__Size_InnerSetter {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {}
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_InnerDto {
     const NAME: &'static str = "pos::size::Inner";
@@ -1078,6 +1101,22 @@ impl ::lithia::__private::View for self::lithia_types::__lithia_Pos__Size {
         self.setter()
     }
 }
+impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Size {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {
+        __lithia_path.push("w");
+        ::lithia::__private::SubtleHandle::visit_handle(
+            &self.w,
+            __lithia_path,
+            ::lithia::__private::SubtleRole::Source,
+            __lithia_visitor,
+        );
+        __lithia_path.pop();
+    }
+}
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__SizeAccessor {
     const NAME: &'static str = "pos::Size";
     const PATH: &'static str = ::core::concat!(
@@ -1224,6 +1263,22 @@ impl self::lithia_types::__lithia_Pos__SizeAccessor {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__SizeAccessor {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {
+        __lithia_path.push("w");
+        ::lithia::__private::SubtleHandle::visit_handle(
+            &self.w,
+            __lithia_path,
+            ::lithia::__private::SubtleRole::Source,
+            __lithia_visitor,
+        );
+        __lithia_path.pop();
+    }
+}
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__SizeSetter {
     const NAME: &'static str = "pos::Size";
     const PATH: &'static str = ::core::concat!(
@@ -1331,6 +1386,22 @@ impl self::lithia_types::__lithia_Pos__SizeSetter {
     /// The host-node's identity, as its handle's `id()` gives it.
     pub fn id(&self) -> ::lithia::NodeId {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__SizeSetter {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {
+        __lithia_path.push("w");
+        ::lithia::__private::SubtleHandle::visit_handle(
+            &self.w,
+            __lithia_path,
+            ::lithia::__private::SubtleRole::Source,
+            __lithia_visitor,
+        );
+        __lithia_path.pop();
     }
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__SizeDto {
@@ -1546,6 +1617,13 @@ impl ::lithia::__private::View for self::lithia_types::__lithia_Pos__Label {
         self.setter()
     }
 }
+impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Label {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {}
+}
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__LabelAccessor {
     const NAME: &'static str = "pos::Label";
     const PATH: &'static str = ::core::concat!(
@@ -1713,6 +1791,13 @@ impl self::lithia_types::__lithia_Pos__LabelAccessor {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__LabelAccessor {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {}
+}
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__LabelSetter {
     const NAME: &'static str = "pos::Label";
     const PATH: &'static str = ::core::concat!(
@@ -1786,6 +1871,13 @@ impl self::lithia_types::__lithia_Pos__LabelSetter {
     pub fn id(&self) -> ::lithia::NodeId {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
+}
+impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__LabelSetter {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {}
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__LabelDto {
     const NAME: &'static str = "pos::Label";
@@ -2049,6 +2141,22 @@ impl ::lithia::__private::View for self::lithia_types::Pos {
         self.setter()
     }
 }
+impl ::lithia::__private::Subtles for self::lithia_types::Pos {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {
+        __lithia_path.push("x");
+        ::lithia::__private::SubtleHandle::visit_handle(
+            &self.x,
+            __lithia_path,
+            ::lithia::__private::SubtleRole::Source,
+            __lithia_visitor,
+        );
+        __lithia_path.pop();
+    }
+}
 impl ::lithia::Generated for self::lithia_types::PosAccessor {
     const NAME: &'static str = "Pos";
     const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
@@ -2195,6 +2303,22 @@ impl self::lithia_types::PosAccessor {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+impl ::lithia::__private::Subtles for self::lithia_types::PosAccessor {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {
+        __lithia_path.push("x");
+        ::lithia::__private::SubtleHandle::visit_handle(
+            &self.x,
+            __lithia_path,
+            ::lithia::__private::SubtleRole::Source,
+            __lithia_visitor,
+        );
+        __lithia_path.pop();
+    }
+}
 impl ::lithia::Generated for self::lithia_types::PosSetter {
     const NAME: &'static str = "Pos";
     const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
@@ -2299,6 +2423,22 @@ impl self::lithia_types::PosSetter {
     /// The host-node's identity, as its handle's `id()` gives it.
     pub fn id(&self) -> ::lithia::NodeId {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+impl ::lithia::__private::Subtles for self::lithia_types::PosSetter {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {
+        __lithia_path.push("x");
+        ::lithia::__private::SubtleHandle::visit_handle(
+            &self.x,
+            __lithia_path,
+            ::lithia::__private::SubtleRole::Source,
+            __lithia_visitor,
+        );
+        __lithia_path.pop();
     }
 }
 impl ::lithia::Generated for self::lithia_types::PosDto {
@@ -2511,6 +2651,22 @@ impl ::lithia::__private::View for self::lithia_types::Till {
         self.setter()
     }
 }
+impl ::lithia::__private::Subtles for self::lithia_types::Till {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {
+        __lithia_path.push("coins");
+        ::lithia::__private::SubtleHandle::visit_handle(
+            &self.coins,
+            __lithia_path,
+            ::lithia::__private::SubtleRole::Derived,
+            __lithia_visitor,
+        );
+        __lithia_path.pop();
+    }
+}
 impl ::lithia::Generated for self::lithia_types::TillAccessor {
     const NAME: &'static str = "Till";
     const PATH: &'static str = ::core::concat!(
@@ -2677,6 +2833,22 @@ impl self::lithia_types::TillAccessor {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
     }
 }
+impl ::lithia::__private::Subtles for self::lithia_types::TillAccessor {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {
+        __lithia_path.push("coins");
+        ::lithia::__private::SubtleHandle::visit_handle(
+            &self.coins,
+            __lithia_path,
+            ::lithia::__private::SubtleRole::Derived,
+            __lithia_visitor,
+        );
+        __lithia_path.pop();
+    }
+}
 impl ::lithia::Generated for self::lithia_types::TillSetter {
     const NAME: &'static str = "Till";
     const PATH: &'static str = ::core::concat!(
@@ -2751,6 +2923,22 @@ impl self::lithia_types::TillSetter {
     /// The host-node's identity, as its handle's `id()` gives it.
     pub fn id(&self) -> ::lithia::NodeId {
         ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+    }
+}
+impl ::lithia::__private::Subtles for self::lithia_types::TillSetter {
+    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        &self,
+        __lithia_path: &mut ::std::vec::Vec<&'static str>,
+        __lithia_visitor: &mut __V,
+    ) {
+        __lithia_path.push("coins");
+        ::lithia::__private::SubtleHandle::visit_handle(
+            &self.coins,
+            __lithia_path,
+            ::lithia::__private::SubtleRole::Derived,
+            __lithia_visitor,
+        );
+        __lithia_path.pop();
     }
 }
 impl ::lithia::Generated for self::lithia_types::TillDto {

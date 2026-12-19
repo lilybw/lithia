@@ -185,36 +185,65 @@ pub(crate) fn given(input: TokenStream) -> (Carried, TokenStream) {
             match view {
                 // What the views of handles refuse is reported once, and the values' view refuses no more.
                 None => {
-                    let handles: TokenStream = attribute(carried(meta, true, &mut refused));
+                    let handles: TokenStream = attribute(carried(meta, Handles::Unlabelled, &mut refused));
                     for view in [View::Own, View::Accessor, View::Setter] {
                         kept.add(Some(view), &handles);
                     }
-                    kept.add(Some(View::Dto), &attribute(carried(meta, false, &mut Vec::new())));
+                    kept.add(Some(View::Dto), &attribute(carried(meta, Handles::None, &mut Vec::new())));
                 }
-                Some(View::Dto) => kept.add(Some(View::Dto), &attribute(carried(meta, false, &mut refused))),
-                Some(view) => kept.add(Some(view), &attribute(carried(meta, true, &mut refused))),
+                Some(View::Dto) => kept.add(Some(View::Dto), &attribute(carried(meta, Handles::None, &mut refused))),
+                Some(view) => kept.add(Some(view), &attribute(carried(meta, Handles::Labelled, &mut refused))),
             }
         }
     }
     (kept, refused.iter().map(syn::Error::to_compile_error).collect())
 }
 
-/// What a struct carries of `meta`: it as written, on a view of `handles` a derive without `Clone` and `Debug`, or
+/// Which views an attribute goes on, which decides what of a derive they refuse.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Handles {
+    /// The values' view alone, which takes every derive.
+    None,
+    /// A view of handles its label names, which refuses `Default`.
+    Labelled,
+    /// Every view, as no label names one: the views of handles refuse every derive no handle can have.
+    Unlabelled,
+}
+
+/// Whether `path` names a trait no handle can have, which a derive for every view would ask of handles:
+/// `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`, `Default`, and serde's `Serialize` and `Deserialize` by any path.
+fn never_handles(path: &Path) -> bool {
+    let compared: bool = ["PartialEq", "Eq", "PartialOrd", "Ord"].iter().any(|name: &&str| standard(path, "cmp", name));
+    let serde: bool = path
+        .segments
+        .last()
+        .is_some_and(|last: &syn::PathSegment| last.ident == "Serialize" || last.ident == "Deserialize");
+    compared || standard(path, "hash", "Hash") || standard(path, "default", "Default") || serde
+}
+
+/// What a struct carries of `meta`: it as written, on a view of handles a derive without `Clone` and `Debug`, or
 /// nothing; an error in `refused` for each part it cannot carry, `cfg_attr`'s read alike.
-fn carried(meta: &Meta, handles: bool, refused: &mut Vec<syn::Error>) -> Option<TokenStream> {
+fn carried(meta: &Meta, handles: Handles, refused: &mut Vec<syn::Error>) -> Option<TokenStream> {
     if meta.path().is_ident("cfg") {
         refused.push(syn::Error::new_spanned(meta.path(), CFG));
         return None;
     }
     let Meta::List(list) = meta else { return Some(meta.to_token_stream()) };
     // What does not parse is kept as written, for rustc to report.
-    if handles
+    if handles != Handles::None
         && list.path.is_ident("derive")
         && let Ok(paths) = Punctuated::<Path, Token![,]>::parse_terminated.parse2(list.tokens.clone())
     {
         let mut derived: Vec<&Path> = Vec::new();
         for path in &paths {
-            if standard(path, "default", "Default") {
+            // An unlabelled derive goes on the values too, where it belongs: say so, rather than let rustc refuse
+            // each handle (spec §4.3).
+            if handles == Handles::Unlabelled && never_handles(path) {
+                let shown: String = path.to_token_stream().to_string().replace(' ', "");
+                let message: String =
+                    format!("handles can't derive `{shown}`; put it on the values: `Dto: #[derive({shown})]`");
+                refused.push(syn::Error::new_spanned(path, message));
+            } else if standard(path, "default", "Default") {
                 refused.push(syn::Error::new_spanned(path, DEFAULT));
             } else if !standard(path, "clone", "Clone") && !standard(path, "fmt", "Debug") {
                 // `Clone` and `Debug` the views of handles implement already, and a derive of them would conflict.
@@ -278,24 +307,21 @@ mod tests {
     #[test]
     fn unlabelled_attributes_go_on_every_view_and_the_handles_leave_out_the_derives_they_have() {
         let (handles, values): (String, String) = handles_and_values(
-            quote!(#[derive(PartialEq, Eq, Hash, Debug)] #[derive(Clone)] #[doc = "Shared."] #[allow(missing_docs)]),
+            quote!(#[derive(Shown, Debug)] #[derive(Clone)] #[doc = "Shared."] #[allow(missing_docs)]),
         );
-        assert_eq!(handles, "#[derive(PartialEq,Eq,Hash)]#[doc=\"Shared.\"]#[allow(missing_docs)]");
-        assert_eq!(
-            values,
-            "#[derive(PartialEq,Eq,Hash,Debug)]#[derive(Clone)]#[doc=\"Shared.\"]#[allow(missing_docs)]"
-        );
+        assert_eq!(handles, "#[derive(Shown)]#[doc=\"Shared.\"]#[allow(missing_docs)]");
+        assert_eq!(values, "#[derive(Shown,Debug)]#[derive(Clone)]#[doc=\"Shared.\"]#[allow(missing_docs)]");
         let (handles, _): (String, String) = handles_and_values(
             quote!(#[derive(std::fmt::Debug, core::clone::Clone, fmt::Debug, my::Debug, ::std::fmt::Debug)]),
         );
         assert_eq!(handles, "#[derive(my::Debug)]");
         let (handles, values): (String, String) = handles_and_values(quote! {
-            #[cfg_attr(feature = "x", derive(Debug), derive(Hash))]
+            #[cfg_attr(feature = "x", derive(Debug), derive(Shown))]
             #[cfg_attr(test, derive(Clone))]
-            #[cfg_attr(a, cfg_attr(b, derive(Eq, Debug)))]
+            #[cfg_attr(a, cfg_attr(b, derive(Shown, Debug)))]
         });
-        assert_eq!(handles, "#[cfg_attr(feature=\"x\",derive(Hash))]#[cfg_attr(a,cfg_attr(b,derive(Eq)))]");
-        assert!(values.contains("derive(Clone)") && values.contains("derive(Eq,Debug)"), "{values}");
+        assert_eq!(handles, "#[cfg_attr(feature=\"x\",derive(Shown))]#[cfg_attr(a,cfg_attr(b,derive(Shown)))]");
+        assert!(values.contains("derive(Clone)") && values.contains("derive(Shown,Debug)"), "{values}");
     }
 
     #[test]
@@ -321,15 +347,48 @@ mod tests {
     #[test]
     fn a_cfg_and_a_default_derive_on_a_view_of_handles_are_refused() {
         let (kept, refused): ([String; 4], Vec<String>) =
-            read(quote!(#[cfg(test)] #[derive(PartialEq, Default)] #[cfg_attr(unix, cfg(test))] #[repr(C)]));
-        assert_eq!(kept[0], "#[derive(PartialEq)]#[repr(C)]");
-        assert_eq!(kept[3], "#[derive(PartialEq,Default)]#[repr(C)]");
-        assert_eq!(refused, [CFG, DEFAULT, CFG]);
+            read(quote!(#[cfg(test)] #[derive(Shown, Default)] #[cfg_attr(unix, cfg(test))] #[repr(C)]));
+        assert_eq!(kept[0], "#[derive(Shown)]#[repr(C)]");
+        assert_eq!(kept[3], "#[derive(Shown,Default)]#[repr(C)]");
+        let unlabelled: &str = "handles can't derive `Default`; put it on the values: `Dto: #[derive(Default)]`";
+        assert_eq!(refused, [CFG, unlabelled, CFG]);
         // The values' view takes `Default`, a view of handles labelled refuses it, and a `cfg` is refused anywhere.
         let (kept, refused): ([String; 4], Vec<String>) =
             read(quote!(Dto: #[derive(Default)] #[cfg(unix)], Setter: #[derive(Default, Hash)]));
         assert_eq!((kept[2].as_str(), kept[3].as_str()), ("#[derive(Hash)]", "#[derive(Default)]"));
         assert_eq!(refused, [CFG, DEFAULT]);
+    }
+
+    #[test]
+    fn an_unlabelled_derive_no_handle_can_have_is_refused_and_put_on_the_values() {
+        let (kept, refused): ([String; 4], Vec<String>) = read(quote! {
+            #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Default, Shown)],
+            #[derive(serde::Serialize, Deserialize, std::cmp::PartialEq, my::Hash, Debug)]
+        });
+        assert_eq!(kept[0], "#[derive(Shown)]#[derive(my::Hash)]");
+        assert_eq!(
+            kept[3],
+            "#[derive(PartialEq,Eq,PartialOrd,Ord,Hash,Default,Shown)]\
+             #[derive(serde::Serialize,Deserialize,std::cmp::PartialEq,my::Hash,Debug)]"
+        );
+        let told = |name: &str| -> String {
+            format!("handles can't derive `{name}`; put it on the values: `Dto: #[derive({name})]`")
+        };
+        let names: [&str; 9] = [
+            "PartialEq",
+            "Eq",
+            "PartialOrd",
+            "Ord",
+            "Hash",
+            "Default",
+            "serde::Serialize",
+            "Deserialize",
+            "std::cmp::PartialEq",
+        ];
+        assert_eq!(refused, names.map(told));
+        // Labelled for a view of handles, they are rustc's to refuse, but `Default`, which lithia refuses as before.
+        let (kept, refused): ([String; 4], Vec<String>) = read(quote!(Own: #[derive(PartialEq, Hash)]));
+        assert_eq!((kept[0].as_str(), refused.len()), ("#[derive(PartialEq,Hash)]", 0));
     }
 
     #[test]
