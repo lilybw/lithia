@@ -36,6 +36,7 @@ mod word;
 
 pub use api::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, status, try_reflow};
 pub use changes::Changes;
+pub use graph::ids::NodeId;
 pub use handles::{Accessor, DerivedNode, Dispose, Readable, Reflow, Setter, SourceNode, Writable};
 pub use lithia_macro::{main, node, test, types};
 pub use named::Views;
@@ -70,7 +71,7 @@ pub mod __private {
     pub use crate::expand::create::{
         derived, derived_async, derived_gen, move_dep, node_ref, output, source, source_async, source_gen,
     };
-    pub use crate::expand::entry::{StartPaused, block_on_main, block_on_test};
+    pub use crate::expand::entry::{StartPaused, TestUtil, entry, entry_test};
     pub use crate::expand::hosts::{
         derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,
     };

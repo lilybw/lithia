@@ -1240,15 +1240,21 @@ fn impls_of(
     } else {
         TokenStream::new()
     };
-    let id: TokenStream = if host == Host::Unsettable {
-        TokenStream::new()
-    } else {
-        quote! {
-            #cfgs
-            impl ::lithia::__private::HandleId for #this {
-                fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-                    ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
-                }
+    // Every view names its host-node, an `Unsettable` too, though it holds no handle of it (spec §5.1).
+    let id: TokenStream = quote! {
+        #cfgs
+        impl ::lithia::__private::HandleId for #this {
+            fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+                ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+            }
+        }
+
+        #cfgs
+        #[allow(dead_code)]
+        impl #this {
+            /// The host-node's identity, as its handle's `id()` gives it.
+            pub fn id(&self) -> ::lithia::NodeId {
+                ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
             }
         }
     };

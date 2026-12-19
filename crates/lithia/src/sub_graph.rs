@@ -8,6 +8,7 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 
 use crate::changes::Changes;
+use crate::graph::ids::NodeId;
 use crate::handles::{Accessor, DerivedNode, Dispose, NodeHandle, Readable, Reflow, Setter, SourceNode, Writable};
 use crate::{Ghosted, NodeValue, Ref, Rejected};
 
@@ -56,6 +57,7 @@ pub trait SubViews {
 /// Stands in a sub-graph's `setter()` for a sub-node that cannot be set, a derived node or an accessor:
 /// `node!(w: 2u32, area: |w| *w.get() * 2).setter().area` is an `Unsettable<u32>` (spec §3.7).
 pub struct Unsettable<K> {
+    id: NodeId,
     value: PhantomData<fn() -> K>,
 }
 
@@ -74,8 +76,20 @@ impl<K> fmt::Debug for Unsettable<K> {
 }
 
 impl<K> Unsettable<K> {
-    fn new() -> Self {
-        Unsettable { value: PhantomData }
+    fn new(id: NodeId) -> Self {
+        Unsettable { id, value: PhantomData }
+    }
+
+    /// The identity of the node it stands for, which holds no handle of it (spec §5.1).
+    /// `assert_eq!(rect.setter().area.id(), rect.area.id());`
+    pub fn id(&self) -> NodeId {
+        self.id
+    }
+}
+
+impl<K> crate::expand::keyed::HandleId for Unsettable<K> {
+    fn __lithia_node_id(&self) -> NodeId {
+        self.id
     }
 }
 
@@ -97,7 +111,7 @@ impl<K: NodeValue> View for DerivedNode<K> {
         self.clone()
     }
     fn setter_view(&self) -> Unsettable<K> {
-        Unsettable::new()
+        Unsettable::new(self.id())
     }
 }
 
@@ -108,7 +122,7 @@ impl<K: NodeValue> View for Accessor<K> {
         self.clone()
     }
     fn setter_view(&self) -> Unsettable<K> {
-        Unsettable::new()
+        Unsettable::new(self.id())
     }
 }
 
@@ -216,6 +230,14 @@ pub fn owned<H: OwnedHandle>(value: H) -> H::Handle {
 pub fn field_of<R: Readable>(sub: &R) {
     if crate::expand::capture::active() {
         crate::expand::capture::record(sub.__lithia_node().0, true);
+    }
+}
+
+impl<N: crate::expand::keyed::HandleId, F> SubGraph<N, F> {
+    /// The host-node's identity, as its handle's `id()` gives it (spec §5.1).
+    /// `assert_eq!(rect.id(), rect.host().id());`
+    pub fn id(&self) -> NodeId {
+        self.host.__lithia_node_id()
     }
 }
 

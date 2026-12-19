@@ -234,7 +234,7 @@ fn open(gate: &Gate) {
     gate.1.notify_all();
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another() {
     let pair: SourceNode<(u32, u32)> = node!((0, 0), { __layer: two_sub_nodes });
     let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
@@ -269,7 +269,7 @@ async fn a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another() {
 
 /// As above, through a derived node with sub-nodes, whose releases reach every child: the reader of the
 /// other sub-node settles its entry unchanged instead of joining its run (spec §7.6, Filtered releases).
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_change_of_one_sub_node_of_a_derived_node_does_not_wait_for_a_reader_of_another() {
     let input: SourceNode<(u32, u32)> = node!((0, 0));
     let pair: DerivedNode<(u32, u32)> = node!(|input| *input.get(), { __layer: two_sub_nodes });
@@ -375,7 +375,7 @@ async fn readers_of_the_status_stamps_run_when_status_or_failure_changes() {
     assert_eq!((runs(), *seen.get()), ((3, 4, 2, 3), 0));
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_reader_of_status_sees_an_async_cell_pending_then_ready() {
     let n: SourceNode<u32> = node!(0);
     let gate: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());

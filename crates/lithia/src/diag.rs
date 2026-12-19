@@ -133,7 +133,7 @@ pub(crate) fn freed_before_first_run(site: &Site) {
 
 /// Counts a node support now holds, warning at 1 000, 10 000, … nodes from one site.
 pub(crate) fn support_held(site: &'static Site) {
-    let reached: usize = site.held.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let reached: usize = site.held.count().fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     if reached >= 1000 && power_of_ten(reached) {
         emit(|| {
             tracing::warn!(
@@ -147,7 +147,7 @@ pub(crate) fn support_held(site: &'static Site) {
 
 /// Counts a node support let go of.
 pub(crate) fn support_released(site: &'static Site) {
-    let _ = site.held.0.fetch_update(
+    let _ = site.held.count().fetch_update(
         std::sync::atomic::Ordering::Relaxed,
         std::sync::atomic::Ordering::Relaxed,
         |count: usize| count.checked_sub(1),

@@ -514,3 +514,19 @@ async fn types_nested_three_deep_are_written_by_their_paths() {
     assert_eq!(names, ["Outer", "outer::Mid", "outer::mid::Inner", "outer::mid::Split"]);
     assert_eq!(outer.mid.inner.path(), "named_types::runtime::tree@outer.mid.inner");
 }
+
+#[lithia::test]
+async fn each_view_of_a_named_type_names_its_host_node_and_each_sub_node_its_own() {
+    let pos: Pos = shapes::pos(3);
+    assert_eq!((pos.accessor().id(), pos.setter().id(), pos.host().id()), (pos.id(), pos.id(), pos.id()));
+    assert_ne!(pos.x.id(), pos.id());
+    // A derived host-node's set-only view holds no handle, yet names it and its outputs.
+    let n: SourceNode<u32> = node!(4);
+    let till: Till = shapes::till(&n);
+    let set: shapes::TillSetter = till.setter();
+    assert_eq!((set.id(), set.coins.id(), set.high.id()), (till.id(), till.coins.id(), till.high.id()));
+    // A sub-node named `id` is the field, and its type's trait's getter; `id()` is the host-node's identity.
+    let order: derived::Order = derived::order(&n);
+    assert_ne!(order.id.id(), order.id());
+    assert_eq!(derived::OrderView::id(&order).id(), order.id.id());
+}

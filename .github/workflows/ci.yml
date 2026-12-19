@@ -73,6 +73,12 @@ jobs:
           python3 -m unittest discover -s tools -q
           python3 .github/scripts/spec_refs.py --check
 
+      - name: The Solid runner's TypeScript
+        if: matrix.suite == 'tests' && matrix.os == 'ubuntu-latest'
+        run: |
+          npm ci --prefix crates/compare/solid
+          crates/compare/solid/node_modules/.bin/tsc -p crates/compare/solid
+
       - name: Lint
         if: matrix.suite == 'tests'
         run: |

@@ -1,0 +1,10 @@
+// #[lithia::main()]
+// async fn main() { let n: SourceNode<u32> = node!(0); }
+
+#[::lithia::__private::tokio::main(crate = "::lithia::__private::tokio")]
+async fn main() {
+    ::lithia::__private::entry(async move {
+            let n: SourceNode<u32> = node!(0);
+        })
+        .await
+}

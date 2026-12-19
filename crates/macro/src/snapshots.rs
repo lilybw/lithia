@@ -76,7 +76,7 @@ fn count(start: u32) -> Count {
 "#;
 
 /// Compares `text` with the snapshot `name`, or writes it there when `overwrite`; false if they differ.
-fn matches(name: &str, text: &str, overwrite: bool) -> bool {
+pub(crate) fn matches(name: &str, text: &str, overwrite: bool) -> bool {
     let path: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("snapshots").join(format!("{name}.rs.txt"));
     if overwrite {
         std::fs::write(&path, text).expect("the snapshot is written");

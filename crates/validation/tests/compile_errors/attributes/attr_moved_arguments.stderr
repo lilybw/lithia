@@ -1,0 +1,23 @@
+error: `#[lithia::test]` takes tokio's attribute, arguments and all: write `#[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]`
+ --> tests/compile_errors/attributes/attr_moved_arguments.rs:6:16
+  |
+6 | #[lithia::test(flavor = "current_thread", start_paused = true)]
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[lithia::test]` takes tokio's attribute, arguments and all: write `#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]`
+ --> tests/compile_errors/attributes/attr_moved_arguments.rs:9:16
+  |
+9 | #[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[lithia::test]` takes tokio's attribute, arguments and all: write `#[lithia::test(tokio::test(start_paused))]`
+  --> tests/compile_errors/attributes/attr_moved_arguments.rs:12:16
+   |
+12 | #[lithia::test(start_paused)]
+   |                ^^^^^^^^^^^^
+
+error: `#[lithia::main]` takes tokio's attribute, arguments and all: write `#[lithia::main(tokio::main(worker_threads = 1))]`
+  --> tests/compile_errors/attributes/attr_moved_arguments.rs:15:16
+   |
+15 | #[lithia::main(worker_threads = 1)]
+   |                ^^^^^^^^^^^^^^^^^^

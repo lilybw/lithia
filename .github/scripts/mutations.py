@@ -1035,6 +1035,99 @@ MUTATIONS: list[Mutation] = [
         "\n",
         "loom", "a_word_is_read_only_once_its_stamp_is_taken",
     ),
+    Mutation(
+        "I1", "An output's id its host-node's, so two outputs of one host-node and the host-node share one",
+        "crates/lithia/src/place.rs",
+        "            Place::Output(_, cell) => cell.id,\n",
+        "            Place::Output(host, _) => host.header().id,\n",
+        "edge", "each_output_has_an_id_of_its_own_and_a_sub_graph_its_host_nodes",
+    ),
+    Mutation(
+        "I2", "A keyed probe comparing an output's handle by its host-node, so a capture of another output of it "
+        "reclaims the node unchanged", "crates/lithia/src/handles.rs",
+        "            fn __lithia_node_id(&self) -> NodeId {\n                self.node.id()\n",
+        "            fn __lithia_node_id(&self) -> NodeId {\n                self.node.header().id\n",
+        "edge", "a_swapped_output_of_one_host_node_reruns_the_same_node",
+    ),
+    Mutation(
+        "I3", "A `Ref` built from a primitive holding it in an `Arc`, so it is never `ptr_eq` to a read of it",
+        "crates/lithia/src/reference.rs",
+        "        if is_word::<K>() { Ref::word(Word::of::<K>(to_bits(&value))) } else { Ref::new(Arc::new(value)) }\n",
+        "        if false { Ref::word(Word::of::<K>(to_bits(&value))) } else { Ref::new(Arc::new(value)) }\n",
+        "lib", "built_from_a_value_or_an_arc_it_is_held_as_a_read_holds_it",
+    ),
+    Mutation(
+        "I4", "Sites compared by their `function` pointer too, so one call's site may differ from itself",
+        "crates/lithia/src/site.rs",
+        "        (self.file, self.line, self.column, self.name, self.path)\n"
+        "            == (other.file, other.line, other.column, other.name, other.path)\n",
+        "        (self.file, self.line, self.column, self.name, self.path, self.function as usize)\n"
+        "            == (other.file, other.line, other.column, other.name, other.path, other.function as usize)\n",
+        "lib", "sites_are_equal_where_their_calls_are_whatever_their_function_and_count",
+    ),
+    Mutation(
+        "I5", "A stream never saying it has ended, so `select!` polls it past its `None`",
+        "crates/lithia/src/changes.rs",
+        "    fn is_terminated(&self) -> bool {\n        self.inner.is_none()\n",
+        "    fn is_terminated(&self) -> bool {\n        false\n",
+        "edge", "a_stream_is_terminated_once_it_has_ended",
+    ),
+    Mutation(
+        "I6", "An operator between two `Ref`s taking its operands the other way round",
+        "crates/lithia/src/reference.rs",
+        "                (&*self).$method(&*other)\n",
+        "                (&*other).$method(&*self)\n",
+        "edge", "a_read_computes_iterates_and_converts_as_its_value",
+    ),
+    Mutation(
+        "T1", "`#[lithia::main]`'s body run as a plain future, so the entry task's writes are batched one by one",
+        "crates/macro/src/attrs.rs",
+        "        Entry::Main => quote_spanned!(span=> ::lithia::__private::entry(async move #body).await),\n",
+        "        Entry::Main => quote_spanned!(span=> (async move #body).await),\n",
+        "validation", "case_ck_main_batches_on_the_runtime_tokio_starts",
+    ),
+    Mutation(
+        "T2", "`#[lithia::test]`'s body run as a plain future, so the entry task's writes are batched one by one",
+        "crates/macro/src/attrs.rs",
+        "            quote_spanned!(span=> ::lithia::__private::entry_test(#name, async move #body).await)\n",
+        "            quote_spanned!(span=> { let _ = #name; (async move #body).await })\n",
+        "validation", "case_ck_batches_on_a_multi_threaded_runtime",
+    ),
+    Mutation(
+        "T3", "A bare attribute's tokio named by the crate's own `tokio`, which a crate need not have",
+        "crates/macro/src/attrs.rs",
+        "        Entry::Main => syn::parse_quote!(::lithia::__private::tokio::main(crate = \"::lithia::__private::tokio\")),\n",
+        "        Entry::Main => syn::parse_quote!(::lithia::__private::tokio::main),\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "T4", "tokio's attribute below lithia's missed, so both start a runtime",
+        "crates/macro/src/attrs.rs",
+        "        && segments.iter().any(|segment: &String| segment == \"tokio\")\n",
+        "        && segments.iter().all(|segment: &String| segment == \"tokio\")\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "T5", "tokio's attribute above lithia's reported as a missing `async`",
+        "crates/macro/src/attrs.rs",
+        "    found == (true, true)\n",
+        "    found == (true, false)\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "T6", "Arguments written as lithia's own taken for no attribute, so the error does not spell tokio's",
+        "crates/macro/src/attrs.rs",
+        "    if metas.iter().all(is_argument) {\n",
+        "    if metas.len() > 9 && metas.iter().all(is_argument) {\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "T7", "A bare `#[lithia::test]` on tokio's current-thread default, so lithia's tests no longer run threaded",
+        "crates/macro/src/attrs.rs",
+        "            crate = \"::lithia::__private::tokio\",\n            flavor = \"multi_thread\"\n",
+        "            crate = \"::lithia::__private::tokio\"\n",
+        "validation", "case_ck_a_bare_test_runs_threaded",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

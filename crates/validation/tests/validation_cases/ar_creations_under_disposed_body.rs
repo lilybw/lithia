@@ -11,7 +11,7 @@ use lithia_test::until;
 
 use crate::common::{FIRST_RUN, bump};
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn case_ar_creations_under_a_disposed_body() {
     let _ = lithia_test::events(); // collect from the start
     let (go_tx, go_rx): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();

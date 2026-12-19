@@ -167,6 +167,24 @@ async fn a_swapped_read_handle_reruns_the_same_node() {
     assert_eq!(*first.get(), 2);
 }
 
+/// Two outputs of one host-node are two nodes to a probe, as to whoever uses them (spec §3.7 rule 1, §4.7).
+#[lithia::test]
+async fn a_swapped_output_of_one_host_node_reruns_the_same_node() {
+    let pair = node!((low, high) { emit { low: 1u32, high: 2u32 } });
+    let use_low: SourceNode<bool> = node!(true);
+    let tick: SourceNode<u32> = node!(0);
+    let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_low| {
+        let source: SourceNode<u32> = if *use_low.get() { pair.low.clone() } else { pair.high.clone() };
+        Some(node!(|tick| *source.get() + *tick.get(), { key: 0u8 }))
+    });
+    lithia::flush().await;
+    let first: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    assert_eq!(*first.get(), 1);
+    use_low.set(false);
+    lithia::flush().await;
+    assert_eq!(*first.get(), 2);
+}
+
 #[derive(Clone, PartialEq)]
 struct Label {
     name: String,
@@ -366,7 +384,7 @@ impl PartialEq for WritingKey {
 
 impl Eq for WritingKey {}
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_key_comparison_runs_outside_the_creators_lock() {
     let input: SourceNode<u32> = node!(0);
     let _ = WRITTEN_BY_KEY.set(input.clone());
@@ -540,7 +558,7 @@ impl Drop for KeyDropsWhere {
 }
 
 /// A released key drops on the thread that runs its creator, once that thread holds no lithia lock (spec §10.3).
-#[lithia::test(flavor = "current_thread")]
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn keys_drop_on_the_thread_that_runs_their_creator() {
     let threads: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let keys: SourceNode<u32> = node!(0);

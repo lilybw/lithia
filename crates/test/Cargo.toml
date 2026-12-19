@@ -17,6 +17,8 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+# `FusedStream`, which `Changes` implements (spec §3.6).
+futures-core = { workspace = true }
 trybuild = { workspace = true }
 
 [target.'cfg(lithia_loom)'.dev-dependencies]

@@ -81,7 +81,7 @@ pub static CASES: [Case; 15] = [
     },
     Case {
         name: "store",
-        what: "Write one of a store's 32 fields, a different one each time, then read the 128 nodes that each read one field (4 per field). Each library's own store: lithia's sub-nodes, Leptos's and Dioxus's stores indexed by field, Sycamore's selectors.",
+        what: "Write one of a store's 32 fields, a different one each time, then read the 128 nodes that each read one field (4 per field). Each library's own store: lithia's sub-nodes, Leptos's and Dioxus's stores indexed by field, Sycamore's selectors, Solid's store of an array.",
         expected: |i: u64| -> u64 { store_sum(i, FIELDS as u64, READERS) },
     },
     Case {
@@ -116,7 +116,7 @@ pub static CASES: [Case; 15] = [
     },
     Case {
         name: "cell-outputs",
-        what: "As cell, the node computing the 32 outputs being a derived node with 32 derived outputs that it emits (lithia's spec §3.7). The others run their cell.",
+        what: "As cell, the node computing the 32 outputs being a derived node with 32 derived outputs that it emits (lithia's spec §3.7), and for Solid a projection, its derived store. The others run their cell.",
         expected: |i: u64| -> u64 { cell_sum(i, FIELDS as u64, READERS) },
     },
 ];

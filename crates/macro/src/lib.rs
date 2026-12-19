@@ -55,16 +55,16 @@ pub fn types(input: TokenStream) -> TokenStream {
     types::expand(input.into(), file.as_deref(), &call.file(), call.line(), call.column(), &carried::compiled()).into()
 }
 
-/// Runs `async fn main` as a lithia task, so its polls form batches and `flush()` is scoped to it.
-/// `#[lithia::main] async fn main() { let n: SourceNode<u32> = node!(0); }`
+/// Runs `async fn main` under tokio's attribute, given or `tokio::main`, as a lithia task whose polls form batches.
+/// `#[lithia::main(tokio::main(flavor = "current_thread"))] async fn main() { let n: SourceNode<u32> = node!(0); }`
 #[proc_macro_attribute]
 pub fn main(args: TokenStream, item: TokenStream) -> TokenStream {
-    attrs::with_item(attrs::main, args.into(), item.into()).into()
+    attrs::expand(attrs::Entry::Main, args.into(), item.into()).into()
 }
 
-/// Runs an async test as a lithia task on a multi-threaded runtime by default.
-/// `#[lithia::test] async fn counts() { lithia::flush().await; }`
+/// Runs an async test under tokio's attribute, given or multi-threaded `tokio::test`, as a lithia task whose polls form batches.
+/// `#[lithia::test(tokio::test(flavor = "multi_thread"))] async fn counts() { lithia::flush().await; }`
 #[proc_macro_attribute]
 pub fn test(args: TokenStream, item: TokenStream) -> TokenStream {
-    attrs::with_item(attrs::test, args.into(), item.into()).into()
+    attrs::expand(attrs::Entry::Test, args.into(), item.into()).into()
 }

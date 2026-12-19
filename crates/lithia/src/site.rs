@@ -4,6 +4,7 @@
 //! Where a node was created, and the name and node path of that place (spec §4.3).
 
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
 /// A site's identity within one build: the address of its static `Site`.
 pub(crate) type SiteKey = usize;
@@ -30,7 +31,21 @@ pub struct Site {
     /// The node path: lithia's variant of a URL for nodes, as `Generated::PATH`, `app::store::make_store@todos`.
     pub path: &'static str,
     /// Nodes from this site that support holds, for the pile-up warning (spec §12).
-    pub(crate) held: &'static SiteCounter,
+    pub(crate) held: &'static dyn Held,
+}
+
+/// Reaches a site's count. A `Site` holds it as `dyn`, so a map keyed by sites shows clippy no atomic
+/// inside its key, which `mutable_key_type` would flag though equality and hashing never read it.
+pub(crate) trait Held: Sync {
+    #[allow(clippy::disallowed_types)]
+    fn count(&self) -> &std::sync::atomic::AtomicUsize;
+}
+
+impl Held for SiteCounter {
+    #[allow(clippy::disallowed_types)]
+    fn count(&self) -> &std::sync::atomic::AtomicUsize {
+        &self.0
+    }
 }
 
 /// A count kept per site, beside its `Site`, so counting takes no shared lock.
@@ -87,6 +102,24 @@ impl fmt::Debug for Site {
     }
 }
 
+/// Two sites are equal where their calls are: the same file, line, column, name and node path (spec §3.4).
+/// `let mut runs: HashMap<Site, u32> = HashMap::new(); *runs.entry(failure.site).or_default() += 1;`
+impl PartialEq for Site {
+    fn eq(&self, other: &Site) -> bool {
+        (self.file, self.line, self.column, self.name, self.path)
+            == (other.file, other.line, other.column, other.name, other.path)
+    }
+}
+
+impl Eq for Site {}
+
+/// Hashes the fields equality compares.
+impl Hash for Site {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self.file, self.line, self.column, self.name, self.path).hash(state);
+    }
+}
+
 impl fmt::Display for Site {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}:{} in {}", self.file, self.line, self.column, (self.function)())
@@ -106,6 +139,38 @@ pub fn fn_path(type_name: &'static str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn one() -> &'static str {
+        "one"
+    }
+
+    fn two() -> &'static str {
+        "two"
+    }
+
+    static FIRST: SiteCounter = SiteCounter::new();
+    static SECOND: SiteCounter = SiteCounter::new();
+
+    fn site(file: &'static str, at: (u32, u32), name: &'static str, path: &'static str) -> Site {
+        Site::__new(file, at.0, at.1, "app", one, "", name, path, &FIRST)
+    }
+
+    #[test]
+    fn sites_are_equal_where_their_calls_are_whatever_their_function_and_count() {
+        use std::hash::BuildHasher;
+        let here: Site = site("src/a.rs", (3, 5), "RunCount", "app::run@count");
+        let again: Site = Site { function: two, tokens: "0", module: "other", held: &SECOND, ..here };
+        let state: std::collections::hash_map::RandomState = std::collections::hash_map::RandomState::new();
+        assert!(here == again && state.hash_one(here) == state.hash_one(again));
+        let others: [Site; 5] = [
+            site("src/b.rs", (3, 5), "RunCount", "app::run@count"),
+            site("src/a.rs", (4, 5), "RunCount", "app::run@count"),
+            site("src/a.rs", (3, 6), "RunCount", "app::run@count"),
+            site("src/a.rs", (3, 5), "RunTotal", "app::run@count"),
+            site("src/a.rs", (3, 5), "RunCount", "app::run@total"),
+        ];
+        assert!(others.iter().all(|other: &Site| *other != here));
+    }
 
     #[test]
     fn trims_marker() {
