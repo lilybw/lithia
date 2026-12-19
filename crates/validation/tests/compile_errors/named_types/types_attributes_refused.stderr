@@ -4,7 +4,7 @@ error: lithia::types!() puts no `#[cfg]` on its types, whose impls it writes apa
 9 | lithia::types!(#[cfg(test)] #[derive(Default)], Setter: #[derive(Default)], Dto: #[derive(PartialEq)]);
   |                  ^^^
 
-error: the views of handles lithia::types!() defines cannot derive `Default`, as no handle has a default; label it for the values' view, `Dto: #[derive(Default)]`
+error: handles can't derive `Default`; put it on the values: `Dto: #[derive(Default)]`
  --> tests/compile_errors/named_types/types_attributes_refused.rs:9:38
   |
 9 | lithia::types!(#[cfg(test)] #[derive(Default)], Setter: #[derive(Default)], Dto: #[derive(PartialEq)]);

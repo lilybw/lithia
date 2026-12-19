@@ -826,15 +826,15 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N57", "A label's attributes put on every view, as unlabelled ones are",
         "crates/macro/src/carried.rs",
-        "                Some(view) => kept.add(Some(view), &attribute(carried(meta, true, &mut refused))),\n",
-        "                Some(_) => kept.add(None, &attribute(carried(meta, true, &mut refused))),\n",
+        "                Some(view) => kept.add(Some(view), &attribute(carried(meta, Handles::Labelled, &mut refused))),\n",
+        "                Some(_) => kept.add(None, &attribute(carried(meta, Handles::Labelled, &mut refused))),\n",
         "macro", "a_label_puts_its_attributes_on_its_view_alone_in_the_order_given",
     ),
     Mutation(
         "N58", "The values' view refusing a derive of `Default` and leaving out `Clone` and `Debug`, as a view of handles does",
         "crates/macro/src/carried.rs",
-        "                Some(View::Dto) => kept.add(Some(View::Dto), &attribute(carried(meta, false, &mut refused))),\n",
-        "                Some(View::Dto) => kept.add(Some(View::Dto), &attribute(carried(meta, true, &mut refused))),\n",
+        "                Some(View::Dto) => kept.add(Some(View::Dto), &attribute(carried(meta, Handles::None, &mut refused))),\n",
+        "                Some(View::Dto) => kept.add(Some(View::Dto), &attribute(carried(meta, Handles::Labelled, &mut refused))),\n",
         "macro", "a_label_puts_its_attributes_on_its_view_alone_in_the_order_given",
     ),
     Mutation(
@@ -922,6 +922,20 @@ MUTATIONS: list[Mutation] = [
         "Some((name, _)) => format!(\"<{ty} as {}>\", shown(&name.to_token_stream())),",
         "Some(_) => format!(\"<{ty}>\"),",
         "parsing", "impls_spell_their_generic_arguments",
+    ),
+    Mutation(
+        "N71", "The ecosystem's hook showing a derived subtle as a source, so a crate built on lithia would try to set it",
+        "crates/macro/src/types.rs",
+        "Role::Derived => quote!(Derived),",
+        "Role::Derived => quote!(Source),",
+        "named", "a_crate_built_on_lithia_reads_writes_and_subscribes_through_the_hidden_hook",
+    ),
+    Mutation(
+        "N72", "An unlabelled derive no handle can have put on the views of handles, left to rustc's error at each",
+        "crates/macro/src/carried.rs",
+        "if handles == Handles::Unlabelled && never_handles(path) {",
+        "if handles == Handles::Unlabelled && never_handles(path) && path.segments.is_empty() {",
+        "macro", "an_unlabelled_derive_no_handle_can_have_is_refused_and_put_on_the_values",
     ),
     Mutation(
         "M1", "An optional dependency's attributes emitted without the `cfg_attr` of the features that build it",

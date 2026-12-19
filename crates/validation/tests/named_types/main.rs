@@ -12,6 +12,7 @@ mod board;
 mod branches;
 mod derived;
 mod foreign;
+mod hook;
 mod included;
 mod inferred;
 mod leaves;
@@ -443,6 +444,72 @@ async fn a_field_written_as_a_node_is_named_by_its_outer_and_its_field() {
     let path: &str = "named_types::returned::probe@return";
     assert_eq!(failed_at(&probe.x), ("ProbeX", &*format!("{path}.x")));
     assert_eq!(failed_at(&probe.size.w), ("probe::SizeW", &*format!("{path}.size.w")));
+}
+
+#[lithia::test]
+async fn a_crate_built_on_lithia_reads_writes_and_subscribes_through_the_hidden_hook() {
+    use lithia::__private::SubtleRole::{Accessor as A, Derived as D, Source as S};
+    use lithia::__private::Subtles;
+
+    let spot: hook::Spot = hook::spot(2);
+    lithia::flush().await;
+    let shown = |list: &[(&str, lithia::__private::SubtleRole, &'static str)]| -> Vec<(String, _, &'static str)> {
+        list.iter().map(|(path, role, kind): &(&str, _, &'static str)| ((*path).to_owned(), *role, *kind)).collect()
+    };
+    // Each `pub` subtle, a nested sub-graph's by their path, by the handle each view holds it; `hidden` is left out.
+    let own: [(&str, lithia::__private::SubtleRole, &'static str); 5] = [
+        ("x", S, "source"),
+        ("doubled", D, "derived"),
+        ("size.w", S, "source"),
+        ("size.h", S, "source"),
+        ("seen", A, "accessor"),
+    ];
+    assert_eq!(hook::listed(&spot), shown(&own));
+    let read: [(&str, lithia::__private::SubtleRole, &'static str); 5] = [
+        ("x", S, "accessor"),
+        ("doubled", D, "derived"),
+        ("size.w", S, "accessor"),
+        ("size.h", S, "accessor"),
+        ("seen", A, "accessor"),
+    ];
+    assert_eq!(hook::listed(&spot.accessor()), shown(&read));
+    let set: [(&str, lithia::__private::SubtleRole, &'static str); 5] = [
+        ("x", S, "setter"),
+        ("doubled", D, "unsettable"),
+        ("size.w", S, "setter"),
+        ("size.h", S, "setter"),
+        ("seen", A, "unsettable"),
+    ];
+    assert_eq!(hook::listed(&spot.setter()), shown(&set));
+
+    // Read into the values, as a derive of linbo's on them would be filled.
+    let blank = |x: u32, w: u8| -> hook::SpotDto {
+        hook::SpotDto { x, doubled: 0, size: hook::spot::SizeDto { w, h: 4 }, seen: 0 }
+    };
+    let mut values: hook::SpotDto = blank(0, 0);
+    spot.visit_subtles(&mut hook::Reader(&mut values));
+    assert_eq!((values.x, values.doubled, values.size.w, values.size.h, values.seen), (2, 4, 3, 4, 2));
+
+    // Subscribe to each subtle: each stream gives its current value first, then each change.
+    let (sent, mut received) = tokio::sync::mpsc::unbounded_channel::<String>();
+    spot.visit_subtles(&mut hook::Subscriber(sent));
+    let mut first: Vec<String> = Vec::new();
+    while first.len() < 5 {
+        first.push(received.recv().await.expect("a subtle's first value"));
+    }
+    first.sort();
+    assert_eq!(first, ["doubled", "seen", "size.h", "size.w", "x"]);
+
+    // Write values back to the sources, through the set-only view's setters.
+    let mut written: hook::SpotDto = blank(5, 7);
+    spot.setter().visit_subtles(&mut hook::Writer(&mut written));
+    lithia::flush().await;
+    assert_eq!((*spot.x.get(), *spot.doubled.get(), *spot.size.w.get(), *spot.seen.get()), (5, 10, 7, 5));
+    let mut changed: Vec<String> = Vec::new();
+    while !["doubled", "seen", "size.w", "x"].iter().all(|path: &&str| changed.iter().any(|got: &String| got == path)) {
+        changed.push(received.recv().await.expect("a subtle's change"));
+    }
+    assert!(!changed.iter().any(|path: &String| path == "size.h"), "{changed:?}");
 }
 
 #[lithia::test]
