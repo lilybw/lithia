@@ -120,7 +120,6 @@ exclude_re = [
     "protocol/work\\.rs:139:13: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Work::is_drained$",
     "protocol/work\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ Work>::drop\\ with\\ \\(\\)$",
     # Internal ids print only in debug assertions and internal Debug output.
-    "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ NodeId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ EpochId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ ScopeId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "handles\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Debug\\ for\\ NodeHandle>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",

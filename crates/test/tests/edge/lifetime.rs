@@ -326,7 +326,7 @@ impl Drop for DropsWhere {
 
 /// Replaced, discarded and freed values drop on the thread that let them go, once it holds no lithia
 /// lock: here, the only worker (spec §10.3).
-#[lithia::test(flavor = "current_thread")]
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn a_replaced_value_drops_on_the_thread_that_let_it_go() {
     let threads: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let n: SourceNode<DropsWhere> = node!(DropsWhere(threads.clone()));

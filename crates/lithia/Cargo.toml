@@ -18,7 +18,7 @@ categories = ["asynchronous", "concurrency"]
 name = "lithia"
 
 [features]
-# Lets `#[lithia::main]` and `#[lithia::test]` take `start_paused`, through tokio's clock control.
+# tokio's clock control, so tokio's attribute inside `#[lithia::main]` or `#[lithia::test]` may take `start_paused`.
 test-util = ["tokio/test-util"]
 # lita's access module and the `__lita_access!` macro that names it; for lita only (spec §7.6).
 lita-access = []

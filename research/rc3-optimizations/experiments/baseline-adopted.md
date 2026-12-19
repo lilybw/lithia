@@ -104,7 +104,7 @@ average and 25% of `store-split`; `propagate::release_children` makes 10 of `bro
 
 lithia-bench's five cases of letting go came after BASE; this round measured them only against `c02e6b4`
 (the cascade mark), and the ownership round its counted support against BASE alone
-(`research/ownership/counted-support/README.md`).
+(`research/ownership/experiments/counted-support.md`).
 
 | case | counted support alone, against BASE | the cascade mark, against `c02e6b4` |
 |---|---|---|

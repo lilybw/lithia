@@ -1,0 +1,11 @@
+error: `#[lithia::test]` takes tokio's attribute inside it, not beside it: write `#[lithia::test(tokio::test(flavor = "multi_thread"))]`
+ --> tests/compile_errors/attributes/attr_beside_tokio.rs:6:1
+  |
+6 | #[tokio::test(flavor = "multi_thread")]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[lithia::main]` takes tokio's attribute inside it, not beside it: write `#[lithia::main(tokio::main(…))]` in place of both
+  --> tests/compile_errors/attributes/attr_beside_tokio.rs:11:7
+   |
+11 | async fn main() {}
+   |       ^^

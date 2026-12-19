@@ -34,15 +34,22 @@ pub const LIBRARY: Library = Library {
 
 /// Runs harness case `case` as `#[lithia::main]` runs a body, with `workers` worker threads if given.
 pub fn run(case: &'static Case, workers: Option<usize>) -> Stats {
-    lithia::__private::block_on_main(main_runtime(workers), harness_case(case))
+    as_main(workers, harness_case(case))
 }
 
 /// Runs one point of a harness series, `width` nodes and `rounds` of work, as [`run`] runs a case.
 pub fn point(series: &Series, width: u64, rounds: u64, workers: Option<usize>) -> Stats {
     match series.name {
-        "fields" => lithia::__private::block_on_main(main_runtime(workers), sub_nodes::fields_series(width)),
-        _ => lithia::__private::block_on_main(main_runtime(workers), work::parallel(width, rounds)),
+        "fields" => as_main(workers, sub_nodes::fields_series(width)),
+        _ => as_main(workers, work::parallel(width, rounds)),
     }
+}
+
+/// Blocks on `future` as a lithia task, as `#[lithia::main]` under `tokio::main` does.
+fn as_main<F: std::future::Future>(workers: Option<usize>, future: F) -> F::Output {
+    let runtime: tokio::runtime::Runtime =
+        main_runtime(workers).enable_all().build().expect("the benchmark's runtime starts");
+    runtime.block_on(async move { lithia::__private::entry(future).await })
 }
 
 async fn harness_case(case: &'static Case) -> Stats {

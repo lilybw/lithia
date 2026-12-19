@@ -55,7 +55,7 @@ async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
 }
 
 // Two workers, so `a` is written while `slow` blocks one of them.
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn case_bv_whole_batches() {
     // On partial batches, `a`'s runs the join while `b`'s is still on its way through `slow`.
     assert_eq!(reads_of_a_join(lithia::batches::PARTIAL).await, [(0, 0), (1, 0), (1, 10)]);

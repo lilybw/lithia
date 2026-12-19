@@ -10,6 +10,7 @@ mod diagnostics;
 mod drops;
 mod formatting;
 mod generated;
+mod interop;
 mod keyed;
 mod lifetime;
 mod output_cells;

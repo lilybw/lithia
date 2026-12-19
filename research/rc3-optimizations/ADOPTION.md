@@ -39,10 +39,10 @@ records-by-reference (O4), heavy-spread (O8); second-cpu (O17) was a measurement
 ## Still open
 
 - **mesh-create** (+49.7% instructions, ≈1.49× at one CPU against BASE): one trial per node let go, each
-  claiming about 17 nodes, quadratic in the mesh. **write-loop** +5.7% instructions. Recorded on
-  `research/ownership/main` for rc.4 ([baseline-adopted](experiments/baseline-adopted.md)).
+  claiming about 17 nodes, quadratic in the mesh. **write-loop** +5.7% instructions. Recorded in
+  `docs/known_bugs.md` for rc.4 ([baseline-adopted](experiments/baseline-adopted.md)).
 - **hub-drop's allocations** (+6.3%): `keep_to_end(vec![me])` in `support.rs`, a one-element `Vec` per node
-  support lets go. Recorded on `research/ownership/main` for rc.4.
+  support lets go. Recorded in `docs/known_bugs.md` for rc.4.
 - **The profiling report's "in" column** names the wrong case for a function some cases lack
   (`suite/report.py`); the figures are right. For rc.4.
 - **The node record's size**, 1 024 bytes since the adoption, past glibc's small requests:

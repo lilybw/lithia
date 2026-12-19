@@ -308,7 +308,7 @@ async fn a_handle_moved_out_of_a_finished_move_block_anchors_a_scoped_node() {
 }
 
 // One thread, so the block's run task cannot end the lease before disposal does.
-#[lithia::test(flavor = "current_thread")]
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn a_handle_moved_out_of_a_disposed_move_block_counts_at_once() {
     let seen: SourceNode<u32> = node!(0);
     let base: usize = lithia::test::live_nodes().await;
@@ -596,7 +596,7 @@ async fn live_nodes_drains_the_drops_it_raised() {
     assert_eq!(lithia::test::live_nodes().await, base);
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_last_handle_drop_races_a_creation_on_the_same_node() {
     let base: usize = lithia::test::live_nodes().await;
     let seen: SourceNode<u32> = node!(0);

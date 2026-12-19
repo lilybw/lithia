@@ -65,10 +65,10 @@ publishes a release candidate, which Cargo picks only when asked for it.
 - **Afterwards.** The job tags `v<version>` and makes a GitHub release with the packages, the docs and
   the spec PDF, then rebuilds the docs site, pre-releases included; each push to
   `research-and-development` rebuilds it too, with that branch as the version in development
-  (`versions/dev/`, never the latest). `compare.yml` then runs `crates/compare` on Linux, macOS and
-  Windows runners and commits the results, their charts and the
+  (`versions/dev/`, never the latest). `compare.yml` then runs `crates/compare` and its Solid 2.0 runner on
+  Linux, macOS and Windows runners and commits the results, their charts and the
   README's verification badges to the `stats` branch; it never fails the release, and can be run by
-  hand.
+  hand, when it publishes only from `research-and-development` or `nightly` unless told to.
 - **Retrying.** A run that failed between crates can be run again: a crate crates.io already
   has is skipped.
 
@@ -84,6 +84,7 @@ publishes a release candidate, which Cargo picks only when asked for it.
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |
 | `crates/bench` | `lithia-bench` | lithia's workloads (`src/workloads`, by what they exercise) and how they are measured (`src/measure`, `src/cpus.rs`): the spec's benchmarks (§15, `benches/`), and the comparison harness's cases, which its runner `lithia-bench` writes as lithia-compare does and the profiling suite runs |
 | `crates/compare` | `lithia-compare` | Leptos, Dioxus and Sycamore in the harness's cases, beside lithia's from lithia-bench, each measured by lithia-bench; a workspace of its own, so other builds never compile those libraries |
+| `crates/compare/solid` | `lithia-compare-solid` (npm) | Solid 2.0 in the same cases, in TypeScript that Node 22.18+ runs as it is: it reads the cases, sizes and timing from lithia-bench's sources, measures as lithia-bench does, and writes results in lithia-compare's format; `package-lock.json` pins its packages, and `check.py` runs `tsc` on it once `npm ci --prefix crates/compare/solid` has installed them |
 | `docs/spec` | | The design spec; on `research-and-development`, the version in development |
 | `docs/tla` | | The TLA+ models of the scheduling protocol and of node lifetimes, and their TLC models |
 | `docs/comparative` | | Each machine's comparison results and charts, and their index |
@@ -131,7 +132,7 @@ python3 .github/scripts/site.py snapshot --version 0.0.0 --out target/site-snaps
 python3 .github/scripts/mutants.py crates/lithia/src/api.rs  # cargo-mutants in place on a few files
 python3 .github/scripts/coverage.py  # line, region and function coverage per crate; needs cargo-llvm-cov
 python3 .github/scripts/spec_pdf.py  # reprints the spec's PDF; needs pandoc and Playwright
-python3 .github/scripts/compare_local.py --mimalloc  # this machine's set and the index in docs/comparative
+python3 .github/scripts/compare_local.py --mimalloc  # this machine's set and the index in docs/comparative; Solid 2.0 needs Node
 python3 tools/outline.py show crates/lithia/src --pub  # signatures and docs, no bodies
 ```
 
