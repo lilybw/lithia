@@ -1017,8 +1017,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "T3", "A bare attribute's tokio named by the crate's own `tokio`, which a crate need not have",
         "crates/macro/src/attrs.rs",
-        "    syn::parse_quote!(::lithia::__private::tokio::#name(crate = \"::lithia::__private::tokio\"))\n",
-        "    syn::parse_quote!(::lithia::__private::tokio::#name)\n",
+        "        Entry::Main => syn::parse_quote!(::lithia::__private::tokio::main(crate = \"::lithia::__private::tokio\")),\n",
+        "        Entry::Main => syn::parse_quote!(::lithia::__private::tokio::main),\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1041,6 +1041,13 @@ MUTATIONS: list[Mutation] = [
         "    if metas.iter().all(is_argument) {\n",
         "    if metas.len() > 9 && metas.iter().all(is_argument) {\n",
         "compile", "compile_errors",
+    ),
+    Mutation(
+        "T7", "A bare `#[lithia::test]` on tokio's current-thread default, so lithia's tests no longer run threaded",
+        "crates/macro/src/attrs.rs",
+        "            crate = \"::lithia::__private::tokio\",\n            flavor = \"multi_thread\"\n",
+        "            crate = \"::lithia::__private::tokio\"\n",
+        "validation", "case_ck_a_bare_test_runs_threaded",
     ),
 ]
 

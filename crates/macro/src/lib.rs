@@ -62,7 +62,7 @@ pub fn main(args: TokenStream, item: TokenStream) -> TokenStream {
     attrs::expand(attrs::Entry::Main, args.into(), item.into()).into()
 }
 
-/// Runs an async test under tokio's attribute, given or `tokio::test`, as a lithia task whose polls form batches.
+/// Runs an async test under tokio's attribute, given or multi-threaded `tokio::test`, as a lithia task whose polls form batches.
 /// `#[lithia::test(tokio::test(flavor = "multi_thread"))] async fn counts() { lithia::flush().await; }`
 #[proc_macro_attribute]
 pub fn test(args: TokenStream, item: TokenStream) -> TokenStream {

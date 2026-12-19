@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case CK: `#[lithia::main]` and `#[lithia::test]` take tokio's attribute, and the entry task's writes of
-//! one poll form one batch whatever runtime it starts; bare, they reach tokio through lithia (spec §3.5, §6.2).
+//! Case CK: `#[lithia::main]` and `#[lithia::test]` take tokio's attribute, and the entry task's writes of one poll
+//! form one batch whatever runtime it starts; bare, they reach tokio through lithia, a test threaded (spec §3.5, §6.2).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -31,7 +31,16 @@ async fn most_runs_of_one_poll() -> usize {
 }
 
 #[lithia::test]
+async fn case_ck_a_bare_test_runs_threaded() {
+    let flavor: tokio::runtime::RuntimeFlavor = tokio::runtime::Handle::current().runtime_flavor();
+    assert_eq!(flavor, tokio::runtime::RuntimeFlavor::MultiThread);
+    assert_eq!(most_runs_of_one_poll().await, 1);
+}
+
+#[lithia::test(tokio::test)]
 async fn case_ck_batches_on_tokio_tests_own_runtime() {
+    let flavor: tokio::runtime::RuntimeFlavor = tokio::runtime::Handle::current().runtime_flavor();
+    assert_eq!(flavor, tokio::runtime::RuntimeFlavor::CurrentThread);
     assert_eq!(most_runs_of_one_poll().await, 1);
 }
 
@@ -64,6 +73,8 @@ mod bare {
 
     #[lithia::test]
     async fn case_ck_a_bare_test_runs_on_tokio_through_lithia() {
+        let flavor: ::tokio::runtime::RuntimeFlavor = ::tokio::runtime::Handle::current().runtime_flavor();
+        assert_eq!(flavor, ::tokio::runtime::RuntimeFlavor::MultiThread);
         assert_eq!(super::most_runs_of_one_poll().await, 1);
     }
 

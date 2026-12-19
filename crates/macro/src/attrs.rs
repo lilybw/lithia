@@ -55,11 +55,16 @@ pub(crate) fn expand(entry: Entry, args: TokenStream, item: TokenStream) -> Toke
     tokens
 }
 
-/// tokio's attribute through lithia's own dependency, for an attribute given none: the user's crate
-/// need not depend on tokio.
+/// tokio's attribute through lithia's own dependency, for an attribute given none, so the user's crate
+/// need not depend on tokio; a test runs threaded, as lithia's tests do unless they say otherwise.
 fn default_attribute(entry: Entry) -> Meta {
-    let name: Ident = Ident::new(entry.name(), Span::call_site());
-    syn::parse_quote!(::lithia::__private::tokio::#name(crate = "::lithia::__private::tokio"))
+    match entry {
+        Entry::Main => syn::parse_quote!(::lithia::__private::tokio::main(crate = "::lithia::__private::tokio")),
+        Entry::Test => syn::parse_quote!(::lithia::__private::tokio::test(
+            crate = "::lithia::__private::tokio",
+            flavor = "multi_thread"
+        )),
+    }
 }
 
 /// The attribute that starts the runtime: the one given, as written, or tokio's.

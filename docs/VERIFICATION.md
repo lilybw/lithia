@@ -177,8 +177,8 @@ stopped, retired or freed run, Q1–Q3 the comparator a node takes by default, D
 runtime they run in, and P1–P8 sub-nodes: the filtered releases, readers of some sub-nodes, and the status
 and failure the status stamps tell; N1–N2 what `node!` keeps of a value and its field paths, N3–N5
 the reads it leaves undereferenced and N6 a field's value, N34–N50 the naming and types of named sites (a module's naming cost, one named `let` over several calls, imports in a function, an earlier field's sub-graph, `macro_rules!` bodies, included files, standalone doctests, `Display` of a host of `()`, other modules' named types, the depth reason, a `node!` of a typed value, the values' view and the names sites carry), N51–N65 the views of named types (their fields in each view, their `Display`, the attributes each view carries, their link, their trait, the names they take, and the values, which hold `pub` sub-nodes alone), and M1–M6 the reading of a manifest for the ecosystem's attributes; E1–E7 outputs, their emits and their streams, V1–V3 the
-word cell's count and fences, and T1–T6 the entry attributes: the batched task they wrap a body in, the tokio
-a bare one reaches, and their errors for tokio's attribute beside them and for arguments written as their own. Two survive, both equivalent to the original: W3 releases a write to a
+word cell's count and fences, and T1–T7 the entry attributes: the batched task they wrap a body in, the tokio
+a bare one reaches and a bare test's threaded runtime, and their errors for tokio's attribute beside them and for arguments written as their own. Two survive, both equivalent to the original: W3 releases a write to a
 child linked after the write's framing, which waits on the written node only through an entry, run or
 handover of that node that releases it as well, so the child reads the same value whichever release comes
 first; F5 runs the kept share once either way. R6,
