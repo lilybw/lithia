@@ -431,18 +431,20 @@ pub(super) fn source_node<K: NodeValue>(
     implicit: PickEquals<K>,
     outputs: Outputs,
 ) -> SourceNode<K> {
+    let place: crate::place::Place<K> = crate::place::Place::Node(new_node(
+        site,
+        kind,
+        &[],
+        captured,
+        value,
+        body,
+        options.or_implicit(implicit),
+        outputs,
+    ));
     SourceNode {
-        node: crate::place::Place::Node(new_node(
-            site,
-            kind,
-            &[],
-            captured,
-            value,
-            body,
-            options.or_implicit(implicit),
-            outputs,
-        )),
-        internal: crate::handles::HandleCount::new(false),
+        node: crate::node_of::NodeOf {
+            inner: crate::node_of::Leaf::new(place, crate::handles::HandleCount::new(false)),
+        },
     }
 }
 
@@ -459,18 +461,20 @@ pub(super) fn derived_node<K: NodeValue>(
     implicit: PickEquals<K>,
     outputs: Outputs,
 ) -> DerivedNode<K> {
+    let place: crate::place::Place<K> = crate::place::Place::Node(new_node(
+        site,
+        Kind::Derived,
+        deps,
+        captured,
+        init,
+        Some(body),
+        options.or_implicit(implicit),
+        outputs,
+    ));
     DerivedNode {
-        node: crate::place::Place::Node(new_node(
-            site,
-            Kind::Derived,
-            deps,
-            captured,
-            init,
-            Some(body),
-            options.or_implicit(implicit),
-            outputs,
-        )),
-        internal: crate::handles::HandleCount::new(false),
+        node: crate::node_of::NodeOf {
+            inner: crate::node_of::Leaf::new(place, crate::handles::HandleCount::new(false)),
+        },
     }
 }
 

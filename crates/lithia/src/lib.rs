@@ -20,6 +20,7 @@ mod graph;
 mod handles;
 mod lifetime;
 mod named;
+mod node_of;
 mod options;
 mod place;
 mod protocol;
@@ -41,6 +42,7 @@ pub use graph::ids::NodeId;
 pub use handles::{Accessor, DerivedNode, Dispose, Readable, Reflow, Setter, SourceNode, Writable};
 pub use lithia_macro::{main, node, test, types};
 pub use named::Views;
+pub use node_of::NodeOf;
 pub use options::{batches, disposed, resilience};
 pub use reference::Ref;
 pub use site::Site;
@@ -91,6 +93,7 @@ pub mod __private {
     pub use crate::handles::NodeHandle;
     pub use crate::handles::sealed::Sealed;
     pub use crate::named::{UnitHost, Untyped, read_only_clone, unit_host};
+    pub use crate::node_of::{HasNode, Leaf};
     pub use crate::options::{
         EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, layer, no_implicit,
     };

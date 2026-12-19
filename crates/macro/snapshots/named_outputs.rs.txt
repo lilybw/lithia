@@ -44,6 +44,6 @@
         } , ) ]
     } , ) ;
     self :: lithia_types :: Pos {
-        coins : :: lithia :: __private :: derived_out (& __lithia_host , __lithia_out_0 ) , __lithia_host : __lithia_host
+        coins : :: lithia :: __private :: derived_out (& __lithia_host , __lithia_out_0 ) , node : :: lithia :: NodeOf :: __lithia_new (__lithia_host )
     }
 }

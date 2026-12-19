@@ -21,6 +21,10 @@ pub const PARAM: &str = "dependencies are named by plain identifiers or outputs'
 /// The message for a visibility on what is no field or output: a dependency or an option.
 pub const NO_VISIBILITY: &str = "only fields and outputs take a visibility";
 
+/// The message for a field or an output named `node`, which every handle reserves for its node (spec §3.3).
+pub const RESERVED: &str = "`node` is reserved: a handle's `node` is the node itself, read as `x.node.state()` and \
+                            `x.node.error()`; give this sub-node another name";
+
 /// The message for a type on a dependency on an output, `|b.c: T|`.
 const TYPED_PATH: &str = "a dependency on an output takes no type; it has the output's";
 
@@ -407,7 +411,9 @@ pub(super) fn parse_outputs(content: ParseStream<'_>, in_source: bool) -> syn::R
         };
         // `r#high` and `high` are one name, as a struct's fields are.
         let plain: Ident = name.unraw();
-        if !names.insert(plain.to_string()) {
+        if plain == "node" {
+            combine(&mut errors, syn::Error::new_spanned(&name, RESERVED));
+        } else if !names.insert(plain.to_string()) {
             combine(&mut errors, syn::Error::new_spanned(&name, format!("output `{plain}` is named twice")));
         }
         let ty: Option<Type> = output_type(content)?;
@@ -524,7 +530,9 @@ pub(super) fn parse_fields(input: ParseStream<'_>) -> syn::Result<Vec<FieldSpec>
         let ty: Option<Type> = field_type(input)?;
         let form: TokenStream = parse_field_form(input)?;
         let plain: Ident = name.unraw();
-        if !names.insert(plain.to_string()) {
+        if plain == "node" {
+            combine(&mut errors, syn::Error::new_spanned(&name, RESERVED));
+        } else if !names.insert(plain.to_string()) {
             combine(&mut errors, syn::Error::new_spanned(&name, format!("field `{plain}` is named twice")));
         }
         fields.push(FieldSpec { vis, name, ty, form });

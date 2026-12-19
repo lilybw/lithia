@@ -244,6 +244,22 @@ async fn a_named_type_has_its_host_nodes_operations() {
 }
 
 #[lithia::test]
+async fn a_named_types_node_is_its_host_node_in_the_views_that_read() {
+    let n: SourceNode<u32> = node!(3);
+    let till: Till = shapes::till(&n);
+    lithia::flush().await;
+    // The type and its read-only view hold the host-node as `node`, which reads its value and its site.
+    assert_eq!((*till.node.get(), *till.accessor().node.get()), (300, 300));
+    assert_eq!(till.node.site(), till.accessor().node.site());
+    assert_eq!(till.node.site().path, till.path());
+    let counter: Counter = shapes::counter();
+    // A source host-node's `node` writes it, in the type, as its `set` does.
+    counter.node.set(());
+    assert_eq!(*counter.node.get(), ());
+    assert!(std::ptr::eq(counter.node.site(), counter.accessor().node.site()));
+}
+
+#[lithia::test]
 async fn a_named_type_tells_its_name_node_path_and_sub_nodes() {
     let pos: Pos = shapes::pos(1);
     assert_eq!(pos.name(), "Pos");

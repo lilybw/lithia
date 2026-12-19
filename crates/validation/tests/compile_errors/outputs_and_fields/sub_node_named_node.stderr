@@ -1,0 +1,17 @@
+error: `node` is reserved: a handle's `node` is the node itself, read as `x.node.state()` and `x.node.error()`; give this sub-node another name
+ --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:9:25
+  |
+9 |     let _fields = node!(node: 1u32, w: 2u32);
+  |                         ^^^^
+
+error: `node` is reserved: a handle's `node` is the node itself, read as `x.node.state()` and `x.node.error()`; give this sub-node another name
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:10:31
+   |
+10 |     let _raw = node!(w: 2u32, r#node: 3u32);
+   |                               ^^^^^^
+
+error: `node` is reserved: a handle's `node` is the node itself, read as `x.node.state()` and `x.node.error()`; give this sub-node another name
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:11:36
+   |
+11 |     let _outputs = node!(|n| (low, node) { emit { low: *n.get(), node: 2 } });
+   |                                    ^^^^

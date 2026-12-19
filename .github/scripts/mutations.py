@@ -877,8 +877,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N64", "The values' view holding its host-node's value, which has no visibility of its own",
         "crates/macro/src/types.rs",
-        "        let host: TokenStream = if view == View::Dto {\n",
-        "        let host: TokenStream = if false {\n",
+        "            View::Dto => TokenStream::new(),\n            View::Own | View::Accessor => quote! {\n",
+        "            View::Own | View::Accessor | View::Dto => quote! {\n",
         "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
     ),
     Mutation(
@@ -1059,8 +1059,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "I2", "A keyed probe comparing an output's handle by its host-node, so a capture of another output of it "
         "reclaims the node unchanged", "crates/lithia/src/handles.rs",
-        "            fn __lithia_node_id(&self) -> NodeId {\n                self.node.id()\n",
-        "            fn __lithia_node_id(&self) -> NodeId {\n                self.node.header().id\n",
+        "            fn __lithia_node_id(&self) -> NodeId {\n                self.place().id()\n",
+        "            fn __lithia_node_id(&self) -> NodeId {\n                self.place().header().id\n",
         "edge", "a_swapped_output_of_one_host_node_reruns_the_same_node",
     ),
     Mutation(

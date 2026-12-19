@@ -108,6 +108,9 @@ const TRANSPARENT_MACROS: &[&str] = &["vec", "dbg"];
 /// Methods that only read a handle.
 const READ_METHODS: &[&str] = &["get", "try_get", "changes", "accessor"];
 
+/// Methods of a handle's `node` that only read the handle: `x.node.state()` reads `x` (spec §3.3).
+const NODE_READS: &[&str] = &["get", "site", "state", "error"];
+
 /// Whether a name is lowercase in the capture rule's sense: not a constant, type or variant. Leading
 /// underscores are skipped, so `_LIMIT` is a constant and `_count` a variable.
 fn is_lowercase(name: &str) -> bool {
@@ -285,7 +288,23 @@ impl Captures {
                 }
             }
             Expr::MethodCall(call) => {
-                let reads: bool = call.args.is_empty() && READ_METHODS.contains(&call.method.to_string().as_str());
+                let method: String = call.method.to_string();
+                // A method of a handle's `node` is a use of the handle: `x.node.get()` reads `x`, `x.node.set(v)`
+                // may write it, as `x.get()` and `x.set(v)` do.
+                if let Expr::Field(field) = &*call.receiver
+                    && matches!(&field.member, syn::Member::Named(member) if member == "node")
+                {
+                    if call.args.is_empty() && NODE_READS.contains(&method.as_str()) {
+                        self.read_expr(&field.base);
+                    } else {
+                        self.expr(&field.base);
+                    }
+                    for arg in &call.args {
+                        self.expr(arg);
+                    }
+                    return;
+                }
+                let reads: bool = call.args.is_empty() && READ_METHODS.contains(&method.as_str());
                 if reads {
                     self.read_expr(&call.receiver);
                 } else {
@@ -1224,6 +1243,30 @@ mod tests {
             vec![("pair".into(), Class::Paths { all: fields(&[&["items"]]), written: fields(&[&["items"]]) })]
         );
         assert_eq!(classes("pair.0.get()"), vec![("pair".into(), Class::Write)]);
+    }
+
+    #[test]
+    fn a_method_of_a_handles_node_is_a_use_of_the_handle() {
+        let read: Class = Class::ReadOnly;
+        assert_eq!(
+            classes("(a.node.get(), b.node.site(), c.node.state().get(), d.node.error())"),
+            vec![
+                ("a".into(), read.clone()),
+                ("b".into(), read.clone()),
+                ("c".into(), read.clone()),
+                ("d".into(), read)
+            ]
+        );
+        assert_eq!(classes("a.node.set(1)"), vec![("a".into(), Class::Write)]);
+        assert_eq!(
+            classes("{ app.user.node.state(); app.cart.node.set(2) }"),
+            vec![("app".into(), Class::Paths { all: fields(&[&["user"], &["cart"]]), written: fields(&[&["cart"]]) })]
+        );
+        // The `node` itself, passed on, is no handle: the capture may be written through it.
+        assert_eq!(
+            classes("helper(&a.node)"),
+            vec![("a".into(), Class::Paths { all: fields(&[&["node"]]), written: fields(&[&["node"]]) })]
+        );
     }
 
     #[test]

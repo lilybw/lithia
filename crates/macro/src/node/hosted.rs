@@ -377,7 +377,9 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], t
     let (naming, attributes): (&Naming, &TokenStream) = match target {
         Target::Local(naming, attributes) => (naming, attributes),
         // Its fields are the type's, so a value of another handle is rustc's mismatch at the field.
-        Target::Named { path, .. } => return quote!(#path { #(#names: #values,)* __lithia_host: __lithia_host }),
+        Target::Named { path, .. } => {
+            return quote!(#path { #(#names: #values,)* node: ::lithia::NodeOf::__lithia_new(__lithia_host) });
+        }
     };
     let params: Vec<Ident> = (0..names.len()).map(|i: usize| format_ident!("__lithia_T{}", i)).collect();
     let handle: TokenStream =

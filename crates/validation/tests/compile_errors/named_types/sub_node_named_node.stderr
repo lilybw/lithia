@@ -1,0 +1,5 @@
+error: `node` is reserved: a handle's `node` is the node itself, read as `x.node.state()` and `x.node.error()`; give this sub-node another name
+  --> tests/compile_errors/named_types/sub_node_named_node.rs:10:46
+   |
+10 |     let pos: Pos = node!(pub x: u32 = 1, pub node: u32 = 2);
+   |                                              ^^^^
