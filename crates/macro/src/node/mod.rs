@@ -15,9 +15,9 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type, Visibility};
 
 pub(crate) use lithia_parsing::NodeInput;
 use lithia_parsing::{
-    DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Missing, Named, Naming, OptionArg, OutputSpec, PARAM,
-    Position, Rival, Role, Sub, Taken, handle_type, is_internal, module_name, nested_name, role_of, ungrouped,
-    with_option, with_type,
+    Declaration, DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Missing, Named, Naming, OptionArg,
+    OutputSpec, PARAM, Position, Rival, Role, Sub, Taken, field_call, handle_type, is_internal, module_name,
+    nested_name, nested_shown, role_of, ungrouped, with_option, with_type,
 };
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
@@ -51,7 +51,7 @@ pub(crate) enum Target {
         /// What its file says each field holds (spec §4.3); `None` for a nested sub-graph, whose outer `node!`
         /// checks its fields.
         fields: Option<Vec<Inferred>>,
-        /// Its name and route, which its site carries.
+        /// Its name and node path, which its site carries.
         naming: Naming,
     },
 }
@@ -62,7 +62,7 @@ impl Target {
         matches!(self, Target::Named { .. })
     }
 
-    /// The name and route of the call, which its site carries, whatever it is built as (spec §4.3).
+    /// The name and node path of the call, which its site carries, whatever it is built as (spec §4.3).
     pub(super) fn naming(&self) -> &Naming {
         match self {
             Target::Local(naming, _) | Target::Named { naming, .. } => naming,
@@ -76,22 +76,32 @@ impl Target {
 }
 
 /// The message for a named site whose module does not call `types!()`, after the name and what it names.
-const NO_TYPES: &str = "type, which `lithia::types!()` defines for its module; add `lithia::types!();` to this module";
+const NO_TYPES: &str =
+    "type, which `lithia::types!()` defines for its module; add `lithia::types!();` among this module's items";
 
 /// Why a named site's tokens are not its file's: a macro rewrote them, or a `macro_rules!` body writes the call.
-fn mismatch(Mismatch { name, in_macro }: Mismatch, what: &str) -> String {
+fn mismatch(Mismatch { name, in_macro, returned }: Mismatch, what: &str) -> String {
     match in_macro {
         Some(rules) => format!(
             "`{name}` cannot name this {what}: it stands in the body of `macro_rules! {rules}`, which \
              `lithia::types!()` does not read; write the `let` that names the type, and its `node!`, where the macro \
              is called, among its input, or leave the `let` unannotated"
         ),
+        // A function's value has no `let` to leave unannotated.
         None => format!(
             "`{name}` cannot name this {what}: its tokens are not those its file has here, as where a macro around \
              the call rewrites them, so `lithia::types!()` cannot define its type; write the call where no macro \
-             rewrites it, or leave its `let` unannotated"
+             rewrites it{}",
+            if returned { "" } else { ", or leave its `let` unannotated" }
         ),
     }
+}
+
+/// The full node path of `path`, its part after `module_path!()`: joined to it by `::`, or with nothing where `path`
+/// has no item, as the fallback's `@L3C9` (spec §4.3).
+pub(crate) fn full_path(path: &str) -> TokenStream {
+    let joint: &str = if path.starts_with('@') { "" } else { "::" };
+    quote!(::core::concat!(::core::module_path!(), #joint, #path))
 }
 
 /// The module `types!()` defines its types in, which `pub use self::lithia_types::*;` brings into its own
@@ -106,26 +116,40 @@ pub(crate) type NameOf = fn(&str, bool) -> Result<Naming, Mismatch>;
 /// for: those for every view, as the struct stands for its views too (spec §4.3).
 pub(crate) type Ecosystem = fn() -> TokenStream;
 
-/// Why `node!` refuses a named site, from what its file says: no `types!()`, or what takes its name or route
+/// Why `node!` refuses a named site, from what its file says: no `types!()`, or what takes its name or node path
 /// before it (spec §4.3, §4.6); `what` is "sub-graph" or "node".
-fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
-    let Named { name, declared, taken, missing, differs, .. }: &Named = named;
-    // How a `let` names the type taken, `Pos` or one of its views' or trait's, for a message.
+fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
+    let Named { name, declared, taken, missing, differs, namer, handle, .. }: &Named = named;
+    // The module's own alias or import of the name says what it is and how to mend it (spec §4.6).
+    let place = |p: Position| -> String { format!("line {}, column {}", p.line, p.column) };
+    if let Some(message) = named.declared_here("this `node!`", &place) {
+        return Some(message);
+    }
+    // How a `let` or a return type names the type taken, `Pos` or one of its views' or trait's, for a message.
     let names = |taken: &str, by: &str| -> String { if taken == by { "it".to_owned() } else { format!("`{by}`") } };
+    // An item is said with what it is, "the struct `Pos`"; an import as its name.
+    let kind: String = match taken.as_ref().and_then(|taken: &Taken| taken.declaration.as_ref()) {
+        Some(declaration @ (Declaration::Alias(_) | Declaration::Item(_))) => format!("{} ", declaration.what()),
+        _ => String::new(),
+    };
     let clash = |taken: &str, verb: &str, p: &Position| -> String {
         format!(
-            "lithia generates the type `{taken}` for this `node!`, whose `let` names {}, and this module {verb} \
-             `{taken}` at line {}, column {}; rename one of the two",
+            "lithia generates the type `{taken}` for this `node!`, whose {namer} names {}, and this module {verb} \
+             {kind}`{taken}` at {}; rename one of the two",
             names(taken, name),
-            p.line,
-            p.column
+            place(*p)
         )
     };
+    // A leaf's handle may be written in place of the name, where `types!()` is missing.
+    let or_handle: String = handle.as_ref().map_or_else(String::new, |handle: &String| {
+        format!(", or write the handle in place of `{name}`, as {}", named.in_place(handle))
+    });
+    let rival_namer: &str = taken.as_ref().map_or("", |taken: &Taken| taken.namer);
     let taken: Option<(&str, &Rival, Option<&str>)> =
         taken.as_ref().map(|taken: &Taken| (taken.name.as_str(), &taken.rival, taken.by.as_deref()));
     match (declared, taken) {
         (false, _) => Some(match missing {
-            Missing::Module => format!("`{name}` names this {what}'s {NO_TYPES}"),
+            Missing::Module => format!("`{name}` names this {what}'s {NO_TYPES}{or_handle}"),
             // A file `include!`d into a module takes that module's types (spec §4.3).
             Missing::Includer(place) => format!(
                 "`{name}` names this {what}'s type, which `lithia::types!()` defines for the module that includes \
@@ -144,16 +168,16 @@ fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
             p.line, p.column
         )),
         (true, Some((taken, Rival::Site(p), by))) => Some(format!(
-            "lithia generates the type `{taken}` for this `node!`, whose `let` names {}, and for the `node!` at line \
-             {}, column {} of this file, whose `let` names {}; name one of the two apart",
+            "lithia generates the type `{taken}` for this `node!`, whose {namer} names {}, and for the `node!` at line \
+             {}, column {} of this file, whose {rival_namer} names {}; name one of the two apart",
             names(taken, name),
             p.line,
             p.column,
             names(taken, by.unwrap_or(taken))
         )),
-        (true, Some((_, Rival::Route(p), _))) => Some(format!(
-            "the sub-graph at line {}, column {} of this file takes this one's route, `{route}`; bind one by another \
-             name",
+        (true, Some((_, Rival::Path(p), _))) => Some(format!(
+            "the sub-graph at line {}, column {} of this file takes this one's node path, `{path}`; bind one by \
+             another name",
             p.line, p.column
         )),
         (true, None) => None,
@@ -169,7 +193,7 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf, ecosystem: Ecosy
         name(&input.tokens, false).map_err(|why: Mismatch| syn::Error::new(at, mismatch(why, "sub-graph")))
     };
     if let Some(path) = &resolved.named {
-        // Its outer `node!` gives its name and route with its type.
+        // Its outer `node!` gives its name and node path with its type.
         let naming: Naming = match &resolved.naming {
             Some(naming) => naming.clone(),
             None => read()?,
@@ -181,7 +205,7 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf, ecosystem: Ecosy
     }
     let naming: Naming = read()?;
     let Some(named) = &naming.named else { return Ok(Target::Local(naming, ecosystem())) };
-    if let Some(message) = refusal(named, &naming.route, "sub-graph") {
+    if let Some(message) = refusal(named, &naming.path, "sub-graph") {
         return Err(syn::Error::new(at, message));
     }
     // The type is built by its path in the hidden module, which no import of the module can make ambiguous.
@@ -191,7 +215,7 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf, ecosystem: Ecosy
     Ok(Target::Named { path: syn::parse_quote!(self::#module::#ident), unit, fields, naming })
 }
 
-/// A leaf's name and route: those its outer `node!` gives a field's node, else its site's, read from its file.
+/// A leaf's name and node path: those its outer `node!` gives a field's node, else its site's, read from its file.
 /// A leaf its `let` names, `let b: Bar = node!(5u32)`, is checked by what its file says: its module defines the
 /// type, nothing else takes its name, and its value says its type (spec §4.3, §4.6).
 fn leaf_naming(input: &NodeInput, form: &Form<'_>, resolved: &Resolved, name: NameOf) -> syn::Result<Naming> {
@@ -203,7 +227,7 @@ fn leaf_naming(input: &NodeInput, form: &Form<'_>, resolved: &Resolved, name: Na
         Err(why) => return Err(syn::Error::new(Span::call_site(), mismatch(why, "node"))),
     };
     let Some(named) = &naming.named else { return Ok(naming) };
-    if let Some(message) = refusal(named, &naming.route, "node") {
+    if let Some(message) = refusal(named, &naming.path, "node") {
         return Err(syn::Error::new(Span::call_site(), message));
     }
     let error: Option<&String> = named
@@ -440,8 +464,11 @@ pub(crate) fn named_naming(_: &str, _: bool) -> Result<Naming, Mismatch> {
         taken: None,
         fields: Vec::new(),
         differs: None,
+        namer: "`let`",
+        bound: Some("pos".to_owned()),
+        handle: None,
     };
-    Ok(Naming { name: "Pos".to_owned(), route: "make/pos".to_owned(), named: Some(named) })
+    Ok(Naming { name: "Pos".to_owned(), path: "make@pos".to_owned(), named: Some(named) })
 }
 
 /// A value without the parentheses that keep it as it is, which would only draw `unused_parens`.

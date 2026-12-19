@@ -20,7 +20,7 @@
 //!     let made = node!(a: 1u32);
 //!     assert_eq!((*point.x.get(), point.name(), made.name()), (1, "Point", "MainMade"));
 //!     // Its module path holds the module rustdoc gives each merged doctest, numbered in order.
-//!     assert!(made.url().ends_with("/main/made"), "{}", made.url());
+//!     assert!(made.path().ends_with("::main@made"), "{}", made.path());
 //! }
 //! ```
 //!
@@ -36,7 +36,7 @@
 //!     let point: Point = node!(pub x: u32 = 1);
 //!     let made = node!(a: 1u32);
 //!     assert_eq!((*point.x.get(), point.name(), made.name()), (1, "Point", "MainMade"));
-//!     assert_eq!(made.url(), "rust_out/main/made");
+//!     assert_eq!(made.path(), "rust_out::main@made");
 //! }
 //! ```
 //!
@@ -45,7 +45,7 @@
 //! ```standalone_crate
 //! # use lithia::node;
 //! let made = node!(a: 1u32);
-//! assert_eq!((made.name(), made.url()), ("MainMade", "rust_out/main/made"));
+//! assert_eq!((made.name(), made.path()), ("MainMade", "rust_out::main@made"));
 //! # let _ = node!(b: 2u32);
 //! ```
 

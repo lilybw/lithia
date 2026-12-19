@@ -14,15 +14,16 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Arm, Attribute, BinOp, Block, Expr, ExprClosure, ExprForLoop, ExprIf, ExprWhile, FnArg, GenericParam, Generics,
-    Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn, ItemImpl, ItemMacro, ItemMod, ItemStatic, ItemTrait,
-    Macro, MacroDelimiter, Meta, Pat, Signature, Stmt, StmtMacro, Token, TraitItemConst, TraitItemFn, Type, UseTree,
+    Arm, Attribute, BinOp, Block, Expr, ExprAsync, ExprClosure, ExprForLoop, ExprIf, ExprReturn, ExprWhile, FnArg,
+    GenericParam, Generics, Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn, ItemImpl, ItemMacro, ItemMod,
+    ItemStatic, ItemTrait, Macro, MacroDelimiter, Meta, Pat, ReturnType, Signature, Stmt, StmtMacro, Token,
+    TraitItemConst, TraitItemFn, Type, UseTree,
 };
 
 use super::bindings::{self, Bound, BoundBy, Init, NodeShape, Region, Scopes, end, start as position};
 use super::include::{Include, Target};
 use super::naming::{self, Found};
-use super::{Call, Declared, FileSites, InMacro, Local, LocalKind, NotFound, Position, infer};
+use super::{Call, Declaration, Declared, FileSites, InMacro, Local, LocalKind, NotFound, Position, infer};
 use crate::{Hosted, NodeInput, ungrouped};
 
 /// Held while proc-macro2 is forced onto its fallback, which is global to the process.
@@ -155,6 +156,31 @@ fn use_names<'a>(tree: &'a UseTree, parent: Option<&'a Ident>, names: &mut Vec<&
     }
 }
 
+/// The names a `use` brings into its module, each with what it imports as written below `prefix`, `other::Point
+/// as Spot`; `self` in a group is the name before it.
+fn use_imports<'a>(
+    tree: &'a UseTree,
+    prefix: &str,
+    parent: Option<&'a Ident>,
+    names: &mut Vec<(&'a Ident, Declaration)>,
+) {
+    let import = |path: String| -> Declaration { Declaration::Import(path) };
+    match tree {
+        UseTree::Path(path) => use_imports(&path.tree, &format!("{prefix}{}::", path.ident), Some(&path.ident), names),
+        UseTree::Name(name) if name.ident == "self" => {
+            names.extend(parent.map(|parent: &Ident| (parent, import(prefix.trim_end_matches("::").to_owned()))));
+        }
+        UseTree::Name(name) => names.push((&name.ident, import(format!("{prefix}{}", name.ident)))),
+        UseTree::Rename(rename) if rename.rename != "_" => {
+            names.push((&rename.rename, import(format!("{prefix}{} as {}", rename.ident, rename.rename))));
+        }
+        UseTree::Group(group) => {
+            group.items.iter().for_each(|tree: &UseTree| use_imports(tree, prefix, parent, names));
+        }
+        _ => {}
+    }
+}
+
 /// Tokens as a message shows them, as written: `Wrap<T>`, not `Wrap < T >` as they print.
 pub(super) fn shown(tokens: &TokenStream) -> String {
     let chars: Vec<char> = tokens.to_string().chars().collect();
@@ -187,11 +213,13 @@ fn parameters(generics: &Generics, owner: &str) -> Vec<Local> {
         .collect()
 }
 
-/// A `let` whose value is a `node!` call, or the calls its branches end with, waiting for the walk to reach them.
+/// A `let` whose value is a `node!` call, or the calls its branches end with, or the calls a function whose return
+/// type names a type returns, waiting for the walk to reach them.
 struct Pending {
     /// Where each call starts.
     positions: Vec<Position>,
-    name: String,
+    /// The name the `let` binds; `None` for a function's value.
+    name: Option<String>,
     named: Option<String>,
     /// The first of its calls the walk reached, whose type the others share (spec §4.3).
     head: Option<Position>,
@@ -226,6 +254,25 @@ fn block_tails(block: &Block) -> Vec<Position> {
         }
         _ => Vec::new(),
     }
+}
+
+/// Finds where each `node!` call starts that a function's `return`s may return, past the closures, async blocks
+/// and items in its body, whose `return`s are their own.
+struct Returns(Vec<Position>);
+
+impl<'ast> Visit<'ast> for Returns {
+    fn visit_expr_return(&mut self, expr: &'ast ExprReturn) {
+        if let Some(value) = &expr.expr {
+            self.0.extend(tails(value));
+        }
+        visit::visit_expr_return(self, expr);
+    }
+
+    fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}
+
+    fn visit_expr_async(&mut self, _: &'ast ExprAsync) {}
+
+    fn visit_item(&mut self, _: &'ast Item) {}
 }
 
 /// The `node!` calls a `macro_rules!` body writes under a `let` that names a type, `let p: Pos = node!(…)` or
@@ -333,6 +380,8 @@ fn raw_call(trees: &[TokenTree], at: usize) -> Option<RawCall> {
 struct Walker {
     module: Vec<String>,
     item: Vec<String>,
+    /// The items the walk is in, as a node path writes them: `Shop`, `cart`.
+    item_path: Vec<String>,
     cfgs: Vec<String>,
     /// How many items the walk is inside; 0 directly in a module.
     depth: usize,
@@ -343,8 +392,10 @@ struct Walker {
     chain: Vec<usize>,
     /// The item the walk is in, as messages name it: `fn make`.
     owner: String,
-    /// The `let`s around the walk whose `node!` calls it has yet to reach, innermost last.
+    /// The `let`s and functions around the walk whose `node!` calls it has yet to reach, innermost last.
     bound: Vec<Pending>,
+    /// Each `node!` call that is a field's whole form, by where it starts: its outer call, and the field's name.
+    field_calls: HashMap<Position, (Position, String)>,
     found: Vec<Found>,
     calls: Vec<Call>,
     declared: Vec<Declared>,
@@ -375,17 +426,18 @@ impl Walker {
         self.scopes
     }
 
-    /// Walks the item `owner`, from `span.0` up to `span.1`, which adds `segments` to the item path and
-    /// `locals` to the names in scope, with the `cfg`s among its `attrs`.
+    /// Walks the item `owner`, from `span.0` up to `span.1`, which adds `segments` to the item path, `path` to the
+    /// node path's, and `locals` to the names in scope, with the `cfg`s among its `attrs`.
     fn within(
         &mut self,
-        segments: Vec<String>,
+        (segments, path): (Vec<String>, String),
         attrs: &[Attribute],
         (owner, locals): (String, Vec<Local>),
         span: (Position, Position),
         walk: impl FnOnce(&mut Walker),
     ) {
         let (items, cfg_count, scope): (usize, usize, usize) = (self.item.len(), self.cfgs.len(), self.scope);
+        self.item_path.push(path);
         let outer: String = std::mem::replace(&mut self.owner, owner);
         self.item.extend(segments);
         self.cfgs.extend(cfgs(attrs));
@@ -396,6 +448,7 @@ impl Walker {
         self.locals.insert(self.scope, locals);
         self.scoped(span.0, span.1, Region::Item, walk);
         self.item.truncate(items);
+        self.item_path.pop();
         self.cfgs.truncate(cfg_count);
         self.depth -= 1;
         self.chain.pop();
@@ -435,6 +488,30 @@ impl Walker {
         }
     }
 
+    /// Walks `walk`, a function's, while the `node!` calls its value may be, its body's tail's and its `return`s',
+    /// wait to be named by `output`, its return type, where it names a type as an annotation does (spec §4.3).
+    fn returning(&mut self, output: &ReturnType, body: &Block, walk: impl FnOnce(&mut Walker)) {
+        let named: Option<String> = match output {
+            ReturnType::Type(_, ty) => naming::named_type(ty),
+            ReturnType::Default => None,
+        };
+        let mut positions: Vec<Position> = Vec::new();
+        if named.is_some() {
+            positions = block_tails(body);
+            let mut returns: Returns = Returns(Vec::new());
+            returns.visit_block(body);
+            positions.extend(returns.0);
+        }
+        let pending: bool = !positions.is_empty();
+        if pending {
+            self.bound.push(Pending { positions, name: None, named, head: None });
+        }
+        walk(self);
+        if pending {
+            self.bound.pop();
+        }
+    }
+
     /// Binds a function's parameters in all of its scope.
     fn bind_inputs(&mut self, sig: &Signature) {
         let Some(&scope) = self.open.last() else { return };
@@ -446,13 +523,16 @@ impl Walker {
         }
     }
 
-    /// Binds what a `node!` input binds in `scope`: its renamed dependencies, and each field, seen by the
-    /// fields after it; a field's form binds its own renames (spec §3.7).
-    fn node_bindings(&mut self, scope: usize, tokens: &TokenStream) {
+    /// Binds what the `node!` input at `at` binds in `scope`: its renamed dependencies, and each field, seen by the
+    /// fields after it; a field's form binds its own renames (spec §3.7), and one that is a `node!` is the field's.
+    fn node_bindings(&mut self, scope: usize, at: Position, tokens: &TokenStream) {
         let Ok(input): syn::Result<NodeInput> = syn::parse2(tokens.clone()) else { return };
         self.renames(scope, &input);
         let Some(Hosted::Fields(fields)) = &input.hosted else { return };
         for field in fields {
+            if let Some(call) = naming::field_call(&field.form) {
+                self.field_calls.insert(path_start(&call.path), (at, field.name.unraw().to_string()));
+            }
             let trees: Vec<TokenTree> = field.form.clone().into_iter().collect();
             let (Some(first), Some(last)): (Option<&TokenTree>, Option<&TokenTree>) = (trees.first(), trees.last())
             else {
@@ -507,7 +587,7 @@ impl Walker {
         match naming::lithia_macro(leading, path) {
             Some("node") => self.scoped(begin, after, Region::Open, |walker: &mut Walker| {
                 let scope: usize = *walker.open.last().expect("the call's scope");
-                walker.node_bindings(scope, tokens);
+                walker.node_bindings(scope, at, tokens);
                 walker.site(at, tokens);
                 walker.scan(tokens);
             }),
@@ -523,7 +603,8 @@ impl Walker {
         }
     }
 
-    /// Records the `node!` call at `position`, bound if the `let` around it waits for it.
+    /// Records the `node!` call at `position`, bound if the `let` or function around it waits for it, or the field
+    /// of the `node!` whose field's whole form it is.
     fn site(&mut self, position: Position, tokens: &TokenStream) {
         let pending: Option<&mut Pending> =
             self.bound.iter_mut().rev().find(|bound: &&mut Pending| bound.positions.contains(&position));
@@ -532,10 +613,11 @@ impl Walker {
                 pending.positions.retain(|other: &Position| *other != position);
                 let shared: Option<Position> = pending.head;
                 pending.head = pending.head.or(Some(position));
-                (Some(pending.name.clone()), pending.named.clone(), shared)
+                (pending.name.clone(), pending.named.clone(), shared)
             }
             None => (None, None, None),
         };
+        let field: Option<(Position, String)> = self.field_calls.remove(&position);
         if named.is_some() {
             self.streams.insert(position, tokens.clone());
         }
@@ -543,10 +625,12 @@ impl Walker {
             position,
             module: self.module.clone(),
             item: self.item.clone(),
+            item_path: self.item_path.clone(),
             scope: self.scope,
             bound,
             named,
             shared,
+            field,
             cfgs: self.cfgs.clone(),
             tokens: tokens.to_string(),
             locals: Vec::new(),
@@ -599,22 +683,23 @@ impl Walker {
 
     /// Records the names a module-level item declares in the type namespace.
     fn declare(&mut self, item: &Item) {
-        let mut names: Vec<&Ident> = Vec::new();
-        let import: bool = matches!(item, Item::Use(_));
-        let (attrs, ident): (&[Attribute], Option<&Ident>) = match item {
-            Item::Struct(item) => (&item.attrs, Some(&item.ident)),
-            Item::Enum(item) => (&item.attrs, Some(&item.ident)),
-            Item::Union(item) => (&item.attrs, Some(&item.ident)),
-            Item::Trait(item) => (&item.attrs, Some(&item.ident)),
-            Item::TraitAlias(item) => (&item.attrs, Some(&item.ident)),
-            Item::Type(item) => (&item.attrs, Some(&item.ident)),
-            Item::Mod(item) => (&item.attrs, Some(&item.ident)),
+        let mut names: Vec<(&Ident, Declaration)> = Vec::new();
+        let kind = |kind: &'static str| -> Declaration { Declaration::Item(kind) };
+        let (attrs, ident): (&[Attribute], Option<(&Ident, Declaration)>) = match item {
+            Item::Struct(item) => (&item.attrs, Some((&item.ident, kind("struct")))),
+            Item::Enum(item) => (&item.attrs, Some((&item.ident, kind("enum")))),
+            Item::Union(item) => (&item.attrs, Some((&item.ident, kind("union")))),
+            Item::Trait(item) => (&item.attrs, Some((&item.ident, kind("trait")))),
+            Item::TraitAlias(item) => (&item.attrs, Some((&item.ident, kind("trait alias")))),
+            Item::Type(item) => (&item.attrs, Some((&item.ident, Declaration::Alias(type_text(&item.ty))))),
+            Item::Mod(item) => (&item.attrs, Some((&item.ident, kind("module")))),
             Item::ExternCrate(item) => {
                 let name: &Ident = item.rename.as_ref().map_or(&item.ident, |(_, rename): &(Token![as], Ident)| rename);
-                (&item.attrs, (name != "_").then_some(name))
+                (&item.attrs, (name != "_").then_some((name, kind("crate"))))
             }
             Item::Use(item) => {
-                use_names(&item.tree, None, &mut names);
+                let root: String = if item.leading_colon.is_some() { "::".to_owned() } else { String::new() };
+                use_imports(&item.tree, &root, None, &mut names);
                 (&item.attrs, None)
             }
             _ => return,
@@ -622,13 +707,13 @@ impl Walker {
         names.extend(ident);
         let mut item_cfgs: Vec<String> = self.cfgs.clone();
         item_cfgs.extend(cfgs(attrs));
-        for name in names {
+        for (name, declaration) in names {
             self.declared.push(Declared {
                 module: self.module.clone(),
                 name: name.unraw().to_string(),
                 position: position(name.span()),
                 cfgs: item_cfgs.clone(),
-                import,
+                declaration,
             });
         }
     }
@@ -685,9 +770,22 @@ fn expr_attrs(expr: &Expr) -> &[Attribute] {
     }
 }
 
-/// An item's identifier as a segment of the item path, without `r#`.
-fn segment(ident: &Ident) -> Vec<String> {
-    vec![ident.unraw().to_string()]
+/// An item's identifier as a segment of the item path, and of its node path, without `r#`.
+fn segment(ident: &Ident) -> (Vec<String>, String) {
+    (vec![ident.unraw().to_string()], ident.unraw().to_string())
+}
+
+/// An `impl`'s segment of a node path, in Rust's own syntax: `Shop`, `<Wrap<T>>` for a self type with generic
+/// arguments or of another kind, and `<Shop as From<u32>>` for a trait's impl, its types as written (spec §4.3).
+fn impl_segment(item: &ItemImpl) -> String {
+    let ty: String = shown(&item.self_ty.to_token_stream());
+    let plain: bool = matches!(&*item.self_ty, Type::Path(path) if path.qself.is_none()
+        && path.path.segments.iter().all(|segment: &syn::PathSegment| segment.arguments.is_none()));
+    match &item.trait_ {
+        Some((name, _)) => format!("<{ty} as {}>", shown(&name.to_token_stream())),
+        None if plain => ty,
+        None => format!("<{ty}>"),
+    }
 }
 
 /// `Self`, as an impl or a trait `owner` brings it into scope.
@@ -732,6 +830,7 @@ impl<'ast> Visit<'ast> for Walker {
         let Some((_, items)): &Option<(syn::token::Brace, Vec<Item>)> = &module.content else { return };
         let (item, depth, scope, chain): (Vec<String>, usize, usize, Vec<usize>) =
             (std::mem::take(&mut self.item), self.depth, self.scope, std::mem::take(&mut self.chain));
+        let item_path: Vec<String> = std::mem::take(&mut self.item_path);
         let cfg_count: usize = self.cfgs.len();
         self.module.push(module.ident.unraw().to_string());
         self.modules.push(self.module.clone());
@@ -742,6 +841,7 @@ impl<'ast> Visit<'ast> for Walker {
         self.module.pop();
         self.cfgs.truncate(cfg_count);
         (self.item, self.depth, self.scope, self.chain) = (item, depth, scope, chain);
+        self.item_path = item_path;
     }
 
     fn visit_item_fn(&mut self, function: &'ast ItemFn) {
@@ -751,7 +851,9 @@ impl<'ast> Visit<'ast> for Walker {
             (position(function.sig.fn_token.span), end(function.block.brace_token.span.close()));
         self.within(segment(&function.sig.ident), &function.attrs, (owner, locals), span, |walker: &mut Walker| {
             walker.bind_inputs(&function.sig);
-            visit::visit_item_fn(walker, function)
+            walker.returning(&function.sig.output, &function.block, |walker: &mut Walker| {
+                visit::visit_item_fn(walker, function)
+            });
         });
     }
 
@@ -773,7 +875,7 @@ impl<'ast> Visit<'ast> for Walker {
     }
 
     fn visit_item_impl(&mut self, item: &'ast ItemImpl) {
-        let path: Vec<String> = naming::impl_path(item);
+        let path: (Vec<String>, String) = (naming::impl_path(item), impl_segment(item));
         let mut header: TokenStream = TokenStream::new();
         if let Some((name, _)) = &item.trait_ {
             header.extend(quote::quote!(#name for));
@@ -805,7 +907,9 @@ impl<'ast> Visit<'ast> for Walker {
             (position(method.sig.fn_token.span), end(method.block.brace_token.span.close()));
         self.within(segment(&method.sig.ident), &method.attrs, (owner, locals), span, |walker: &mut Walker| {
             walker.bind_inputs(&method.sig);
-            visit::visit_impl_item_fn(walker, method)
+            walker.returning(&method.sig.output, &method.block, |walker: &mut Walker| {
+                visit::visit_impl_item_fn(walker, method)
+            });
         });
     }
 
@@ -829,7 +933,12 @@ impl<'ast> Visit<'ast> for Walker {
         let span: (Position, Position) = (position(method.sig.fn_token.span), after);
         self.within(segment(&method.sig.ident), &method.attrs, (owner, locals), span, |walker: &mut Walker| {
             walker.bind_inputs(&method.sig);
-            visit::visit_trait_item_fn(walker, method)
+            match &method.default {
+                Some(body) => walker.returning(&method.sig.output, body, |walker: &mut Walker| {
+                    visit::visit_trait_item_fn(walker, method)
+                }),
+                None => visit::visit_trait_item_fn(walker, method),
+            }
         });
     }
 
@@ -862,7 +971,7 @@ impl<'ast> Visit<'ast> for Walker {
                 _ => Vec::new(),
             };
             if !positions.is_empty() {
-                self.bound.push(Pending { positions, name, named, head: None });
+                self.bound.push(Pending { positions, name: Some(name), named, head: None });
                 pending = true;
             }
         }

@@ -7,9 +7,9 @@
 use lithia::{DerivedNode, Generated, SourceNode, Views, node};
 use lithia_validation::{Count, CountAccessor, Plot, PlotAccessor, PlotDto, PlotSetter, PlotView, Till};
 
-/// `Generated`'s name and route of a type, through a bound.
+/// `Generated`'s name and node path of a type, through a bound.
 fn named<G: Generated>(_: &G) -> (&'static str, &'static str) {
-    (G::NAME, G::URL)
+    (G::NAME, G::PATH)
 }
 
 /// Reads through the type's view, its nested view included.
@@ -47,8 +47,8 @@ async fn another_crate_writes_named_types_their_views_and_nested_types() {
     let depends: DerivedNode<u64> = node!(|till| *till.get() + 1);
     lithia::flush().await;
     assert_eq!((*depends.get(), *till.coins.get()), (301, 3));
-    assert_eq!(named(&plot), ("Plot", "lithia_validation/plot/plot"));
-    assert_eq!(named(&plot.size), ("plot::Size", "lithia_validation/plot/plot/size"));
+    assert_eq!(named(&plot), ("Plot", "lithia_validation::plot@plot"));
+    assert_eq!(named(&plot.size), ("plot::Size", "lithia_validation::plot@plot.size"));
     assert_eq!(named(&plot.accessor()), named(&plot));
     assert_eq!(plot.subtles(), ["x", "y", "hidden", "size"]);
     // The other crate's trait and values: its `pub` sub-nodes, read through any view.

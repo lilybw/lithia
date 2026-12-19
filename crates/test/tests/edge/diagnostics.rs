@@ -34,9 +34,9 @@ async fn a_site_records_where_the_node_was_created() {
     assert_eq!(site.line, line);
     assert!(site.module.ends_with("diagnostics"), "{}", site.module);
     assert!((site.function)().contains("a_site_records_where_the_node_was_created"), "{}", (site.function)());
-    // Its name and URL are where it stands in its file: the item and the binding.
+    // Its name and node path are where it stands in its file: the item and the binding.
     assert_eq!(site.name, "ASiteRecordsWhereTheNodeWasCreatedFailing");
-    assert_eq!(site.url, format!("{}/a_site_records_where_the_node_was_created/failing", site.module));
+    assert_eq!(site.path, format!("{}::a_site_records_where_the_node_was_created@failing", site.module));
     // A release build keeps no body source.
     assert_eq!(site.tokens.contains("site probe"), cfg!(debug_assertions), "{}", site.tokens);
 }
@@ -304,7 +304,7 @@ async fn failures_and_sites_format_their_parts() {
     let site: String = format!("{:?}", own.site);
     assert!(site.starts_with("Site { file: \"") && site.contains(&format!("line: {line}, column: ")), "{site}");
     assert!(site.contains("module: \"") && site.contains("failures_and_sites_format_their_parts"), "{site}");
-    assert!(site.contains("name: \"FailuresAndSitesFormatTheirPartsFailing\", url: \""), "{site}");
+    assert!(site.contains("name: \"FailuresAndSitesFormatTheirPartsFailing\", path: \""), "{site}");
     assert!(std::error::Error::source(&*own).is_none(), "its own panic has no cause");
     let Status::Failed(caused) = lithia::status(&through) else { panic!("the child failed through its parent") };
     let source: &dyn std::error::Error = std::error::Error::source(&*caused).expect("the parent's failure");

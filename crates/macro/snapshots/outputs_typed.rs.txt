@@ -9,7 +9,7 @@
         "| n | (pub low : u32 { init : 0 } , high) { emit { low : * n . get () % 10 , hig…"
     } else {
         ""
-    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) , & __LITHIA_HELD , ) ;
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 1usize ] = [:: lithia :: __private :: node_ref (& n ) ] ;
     # [allow (unused_imports ) ] use :: lithia :: __private :: {
         CaptureAny as _ , FieldAny as _ , MoveAny as _
@@ -82,7 +82,7 @@
         }
     } impl < __lithia_T0 , __lithia_T1 > :: lithia :: Generated for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
         const NAME : & 'static str = "NodeL1C1" ;
-        const URL : & 'static str = :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) ;
+        const PATH : & 'static str = :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) ;
         const SITE : & 'static str = :: core :: concat ! (:: core :: file ! () , ":" , :: core :: line ! () , ":" , :: core :: column ! () ) ;
         const SUBTLES : & 'static [& 'static str ] = & ["low" , "high" ] ;
     } let __lithia_subs = __lithia_Subs {

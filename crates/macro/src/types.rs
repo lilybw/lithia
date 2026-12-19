@@ -15,8 +15,9 @@ use syn::{Ident, Type, Visibility};
 
 use lithia_ecosystem::View;
 use lithia_parsing::{
-    Collision, FileSites, Handle, Inferred, Layout, Local, LocalKind, Looked, NodeInput, NotFound, Placement, Position,
-    Rival, Role, Site, Sub, TRAIT_SUFFIX, VIEW_SUFFIXES, built_together, included, module_name, nested_name, sites_of,
+    Collision, Declaration, FileSites, Handle, Inferred, Layout, Local, LocalKind, Looked, Named, Naming, NodeInput,
+    NotFound, Placement, Position, Rival, Role, Site, Sub, TRAIT_SUFFIX, VIEW_SUFFIXES, built_together, included,
+    module_name, nested_name, sites_of,
 };
 
 use crate::carried::{self, Carried, VIEWS};
@@ -117,7 +118,7 @@ pub(crate) fn of_sites(
     }
     for (Collision { name, site, rival }, file, owner) in &collisions {
         let at = |position: Position| -> String { format!("{file}:{}:{}", position.line, position.column) };
-        // How the `let` of the site at a position names the type taken, `Pos` or one of its views' or trait's.
+        // How the `let` or return type of the site at a position names the type taken, `Pos` or one of its views'.
         let names = |position: Position| -> String {
             match owner.named_at(position) {
                 Some(own) if own != name => format!("`{own}`"),
@@ -125,10 +126,25 @@ pub(crate) fn of_sites(
             }
         };
         let clash = |site: Position, verb: &str, item: Position| -> String {
+            // The module's own alias or import of the site's name says what it is and how to mend it (spec §4.6).
+            let named: Option<Named> =
+                owner.locate(site.line, site.column).ok().and_then(|found: Site| Naming::of(owner, &found).named);
+            let subject: String = format!("the `node!` at {}", at(site));
+            if let Some(message) = named.as_ref().and_then(|named: &Named| named.declared_here(&subject, &at)) {
+                return message;
+            }
+            // An item is said with what it is, "the struct `Pos`"; an import as its name.
+            let kind: String = match owner.declaration_at(item) {
+                Some(declaration @ (Declaration::Alias(_) | Declaration::Item(_))) => {
+                    format!("{} ", declaration.what())
+                }
+                _ => String::new(),
+            };
             format!(
-                "lithia::types!() generates the type `{name}` for the `node!` at {}, whose `let` names {}, and this \
-                 module {verb} `{name}` at {}; rename one of the two",
+                "lithia::types!() generates the type `{name}` for the `node!` at {}, whose {} names {}, and this \
+                 module {verb} {kind}`{name}` at {}; rename one of the two",
                 at(site),
+                owner.namer_at(site),
                 names(site),
                 at(item)
             )
@@ -139,17 +155,19 @@ pub(crate) fn of_sites(
                 format!("`{name}` names two `node!`s of this module, at {} and at {}", at(*earlier), at(*site))
             }
             Rival::Site(earlier) => format!(
-                "lithia::types!() generates the type `{name}` for two `node!`s of this module: at {}, whose `let` \
-                 names {}, and at {}, whose `let` names {}; name one of the two apart",
+                "lithia::types!() generates the type `{name}` for two `node!`s of this module: at {}, whose {} names \
+                 {}, and at {}, whose {} names {}; name one of the two apart",
                 at(*earlier),
+                owner.namer_at(*earlier),
                 names(*earlier),
                 at(*site),
+                owner.namer_at(*site),
                 names(*site)
             ),
             Rival::Item(item) => clash(*site, "declares", *item),
             Rival::Import(item) => clash(*site, "imports", *item),
-            Rival::Route(earlier) => format!(
-                "two sub-graphs of this module take the route `{name}`, at {} and at {}; bind one by another name",
+            Rival::Path(earlier) => format!(
+                "two sub-graphs of this module take the node path `{name}`, at {} and at {}; bind one by another name",
                 at(*earlier),
                 at(*site)
             ),
@@ -217,7 +235,7 @@ pub(crate) fn of_sites(
         let context: Context<'_> = Context { cfgs: &cfgs_of(site), attributes, site: site.position };
         let ident: Ident = Ident::new(&name, Span::call_site());
         let tree: Tree<'_> = Tree { ident: &ident, chain: vec![name.clone()], shown: name.clone(), depth: 0 };
-        let module: TokenStream = define(&layout, &tree, &site.url(), &context, &mut items, &mut impls);
+        let module: TokenStream = define(&layout, &tree, &site.path(), &context, &mut items, &mut impls);
         items.extend(module);
     }
     // Each type is defined in a module of its own and brought in by a glob, so a user's glob import of
@@ -720,7 +738,7 @@ fn hidden(chain: &[String]) -> Ident {
 fn define(
     layout: &Layout,
     tree: &Tree<'_>,
-    route: &str,
+    node_path: &str,
     context: &Context<'_>,
     items: &mut TokenStream,
     impls: &mut TokenStream,
@@ -744,10 +762,10 @@ fn define(
                     Some((outer, _)) => format!("{outer}::{module}::{nested}"),
                     None => format!("{module}::{nested}"),
                 };
-                let inner_route: String = format!("{route}/{}", sub.name.unraw());
+                let inner_path: String = format!("{node_path}.{}", sub.name.unraw());
                 let inner_tree: Tree<'_> =
                     Tree { ident: &inner_ident, chain: inner_chain, shown: inner_shown, depth: depth + 1 };
-                let inner_module: TokenStream = define(inner, &inner_tree, &inner_route, context, items, impls);
+                let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, context, items, impls);
                 // A nested type, its views and its trait are named in its module by re-exports (spec §4.3).
                 for suffix in VIEWS.map(suffix).into_iter().chain([TRAIT_SUFFIX]) {
                     let (hidden, named): (Ident, Ident) = (suffixed(&inner_ident, suffix), suffixed(&nested, suffix));
@@ -841,7 +859,7 @@ fn define(
     let trait_ident: Ident = suffixed(ident, TRAIT_SUFFIX);
     let view_trait: TokenStream = quote!(#types #trait_ident);
     for view in VIEWS {
-        impls.extend(impls_of(layout, view, &path, &view_trait, shown, route, &fields, context));
+        impls.extend(impls_of(layout, view, &path, &view_trait, shown, node_path, &fields, context));
     }
     if reexports.is_empty() {
         return TokenStream::new();
@@ -922,12 +940,13 @@ fn impls_of(
     path: &dyn Fn(View) -> TokenStream,
     view_trait: &TokenStream,
     shown: &str,
-    route: &str,
+    node_path: &str,
     fields: &[Field<'_>],
     context: &Context<'_>,
 ) -> TokenStream {
     let Context { cfgs, site, .. }: &Context<'_> = context;
     let this: TokenStream = path(view);
+    let full: TokenStream = crate::node::full_path(node_path);
     let names: Vec<&Ident> = fields.iter().map(|field: &Field<'_>| &field.sub.name).collect();
     // The values' view names only the sub-nodes it holds: the `pub` ones (spec §4.3).
     let labels: Vec<String> = fields
@@ -958,7 +977,7 @@ fn impls_of(
         #cfgs
         impl ::lithia::Generated for #this {
             const NAME: &'static str = #shown;
-            const URL: &'static str = ::core::concat!(::core::module_path!(), "/", #route);
+            const PATH: &'static str = #full;
             const SITE: &'static str = ::core::concat!(::core::file!(), ":", #line, ":", #column);
             const SUBTLES: &'static [&'static str] = &[#(#labels),*];
         }
@@ -1294,9 +1313,9 @@ fn impls_of(
                 <Self as ::lithia::Generated>::NAME
             }
 
-            /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-            pub fn url(&self) -> &'static str {
-                <Self as ::lithia::Generated>::URL
+            /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+            pub fn path(&self) -> &'static str {
+                <Self as ::lithia::Generated>::PATH
             }
 
             /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
@@ -1420,15 +1439,37 @@ mod tests {
                  it, and this module {verb} `{name}` at src/a.rs:{item}; rename one of the two"
             )
         };
+        let imported = |name: &str, path: &str, item: &str, site: &str, fix: &str| -> String {
+            format!(
+                "`{name}` is a name this module imports, `{path}`, at src/a.rs:{item}, and the `let` of the `node!` at \
+                 src/a.rs:{site} names it: {fix}, or give the `node!` a name of its own, and `lithia::types!()` \
+                 defines its type"
+            )
+        };
         assert_eq!(
             errors_of(source),
             [
                 "`Pos` names two `node!`s of this module, at src/a.rs:8:18 and at src/a.rs:9:18".to_owned(),
-                clash("Taken", "10:20", "declares", "3:8"),
+                clash("Taken", "10:20", "declares the struct", "3:8"),
                 // A leaf its `let` names takes the name as a sub-graph does.
                 "`Pos` names two `node!`s of this module, at src/a.rs:8:18 and at src/a.rs:11:18".to_owned(),
-                clash("Used", "13:19", "imports", "5:13"),
-                clash("Renamed", "14:22", "imports", "5:28"),
+                // An import of the site's own name says which, and how to mend it, a leaf by its handle.
+                imported(
+                    "Used",
+                    "other::Used",
+                    "5:13",
+                    "13:19",
+                    "lithia defines the types of nodes itself, so write the handle in place of `Used`, as \
+                     `let u: SourceNode<u8> = …`",
+                ),
+                imported(
+                    "Renamed",
+                    "other::Point as Renamed",
+                    "5:28",
+                    "14:22",
+                    "lithia defines a sub-graph's type only where its `node!` names it, so make `Renamed` by the \
+                     `node!` that names it and call that",
+                ),
                 "`Rect` at src/a.rs:12:19 holds sub-graphs, whose types go in the module `rect`, and this module \
                  declares `rect` at src/a.rs:21:5"
                     .to_owned(),
@@ -1444,14 +1485,31 @@ mod tests {
     }
 
     #[test]
-    fn a_route_two_sub_graphs_take_is_reported_at_both() {
+    fn a_functions_value_named_by_its_return_type_collides_as_a_lets_does() {
+        let source: &str = "lithia::types!();\n\nstruct Taken;\n\nfn a() -> Taken { node!(1u8) }\n\nfn b() -> Pos { \
+                            node!(x: u32 = 1) }\n\nfn c() -> PosDto { node!(y: u32 = 2) }\n";
+        assert_eq!(
+            errors_of(source),
+            [
+                "lithia::types!() generates the type `Taken` for the `node!` at src/a.rs:5:19, whose function's \
+                 return type names it, and this module declares the struct `Taken` at src/a.rs:3:8; rename one of \
+                 the two",
+                "lithia::types!() generates the type `PosDto` for two `node!`s of this module: at src/a.rs:7:17, whose \
+                 function's return type names `Pos`, and at src/a.rs:9:20, whose function's return type names it; \
+                 name one of the two apart",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_node_path_two_sub_graphs_take_is_reported_at_both() {
         let source: &str = "lithia::types!();\n\nimpl From<u32> for Shop {\n    fn from(n: u32) -> Shop { let stock = node!(a: n); \
                             todo!() }\n}\n\nimpl From<u32> for Shop {\n    fn from(n: u32) -> Shop { let stock = node!(a: n); \
                             todo!() }\n}\n";
         assert_eq!(
             errors_of(source),
-            ["two sub-graphs of this module take the route `Shop/FromU32/from/stock`, at src/a.rs:4:43 and at \
-              src/a.rs:8:43; bind one by another name"]
+            ["two sub-graphs of this module take the node path `<Shop as From<u32>>::from@stock`, at src/a.rs:4:43 \
+              and at src/a.rs:8:43; bind one by another name"]
         );
     }
 

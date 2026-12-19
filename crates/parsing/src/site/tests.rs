@@ -12,8 +12,8 @@ use syn::parse::Parser;
 
 use super::naming::pascal;
 use crate::{
-    Binding, Collision, FileSites, Form, Inferred, Local, LocalKind, Mismatch, Missing, Named, Naming, NodeInput,
-    NotFound, Placement, Position, Rival, Site, Taken, collisions, file_sites, locate, module_sites,
+    Binding, Collision, Declaration, FileSites, Form, Inferred, Local, LocalKind, Mismatch, Missing, Named, Naming,
+    NodeInput, NotFound, Placement, Position, Rival, Site, Taken, collisions, file_sites, locate, module_sites,
 };
 
 /// Where each `needle` in `source` starts, as a macro's span would give it.
@@ -133,7 +133,9 @@ trait Store {
     assert_eq!(names(source), expected);
     let found: Vec<Site> = sites(source);
     assert_eq!(found[2].item, ["Shop", "Default", "default"]);
-    assert_eq!(found[4].url(), "RefShop/FromU32/from/count");
+    // The node path writes the impl in Rust's syntax, as written.
+    assert_eq!(found[4].path(), "<&'a Shop as From<u32>>::from@count");
+    assert_eq!(found[1].path(), "Shop::SHELF@1");
 }
 
 #[test]
@@ -197,8 +199,8 @@ fn unbound_sites_and_repeated_bindings_take_ordinals() {
     let found: Vec<Site> = sites(ORDINALS);
     assert_eq!(found[2].binding, Binding::Let { name: "a".to_owned(), ordinal: 2 });
     assert_eq!(found[3].binding, Binding::Unbound(2));
-    let urls: Vec<String> = found[..4].iter().map(Site::url).collect();
-    assert_eq!(urls, ["make/a", "make/node-1", "make/a-2", "make/node-2"]);
+    let paths: Vec<String> = found[..4].iter().map(Site::path).collect();
+    assert_eq!(paths, ["make@a", "make@1", "make@a-2", "make@2"]);
 }
 
 #[test]
@@ -220,7 +222,7 @@ fn make() {
     let found: Vec<Site> = sites(source);
     assert_eq!(found[0].named.as_deref(), Some("Pos"));
     assert!(found[1..].iter().all(|site: &Site| site.named.is_none()));
-    assert_eq!(found[0].url(), "make/pos");
+    assert_eq!(found[0].path(), "make@pos");
 }
 
 /// Sites in the file's root, in an inline module, and in one inside that, each module with its `types!()`.
@@ -258,8 +260,8 @@ fn inline_modules_make_the_path_and_each_module_has_its_own_sites() {
     let modules: Vec<Vec<String>> = found.iter().map(|site: &Site| site.module.clone()).collect();
     let expected: [Vec<&str>; 4] = [vec![], vec!["store"], vec!["store", "inner"], vec![]];
     assert_eq!(modules, expected);
-    // The route leaves the modules to `module_path!()`, which the expansion puts before it.
-    assert_eq!(found[2].url(), "deep/leaf");
+    // The node path leaves the modules to `module_path!()`, which the expansion puts before it.
+    assert_eq!(found[2].path(), "deep@leaf");
 
     let calls: Vec<Position> = positions(MODULES, "types!");
     assert_eq!(module_names(MODULES, calls[0]), ["RootTop", "AfterTail"]);
@@ -395,7 +397,7 @@ fn names_do_not_change_when_lines_are_inserted_above_or_code_moves() {
     let after: Vec<Site> = sites(&moved);
     assert!(before.iter().zip(&after).all(|(a, b): (&Site, &Site)| a.position != b.position));
     let named = |sites: &[Site]| -> Vec<(String, String)> {
-        sites.iter().map(|site: &Site| (site.url(), site.name())).collect()
+        sites.iter().map(|site: &Site| (site.path(), site.name())).collect()
     };
     assert_eq!(named(&before), named(&after));
 
@@ -540,7 +542,13 @@ fn a() {
     assert_eq!(collisions(source, root.line, root.column), Ok(expected.to_vec()));
     let sites: FileSites = FileSites::parse(source).expect("parses");
     let site: Site = sites.locate(calls[2].line, calls[2].column).expect("a site");
-    let expected: Taken = Taken { name: "PosDto".to_owned(), rival: Rival::Site(calls[1]), by: Some("Pos".to_owned()) };
+    let expected: Taken = Taken {
+        name: "PosDto".to_owned(),
+        rival: Rival::Site(calls[1]),
+        by: Some("Pos".to_owned()),
+        namer: "`let`",
+        declaration: None,
+    };
     assert_eq!(sites.taken(&site), Some(expected));
     let names: Vec<String> = site.type_names();
     assert_eq!(names, ["PosDto", "PosDtoAccessor", "PosDtoSetter", "PosDtoDto", "PosDtoView"]);
@@ -701,10 +709,10 @@ impl Tr for U<V> {
     ];
     assert_eq!(names(source), expected);
     let found: Vec<Site> = sites(source);
-    assert_eq!(found[0].url(), "Shop/FromU32/from/stock");
-    assert_eq!(found[2].url(), "ShopU32/new/stock");
-    // All-capital spellings are made PascalCase once, so the URL shows what the name does.
-    assert_eq!(found[8].url(), "Uv/Tr/f/x");
+    // The node path writes the impls in Rust's syntax, as written, which keeps them apart as Rust does.
+    assert_eq!(found[0].path(), "<Shop as From<u32>>::from@stock");
+    assert_eq!(found[2].path(), "<Shop<u32>>::new@stock");
+    assert_eq!(found[8].path(), "<U<V> as Tr>::f@x");
     let root: Position = first(source, "types!");
     assert_eq!(collisions(source, root.line, root.column), Ok(Vec::new()), "impls that coexist name apart");
 
@@ -715,7 +723,7 @@ impl Tr for U<V> {
     let calls: Vec<Position> = positions(&twice, "node!");
     let found: Vec<Collision> = collisions(&twice, root.line, root.column).expect("a types!() call");
     let expected: Collision =
-        Collision { name: "Shop/FromU32/from/stock".to_owned(), site: calls[9], rival: Rival::Route(calls[0]) };
+        Collision { name: "<Shop as From<u32>>::from@stock".to_owned(), site: calls[9], rival: Rival::Path(calls[0]) };
     assert_eq!(found, [expected]);
 }
 
@@ -747,9 +755,9 @@ fn a_call_is_named_by_its_site_or_falls_back() {
     fs::write(&path, source).expect("written");
     let at: Position = first(source, "node!");
     let named: Naming = Naming::of_call(Some(&path), at.line, at.column, "x : 0 , y : 1").expect("unnamed");
-    assert_eq!(named, Naming { name: "MakePos".to_owned(), route: "make/pos".to_owned(), named: None });
+    assert_eq!(named, Naming { name: "MakePos".to_owned(), path: "make@pos".to_owned(), named: None });
 
-    // Lines inserted above move the call, not its name or route.
+    // Lines inserted above move the call, not its name or node path.
     let moved: String = format!("// one\n// two\n\nfn before() {{}}\n{source}");
     fs::write(&path, &moved).expect("written");
     touch(&path, 2_000_000);
@@ -759,7 +767,7 @@ fn a_call_is_named_by_its_site_or_falls_back() {
 
     // Tokens that differ, a position without a call, an unread file and no file at all fall back.
     let fallback: Naming = Naming::fallback(moved_at.line, moved_at.column);
-    assert_eq!(fallback, Naming { name: "NodeL7C19".to_owned(), route: "_/NodeL7C19".to_owned(), named: None });
+    assert_eq!(fallback, Naming { name: "NodeL7C19".to_owned(), path: "@L7C19".to_owned(), named: None });
     assert_eq!(Naming::of_call(Some(&path), moved_at.line, moved_at.column, "x: 0, y: 2"), Ok(fallback.clone()));
     assert_eq!(Naming::of_call(Some(&path), 1, 1, "x: 0, y: 1"), Ok(Naming::fallback(1, 1)));
     assert_eq!(Naming::of_call(Some(&scratch.0.join("absent.rs")), 3, 9, "1"), Ok(Naming::fallback(3, 9)));
@@ -796,11 +804,13 @@ mod bare {
             Naming::of_call(Some(&path), calls[at].line, calls[at].column, tokens).expect("tokens alike");
         naming.named.map(|named: Named| Named { fields: Vec::new(), ..named })
     };
-    let expect = |name: &str, declared: bool, taken: Option<(Rival, Option<&str>)>| -> Option<Named> {
+    let expect = |name: &str, bound: &str, declared: bool, taken: Option<(Rival, Option<&str>)>| -> Option<Named> {
         let taken: Option<Taken> = taken.map(|(rival, by): (Rival, Option<&str>)| Taken {
             name: name.to_owned(),
             rival,
             by: by.map(str::to_owned),
+            namer: "`let`",
+            declaration: matches!(rival, Rival::Item(_)).then_some(Declaration::Item("struct")),
         });
         Some(Named {
             name: name.to_owned(),
@@ -809,15 +819,19 @@ mod bare {
             taken,
             fields: Vec::new(),
             differs: None,
+            namer: "`let`",
+            bound: Some(bound.to_owned()),
+            handle: None,
         })
     };
-    assert_eq!(named(0, "x: u32 = 0"), expect("Pos", true, None));
-    assert_eq!(named(1, "y: u32 = 1"), expect("Pos", true, Some((Rival::Site(calls[0]), Some("Pos")))));
-    assert_eq!(named(2, "z: u32 = 2"), expect("Taken", true, Some((Rival::Item(first(source, "Taken;")), None))));
-    assert_eq!(named(3, "x: u32 = 0"), expect("Pos", false, None));
+    assert_eq!(named(0, "x: u32 = 0"), expect("Pos", "pos", true, None));
+    assert_eq!(named(1, "y: u32 = 1"), expect("Pos", "again", true, Some((Rival::Site(calls[0]), Some("Pos")))));
+    let item: Option<(Rival, Option<&str>)> = Some((Rival::Item(first(source, "Taken;")), None));
+    assert_eq!(named(2, "z: u32 = 2"), expect("Taken", "item", true, item));
+    assert_eq!(named(3, "x: u32 = 0"), expect("Pos", "pos", false, None));
     // A named site whose tokens differ is refused rather than built unnamed, which its `let` would refuse.
     let differ: Result<Naming, Mismatch> = Naming::of_call(Some(&path), calls[0].line, calls[0].column, "x: u32 = 9");
-    assert_eq!(differ, Err(Mismatch { name: "Pos".to_owned(), in_macro: None }));
+    assert_eq!(differ, Err(Mismatch { name: "Pos".to_owned(), in_macro: None, returned: false }));
     let found: Vec<Site> = sites("fn f() { let a = node!(1); let b = node!(x: 1); let c = node!(|a| (o) { }); }");
     let graphs: Vec<bool> = found.iter().map(|site: &Site| site.sub_graph).collect();
     assert_eq!(graphs, [false, true, true]);
@@ -835,16 +849,16 @@ fn a_leaf_is_named_by_its_site_and_typed_only_where_its_let_names_it() {
         Naming::of_leaf(Some(&path), calls[at].line, calls[at].column, tokens).expect("no macro writes it")
     };
     let bar: Naming = leaf(0, "5u32");
-    assert_eq!((bar.name.as_str(), bar.route.as_str()), ("Bar", "make/a"));
+    assert_eq!((bar.name.as_str(), bar.path.as_str()), ("Bar", "make@a"));
     let named: Named = bar.named.expect("named");
     assert_eq!((named.name.as_str(), named.declared, named.taken), ("Bar", true, None));
     let fields: Vec<(usize, Option<String>)> =
         named.fields.iter().map(|leaf: &Inferred| (leaf.path.len(), leaf.ty.clone())).collect();
     assert_eq!(fields, [(0, Some("u32".to_owned()))]);
     // An unnamed leaf is named as a sub-graph would be, by its binding or its ordinal, and has no type.
-    let name = |naming: Naming| -> (String, String, bool) { (naming.name, naming.route, naming.named.is_some()) };
-    assert_eq!(name(leaf(1, "6u32")), ("MakeB".to_owned(), "make/b".to_owned(), false));
-    assert_eq!(name(leaf(2, "7u8")), ("MakeNode1".to_owned(), "make/node-1".to_owned(), false));
+    let name = |naming: Naming| -> (String, String, bool) { (naming.name, naming.path, naming.named.is_some()) };
+    assert_eq!(name(leaf(1, "6u32")), ("MakeB".to_owned(), "make@b".to_owned(), false));
+    assert_eq!(name(leaf(2, "7u8")), ("MakeNode1".to_owned(), "make@1".to_owned(), false));
     // Tokens that differ and no file fall back as any call does.
     assert_eq!(leaf(0, "7u32"), Naming::fallback(calls[0].line, calls[0].column));
     assert_eq!(
@@ -886,10 +900,9 @@ fn d() {
 "#;
     // Alternatives under `cfg(unix)` and `cfg(not(unix))` take one ordinal, so a name is the same on
     // every platform; a site built with both takes the next.
-    let urls: Vec<String> = sites(source).iter().map(Site::url).collect();
-    let expected: [&str; 9] =
-        ["make/a", "make/a", "make/a-2", "make/b", "make/b-2", "make/node-1", "make/node-1", "c/p", "d/q"];
-    assert_eq!(urls, expected);
+    let paths: Vec<String> = sites(source).iter().map(Site::path).collect();
+    let expected: [&str; 9] = ["make@a", "make@a", "make@a-2", "make@b", "make@b-2", "make@1", "make@1", "c@p", "d@q"];
+    assert_eq!(paths, expected);
     // `cfg(unix)` and `cfg(test)` are no alternatives: both may be built, and then `Pos` names two sub-graphs.
     let calls: Vec<Position> = positions(source, "node!");
     let root: Position = first(source, "types!");
@@ -898,7 +911,7 @@ fn d() {
 }
 
 #[test]
-fn unnamed_sites_collide_by_route_and_named_ones_by_name() {
+fn unnamed_sites_collide_by_node_path_and_named_ones_by_name() {
     let source: &str = r#"
 types!();
 
@@ -909,13 +922,13 @@ fn g() { takes(node!(a: 6)); let node1 = node!(a: 7); }
 trait T { fn f() { let x = node!(a: 8); } }
 fn t_f() { let x = node!(a: 9); }
 "#;
-    // Each pair joins to one PascalCase name, where Rust would keep their items apart; their routes differ.
+    // Each pair joins to one PascalCase name, where Rust would keep their items apart; their node paths differ.
     let found: Vec<Site> = sites(source);
     let names: Vec<String> = found.iter().map(Site::name).collect();
     let pairs: [(usize, usize); 4] = [(0, 1), (3, 4), (5, 6), (7, 8)];
     for (a, b) in pairs {
         assert_eq!(names[a], names[b]);
-        assert_ne!(found[a].url(), found[b].url());
+        assert_ne!(found[a].path(), found[b].path());
     }
     let root: Position = first(source, "types!");
     assert_eq!(collisions(source, root.line, root.column), Ok(Vec::new()));

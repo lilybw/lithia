@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Where a node was created, and the name and URL of that place (spec §4.3).
+//! Where a node was created, and the name and node path of that place (spec §4.3).
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -28,8 +28,8 @@ pub struct Site {
     pub tokens: &'static str,
     /// The call's stable name, from where it stands in its file: `MakeStoreTodos` for `let todos` in `fn make_store`.
     pub name: &'static str,
-    /// `module`, then the item path and binding, joined with `/`, as `Generated::URL`: `app::store/make_store/todos`.
-    pub url: &'static str,
+    /// The node path: lithia's variant of a URL for nodes, as `Generated::PATH`, `app::store::make_store@todos`.
+    pub path: &'static str,
     /// Nodes from this site that support holds, for the pile-up warning (spec §12).
     pub(crate) held: &'static dyn Held,
 }
@@ -80,10 +80,10 @@ impl Site {
         function: fn() -> &'static str,
         tokens: &'static str,
         name: &'static str,
-        url: &'static str,
+        path: &'static str,
         held: &'static SiteCounter,
     ) -> Site {
-        Site { file, line, column, module, function, tokens, name, url, held }
+        Site { file, line, column, module, function, tokens, name, path, held }
     }
 }
 
@@ -97,17 +97,17 @@ impl fmt::Debug for Site {
             .field("function", &(self.function)())
             .field("tokens", &self.tokens)
             .field("name", &self.name)
-            .field("url", &self.url)
+            .field("path", &self.path)
             .finish()
     }
 }
 
-/// Two sites are equal where their calls are: the same file, line, column, name and URL (spec §3.4).
+/// Two sites are equal where their calls are: the same file, line, column, name and node path (spec §3.4).
 /// `let mut runs: HashMap<Site, u32> = HashMap::new(); *runs.entry(failure.site).or_default() += 1;`
 impl PartialEq for Site {
     fn eq(&self, other: &Site) -> bool {
-        (self.file, self.line, self.column, self.name, self.url)
-            == (other.file, other.line, other.column, other.name, other.url)
+        (self.file, self.line, self.column, self.name, self.path)
+            == (other.file, other.line, other.column, other.name, other.path)
     }
 }
 
@@ -116,7 +116,7 @@ impl Eq for Site {}
 /// Hashes the fields equality compares.
 impl Hash for Site {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        (self.file, self.line, self.column, self.name, self.url).hash(state);
+        (self.file, self.line, self.column, self.name, self.path).hash(state);
     }
 }
 
@@ -151,23 +151,23 @@ mod tests {
     static FIRST: SiteCounter = SiteCounter::new();
     static SECOND: SiteCounter = SiteCounter::new();
 
-    fn site(file: &'static str, at: (u32, u32), name: &'static str, url: &'static str) -> Site {
-        Site::__new(file, at.0, at.1, "app", one, "", name, url, &FIRST)
+    fn site(file: &'static str, at: (u32, u32), name: &'static str, path: &'static str) -> Site {
+        Site::__new(file, at.0, at.1, "app", one, "", name, path, &FIRST)
     }
 
     #[test]
     fn sites_are_equal_where_their_calls_are_whatever_their_function_and_count() {
         use std::hash::BuildHasher;
-        let here: Site = site("src/a.rs", (3, 5), "RunCount", "app/run/count");
+        let here: Site = site("src/a.rs", (3, 5), "RunCount", "app::run@count");
         let again: Site = Site { function: two, tokens: "0", module: "other", held: &SECOND, ..here };
         let state: std::collections::hash_map::RandomState = std::collections::hash_map::RandomState::new();
         assert!(here == again && state.hash_one(here) == state.hash_one(again));
         let others: [Site; 5] = [
-            site("src/b.rs", (3, 5), "RunCount", "app/run/count"),
-            site("src/a.rs", (4, 5), "RunCount", "app/run/count"),
-            site("src/a.rs", (3, 6), "RunCount", "app/run/count"),
-            site("src/a.rs", (3, 5), "RunTotal", "app/run/count"),
-            site("src/a.rs", (3, 5), "RunCount", "app/run/total"),
+            site("src/b.rs", (3, 5), "RunCount", "app::run@count"),
+            site("src/a.rs", (4, 5), "RunCount", "app::run@count"),
+            site("src/a.rs", (3, 6), "RunCount", "app::run@count"),
+            site("src/a.rs", (3, 5), "RunTotal", "app::run@count"),
+            site("src/a.rs", (3, 5), "RunCount", "app::run@total"),
         ];
         assert!(others.iter().all(|other: &Site| *other != here));
     }

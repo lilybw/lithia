@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Named sub-graph and leaf types across real modules: each module's `types!()` defines the types its
-//! `let`s name, which other modules write in signatures, with their views `PosAccessor`, `PosSetter` and
+//! `let`s and its functions' return types name, which other modules write in signatures, with their views `PosAccessor`, `PosSetter` and
 //! `PosDto` and their trait `PosView`; a named sub-graph does what an unnamed one does, a named leaf is its
 //! handle's type, and a field given by name holds what its binding says, a clone of the handle where it is
 //! given a reference (spec §3.7, §4.3).
@@ -16,6 +16,7 @@ mod included;
 mod inferred;
 mod leaves;
 mod library;
+mod returned;
 mod runtime;
 mod shapes;
 
@@ -66,8 +67,8 @@ async fn derives_given_for_the_values_view_hold_there() {
 }
 
 /// `Generated`'s constants, read through a bound.
-fn route<G: Generated>(_: &G) -> &'static str {
-    G::URL
+fn node_path<G: Generated>(_: &G) -> &'static str {
+    G::PATH
 }
 
 #[lithia::test]
@@ -109,8 +110,8 @@ async fn the_values_view_holds_each_pub_sub_nodes_value() {
     assert_eq!(made.subtles(), ["open", "kept", "shared", "up", "inner"]);
     assert_eq!(TypeId::of::<leaves::BarDto>(), TypeId::of::<u32>());
     assert_eq!(
-        (<PosDto as Generated>::NAME, <PosDto as Generated>::URL),
-        (<Pos as Generated>::NAME, <Pos as Generated>::URL)
+        (<PosDto as Generated>::NAME, <PosDto as Generated>::PATH),
+        (<Pos as Generated>::NAME, <Pos as Generated>::PATH)
     );
     // A named leaf's aliases are its handle's views and its value.
     let aliases: [TypeId; 4] = [
@@ -184,29 +185,29 @@ async fn a_named_types_trait_reaches_each_pub_sub_node_of_every_view() {
     assert_eq!((*w.get(), *size_w(&rect.accessor()).get(), *size_w(&dto)), (3, 3, 3));
 }
 
-/// The site a node's failure carries, once its body has panicked: its name and URL.
+/// The site a node's failure carries, once its body has panicked: its name and node path.
 fn failed_at(node: &impl Readable) -> (&'static str, &'static str) {
     match lithia::status(node) {
-        Status::Failed(failure) => (failure.site.name, failure.site.url),
+        Status::Failed(failure) => (failure.site.name, failure.site.path),
         other => panic!("the body panicked, yet the node is {other:?}"),
     }
 }
 
 #[lithia::test]
-async fn a_named_sites_url_is_its_types() {
+async fn a_named_sites_node_path_is_its_types() {
     let n: SourceNode<u32> = node!(1);
     let (failing, held, leafy): (runtime::Failing, runtime::Held, runtime::Leafy) = runtime::failing(&n);
     lithia::flush().await;
-    // A named sub-graph's host-node and a nested type's carry their types' names and URLs.
+    // A named sub-graph's host-node and a nested type's carry their types' names and node paths.
     let types: [(&str, &str); 2] = [
-        (<runtime::Failing as Generated>::NAME, <runtime::Failing as Generated>::URL),
-        (held.inner.name(), held.inner.url()),
+        (<runtime::Failing as Generated>::NAME, <runtime::Failing as Generated>::PATH),
+        (held.inner.name(), held.inner.path()),
     ];
     assert_eq!([failed_at(&failing), failed_at(&held.inner)], types);
     assert_eq!(types[1].0, "held::Inner");
-    // A field's node takes its outer's name and URL with its field's, and a named leaf its type's name.
-    assert_eq!(failed_at(&held.x), ("HeldX", &*format!("{}/x", held.url())));
-    assert_eq!(failed_at(&leafy), ("Leafy", "named_types::runtime/failing/leafy"));
+    // A field's node takes its outer's name and node path with its field's, and a named leaf its type's name.
+    assert_eq!(failed_at(&held.x), ("HeldX", &*format!("{}.x", held.path())));
+    assert_eq!(failed_at(&leafy), ("Leafy", "named_types::runtime::failing@leafy"));
 }
 
 #[lithia::test]
@@ -242,11 +243,11 @@ async fn a_named_type_has_its_host_nodes_operations() {
 }
 
 #[lithia::test]
-async fn a_named_type_tells_its_name_route_and_sub_nodes() {
+async fn a_named_type_tells_its_name_node_path_and_sub_nodes() {
     let pos: Pos = shapes::pos(1);
     assert_eq!(pos.name(), "Pos");
-    assert!(pos.url().ends_with("named_types::shapes/pos/pos"), "{}", pos.url());
-    assert_eq!(route(&pos), pos.url());
+    assert_eq!(pos.path(), "named_types::shapes::pos@pos");
+    assert_eq!(node_path(&pos), pos.path());
     assert_eq!(pos.subtles(), ["x", "y", "seen", "hidden"]);
     assert_eq!(<PosDto as Generated>::SUBTLES, ["x", "y", "seen"]);
     assert!(pos.site().contains("shapes.rs:"), "{}", pos.site());
@@ -257,7 +258,7 @@ async fn a_named_type_tells_its_name_route_and_sub_nodes() {
     lithia::flush().await;
     assert_eq!(rect.subtles(), ["w", "size", "label"]);
     assert_eq!((rect.size.name(), rect.label.name()), ("rect::Size", "rect::Label"));
-    assert!(rect.size.url().ends_with("shapes/rect/rect/size"), "{}", rect.size.url());
+    assert_eq!(rect.size.path(), "named_types::shapes::rect@rect.size");
     assert_eq!(
         (*rect.size.h.get(), (*rect.label.get()).clone(), (*rect.label.upper.get()).clone()),
         (4, shapes::Label("w2".to_owned()), "W2".to_owned())
@@ -277,21 +278,21 @@ async fn a_named_type_tells_its_name_route_and_sub_nodes() {
     assert_eq!(shapes::spelled_fields(), (shapes::Label("a".to_owned()), shapes::inner::Own(2)));
     let point: shapes::inner::Point = shapes::inner::point();
     assert_eq!((point.name(), *point.a.get()), ("Point", 1));
-    assert!(point.url().ends_with("shapes::inner/point/point"), "{}", point.url());
+    assert_eq!(point.path(), "named_types::shapes::inner::point@point");
 }
 
 #[lithia::test]
 async fn code_generic_over_generated_takes_a_named_sub_graph_and_an_unnamed_one_alike() {
     let named: Pos = shapes::pos(1);
     let unnamed = node!(x: 1u32, y: 2u32);
-    // The same caller, `route`, for both; an unnamed sub-graph answers by its struct's constants.
-    assert!(route(&named).ends_with("shapes/pos/pos"), "{}", route(&named));
-    assert!(
-        route(&unnamed)
-            .ends_with("/code_generic_over_generated_takes_a_named_sub_graph_and_an_unnamed_one_alike/unnamed")
+    // The same caller, `node_path`, for both; an unnamed sub-graph answers by its struct's constants.
+    assert_eq!(node_path(&named), "named_types::shapes::pos@pos");
+    assert_eq!(
+        node_path(&unnamed),
+        "named_types::code_generic_over_generated_takes_a_named_sub_graph_and_an_unnamed_one_alike@unnamed"
     );
-    assert_eq!(route(&unnamed.accessor()), route(&unnamed));
-    assert_eq!(route(&named.accessor()), route(&named));
+    assert_eq!(node_path(&unnamed.accessor()), node_path(&unnamed));
+    assert_eq!(node_path(&named.accessor()), node_path(&named));
 }
 
 #[lithia::test]
@@ -409,10 +410,39 @@ async fn one_named_let_over_several_node_calls_builds_one_type() {
     assert_eq!((*wide.w.get(), *narrow.w.get(), *high.get(), *low.get()), (10, 1, 9, 1));
     let heights: Vec<u32> = choices.iter().map(|choice: &branches::Choice| *choice.h.get()).collect();
     assert_eq!(heights, [3, 6, 10]);
-    // Every branch is the one site its `let` names: one name, one route.
-    assert_eq!((route(&wide), route(&narrow)), ("named_types::branches/pick/pick", "named_types::branches/pick/pick"));
-    let routes: Vec<&str> = choices.iter().map(route).collect();
-    assert_eq!(routes, ["named_types::branches/choose/choice"; 3]);
+    // Every branch is the one site its `let` names: one name, one node path.
+    let pick: &str = "named_types::branches::pick@pick";
+    assert_eq!((node_path(&wide), node_path(&narrow)), (pick, pick));
+    let paths: Vec<&str> = choices.iter().map(node_path).collect();
+    assert_eq!(paths, ["named_types::branches::choose@choice"; 3]);
+}
+
+#[lithia::test]
+async fn a_functions_value_is_named_by_its_return_type() {
+    let (wide, narrow): (returned::Spot, returned::Spot) = (returned::spot(true), returned::spot(false));
+    let tally: returned::Tally = returned::tally(4);
+    let shelf: returned::Shelf = returned::Shop.shelf();
+    let (now, later): (returned::Open, returned::Open) = (returned::Shop::open(true), returned::Shop::open(false));
+    lithia::flush().await;
+    assert_eq!((*wide.h.get(), *narrow.h.get(), *tally.get(), *shelf.items.get()), (11, 2, 4, 3));
+    assert_eq!((*now.get(), *later.get()), (true, false));
+    let _: (returned::SpotAccessor, returned::ShelfDto) = (wide.accessor(), returned::ShelfDto { items: 3 });
+    assert_eq!(TypeId::of::<returned::Tally>(), TypeId::of::<SourceNode<u64>>());
+    assert_eq!(TypeId::of::<returned::OpenDto>(), TypeId::of::<bool>());
+    // A function's `return`s and its tail are one site, its node path `@return`.
+    let spot: &str = "named_types::returned::spot@return";
+    assert_eq!((node_path(&wide), node_path(&narrow)), (spot, spot));
+    assert_eq!((wide.name(), node_path(&shelf)), ("Spot", "named_types::returned::Shop::shelf@return"));
+}
+
+#[lithia::test]
+async fn a_field_written_as_a_node_is_named_by_its_outer_and_its_field() {
+    let n: SourceNode<u32> = node!(1);
+    let probe: returned::Probe = returned::probe(&n);
+    lithia::flush().await;
+    let path: &str = "named_types::returned::probe@return";
+    assert_eq!(failed_at(&probe.x), ("ProbeX", &*format!("{path}.x")));
+    assert_eq!(failed_at(&probe.size.w), ("probe::SizeW", &*format!("{path}.size.w")));
 }
 
 #[lithia::test]
@@ -441,8 +471,8 @@ async fn named_types_live_in_collections_tasks_and_threads() {
 
     let rows: Vec<runtime::Row> = runtime::rows(3);
     lithia::flush().await;
-    let routes: Vec<&str> = rows.iter().map(route).collect();
-    assert_eq!(routes, ["named_types::runtime/rows/row"; 3]);
+    let paths: Vec<&str> = rows.iter().map(node_path).collect();
+    assert_eq!(paths, ["named_types::runtime::rows@row"; 3]);
     let map: HashMap<String, runtime::Row> =
         rows.into_iter().map(|row: runtime::Row| (format!("r{}", row.x.get()), row)).collect();
     assert_eq!(*map["r2"].y.get(), 20);
@@ -482,7 +512,7 @@ async fn types_nested_three_deep_are_written_by_their_paths() {
     assert_eq!(deepest(&outer.mid.inner), 8);
     let names: [&str; 4] = [outer.name(), outer.mid.name(), outer.mid.inner.name(), outer.mid.split.name()];
     assert_eq!(names, ["Outer", "outer::Mid", "outer::mid::Inner", "outer::mid::Split"]);
-    assert_eq!(outer.mid.inner.url(), "named_types::runtime/tree/outer/mid/inner");
+    assert_eq!(outer.mid.inner.path(), "named_types::runtime::tree@outer.mid.inner");
 }
 
 #[lithia::test]

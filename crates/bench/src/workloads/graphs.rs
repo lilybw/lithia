@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A node holding `source + k`.
-pub fn follow(source: &SourceNode<u64>, k: u64) -> Node {
+pub fn follow(source: &SourceNode<u64>, k: u64) -> DerivedNode<u64> {
     node!(|source| *source.get() + *k)
 }
 
 /// A node holding `source`'s value.
-pub fn copy(source: &SourceNode<u64>) -> Node {
+pub fn copy(source: &SourceNode<u64>) -> DerivedNode<u64> {
     node!(|source| *source.get())
 }
 
@@ -76,7 +76,7 @@ impl Chain {
 
 /// One diamond below `a`, a source or a node, as in `diamond(&source)`: `b = a + 1`, `c = 2a`, and the
 /// returned `b + c`.
-pub fn diamond<A: Readable<Value = u64> + Clone + Send + Sync + 'static>(a: &A) -> Node {
+pub fn diamond<A: Readable<Value = u64> + Clone + Send + Sync + 'static>(a: &A) -> DerivedNode<u64> {
     let b: DerivedNode<u64> = node!(|a| a.get().wrapping_add(1));
     let c: DerivedNode<u64> = node!(|a| a.get().wrapping_mul(2));
     node!(|b, c| b.get().wrapping_add(*c.get()))
@@ -110,7 +110,7 @@ pub fn tree(sources: &[SourceNode<u64>]) -> Node {
 }
 
 /// A node reading `source` whose value no write changes (`cases::cut`), so nothing below it reruns.
-pub fn cut(source: &SourceNode<u64>) -> Node {
+pub fn cut(source: &SourceNode<u64>) -> DerivedNode<u64> {
     node!(|source| cases::cut(*source.get()))
 }
 

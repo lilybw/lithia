@@ -15,7 +15,8 @@ pub(super) fn site(tokens: &str, naming: &Naming) -> TokenStream {
         Some((end, _)) => format!("{}…", tokens[..end].trim_end()),
         None => tokens.to_string(),
     };
-    let Naming { name, route, .. }: &Naming = naming;
+    let Naming { name, path, .. }: &Naming = naming;
+    let path: TokenStream = super::full_path(path);
     quote! {
         fn __lithia_scope() {}
         fn __lithia_path() -> &'static str {
@@ -30,7 +31,7 @@ pub(super) fn site(tokens: &str, naming: &Naming) -> TokenStream {
             __lithia_path,
             if ::core::cfg!(debug_assertions) { #start } else { "" },
             #name,
-            ::core::concat!(::core::module_path!(), "/", #route),
+            #path,
             &__LITHIA_HELD,
         );
     }

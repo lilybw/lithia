@@ -8,7 +8,7 @@ use super::*;
 pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
 
 /// Options left out of the documented list: `__layer` for crates built on lithia, and `__type` and
-/// `__name`, the named type or the name and route of a nested sub-graph, which its outer `node!` gives it (spec §4.3).
+/// `__name`, the named type or the name and node path of a nested sub-graph, which its outer `node!` gives it (spec §4.3).
 const HIDDEN: &[&str] = &["__layer", "__type", "__name"];
 
 /// Validated options, as token streams ready for the expansion.
@@ -25,7 +25,7 @@ pub(super) struct Resolved {
     pub(super) layer: Option<Expr>,
     /// The named type a nested sub-graph builds, as its path from the call's module (spec §4.3).
     pub(super) named: Option<syn::Path>,
-    /// The name and route of a nested sub-graph of an unnamed one, its outer's with its field's (spec §4.3).
+    /// The name and node path of a nested sub-graph of an unnamed one, its outer's with its field's (spec §4.3).
     pub(super) naming: Option<Naming>,
 }
 
@@ -157,9 +157,9 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                 Expr::Path(path) if path.qself.is_none() => named = Some(path.path.clone()),
                 _ => combine(&mut errors, syn::Error::new_spanned(value, "`__type` takes a type's path")),
             },
-            "__name" => match name_and_route(value) {
+            "__name" => match name_and_path(value) {
                 Some(given) => naming = Some(given),
-                None => combine(&mut errors, syn::Error::new_spanned(value, "`__name` takes a name and a route")),
+                None => combine(&mut errors, syn::Error::new_spanned(value, "`__name` takes a name and a node path")),
             },
             "key" => match KeyArg::parse(value) {
                 Ok(parsed) => key = Some(parsed),
@@ -183,8 +183,8 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     }
 }
 
-/// The naming `__name: ("Name", "route")` gives.
-fn name_and_route(value: &Expr) -> Option<Naming> {
+/// The naming `__name: ("Name", "make@pos.size")` gives.
+fn name_and_path(value: &Expr) -> Option<Naming> {
     let Expr::Tuple(pair) = value else { return None };
     let text = |expr: &Expr| -> Option<String> {
         match expr {
@@ -193,7 +193,7 @@ fn name_and_route(value: &Expr) -> Option<Naming> {
         }
     };
     match pair.elems.iter().collect::<Vec<&Expr>>().as_slice() {
-        [name, route] => Some(Naming { name: text(name)?, route: text(route)?, named: None }),
+        [name, path] => Some(Naming { name: text(name)?, path: text(path)?, named: None }),
         _ => None,
     }
 }

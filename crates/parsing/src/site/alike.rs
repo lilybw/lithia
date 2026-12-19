@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Whether the `node!`s one named `let` takes, as the branches of `let p: Pos = if c { node!(…) } else
-//! { node!(…) }`, make one type: the same fields and outputs, of the same types and roles, and the same host
-//! type (spec §4.3).
+//! { node!(…) }`, or one function returns, make one type: the same fields and outputs, of the same types and
+//! roles, and the same host type (spec §4.3).
 
 use quote::ToTokens;
 use syn::ext::IdentExt;
 
-use super::{Inferred, Site};
+use super::{Binding, Inferred, Site};
 use crate::{Handle, Layout, NodeInput, Role, Sub};
 
 /// The first way `site` makes another type than `head`, the earlier site of its `let`, naming both; `None` where
@@ -25,9 +25,14 @@ pub(super) fn difference(head: &Site, site: &Site) -> Option<String> {
         leaves(head, site)?
     };
     let (h, s) = (head.position, site.position);
+    // The values a function returns are of its one return type, so only making them alike mends them.
+    let (values, fix): (&str, &str) = match head.binding {
+        Binding::Returned => ("the values one function may return", "make them alike"),
+        _ => ("the values one `let` may take", "make them alike, or bind them by `let`s that name two types"),
+    };
     Some(format!(
-        "`{name}` names the `node!`s at line {}, column {} and at line {}, column {}, the values one `let` may take, \
-         which make one type, but they differ: {why}; make them alike, or bind them by `let`s that name two types",
+        "`{name}` names the `node!`s at line {}, column {} and at line {}, column {}, {values}, which make one type, \
+         but they differ: {why}; {fix}",
         h.line, h.column, s.line, s.column
     ))
 }

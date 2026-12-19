@@ -137,13 +137,13 @@ impl<N: View, F: SubViews> View for SubGraph<N, F> {
     }
 }
 
-/// What `node!`, or `types!()` for a named type, tells of a sub-graph's struct: its name, route, call and sub-nodes.
-/// `fn route<G: Generated>(_: &G) -> &'static str { G::URL }` reads it for any sub-graph's sub-nodes (spec §4.3).
+/// What `node!`, or `types!()` for a named type, tells of a sub-graph's struct: its name, node path, call and subtles.
+/// `fn path<G: Generated>(_: &G) -> &'static str { G::PATH }` reads it for any sub-graph (spec §4.3).
 pub trait Generated {
     /// The struct's stable name, from where its call stands: `MakeStorePos` for `let pos` in `fn make_store`.
     const NAME: &'static str;
-    /// `module_path!()`, the item path and the binding, joined with `/`: `app::store/make_store/pos`.
-    const URL: &'static str;
+    /// The node path: lithia's variant of a URL for nodes, as `app::store::make_store@pos.size.w`.
+    const PATH: &'static str;
     /// Where the call is written, `file:line:column`; it moves with the code, so it is for messages only.
     const SITE: &'static str;
     /// The names of the subtles, the sub-graph's sub-nodes, in the order they are declared.
@@ -151,10 +151,10 @@ pub trait Generated {
 }
 
 /// A sub-graph tells what its struct does, so code generic over `Generated` takes a named sub-graph and
-/// an unnamed one alike: `route(&node!(w: 2u32))` and `route(&pos)` (spec §4.3).
+/// an unnamed one alike: `path(&node!(w: 2u32))` and `path(&pos)` (spec §4.3).
 impl<N, F: Generated> Generated for SubGraph<N, F> {
     const NAME: &'static str = F::NAME;
-    const URL: &'static str = F::URL;
+    const PATH: &'static str = F::PATH;
     const SITE: &'static str = F::SITE;
     const SUBTLES: &'static [&'static str] = F::SUBTLES;
 }
@@ -260,9 +260,9 @@ impl<N, F: Generated> SubGraph<N, F> {
         F::NAME
     }
 
-    /// The sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        F::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        F::PATH
     }
 
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.

@@ -496,9 +496,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N10", "Unnamed sites compared by their PascalCase names, which collide where Rust's items do not",
         "crates/parsing/src/site/naming.rs",
-        "let routes: Vec<String> = sites.iter().map(|site: &&Site| site.url()).collect();",
-        "let routes: Vec<String> = sites.iter().map(|site: &&Site| site.name()).collect();",
-        "parsing", "unnamed_sites_collide_by_route_and_named_ones_by_name",
+        "let paths: Vec<String> = sites.iter().map(|site: &&Site| site.path()).collect();",
+        "let paths: Vec<String> = sites.iter().map(|site: &&Site| site.name()).collect();",
+        "parsing", "unnamed_sites_collide_by_node_path_and_named_ones_by_name",
     ),
     Mutation(
         "N11", "A file's sites kept whatever its content, so an edit within the clock's resolution goes unseen",
@@ -537,15 +537,15 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N16", "An unnamed sub-graph's `Generated` constants not its struct's",
         "crates/lithia/src/sub_graph.rs",
-        "    const URL: &'static str = F::URL;\n",
-        "    const URL: &'static str = F::NAME;\n",
+        "    const PATH: &'static str = F::PATH;\n",
+        "    const PATH: &'static str = F::NAME;\n",
         "named", "code_generic_over_generated_takes_a_named_sub_graph_and_an_unnamed_one_alike",
     ),
     Mutation(
-        "N17", "A field's sub-graph in an unnamed one not given its outer's route", "crates/macro/src/node/hosted.rs",
-        "let field_route: String = format!(\"{route}/{field_name}\");",
-        "let field_route: String = format!(\"_/{field_name}\");",
-        "macro", "a_fields_sub_graph_takes_its_outers_name_and_route",
+        "N17", "A field's sub-graph in an unnamed one not given its outer's node path", "crates/macro/src/node/hosted.rs",
+        "let field_path: String = format!(\"{path}.{field_name}\");",
+        "let field_path: String = format!(\"@{field_name}\");",
+        "macro", "a_fields_sub_graph_takes_its_outers_name_and_node_path",
     ),
     Mutation(
         "N18", "The first binding of a name before its use taken, so a `let` does not shadow the one before it",
@@ -632,8 +632,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N30", "A leaf its `let` names taking no name, so an item or import of its name is hidden, not reported",
         "crates/parsing/src/site/mod.rs",
-        "site.module == module && site.shared.is_none() && (site.sub_graph || site.named.is_some())",
-        "site.module == module && site.shared.is_none() && site.sub_graph",
+        "                && (site.sub_graph || site.named.is_some())\n",
+        "                && site.sub_graph\n",
         "parsing", "collisions_name_both_places",
     ),
     Mutation(
@@ -668,7 +668,7 @@ MUTATIONS: list[Mutation] = [
         "cost", "naming_a_modules_sites_costs_in_proportion_to_their_number",
     ),
     Mutation(
-        "N35", "A branch of a named `let` counted as another binding of its name, so it takes another route",
+        "N35", "A branch of a named `let` counted as another binding of its name, so it takes another node path",
         "crates/parsing/src/site/naming.rs",
         "        let ordinal: usize = match shared.and_then(|head: Position| ordinals.get(&head)) {\n",
         "        let ordinal: usize = match None::<&usize> {\n",
@@ -766,7 +766,7 @@ MUTATIONS: list[Mutation] = [
         "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
     ),
     Mutation(
-        "N49", "An unnamed leaf named by its position, not its site, so its name and URL move with the lines above it",
+        "N49", "An unnamed leaf named by its position, not its site, so its name and node path move with the lines above it",
         "crates/parsing/src/site/naming.rs",
         "        if site.sub_graph || !site.written_as(tokens) {\n",
         "        if site.sub_graph || site.named.is_none() || !site.written_as(tokens) {\n",
@@ -775,9 +775,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N50", "A field's own node given no name by its outer `node!`, so its site falls back to its position",
         "crates/macro/src/node/hosted.rs",
-        "                _ => Some(with_option(field.form.clone(), quote!(__name: (#joined, #field_route)))),\n",
-        "                _ => None,\n",
-        "macro", "a_fields_sub_graph_takes_its_outers_name_and_route",
+        "                    Some(with_option(form, quote!(__name: (#joined, #field_path))))\n",
+        "                    drop(form);\n                    None\n",
+        "macro", "a_fields_sub_graph_takes_its_outers_name_and_node_path",
     ),
     Mutation(
         "N51", "A named type's `Display` bound where it is written, so one whose host-node's value is not `Display` fails "
@@ -804,9 +804,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N54", "The attributes `types!(…)` is given put on the outer type only, not on the types nested in it",
         "crates/macro/src/types.rs",
-        "                let inner_module: TokenStream = define(inner, &inner_tree, &inner_route, context, items, impls);\n",
+        "                let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, context, items, impls);\n",
         "                let bare: Context<'_> = Context { attributes: &Carried::default(), ..*context };\n"
-        "                let inner_module: TokenStream = define(inner, &inner_tree, &inner_route, &bare, items, impls);\n",
+        "                let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, &bare, items, impls);\n",
         "macro", "attributes_go_on_the_views_they_name_and_the_ecosystems_on_its_view_and_no_alias",
     ),
     Mutation(
@@ -886,7 +886,42 @@ MUTATIONS: list[Mutation] = [
         "crates/macro/src/types.rs",
         "        .filter(|field: &&Field<'_>| view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)))\n",
         "        .filter(|_: &&Field<'_>| true)\n",
-        "named", "a_named_type_tells_its_name_route_and_sub_nodes",
+        "named", "a_named_type_tells_its_name_node_path_and_sub_nodes",
+    ),
+    Mutation(
+        "N66", "A function's `return`s not read, so only its body's tail is named by its return type",
+        "crates/parsing/src/site/walk.rs",
+        "            positions.extend(returns.0);\n",
+        "            drop(returns.0);\n",
+        "parsing", "a_functions_value_is_named_by_its_return_type",
+    ),
+    Mutation(
+        "N67", "A field written as a `node!` built by that call, so a fallback names it as an unbound call",
+        "crates/macro/src/node/hosted.rs",
+        "field_call(&field.form).map_or_else(",
+        "field_call(&field.form).filter(|_: &syn::Macro| false).map_or_else(",
+        "macro", "a_field_written_as_a_node_call_is_named_by_its_field",
+    ),
+    Mutation(
+        "N68", "A field's `node!` named as a call of the file no `let` binds, taking an ordinal of its item",
+        "crates/parsing/src/site/walk.rs",
+        "            if let Some(call) = naming::field_call(&field.form) {\n",
+        "            if let Some(call) = naming::field_call(&field.form).filter(|_: &syn::Macro| false) {\n",
+        "parsing", "a_fields_node_call_is_named_by_its_outer_and_its_field",
+    ),
+    Mutation(
+        "N69", "A type alias of the module taken for any item, so a site its name collides with is not told to write "
+        "the handle in its place", "crates/parsing/src/site/walk.rs",
+        "Declaration::Alias(type_text(&item.ty))",
+        "kind(\"type alias\")",
+        "parsing", "a_name_its_module_declares_or_imports_says_what_it_is_and_how_to_mend_it",
+    ),
+    Mutation(
+        "N70", "A trait's impl written in a node path by its self type alone, so two impls of one type share a path",
+        "crates/parsing/src/site/walk.rs",
+        "Some((name, _)) => format!(\"<{ty} as {}>\", shown(&name.to_token_stream())),",
+        "Some(_) => format!(\"<{ty}>\"),",
+        "parsing", "impls_spell_their_generic_arguments",
     ),
     Mutation(
         "M1", "An optional dependency's attributes emitted without the `cfg_attr` of the features that build it",
@@ -1024,10 +1059,10 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "I4", "Sites compared by their `function` pointer too, so one call's site may differ from itself",
         "crates/lithia/src/site.rs",
-        "        (self.file, self.line, self.column, self.name, self.url)\n"
-        "            == (other.file, other.line, other.column, other.name, other.url)\n",
-        "        (self.file, self.line, self.column, self.name, self.url, self.function as usize)\n"
-        "            == (other.file, other.line, other.column, other.name, other.url, other.function as usize)\n",
+        "        (self.file, self.line, self.column, self.name, self.path)\n"
+        "            == (other.file, other.line, other.column, other.name, other.path)\n",
+        "        (self.file, self.line, self.column, self.name, self.path, self.function as usize)\n"
+        "            == (other.file, other.line, other.column, other.name, other.path, other.function as usize)\n",
         "lib", "sites_are_equal_where_their_calls_are_whatever_their_function_and_count",
     ),
     Mutation(

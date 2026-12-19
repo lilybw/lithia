@@ -78,7 +78,7 @@ macro_rules! exercise {
     ($graph:ident) => {{
         let _: lithia::Ref<u64> = $graph.get();
         let _ = ($graph.try_get(), $graph.changes(), $graph.host());
-        let _ = ($graph.name(), $graph.url(), $graph.site(), $graph.subtles());
+        let _ = ($graph.name(), $graph.path(), $graph.site(), $graph.subtles());
         let low: &DerivedNode<u32> = &$graph.low;
         let _: &DerivedNode<u32> = &$graph.accessor().low;
         let doubled: DerivedNode<u64> = node!(|$graph| *$graph.get() * 2);
