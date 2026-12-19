@@ -27,20 +27,25 @@ In lithia, everything is but a node, but that would get hard to reason about, so
 
 | Term         | Representing type  | Explanation                              | Example |
 | ------------ | ------------------ | --------------------------------------- | ------- |
-| source  | `SourceNode<...>`  | node with no parents                    | `let a = node!(5); node!(SomeStruct {...})` |
-| derived | `DerivedNode<...>` | node with parents                       | `node!(\|a\| println!("{}", a))` |
+| source  | `SourceNode<...>`  | node with no parents                    | `let parent = node!(5); node!(SomeStruct {...})` |
+| derived | `DerivedNode<...>` | node with parents                       | `let child = node!(\|parent\| println!("{}", parent))` |
 | sub-node     | `either`    | node made in a sub-node slot            | `let hostA = node!(sub1: 45, sub2: 57); let hostB = node!(\|...ins\| (sub1, sub2, sub3) { body });` |
 | host-node    | `SubGraph<...?!?>`    | node with sub-nodes                     | `/* see above */` |
+<details>
+<summary>More</summary>
+
+| Term         | Representing type  | Explanation                              | Example |
+| ------------ | ------------------ | --------------------------------------- | ------- |
 | subtle      | `either` | a sub-node amongst sub-nodes of same host | `let hostA = node!(subtleA: 45, subtleB: 57);` |
 | child        | `DerivedNode`    | any derived node that is not a sub-node | `let parent = node!(5); let child = node!(\|parent\| println!("{}", parent))` |
 | sibling      | `either`    | A child amongst children of same parent | ` let brother = node!(\|parent\|...); let sister = node!(\|parent\|...); let spawn = node!(\|parent\|...);` |
 | parent       | `either`    | any node handle              | `/* see above */` |
-
 <i>Why is there a difference between siblings and subtles? Mental model and batch processing. </i>
-
+</details>
+<br/>
 The way to make these is the "node!" macro, which has two overall forms:
 
-
+<br/>
 <details> 
 <summary>Shared EBNF Definitions</summary>
 
@@ -51,9 +56,9 @@ expression = ? Rust Expression; a struct literal goes in parentheses ? ;
 body       = ? Rust block contents, with emit ? ;
 
 option  = identifier, ":", expression ;
-options = "{", [ option, { ",", option }, [ "," ] ], "}" ;
+options = "{", [, option, { ",", option }, [ "," ], ], "}" ;
 
-call shape = "node!(", (source | derived), ["," options ] ")" ;
+call shape = "node!(", (source | derived), ["," options ], ")" ;
 ```
 <i>ICO/IEC 14977 EBNF</i> 
 </details>
@@ -182,7 +187,7 @@ Of other notable design decisions are:
 2. Supersession: No nodes are guaranteed to recieve all updates, a more recent write may propegate and superseed one that is currently being resolved. 
 3. Async first: All node bodies are concidered async iterables and is expected to emit any amount of values at any time. 
 4. Immediate visibility: A write to a node from within a node body is immediatly visible to the writing body itself. Other engines require the epoch to conclude before the change becomes visible. 
-5. New nodes everywhere: A node body may create any amount of new nodes at any time. It could even emit generated nodes to subtles or siblings keyed on itself. <br/> <i> I was too busy seeing if I could, to think about whether I should. </i>    
+5. New nodes everywhere: A node body may create any amount of new nodes at any time. It could even emit generated nodes to subtles or siblings keyed on itself. 
 
 
 ## Validation
