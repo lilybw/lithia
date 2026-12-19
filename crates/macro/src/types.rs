@@ -15,8 +15,9 @@ use syn::{Ident, Type, Visibility};
 
 use lithia_ecosystem::View;
 use lithia_parsing::{
-    Collision, FileSites, Handle, Inferred, Layout, Local, LocalKind, Looked, NodeInput, NotFound, Placement, Position,
-    Rival, Role, Site, Sub, TRAIT_SUFFIX, VIEW_SUFFIXES, built_together, included, module_name, nested_name, sites_of,
+    Collision, Declaration, FileSites, Handle, Inferred, Layout, Local, LocalKind, Looked, Named, Naming, NodeInput,
+    NotFound, Placement, Position, Rival, Role, Site, Sub, TRAIT_SUFFIX, VIEW_SUFFIXES, built_together, included,
+    module_name, nested_name, sites_of,
 };
 
 use crate::carried::{self, Carried, VIEWS};
@@ -125,9 +126,23 @@ pub(crate) fn of_sites(
             }
         };
         let clash = |site: Position, verb: &str, item: Position| -> String {
+            // The module's own alias or import of the site's name says what it is and how to mend it (spec §4.6).
+            let named: Option<Named> =
+                owner.locate(site.line, site.column).ok().and_then(|found: Site| Naming::of(owner, &found).named);
+            let subject: String = format!("the `node!` at {}", at(site));
+            if let Some(message) = named.as_ref().and_then(|named: &Named| named.declared_here(&subject, &at)) {
+                return message;
+            }
+            // An item is said with what it is, "the struct `Pos`"; an import as its name.
+            let kind: String = match owner.declaration_at(item) {
+                Some(declaration @ (Declaration::Alias(_) | Declaration::Item(_))) => {
+                    format!("{} ", declaration.what())
+                }
+                _ => String::new(),
+            };
             format!(
                 "lithia::types!() generates the type `{name}` for the `node!` at {}, whose {} names {}, and this \
-                 module {verb} `{name}` at {}; rename one of the two",
+                 module {verb} {kind}`{name}` at {}; rename one of the two",
                 at(site),
                 owner.namer_at(site),
                 names(site),
@@ -1417,15 +1432,37 @@ mod tests {
                  it, and this module {verb} `{name}` at src/a.rs:{item}; rename one of the two"
             )
         };
+        let imported = |name: &str, path: &str, item: &str, site: &str, fix: &str| -> String {
+            format!(
+                "`{name}` is a name this module imports, `{path}`, at src/a.rs:{item}, and the `let` of the `node!` at \
+                 src/a.rs:{site} names it: {fix}, or give the `node!` a name of its own, and `lithia::types!()` \
+                 defines its type"
+            )
+        };
         assert_eq!(
             errors_of(source),
             [
                 "`Pos` names two `node!`s of this module, at src/a.rs:8:18 and at src/a.rs:9:18".to_owned(),
-                clash("Taken", "10:20", "declares", "3:8"),
+                clash("Taken", "10:20", "declares the struct", "3:8"),
                 // A leaf its `let` names takes the name as a sub-graph does.
                 "`Pos` names two `node!`s of this module, at src/a.rs:8:18 and at src/a.rs:11:18".to_owned(),
-                clash("Used", "13:19", "imports", "5:13"),
-                clash("Renamed", "14:22", "imports", "5:28"),
+                // An import of the site's own name says which, and how to mend it, a leaf by its handle.
+                imported(
+                    "Used",
+                    "other::Used",
+                    "5:13",
+                    "13:19",
+                    "lithia defines the types of nodes itself, so write the handle in place of `Used`, as \
+                     `let u: SourceNode<u8> = …`",
+                ),
+                imported(
+                    "Renamed",
+                    "other::Point as Renamed",
+                    "5:28",
+                    "14:22",
+                    "lithia defines a sub-graph's type only where its `node!` names it, so make `Renamed` by the \
+                     `node!` that names it and call that",
+                ),
                 "`Rect` at src/a.rs:12:19 holds sub-graphs, whose types go in the module `rect`, and this module \
                  declares `rect` at src/a.rs:21:5"
                     .to_owned(),
@@ -1448,7 +1485,8 @@ mod tests {
             errors_of(source),
             [
                 "lithia::types!() generates the type `Taken` for the `node!` at src/a.rs:5:19, whose function's \
-                 return type names it, and this module declares `Taken` at src/a.rs:3:8; rename one of the two",
+                 return type names it, and this module declares the struct `Taken` at src/a.rs:3:8; rename one of \
+                 the two",
                 "lithia::types!() generates the type `PosDto` for two `node!`s of this module: at src/a.rs:7:17, whose \
                  function's return type names `Pos`, and at src/a.rs:9:20, whose function's return type names it; \
                  name one of the two apart",

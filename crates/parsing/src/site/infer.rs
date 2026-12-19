@@ -627,7 +627,7 @@ fn handle_of(role: &Role) -> Handle {
 }
 
 /// A handle's type as a fix spells it, `DerivedNode`.
-fn spelled_handle(handle: &Handle) -> &str {
+pub(super) fn spelled_handle(handle: &Handle) -> &str {
     match handle {
         Handle::Source => "SourceNode",
         Handle::Derived => "DerivedNode",

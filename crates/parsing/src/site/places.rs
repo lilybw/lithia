@@ -281,6 +281,52 @@ fn a_functions_values_that_differ_or_share_a_name_with_a_let_are_refused() {
     assert!(error.is_some_and(|error: String| error.ends_with("in place of `R`, as `-> SourceNode<T>`")));
 }
 
+#[test]
+fn a_name_its_module_declares_or_imports_says_what_it_is_and_how_to_mend_it() {
+    let body: &str = "use other::{Bar, Point as Spot};\ntype Counter = DerivedNode<u64>;\nfn make(n: &N) -> Counter { \
+                      node!(|n| -> u64 { 1 }) }\nfn bar() { let bar: Bar = node!(5u32); }\nfn spot() -> Spot { \
+                      node!(a: 1u8) }\n";
+    let told = |source: &str| -> Vec<Option<String>> {
+        let file: FileSites = FileSites::parse(source).expect("parses");
+        let place = |p: Position| -> String { format!("line {}, column {}", p.line, p.column) };
+        file.sites()
+            .iter()
+            .filter(|site: &&Site| site.named.is_some())
+            .map(|site: &Site| {
+                Naming::of(&file, site)
+                    .named
+                    .and_then(|named: super::Named| named.declared_here("this `node!`", &place))
+            })
+            .collect()
+    };
+    let alias: &str = "`Counter` is this module's own type alias of `DerivedNode<u64>`, at line 2, column 6, and the \
+                       return type of the function whose value is this `node!` names it: lithia defines the types of \
+                       nodes itself, so write the handle in place of `Counter`, as `-> DerivedNode<u64>`, or remove \
+                       the alias";
+    let found: Vec<Option<String>> = told(body);
+    assert_eq!(
+        found[0].as_deref(),
+        Some(&*format!("{alias} and add `lithia::types!();` among this module's items, which defines `Counter`"))
+    );
+    let bar: &str = "`Bar` is a name this module imports, `other::Bar`, at line 1, column 13, and the `let` of this \
+                     `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Bar`, \
+                     as `let bar: SourceNode<u32> = …`, or give the `node!` a name of its own";
+    assert_eq!(
+        found[1].as_deref().and_then(|told: &str| told.strip_prefix(bar)),
+        Some(" and add `lithia::types!();` among this module's items, which defines its type")
+    );
+    let spot: &str = "`Spot` is a name this module imports, `other::Point as Spot`, at line 1, column 27, and the return \
+                      type of the function whose value is this `node!` names it: lithia defines a sub-graph's type only \
+                      where its `node!` names it, so make `Spot` by the `node!` that names it and call that";
+    assert!(found[2].as_deref().is_some_and(|told: &str| told.starts_with(spot)), "{found:?}");
+    // With `types!()` in the module, removing the alias is enough.
+    let found: Vec<Option<String>> = told(&format!("lithia::types!();\n{body}"));
+    let alias: String = alias.replace("line 2", "line 3");
+    assert_eq!(found[0].as_deref(), Some(&*format!("{alias}, and `lithia::types!()` defines `Counter`")));
+    // A name no item or import of the module takes says nothing here.
+    assert_eq!(told("fn f() -> Free { node!(1u8) }\n"), [None]);
+}
+
 const FIELDS: &str = r#"
 lithia::types!();
 
@@ -387,9 +433,12 @@ fn a_named_let_in_a_macro_rules_body_names_no_site_and_says_where_it_stands() {
     let scratch: Scratch = Scratch::new("macro");
     let path: PathBuf = scratch.write("m.rs", MACROS);
     let refused: Result<Naming, Mismatch> = Naming::of_call(Some(&path), at[0].line, at[0].column, "pub x: u32 = 1");
-    assert_eq!(refused, Err(Mismatch { name: "Written".to_owned(), in_macro: Some("make_pos".to_owned()) }));
+    assert_eq!(
+        refused,
+        Err(Mismatch { name: "Written".to_owned(), in_macro: Some("make_pos".to_owned()), returned: false })
+    );
     let leaf: Result<Naming, Mismatch> = Naming::of_leaf(Some(&path), at[3].line, at[3].column, "1u8");
-    assert_eq!(leaf, Err(Mismatch { name: "Counted".to_owned(), in_macro: Some("inner".to_owned()) }));
+    assert_eq!(leaf, Err(Mismatch { name: "Counted".to_owned(), in_macro: Some("inner".to_owned()), returned: false }));
     let unnamed: Result<Naming, Mismatch> = Naming::of_call(Some(&path), at[1].line, at[1].column, "a: 1u32");
     assert_eq!(unnamed, Ok(Naming::fallback(at[1].line, at[1].column)));
 }

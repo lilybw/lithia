@@ -1,0 +1,31 @@
+error: `Counter` is this module's own type alias of `DerivedNode<u64>`, at $DIR/tests/compile_errors/named_types/own_alias_named.rs:18:6, and the return type of the function whose value is the `node!` at $DIR/tests/compile_errors/named_types/own_alias_named.rs:21:5 names it: lithia defines the types of nodes itself, so write the handle in place of `Counter`, as `-> DerivedNode<u64>`, or remove the alias, and `lithia::types!()` defines `Counter`
+ --> tests/compile_errors/named_types/own_alias_named.rs:9:1
+  |
+9 | lithia::types!();
+  | ^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `Spot` is a name this module imports, `shapes::Spot`, at $DIR/tests/compile_errors/named_types/own_alias_named.rs:16:13, and the return type of the function whose value is the `node!` at $DIR/tests/compile_errors/named_types/own_alias_named.rs:25:5 names it: lithia defines a sub-graph's type only where its `node!` names it, so make `Spot` by the `node!` that names it and call that, or give the `node!` a name of its own, and `lithia::types!()` defines its type
+ --> tests/compile_errors/named_types/own_alias_named.rs:9:1
+  |
+9 | lithia::types!();
+  | ^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `Counter` is this module's own type alias of `DerivedNode<u64>`, at line 18, column 6, and the return type of the function whose value is this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Counter`, as `-> DerivedNode<u64>`, or remove the alias, and `lithia::types!()` defines `Counter`
+  --> tests/compile_errors/named_types/own_alias_named.rs:21:5
+   |
+21 |     node!(|n| -> u64 { *n.get() * 2 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `Spot` is a name this module imports, `shapes::Spot`, at line 16, column 13, and the return type of the function whose value is this `node!` names it: lithia defines a sub-graph's type only where its `node!` names it, so make `Spot` by the `node!` that names it and call that, or give the `node!` a name of its own, and `lithia::types!()` defines its type
+  --> tests/compile_errors/named_types/own_alias_named.rs:25:5
+   |
+25 |     node!(pub w: u32 = 1)
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

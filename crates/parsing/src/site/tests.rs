@@ -12,8 +12,8 @@ use syn::parse::Parser;
 
 use super::naming::pascal;
 use crate::{
-    Binding, Collision, FileSites, Form, Inferred, Local, LocalKind, Mismatch, Missing, Named, Naming, NodeInput,
-    NotFound, Placement, Position, Rival, Site, Taken, collisions, file_sites, locate, module_sites,
+    Binding, Collision, Declaration, FileSites, Form, Inferred, Local, LocalKind, Mismatch, Missing, Named, Naming,
+    NodeInput, NotFound, Placement, Position, Rival, Site, Taken, collisions, file_sites, locate, module_sites,
 };
 
 /// Where each `needle` in `source` starts, as a macro's span would give it.
@@ -540,8 +540,13 @@ fn a() {
     assert_eq!(collisions(source, root.line, root.column), Ok(expected.to_vec()));
     let sites: FileSites = FileSites::parse(source).expect("parses");
     let site: Site = sites.locate(calls[2].line, calls[2].column).expect("a site");
-    let expected: Taken =
-        Taken { name: "PosDto".to_owned(), rival: Rival::Site(calls[1]), by: Some("Pos".to_owned()), namer: "`let`" };
+    let expected: Taken = Taken {
+        name: "PosDto".to_owned(),
+        rival: Rival::Site(calls[1]),
+        by: Some("Pos".to_owned()),
+        namer: "`let`",
+        declaration: None,
+    };
     assert_eq!(sites.taken(&site), Some(expected));
     let names: Vec<String> = site.type_names();
     assert_eq!(names, ["PosDto", "PosDtoAccessor", "PosDtoSetter", "PosDtoDto", "PosDtoView"]);
@@ -797,12 +802,13 @@ mod bare {
             Naming::of_call(Some(&path), calls[at].line, calls[at].column, tokens).expect("tokens alike");
         naming.named.map(|named: Named| Named { fields: Vec::new(), ..named })
     };
-    let expect = |name: &str, declared: bool, taken: Option<(Rival, Option<&str>)>| -> Option<Named> {
+    let expect = |name: &str, bound: &str, declared: bool, taken: Option<(Rival, Option<&str>)>| -> Option<Named> {
         let taken: Option<Taken> = taken.map(|(rival, by): (Rival, Option<&str>)| Taken {
             name: name.to_owned(),
             rival,
             by: by.map(str::to_owned),
             namer: "`let`",
+            declaration: matches!(rival, Rival::Item(_)).then_some(Declaration::Item("struct")),
         });
         Some(Named {
             name: name.to_owned(),
@@ -812,15 +818,18 @@ mod bare {
             fields: Vec::new(),
             differs: None,
             namer: "`let`",
+            bound: Some(bound.to_owned()),
+            handle: None,
         })
     };
-    assert_eq!(named(0, "x: u32 = 0"), expect("Pos", true, None));
-    assert_eq!(named(1, "y: u32 = 1"), expect("Pos", true, Some((Rival::Site(calls[0]), Some("Pos")))));
-    assert_eq!(named(2, "z: u32 = 2"), expect("Taken", true, Some((Rival::Item(first(source, "Taken;")), None))));
-    assert_eq!(named(3, "x: u32 = 0"), expect("Pos", false, None));
+    assert_eq!(named(0, "x: u32 = 0"), expect("Pos", "pos", true, None));
+    assert_eq!(named(1, "y: u32 = 1"), expect("Pos", "again", true, Some((Rival::Site(calls[0]), Some("Pos")))));
+    let item: Option<(Rival, Option<&str>)> = Some((Rival::Item(first(source, "Taken;")), None));
+    assert_eq!(named(2, "z: u32 = 2"), expect("Taken", "item", true, item));
+    assert_eq!(named(3, "x: u32 = 0"), expect("Pos", "pos", false, None));
     // A named site whose tokens differ is refused rather than built unnamed, which its `let` would refuse.
     let differ: Result<Naming, Mismatch> = Naming::of_call(Some(&path), calls[0].line, calls[0].column, "x: u32 = 9");
-    assert_eq!(differ, Err(Mismatch { name: "Pos".to_owned(), in_macro: None }));
+    assert_eq!(differ, Err(Mismatch { name: "Pos".to_owned(), in_macro: None, returned: false }));
     let found: Vec<Site> = sites("fn f() { let a = node!(1); let b = node!(x: 1); let c = node!(|a| (o) { }); }");
     let graphs: Vec<bool> = found.iter().map(|site: &Site| site.sub_graph).collect();
     assert_eq!(graphs, [false, true, true]);

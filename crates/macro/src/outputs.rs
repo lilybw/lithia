@@ -138,7 +138,7 @@ fn expanded(input: &str, name: crate::node::NameOf) -> Result<String, String> {
 #[test]
 fn a_named_site_is_refused_where_it_cannot_be_built_named() {
     fn mismatched(_: &str, _: bool) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
-        Err(lithia_parsing::Mismatch { name: "Pos".to_owned(), in_macro: None })
+        Err(lithia_parsing::Mismatch { name: "Pos".to_owned(), in_macro: None, returned: false })
     }
     // Tokens that are not the file's: built unnamed, it would not be the `Pos` its `let` names.
     let refused: String = expanded("x: u32 = 1", mismatched).expect_err("refused");
@@ -146,6 +146,12 @@ fn a_named_site_is_refused_where_it_cannot_be_built_named() {
         refused.contains("`Pos` cannot name this sub-graph: its tokens are not those its file has here"),
         "{refused}"
     );
+    // A function's value has no `let` to leave unannotated, so its message offers none.
+    fn returned(_: &str, _: bool) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
+        Err(lithia_parsing::Mismatch { name: "Pos".to_owned(), in_macro: None, returned: true })
+    }
+    let refused: String = expanded("x: u32 = 1", returned).expect_err("refused");
+    assert!(refused.contains("write the call where no macro rewrites it\""), "{refused}");
     // A nested sub-graph whose field has no name in PascalCase has no type to build.
     let refused: String = expanded("self_: node!(z: u8 = 1)", crate::node::named_naming).expect_err("refused");
     assert!(refused.contains("this sub-graph has no type of its own: `self_` is `Self` in PascalCase"), "{refused}");
@@ -188,6 +194,7 @@ fn a_named_site_says_whether_its_let_or_its_functions_return_type_names_it() {
             rival: lithia_parsing::Rival::Site(lithia_parsing::Position { line: 4, column: 9 }),
             by: Some("Pos".to_owned()),
             namer: "`let`",
+            declaration: None,
         };
         let named: lithia_parsing::Named = lithia_parsing::Named {
             name: "PosDto".to_owned(),
@@ -197,6 +204,8 @@ fn a_named_site_says_whether_its_let_or_its_functions_return_type_names_it() {
             fields: Vec::new(),
             differs: None,
             namer: "function's return type",
+            bound: None,
+            handle: None,
         };
         Ok(lithia_parsing::Naming { name: "PosDto".to_owned(), route: "make/node-1".to_owned(), named: Some(named) })
     }

@@ -910,6 +910,13 @@ MUTATIONS: list[Mutation] = [
         "parsing", "a_fields_node_call_is_named_by_its_outer_and_its_field",
     ),
     Mutation(
+        "N69", "A type alias of the module taken for any item, so a site its name collides with is not told to write "
+        "the handle in its place", "crates/parsing/src/site/walk.rs",
+        "Declaration::Alias(type_text(&item.ty))",
+        "kind(\"type alias\")",
+        "parsing", "a_name_its_module_declares_or_imports_says_what_it_is_and_how_to_mend_it",
+    ),
+    Mutation(
         "M1", "An optional dependency's attributes emitted without the `cfg_attr` of the features that build it",
         "crates/ecosystem/src/lib.rs",
         "        let feature: Option<String> = optional.then(|| enabling(key, features));\n",

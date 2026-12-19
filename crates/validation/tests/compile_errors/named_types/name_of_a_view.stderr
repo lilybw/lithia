@@ -1,4 +1,4 @@
-error: lithia::types!() generates the type `RectView` for the `node!` at $DIR/tests/compile_errors/named_types/name_of_a_view.rs:14:22, whose `let` names `Rect`, and this module declares `RectView` at $DIR/tests/compile_errors/named_types/name_of_a_view.rs:11:8; rename one of the two
+error: lithia::types!() generates the type `RectView` for the `node!` at $DIR/tests/compile_errors/named_types/name_of_a_view.rs:14:22, whose `let` names `Rect`, and this module declares the struct `RectView` at $DIR/tests/compile_errors/named_types/name_of_a_view.rs:11:8; rename one of the two
  --> tests/compile_errors/named_types/name_of_a_view.rs:8:1
   |
 8 | lithia::types!();
@@ -14,7 +14,7 @@ error: lithia::types!() generates the type `PosDto` for two `node!`s of this mod
   |
   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error: lithia generates the type `RectView` for this `node!`, whose `let` names `Rect`, and this module declares `RectView` at line 11, column 8; rename one of the two
+error: lithia generates the type `RectView` for this `node!`, whose `let` names `Rect`, and this module declares the struct `RectView` at line 11, column 8; rename one of the two
   --> tests/compile_errors/named_types/name_of_a_view.rs:14:22
    |
 14 |     let rect: Rect = node!(w: u32 = 1);

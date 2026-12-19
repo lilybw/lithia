@@ -29,7 +29,8 @@ pub use include::{Includer, generated, included, includer};
 pub use infer::{Handle, Inferred};
 use naming::LET;
 pub use naming::{
-    Mismatch, Missing, Named, Naming, TRAIT_SUFFIX, Taken, VIEW_SUFFIXES, built_together, field_call, pascal,
+    Declaration, Mismatch, Missing, Named, Naming, TRAIT_SUFFIX, Taken, VIEW_SUFFIXES, built_together, field_call,
+    pascal,
 };
 
 /// A position in a file, counted from 1 in lines and in characters, as `proc_macro::Span` counts.
@@ -195,8 +196,8 @@ struct Declared {
     name: String,
     position: Position,
     cfgs: Vec<String>,
-    /// Whether a `use` brings it in by name, rather than an item declaring it.
-    import: bool,
+    /// What declares it: an alias, another item, or a `use` that brings it in by name.
+    declaration: Declaration,
 }
 
 /// A `node!` call a `macro_rules!` body writes under a `let` that names a type, which no `types!()` can read.
@@ -398,12 +399,26 @@ impl FileSites {
         };
         let by: Option<String> = rival.and_then(|rival: &Site| rival.named.clone());
         let namer: &'static str = rival.map_or(LET, Site::namer);
-        Some(Taken { name: collision.name, rival: collision.rival, by, namer })
+        let declaration: Option<Declaration> = match collision.rival {
+            Rival::Item(at) | Rival::Import(at) => self
+                .declared
+                .iter()
+                .find(|declared: &&Declared| declared.module == site.module && declared.position == at)
+                .map(|declared: &Declared| declared.declaration.clone()),
+            _ => None,
+        };
+        Some(Taken { name: collision.name, rival: collision.rival, by, namer, declaration })
     }
 
     /// The type the `let` of the site at `at` names, if a site stands there and its `let` names one.
     pub fn named_at(&self, at: Position) -> Option<&str> {
         self.sites.iter().find(|site: &&Site| site.position == at).and_then(|site: &Site| site.named.as_deref())
+    }
+
+    /// What the item or import whose name stands at `at` declares, if one of the file's does.
+    pub fn declaration_at(&self, at: Position) -> Option<Declaration> {
+        let found: Option<&Declared> = self.declared.iter().find(|declared: &&Declared| declared.position == at);
+        found.map(|declared: &Declared| declared.declaration.clone())
     }
 
     /// What names the type of the site at `at`, as `Site::namer` says it: "`let`" where no site stands there.

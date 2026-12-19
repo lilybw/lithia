@@ -15,9 +15,9 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type, Visibility};
 
 pub(crate) use lithia_parsing::NodeInput;
 use lithia_parsing::{
-    DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Missing, Named, Naming, OptionArg, OutputSpec, PARAM,
-    Position, Rival, Role, Sub, Taken, field_call, handle_type, is_internal, module_name, nested_name, nested_shown,
-    role_of, ungrouped, with_option, with_type,
+    Declaration, DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Missing, Named, Naming, OptionArg,
+    OutputSpec, PARAM, Position, Rival, Role, Sub, Taken, field_call, handle_type, is_internal, module_name,
+    nested_name, nested_shown, role_of, ungrouped, with_option, with_type,
 };
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
@@ -76,20 +76,23 @@ impl Target {
 }
 
 /// The message for a named site whose module does not call `types!()`, after the name and what it names.
-const NO_TYPES: &str = "type, which `lithia::types!()` defines for its module; add `lithia::types!();` to this module";
+const NO_TYPES: &str =
+    "type, which `lithia::types!()` defines for its module; add `lithia::types!();` among this module's items";
 
 /// Why a named site's tokens are not its file's: a macro rewrote them, or a `macro_rules!` body writes the call.
-fn mismatch(Mismatch { name, in_macro }: Mismatch, what: &str) -> String {
+fn mismatch(Mismatch { name, in_macro, returned }: Mismatch, what: &str) -> String {
     match in_macro {
         Some(rules) => format!(
             "`{name}` cannot name this {what}: it stands in the body of `macro_rules! {rules}`, which \
              `lithia::types!()` does not read; write the `let` that names the type, and its `node!`, where the macro \
              is called, among its input, or leave the `let` unannotated"
         ),
+        // A function's value has no `let` to leave unannotated.
         None => format!(
             "`{name}` cannot name this {what}: its tokens are not those its file has here, as where a macro around \
              the call rewrites them, so `lithia::types!()` cannot define its type; write the call where no macro \
-             rewrites it, or leave its `let` unannotated"
+             rewrites it{}",
+            if returned { "" } else { ", or leave its `let` unannotated" }
         ),
     }
 }
@@ -109,24 +112,37 @@ pub(crate) type Ecosystem = fn() -> TokenStream;
 /// Why `node!` refuses a named site, from what its file says: no `types!()`, or what takes its name or route
 /// before it (spec §4.3, §4.6); `what` is "sub-graph" or "node".
 fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
-    let Named { name, declared, taken, missing, differs, namer, .. }: &Named = named;
+    let Named { name, declared, taken, missing, differs, namer, handle, .. }: &Named = named;
+    // The module's own alias or import of the name says what it is and how to mend it (spec §4.6).
+    let place = |p: Position| -> String { format!("line {}, column {}", p.line, p.column) };
+    if let Some(message) = named.declared_here("this `node!`", &place) {
+        return Some(message);
+    }
     // How a `let` or a return type names the type taken, `Pos` or one of its views' or trait's, for a message.
     let names = |taken: &str, by: &str| -> String { if taken == by { "it".to_owned() } else { format!("`{by}`") } };
+    // An item is said with what it is, "the struct `Pos`"; an import as its name.
+    let kind: String = match taken.as_ref().and_then(|taken: &Taken| taken.declaration.as_ref()) {
+        Some(declaration @ (Declaration::Alias(_) | Declaration::Item(_))) => format!("{} ", declaration.what()),
+        _ => String::new(),
+    };
     let clash = |taken: &str, verb: &str, p: &Position| -> String {
         format!(
             "lithia generates the type `{taken}` for this `node!`, whose {namer} names {}, and this module {verb} \
-             `{taken}` at line {}, column {}; rename one of the two",
+             {kind}`{taken}` at {}; rename one of the two",
             names(taken, name),
-            p.line,
-            p.column
+            place(*p)
         )
     };
+    // A leaf's handle may be written in place of the name, where `types!()` is missing.
+    let or_handle: String = handle.as_ref().map_or_else(String::new, |handle: &String| {
+        format!(", or write the handle in place of `{name}`, as {}", named.in_place(handle))
+    });
     let rival_namer: &str = taken.as_ref().map_or("", |taken: &Taken| taken.namer);
     let taken: Option<(&str, &Rival, Option<&str>)> =
         taken.as_ref().map(|taken: &Taken| (taken.name.as_str(), &taken.rival, taken.by.as_deref()));
     match (declared, taken) {
         (false, _) => Some(match missing {
-            Missing::Module => format!("`{name}` names this {what}'s {NO_TYPES}"),
+            Missing::Module => format!("`{name}` names this {what}'s {NO_TYPES}{or_handle}"),
             // A file `include!`d into a module takes that module's types (spec §4.3).
             Missing::Includer(place) => format!(
                 "`{name}` names this {what}'s type, which `lithia::types!()` defines for the module that includes \
@@ -442,6 +458,8 @@ pub(crate) fn named_naming(_: &str, _: bool) -> Result<Naming, Mismatch> {
         fields: Vec::new(),
         differs: None,
         namer: "`let`",
+        bound: Some("pos".to_owned()),
+        handle: None,
     };
     Ok(Naming { name: "Pos".to_owned(), route: "make/pos".to_owned(), named: Some(named) })
 }

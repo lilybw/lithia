@@ -23,7 +23,7 @@ use syn::{
 use super::bindings::{self, Bound, BoundBy, Init, NodeShape, Region, Scopes, end, start as position};
 use super::include::{Include, Target};
 use super::naming::{self, Found};
-use super::{Call, Declared, FileSites, InMacro, Local, LocalKind, NotFound, Position, infer};
+use super::{Call, Declaration, Declared, FileSites, InMacro, Local, LocalKind, NotFound, Position, infer};
 use crate::{Hosted, NodeInput, ungrouped};
 
 /// Held while proc-macro2 is forced onto its fallback, which is global to the process.
@@ -152,6 +152,31 @@ fn use_names<'a>(tree: &'a UseTree, parent: Option<&'a Ident>, names: &mut Vec<&
         UseTree::Name(name) => names.push(&name.ident),
         UseTree::Rename(rename) if rename.rename != "_" => names.push(&rename.rename),
         UseTree::Group(group) => group.items.iter().for_each(|tree: &UseTree| use_names(tree, parent, names)),
+        _ => {}
+    }
+}
+
+/// The names a `use` brings into its module, each with what it imports as written below `prefix`, `other::Point
+/// as Spot`; `self` in a group is the name before it.
+fn use_imports<'a>(
+    tree: &'a UseTree,
+    prefix: &str,
+    parent: Option<&'a Ident>,
+    names: &mut Vec<(&'a Ident, Declaration)>,
+) {
+    let import = |path: String| -> Declaration { Declaration::Import(path) };
+    match tree {
+        UseTree::Path(path) => use_imports(&path.tree, &format!("{prefix}{}::", path.ident), Some(&path.ident), names),
+        UseTree::Name(name) if name.ident == "self" => {
+            names.extend(parent.map(|parent: &Ident| (parent, import(prefix.trim_end_matches("::").to_owned()))));
+        }
+        UseTree::Name(name) => names.push((&name.ident, import(format!("{prefix}{}", name.ident)))),
+        UseTree::Rename(rename) if rename.rename != "_" => {
+            names.push((&rename.rename, import(format!("{prefix}{} as {}", rename.ident, rename.rename))));
+        }
+        UseTree::Group(group) => {
+            group.items.iter().for_each(|tree: &UseTree| use_imports(tree, prefix, parent, names));
+        }
         _ => {}
     }
 }
@@ -653,22 +678,23 @@ impl Walker {
 
     /// Records the names a module-level item declares in the type namespace.
     fn declare(&mut self, item: &Item) {
-        let mut names: Vec<&Ident> = Vec::new();
-        let import: bool = matches!(item, Item::Use(_));
-        let (attrs, ident): (&[Attribute], Option<&Ident>) = match item {
-            Item::Struct(item) => (&item.attrs, Some(&item.ident)),
-            Item::Enum(item) => (&item.attrs, Some(&item.ident)),
-            Item::Union(item) => (&item.attrs, Some(&item.ident)),
-            Item::Trait(item) => (&item.attrs, Some(&item.ident)),
-            Item::TraitAlias(item) => (&item.attrs, Some(&item.ident)),
-            Item::Type(item) => (&item.attrs, Some(&item.ident)),
-            Item::Mod(item) => (&item.attrs, Some(&item.ident)),
+        let mut names: Vec<(&Ident, Declaration)> = Vec::new();
+        let kind = |kind: &'static str| -> Declaration { Declaration::Item(kind) };
+        let (attrs, ident): (&[Attribute], Option<(&Ident, Declaration)>) = match item {
+            Item::Struct(item) => (&item.attrs, Some((&item.ident, kind("struct")))),
+            Item::Enum(item) => (&item.attrs, Some((&item.ident, kind("enum")))),
+            Item::Union(item) => (&item.attrs, Some((&item.ident, kind("union")))),
+            Item::Trait(item) => (&item.attrs, Some((&item.ident, kind("trait")))),
+            Item::TraitAlias(item) => (&item.attrs, Some((&item.ident, kind("trait alias")))),
+            Item::Type(item) => (&item.attrs, Some((&item.ident, Declaration::Alias(type_text(&item.ty))))),
+            Item::Mod(item) => (&item.attrs, Some((&item.ident, kind("module")))),
             Item::ExternCrate(item) => {
                 let name: &Ident = item.rename.as_ref().map_or(&item.ident, |(_, rename): &(Token![as], Ident)| rename);
-                (&item.attrs, (name != "_").then_some(name))
+                (&item.attrs, (name != "_").then_some((name, kind("crate"))))
             }
             Item::Use(item) => {
-                use_names(&item.tree, None, &mut names);
+                let root: String = if item.leading_colon.is_some() { "::".to_owned() } else { String::new() };
+                use_imports(&item.tree, &root, None, &mut names);
                 (&item.attrs, None)
             }
             _ => return,
@@ -676,13 +702,13 @@ impl Walker {
         names.extend(ident);
         let mut item_cfgs: Vec<String> = self.cfgs.clone();
         item_cfgs.extend(cfgs(attrs));
-        for name in names {
+        for (name, declaration) in names {
             self.declared.push(Declared {
                 module: self.module.clone(),
                 name: name.unraw().to_string(),
                 position: position(name.span()),
                 cfgs: item_cfgs.clone(),
-                import,
+                declaration,
             });
         }
     }

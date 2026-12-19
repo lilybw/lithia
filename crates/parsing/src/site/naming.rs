@@ -369,6 +369,18 @@ impl Site {
         name
     }
 
+    /// A leaf's handle's type as its file says it, `DerivedNode<u64>`, else `SourceNode<T>` (spec §4.3).
+    pub fn handle(&self) -> String {
+        let leaf: Option<&super::Inferred> = self.inferred.iter().find(|leaf: &&super::Inferred| leaf.path.is_empty());
+        match leaf {
+            Some(super::Inferred { handle: super::Handle::Named(name), .. }) => name.clone(),
+            Some(leaf) => {
+                format!("{}<{}>", super::infer::spelled_handle(&leaf.handle), leaf.ty.as_deref().unwrap_or("T"))
+            }
+            None => "SourceNode<T>".to_owned(),
+        }
+    }
+
     /// What names the site's type, as a message says it after "whose": "`let`", or "function's return type" for
     /// the value its function returns (spec §4.3).
     pub fn namer(&self) -> &'static str {
@@ -454,6 +466,8 @@ pub struct Mismatch {
     pub name: String,
     /// The `macro_rules!` whose body writes the call, where one does: its expansion is no site of the file.
     pub in_macro: Option<String>,
+    /// Whether the type is named by its function's return type, where no unannotated `let` can leave it unnamed.
+    pub returned: bool,
 }
 
 /// What a `node!` call and its sub-graph's type are known by: its name, and its route below its module (spec §4.3).
@@ -485,6 +499,11 @@ pub struct Named {
     pub differs: Option<String>,
     /// What names the type, as a message says it after "whose": "`let`" or "function's return type".
     pub namer: &'static str,
+    /// The name its `let` binds; `None` for a function's value.
+    pub bound: Option<String>,
+    /// A leaf's handle's type as its file says it, `SourceNode<u32>`, or `SourceNode<T>` where it says no value's
+    /// type; `None` for a sub-graph, whose type no handle spells.
+    pub handle: Option<String>,
 }
 
 /// One of a named site's types, which something takes before it (spec §4.3).
@@ -498,6 +517,30 @@ pub struct Taken {
     pub by: Option<String>,
     /// What names a rival site's type, as a message says it after "whose": "`let`" or "function's return type".
     pub namer: &'static str,
+    /// What the module's item or import that takes it is, for a rival of either.
+    pub declaration: Option<Declaration>,
+}
+
+/// What declares a name in a module's type namespace, as a message tells it (spec §4.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Declaration {
+    /// A type alias, `type Count = SourceNode<u32>;`, and the type it names as written.
+    Alias(String),
+    /// Another item, by what it is: "struct", "enum", "union", "trait", "trait alias", "module" or "crate".
+    Item(&'static str),
+    /// A `use` that brings it in by name, and what it imports as written, `other::Point as Spot`.
+    Import(String),
+}
+
+impl Declaration {
+    /// What it declares, as a message says it before the name: "the struct", "the type alias", "the import".
+    pub fn what(&self) -> String {
+        match self {
+            Declaration::Alias(_) => "the type alias".to_owned(),
+            Declaration::Item(kind) => format!("the {kind}"),
+            Declaration::Import(_) => "the import".to_owned(),
+        }
+    }
 }
 
 /// The names of a named type's views after its own, `Pos`: `PosAccessor`, `PosSetter` and `PosDto` (spec §4.3).
@@ -515,6 +558,70 @@ pub enum Missing {
     Includer(String),
     /// In the module that includes the site's file, which a build script wrote and no file of the package names.
     Generated,
+}
+
+impl Named {
+    /// `ty` written where the type's name stands, as its `let` or its function writes it: `let count: ty = …` or
+    /// `-> ty`.
+    pub fn in_place(&self, ty: &str) -> String {
+        match &self.bound {
+            Some(bound) => format!("`let {bound}: {ty} = …`"),
+            None => format!("`-> {ty}`"),
+        }
+    }
+
+    /// What names the type, as a message says it with `subject`, "this `node!`": "the `let` of this `node!`", or
+    /// "the return type of the function whose value is this `node!`".
+    pub fn naming(&self, subject: &str) -> String {
+        match self.bound {
+            Some(_) => format!("the `let` of {subject}"),
+            None => format!("the return type of the function whose value is {subject}"),
+        }
+    }
+
+    /// Why the module's own alias or import of the type's name takes it, where one does: what it is, at the place
+    /// `at` gives, what names it for `subject`, "this `node!`", and the fix (spec §4.3, §4.6).
+    pub fn declared_here(&self, subject: &str, at: &dyn Fn(Position) -> String) -> Option<String> {
+        let taken: &Taken = self.taken.as_ref().filter(|taken: &&Taken| taken.name == self.name)?;
+        let name: &str = &self.name;
+        let naming: String = self.naming(subject);
+        // Without `types!()` in the module, the fix adds it too.
+        let defines = |what: &str| -> String {
+            match self.declared {
+                true => format!(", and `lithia::types!()` defines {what}"),
+                false => format!(" and add `lithia::types!();` among this module's items, which defines {what}"),
+            }
+        };
+        match (&taken.declaration, taken.rival) {
+            (Some(Declaration::Alias(target)), Rival::Item(place)) => Some(format!(
+                "`{name}` is this module's own type alias of `{target}`, at {}, and {naming} names it: lithia defines \
+                 the types of nodes itself, so write the handle in place of `{name}`, as {}, or remove the alias{}",
+                at(place),
+                self.in_place(target),
+                defines(&format!("`{name}`"))
+            )),
+            (Some(Declaration::Import(path)), Rival::Import(place)) => {
+                // A leaf's handle can stand in its place; a sub-graph's type is built only where its `node!` names it.
+                let (why, fix): (&str, String) = match &self.handle {
+                    Some(handle) => (
+                        "lithia defines the types of nodes itself",
+                        format!("write the handle in place of `{name}`, as {}", self.in_place(handle)),
+                    ),
+                    None => (
+                        "lithia defines a sub-graph's type only where its `node!` names it",
+                        format!("make `{name}` by the `node!` that names it and call that"),
+                    ),
+                };
+                Some(format!(
+                    "`{name}` is a name this module imports, `{path}`, at {}, and {naming} names it: {why}, so {fix}, \
+                     or give the `node!` a name of its own{}",
+                    at(place),
+                    defines("its type")
+                ))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl Naming {
@@ -551,6 +658,11 @@ impl Naming {
                 fields: site.inferred.clone(),
                 differs: sites.differs(site),
                 namer: site.namer(),
+                bound: match &site.binding {
+                    Binding::Let { name, .. } => Some(name.clone()),
+                    _ => None,
+                },
+                handle: (!site.sub_graph).then(|| site.handle()),
             }
         });
         Naming { name: site.name(), route: site.url(), named }
@@ -587,11 +699,13 @@ impl Naming {
         if let (Some((sites, _)), None) = (&looked, &found)
             && let Some((name, in_macro)) = sites.in_macro(line, column)
         {
-            return Err(Mismatch { name, in_macro: Some(in_macro) });
+            return Err(Mismatch { name, in_macro: Some(in_macro), returned: false });
         }
         match (looked, found) {
             (Some((sites, _)), Some(site)) if site.written_as(tokens) => Ok(Naming::of_in(file, &sites, &site)),
-            (Some(_), Some(Site { named: Some(name), sub_graph: true, .. })) => Err(Mismatch { name, in_macro: None }),
+            (Some(_), Some(Site { named: Some(name), sub_graph: true, binding, .. })) => {
+                Err(Mismatch { name, in_macro: None, returned: matches!(binding, Binding::Returned(_)) })
+            }
             _ => Ok(Naming::fallback(line, column)),
         }
     }
@@ -610,7 +724,7 @@ impl Naming {
         let Some((sites, at)) = looked else { return Ok(Naming::fallback(line, column)) };
         let Ok(site) = sites.locate(at.line, at.column) else {
             return match sites.in_macro(line, column) {
-                Some((name, in_macro)) => Err(Mismatch { name, in_macro: Some(in_macro) }),
+                Some((name, in_macro)) => Err(Mismatch { name, in_macro: Some(in_macro), returned: false }),
                 None => Ok(Naming::fallback(line, column)),
             };
         };
@@ -685,11 +799,10 @@ pub(super) fn collisions(sites: &[&Site], declared: &[&Declared]) -> Vec<Collisi
                 .and_then(|found: &Vec<&Declared>| {
                     found.iter().find(|item: &&&Declared| built_together(&item.cfgs, &site.cfgs))
                 })
-                .map(
-                    |item: &&Declared| {
-                        if item.import { Rival::Import(item.position) } else { Rival::Item(item.position) }
-                    },
-                );
+                .map(|item: &&Declared| match item.declaration {
+                    Declaration::Import(_) => Rival::Import(item.position),
+                    _ => Rival::Item(item.position),
+                });
             item.or(earlier).map(|rival: Rival| (name, rival))
         });
         for name in &names[at] {

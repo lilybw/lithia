@@ -19,8 +19,8 @@ pub use layout::{
 };
 pub use parse::{Form, NodeInput, OptionArg, is_internal, ungrouped};
 pub use site::{
-    Binding, Bound, BoundBy, Collision, DEPTH, FileSites, Handle, Hop, Includer, Inferred, Init, Local, LocalKind,
-    Looked, Mismatch, Missing, Named, Naming, NodeShape, NotFound, Placement, Position, Resolution, Rival, Site,
-    TRAIT_SUFFIX, Taken, VIEW_SUFFIXES, Via, built_together, collisions, field_call, file_sites, generated, included,
-    includer, locate, module_sites, pascal, sites_of,
+    Binding, Bound, BoundBy, Collision, DEPTH, Declaration, FileSites, Handle, Hop, Includer, Inferred, Init, Local,
+    LocalKind, Looked, Mismatch, Missing, Named, Naming, NodeShape, NotFound, Placement, Position, Resolution, Rival,
+    Site, TRAIT_SUFFIX, Taken, VIEW_SUFFIXES, Via, built_together, collisions, field_call, file_sites, generated,
+    included, includer, locate, module_sites, pascal, sites_of,
 };
