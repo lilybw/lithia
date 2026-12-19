@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # Slower checks: Miri, the loom models at bound 4 with and without the fast path, TLC on the largest
-# TLA+ models and the TLA+ spec mutations (not on pushes of work branches), the kept mutations, stress
-# runs of every test binary on Linux (x86-64 and ARM) and macOS (ARM), and the tests' coverage. They
-# run on every push to `nightly`, weekly, and on pull requests; a nightly commit is a release candidate
+# TLA+ models and the TLA+ spec mutations, the kept mutations, stress runs of every test binary on
+# Linux (x86-64 and ARM) and macOS (ARM), and the tests' coverage. They run on every push to `nightly`,
+# weekly, on pull requests, and by hand (`gh workflow run extended.yml --ref BRANCH`), not on pushes of
+# work branches, which `ci.yml` checks; a nightly commit is a release candidate
 # for crates.io only once a full run, cargo-mutants included, passes on it.
 name: extended
 
 on:
   push:
-    branches: [nightly, "*/*/**", "!*/research/**", "!research/**"]
+    branches: [nightly]
   pull_request:
     branches: [nightly, research-and-development]
   schedule:
