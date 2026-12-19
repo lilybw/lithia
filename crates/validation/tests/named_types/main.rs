@@ -92,9 +92,21 @@ async fn a_named_type_is_written_in_signatures_with_its_views() {
 type Values = fn(&PosDto, &rect::SizeDto, leaves::BarDto) -> [u32; 6];
 
 #[lithia::test]
-async fn the_values_view_holds_each_sub_nodes_value() {
+async fn the_values_view_holds_each_pub_sub_nodes_value() {
     let _: Values = board::values;
     assert_eq!(board::values(&shapes::values(3), &rect::SizeDto { w: 1, h: 2 }, 4), [3, 6, 3, 1, 2, 4]);
+    // Only `pub` sub-nodes are values, so another module's struct literal names them alone, whatever it sees of the
+    // others; a nested sub-graph that is not `pub` is left out with all it holds, and values may hold nothing.
+    let (written, sealed): (PosDto, shapes::SealedDto) =
+        (PosDto { x: 3, y: 6, seen: 3 }, shapes::SealedDto { open: 1 });
+    let _: shapes::sealed::InnerDto = shapes::sealed::InnerDto {};
+    let made: shapes::Sealed = shapes::sealed();
+    lithia::flush().await;
+    assert_eq!(
+        (board::values(&written, &rect::SizeDto { w: 1, h: 2 }, 4), sealed.open),
+        ([3, 6, 3, 1, 2, 4], *made.open.get())
+    );
+    assert_eq!(made.subtles(), ["open", "kept", "shared", "up", "inner"]);
     assert_eq!(TypeId::of::<leaves::BarDto>(), TypeId::of::<u32>());
     assert_eq!(
         (<PosDto as Generated>::NAME, <PosDto as Generated>::URL),
@@ -167,13 +179,9 @@ async fn a_named_types_trait_reaches_each_pub_sub_node_of_every_view() {
     let rect: Rect = shapes::rect();
     lithia::flush().await;
     let w: &SourceNode<u32> = size_w(&rect);
-    let dto: shapes::RectDto = shapes::RectDto {
-        w: 1,
-        size: rect::SizeDto { w: 3, h: 4 },
-        label: rect::LabelDto { __lithia_host: shapes::Label("w".to_owned()), upper: "W".to_owned() },
-    };
+    let dto: shapes::RectDto =
+        shapes::RectDto { w: 1, size: rect::SizeDto { w: 3, h: 4 }, label: rect::LabelDto { upper: "W".to_owned() } };
     assert_eq!((*w.get(), *size_w(&rect.accessor()).get(), *size_w(&dto)), (3, 3, 3));
-    assert_eq!(dto.label.__lithia_host, shapes::Label("w".to_owned()));
 }
 
 /// The site a node's failure carries, once its body has panicked: its name and URL.
@@ -240,6 +248,7 @@ async fn a_named_type_tells_its_name_route_and_sub_nodes() {
     assert!(pos.url().ends_with("named_types::shapes/pos/pos"), "{}", pos.url());
     assert_eq!(route(&pos), pos.url());
     assert_eq!(pos.subtles(), ["x", "y", "seen", "hidden"]);
+    assert_eq!(<PosDto as Generated>::SUBTLES, ["x", "y", "seen"]);
     assert!(pos.site().contains("shapes.rs:"), "{}", pos.site());
     let view: PosAccessor = pos.accessor();
     assert_eq!((view.name(), pos.setter().subtles().len()), ("Pos", 4));

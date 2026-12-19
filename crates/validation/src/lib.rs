@@ -82,9 +82,9 @@ pub fn hidden(plot: &Plot) -> u8 {
     *plot.hidden.get()
 }
 
-/// A plot's values, which only this crate can write by a struct literal: it sees the private field.
+/// A plot's values, its `pub` sub-nodes', which any crate writes by a struct literal: the private field is none.
 pub fn values(x: u32) -> PlotDto {
-    PlotDto { x, y: x * 2, hidden: 1, size: plot::SizeDto { w: 3, h: 4 } }
+    PlotDto { x, y: x * 2, size: plot::SizeDto { w: 3, h: 4 } }
 }
 
 /// The area of a plot's size, derived from the nested type's fields.
