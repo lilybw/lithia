@@ -10,7 +10,8 @@
 suite's tests, the spec citations and the access modules' names (access.py).
 `full`: also clippy under `--cfg lithia_loom` and the loom models with and without the fast path.
 Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, doc, test, loom, loom-slow, tools,
-profiling, spec-refs, access. Exits 1 if any fails.
+profiling, spec-refs, access. `tools` adds mypy where it is installed, and `solid`, tsc on the Solid
+runner, where `npm ci --prefix crates/compare/solid` has installed its packages. Exits 1 if any fails.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ LOGS: Path = ROOT / "target/check"
 LOOM: dict[str, str] = {"RUSTFLAGS": "--cfg lithia_loom", "CARGO_TARGET_DIR": "target/loom"}
 PYTHON: list[str] = [".github/scripts", "tools", "research/profiling", "research/tla-performance",
                      "research/scheduling/survey"]
+SOLID: Path = ROOT / "crates/compare/solid"
 
 
 @dataclass(frozen=True)
@@ -133,6 +135,11 @@ def main(argv: list[str]) -> int:
         STEPS.append(Step("mypy", ["mypy", "--strict", *PYTHON],
                           {"MYPYPATH": "tools:research/profiling"}))
         names = [*names, "mypy"]
+    # Its tsconfig is strict and emits nothing; the installed packages carry the types it checks against.
+    tsc: str | None = shutil.which("tsc", path=str(SOLID / "node_modules/.bin"))
+    if "tools" in names and tsc is not None:
+        STEPS.append(Step("solid", [tsc, "-p", str(SOLID)]))
+        names = [*names, "solid"]
     ok: bool = True
     for step in STEPS:
         if step.name in names:
