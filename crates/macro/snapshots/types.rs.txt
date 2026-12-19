@@ -806,7 +806,7 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_InnerDto {
         ::core::module_path!(), "/", "make/pos/size/inner"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
-    const SUBTLES: &'static [&'static str] = &["d"];
+    const SUBTLES: &'static [&'static str] = &[];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_InnerDto {
     type Own = self::lithia_types::__lithia_Pos__Size_Inner;
@@ -1297,7 +1297,7 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__SizeDto {
         ::core::module_path!(), "/", "make/pos/size"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
-    const SUBTLES: &'static [&'static str] = &["w", "inner"];
+    const SUBTLES: &'static [&'static str] = &["w"];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__SizeDto {
     type Own = self::lithia_types::__lithia_Pos__Size;
@@ -1725,7 +1725,7 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__LabelDto {
         ::core::module_path!(), "/", "make/pos/label"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
-    const SUBTLES: &'static [&'static str] = &["upper"];
+    const SUBTLES: &'static [&'static str] = &[];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__LabelDto {
     type Own = self::lithia_types::__lithia_Pos__Label;
@@ -2216,7 +2216,7 @@ impl ::lithia::Generated for self::lithia_types::PosDto {
     const NAME: &'static str = "Pos";
     const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "make/pos");
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
-    const SUBTLES: &'static [&'static str] = &["x", "y", "size", "label"];
+    const SUBTLES: &'static [&'static str] = &["x"];
 }
 impl ::lithia::Views for self::lithia_types::PosDto {
     type Own = self::lithia_types::Pos;

@@ -620,7 +620,7 @@ Rule: a body, or an async source block, captures a clone of everything it refere
 - `NAME`, the stable name below.
 - `URL`, `concat!(module_path!(), "/", route)`, the module path then the route below.
 - `SITE`, `file:line:column` of the call, for messages: it moves with the code.
-- `SUBTLES`, the names of its subtles, the sub-nodes, in the order they are declared, without `r#`.
+- `SUBTLES`, the names of its subtles, the sub-nodes, in the order they are declared, without `r#`; a named type's values, `PosDto`, name only the `pub` ones they hold (Named types).
 
 A sub-graph answers them through `name()`, `url()`, `site()` and `subtles()` without its type being named, and so do its `accessor()` and `setter()` views. `SubGraph<N, F>` implements `Generated` by `F`'s constants, so `fn route<G: Generated>(_: &G) -> &'static str { G::URL }` takes an unnamed sub-graph, its views and a named type (below) alike: `route(&rect)` and `route(&pos)`. A node with no outputs or fields is a leaf, and has none.
 

@@ -882,6 +882,13 @@ MUTATIONS: list[Mutation] = [
         "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
     ),
     Mutation(
+        "N65", "The values' view naming among its subtles the sub-nodes that are not `pub`, which it does not hold",
+        "crates/macro/src/types.rs",
+        "        .filter(|field: &&Field<'_>| view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)))\n",
+        "        .filter(|_: &&Field<'_>| true)\n",
+        "named", "a_named_type_tells_its_name_route_and_sub_nodes",
+    ),
+    Mutation(
         "M1", "An optional dependency's attributes emitted without the `cfg_attr` of the features that build it",
         "crates/ecosystem/src/lib.rs",
         "        let feature: Option<String> = optional.then(|| enabling(key, features));\n",

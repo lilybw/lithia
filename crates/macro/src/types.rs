@@ -929,7 +929,12 @@ fn impls_of(
     let Context { cfgs, site, .. }: &Context<'_> = context;
     let this: TokenStream = path(view);
     let names: Vec<&Ident> = fields.iter().map(|field: &Field<'_>| &field.sub.name).collect();
-    let labels: Vec<String> = names.iter().map(|name: &&Ident| name.unraw().to_string()).collect();
+    // The values' view names only the sub-nodes it holds: the `pub` ones (spec §4.3).
+    let labels: Vec<String> = fields
+        .iter()
+        .filter(|field: &&Field<'_>| view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)))
+        .map(|field: &Field<'_>| field.sub.name.unraw().to_string())
+        .collect();
     let (line, column): (Literal, Literal) =
         (Literal::usize_unsuffixed(site.line), Literal::usize_unsuffixed(site.column));
     let (own, accessor, setter, dto): (TokenStream, TokenStream, TokenStream, TokenStream) =

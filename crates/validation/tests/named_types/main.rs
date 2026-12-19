@@ -248,6 +248,7 @@ async fn a_named_type_tells_its_name_route_and_sub_nodes() {
     assert!(pos.url().ends_with("named_types::shapes/pos/pos"), "{}", pos.url());
     assert_eq!(route(&pos), pos.url());
     assert_eq!(pos.subtles(), ["x", "y", "seen", "hidden"]);
+    assert_eq!(<PosDto as Generated>::SUBTLES, ["x", "y", "seen"]);
     assert!(pos.site().contains("shapes.rs:"), "{}", pos.site());
     let view: PosAccessor = pos.accessor();
     assert_eq!((view.name(), pos.setter().subtles().len()), ("Pos", 4));
