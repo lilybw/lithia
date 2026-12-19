@@ -69,5 +69,5 @@ async fn main() {
     clone_and_debug::<OrderAccessor>();
     clone_and_debug::<order::LabelSetter>();
     let _: Order = order.clone();
-    assert_eq!((<OrderDto as Generated>::NAME, <OrderDto as Generated>::URL), (order.name(), order.url()));
+    assert_eq!((<OrderDto as Generated>::NAME, <OrderDto as Generated>::PATH), (order.name(), order.path()));
 }

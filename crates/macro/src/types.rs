@@ -166,8 +166,8 @@ pub(crate) fn of_sites(
             ),
             Rival::Item(item) => clash(*site, "declares", *item),
             Rival::Import(item) => clash(*site, "imports", *item),
-            Rival::Route(earlier) => format!(
-                "two sub-graphs of this module take the route `{name}`, at {} and at {}; bind one by another name",
+            Rival::Path(earlier) => format!(
+                "two sub-graphs of this module take the node path `{name}`, at {} and at {}; bind one by another name",
                 at(*earlier),
                 at(*site)
             ),
@@ -235,7 +235,7 @@ pub(crate) fn of_sites(
         let context: Context<'_> = Context { cfgs: &cfgs_of(site), attributes, site: site.position };
         let ident: Ident = Ident::new(&name, Span::call_site());
         let tree: Tree<'_> = Tree { ident: &ident, chain: vec![name.clone()], shown: name.clone(), depth: 0 };
-        let module: TokenStream = define(&layout, &tree, &site.url(), &context, &mut items, &mut impls);
+        let module: TokenStream = define(&layout, &tree, &site.path(), &context, &mut items, &mut impls);
         items.extend(module);
     }
     // Each type is defined in a module of its own and brought in by a glob, so a user's glob import of
@@ -738,7 +738,7 @@ fn hidden(chain: &[String]) -> Ident {
 fn define(
     layout: &Layout,
     tree: &Tree<'_>,
-    route: &str,
+    node_path: &str,
     context: &Context<'_>,
     items: &mut TokenStream,
     impls: &mut TokenStream,
@@ -762,10 +762,10 @@ fn define(
                     Some((outer, _)) => format!("{outer}::{module}::{nested}"),
                     None => format!("{module}::{nested}"),
                 };
-                let inner_route: String = format!("{route}/{}", sub.name.unraw());
+                let inner_path: String = format!("{node_path}.{}", sub.name.unraw());
                 let inner_tree: Tree<'_> =
                     Tree { ident: &inner_ident, chain: inner_chain, shown: inner_shown, depth: depth + 1 };
-                let inner_module: TokenStream = define(inner, &inner_tree, &inner_route, context, items, impls);
+                let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, context, items, impls);
                 // A nested type, its views and its trait are named in its module by re-exports (spec §4.3).
                 for suffix in VIEWS.map(suffix).into_iter().chain([TRAIT_SUFFIX]) {
                     let (hidden, named): (Ident, Ident) = (suffixed(&inner_ident, suffix), suffixed(&nested, suffix));
@@ -859,7 +859,7 @@ fn define(
     let trait_ident: Ident = suffixed(ident, TRAIT_SUFFIX);
     let view_trait: TokenStream = quote!(#types #trait_ident);
     for view in VIEWS {
-        impls.extend(impls_of(layout, view, &path, &view_trait, shown, route, &fields, context));
+        impls.extend(impls_of(layout, view, &path, &view_trait, shown, node_path, &fields, context));
     }
     if reexports.is_empty() {
         return TokenStream::new();
@@ -940,12 +940,13 @@ fn impls_of(
     path: &dyn Fn(View) -> TokenStream,
     view_trait: &TokenStream,
     shown: &str,
-    route: &str,
+    node_path: &str,
     fields: &[Field<'_>],
     context: &Context<'_>,
 ) -> TokenStream {
     let Context { cfgs, site, .. }: &Context<'_> = context;
     let this: TokenStream = path(view);
+    let full: TokenStream = crate::node::full_path(node_path);
     let names: Vec<&Ident> = fields.iter().map(|field: &Field<'_>| &field.sub.name).collect();
     // The values' view names only the sub-nodes it holds: the `pub` ones (spec §4.3).
     let labels: Vec<String> = fields
@@ -976,7 +977,7 @@ fn impls_of(
         #cfgs
         impl ::lithia::Generated for #this {
             const NAME: &'static str = #shown;
-            const URL: &'static str = ::core::concat!(::core::module_path!(), "/", #route);
+            const PATH: &'static str = #full;
             const SITE: &'static str = ::core::concat!(::core::file!(), ":", #line, ":", #column);
             const SUBTLES: &'static [&'static str] = &[#(#labels),*];
         }
@@ -1306,9 +1307,9 @@ fn impls_of(
                 <Self as ::lithia::Generated>::NAME
             }
 
-            /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-            pub fn url(&self) -> &'static str {
-                <Self as ::lithia::Generated>::URL
+            /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+            pub fn path(&self) -> &'static str {
+                <Self as ::lithia::Generated>::PATH
             }
 
             /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
@@ -1495,14 +1496,14 @@ mod tests {
     }
 
     #[test]
-    fn a_route_two_sub_graphs_take_is_reported_at_both() {
+    fn a_node_path_two_sub_graphs_take_is_reported_at_both() {
         let source: &str = "lithia::types!();\n\nimpl From<u32> for Shop {\n    fn from(n: u32) -> Shop { let stock = node!(a: n); \
                             todo!() }\n}\n\nimpl From<u32> for Shop {\n    fn from(n: u32) -> Shop { let stock = node!(a: n); \
                             todo!() }\n}\n";
         assert_eq!(
             errors_of(source),
-            ["two sub-graphs of this module take the route `Shop/FromU32/from/stock`, at src/a.rs:4:43 and at \
-              src/a.rs:8:43; bind one by another name"]
+            ["two sub-graphs of this module take the node path `<Shop as From<u32>>::from@stock`, at src/a.rs:4:43 \
+              and at src/a.rs:8:43; bind one by another name"]
         );
     }
 

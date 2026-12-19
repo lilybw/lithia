@@ -18,6 +18,8 @@ pub(super) struct Found {
     pub(super) position: Position,
     pub(super) module: Vec<String>,
     pub(super) item: Vec<String>,
+    /// The items it stands in as a node path writes them, `Shop`, `cart`.
+    pub(super) item_path: Vec<String>,
     /// The item it stands in, one number for each item the walk enters.
     pub(super) scope: usize,
     /// The name its `let` binds, if the `let`'s value is the call itself or ends with it.
@@ -100,7 +102,7 @@ pub(super) fn impl_path(item: &ItemImpl) -> Vec<String> {
     path
 }
 
-/// What `spell` writes, made a fixed point of `pascal` so the name and the URL show it alike; `None` if empty.
+/// What `spell` writes, made a fixed point of `pascal` so names show it alike; `None` if empty.
 fn spelled(spell: impl FnOnce(&mut String)) -> Option<String> {
     let mut out: String = String::new();
     spell(&mut out);
@@ -279,10 +281,12 @@ pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
     let mut earlier: HashMap<(usize, Option<String>), Vec<Numbered>> = HashMap::new();
     // A site that shares its `let` with an earlier one takes that one's ordinal (spec §4.3).
     let mut ordinals: HashMap<Position, usize> = HashMap::new();
-    // Each site's name and route, and whether it is a type of a named site, which a field's `node!` takes from.
+    // Each site's name and node path, and whether it is a type of a named site, which a field's `node!` takes from.
     let mut outers: HashMap<Position, (String, String, bool)> = HashMap::new();
     let mut sites: Vec<Site> = Vec::with_capacity(found.len());
-    for Found { position, module, item, scope, bound: name, named, shared, field, cfgs, tokens, locals } in found {
+    for Found { position, module, item, item_path, scope, bound: name, named, shared, field, cfgs, tokens, locals } in
+        found
+    {
         let sub_graph: bool = syn::parse_str::<NodeInput>(&tokens).is_ok_and(|input: NodeInput| input.hosted.is_some());
         // A field's `node!` is its outer's, which stands before it, and takes no ordinal of its item (spec §4.3).
         let outer: Option<(&(String, String, bool), String)> = field.and_then(|(outer, field): (Position, String)| {
@@ -291,14 +295,16 @@ pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
         // Whether the site is a named sub-graph's type, or a type nested in one, which names its fields' nested types.
         let mut typed: bool = sub_graph && named.is_some();
         let binding: Binding = match (outer, name) {
-            (Some(((outer, route, outer_typed), field)), _) => {
+            (Some(((outer, path, outer_typed), field)), _) => {
                 // A sub-graph in a named one is a type nested in it, `pos::Size`; any other is named as its node.
                 let nested: Option<String> =
                     if *outer_typed && sub_graph { crate::nested_shown(outer, &field).ok() } else { None };
                 typed = nested.is_some();
                 let name: String = nested.unwrap_or_else(|| format!("{outer}{}", pascal(&field)));
-                Binding::Field { name, route: format!("{route}/{field}") }
+                Binding::Field { name, path: format!("{path}.{field}") }
             }
+            // A call no `let` binds whose type is named is its function's value, which takes no ordinal.
+            (None, None) if named.is_some() => Binding::Returned,
             (None, name) => {
                 let before: &mut Vec<Numbered> = earlier.entry((scope, name.clone())).or_default();
                 let ordinal: usize = match shared.and_then(|head: Position| ordinals.get(&head)) {
@@ -317,16 +323,26 @@ pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
                 ordinals.insert(position, ordinal);
                 match name {
                     Some(name) => Binding::Let { name, ordinal },
-                    // A call no `let` binds whose type is named is its function's value.
-                    None if named.is_some() => Binding::Returned(ordinal),
                     None => Binding::Unbound(ordinal),
                 }
             }
         };
         let inferred: Vec<super::Inferred> = Vec::new();
-        let site: Site =
-            Site { position, module, item, binding, named, cfgs, tokens, sub_graph, locals, inferred, shared };
-        outers.insert(position, (site.name(), site.url(), typed));
+        let site: Site = Site {
+            position,
+            module,
+            item,
+            item_path,
+            binding,
+            named,
+            cfgs,
+            tokens,
+            sub_graph,
+            locals,
+            inferred,
+            shared,
+        };
+        outers.insert(position, (site.name(), site.path(), typed));
         sites.push(site);
     }
     sites
@@ -364,7 +380,8 @@ impl Site {
                 }
             }
             Binding::Field { name, .. } => return name.clone(),
-            Binding::Returned(ordinal) | Binding::Unbound(ordinal) => name.push_str(&format!("Node{ordinal}")),
+            Binding::Returned => name.push_str("Return"),
+            Binding::Unbound(ordinal) => name.push_str(&format!("Node{ordinal}")),
         }
         name
     }
@@ -384,7 +401,7 @@ impl Site {
     /// What names the site's type, as a message says it after "whose": "`let`", or "function's return type" for
     /// the value its function returns (spec §4.3).
     pub fn namer(&self) -> &'static str {
-        if matches!(self.binding, Binding::Returned(_)) { RETURN } else { LET }
+        if matches!(self.binding, Binding::Returned) { RETURN } else { LET }
     }
 
     /// The names a named site's types take in its module: its type's, `Pos`, its views', `PosAccessor`, `PosSetter`
@@ -399,17 +416,17 @@ impl Site {
         names
     }
 
-    /// The site's route below its module: its item path, `_` where it has none, then its binding.
-    /// `let todos = node!(…)` in `fn make_store` is `make_store/todos`, whatever module it is in.
-    pub fn url(&self) -> String {
+    /// The site's node path below its module: its item path in Rust's syntax, then `@` and its binding.
+    /// `let todos = node!(…)` in `fn make_store` is `make_store@todos`, whatever module it is in (spec §4.3).
+    pub fn path(&self) -> String {
         let binding: String = match &self.binding {
             Binding::Let { name, ordinal: 1 } => name.clone(),
             Binding::Let { name, ordinal } => format!("{name}-{ordinal}"),
-            Binding::Field { route, .. } => return route.clone(),
-            Binding::Returned(ordinal) | Binding::Unbound(ordinal) => format!("node-{ordinal}"),
+            Binding::Field { path, .. } => return path.clone(),
+            Binding::Returned => "return".to_owned(),
+            Binding::Unbound(ordinal) => ordinal.to_string(),
         };
-        let item: String = if self.item.is_empty() { "_".to_owned() } else { self.item.join("/") };
-        format!("{item}/{binding}")
+        format!("{}@{binding}", self.item_path.join("::"))
     }
 
     /// Whether the site's tokens are `tokens`, a macro's input as rustc prints it, whitespace aside; a doc
@@ -470,13 +487,13 @@ pub struct Mismatch {
     pub returned: bool,
 }
 
-/// What a `node!` call and its sub-graph's type are known by: its name, and its route below its module (spec §4.3).
+/// What a `node!` call and its sub-graph's type are known by: its name, and its node path below its module (spec §4.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Naming {
     /// The type's name: `Site::name()`, or the fallback's.
     pub name: String,
-    /// The item path and binding joined with `/`, which follow `module_path!()` in the type's URL.
-    pub route: String,
+    /// Its node path after `module_path!()`: `make@pos`, after `::`, or `@L12C5` for the fallback, which has no item.
+    pub path: String,
     /// The type the site's `let` names, which its module's `types!()` defines; `None` for an unnamed site.
     pub named: Option<Named>,
 }
@@ -665,14 +682,13 @@ impl Naming {
                 handle: (!site.sub_graph).then(|| site.handle()),
             }
         });
-        Naming { name: site.name(), route: site.url(), named }
+        Naming { name: site.name(), path: site.path(), named }
     }
 
-    /// The naming of a call whose site is not found: `Node` and its position, `NodeL12C5`, with the item `_`.
-    /// It is stable only while nothing above the call moves; see `Naming::of_call` for when it applies.
+    /// The naming of a call whose site is not found: `Node` and its position, `NodeL12C5`, node path `@L12C5`, with no
+    /// item. It is stable only while nothing above the call moves; see `Naming::of_call` for when it applies.
     pub fn fallback(line: usize, column: usize) -> Naming {
-        let name: String = format!("NodeL{line}C{column}");
-        Naming { route: format!("_/{name}"), name, named: None }
+        Naming { name: format!("NodeL{line}C{column}"), path: format!("@L{line}C{column}"), named: None }
     }
 
     /// Names the call at `line` and `column` of `file`, whose input prints as `tokens`; falls back, except
@@ -704,7 +720,7 @@ impl Naming {
         match (looked, found) {
             (Some((sites, _)), Some(site)) if site.written_as(tokens) => Ok(Naming::of_in(file, &sites, &site)),
             (Some(_), Some(Site { named: Some(name), sub_graph: true, binding, .. })) => {
-                Err(Mismatch { name, in_macro: None, returned: matches!(binding, Binding::Returned(_)) })
+                Err(Mismatch { name, in_macro: None, returned: matches!(binding, Binding::Returned) })
             }
             _ => Ok(Naming::fallback(line, column)),
         }
@@ -754,13 +770,13 @@ fn negates(cfg: &str, other: &str) -> bool {
     inner == Some(p.as_str())
 }
 
-/// Each site of one module that collides with an earlier one built together with it: a sub-graph by route, a named
+/// Each site of one module that collides with an earlier one built together with it: a sub-graph by node path, a named
 /// one by one of its types' names or with an item or import of it; an unnamed site's name is only its `NAME`.
 pub(super) fn collisions(sites: &[&Site], declared: &[&Declared]) -> Vec<Collision> {
-    let routes: Vec<String> = sites.iter().map(|site: &&Site| site.url()).collect();
+    let paths: Vec<String> = sites.iter().map(|site: &&Site| site.path()).collect();
     let names: Vec<Vec<String>> = sites.iter().map(|site: &&Site| site.type_names()).collect();
-    // The earlier sites of each route and each name, so a site is compared only with those that may collide.
-    let mut by_route: HashMap<&str, Vec<usize>> = HashMap::new();
+    // The earlier sites of each node path and each name, so a site is compared only with those that may collide.
+    let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut items: HashMap<&str, Vec<&Declared>> = HashMap::new();
     for item in declared {
@@ -769,20 +785,20 @@ pub(super) fn collisions(sites: &[&Site], declared: &[&Declared]) -> Vec<Collisi
     let mut collisions: Vec<Collision> = Vec::new();
     for (at, site) in sites.iter().enumerate() {
         let together = |other: usize| -> bool { built_together(&sites[other].cfgs, &site.cfgs) };
-        // Only a sub-graph has a route; a leaf's `let` names its type, and nothing else names it.
-        let route: Option<Rival> = match site.sub_graph {
-            true => by_route
-                .get(routes[at].as_str())
+        // Only a sub-graph's node path is compared; a leaf's `let` names its type, and nothing else names it.
+        let path: Option<Rival> = match site.sub_graph {
+            true => by_path
+                .get(paths[at].as_str())
                 .and_then(|earlier: &Vec<usize>| earlier.iter().find(|other: &&usize| together(**other)))
-                .map(|other: &usize| Rival::Route(sites[*other].position)),
+                .map(|other: &usize| Rival::Path(sites[*other].position)),
             false => None,
         };
         if site.sub_graph {
-            by_route.entry(routes[at].as_str()).or_default().push(at);
+            by_path.entry(paths[at].as_str()).or_default().push(at);
         }
         if site.named.is_none() {
-            collisions.extend(route.map(|rival: Rival| Collision {
-                name: routes[at].clone(),
+            collisions.extend(path.map(|rival: Rival| Collision {
+                name: paths[at].clone(),
                 site: site.position,
                 rival,
             }));
@@ -808,8 +824,8 @@ pub(super) fn collisions(sites: &[&Site], declared: &[&Declared]) -> Vec<Collisi
         for name in &names[at] {
             by_name.entry(name.as_str()).or_default().push(at);
         }
-        if let Some(rival) = route {
-            collisions.push(Collision { name: routes[at].clone(), site: site.position, rival });
+        if let Some(rival) = path {
+            collisions.push(Collision { name: paths[at].clone(), site: site.position, rival });
             continue;
         }
         if let Some((name, rival)) = taken {

@@ -53,15 +53,15 @@ pub enum Binding {
         ordinal: usize,
     },
     /// The value its function returns, `fn make() -> Pos { node!(…) }`, its type named by the function's return
-    /// type; it is counted among the item's unbound sites, with this ordinal, from 1 (spec §4.3).
-    Returned(usize),
+    /// type, its node path `make@return`; it takes no ordinal (spec §4.3).
+    Returned,
     /// A field's whole form in a `node!` of fields, `x: node!(5u32)`: its outer's name with its field's in
-    /// PascalCase and its outer's route with its field's, `MakeRectX` and `make/rect/x` (spec §4.3).
+    /// PascalCase and its outer's node path with its field's, `MakeRectX` and `make@rect.x` (spec §4.3).
     Field {
         /// Its name: `MakeRectX`, or a named type's nested type's, `pos::Size`.
         name: String,
-        /// Its route below its module, `make/rect/x`.
-        route: String,
+        /// Its node path below its module, `make@rect.x`.
+        path: String,
     },
     /// Any other site, with its ordinal among the item's unbound sites, from 1.
     Unbound(usize),
@@ -76,6 +76,9 @@ pub struct Site {
     pub module: Vec<String>,
     /// The enclosing item's path as written: its `fn`s, an `impl`'s self type and trait, its method.
     pub item: Vec<String>,
+    /// The enclosing item's path in Rust's syntax, as its node path writes it: `Shop`, `cart`, or for a trait's
+    /// impl `<Shop as From<u32>>`, `from` (spec §4.3).
+    pub item_path: Vec<String>,
     /// How the call's node is bound.
     pub binding: Binding,
     /// The type its `let` names, as `Pos` in `let pos: Pos = node!(…)`, or its function's return type, as in
@@ -85,7 +88,7 @@ pub struct Site {
     pub cfgs: Vec<String>,
     /// The call's tokens inside its delimiters, as their tokens print, for `NodeInput` to parse.
     pub tokens: String,
-    /// Whether the call makes a sub-graph, whose route no other of its module's may take and which, named, has a
+    /// Whether the call makes a sub-graph, whose node path no other of its module's may take and which, named, has a
     /// type; a leaf has a type only where its `let` names one, `let n: Count = node!(0u32)`, an alias of its handle.
     pub sub_graph: bool,
     /// The names its enclosing items bring into scope, which a type defined at module level cannot name.
@@ -94,7 +97,7 @@ pub struct Site {
     /// path, as the file says at the field or value or where its value is bound (spec §4.3).
     pub inferred: Vec<Inferred>,
     /// The earlier site whose `let` this one's is, as the branches of `let p: Pos = if c { node!(…) } else
-    /// { node!(…) }`, or whose function's value it is too: it shares that site's name, route and type (spec §4.3).
+    /// { node!(…) }`, or whose function's value it is too: it shares that site's name, node path and type (spec §4.3).
     pub shared: Option<Position>,
 }
 
@@ -123,7 +126,7 @@ pub enum LocalKind {
     Import,
 }
 
-/// What else takes a colliding site's name or route.
+/// What else takes a colliding site's name or node path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rival {
     /// An earlier named site of the same module, of the same name.
@@ -132,14 +135,14 @@ pub enum Rival {
     Item(Position),
     /// A name the module imports by name, `use x::Pos;` or `use x::Point as Pos;`, by its position.
     Import(Position),
-    /// An earlier site of the same module, of the same route.
-    Route(Position),
+    /// An earlier site of the same module, of the same node path.
+    Path(Position),
 }
 
-/// A name or route that two places in one module take, which `types!()` reports as an error.
+/// A name or node path that two places in one module take, which `types!()` reports as an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Collision {
-    /// The name both take, or, for `Rival::Route`, the route.
+    /// The name both take, or, for `Rival::Path`, the node path.
     pub name: String,
     /// The site that takes it.
     pub site: Position,
@@ -274,8 +277,8 @@ impl FileSites {
         Ok(self.sites.iter().filter(|site: &&Site| site.module == module).cloned().collect())
     }
 
-    /// The names and routes taken twice in the module of the `types!()` call at `line` and `column`;
-    /// a call that makes a sub-graph takes a route, and one its `let` names a name.
+    /// The names and node paths taken twice in the module of the `types!()` call at `line` and `column`;
+    /// a call that makes a sub-graph takes a node path, and one its `let` names a name.
     pub fn collisions(&self, line: usize, column: usize) -> Result<Vec<Collision>, NotFound> {
         let module: &[String] = self.module_at(line, column)?;
         Ok(self.module_collisions(module).to_vec())
@@ -384,7 +387,7 @@ impl FileSites {
     }
 
     /// What `site` collides with, as `collisions` reports it: an item or import of its module or an
-    /// earlier named site that takes one of its types, or an earlier site of its route; a site that shares its
+    /// earlier named site that takes one of its types, or an earlier site of its node path; a site that shares its
     /// `let` with an earlier one, what that one collides with.
     pub fn taken(&self, site: &Site) -> Option<Taken> {
         let position: Position = site.shared.unwrap_or(site.position);
@@ -426,7 +429,7 @@ impl FileSites {
         self.sites.iter().find(|site: &&Site| site.position == at).map_or(LET, Site::namer)
     }
 
-    /// The sites of `module` that take a route or a name: each sub-graph, and each named leaf; a site that shares
+    /// The sites of `module` that take a node path or a name: each sub-graph, and each named leaf; a site that shares
     /// its `let` with an earlier one, and a field's `node!`, part of its outer's, take nothing of their own.
     fn typed(&self, module: &[String]) -> Vec<&Site> {
         let typed = |site: &&Site| -> bool {

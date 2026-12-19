@@ -78,24 +78,24 @@ fn pick(c: bool, k: u8) -> Pos {
 fn one_named_let_over_several_calls_names_them_alike() {
     let found: Vec<Site> = sites(BRANCHES);
     let named: Vec<(String, String, Option<Position>)> =
-        found.iter().map(|site: &Site| (site.name(), site.url(), site.shared)).collect();
+        found.iter().map(|site: &Site| (site.name(), site.path(), site.shared)).collect();
     let at: Vec<Position> = positions(BRANCHES, "node!");
-    let shared = |name: &str, url: &str, head: Option<usize>| -> (String, String, Option<Position>) {
-        (name.to_owned(), url.to_owned(), head.map(|head: usize| at[head]))
+    let shared = |name: &str, path: &str, head: Option<usize>| -> (String, String, Option<Position>) {
+        (name.to_owned(), path.to_owned(), head.map(|head: usize| at[head]))
     };
     assert_eq!(
         named,
         [
-            shared("Pos", "pick/pos", None),
-            shared("Pos", "pick/pos", Some(0)),
-            shared("Pos", "pick/pos", Some(0)),
-            shared("Level", "pick/level", None),
-            shared("Level", "pick/level", Some(3)),
+            shared("Pos", "pick@pos", None),
+            shared("Pos", "pick@pos", Some(0)),
+            shared("Pos", "pick@pos", Some(0)),
+            shared("Level", "pick@level", None),
+            shared("Level", "pick@level", Some(3)),
             // An unannotated `let` names none of its branches, as before.
-            shared("PickNode1", "pick/node-1", None),
-            shared("PickNode2", "pick/node-2", None),
+            shared("PickNode1", "pick@1", None),
+            shared("PickNode2", "pick@2", None),
             // A later `let` of the name is another site, whose name collides.
-            shared("Pos", "pick/pos-2", None),
+            shared("Pos", "pick@pos-2", None),
         ]
     );
     let file: FileSites = FileSites::parse(BRANCHES).expect("parses");
@@ -203,35 +203,35 @@ fn a_functions_value_is_named_by_its_return_type() {
     let found: Vec<Site> = sites(RETURNED);
     let at: Vec<Position> = positions(RETURNED, "node!");
     let named: Vec<(String, String, Option<Position>)> =
-        found.iter().map(|site: &Site| (site.name(), site.url(), site.shared)).collect();
-    let site = |name: &str, url: &str, head: Option<usize>| -> (String, String, Option<Position>) {
-        (name.to_owned(), url.to_owned(), head.map(|head: usize| at[head]))
+        found.iter().map(|site: &Site| (site.name(), site.path(), site.shared)).collect();
+    let site = |name: &str, path: &str, head: Option<usize>| -> (String, String, Option<Position>) {
+        (name.to_owned(), path.to_owned(), head.map(|head: usize| at[head]))
     };
     assert_eq!(
         named,
         [
-            site("MakeHelper", "make/helper", None),
-            site("MakeNode1", "make/node-1", None),
-            // Its `return`s and its tail are one site, counted among the unbound, its route kept as theirs.
-            site("Pos", "make/node-2", None),
-            site("Pos", "make/node-2", Some(2)),
-            site("Pos", "make/node-2", Some(2)),
-            site("Count", "count/node-1", None),
+            site("MakeHelper", "make@helper", None),
+            site("MakeNode1", "make@1", None),
+            // Its `return`s and its tail are one site, `@return`, which takes no ordinal.
+            site("Pos", "make@return", None),
+            site("Pos", "make@return", Some(2)),
+            site("Pos", "make@return", Some(2)),
+            site("Count", "count@return", None),
             // A path, a generic and a value wrapped in a call name nothing, as for a `let`.
-            site("WrappedNode1", "wrapped/node-1", None),
-            site("GenericNode1", "generic/node-1", None),
-            site("PathNode1", "path/node-1", None),
+            site("WrappedNode1", "wrapped@1", None),
+            site("GenericNode1", "generic@1", None),
+            site("PathNode1", "path@1", None),
             // A closure's and an async block's `return`s are their own, and a nested function names its own value.
-            site("OwnNode1", "own/node-1", None),
-            site("OwnNode2", "own/node-2", None),
-            site("Inner", "own/nested/node-1", None),
-            site("Own", "own/node-3", None),
-            site("Stock", "Shop/stock/node-1", None),
-            site("Level", "Shop/level/node-1", None),
-            site("Made", "Make/made/node-1", None),
+            site("OwnNode1", "own@1", None),
+            site("OwnNode2", "own@2", None),
+            site("Inner", "own::nested@return", None),
+            site("Own", "own@return", None),
+            site("Stock", "Shop::stock@return", None),
+            site("Level", "Shop::level@return", None),
+            site("Made", "Make::made@return", None),
         ]
     );
-    let returned: Vec<bool> = found.iter().map(|site: &Site| matches!(site.binding, Binding::Returned(_))).collect();
+    let returned: Vec<bool> = found.iter().map(|site: &Site| matches!(site.binding, Binding::Returned)).collect();
     assert_eq!(returned.iter().filter(|returned: &&bool| **returned).count(), 9);
     assert_eq!(found[2].namer(), "function's return type");
     assert_eq!(found[0].namer(), "`let`");
@@ -347,30 +347,30 @@ fn returned() -> Ret { node!(a: node!(1u8)) }
 #[test]
 fn a_fields_node_call_is_named_by_its_outer_and_its_field() {
     let found: Vec<Site> = sites(FIELDS);
-    let named: Vec<(String, String)> = found.iter().map(|site: &Site| (site.name(), site.url())).collect();
+    let named: Vec<(String, String)> = found.iter().map(|site: &Site| (site.name(), site.path())).collect();
     let expected: Vec<(String, String)> = [
-        ("MakeRect", "make/rect"),
-        ("MakeRectX", "make/rect/x"),
-        ("MakeRectSize", "make/rect/size"),
-        ("MakeRectSizeW", "make/rect/size/w"),
-        ("MakeRectY", "make/rect/y"),
+        ("MakeRect", "make@rect"),
+        ("MakeRectX", "make@rect.x"),
+        ("MakeRectSize", "make@rect.size"),
+        ("MakeRectSizeW", "make@rect.size.w"),
+        ("MakeRectY", "make@rect.y"),
         // A field's form that is more than its `node!` leaves the call unbound.
-        ("MakeNode1", "make/node-1"),
+        ("MakeNode1", "make@1"),
         // Fields' calls take no ordinal of their item.
-        ("MakeNode2", "make/node-2"),
-        ("P", "make/p"),
-        ("p::S", "make/p/s"),
-        ("P", "make/p"),
-        ("p::S", "make/p/s"),
-        ("Pos", "named/pos"),
-        ("PosX", "named/pos/x"),
+        ("MakeNode2", "make@2"),
+        ("P", "make@p"),
+        ("p::S", "make@p.s"),
+        ("P", "make@p"),
+        ("p::S", "make@p.s"),
+        ("Pos", "named@pos"),
+        ("PosX", "named@pos.x"),
         // A sub-graph in a named one is the type nested in it, and its fields' nodes are named by that type.
-        ("pos::Size", "named/pos/size"),
-        ("pos::SizeW", "named/pos/size/w"),
-        ("Ret", "returned/node-1"),
-        ("RetA", "returned/node-1/a"),
+        ("pos::Size", "named@pos.size"),
+        ("pos::SizeW", "named@pos.size.w"),
+        ("Ret", "returned@return"),
+        ("RetA", "returned@return.a"),
     ]
-    .map(|(name, url): (&str, &str)| (name.to_owned(), url.to_owned()))
+    .map(|(name, path): (&str, &str)| (name.to_owned(), path.to_owned()))
     .to_vec();
     assert_eq!(named, expected);
     let fields: Vec<bool> = found.iter().map(|site: &Site| matches!(site.binding, Binding::Field { .. })).collect();
@@ -519,14 +519,14 @@ fn a_standalone_doctests_calls_are_found_in_the_doc_comment_its_code_comes_from(
         in_doctest(&path, offset, call.0, call.1, Call::Node("pub x: u32 = 1")).expect("the node! call");
     let site: Site = sites.locate(at.line, at.column).expect("a site");
     assert_eq!(
-        (site.name(), site.url(), sites.declares_types(&site.module)),
-        ("Point".to_owned(), "main/point".to_owned(), true)
+        (site.name(), site.path(), sites.declares_types(&site.module)),
+        ("Point".to_owned(), "main@point".to_owned(), true)
     );
     // Wrapped in `fn main`, one line on, and its first line trimmed by rustdoc: found by its line and tokens.
     let offset: isize = fence(2) as isize - 1;
     let (sites, at): (Arc<FileSites>, Position) =
         in_doctest(&path, offset, 3, 12, Call::Node("a: 1u32")).expect("the wrapped call");
-    assert_eq!(sites.locate(at.line, at.column).expect("a site").url(), "main/made");
+    assert_eq!(sites.locate(at.line, at.column).expect("a site").path(), "main@made");
     assert_eq!(
         in_doctest(&path, offset, 3, 12, Call::Node("b: 2u32")).map(|_: (Arc<FileSites>, Position)| ()),
         Err(NotFound::NoCall)
@@ -541,12 +541,12 @@ fn line_ends_byte_order_marks_tabs_and_unicode_name_alike() {
                       r#match() { let r#type = node!(a: 1u32); }\n";
     // The nested `node!` is a call of the file too, its field's: the type nested in `Größe`.
     let expected: Vec<(String, String)> = [
-        ("GrößeMachenÑandú", "größe_machen/ñandú"),
-        ("Größe", "größe_machen/größe"),
-        ("größe::Innen", "größe_machen/größe/innen"),
-        ("MatchType", "match/type"),
+        ("GrößeMachenÑandú", "größe_machen@ñandú"),
+        ("Größe", "größe_machen@größe"),
+        ("größe::Innen", "größe_machen@größe.innen"),
+        ("MatchType", "match@type"),
     ]
-    .map(|(name, url): (&str, &str)| (name.to_owned(), url.to_owned()))
+    .map(|(name, path): (&str, &str)| (name.to_owned(), path.to_owned()))
     .to_vec();
     for (what, source) in [
         ("plain", body.to_owned()),
@@ -554,7 +554,8 @@ fn line_ends_byte_order_marks_tabs_and_unicode_name_alike() {
         ("bom", format!("\u{feff}{body}")),
         ("all", format!("\u{feff}{}", body.replace('\n', "\r\n").replace('\t', "\t\t"))),
     ] {
-        let found: Vec<(String, String)> = sites(&source).iter().map(|site: &Site| (site.name(), site.url())).collect();
+        let found: Vec<(String, String)> =
+            sites(&source).iter().map(|site: &Site| (site.name(), site.path())).collect();
         assert_eq!(found, expected, "{what}");
         assert!(FileSites::parse(&source).expect("parses").named_sites(3, 1).is_ok(), "{what}: types!() at 3:1");
     }
@@ -580,9 +581,10 @@ fn long_and_keyword_names_are_spelled_whole() {
          ARatherLongBindingNameForASubGraphInALongImpl"
     );
     assert_eq!(
-        found[0].url(),
+        found[0].path(),
         format!(
-            "VeryLongBTreeMapU128VecVecU8/ConvertHashMapStringVecTupleU64Array32U8BoxDynFnRefStrOptionStringSend/convert/{long}"
+            "<VeryLong<BTreeMap<u128, Vec<Vec<u8>>>> as Convert<HashMap<String, Vec<(u64, [u8; 32])>>, Box<dyn Fn(&str) \
+             -> Option<String> + Send>>>::convert@{long}"
         )
     );
     let named: Vec<String> = found.iter().filter_map(|site: &Site| site.named.clone()).collect();

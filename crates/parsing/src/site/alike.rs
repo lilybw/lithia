@@ -27,7 +27,7 @@ pub(super) fn difference(head: &Site, site: &Site) -> Option<String> {
     let (h, s) = (head.position, site.position);
     // The values a function returns are of its one return type, so only making them alike mends them.
     let (values, fix): (&str, &str) = match head.binding {
-        Binding::Returned(_) => ("the values one function may return", "make them alike"),
+        Binding::Returned => ("the values one function may return", "make them alike"),
         _ => ("the values one `let` may take", "make them alike, or bind them by `let`s that name two types"),
     };
     Some(format!(

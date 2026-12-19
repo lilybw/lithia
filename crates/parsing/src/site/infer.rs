@@ -113,7 +113,7 @@ pub(super) fn fill(sites: &mut FileSites, streams: &HashMap<Position, TokenStrea
                 found.push(reader.leaf(&input, name, &format!("let {bound}: SourceNode<T> = …")));
             }
             // The value its function returns writes the handle as the function's return type (spec §4.3).
-            (Some(name), Binding::Returned(_)) if !site.sub_graph => {
+            (Some(name), Binding::Returned) if !site.sub_graph => {
                 found.push(reader.leaf(&input, name, "-> SourceNode<T>"));
             }
             _ => reader.fields(&input, &mut Vec::new(), &mut found),

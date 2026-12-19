@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Where a node was created, and the name and URL of that place (spec §4.3).
+//! Where a node was created, and the name and node path of that place (spec §4.3).
 
 use std::fmt;
 
@@ -27,8 +27,8 @@ pub struct Site {
     pub tokens: &'static str,
     /// The call's stable name, from where it stands in its file: `MakeStoreTodos` for `let todos` in `fn make_store`.
     pub name: &'static str,
-    /// `module`, then the item path and binding, joined with `/`, as `Generated::URL`: `app::store/make_store/todos`.
-    pub url: &'static str,
+    /// The node path: lithia's variant of a URL for nodes, as `Generated::PATH`, `app::store::make_store@todos`.
+    pub path: &'static str,
     /// Nodes from this site that support holds, for the pile-up warning (spec §12).
     pub(crate) held: &'static SiteCounter,
 }
@@ -65,10 +65,10 @@ impl Site {
         function: fn() -> &'static str,
         tokens: &'static str,
         name: &'static str,
-        url: &'static str,
+        path: &'static str,
         held: &'static SiteCounter,
     ) -> Site {
-        Site { file, line, column, module, function, tokens, name, url, held }
+        Site { file, line, column, module, function, tokens, name, path, held }
     }
 }
 
@@ -82,7 +82,7 @@ impl fmt::Debug for Site {
             .field("function", &(self.function)())
             .field("tokens", &self.tokens)
             .field("name", &self.name)
-            .field("url", &self.url)
+            .field("path", &self.path)
             .finish()
     }
 }

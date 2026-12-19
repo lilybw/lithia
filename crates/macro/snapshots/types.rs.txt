@@ -347,8 +347,8 @@ mod lithia_types {
 pub use self::lithia_types::*;
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_Inner {
     const NAME: &'static str = "pos::size::Inner";
-    const URL: &'static str = ::core::concat!(
-        ::core::module_path!(), "/", "make/pos/size/inner"
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "make@pos.size.inner"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["d"];
@@ -386,9 +386,9 @@ impl self::lithia_types::__lithia_Pos__Size_Inner {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -571,8 +571,8 @@ impl ::lithia::__private::View for self::lithia_types::__lithia_Pos__Size_Inner 
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
     const NAME: &'static str = "pos::size::Inner";
-    const URL: &'static str = ::core::concat!(
-        ::core::module_path!(), "/", "make/pos/size/inner"
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "make@pos.size.inner"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["d"];
@@ -610,9 +610,9 @@ impl self::lithia_types::__lithia_Pos__Size_InnerAccessor {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -704,8 +704,8 @@ for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     const NAME: &'static str = "pos::size::Inner";
-    const URL: &'static str = ::core::concat!(
-        ::core::module_path!(), "/", "make/pos/size/inner"
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "make@pos.size.inner"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["d"];
@@ -743,9 +743,9 @@ impl self::lithia_types::__lithia_Pos__Size_InnerSetter {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -802,8 +802,8 @@ for self::lithia_types::__lithia_Pos__Size_InnerSetter {
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_InnerDto {
     const NAME: &'static str = "pos::size::Inner";
-    const URL: &'static str = ::core::concat!(
-        ::core::module_path!(), "/", "make/pos/size/inner"
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "make@pos.size.inner"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &[];
@@ -818,8 +818,8 @@ impl self::lithia_types::__lithia_Pos__Size_InnerView
 for self::lithia_types::__lithia_Pos__Size_InnerDto {}
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size {
     const NAME: &'static str = "pos::Size";
-    const URL: &'static str = ::core::concat!(
-        ::core::module_path!(), "/", "make/pos/size"
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "make@pos.size"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["w", "inner"];
@@ -863,9 +863,9 @@ impl self::lithia_types::__lithia_Pos__Size {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -1052,8 +1052,8 @@ impl ::lithia::__private::View for self::lithia_types::__lithia_Pos__Size {
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__SizeAccessor {
     const NAME: &'static str = "pos::Size";
-    const URL: &'static str = ::core::concat!(
-        ::core::module_path!(), "/", "make/pos/size"
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "make@pos.size"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["w", "inner"];
@@ -1097,9 +1097,9 @@ impl self::lithia_types::__lithia_Pos__SizeAccessor {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -1191,8 +1191,8 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__SizeAcc
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__SizeSetter {
     const NAME: &'static str = "pos::Size";
-    const URL: &'static str = ::core::concat!(
-        ::core::module_path!(), "/", "make/pos/size"
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "make@pos.size"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["w", "inner"];
@@ -1236,9 +1236,9 @@ impl self::lithia_types::__lithia_Pos__SizeSetter {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -1293,8 +1293,8 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__SizeSet
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__SizeDto {
     const NAME: &'static str = "pos::Size";
-    const URL: &'static str = ::core::concat!(
-        ::core::module_path!(), "/", "make/pos/size"
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "make@pos.size"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["w"];
@@ -1314,8 +1314,8 @@ for self::lithia_types::__lithia_Pos__SizeDto {
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Label {
     const NAME: &'static str = "pos::Label";
-    const URL: &'static str = ::core::concat!(
-        ::core::module_path!(), "/", "make/pos/label"
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "make@pos.label"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["upper"];
@@ -1362,9 +1362,9 @@ impl self::lithia_types::__lithia_Pos__Label {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -1499,8 +1499,8 @@ impl ::lithia::__private::View for self::lithia_types::__lithia_Pos__Label {
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__LabelAccessor {
     const NAME: &'static str = "pos::Label";
-    const URL: &'static str = ::core::concat!(
-        ::core::module_path!(), "/", "make/pos/label"
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "make@pos.label"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["upper"];
@@ -1547,9 +1547,9 @@ impl self::lithia_types::__lithia_Pos__LabelAccessor {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -1659,8 +1659,8 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__LabelAc
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__LabelSetter {
     const NAME: &'static str = "pos::Label";
-    const URL: &'static str = ::core::concat!(
-        ::core::module_path!(), "/", "make/pos/label"
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "make@pos.label"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["upper"];
@@ -1698,9 +1698,9 @@ impl self::lithia_types::__lithia_Pos__LabelSetter {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -1721,8 +1721,8 @@ impl ::lithia::__private::OwnedHandle for self::lithia_types::__lithia_Pos__Labe
 }
 impl ::lithia::Generated for self::lithia_types::__lithia_Pos__LabelDto {
     const NAME: &'static str = "pos::Label";
-    const URL: &'static str = ::core::concat!(
-        ::core::module_path!(), "/", "make/pos/label"
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "make@pos.label"
     );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &[];
@@ -1737,7 +1737,7 @@ impl self::lithia_types::__lithia_Pos__LabelView
 for self::lithia_types::__lithia_Pos__LabelDto {}
 impl ::lithia::Generated for self::lithia_types::Pos {
     const NAME: &'static str = "Pos";
-    const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "make/pos");
+    const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["x", "y", "size", "label"];
 }
@@ -1779,9 +1779,9 @@ impl self::lithia_types::Pos {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -1976,7 +1976,7 @@ impl ::lithia::__private::View for self::lithia_types::Pos {
 }
 impl ::lithia::Generated for self::lithia_types::PosAccessor {
     const NAME: &'static str = "Pos";
-    const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "make/pos");
+    const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["x", "y", "size", "label"];
 }
@@ -2018,9 +2018,9 @@ impl self::lithia_types::PosAccessor {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -2115,7 +2115,7 @@ impl ::lithia::__private::HandleId for self::lithia_types::PosAccessor {
 }
 impl ::lithia::Generated for self::lithia_types::PosSetter {
     const NAME: &'static str = "Pos";
-    const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "make/pos");
+    const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["x", "y", "size", "label"];
 }
@@ -2157,9 +2157,9 @@ impl self::lithia_types::PosSetter {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -2214,7 +2214,7 @@ impl ::lithia::__private::HandleId for self::lithia_types::PosSetter {
 }
 impl ::lithia::Generated for self::lithia_types::PosDto {
     const NAME: &'static str = "Pos";
-    const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "make/pos");
+    const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["x"];
 }
@@ -2232,7 +2232,9 @@ impl self::lithia_types::PosView for self::lithia_types::PosDto {
 }
 impl ::lithia::Generated for self::lithia_types::Till {
     const NAME: &'static str = "Till";
-    const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "till/till");
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "till@till"
+    );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 15, ":", 22);
     const SUBTLES: &'static [&'static str] = &["coins"];
 }
@@ -2280,9 +2282,9 @@ impl self::lithia_types::Till {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -2415,7 +2417,9 @@ impl ::lithia::__private::View for self::lithia_types::Till {
 }
 impl ::lithia::Generated for self::lithia_types::TillAccessor {
     const NAME: &'static str = "Till";
-    const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "till/till");
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "till@till"
+    );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 15, ":", 22);
     const SUBTLES: &'static [&'static str] = &["coins"];
 }
@@ -2463,9 +2467,9 @@ impl self::lithia_types::TillAccessor {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -2572,7 +2576,9 @@ impl ::lithia::__private::HandleId for self::lithia_types::TillAccessor {
 }
 impl ::lithia::Generated for self::lithia_types::TillSetter {
     const NAME: &'static str = "Till";
-    const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "till/till");
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "till@till"
+    );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 15, ":", 22);
     const SUBTLES: &'static [&'static str] = &["coins"];
 }
@@ -2611,9 +2617,9 @@ impl self::lithia_types::TillSetter {
     pub fn name(&self) -> &'static str {
         <Self as ::lithia::Generated>::NAME
     }
-    /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-    pub fn url(&self) -> &'static str {
-        <Self as ::lithia::Generated>::URL
+    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
+    pub fn path(&self) -> &'static str {
+        <Self as ::lithia::Generated>::PATH
     }
     /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
     pub fn site(&self) -> &'static str {
@@ -2634,7 +2640,9 @@ impl ::lithia::__private::OwnedHandle for self::lithia_types::TillSetter {
 }
 impl ::lithia::Generated for self::lithia_types::TillDto {
     const NAME: &'static str = "Till";
-    const URL: &'static str = ::core::concat!(::core::module_path!(), "/", "till/till");
+    const PATH: &'static str = ::core::concat!(
+        ::core::module_path!(), "::", "till@till"
+    );
     const SITE: &'static str = ::core::concat!(::core::file!(), ":", 15, ":", 22);
     const SUBTLES: &'static [&'static str] = &["coins"];
 }

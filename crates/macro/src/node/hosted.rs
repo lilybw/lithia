@@ -421,12 +421,13 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], t
 /// The `Generated` impl of the sub-nodes struct, beside it in the call's block, so the impl is
 /// local and `non_local_definitions` has nothing to say (spec §4.3).
 fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream {
-    let Naming { name, route, .. }: &Naming = naming;
+    let Naming { name, path, .. }: &Naming = naming;
+    let path: TokenStream = full_path(path);
     let labels: Vec<String> = names.iter().map(|name: &&Ident| name.unraw().to_string()).collect();
     quote! {
         impl<#(#params),*> ::lithia::Generated for __lithia_Subs<#(#params),*> {
             const NAME: &'static str = #name;
-            const URL: &'static str = ::core::concat!(::core::module_path!(), "/", #route);
+            const PATH: &'static str = #path;
             const SITE: &'static str = ::core::concat!(::core::file!(), ":", ::core::line!(), ":", ::core::column!());
             const SUBTLES: &'static [&'static str] = &[#(#labels),*];
         }
@@ -506,15 +507,15 @@ pub(super) fn expand_fields(
             .collect(),
         _ => Vec::new(),
     };
-    let Naming { name: outer, route, .. }: &Naming = target.naming();
+    let Naming { name: outer, path, .. }: &Naming = target.naming();
     let lets: Vec<TokenStream> = fields
         .iter()
         .map(|field: &FieldSpec| -> TokenStream {
             let name: &Ident = &field.name;
-            // Each field's node takes its outer's name and route with its field's: `MakeRectW` and
-            // `make/rect/w`, and a nested named type its type's name, `pos::Size` (spec §4.3).
+            // Each field's node takes its outer's name and node path with its field's: `MakeRectW` and
+            // `make@rect.w`, and a nested named type its type's name, `pos::Size` (spec §4.3).
             let field_name: String = name.unraw().to_string();
-            let field_route: String = format!("{route}/{field_name}");
+            let field_path: String = format!("{path}.{field_name}");
             let joined: String = format!("{outer}{}", lithia_parsing::pascal(&field_name));
             let role: Role = role_of(&field.form);
             let graph: bool = matches!(role, Role::Graph(_));
@@ -522,7 +523,7 @@ pub(super) fn expand_fields(
                 (Target::Named { path, .. }, Role::Graph(tokens)) => match nested_path(path, name) {
                     Ok(nested) => {
                         let shown: String = nested_shown(outer, &field_name).unwrap_or(joined);
-                        Some(with_option(with_type(tokens, &nested), quote!(__name: (#shown, #field_route))))
+                        Some(with_option(with_type(tokens, &nested), quote!(__name: (#shown, #field_path))))
                     }
                     Err(why) => {
                         let message: String =
@@ -531,13 +532,13 @@ pub(super) fn expand_fields(
                         None
                     }
                 },
-                (_, Role::Graph(tokens)) => Some(with_option(tokens, quote!(__name: (#joined, #field_route)))),
+                (_, Role::Graph(tokens)) => Some(with_option(tokens, quote!(__name: (#joined, #field_path)))),
                 // A field written `x: node!(5u32)` is that `node!`'s input, so the node it makes is named by the
                 // field, as a field's own node is, rather than as a call of the file no `let` binds (spec §4.3).
                 _ => {
                     let form: TokenStream =
                         field_call(&field.form).map_or_else(|| field.form.clone(), |call: syn::Macro| call.tokens);
-                    Some(with_option(form, quote!(__name: (#joined, #field_route))))
+                    Some(with_option(form, quote!(__name: (#joined, #field_path))))
                 }
             };
             let form: &TokenStream = nested.as_ref().unwrap_or(&field.form);

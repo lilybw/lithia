@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! One named `let` over several `node!`s, the branches of an `if` or the arms of a `match`: each builds the one
-//! type the `let` names, with one name and route.
+//! type the `let` names, with one name and node path.
 
 use lithia::node;
 

@@ -9,7 +9,7 @@
         "| n |: u64 (pub coins : u32) { emit { coins : * n . get () } ; u64 :: from (* n…"
     } else {
         ""
-    } , "Pos" , :: core :: concat ! (:: core :: module_path ! () , "/" , "make/pos" ) , & __LITHIA_HELD , ) ;
+    } , "Pos" , :: core :: concat ! (:: core :: module_path ! () , "::" , "make@pos" ) , & __LITHIA_HELD , ) ;
     let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 1usize ] = [:: lithia :: __private :: node_ref (& n ) ] ;
     # [allow (unused_imports ) ] use :: lithia :: __private :: {
         CaptureAny as _ , FieldAny as _ , MoveAny as _

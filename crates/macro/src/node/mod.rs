@@ -51,7 +51,7 @@ pub(crate) enum Target {
         /// What its file says each field holds (spec §4.3); `None` for a nested sub-graph, whose outer `node!`
         /// checks its fields.
         fields: Option<Vec<Inferred>>,
-        /// Its name and route, which its site carries.
+        /// Its name and node path, which its site carries.
         naming: Naming,
     },
 }
@@ -62,7 +62,7 @@ impl Target {
         matches!(self, Target::Named { .. })
     }
 
-    /// The name and route of the call, which its site carries, whatever it is built as (spec §4.3).
+    /// The name and node path of the call, which its site carries, whatever it is built as (spec §4.3).
     pub(super) fn naming(&self) -> &Naming {
         match self {
             Target::Local(naming, _) | Target::Named { naming, .. } => naming,
@@ -97,6 +97,13 @@ fn mismatch(Mismatch { name, in_macro, returned }: Mismatch, what: &str) -> Stri
     }
 }
 
+/// The full node path of `path`, its part after `module_path!()`: joined to it by `::`, or with nothing where `path`
+/// has no item, as the fallback's `@L3C9` (spec §4.3).
+pub(crate) fn full_path(path: &str) -> TokenStream {
+    let joint: &str = if path.starts_with('@') { "" } else { "::" };
+    quote!(::core::concat!(::core::module_path!(), #joint, #path))
+}
+
 /// The module `types!()` defines its types in, which `pub use self::lithia_types::*;` brings into its own
 /// (spec §4.3).
 pub(crate) const TYPES_MODULE: &str = "lithia_types";
@@ -109,9 +116,9 @@ pub(crate) type NameOf = fn(&str, bool) -> Result<Naming, Mismatch>;
 /// for: those for every view, as the struct stands for its views too (spec §4.3).
 pub(crate) type Ecosystem = fn() -> TokenStream;
 
-/// Why `node!` refuses a named site, from what its file says: no `types!()`, or what takes its name or route
+/// Why `node!` refuses a named site, from what its file says: no `types!()`, or what takes its name or node path
 /// before it (spec §4.3, §4.6); `what` is "sub-graph" or "node".
-fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
+fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
     let Named { name, declared, taken, missing, differs, namer, handle, .. }: &Named = named;
     // The module's own alias or import of the name says what it is and how to mend it (spec §4.6).
     let place = |p: Position| -> String { format!("line {}, column {}", p.line, p.column) };
@@ -168,9 +175,9 @@ fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
             p.column,
             names(taken, by.unwrap_or(taken))
         )),
-        (true, Some((_, Rival::Route(p), _))) => Some(format!(
-            "the sub-graph at line {}, column {} of this file takes this one's route, `{route}`; bind one by another \
-             name",
+        (true, Some((_, Rival::Path(p), _))) => Some(format!(
+            "the sub-graph at line {}, column {} of this file takes this one's node path, `{path}`; bind one by \
+             another name",
             p.line, p.column
         )),
         (true, None) => None,
@@ -186,7 +193,7 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf, ecosystem: Ecosy
         name(&input.tokens, false).map_err(|why: Mismatch| syn::Error::new(at, mismatch(why, "sub-graph")))
     };
     if let Some(path) = &resolved.named {
-        // Its outer `node!` gives its name and route with its type.
+        // Its outer `node!` gives its name and node path with its type.
         let naming: Naming = match &resolved.naming {
             Some(naming) => naming.clone(),
             None => read()?,
@@ -198,7 +205,7 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf, ecosystem: Ecosy
     }
     let naming: Naming = read()?;
     let Some(named) = &naming.named else { return Ok(Target::Local(naming, ecosystem())) };
-    if let Some(message) = refusal(named, &naming.route, "sub-graph") {
+    if let Some(message) = refusal(named, &naming.path, "sub-graph") {
         return Err(syn::Error::new(at, message));
     }
     // The type is built by its path in the hidden module, which no import of the module can make ambiguous.
@@ -208,7 +215,7 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf, ecosystem: Ecosy
     Ok(Target::Named { path: syn::parse_quote!(self::#module::#ident), unit, fields, naming })
 }
 
-/// A leaf's name and route: those its outer `node!` gives a field's node, else its site's, read from its file.
+/// A leaf's name and node path: those its outer `node!` gives a field's node, else its site's, read from its file.
 /// A leaf its `let` names, `let b: Bar = node!(5u32)`, is checked by what its file says: its module defines the
 /// type, nothing else takes its name, and its value says its type (spec §4.3, §4.6).
 fn leaf_naming(input: &NodeInput, form: &Form<'_>, resolved: &Resolved, name: NameOf) -> syn::Result<Naming> {
@@ -220,7 +227,7 @@ fn leaf_naming(input: &NodeInput, form: &Form<'_>, resolved: &Resolved, name: Na
         Err(why) => return Err(syn::Error::new(Span::call_site(), mismatch(why, "node"))),
     };
     let Some(named) = &naming.named else { return Ok(naming) };
-    if let Some(message) = refusal(named, &naming.route, "node") {
+    if let Some(message) = refusal(named, &naming.path, "node") {
         return Err(syn::Error::new(Span::call_site(), message));
     }
     let error: Option<&String> = named
@@ -461,7 +468,7 @@ pub(crate) fn named_naming(_: &str, _: bool) -> Result<Naming, Mismatch> {
         bound: Some("pos".to_owned()),
         handle: None,
     };
-    Ok(Naming { name: "Pos".to_owned(), route: "make/pos".to_owned(), named: Some(named) })
+    Ok(Naming { name: "Pos".to_owned(), path: "make@pos".to_owned(), named: Some(named) })
 }
 
 /// A value without the parentheses that keep it as it is, which would only draw `unused_parens`.

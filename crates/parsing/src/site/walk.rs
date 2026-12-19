@@ -380,6 +380,8 @@ fn raw_call(trees: &[TokenTree], at: usize) -> Option<RawCall> {
 struct Walker {
     module: Vec<String>,
     item: Vec<String>,
+    /// The items the walk is in, as a node path writes them: `Shop`, `cart`.
+    item_path: Vec<String>,
     cfgs: Vec<String>,
     /// How many items the walk is inside; 0 directly in a module.
     depth: usize,
@@ -424,17 +426,18 @@ impl Walker {
         self.scopes
     }
 
-    /// Walks the item `owner`, from `span.0` up to `span.1`, which adds `segments` to the item path and
-    /// `locals` to the names in scope, with the `cfg`s among its `attrs`.
+    /// Walks the item `owner`, from `span.0` up to `span.1`, which adds `segments` to the item path, `path` to the
+    /// node path's, and `locals` to the names in scope, with the `cfg`s among its `attrs`.
     fn within(
         &mut self,
-        segments: Vec<String>,
+        (segments, path): (Vec<String>, String),
         attrs: &[Attribute],
         (owner, locals): (String, Vec<Local>),
         span: (Position, Position),
         walk: impl FnOnce(&mut Walker),
     ) {
         let (items, cfg_count, scope): (usize, usize, usize) = (self.item.len(), self.cfgs.len(), self.scope);
+        self.item_path.push(path);
         let outer: String = std::mem::replace(&mut self.owner, owner);
         self.item.extend(segments);
         self.cfgs.extend(cfgs(attrs));
@@ -445,6 +448,7 @@ impl Walker {
         self.locals.insert(self.scope, locals);
         self.scoped(span.0, span.1, Region::Item, walk);
         self.item.truncate(items);
+        self.item_path.pop();
         self.cfgs.truncate(cfg_count);
         self.depth -= 1;
         self.chain.pop();
@@ -621,6 +625,7 @@ impl Walker {
             position,
             module: self.module.clone(),
             item: self.item.clone(),
+            item_path: self.item_path.clone(),
             scope: self.scope,
             bound,
             named,
@@ -765,9 +770,22 @@ fn expr_attrs(expr: &Expr) -> &[Attribute] {
     }
 }
 
-/// An item's identifier as a segment of the item path, without `r#`.
-fn segment(ident: &Ident) -> Vec<String> {
-    vec![ident.unraw().to_string()]
+/// An item's identifier as a segment of the item path, and of its node path, without `r#`.
+fn segment(ident: &Ident) -> (Vec<String>, String) {
+    (vec![ident.unraw().to_string()], ident.unraw().to_string())
+}
+
+/// An `impl`'s segment of a node path, in Rust's own syntax: `Shop`, `<Wrap<T>>` for a self type with generic
+/// arguments or of another kind, and `<Shop as From<u32>>` for a trait's impl, its types as written (spec §4.3).
+fn impl_segment(item: &ItemImpl) -> String {
+    let ty: String = shown(&item.self_ty.to_token_stream());
+    let plain: bool = matches!(&*item.self_ty, Type::Path(path) if path.qself.is_none()
+        && path.path.segments.iter().all(|segment: &syn::PathSegment| segment.arguments.is_none()));
+    match &item.trait_ {
+        Some((name, _)) => format!("<{ty} as {}>", shown(&name.to_token_stream())),
+        None if plain => ty,
+        None => format!("<{ty}>"),
+    }
 }
 
 /// `Self`, as an impl or a trait `owner` brings it into scope.
@@ -812,6 +830,7 @@ impl<'ast> Visit<'ast> for Walker {
         let Some((_, items)): &Option<(syn::token::Brace, Vec<Item>)> = &module.content else { return };
         let (item, depth, scope, chain): (Vec<String>, usize, usize, Vec<usize>) =
             (std::mem::take(&mut self.item), self.depth, self.scope, std::mem::take(&mut self.chain));
+        let item_path: Vec<String> = std::mem::take(&mut self.item_path);
         let cfg_count: usize = self.cfgs.len();
         self.module.push(module.ident.unraw().to_string());
         self.modules.push(self.module.clone());
@@ -822,6 +841,7 @@ impl<'ast> Visit<'ast> for Walker {
         self.module.pop();
         self.cfgs.truncate(cfg_count);
         (self.item, self.depth, self.scope, self.chain) = (item, depth, scope, chain);
+        self.item_path = item_path;
     }
 
     fn visit_item_fn(&mut self, function: &'ast ItemFn) {
@@ -855,7 +875,7 @@ impl<'ast> Visit<'ast> for Walker {
     }
 
     fn visit_item_impl(&mut self, item: &'ast ItemImpl) {
-        let path: Vec<String> = naming::impl_path(item);
+        let path: (Vec<String>, String) = (naming::impl_path(item), impl_segment(item));
         let mut header: TokenStream = TokenStream::new();
         if let Some((name, _)) = &item.trait_ {
             header.extend(quote::quote!(#name for));

@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! What `node!` tells of each sub-graph's struct through `Generated`: the name and route its call's
-//! place in its file gives, where the call is written, and its sub-nodes; and the name and URL every site
-//! carries, a leaf's and a field's node's too (spec §4.3).
+//! What `node!` tells of each sub-graph's struct through `Generated`: the name and node path its call's
+//! place in its file gives, where the call is written, and its sub-nodes; and the name and node path every
+//! site carries, a leaf's and a field's node's too (spec §4.3).
 
 use std::sync::{Arc, Mutex};
 
@@ -13,14 +13,14 @@ use lithia::{DerivedNode, Generated, Readable, Site, SourceNode, Status, SubGrap
 #[derive(Debug, PartialEq, Eq)]
 struct Told {
     name: &'static str,
-    url: &'static str,
+    path: &'static str,
     site: &'static str,
     subtles: &'static [&'static str],
 }
 
 fn told<N, F: Generated>(sub: &SubGraph<N, F>) -> Told {
-    assert_eq!((F::NAME, F::URL, F::SITE, F::SUBTLES), (sub.name(), sub.url(), sub.site(), sub.subtles()));
-    Told { name: sub.name(), url: sub.url(), site: sub.site(), subtles: sub.subtles() }
+    assert_eq!((F::NAME, F::PATH, F::SITE, F::SUBTLES), (sub.name(), sub.path(), sub.site(), sub.subtles()));
+    Told { name: sub.name(), path: sub.path(), site: sub.site(), subtles: sub.subtles() }
 }
 
 mod store {
@@ -43,7 +43,7 @@ async fn a_sub_graph_in_a_nested_module_is_named_by_its_item_and_binding() {
     let (pos, line): (Told, u32) = store::shelf::make();
     let expected: Told = Told {
         name: "MakePos",
-        url: "edge::generated::store::shelf/make/pos",
+        path: "edge::generated::store::shelf::make@pos",
         site: Box::leak(format!("{}:{line}:23", file!()).into_boxed_str()),
         subtles: &["x", "y"],
     };
@@ -91,15 +91,17 @@ async fn a_sub_graph_in_a_method_is_named_by_its_impl_and_method() {
     let n: SourceNode<u32> = node!(42);
     let stock: Told = Shop.stock(&n).await;
     assert_eq!(
-        (stock.name, stock.url, stock.subtles),
-        ("ShopStockShelves", "edge::generated/Shop/stock/shelves", &["low", "high"][..])
+        (stock.name, stock.path, stock.subtles),
+        ("ShopStockShelves", "edge::generated::Shop::stock@shelves", &["low", "high"][..])
     );
     assert!(stock.site.starts_with(file!()), "{}", stock.site);
 
     let by_u32: Told = Tell::<u32>::tell(&Shop);
     let by_string: Told = Tell::<String>::tell(&Shop);
-    assert_eq!((by_u32.name, by_u32.url), ("ShopTellU32TellSub", "edge::generated/Shop/TellU32/tell/sub"));
-    assert_eq!((by_string.name, by_string.url), ("ShopTellStringTellSub", "edge::generated/Shop/TellString/tell/sub"));
+    let by_u32_path: &str = "edge::generated::<Shop as Tell<u32>>::tell@sub";
+    assert_eq!((by_u32.name, by_u32.path), ("ShopTellU32TellSub", by_u32_path));
+    let by_string_path: &str = "edge::generated::<Shop as Tell<String>>::tell@sub";
+    assert_eq!((by_string.name, by_string.path), ("ShopTellStringTellSub", by_string_path));
 }
 
 #[lithia::test]
@@ -119,20 +121,20 @@ async fn views_and_forms_tell_the_same() {
         names,
         ["ViewsAndFormsTellTheSameSource", "ViewsAndFormsTellTheSameLater", "ViewsAndFormsTellTheSameTyped"]
     );
-    assert_eq!(told(&later).url, "edge::generated/views_and_forms_tell_the_same/later");
+    assert_eq!(told(&later).path, "edge::generated::views_and_forms_tell_the_same@later");
 }
 
 #[lithia::test]
 async fn a_fields_sub_graph_is_named_by_its_outer_and_its_field() {
-    // A field's form is read by a `node!` the outer one writes, which gives it the outer's name and route
+    // A field's form is read by a `node!` the outer one writes, which gives it the outer's name and node path
     // with the field's, in either form; lines above it do not move them.
     let rect = node!(w: 2u32, split: |w| (low, high) { emit { low: *w.get(), high: 0u32 } }, pair: node!(a: 1u8));
     assert_eq!(rect.subtles(), ["w", "split", "pair"]);
     let (split, pair): (Told, Told) = (told(&rect.split), told(&rect.pair));
     let outer: &str = "AFieldsSubGraphIsNamedByItsOuterAndItsFieldRect";
     assert_eq!((split.name, pair.name), (&*format!("{outer}Split"), &*format!("{outer}Pair")));
-    let route: &str = "edge::generated/a_fields_sub_graph_is_named_by_its_outer_and_its_field/rect";
-    assert_eq!((split.url, pair.url), (&*format!("{route}/split"), &*format!("{route}/pair")));
+    let path: &str = "edge::generated::a_fields_sub_graph_is_named_by_its_outer_and_its_field@rect";
+    assert_eq!((split.path, pair.path), (&*format!("{path}.split"), &*format!("{path}.pair")));
     assert_eq!((split.subtles, pair.subtles), (&["low", "high"][..], &["a"][..]));
 }
 
@@ -175,17 +177,17 @@ fn fails(n: u32) -> u32 {
 }
 
 #[lithia::test]
-async fn every_site_carries_its_name_and_url() {
+async fn every_site_carries_its_name_and_node_path() {
     let n: SourceNode<u32> = node!(1);
     let module: &str = module_path!();
-    let item: &str = "every_site_carries_its_name_and_url";
-    let named = |site: &Site| -> (&'static str, &'static str) { (site.name, site.url) };
-    // A sub-graph's host-node: its site's name and URL are its struct's `Generated` ones.
+    let item: &str = "every_site_carries_its_name_and_node_path";
+    let named = |site: &Site| -> (&'static str, &'static str) { (site.name, site.path) };
+    // A sub-graph's host-node: its site's name and node path are its struct's `Generated` ones.
     let rect = node!(|n|: u32 (low) {
         emit { low: 0u32 };
         fails(*n.get())
     });
-    // A node of fields: each field's node and a nested sub-graph's take their outer's name and route with
+    // A node of fields: each field's node and a nested sub-graph's take their outer's name and node path with
     // their field's, as the nested one's struct does, and so does a field written as a `node!`.
     let parts = node!(w: 2u32, area: |w| fails(*w.get()), split: |w|: u32 (high) {
         emit { high: 0u32 };
@@ -203,18 +205,19 @@ async fn every_site_carries_its_name_and_url() {
     let written: DerivedNode<u32> = failing!(n);
     lithia::flush().await;
 
-    assert_eq!(named(&failed_at(&rect)), (rect.name(), rect.url()));
-    assert_eq!(rect.url(), format!("{module}/{item}/rect"));
-    assert_eq!(named(&failed_at(&parts.split)), (parts.split.name(), parts.split.url()));
-    let area: (String, String) = (format!("{}Area", parts.name()), format!("{}/area", parts.url()));
+    assert_eq!(named(&failed_at(&rect)), (rect.name(), rect.path()));
+    assert_eq!(rect.path(), format!("{module}::{item}@rect"));
+    assert_eq!(named(&failed_at(&parts.split)), (parts.split.name(), parts.split.path()));
+    let area: (String, String) = (format!("{}Area", parts.name()), format!("{}.area", parts.path()));
     assert_eq!(named(&failed_at(&parts.area)), (&*area.0, &*area.1));
-    assert_eq!(area.0, "EverySiteCarriesItsNameAndUrlPartsArea");
-    let leaf: (String, String) = (format!("{}Leaf", parts.name()), format!("{}/leaf", parts.url()));
+    assert_eq!(area.0, "EverySiteCarriesItsNameAndNodePathPartsArea");
+    let leaf: (String, String) = (format!("{}Leaf", parts.name()), format!("{}.leaf", parts.path()));
     assert_eq!(named(&failed_at(&parts.leaf)), (&*leaf.0, &*leaf.1));
     let (probe_at, unbound_at): (Site, Site) = (failed_at(&probe), failed_at(&unbound));
-    assert_eq!(named(&probe_at), ("EverySiteCarriesItsNameAndUrlProbe", &*format!("{module}/{item}/probe")));
-    assert_eq!(named(&unbound_at), ("EverySiteCarriesItsNameAndUrlNode1", &*format!("{module}/{item}/node-1")));
+    assert_eq!(named(&probe_at), ("EverySiteCarriesItsNameAndNodePathProbe", &*format!("{module}::{item}@probe")));
+    assert_eq!(named(&unbound_at), ("EverySiteCarriesItsNameAndNodePathNode1", &*format!("{module}::{item}@1")));
     let fallback: Site = failed_at(&written);
     assert!(fallback.name.starts_with("NodeL"), "{}", fallback.name);
-    assert_eq!(fallback.url, format!("{module}/_/{}", fallback.name));
+    // The fallback has no item: `@` and the position its name holds, `@L12C5` for `NodeL12C5`.
+    assert_eq!(fallback.path, format!("{module}@{}", &fallback.name[4..]));
 }

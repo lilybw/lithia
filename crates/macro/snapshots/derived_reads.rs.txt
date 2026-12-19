@@ -9,7 +9,7 @@
         "| n , b . c | n . get () + b . c . get () . len () + offset"
     } else {
         ""
-    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "/" , "_/NodeL1C1" ) , & __LITHIA_HELD , ) ;
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 2usize ] = [:: lithia :: __private :: node_ref (& n ) , :: lithia :: __private :: node_ref (& b . c ) ] ;
     # [allow (unused_imports ) ] use :: lithia :: __private :: {
         CaptureAny as _ , FieldAny as _ , MoveAny as _
