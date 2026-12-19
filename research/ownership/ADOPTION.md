@@ -8,7 +8,7 @@
 - **Option D is out**: no budget per call. **Option B** (counted support with local trial deletion) is the
   direction: it removes the global sweep lock, and lithia should keep no global state. Next: an experiment
   measuring B against the base, and its TLA+ model.
-- **Sub-nodes die with their host.** A host-node holds its sub-nodes (its outputs and fields); when the host
+- **Sub-nodes die with their host** (withdrawn 2026-12-19, below). A host-node holds its sub-nodes (its outputs and fields); when the host
   goes, each sub-node that nothing else holds goes with it, even if a parent outside could still change it,
   as a field of a struct goes with the struct. A sub-node's handle cloned out of the bundle keeps that
   sub-node, as a value moved out of a struct survives the struct's drop, so sub-nodes stay counted. This is
@@ -36,7 +36,8 @@ released in 1.0.0-rc.3:
 
 Their rows are in `CHANGELOG.md`'s 1.0.0 table, found by "the ownership round".
 
-## Decided, not built
+## Withdrawn
 
-- **Sub-nodes die with their host** (question 1). rc.3 did not build it: spec §10.1 names no host-node among
-  a node's holders, and no validation case or test checks the rule.
+- **Sub-nodes die with their host** (question 1), never built: withdrawn by the maintainer on 2026-12-19. A
+  host-node has no ownership of its sub-graph; sub-nodes are nodes as much as the host is, and each is kept
+  as any node is (spec §10.1).

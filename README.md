@@ -321,7 +321,7 @@ The next version's docs, as they stand on `research-and-development`, are at
 [`versions/dev/`](https://lilybw.com/lithia/versions/dev/) (`?v=dev`).
 
 The [design spec](https://lilybw.com/lithia/spec/) is the full reference for how lithia behaves and why.
-Also in the repository: [`CHANGELOG.md`](CHANGELOG.md), [`docs/known_bugs.md`](docs/known_bugs.md),
+Also in the repository: [`CHANGELOG.md`](CHANGELOG.md), [`docs/known_bugs.md`](docs/known_bugs.md), [`docs/to_be_profiled.md`](docs/to_be_profiled.md),
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) and [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ## Contributing

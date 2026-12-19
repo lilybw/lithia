@@ -91,7 +91,7 @@ cost, `mesh-create`'s trials, is handed on below.
 
 - The walk's hashed set and a "cascade in flight" bit: done in rc.3 (`c02e6b4`, `3b5ab30`).
 - `mesh-create`'s trials, `write-loop`'s trials that end at an anchored neighbour, a `move` body's
-  dependency still captured whole, and the scaling rows of threshold 4: `docs/known_bugs.md`, Performance.
+  dependency still captured whole, and the scaling rows of threshold 4: `docs/to_be_profiled.md`.
   The scaling rows, named `let-go` since rc.3, from each engine's checkout:
   `LITHIA_BENCH=last-handle,let-go,let-go-10,let-go-100,let-go-kept,let-go-turns,churn
   LITHIA_BENCH_THREADS=1,2,4,8,16,32 LITHIA_BENCH_PIN=spread cargo bench -p lithia-bench --bench scaling`;

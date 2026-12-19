@@ -63,18 +63,18 @@ What the round leaves open, each where it now lives:
   share a trial, why each trial lets go of one node, and option C in reserve): `docs/known_bugs.md`,
   Performance.
 - **`write-loop`'s trials that end at an anchored neighbour** (half of them; +5.7% instructions):
-  `docs/known_bugs.md`, Performance.
+  `docs/to_be_profiled.md`.
 - **`hub-drop`'s allocation per node let go** (`keep_to_end(vec![me])` in `support.rs`, +6.3%):
-  `docs/known_bugs.md`, Performance.
+  `docs/to_be_profiled.md`.
 - **The writer edge on a body that only reads `user.id`**: fixed for bodies without `move` (`f631d37`, spec
-  §4.2); a `move` body's dependency is still captured whole: `docs/known_bugs.md`, Performance.
+  §4.2); a `move` body's dependency is still captured whole: `docs/to_be_profiled.md`.
 - **The scaling rows of threshold 4** (32 threads letting go of hubs), never measured on counted support:
-  `docs/known_bugs.md`, Performance.
+  `docs/to_be_profiled.md`.
 - **The two test gaps counted-support's mutations showed** (a scoped writer's targets; a trial's loop beyond
   an older trial's walk): closed at its stage 3 (`84d246a`) and in rc.3, where kept mutations S4 and R2 are
   caught by `a_scoped_writer_without_handles_supports_none_of_its_targets` and
   `a_younger_trial_hands_over_a_loop_beyond_the_older_one`. Nothing is left of them.
-- **Sub-nodes die with their host**: decided, not built; [ADOPTION.md](ADOPTION.md), Decided, not built.
+- **Sub-nodes die with their host**: withdrawn on 2026-12-19, since a host-node does not own its sub-graph; [ADOPTION.md](ADOPTION.md), Withdrawn.
 
 ## Where things are
 
