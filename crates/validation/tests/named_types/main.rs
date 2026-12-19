@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Named sub-graph and leaf types across real modules: each module's `types!()` defines the types its
-//! `let`s name, which other modules write in signatures, with their views `Pos<Accessor>` and
-//! `Pos<Setter>`; a named sub-graph does what an unnamed one does, a named leaf is its handle's type, and
-//! a field given by name holds what its binding says, a clone of the handle where it is given a reference
-//! (spec §3.7, §4.3).
+//! `let`s name, which other modules write in signatures, with their views `PosAccessor`, `PosSetter` and
+//! `PosDto` and their trait `PosView`; a named sub-graph does what an unnamed one does, a named leaf is its
+//! handle's type, and a field given by name holds what its binding says, a clone of the handle where it is
+//! given a reference (spec §3.7, §4.3).
 #![deny(warnings)]
 
 mod board;
@@ -23,31 +23,40 @@ use std::any::TypeId;
 use std::fmt::Debug;
 use std::hash::Hash;
 
-use lithia::{Accessor, DTO, DerivedNode, Generated, Readable, Ref, Setter, SourceNode, Status, node};
+use lithia::{Accessor, DerivedNode, Generated, Readable, Ref, Setter, SourceNode, Status, Unsettable, Views, node};
 
-use shapes::{Counter, Pos, Rect, Till};
+use shapes::rect::{self, SizeView};
+use shapes::{Counter, Pos, PosAccessor, PosDto, PosSetter, PosView, Rect, RectView, Till};
 
-/// Asks `T` for every trait `derived`'s types derive.
-fn derives_all<T: Copy + PartialEq + Eq + PartialOrd + Ord + Hash + Debug>() {}
+/// Asks `T` for every trait `derived`'s values derive.
+fn derives_all<T: Copy + PartialEq + Eq + PartialOrd + Ord + Hash + Debug + Default>() {}
 
-/// `Clone` and `Debug`, which every named type has where what it holds does.
+/// `Clone` and `Debug`, which every view of handles has.
 fn clone_and_debug<T: Clone + Debug>() {}
 
 #[lithia::test]
-async fn derives_given_to_types_hold_where_what_a_kind_holds_has_them() {
+async fn derives_given_for_the_values_view_hold_there() {
     // Values, of every role, nested, and of another module's type that derives them too.
-    derives_all::<derived::Order<DTO>>();
-    derives_all::<derived::order::Size<DTO>>();
-    derives_all::<derived::parts::Part<DTO>>();
-    derives_all::<derived::parts::part::Tag<DTO>>();
-    let _: fn(&derived::Order<DTO>) -> u8 = |order: &derived::Order<DTO>| order.size.w + order.part.tag.code;
-    // `Clone` and `Debug` are the types' own, so deriving them changes nothing, and handles have them.
+    derives_all::<derived::OrderDto>();
+    derives_all::<derived::order::SizeDto>();
+    derives_all::<derived::parts::PartDto>();
+    derives_all::<derived::parts::part::TagDto>();
+    let _: fn(&derived::OrderDto) -> u8 = |order: &derived::OrderDto| order.size.w + order.part.tag.code;
+    // `Clone` and `Debug` are the views of handles' own, so a derive of them for every view goes on the values only.
     clone_and_debug::<derived::Order>();
-    clone_and_debug::<derived::Order<Accessor>>();
-    clone_and_debug::<derived::Holder<DTO>>();
+    clone_and_debug::<derived::OrderAccessor>();
+    clone_and_debug::<derived::OrderSetter>();
+    clone_and_debug::<derived::parts::plain::Holder>();
+    let blank: derived::OrderDto = Default::default();
+    let tag: derived::parts::part::TagDto = derived::parts::part::TagDto { code: 7 };
+    let part: derived::parts::PartDto = derived::parts::PartDto { weight: 3, tag };
+    let size: derived::order::SizeDto = derived::order::SizeDto { w: 2, h: 4 };
+    let built: derived::OrderDto = derived::OrderDto { id: 1, total: 10, seen: 2, size, part };
+    assert!(blank < built && blank == derived::OrderDto { part: Default::default(), ..blank });
+    assert_eq!(format!("{blank:?}").split_once(' ').map(|(name, _): (&str, &str)| name), Some("OrderDto"));
     let n: SourceNode<u32> = node!(2);
     let order: derived::Order = derived::order(&n);
-    let holder: derived::Holder = derived::holder();
+    let holder: derived::parts::plain::Holder = derived::parts::plain::holder();
     lithia::flush().await;
     assert_eq!(
         format!("{:?}", order.part.tag.clone()).split_once(' ').map(|(name, _): (&str, &str)| name),
@@ -68,9 +77,9 @@ async fn a_named_type_is_written_in_signatures_with_its_views() {
     assert_eq!((*pos.x.get(), *pos.y.get(), *pos.seen.get()), (1, 2, 1));
     assert_eq!(shapes::hidden(&pos), 7);
 
-    let view: Pos<Accessor> = pos.accessor();
+    let view: PosAccessor = pos.accessor();
     assert_eq!(board::sum(&view), 3);
-    let set: Pos<Setter> = pos.setter();
+    let set: PosSetter = pos.setter();
     board::move_to(&set, 4);
     lithia::flush().await;
     assert_eq!(board::sum(&view), 12);
@@ -80,16 +89,91 @@ async fn a_named_type_is_written_in_signatures_with_its_views() {
 }
 
 /// `board::values`, which reads plain values from a type with a sub-node of each role, a nested type and a leaf.
-type Values = fn(&Pos<DTO>, &shapes::rect::Size<DTO>, leaves::Bar<DTO>) -> [u32; 6];
+type Values = fn(&PosDto, &rect::SizeDto, leaves::BarDto) -> [u32; 6];
 
 #[lithia::test]
-async fn the_dto_kind_holds_each_sub_nodes_value() {
+async fn the_values_view_holds_each_sub_nodes_value() {
     let _: Values = board::values;
-    assert_eq!(TypeId::of::<leaves::Bar<DTO>>(), TypeId::of::<u32>());
+    assert_eq!(board::values(&shapes::values(3), &rect::SizeDto { w: 1, h: 2 }, 4), [3, 6, 3, 1, 2, 4]);
+    assert_eq!(TypeId::of::<leaves::BarDto>(), TypeId::of::<u32>());
     assert_eq!(
-        (<Pos<DTO> as Generated>::NAME, <Pos<DTO> as Generated>::URL),
+        (<PosDto as Generated>::NAME, <PosDto as Generated>::URL),
         (<Pos as Generated>::NAME, <Pos as Generated>::URL)
     );
+    // A named leaf's aliases are its handle's views and its value.
+    let aliases: [TypeId; 4] = [
+        TypeId::of::<leaves::Doubled>(),
+        TypeId::of::<leaves::DoubledAccessor>(),
+        TypeId::of::<leaves::DoubledSetter>(),
+        TypeId::of::<leaves::DoubledDto>(),
+    ];
+    let handles: [TypeId; 4] = [
+        TypeId::of::<DerivedNode<u64>>(),
+        TypeId::of::<DerivedNode<u64>>(),
+        TypeId::of::<Unsettable<u64>>(),
+        TypeId::of::<u64>(),
+    ];
+    assert_eq!(aliases, handles);
+    assert_eq!(TypeId::of::<leaves::SeenAccessor>(), TypeId::of::<Accessor<u32>>());
+    assert_eq!(TypeId::of::<leaves::BarSetter>(), TypeId::of::<Setter<u32>>());
+}
+
+/// The views `V` is linked to, by their types.
+fn linked<V: Views<Own: 'static, Accessor: 'static, Setter: 'static, Dto: 'static>>() -> [TypeId; 4] {
+    [TypeId::of::<V::Own>(), TypeId::of::<V::Accessor>(), TypeId::of::<V::Setter>(), TypeId::of::<V::Dto>()]
+}
+
+#[lithia::test]
+async fn every_view_of_a_named_type_is_linked_to_the_others() {
+    let views: [TypeId; 4] =
+        [TypeId::of::<Pos>(), TypeId::of::<PosAccessor>(), TypeId::of::<PosSetter>(), TypeId::of::<PosDto>()];
+    for found in [linked::<Pos>(), linked::<PosAccessor>(), linked::<PosSetter>(), linked::<PosDto>()] {
+        assert_eq!(found, views);
+    }
+    let nested: [TypeId; 4] = [
+        TypeId::of::<rect::Size>(),
+        TypeId::of::<rect::SizeAccessor>(),
+        TypeId::of::<rect::SizeSetter>(),
+        TypeId::of::<rect::SizeDto>(),
+    ];
+    assert_eq!((linked::<rect::SizeSetter>(), linked::<rect::SizeDto>()), (nested, nested));
+}
+
+/// The sub-node `x` of any view of `Pos`, by its trait.
+fn x_of<V: PosView>(pos: &V) -> &V::X {
+    pos.x()
+}
+
+/// The nested sub-graph's sub-node `w` of any view of `Rect`, through its own trait.
+fn size_w<V: RectView>(rect: &V) -> &<V::Size as SizeView>::W {
+    rect.size().w()
+}
+
+#[lithia::test]
+async fn a_named_types_trait_reaches_each_pub_sub_node_of_every_view() {
+    let pos: Pos = shapes::pos(1);
+    lithia::flush().await;
+    let view: PosAccessor = pos.accessor();
+    let (own, read): (&SourceNode<u32>, &Accessor<u32>) = (x_of(&pos), x_of(&view));
+    assert_eq!((*own.get(), *read.get()), (1, 1));
+    let set: PosSetter = pos.setter();
+    let write: &Setter<u32> = x_of(&set);
+    write.set(5);
+    let values: PosDto = shapes::values(9);
+    let (x, y): (&u32, &DerivedNode<u32>) = (x_of(&values), pos.y());
+    lithia::flush().await;
+    assert_eq!((*x, *y.get(), *pos.seen().get()), (9, 10, 5));
+    // A nested sub-graph's associated type is bound by its own trait, in every view.
+    let rect: Rect = shapes::rect();
+    lithia::flush().await;
+    let w: &SourceNode<u32> = size_w(&rect);
+    let dto: shapes::RectDto = shapes::RectDto {
+        w: 1,
+        size: rect::SizeDto { w: 3, h: 4 },
+        label: rect::LabelDto { __lithia_host: shapes::Label("w".to_owned()), upper: "W".to_owned() },
+    };
+    assert_eq!((*w.get(), *size_w(&rect.accessor()).get(), *size_w(&dto)), (3, 3, 3));
+    assert_eq!(dto.label.__lithia_host, shapes::Label("w".to_owned()));
 }
 
 /// The site a node's failure carries, once its body has panicked: its name and URL.
@@ -157,7 +241,7 @@ async fn a_named_type_tells_its_name_route_and_sub_nodes() {
     assert_eq!(route(&pos), pos.url());
     assert_eq!(pos.subtles(), ["x", "y", "seen", "hidden"]);
     assert!(pos.site().contains("shapes.rs:"), "{}", pos.site());
-    let view: Pos<Accessor> = pos.accessor();
+    let view: PosAccessor = pos.accessor();
     assert_eq!((view.name(), pos.setter().subtles().len()), ("Pos", 4));
 
     let rect: Rect = shapes::rect();
@@ -172,7 +256,7 @@ async fn a_named_type_tells_its_name_route_and_sub_nodes() {
     let size: shapes::rect::Size = board::size();
     lithia::flush().await;
     assert_eq!(*size.h.get(), 4);
-    let read: shapes::rect::Size<Accessor> = rect.accessor().size;
+    let read: shapes::rect::SizeAccessor = rect.accessor().size;
     assert_eq!(*read.w.get(), 3);
 
     let n: SourceNode<u32> = node!(2);
@@ -217,9 +301,9 @@ async fn a_field_given_by_name_holds_the_handle_and_type_its_binding_says() {
     assert_eq!((*five.get(), *size.h.get(), *tripled.get(), *seen.get(), *again.get()), (5, 4, 6, 2, 2));
     assert_eq!(joined.subtles(), ["start", "doubled", "twice", "read", "five", "size", "tripled", "seen", "again"]);
     // A named sub-graph held by name is its own type in the views too.
-    let view: inferred::Joined<Accessor> = joined.accessor();
+    let view: inferred::JoinedAccessor = joined.accessor();
     let w: &Accessor<u8> = &view.size.w;
-    let setter: inferred::Joined<Setter> = joined.setter();
+    let setter: inferred::JoinedSetter = joined.setter();
     setter.start.set(7);
     setter.size.w.set(9);
     lithia::flush().await;
@@ -292,7 +376,7 @@ async fn a_named_leaf_is_its_handles_type_and_its_views_are_those_of_the_handle(
     assert_eq!((*arrowed.get(), *initial.get(), *fetched.get(), *seen.get()), (5, 6, 7, 4));
     assert_eq!((*keyed.get(), *followed.get()), (3, 12));
     // A derived leaf's set-only view cannot set it.
-    let _: fn(leaves::Doubled<Setter>) -> lithia::Unsettable<u64> = |view: leaves::Doubled<Setter>| view;
+    let _: fn(leaves::DoubledSetter) -> Unsettable<u64> = |view: leaves::DoubledSetter| view;
 }
 
 #[lithia::test]
@@ -332,8 +416,8 @@ async fn a_field_holds_a_named_type_of_another_module_by_its_path() {
     let k: &SourceNode<u16> = &holds.k;
     assert_eq!((*m.a.get(), *w.a.get(), *l.get(), *k.get(), *up.m.a.get()), (1, 2, 3, 3, 4));
     // The view holds the other module's type in the same kind.
-    let view: foreign::Holds<Accessor> = holds.accessor();
-    let inner: &foreign::other::Elsewhere<Accessor> = &view.m;
+    let view: foreign::HoldsAccessor = holds.accessor();
+    let inner: &foreign::other::ElsewhereAccessor = &view.m;
     let level: &Accessor<u16> = &view.l;
     assert_eq!((*inner.a.get(), *level.get()), (1, 3));
     holds.setter().w.a.set(5);
@@ -360,8 +444,8 @@ async fn named_types_live_in_collections_tasks_and_threads() {
         *moved.y.get()
     });
     assert_eq!(task.await.expect("the task ends"), 50);
-    let view: Arc<runtime::Row<Accessor>> = Arc::new(map["r2"].accessor());
-    let other: Arc<runtime::Row<Accessor>> = Arc::clone(&view);
+    let view: Arc<runtime::RowAccessor> = Arc::new(map["r2"].accessor());
+    let other: Arc<runtime::RowAccessor> = Arc::clone(&view);
     let read: u32 = std::thread::spawn(move || *other.x.get()).join().expect("the thread ends");
     assert_eq!(read, 2);
     let held: Vec<(u8, Option<runtime::Row>)> = vec![(1, Some(map["r0"].clone())), (2, None)];
@@ -380,10 +464,10 @@ async fn types_nested_three_deep_are_written_by_their_paths() {
     let c: &SourceNode<u8> = &outer.mid.inner.c;
     let lo: &DerivedNode<u8> = &outer.mid.split.lo;
     assert_eq!((*c.get(), deepest(&outer.mid.inner), *lo.get()), (3, 4, 0));
-    let view: runtime::Outer<Accessor> = outer.accessor();
-    let inner: &runtime::outer::mid::Inner<Accessor> = &view.mid.inner;
+    let view: runtime::OuterAccessor = outer.accessor();
+    let inner: &runtime::outer::mid::InnerAccessor = &view.mid.inner;
     assert_eq!(*inner.c.get(), 3);
-    let set: runtime::outer::mid::Inner<Setter> = outer.setter().mid.inner;
+    let set: runtime::outer::mid::InnerSetter = outer.setter().mid.inner;
     set.c.set(7);
     lithia::flush().await;
     assert_eq!(deepest(&outer.mid.inner), 8);

@@ -71,7 +71,7 @@ pub fn till(n: &SourceNode<u32>) -> Till {
     till
 }
 
-/// A leaf another crate names, `Count<Accessor>` among its views.
+/// A leaf another crate names, `CountAccessor` among its views.
 pub fn count(start: u64) -> Count {
     let count: Count = node!(start as u32);
     count
@@ -80,6 +80,11 @@ pub fn count(start: u64) -> Count {
 /// Reads the private field, which only this crate reaches.
 pub fn hidden(plot: &Plot) -> u8 {
     *plot.hidden.get()
+}
+
+/// A plot's values, which only this crate can write by a struct literal: it sees the private field.
+pub fn values(x: u32) -> PlotDto {
+    PlotDto { x, y: x * 2, hidden: 1, size: plot::SizeDto { w: 3, h: 4 } }
 }
 
 /// The area of a plot's size, derived from the nested type's fields.

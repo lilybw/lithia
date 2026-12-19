@@ -40,16 +40,17 @@ const NAMED: &[(&str, &str)] = &[
     ("named_source_outputs", "(pub low: u32) { emit { low: 1 } }"),
 ];
 
-/// Sites whose crate depends on linbo, which the feature `schema` builds, so their local structs derive its schema.
+/// Sites whose crate depends on linbo, which the feature `schema` builds: its schema goes on a named type's values,
+/// so their local structs, which stand for no values, carry none of it.
 const ECOSYSTEM: &[(&str, &str)] = &[("fields_ecosystem", "pub w: u64 = 2, h: 3u64")];
 
 /// The attributes the snapshot's `types!(…)` is given.
-const GIVEN: &str = "#[derive(PartialEq, Eq, Hash, Debug)]";
+const GIVEN: &str = "#[allow(missing_docs)], Dto: #[derive(Clone, PartialEq, Debug)], Accessor: #[derive(Debug)]";
 
 /// A file with a `types!()` call and the sub-graphs and leaves it names, for the snapshot of what it defines, in a
 /// crate that depends on linbo as `ECOSYSTEM`'s does.
 const TYPES: &str = r#"
-lithia::types!(#[derive(PartialEq, Eq, Hash, Debug)]);
+lithia::types!(#[allow(missing_docs)], Dto: #[derive(Clone, PartialEq, Debug)], Accessor: #[derive(Debug)]);
 
 fn make(start: u32) -> Pos {
     let pos: Pos = node!(
@@ -110,10 +111,10 @@ fn expansions_match_their_snapshots() {
     }
     let sites: lithia_parsing::FileSites = lithia_parsing::FileSites::parse(TYPES).expect("the file parses");
     let at: usize = TYPES.lines().position(|line: &str| line.contains("types!")).expect("a types!() call") + 1;
-    let (mut attributes, refused): (TokenStream, TokenStream) =
+    let (mut attributes, refused): (crate::carried::Carried, TokenStream) =
         crate::carried::given(GIVEN.parse::<TokenStream>().expect("attributes"));
     assert!(refused.is_empty(), "{refused}");
-    attributes.extend(crate::node::schema_ecosystem());
+    attributes.extend(&crate::carried::ecosystem(&crate::node::schema_attributes()));
     // What `types!()` defines is items, which prettyplease prints as rustfmt would.
     let items: syn::File =
         syn::parse2(crate::types::of_sites(&sites, &[], "src/shapes.rs", at, 1, &attributes)).expect("items");

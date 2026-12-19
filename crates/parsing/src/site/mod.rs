@@ -27,7 +27,7 @@ pub use cache::file_sites;
 pub use doctest::{Call as Looked, sites_of};
 pub use include::{Includer, generated, included, includer};
 pub use infer::{Handle, Inferred};
-pub use naming::{Mismatch, Missing, Named, Naming, built_together, pascal};
+pub use naming::{Mismatch, Missing, Named, Naming, TRAIT_SUFFIX, Taken, VIEW_SUFFIXES, built_together, pascal};
 
 /// A position in a file, counted from 1 in lines and in characters, as `proc_macro::Span` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -368,14 +368,25 @@ impl FileSites {
     }
 
     /// What `site` collides with, as `collisions` reports it: an item or import of its module or an
-    /// earlier named site of its name, or an earlier site of its route; a site that shares its `let` with an
-    /// earlier one, what that one collides with.
-    pub fn taken(&self, site: &Site) -> Option<Rival> {
+    /// earlier named site that takes one of its types, or an earlier site of its route; a site that shares its
+    /// `let` with an earlier one, what that one collides with.
+    pub fn taken(&self, site: &Site) -> Option<Taken> {
         let position: Position = site.shared.unwrap_or(site.position);
-        self.module_collisions(&site.module)
+        let collision: Collision = self
+            .module_collisions(&site.module)
             .iter()
             .find(|collision: &&Collision| collision.site == position)
-            .map(|collision: &Collision| collision.rival)
+            .cloned()?;
+        let by: Option<String> = match collision.rival {
+            Rival::Site(earlier) => self.named_at(earlier).map(str::to_owned),
+            _ => None,
+        };
+        Some(Taken { name: collision.name, rival: collision.rival, by })
+    }
+
+    /// The type the `let` of the site at `at` names, if a site stands there and its `let` names one.
+    pub fn named_at(&self, at: Position) -> Option<&str> {
+        self.sites.iter().find(|site: &&Site| site.position == at).and_then(|site: &Site| site.named.as_deref())
     }
 
     /// The sites of `module` that take a route or a name: each sub-graph, and each leaf its `let` names; a site

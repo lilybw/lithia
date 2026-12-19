@@ -6,19 +6,20 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use proc_macro2::{Literal, Span, TokenStream, TokenTree};
+use proc_macro2::{Literal, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::ext::IdentExt;
 use syn::visit::{self, Visit};
 use syn::visit_mut::{self, VisitMut};
 use syn::{Ident, Type, Visibility};
 
+use lithia_ecosystem::View;
 use lithia_parsing::{
     Collision, FileSites, Handle, Inferred, Layout, Local, LocalKind, Looked, NodeInput, NotFound, Placement, Position,
-    Rival, Role, Site, Sub, built_together, included, module_name, nested_name, sites_of,
+    Rival, Role, Site, Sub, TRAIT_SUFFIX, VIEW_SUFFIXES, built_together, included, module_name, nested_name, sites_of,
 };
 
-use crate::carried;
+use crate::carried::{self, Carried, VIEWS};
 use crate::node::TYPES_MODULE;
 
 /// Why `types!()` defines nothing where it is given no file, and how rust-analyzer gives it one.
@@ -31,17 +32,17 @@ pub(crate) const NO_FILE: &str = "lithia::types!() reads its module's file for t
 const IN_ITEM: &str = "lithia::types!() stands among its module's items, not inside a function, impl, trait or \
                        `const`: the types it defines are its module's";
 
-/// Expands `types!(…)` at `line` and `column` of `file`, which messages call `shown`: its input is the attributes
-/// it puts on every struct it defines, before `ecosystem`'s, which the crate's dependencies ask for (spec §4.3).
+/// Expands `types!(…)` at `line` and `column` of `file`, shown as `shown`: its input is the attributes for the views
+/// they name, put before `ecosystem`'s, which the crate's dependencies ask for (spec §4.3).
 pub(crate) fn expand(
     input: TokenStream,
     file: Option<&Path>,
     shown: &str,
     line: usize,
     column: usize,
-    ecosystem: TokenStream,
+    ecosystem: &Carried,
 ) -> TokenStream {
-    let (mut attributes, mut out): (TokenStream, TokenStream) = carried::given(input);
+    let (mut attributes, mut out): (Carried, TokenStream) = carried::given(input);
     attributes.extend(ecosystem);
     let Some(file): Option<&Path> = file else {
         out.extend(error(Span::call_site(), NO_FILE));
@@ -75,15 +76,15 @@ struct Defined {
     what: String,
 }
 
-/// The types of the module of the `types!()` call at `line` and `column` of `sites`, and of its included files, `inner`
-/// as messages show them, each struct carrying `attributes`; an error for each name taken twice and type not defined.
+/// The types of the module of the `types!()` call at `line` and `column` of `sites` and of its included files, `inner`,
+/// each view's carrying its `attributes`; an error for each name taken twice and type not defined.
 pub(crate) fn of_sites(
     sites: &FileSites,
     inner: &[(String, Arc<FileSites>)],
     shown: &str,
     line: usize,
     column: usize,
-    attributes: &TokenStream,
+    attributes: &Carried,
 ) -> TokenStream {
     let at = |position: Position| -> String { format!("{shown}:{}:{}", position.line, position.column) };
     match sites.placement(line, column) {
@@ -107,28 +108,46 @@ pub(crate) fn of_sites(
     let mut out: TokenStream = TokenStream::new();
     // Each named site with how messages show its file: this one's, or an included one's.
     let mut named: Vec<(Site, &str)> = named.into_iter().map(|site: Site| (site, shown)).collect();
-    let mut collisions: Vec<(Collision, &str)> =
-        collisions.into_iter().map(|collision: Collision| (collision, shown)).collect();
+    let mut collisions: Vec<(Collision, &str, &FileSites)> =
+        collisions.into_iter().map(|collision: Collision| (collision, shown, sites)).collect();
     for (file, included) in inner {
         named.extend(included.module_named(&[]).into_iter().map(|site: Site| (site, file.as_str())));
-        collisions.extend(included.module_collisions(&[]).iter().map(|c: &Collision| (c.clone(), file.as_str())));
+        let found = |c: &Collision| -> (Collision, &str, &FileSites) { (c.clone(), file.as_str(), included) };
+        collisions.extend(included.module_collisions(&[]).iter().map(found));
     }
-    for (Collision { name, site, rival }, file) in &collisions {
+    for (Collision { name, site, rival }, file, owner) in &collisions {
         let at = |position: Position| -> String { format!("{file}:{}:{}", position.line, position.column) };
-        let clash = |name: &str, site: Position, verb: &str, item: Position| -> String {
+        // How the `let` of the site at a position names the type taken, `Pos` or one of its views' or trait's.
+        let names = |position: Position| -> String {
+            match owner.named_at(position) {
+                Some(own) if own != name => format!("`{own}`"),
+                _ => "it".to_owned(),
+            }
+        };
+        let clash = |site: Position, verb: &str, item: Position| -> String {
             format!(
-                "lithia::types!() generates the type `{name}` for the `node!` at {}, whose `let` names it, and this \
+                "lithia::types!() generates the type `{name}` for the `node!` at {}, whose `let` names {}, and this \
                  module {verb} `{name}` at {}; rename one of the two",
                 at(site),
+                names(site),
                 at(item)
             )
         };
+        let alike = |position: Position| -> bool { owner.named_at(position) == Some(name.as_str()) };
         let message: String = match rival {
-            Rival::Site(earlier) => {
+            Rival::Site(earlier) if alike(*earlier) && alike(*site) => {
                 format!("`{name}` names two `node!`s of this module, at {} and at {}", at(*earlier), at(*site))
             }
-            Rival::Item(item) => clash(name, *site, "declares", *item),
-            Rival::Import(item) => clash(name, *site, "imports", *item),
+            Rival::Site(earlier) => format!(
+                "lithia::types!() generates the type `{name}` for two `node!`s of this module: at {}, whose `let` \
+                 names {}, and at {}, whose `let` names {}; name one of the two apart",
+                at(*earlier),
+                names(*earlier),
+                at(*site),
+                names(*site)
+            ),
+            Rival::Item(item) => clash(*site, "declares", *item),
+            Rival::Import(item) => clash(*site, "imports", *item),
             Rival::Route(earlier) => format!(
                 "two sub-graphs of this module take the route `{name}`, at {} and at {}; bind one by another name",
                 at(*earlier),
@@ -165,11 +184,17 @@ pub(crate) fn of_sites(
         mentions.layout(&layout);
         let mut refusals: Vec<String> = unnameable(site, &mentions, &name, &place);
         refusals.extend(nested_refusals(&layout, &name, &name, &place));
-        let mut names: Vec<Defined> = vec![Defined {
-            name: name.clone(),
-            cfgs: site.cfgs.clone(),
-            what: format!("the type of the sub-graph at {place}"),
-        }];
+        refusals.extend(view_refusals(&layout, &name, &name, &place));
+        let mut names: Vec<Defined> = VIEWS
+            .into_iter()
+            .map(|view: View| Defined {
+                name: format!("{name}{}", suffix(view)),
+                cfgs: site.cfgs.clone(),
+                what: format!("{} the sub-graph at {place}", view_what(view)),
+            })
+            .collect();
+        let what: String = format!("the trait of the sub-graph at {place}");
+        names.push(Defined { name: format!("{name}{TRAIT_SUFFIX}"), cfgs: site.cfgs.clone(), what });
         if has_graphs(&layout) {
             let module: String = module_name(&name).unraw().to_string();
             let declared: Option<Position> = sites.declared(line, column, &module, &site.cfgs).ok().flatten();
@@ -189,8 +214,7 @@ pub(crate) fn of_sites(
             continue;
         }
         defined.extend(names);
-        let kind: Ident = kind_param(spelled(&layout));
-        let context: Context<'_> = Context { cfgs: &cfgs_of(site), attributes, kind: &kind, site: site.position };
+        let context: Context<'_> = Context { cfgs: &cfgs_of(site), attributes, site: site.position };
         let ident: Ident = Ident::new(&name, Span::call_site());
         let tree: Tree<'_> = Tree { ident: &ident, chain: vec![name.clone()], shown: name.clone(), depth: 0 };
         let module: TokenStream = define(&layout, &tree, &site.url(), &context, &mut items, &mut impls);
@@ -219,15 +243,21 @@ fn cfgs_of(site: &Site) -> TokenStream {
     site.cfgs.iter().filter_map(|cfg: &String| cfg.parse::<TokenStream>().ok()).collect()
 }
 
-/// The alias a named leaf's `let` names, `pub type Bar<K = Own> = <K as Kind>::Source<u32>;`, its handle in each
-/// kind, defined in the types' module; errors go to `out`, and its name to `defined` (spec §4.3).
+/// The aliases a named leaf's `let` names, `pub type Bar = ::lithia::SourceNode<u32>;` and its views', `BarAccessor`,
+/// `BarSetter` and `BarDto`, defined in the types' module; errors go to `out`, and its names to `defined` (spec §4.3).
 fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &mut TokenStream) -> Option<TokenStream> {
     let name: String = site.name();
     let found: Option<&Inferred> = site.inferred.iter().find(|leaf: &&Inferred| leaf.path.is_empty());
     let ty: Option<Type> =
         found.and_then(|leaf: &Inferred| leaf.ty.as_deref()).and_then(|ty: &str| syn::parse_str::<Type>(ty).ok());
-    let names: Vec<Defined> =
-        vec![Defined { name: name.clone(), cfgs: site.cfgs.clone(), what: format!("the type of the node at {place}") }];
+    let names: Vec<Defined> = VIEWS
+        .into_iter()
+        .map(|view: View| Defined {
+            name: format!("{name}{}", suffix(view)),
+            cfgs: site.cfgs.clone(),
+            what: format!("{} the node at {place}", view_what(view)),
+        })
+        .collect();
     let mut mentions: Mentions = Mentions(Vec::new());
     if let Some(ty) = &ty {
         mentions.visit_type(ty);
@@ -240,34 +270,65 @@ fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &mut TokenStr
     }
     defined.extend(names);
     let ident: Ident = Ident::new(&name, Span::call_site());
-    let kind: Ident = kind_param(ty.to_token_stream());
     // A type the file does not say is the stand-in, which the leaf's `node!` reports at its value.
     let value: TokenStream = untyped(ty.map(rebased).as_ref());
-    let member: Ident = match found.map(|leaf: &Inferred| &leaf.handle) {
-        Some(Handle::Named(graph)) => {
-            let graph: syn::Path = syn::parse_str(graph).ok()?;
-            let handle: TokenStream = named_type(&graph, &kind, &TokenStream::new(), true);
-            return Some(alias(site, &ident, &kind, &handle));
-        }
-        Some(Handle::Derived) => format_ident!("Derived"),
-        Some(Handle::Accessor) => format_ident!("Accessor"),
-        Some(Handle::Source) | None => format_ident!("Source"),
+    let held: Held = match found.map(|leaf: &Inferred| &leaf.handle) {
+        Some(Handle::Named(graph)) => Held::Named(syn::parse_str(graph).ok()?),
+        Some(Handle::Derived) => Held::Node(Role::Derived, value),
+        Some(Handle::Accessor) => Held::Node(Role::Accessor, value),
+        Some(Handle::Source) | None => Held::Node(Role::Source, value),
     };
-    Some(alias(site, &ident, &kind, &quote!(<#kind as ::lithia::Kind>::#member<#value>)))
+    let cfgs: TokenStream = cfgs_of(site);
+    let aliases: Vec<TokenStream> = VIEWS
+        .into_iter()
+        .map(|view: View| {
+            let alias: Ident = suffixed(&ident, suffix(view));
+            let doc: String = match view {
+                View::Own => format!(
+                    "A named node's handle, as its `node!` makes it; `{ident}Accessor` and `{ident}Setter` are its \
+                     views, and `{ident}Dto` its value."
+                ),
+                View::Accessor => format!("The read-only view of `{ident}`, as `accessor()` gives it."),
+                View::Setter => format!("The set-only view of `{ident}`, as `setter()` gives it."),
+                View::Dto => format!("The value of `{ident}`, its node's type."),
+            };
+            let handle: TokenStream = held.ty(view, &TokenStream::new(), true);
+            quote! {
+                #[doc = #doc]
+                #cfgs
+                #[allow(dead_code)]
+                pub type #alias = #handle;
+            }
+        })
+        .collect();
+    Some(quote!(#(#aliases)*))
 }
 
-/// A named leaf's alias of `handle`, in the kind `kind`, carrying its site's `cfg`s.
-fn alias(site: &Site, ident: &Ident, kind: &Ident, handle: &TokenStream) -> TokenStream {
-    let cfgs: TokenStream = cfgs_of(site);
-    let doc: String = format!(
-        "A named node's handle, as its `node!` makes it; `{ident}<Accessor>` and `{ident}<Setter>` are its views, \
-         and `{ident}<DTO>` its value."
-    );
-    // A bound on an alias's parameter is not enforced, so `K` has none: `Kind`'s path is checked where it is used.
-    quote! {
-        #[doc = #doc]
-        #cfgs
-        pub type #ident<#kind = ::lithia::Own> = #handle;
+/// The name of `view`'s struct after its type's, `Pos`: none for its own, `Accessor`, `Setter` or `Dto`.
+fn suffix(view: View) -> &'static str {
+    match view {
+        View::Own => "",
+        View::Accessor => VIEW_SUFFIXES[0],
+        View::Setter => VIEW_SUFFIXES[1],
+        View::Dto => VIEW_SUFFIXES[2],
+    }
+}
+
+/// `ident` followed by `suffix`: `Pos` and `Dto` give `PosDto`.
+fn suffixed(ident: &Ident, suffix: &str) -> Ident {
+    match suffix {
+        "" => ident.clone(),
+        _ => format_ident!("{}{}", ident, suffix),
+    }
+}
+
+/// What `view` is of a named type, for a message: "the type of", "the read-only view of".
+fn view_what(view: View) -> &'static str {
+    match view {
+        View::Own => "the type of",
+        View::Accessor => "the read-only view of",
+        View::Setter => "the set-only view of",
+        View::Dto => "the values of",
     }
 }
 
@@ -347,7 +408,7 @@ impl<'ast> Visit<'ast> for Mentions {
 }
 
 /// Why the types nested in `layout`, the named type `path` of the site named `name`, cannot be defined:
-/// a field with no name in PascalCase, or two names alike in one module.
+/// a field with no name in PascalCase, or two names alike in one module, its views' and trait's included.
 fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &str) -> Vec<String> {
     let mut refusals: Vec<String> = Vec::new();
     let module: String = module_name(path.rsplit("::").next().unwrap_or(path)).unraw().to_string();
@@ -355,7 +416,8 @@ fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &str) -> Vec<
         Some((outer, _)) => format!("{outer}::{module}"),
         None => module.clone(),
     };
-    let mut names: Vec<(String, String)> = Vec::new();
+    // Each name the module takes, what takes it, and the type it is of a view or the trait of, if it is.
+    let mut names: Vec<(String, String, Option<String>)> = Vec::new();
     for sub in &layout.subs {
         let Some(inner) = &sub.nested else { continue };
         let field: Ident = sub.name.unraw();
@@ -368,15 +430,25 @@ fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &str) -> Vec<
                 continue;
             }
         };
-        names.push((nested.to_string(), format!("the type of the sub-graph `{field}`")));
+        let of: Option<String> = Some(nested.to_string());
+        for view in VIEWS {
+            let what: String = format!("{} the sub-graph `{field}`", view_what(view));
+            let of: Option<String> = of.clone().filter(|_: &String| view != View::Own);
+            names.push((format!("{nested}{}", suffix(view)), what, of));
+        }
+        names.push((format!("{nested}{TRAIT_SUFFIX}"), format!("the trait of the sub-graph `{field}`"), of));
         if has_graphs(inner) {
             let nested_module: String = module_name(&nested.to_string()).unraw().to_string();
-            names.push((nested_module, format!("the module of the types nested in the sub-graph `{field}`")));
+            names.push((nested_module, format!("the module of the types nested in the sub-graph `{field}`"), None));
         }
         refusals.extend(nested_refusals(inner, &format!("{prefix}::{nested}"), name, place));
     }
-    for (at, (nested, what)) in names.iter().enumerate() {
-        if let Some((_, first)) = names[..at].iter().find(|(earlier, _): &&(String, String)| earlier == nested) {
+    for (at, (nested, what, of)) in names.iter().enumerate() {
+        // Two fields whose types coincide have views and traits that do too, which go without saying.
+        let earlier = |(earlier, _, other): &&(String, String, Option<String>)| -> bool {
+            earlier == nested && !(of.is_some() && of == other)
+        };
+        if let Some((_, first, _)) = names[..at].iter().find(earlier) {
             refusals.push(format!(
                 "`{prefix}::{nested}` is defined twice in `{name}` at {place}: as {first} and as {what}; name one of \
                  the fields apart"
@@ -386,12 +458,52 @@ fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &str) -> Vec<
     refusals
 }
 
-/// What every item of one named site's types carries: its `cfg`s, the attributes on each struct, the kind
-/// parameter's name, its call.
+/// Why the traits of `layout`, the type `path` of the site `name`, and of its nested types cannot name their `pub`
+/// sub-nodes: one empty or `Self` in PascalCase, or two alike, but those `nested_refusals` reports (spec §4.3).
+fn view_refusals(layout: &Layout, path: &str, name: &str, place: &str) -> Vec<String> {
+    let mut refusals: Vec<String> = Vec::new();
+    let shown: String = format!("{path}{TRAIT_SUFFIX}");
+    // Each `pub` sub-node's associated type, and whether it is a nested sub-graph's, whose type is that name too.
+    let mut taken: Vec<(String, Ident, bool)> = Vec::new();
+    for sub in layout.subs.iter().filter(|sub: &&Sub| matches!(sub.vis, Visibility::Public(_))) {
+        let field: Ident = sub.name.unraw();
+        match nested_name(&sub.name) {
+            Ok(assoc) => taken.push((assoc.to_string(), field, sub.nested.is_some())),
+            Err(_) if sub.nested.is_some() => {}
+            Err(why) => refusals.push(format!(
+                "the `pub` sub-node `{field}` of `{name}` at {place} has no associated type in `{shown}`: {why}; name \
+                 the field apart"
+            )),
+        }
+    }
+    for (at, (assoc, field, nested)) in taken.iter().enumerate() {
+        let earlier = |(other, _, other_nested): &&(String, Ident, bool)| -> bool {
+            other == assoc && !(*nested && *other_nested)
+        };
+        if let Some((_, first, _)) = taken[..at].iter().find(earlier) {
+            refusals.push(format!(
+                "`{shown}` takes the associated type `{assoc}` twice in `{name}` at {place}: for the `pub` sub-nodes \
+                 `{first}` and `{field}`; name one of the fields apart"
+            ));
+        }
+    }
+    let module: String = module_name(path.rsplit("::").next().unwrap_or(path)).unraw().to_string();
+    let prefix: String = match path.rsplit_once("::") {
+        Some((outer, _)) => format!("{outer}::{module}"),
+        None => module,
+    };
+    for sub in &layout.subs {
+        if let (Some(inner), Ok(nested)) = (&sub.nested, nested_name(&sub.name)) {
+            refusals.extend(view_refusals(inner, &format!("{prefix}::{nested}"), name, place));
+        }
+    }
+    refusals
+}
+
+/// What every item of one named site's types carries: its `cfg`s, the attributes on each view's structs, its call.
 struct Context<'a> {
     cfgs: &'a TokenStream,
-    attributes: &'a TokenStream,
-    kind: &'a Ident,
+    attributes: &'a Carried,
     site: Position,
 }
 
@@ -419,72 +531,123 @@ fn has_graphs(layout: &Layout) -> bool {
     layout.subs.iter().any(|sub: &Sub| sub.nested.is_some())
 }
 
-/// The types a layout spells, its nested sub-graphs' included.
-fn spelled(layout: &Layout) -> TokenStream {
-    fn spell(layout: &Layout, out: &mut TokenStream) {
-        layout.host_ty.to_tokens(out);
-        for sub in &layout.subs {
-            sub.ty.to_tokens(out);
-            if let Role::Named(name) = &sub.role {
-                name.to_tokens(out);
-            }
-            if let Some(inner) = &sub.nested {
-                spell(inner, out);
-            }
-        }
-    }
-    let mut types: TokenStream = TokenStream::new();
-    spell(layout, &mut types);
-    types
-}
-
-/// The kind parameter's name: `K`, unless one of the `types` spelled names a `K` of its own.
-fn kind_param(types: TokenStream) -> Ident {
-    fn mentions(tokens: TokenStream, name: &str) -> bool {
-        tokens.into_iter().any(|tree: TokenTree| match tree {
-            TokenTree::Ident(ident) => ident == name,
-            TokenTree::Group(group) => mentions(group.stream(), name),
-            _ => false,
-        })
-    }
-    ["K", "Kind", "KindOf"]
-        .into_iter()
-        .find(|name: &&str| !mentions(types.clone(), name))
-        .map_or_else(|| format_ident!("__LithiaKind"), |name: &str| Ident::new(name, Span::call_site()))
-}
-
 /// `super::super::…`, `depth` times.
 fn supers(depth: usize) -> TokenStream {
     let supers: Vec<TokenStream> = (0..depth).map(|_: usize| quote!(super)).collect();
     quote!(#(#supers)::*)
 }
 
-/// What a field of `role` holds in `kind` for a node of `ty`, by a path that starts with the kind, `K::Source<u32>`,
-/// which rustc's derives bound; a named sub-graph's is `K::Graph<Size<K>>` (`named_type`) (spec §4.3).
-fn role_type(role: &Role, kind: &Ident, ty: &TokenStream, types: &TokenStream, inside: bool) -> TokenStream {
-    let member: Ident = match role {
-        Role::Derived => format_ident!("Derived"),
-        Role::Accessor => format_ident!("Accessor"),
-        Role::Source | Role::Graph(_) => format_ident!("Source"),
-        Role::Named(path) => {
-            let named: TokenStream = named_type(path, kind, types, inside);
-            return quote!(#kind::Graph<#named>);
-        }
-    };
-    quote!(#kind::#member<#ty>)
+/// What a sub-node of `role` holding `value` is in `view`: its handle in a view of handles, its value in the values'
+/// view (spec §3.3). A nested sub-graph, `Role::Graph`, without a layout of its own is held as a source node.
+fn held(role: &Role, view: View, value: &TokenStream) -> TokenStream {
+    match (view, role) {
+        (View::Dto, _) => value.clone(),
+        (View::Own | View::Accessor, Role::Derived) => quote!(::lithia::DerivedNode<#value>),
+        (View::Own, Role::Accessor) | (View::Accessor, _) => quote!(::lithia::Accessor<#value>),
+        (View::Own, _) => quote!(::lithia::SourceNode<#value>),
+        (View::Setter, Role::Derived | Role::Accessor) => quote!(::lithia::Unsettable<#value>),
+        (View::Setter, _) => quote!(::lithia::Setter<#value>),
+    }
 }
 
-/// A named sub-graph's type in `kind`: `Size<K>` by `types`, the types' module's path, or another module's by its
-/// path, written one module up where spelled `inside` the types' module.
-fn named_type(path: &syn::Path, kind: &Ident, types: &TokenStream, inside: bool) -> TokenStream {
-    if path.segments.len() == 1 {
-        return quote!(#types #path<#kind>);
-    }
+/// A named sub-graph's type in a view, or its trait, by its path and `suffix`: `types` before one of this module's,
+/// and another module's written one module up `inside` the types' module.
+fn named_path(path: &syn::Path, suffix: &str, types: &TokenStream, inside: bool) -> TokenStream {
     let mut path: syn::Path = path.clone();
+    if let Some(last) = path.segments.last_mut() {
+        last.ident = suffixed(&last.ident, suffix);
+    }
+    if path.segments.len() == 1 {
+        return quote!(#types #path);
+    }
     if inside {
         Rebase.visit_path_mut(&mut path);
     }
-    quote!(#path<#kind>)
+    quote!(#path)
+}
+
+/// What a sub-node of a named type is, which decides what each view holds of it.
+enum Held {
+    /// A nested sub-graph, by its hidden name.
+    Nested(Ident),
+    /// Another site's named sub-graph, by its path from the site's module.
+    Named(syn::Path),
+    /// A node, by its role, and its value's type as spelled where it is used.
+    Node(Role, TokenStream),
+}
+
+impl Held {
+    /// What `view` holds of it, `types` being the types' module's path, spelled `inside` that module or not.
+    fn ty(&self, view: View, types: &TokenStream, inside: bool) -> TokenStream {
+        match self {
+            Held::Nested(hidden) => {
+                let ident: Ident = suffixed(hidden, suffix(view));
+                quote!(#types #ident)
+            }
+            Held::Named(path) => named_path(path, suffix(view), types, inside),
+            Held::Node(role, value) => held(role, view, value),
+        }
+    }
+
+    /// The trait a view's type of it implements, for a sub-graph, as the types' module spells it.
+    fn bound(&self) -> Option<TokenStream> {
+        match self {
+            Held::Nested(hidden) => {
+                let ident: Ident = suffixed(hidden, TRAIT_SUFFIX);
+                Some(quote!(#ident))
+            }
+            Held::Named(path) => Some(named_path(path, TRAIT_SUFFIX, &TokenStream::new(), true)),
+            Held::Node(..) => None,
+        }
+    }
+}
+
+/// One sub-node of a named type: how it is written, and what it is as the types' module and the site's module spell it.
+struct Field<'a> {
+    sub: &'a Sub,
+    inside: Held,
+    outside: Held,
+}
+
+/// The handle a view holds its host-node by, which decides what the view offers (spec §3.3).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Host {
+    Source,
+    Derived,
+    Accessor,
+    Setter,
+    Unsettable,
+}
+
+impl Host {
+    /// The handle `view` holds a host-node of `role` by; `None` in the values' view, which holds its value.
+    fn of(role: &Role, view: View) -> Option<Host> {
+        let derived: bool = matches!(role, Role::Derived);
+        match view {
+            View::Own if derived => Some(Host::Derived),
+            View::Own => Some(Host::Source),
+            View::Accessor if derived => Some(Host::Derived),
+            View::Accessor => Some(Host::Accessor),
+            View::Setter if derived => Some(Host::Unsettable),
+            View::Setter => Some(Host::Setter),
+            View::Dto => None,
+        }
+    }
+
+    /// Whether it reads, and so is `Readable` and `Display` where its value is.
+    fn reads(self) -> bool {
+        matches!(self, Host::Source | Host::Derived | Host::Accessor)
+    }
+
+    /// Whether it writes, and so is `Writable`.
+    fn writes(self) -> bool {
+        matches!(self, Host::Source | Host::Setter)
+    }
+
+    /// Whether it is a node's own handle, which `scoped`, `Dispose` and its own operations take.
+    fn node(self) -> bool {
+        matches!(self, Host::Source | Host::Derived)
+    }
 }
 
 /// The path to the types' module from the module `types!()` stands in, `self::lithia_types::`.
@@ -552,8 +715,8 @@ fn hidden(chain: &[String]) -> Ident {
     format_ident!("__lithia_{}__{}", chain[0], chain[1..].join("_"))
 }
 
-/// Defines `tree`'s type and those nested in it, under hidden names, in `items`, the types' module's, and their
-/// impls in `impls`; returns the module naming the nested ones, `pub mod pos { pub use super::__lithia_Pos__Size as Size; }`.
+/// Defines `tree`'s type, views and trait, and those nested in it under hidden names, in `items`, their impls in
+/// `impls`; returns the module that re-exports the nested ones, `pub mod pos { pub use … as Size; }`.
 fn define(
     layout: &Layout,
     tree: &Tree<'_>,
@@ -562,20 +725,17 @@ fn define(
     items: &mut TokenStream,
     impls: &mut TokenStream,
 ) -> TokenStream {
-    let Context { cfgs, attributes, kind, .. }: &Context<'_> = context;
+    let Context { cfgs, attributes, .. }: &Context<'_> = context;
     let Tree { ident, chain, shown, depth }: &Tree<'_> = tree;
     let last: &String = chain.last().unwrap_or(&chain[0]);
     let module: Ident = module_name(last);
     let up: TokenStream = supers(depth + 1);
     let (here, types): (TokenStream, TokenStream) = (TokenStream::new(), types_path());
     let mut reexports: Vec<TokenStream> = Vec::new();
-    let mut fields: Vec<TokenStream> = Vec::new();
-    // The fields' types as the impls spell them, in the module `types!()` stands in.
-    let mut field_types: Vec<TokenStream> = Vec::new();
+    let mut fields: Vec<Field<'_>> = Vec::new();
     for sub in &layout.subs {
-        let Sub { vis, name: sub_name, ty, role, .. }: &Sub = sub;
-        let inner: Option<(&Layout, Ident)> = sub.nested.as_ref().zip(nested_name(sub_name).ok());
-        let (field_type, site_type, doc): (TokenStream, TokenStream, String) = match inner {
+        let inner: Option<(&Layout, Ident)> = sub.nested.as_ref().zip(nested_name(&sub.name).ok());
+        let (inside, outside): (Held, Held) = match inner {
             Some((inner, nested)) => {
                 let mut inner_chain: Vec<String> = chain.clone();
                 inner_chain.push(nested.to_string());
@@ -584,58 +744,112 @@ fn define(
                     Some((outer, _)) => format!("{outer}::{module}::{nested}"),
                     None => format!("{module}::{nested}"),
                 };
-                let inner_route: String = format!("{route}/{}", sub_name.unraw());
+                let inner_route: String = format!("{route}/{}", sub.name.unraw());
                 let inner_tree: Tree<'_> =
                     Tree { ident: &inner_ident, chain: inner_chain, shown: inner_shown, depth: depth + 1 };
                 let inner_module: TokenStream = define(inner, &inner_tree, &inner_route, context, items, impls);
-                reexports.push(quote! {
-                    #[doc(inline)]
-                    pub use #up::#inner_ident as #nested;
-                    #inner_module
-                });
-                let doc: String = format!("The sub-graph `{}`.", sub_name.unraw());
-                // Held through the kind, as a named type of another site is, so a derive bounds it (spec §4.3).
-                (quote!(#kind::Graph<#inner_ident<#kind>>), quote!(#kind::Graph<#types #inner_ident<#kind>>), doc)
+                // A nested type, its views and its trait are named in its module by re-exports (spec §4.3).
+                for suffix in VIEWS.map(suffix).into_iter().chain([TRAIT_SUFFIX]) {
+                    let (hidden, named): (Ident, Ident) = (suffixed(&inner_ident, suffix), suffixed(&nested, suffix));
+                    reexports.push(quote!(#[doc(inline)] pub use #up::#hidden as #named;));
+                }
+                reexports.push(inner_module);
+                (Held::Nested(inner_ident.clone()), Held::Nested(inner_ident))
             }
-            None => {
-                let rebased_ty: Option<Type> = ty.clone().map(rebased);
-                let handle: TokenStream = role_type(role, kind, &untyped(rebased_ty.as_ref()), &here, true);
-                let site_type: TokenStream = role_type(role, kind, &untyped(ty.as_ref()), &types, false);
-                (handle, site_type, format!("The sub-node `{}`.", sub_name.unraw()))
-            }
+            None => match &sub.role {
+                Role::Named(path) => (Held::Named(path.clone()), Held::Named(path.clone())),
+                role => {
+                    let rebased_ty: Option<Type> = sub.ty.clone().map(rebased);
+                    let inside: Held = Held::Node(role.clone(), untyped(rebased_ty.as_ref()));
+                    (inside, Held::Node(role.clone(), untyped(sub.ty.as_ref())))
+                }
+            },
         };
-        let vis: TokenStream = rebased_vis(vis);
-        fields.push(quote!(#[doc = #doc] #vis #sub_name: #field_type,));
-        field_types.push(site_type);
+        fields.push(Field { sub, inside, outside });
     }
-    let host_here: TokenStream =
-        role_type(&layout.host, kind, &rebased(layout.host_ty.clone()).to_token_stream(), &here, true);
-    let host: TokenStream = role_type(&layout.host, kind, &layout.host_ty.to_token_stream(), &types, false);
     let name: &str = shown.rsplit("::").next().unwrap_or(shown);
-    let doc: String = format!(
-        "A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. \
-         `{name}<Accessor>` and `{name}<Setter>` are its views, and `{name}<DTO>` holds its sub-nodes' values."
-    );
+    let unit: bool = matches!(&layout.host_ty, Type::Tuple(unit) if unit.elems.is_empty());
+    let host_ty: TokenStream = rebased(layout.host_ty.clone()).to_token_stream();
     // A nested type is defined beside the outer one, so the types it spells resolve as the site's do, and is
     // named in its module by a re-export (spec §4.3).
     let hidden_attrs: TokenStream =
         if *depth == 0 { TokenStream::new() } else { quote!(#[doc(hidden)] #[allow(non_camel_case_types)]) };
-    items.extend(quote! {
-        #[doc = #doc]
-        #cfgs
-        #hidden_attrs
-        #[allow(dead_code)]
-        #attributes
-        pub struct #ident<#kind: ::lithia::Kind = ::lithia::Own> {
-            pub(super) __lithia_host: #host_here,
-            #(#fields)*
-        }
-    });
-    impls.extend(impls_of(layout, &quote!(#types #ident), shown, route, &host, &field_types, context));
+    for view in VIEWS {
+        let view_ident: Ident = suffixed(ident, suffix(view));
+        let doc: String = match view {
+            View::Own => format!(
+                "A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. \
+                 `{name}Accessor` and `{name}Setter` are its views, `{name}Dto` holds its sub-nodes' values, and \
+                 `{name}{TRAIT_SUFFIX}` is what each of them has."
+            ),
+            View::Accessor => format!(
+                "The read-only view of `{name}`, which its `accessor()` gives: each source node as its `Accessor`, \
+                 every other handle as it is."
+            ),
+            View::Setter => format!(
+                "The set-only view of `{name}`, which its `setter()` gives: each source node as its `Setter`, any \
+                 other an `Unsettable`."
+            ),
+            View::Dto if unit => format!(
+                "The values of `{name}`'s sub-nodes, each of its sub-node's type: plain data, which lithia neither \
+                 fills from a sub-graph nor writes back."
+            ),
+            View::Dto => format!(
+                "The values of `{name}`'s host-node and sub-nodes, each of its node's type: plain data, which lithia \
+                 neither fills from a sub-graph nor writes back. The host-node's is `__lithia_host`, a name no \
+                 sub-node can take."
+            ),
+        };
+        let host: TokenStream = match view {
+            View::Dto if unit => TokenStream::new(),
+            View::Dto => quote!(#[doc = "The host-node's value."] pub __lithia_host: #host_ty,),
+            _ => {
+                let handle: TokenStream = held(&layout.host, view, &host_ty);
+                quote!(pub(super) __lithia_host: #handle,)
+            }
+        };
+        let view_fields: Vec<TokenStream> = fields
+            .iter()
+            .map(|Field { sub, inside, .. }: &Field<'_>| {
+                let (field, nested): (Ident, bool) = (sub.name.unraw(), matches!(inside, Held::Nested(_)));
+                let doc: String = match (view, nested) {
+                    (View::Dto, true) => format!("The values of the sub-graph `{field}`."),
+                    (View::Dto, false) => format!("The value of the sub-node `{field}`."),
+                    (_, true) => format!("The sub-graph `{field}`."),
+                    (_, false) => format!("The sub-node `{field}`."),
+                };
+                let (vis, sub_name, ty): (TokenStream, &Ident, TokenStream) =
+                    (rebased_vis(&sub.vis), &sub.name, inside.ty(view, &here, true));
+                quote!(#[doc = #doc] #vis #sub_name: #ty,)
+            })
+            .collect();
+        let carried: &TokenStream = attributes.on(view);
+        items.extend(quote! {
+            #[doc = #doc]
+            #cfgs
+            #hidden_attrs
+            #[allow(dead_code)]
+            #carried
+            pub struct #view_ident {
+                #host
+                #(#view_fields)*
+            }
+        });
+    }
+    items.extend(view_trait(ident, name, &fields, cfgs, &hidden_attrs));
+    let path = |view: View| -> TokenStream {
+        let view_ident: Ident = suffixed(ident, suffix(view));
+        quote!(#types #view_ident)
+    };
+    let trait_ident: Ident = suffixed(ident, TRAIT_SUFFIX);
+    let view_trait: TokenStream = quote!(#types #trait_ident);
+    for view in VIEWS {
+        impls.extend(impls_of(layout, view, &path, &view_trait, shown, route, &fields, context));
+    }
     if reexports.is_empty() {
         return TokenStream::new();
     }
-    let module_doc: String = format!("The types of the sub-graphs nested in `{name}`.");
+    let module_doc: String = format!("The types of the sub-graphs nested in `{name}`, their views and their traits.");
     // A module inside another takes its `cfg`s from it.
     let none: TokenStream = TokenStream::new();
     let cfgs: &TokenStream = if *depth == 0 { cfgs } else { &none };
@@ -648,6 +862,52 @@ fn define(
     }
 }
 
+/// The trait every view of the named type `ident`, shown as `name`, implements: an associated type and a getter for
+/// each `pub` sub-node, as each view holds it; a nested sub-graph's bound by its own trait (spec §4.3).
+fn view_trait(
+    ident: &Ident,
+    name: &str,
+    fields: &[Field<'_>],
+    cfgs: &TokenStream,
+    hidden_attrs: &TokenStream,
+) -> TokenStream {
+    let trait_ident: Ident = suffixed(ident, TRAIT_SUFFIX);
+    let doc: String = format!(
+        "What every view of `{name}` has, `{name}` itself, `{name}Accessor`, `{name}Setter` and `{name}Dto`: each \
+         `pub` sub-node, as that view holds it."
+    );
+    let members: Vec<TokenStream> = fields
+        .iter()
+        .filter_map(|field: &Field<'_>| {
+            let Field { sub, inside, .. }: &Field<'_> = field;
+            if !matches!(sub.vis, Visibility::Public(_)) {
+                return None;
+            }
+            let (assoc, label, getter): (Ident, Ident, &Ident) =
+                (nested_name(&sub.name).ok()?, sub.name.unraw(), &sub.name);
+            let what: &str = if matches!(inside, Held::Nested(_)) { "sub-graph" } else { "sub-node" };
+            let (assoc_doc, getter_doc): (String, String) =
+                (format!("The {what} `{label}`, as a view holds it."), format!("The {what} `{label}`."));
+            let bound: Option<TokenStream> = inside.bound().map(|bound: TokenStream| quote!(: #bound));
+            Some(quote! {
+                #[doc = #assoc_doc]
+                type #assoc #bound;
+                #[doc = #getter_doc]
+                fn #getter(&self) -> &<Self as #trait_ident>::#assoc;
+            })
+        })
+        .collect();
+    quote! {
+        #[doc = #doc]
+        #cfgs
+        #hidden_attrs
+        #[allow(dead_code)]
+        pub trait #trait_ident: ::lithia::Views + ::lithia::Generated {
+            #(#members)*
+        }
+    }
+}
+
 /// A sub-node's type, or the stand-in for one not written, which `node!` reports at the sub-node.
 fn untyped(ty: Option<&Type>) -> TokenStream {
     match ty {
@@ -656,161 +916,45 @@ fn untyped(ty: Option<&Type>) -> TokenStream {
     }
 }
 
-/// The impls of the named type whose struct is `path`, shown as `shown`: its traits, the host-node's
-/// operations by what its kind's handle offers, and its views; `host` and `field_types` are its fields' types.
+/// The impls of a named type's `view`, `path` naming each view's struct: its link to the others, its `view_trait`,
+/// and for a view of handles the operations of its host-node's handle (spec §4.3).
+#[allow(clippy::too_many_arguments)]
 fn impls_of(
     layout: &Layout,
-    path: &TokenStream,
+    view: View,
+    path: &dyn Fn(View) -> TokenStream,
+    view_trait: &TokenStream,
     shown: &str,
     route: &str,
-    host: &TokenStream,
-    field_types: &[TokenStream],
+    fields: &[Field<'_>],
     context: &Context<'_>,
 ) -> TokenStream {
-    let Context { cfgs, kind: k, site, .. }: &Context<'_> = context;
-    let names: Vec<&Ident> = layout.subs.iter().map(|sub: &Sub| &sub.name).collect();
+    let Context { cfgs, site, .. }: &Context<'_> = context;
+    let this: TokenStream = path(view);
+    let names: Vec<&Ident> = fields.iter().map(|field: &Field<'_>| &field.sub.name).collect();
     let labels: Vec<String> = names.iter().map(|name: &&Ident| name.unraw().to_string()).collect();
-    let value: &Type = &layout.host_ty;
     let (line, column): (Literal, Literal) =
         (Literal::usize_unsuffixed(site.line), Literal::usize_unsuffixed(site.column));
-    let generic: TokenStream = quote!(impl<#k: ::lithia::Kind>);
-    let readable: TokenStream =
-        quote!(#host: ::lithia::Readable<Value = #value>, #(#field_types: ::lithia::Readable,)*);
-    let source: bool = matches!(layout.host, Role::Source);
-    let writes: TokenStream = if source {
-        quote! {
-            /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
-            #[track_caller]
-            pub fn set(&self, value: #value)
-            where
-                #host: ::lithia::Writable<Value = #value>,
-            {
-                ::lithia::Writable::set(&self.__lithia_host, value);
-            }
-
-            /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-            #[track_caller]
-            pub fn try_set(&self, value: #value) -> ::core::result::Result<(), ::lithia::Rejected<#value>>
-            where
-                #host: ::lithia::Writable<Value = #value>,
-            {
-                ::lithia::Writable::try_set(&self.__lithia_host, value)
-            }
-
-            /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
-            #[track_caller]
-            pub fn update(&self, f: impl ::core::ops::FnOnce(&#value) -> #value)
-            where
-                #host: ::lithia::__private::Update<Value = #value>,
-            {
-                ::lithia::__private::Update::__lithia_update(&self.__lithia_host, f);
-            }
-
-            /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
-            #[track_caller]
-            pub fn try_update(
-                &self,
-                f: impl ::core::ops::FnOnce(&#value) -> #value,
-            ) -> ::core::result::Result<(), ::lithia::Ghosted>
-            where
-                #host: ::lithia::__private::Update<Value = #value>,
-            {
-                ::lithia::__private::Update::__lithia_try_update(&self.__lithia_host, f)
-            }
-
-            /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
-            #[track_caller]
-            pub fn modify(&self, f: impl ::core::ops::FnOnce(&mut #value))
-            where
-                #host: ::lithia::__private::Modify<Value = #value>,
-            {
-                ::lithia::__private::Modify::__lithia_modify(&self.__lithia_host, f);
-            }
-
-            /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
-            #[track_caller]
-            pub fn try_modify(&self, f: impl ::core::ops::FnOnce(&mut #value)) -> ::core::result::Result<(), ::lithia::Ghosted>
-            where
-                #host: ::lithia::__private::Modify<Value = #value>,
-            {
-                ::lithia::__private::Modify::__lithia_try_modify(&self.__lithia_host, f)
-            }
-        }
-    } else {
-        TokenStream::new()
-    };
-    let writable: TokenStream = if source {
-        quote! {
-            #cfgs
-            #generic ::lithia::Writable for #path<#k>
-            where
-                #host: ::lithia::Writable<Value = #value>,
-            {
-                type Value = #value;
-
-                #[track_caller]
-                fn set(&self, value: #value) {
-                    ::lithia::Writable::set(&self.__lithia_host, value);
+    let (own, accessor, setter, dto): (TokenStream, TokenStream, TokenStream, TokenStream) =
+        (path(View::Own), path(View::Accessor), path(View::Setter), path(View::Dto));
+    let types: TokenStream = types_path();
+    let members: Vec<TokenStream> = fields
+        .iter()
+        .filter(|field: &&Field<'_>| matches!(field.sub.vis, Visibility::Public(_)))
+        .filter_map(|Field { sub, outside, .. }: &Field<'_>| {
+            let (assoc, getter): (Ident, &Ident) = (nested_name(&sub.name).ok()?, &sub.name);
+            let ty: TokenStream = outside.ty(view, &types, false);
+            Some(quote! {
+                type #assoc = #ty;
+                fn #getter(&self) -> &#ty {
+                    &self.#getter
                 }
-
-                #[track_caller]
-                fn try_set(&self, value: #value) -> ::core::result::Result<(), ::lithia::Rejected<#value>> {
-                    ::lithia::Writable::try_set(&self.__lithia_host, value)
-                }
-            }
-        }
-    } else {
-        TokenStream::new()
-    };
-    // A host-node of `()` is never `Display`, and an impl that never applies would still conflict with the user's
-    // own (spec §4.3).
-    let display: TokenStream = if matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {
-        TokenStream::new()
-    } else {
-        quote! {
-            /// Formats the host-node's value as its handle does.
-            #cfgs
-            #generic ::core::fmt::Display for #path<#k>
-            where
-                #host: ::core::fmt::Display,
-            {
-                fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                    ::core::fmt::Display::fmt(&self.__lithia_host, f)
-                }
-            }
-        }
-    };
-    let own: TokenStream = quote!(#path<::lithia::Own>);
-    // A kind may hold values, `DTO`, so the type is `Clone` and `Debug` where what it holds is (spec §4.3).
-    quote! {
+            })
+        })
+        .collect();
+    let shared: TokenStream = quote! {
         #cfgs
-        #generic ::core::clone::Clone for #path<#k>
-        where
-            #host: ::core::clone::Clone,
-            #(#field_types: ::core::clone::Clone,)*
-        {
-            fn clone(&self) -> Self {
-                Self {
-                    __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
-                    #(#names: ::core::clone::Clone::clone(&self.#names),)*
-                }
-            }
-        }
-
-        #cfgs
-        #generic ::core::fmt::Debug for #path<#k>
-        where
-            #host: ::core::fmt::Debug,
-        {
-            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                f.debug_struct(#shown).field("host", &self.__lithia_host).finish_non_exhaustive()
-            }
-        }
-
-        #display
-
-        #cfgs
-        #generic ::lithia::Generated for #path<#k> {
+        impl ::lithia::Generated for #this {
             const NAME: &'static str = #shown;
             const URL: &'static str = ::core::concat!(::core::module_path!(), "/", #route);
             const SITE: &'static str = ::core::concat!(::core::file!(), ":", #line, ":", #column);
@@ -818,84 +962,49 @@ fn impls_of(
         }
 
         #cfgs
-        #[allow(dead_code)]
-        #generic #path<#k> {
-            /// The host-node's handle.
-            pub fn host(&self) -> &#host {
-                &self.__lithia_host
-            }
+        impl ::lithia::Views for #this {
+            type Own = #own;
+            type Accessor = #accessor;
+            type Setter = #setter;
+            type Dto = #dto;
+        }
 
-            /// The stable name of this type, `Generated::NAME`.
-            pub fn name(&self) -> &'static str {
-                <Self as ::lithia::Generated>::NAME
-            }
-
-            /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
-            pub fn url(&self) -> &'static str {
-                <Self as ::lithia::Generated>::URL
-            }
-
-            /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-            pub fn site(&self) -> &'static str {
-                <Self as ::lithia::Generated>::SITE
-            }
-
-            /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-            pub fn subtles(&self) -> &'static [&'static str] {
-                <Self as ::lithia::Generated>::SUBTLES
-            }
-
+        #cfgs
+        impl #view_trait for #this {
+            #(#members)*
+        }
+    };
+    // The values' view is plain data: its traits and methods beyond these are the user's (spec §4.3).
+    let Some(host) = Host::of(&layout.host, view) else { return shared };
+    let value: &Type = &layout.host_ty;
+    let handle: TokenStream = held(&layout.host, view, &value.to_token_stream());
+    let node: TokenStream = match host {
+        Host::Derived => quote!(::lithia::DerivedNode),
+        _ => quote!(::lithia::SourceNode),
+    };
+    let reads: TokenStream = if host.reads() {
+        quote! {
             /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
             #[track_caller]
-            pub fn get(&self) -> ::lithia::Ref<#value>
-            where
-                #host: ::lithia::Readable<Value = #value>,
-            {
+            pub fn get(&self) -> ::lithia::Ref<#value> {
                 ::lithia::Readable::get(&self.__lithia_host)
             }
 
             /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
             #[must_use = "a read has no effect; use the value or drop the call"]
-            pub fn try_get(&self) -> ::core::result::Result<::lithia::Ref<#value>, ::lithia::Ghosted>
-            where
-                #host: ::lithia::Readable<Value = #value>,
-            {
+            pub fn try_get(&self) -> ::core::result::Result<::lithia::Ref<#value>, ::lithia::Ghosted> {
                 ::lithia::Readable::try_get(&self.__lithia_host)
             }
 
             /// Stream of the host-node's own values from now on.
             #[must_use = "a stream does nothing unless polled"]
-            pub fn changes(&self) -> ::lithia::Changes<#value>
-            where
-                #host: ::lithia::Readable<Value = #value>,
-            {
+            pub fn changes(&self) -> ::lithia::Changes<#value> {
                 ::lithia::Readable::changes(&self.__lithia_host)
             }
 
-            /// Lets the host-node live by its handles alone, its sub-nodes' included.
-            #[must_use = "a scoped node lives only while its handles do; bind this one"]
-            pub fn scoped(self) -> Self
-            where
-                #host: ::lithia::__private::Scope,
-            {
-                Self { __lithia_host: ::lithia::__private::Scope::__lithia_scoped(self.__lithia_host), ..self }
-            }
-
-            #writes
-        }
-
-        #cfgs
-        #[allow(dead_code)]
-        #generic #path<#k>
-        where
-            #readable
-        {
             /// Clones the sub-graph for a body, recorded as a capture its body only reads.
             #[doc(hidden)]
-            pub fn __lithia_capture_ro(&self) -> Self
-            where
-                Self: ::core::clone::Clone,
-            {
+            pub fn __lithia_capture_ro(&self) -> Self {
                 ::lithia::__private::read_only_clone(self)
             }
 
@@ -924,89 +1033,79 @@ fn impls_of(
                 #(::lithia::__private::field_of(&self.#names);)*
             }
         }
-
-        #cfgs
-        #generic ::lithia::__private::Sealed for #path<#k> {}
-
-        #cfgs
-        #[diagnostic::do_not_recommend]
-        #generic ::lithia::__private::OwnedHandle for #path<#k> {
-            type Handle = Self;
-
-            fn __lithia_owned(self) -> Self {
-                self
+    } else {
+        TokenStream::new()
+    };
+    let scoped: TokenStream = if host.node() {
+        quote! {
+            /// Lets the host-node live by its handles alone, its sub-nodes' included.
+            #[must_use = "a scoped node lives only while its handles do; bind this one"]
+            pub fn scoped(self) -> Self {
+                Self { __lithia_host: #node::scoped(self.__lithia_host), ..self }
             }
         }
-
-        #cfgs
-        #generic ::lithia::Readable for #path<#k>
-        where
-            #readable
-        {
-            type Value = #value;
-
+    } else {
+        TokenStream::new()
+    };
+    let sets: TokenStream = if host.writes() {
+        quote! {
+            /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
             #[track_caller]
-            fn get(&self) -> ::lithia::Ref<#value> {
-                ::lithia::Readable::get(&self.__lithia_host)
+            pub fn set(&self, value: #value) {
+                ::lithia::Writable::set(&self.__lithia_host, value);
             }
 
-            fn try_get(&self) -> ::core::result::Result<::lithia::Ref<#value>, ::lithia::Ghosted> {
-                ::lithia::Readable::try_get(&self.__lithia_host)
-            }
-
-            fn changes(&self) -> ::lithia::Changes<#value> {
-                ::lithia::Readable::changes(&self.__lithia_host)
-            }
-
-            fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-                ::lithia::Readable::__lithia_node(&self.__lithia_host)
-            }
-
-            fn __lithia_move_dep(&self, read_only: bool) {
-                ::lithia::Readable::__lithia_move_dep(&self.__lithia_host, read_only);
-                #(::lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
+            /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
+            #[track_caller]
+            pub fn try_set(&self, value: #value) -> ::core::result::Result<(), ::lithia::Rejected<#value>> {
+                ::lithia::Writable::try_set(&self.__lithia_host, value)
             }
         }
+    } else {
+        TokenStream::new()
+    };
+    // A source host-node holds `()`, as only a derived one's type is written (spec §4.3), so `modify` needs no bound.
+    let updates: TokenStream = if host == Host::Source {
+        quote! {
+            /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
+            #[track_caller]
+            pub fn update(&self, f: impl ::core::ops::FnOnce(&#value) -> #value) {
+                ::lithia::SourceNode::update(&self.__lithia_host, f);
+            }
 
-        #writable
+            /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
+            #[track_caller]
+            pub fn try_update(
+                &self,
+                f: impl ::core::ops::FnOnce(&#value) -> #value,
+            ) -> ::core::result::Result<(), ::lithia::Ghosted> {
+                ::lithia::SourceNode::try_update(&self.__lithia_host, f)
+            }
 
-        #cfgs
-        #generic ::lithia::Reflow for #path<#k>
-        where
-            #host: ::lithia::Reflow,
-        {
-            fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-                ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
+            /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
+            #[track_caller]
+            pub fn modify(&self, f: impl ::core::ops::FnOnce(&mut #value)) {
+                ::lithia::SourceNode::modify(&self.__lithia_host, f);
+            }
+
+            /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
+            #[track_caller]
+            pub fn try_modify(
+                &self,
+                f: impl ::core::ops::FnOnce(&mut #value),
+            ) -> ::core::result::Result<(), ::lithia::Ghosted> {
+                ::lithia::SourceNode::try_modify(&self.__lithia_host, f)
             }
         }
-
-        #cfgs
-        #generic ::lithia::Dispose for #path<#k>
-        where
-            #host: ::lithia::Dispose,
-        {
-            fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
-                ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
-            }
-        }
-
-        #cfgs
-        #generic ::lithia::__private::HandleId for #path<#k>
-        where
-            #host: ::lithia::__private::HandleId,
-        {
-            fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-                ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
-            }
-        }
-
-        #cfgs
-        #[allow(dead_code)]
-        impl #own {
+    } else {
+        TokenStream::new()
+    };
+    let views: TokenStream = if view == View::Own {
+        quote! {
             /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
             #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
-            pub fn accessor(&self) -> #path<::lithia::Accessor> {
-                #path {
+            pub fn accessor(&self) -> #accessor {
+                #accessor {
                     __lithia_host: ::lithia::__private::View::accessor_view(&self.__lithia_host),
                     #(#names: ::lithia::__private::View::accessor_view(&self.#names),)*
                 }
@@ -1014,32 +1113,227 @@ fn impls_of(
 
             /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
             #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
-            pub fn setter(&self) -> #path<::lithia::Setter> {
-                #path {
+            pub fn setter(&self) -> #setter {
+                #setter {
                     __lithia_host: ::lithia::__private::View::setter_view(&self.__lithia_host),
                     #(#names: ::lithia::__private::View::setter_view(&self.#names),)*
                 }
             }
         }
-
-        #cfgs
-        impl ::lithia::__private::View for #own {
-            type Accessor = #path<::lithia::Accessor>;
-            type Setter = #path<::lithia::Setter>;
-
-            fn accessor_view(&self) -> Self::Accessor {
-                self.accessor()
-            }
-
-            fn setter_view(&self) -> Self::Setter {
-                self.setter()
+    } else {
+        TokenStream::new()
+    };
+    // A host-node of `()` is never `Display`, and an impl that never applies would still conflict with the user's
+    // own (spec §4.3). A bound of a type without parameters holds or fails where it is written, unless it binds a
+    // lifetime, which leaves it to each use as a parameter's would be: so the impl is missing where the host-node's
+    // value is not `Display`, rather than an error.
+    let display: TokenStream = if host.reads() && !matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {
+        quote! {
+            /// Formats the host-node's value as its handle does.
+            #cfgs
+            impl ::core::fmt::Display for #this
+            where
+                for<'__lithia> #handle: ::core::fmt::Display,
+            {
+                fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                    ::core::fmt::Display::fmt(&self.__lithia_host, f)
+                }
             }
         }
+    } else {
+        TokenStream::new()
+    };
+    let readable: TokenStream = if host.reads() {
+        quote! {
+            #cfgs
+            impl ::lithia::Readable for #this {
+                type Value = #value;
+
+                #[track_caller]
+                fn get(&self) -> ::lithia::Ref<#value> {
+                    ::lithia::Readable::get(&self.__lithia_host)
+                }
+
+                fn try_get(&self) -> ::core::result::Result<::lithia::Ref<#value>, ::lithia::Ghosted> {
+                    ::lithia::Readable::try_get(&self.__lithia_host)
+                }
+
+                fn changes(&self) -> ::lithia::Changes<#value> {
+                    ::lithia::Readable::changes(&self.__lithia_host)
+                }
+
+                fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
+                    ::lithia::Readable::__lithia_node(&self.__lithia_host)
+                }
+
+                fn __lithia_move_dep(&self, read_only: bool) {
+                    ::lithia::Readable::__lithia_move_dep(&self.__lithia_host, read_only);
+                    #(::lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
+                }
+            }
+        }
+    } else {
+        TokenStream::new()
+    };
+    let writable: TokenStream = if host.writes() {
+        quote! {
+            #cfgs
+            impl ::lithia::Writable for #this {
+                type Value = #value;
+
+                #[track_caller]
+                fn set(&self, value: #value) {
+                    ::lithia::Writable::set(&self.__lithia_host, value);
+                }
+
+                #[track_caller]
+                fn try_set(&self, value: #value) -> ::core::result::Result<(), ::lithia::Rejected<#value>> {
+                    ::lithia::Writable::try_set(&self.__lithia_host, value)
+                }
+            }
+        }
+    } else {
+        TokenStream::new()
+    };
+    let reflow: TokenStream = if host.node() || host == Host::Setter {
+        quote! {
+            #cfgs
+            impl ::lithia::Reflow for #this {
+                fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
+                    ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
+                }
+            }
+        }
+    } else {
+        TokenStream::new()
+    };
+    let dispose: TokenStream = if host.node() {
+        quote! {
+            #cfgs
+            impl ::lithia::Dispose for #this {
+                fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
+                    ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
+                }
+            }
+        }
+    } else {
+        TokenStream::new()
+    };
+    let id: TokenStream = if host == Host::Unsettable {
+        TokenStream::new()
+    } else {
+        quote! {
+            #cfgs
+            impl ::lithia::__private::HandleId for #this {
+                fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+                    ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+                }
+            }
+        }
+    };
+    let view_impl: TokenStream = if view == View::Own {
+        quote! {
+            #cfgs
+            impl ::lithia::__private::View for #this {
+                type Accessor = #accessor;
+                type Setter = #setter;
+
+                fn accessor_view(&self) -> Self::Accessor {
+                    self.accessor()
+                }
+
+                fn setter_view(&self) -> Self::Setter {
+                    self.setter()
+                }
+            }
+        }
+    } else {
+        TokenStream::new()
+    };
+    // A view of handles is `Clone` and `Debug` as every handle is (spec §4.3).
+    quote! {
+        #shared
+
+        #cfgs
+        impl ::core::clone::Clone for #this {
+            fn clone(&self) -> Self {
+                Self {
+                    __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
+                    #(#names: ::core::clone::Clone::clone(&self.#names),)*
+                }
+            }
+        }
+
+        #cfgs
+        impl ::core::fmt::Debug for #this {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.debug_struct(#shown).field("host", &self.__lithia_host).finish_non_exhaustive()
+            }
+        }
+
+        #display
+
+        #cfgs
+        #[allow(dead_code)]
+        impl #this {
+            /// The host-node's handle.
+            pub fn host(&self) -> &#handle {
+                &self.__lithia_host
+            }
+
+            /// The stable name of this type, `Generated::NAME`.
+            pub fn name(&self) -> &'static str {
+                <Self as ::lithia::Generated>::NAME
+            }
+
+            /// This sub-graph's route, `Generated::URL`: its module path, item path and binding.
+            pub fn url(&self) -> &'static str {
+                <Self as ::lithia::Generated>::URL
+            }
+
+            /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
+            pub fn site(&self) -> &'static str {
+                <Self as ::lithia::Generated>::SITE
+            }
+
+            /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
+            pub fn subtles(&self) -> &'static [&'static str] {
+                <Self as ::lithia::Generated>::SUBTLES
+            }
+
+            #reads
+            #scoped
+            #sets
+            #updates
+            #views
+        }
+
+        #cfgs
+        impl ::lithia::__private::Sealed for #this {}
+
+        #cfgs
+        #[diagnostic::do_not_recommend]
+        impl ::lithia::__private::OwnedHandle for #this {
+            type Handle = Self;
+
+            fn __lithia_owned(self) -> Self {
+                self
+            }
+        }
+
+        #readable
+        #writable
+        #reflow
+        #dispose
+        #id
+        #view_impl
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use proc_macro2::TokenTree;
+
     use super::*;
 
     /// The messages of the `compile_error!`s in `tokens`, in order.
@@ -1074,12 +1368,12 @@ mod tests {
             })
             .nth(nth)
             .expect("a call");
-        of_sites(&sites, &[], "src/a.rs", line, column, &TokenStream::new())
+        of_sites(&sites, &[], "src/a.rs", line, column, &Carried::default())
     }
 
     #[test]
     fn without_a_file_types_defines_nothing_and_says_how_rust_analyzer_gives_one() {
-        let expanded: TokenStream = expand(TokenStream::new(), None, "src/lib.rs", 1, 1, TokenStream::new());
+        let expanded: TokenStream = expand(TokenStream::new(), None, "src/lib.rs", 1, 1, &Carried::default());
         assert_eq!(errors(expanded.clone()), [NO_FILE]);
         assert!(!expanded.to_string().contains("struct"));
         assert!(NO_FILE.contains("RUST_ANALYZER_USE_POSTCARD=1") && !NO_FILE.contains("toolchain"));
@@ -1090,16 +1384,16 @@ mod tests {
         let absent: std::path::PathBuf =
             std::env::temp_dir().join(format!("lithia-types-absent-{}.rs", std::process::id()));
         assert_eq!(
-            errors(expand(TokenStream::new(), Some(&absent), "src/x.rs", 1, 1, TokenStream::new())),
+            errors(expand(TokenStream::new(), Some(&absent), "src/x.rs", 1, 1, &Carried::default())),
             ["lithia::types!() could not read its file, src/x.rs"]
         );
         let sites: FileSites = FileSites::parse("fn main() {}\n").expect("the file parses");
-        let none: TokenStream = TokenStream::new();
+        let none: Carried = Carried::default();
         assert!(errors(of_sites(&sites, &[], "src/x.rs", 1, 1, &none))[0].contains("is not where its file has it"));
         // Input that is no attributes is refused, and the file is still read.
         let input: TokenStream = quote!(Pos);
         assert_eq!(
-            errors(expand(input, Some(&absent), "src/x.rs", 1, 1, none)),
+            errors(expand(input, Some(&absent), "src/x.rs", 1, 1, &none)),
             [carried::NOT_ATTRIBUTES, "lithia::types!() could not read its file, src/x.rs"]
         );
     }
@@ -1254,98 +1548,208 @@ mod tests {
     }
 
     #[test]
-    fn a_named_leaf_is_an_alias_of_its_handle_in_each_kind() {
-        let source: &str = "lithia::types!();\n\nfn a(n: SourceNode<u32>, p: Pos) {\n    let b: Bar = node!(5u32);\n    \
-                            let d: Doubled = node!(|n|: Vec<K> { Vec::new() });\n    let s: Seen = node!(n.accessor());\n    \
-                            let u: Unknown = node!(5);\n}\n";
+    fn a_named_leaf_is_an_alias_of_its_handle_and_of_each_views() {
+        let source: &str = "lithia::types!();\n\nfn a(n: SourceNode<u32>, p: Pos) {\n    \
+                            let b: Bar = node!(5u32);\n    let d: Doubled = node!(|n|: Vec<K> { Vec::new() });\n    \
+                            let s: Seen = node!(n.accessor());\n    let u: Unknown = node!(5);\n    \
+                            let l: Leafy = node!(p);\n}\n\nfn b() {\n    let p: Pos = node!(x: u8 = 1);\n}\n";
         let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
-        assert!(defined.contains("pubtypeBar<K=::lithia::Own>=<Kas::lithia::Kind>::Source<u32>;"), "{defined}");
-        assert!(
-            defined.contains("pubtypeDoubled<Kind=::lithia::Own>=<Kindas::lithia::Kind>::Derived<Vec<K>>;"),
-            "{defined}"
-        );
-        assert!(defined.contains("pubtypeSeen<K=::lithia::Own>=<Kas::lithia::Kind>::Accessor<u32>;"), "{defined}");
+        let aliases = |name: &str, views: [&str; 4]| -> bool {
+            ["", "Accessor", "Setter", "Dto"]
+                .iter()
+                .zip(views)
+                .all(|(suffix, ty): (&&str, &str)| defined.contains(&format!("pubtype{name}{suffix}={ty};")))
+        };
+        let source_views: [&str; 4] =
+            ["::lithia::SourceNode<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"];
+        assert!(aliases("Bar", source_views), "{defined}");
+        let derived: [&str; 4] = [
+            "::lithia::DerivedNode<Vec<K>>",
+            "::lithia::DerivedNode<Vec<K>>",
+            "::lithia::Unsettable<Vec<K>>",
+            "Vec<K>",
+        ];
+        assert!(aliases("Doubled", derived), "{defined}");
+        let seen: [&str; 4] =
+            ["::lithia::Accessor<u32>", "::lithia::Accessor<u32>", "::lithia::Unsettable<u32>", "u32"];
+        assert!(aliases("Seen", seen), "{defined}");
+        // A leaf of a named sub-graph given by name is that type's views.
+        assert!(aliases("Leafy", ["Pos", "PosAccessor", "PosSetter", "PosDto"]), "{defined}");
         // A leaf whose value says no type is defined with the stand-in, which its `node!` reports.
-        assert!(
-            defined
-                .contains("pubtypeUnknown<K=::lithia::Own>=<Kas::lithia::Kind>::Source<::lithia::__private::Untyped>;")
-        );
+        assert!(defined.contains("pubtypeUnknown=::lithia::SourceNode<::lithia::__private::Untyped>;"), "{defined}");
         assert!(defined.contains("modlithia_types{#[allow(unused_imports)]usesuper::*;"), "{defined}");
         assert!(defined.contains("pubuseself::lithia_types::*;"), "{defined}");
     }
 
     #[test]
-    fn the_kind_parameter_is_named_apart_from_the_types_spelled() {
-        let layout = |src: &str| -> TokenStream {
-            spelled(&syn::parse_str::<NodeInput>(src).expect("parses").layout().expect("a sub-graph"))
-        };
-        assert_eq!(kind_param(layout("a: u32 = 1")), "K");
-        assert_eq!(kind_param(layout("a: Vec<K> = v")), "Kind");
-        assert_eq!(kind_param(layout("a: u8 = 1, b: node!(c: Kind = k)")), "K");
-        assert_eq!(kind_param(layout("a: K = 1, b: node!(c: Kind = k, d: KindOf = d)")), "__LithiaKind");
-    }
-
-    #[test]
-    fn only_a_host_node_of_another_type_than_unit_is_display() {
+    fn only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_display() {
         let source: &str = "lithia::types!();\n\nfn a(n: SourceNode<u32>) {\n    let r: Rect = node!(w: u32 = 1);\n    \
                             let t: Till = node!(|n|: u32 (c: u32) { emit { c: 1 }; 1 });\n    \
                             let u: Unit = node!(|n|: () (c: u32) { emit { c: 1 }; });\n}\n";
         let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
         // A `Display` that never applies would still conflict with a user's own (spec §4.3).
-        let display =
-            |name: &str| -> bool { defined.contains(&format!("::core::fmt::Displayforself::lithia_types::{name}<")) };
+        let display = |name: &str| -> bool {
+            defined.contains(&format!("::core::fmt::Displayforself::lithia_types::{name}where"))
+        };
         assert_eq!((display("Rect"), display("Till"), display("Unit")), (false, true, false), "{defined}");
+        // It holds where the host-node's handle is `Display`, which a set-only view's never is, nor the values'.
+        let views: [bool; 3] = [display("TillAccessor"), display("TillSetter"), display("TillDto")];
+        assert_eq!(views, [true, false, false], "{defined}");
+        assert!(defined.contains("for<'__lithia>::lithia::DerivedNode<u32>:::core::fmt::Display"), "{defined}");
     }
 
     #[test]
-    fn a_field_of_another_modules_named_type_is_held_by_its_path_in_the_kind() {
+    fn a_field_of_another_modules_named_type_is_held_by_its_path_in_each_view() {
         let source: &str = "lithia::types!();\n\nmod other {\n    lithia::types!();\n    fn e() {\n        \
                             let e: Elsewhere = node!(a: u8 = 1);\n        let l: Level = node!(2u16);\n    }\n}\n\n\
-                            fn h(m: other::Elsewhere) {\n    let h: Holds = node!(m: m, s: super::x::Y = y(), l: other::Level = l());\n}\n";
+                            fn h(m: other::Elsewhere) {\n    \
+                            let h: Holds = node!(pub m: m, s: super::x::Y = y(), l: other::Level = l());\n}\n";
         let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
         // In the types' module a path is written one module up; `other` reaches it through the module's glob.
-        assert!(defined.contains("pub(super)m:K::Graph<other::Elsewhere<K>>,"), "{defined}");
-        assert!(defined.contains("pub(super)l:K::Source<u16>,"), "{defined}");
-        assert!(defined.contains("pub(super)s:K::Source<super::super::x::Y>,"), "{defined}");
+        for view in ["", "Accessor", "Setter", "Dto"] {
+            assert!(defined.contains(&format!("pubm:other::Elsewhere{view},")), "{view} in {defined}");
+        }
+        assert!(defined.contains("pub(super)l:::lithia::SourceNode<u16>,"), "{defined}");
+        assert!(defined.contains("pub(super)s:::lithia::Accessor<super::super::x::Y>,"), "{defined}");
+        // The trait's associated type is bound by the other type's trait.
+        assert!(defined.contains("typeM:other::ElsewhereView;"), "{defined}");
+        assert!(defined.contains("typeM=other::ElsewhereSetter;"), "{defined}");
     }
 
     #[test]
-    fn every_field_is_held_by_a_path_that_starts_with_the_kind_which_derives_bound() {
-        let source: &str = "lithia::types!();\n\nfn a() {\n    let size: Size = node!(w: 1u8);\n    \
-                            let p: Pos = node!(x: u32 = 1, d: u8 = |x| 2, n: node!(w: u16 = 3), s: size);\n}\n";
+    fn every_view_holds_each_sub_node_as_its_role_takes_it_there() {
+        let source: &str = "lithia::types!();\n\nfn a(c: SourceNode<u8>) {\n    let size: Size = node!(w: 1u8);\n    \
+                            let p: Pos = node!(x: u32 = 1, d: u8 = |x| 2, a: c.accessor(), n: node!(w: u16 = 3), \
+                            s: size);\n}\n";
         let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
-        assert!(defined.contains("pub(super)__lithia_host:K::Source<()>,"), "{defined}");
-        assert!(defined.contains("pub(super)x:K::Source<u32>,"), "{defined}");
-        assert!(defined.contains("pub(super)d:K::Derived<u8>,"), "{defined}");
-        assert!(defined.contains("pub(super)n:K::Graph<__lithia_Pos__N<K>>,"), "{defined}");
-        assert!(defined.contains("pub(super)s:K::Graph<Size<K>>,"), "{defined}");
-        // The impls outside the types' module spell them alike, by its path.
-        let cloned = |field: &str| -> bool { defined.contains(&format!("{field}:::core::clone::Clone,")) };
-        assert!(cloned("K::Graph<self::lithia_types::__lithia_Pos__N<K>>"), "{defined}");
-        assert!(cloned("K::Graph<self::lithia_types::Size<K>>"), "{defined}");
+        let holds = |view: &str, field: &str, ty: &str| -> bool {
+            let start: Option<usize> = defined.find(&format!("pubstructPos{view}{{"));
+            let body: &str = start.map_or("", |at: usize| &defined[at..]);
+            body[..body.find('}').unwrap_or(0)].contains(&format!("pub(super){field}:{ty},"))
+        };
+        let table: [(&str, [&str; 4]); 6] = [
+            ("__lithia_host", ["::lithia::SourceNode<()>", "::lithia::Accessor<()>", "::lithia::Setter<()>", ""]),
+            ("x", ["::lithia::SourceNode<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"]),
+            ("d", ["::lithia::DerivedNode<u8>", "::lithia::DerivedNode<u8>", "::lithia::Unsettable<u8>", "u8"]),
+            ("a", ["::lithia::Accessor<u8>", "::lithia::Accessor<u8>", "::lithia::Unsettable<u8>", "u8"]),
+            ("n", ["__lithia_Pos__N", "__lithia_Pos__NAccessor", "__lithia_Pos__NSetter", "__lithia_Pos__NDto"]),
+            ("s", ["Size", "SizeAccessor", "SizeSetter", "SizeDto"]),
+        ];
+        for (field, types) in table {
+            for (view, ty) in ["", "Accessor", "Setter", "Dto"].into_iter().zip(types) {
+                assert_eq!(holds(view, field, ty), !ty.is_empty(), "{field} of Pos{view} in {defined}");
+            }
+        }
+        // A host-node of `()` is no value of the values' view; a nested type, its views and trait are re-exported.
+        assert!(!defined.contains("pub__lithia_host"), "{defined}");
+        for name in ["N", "NAccessor", "NSetter", "NDto", "NView"] {
+            assert!(defined.contains(&format!("pubusesuper::__lithia_Pos__{name}as{name};")), "{name} in {defined}");
+        }
     }
 
     #[test]
-    fn attributes_given_and_the_ecosystems_go_on_every_struct_and_no_alias() {
-        let source: &str = "lithia::types!(#[derive(PartialEq, Debug)]);\n\nfn a() {\n    \
+    fn a_host_nodes_value_is_a_public_field_of_the_values_view() {
+        let source: &str = "lithia::types!();\n\nfn a(n: SourceNode<u32>) {\n    \
+                            let t: Till = node!(|n|: u64 (pub c: u32) { emit { c: 1 }; 1 });\n}\n";
+        let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
+        assert!(defined.contains("pub__lithia_host:u64,"), "{defined}");
+        assert!(defined.contains("pub(super)__lithia_host:::lithia::DerivedNode<u64>,"), "{defined}");
+    }
+
+    #[test]
+    fn each_view_links_to_the_others_and_has_the_types_trait_of_its_pub_sub_nodes() {
+        let source: &str = "lithia::types!();\n\nfn a() {\n    \
+                            let p: Pos = node!(pub x: u32 = 1, y: u8 = 2, pub(crate) z: u8 = 3, \
+                            pub n: node!(pub w: u16 = 3));\n}\n";
+        let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
+        let types: &str = "self::lithia_types::";
+        for view in ["Pos", "PosAccessor", "PosSetter", "PosDto"] {
+            let links: String = format!(
+                "impl::lithia::Viewsfor{types}{view}{{typeOwn={types}Pos;typeAccessor={types}PosAccessor;\
+                 typeSetter={types}PosSetter;typeDto={types}PosDto;}}"
+            );
+            assert!(defined.contains(&links), "{view} in {defined}");
+            assert!(defined.contains(&format!("impl{types}PosViewfor{types}{view}{{")), "{view} in {defined}");
+        }
+        assert!(defined.contains("pubtraitPosView:::lithia::Views+::lithia::Generated{"), "{defined}");
+        // A getter for each `pub` sub-node only, a nested one's type bound by its own trait.
+        assert!(defined.contains("typeX;") && defined.contains("typeN:__lithia_Pos__NView;"), "{defined}");
+        assert!(defined.contains("fnx(&self)->&<SelfasPosView>::X;"), "{defined}");
+        assert!(!defined.contains("typeY") && !defined.contains("typeZ"), "{defined}");
+        assert!(
+            defined.contains("typeX=::lithia::Setter<u32>;fnx(&self)->&::lithia::Setter<u32>{&self.x}"),
+            "{defined}"
+        );
+        assert!(defined.contains("typeN=self::lithia_types::__lithia_Pos__NDto;"), "{defined}");
+        assert!(defined.contains("pubtrait__lithia_Pos__NView:::lithia::Views+::lithia::Generated{"), "{defined}");
+    }
+
+    #[test]
+    fn pub_sub_nodes_whose_names_make_no_associated_type_or_one_alike_are_refused() {
+        let source: &str = "lithia::types!();\n\nfn a() {\n    let p: Pos = node!(pub a_b: u8 = 1, pub a__b: u8 = 2, \
+                            pub self_: u8 = 3, _x: u8 = 4, pub x: u8 = 5, \
+                            pub n: node!(pub c_d: u8 = 1, pub c__d: u8 = 2));\n}\n";
+        assert_eq!(
+            errors_of(source),
+            [
+                "the `pub` sub-node `self_` of `Pos` at src/a.rs:4:18 has no associated type in `PosView`: `self_` is \
+                 `Self` in PascalCase, which Rust reserves; name the field apart",
+                "`PosView` takes the associated type `AB` twice in `Pos` at src/a.rs:4:18: for the `pub` sub-nodes \
+                 `a_b` and `a__b`; name one of the fields apart",
+                "`pos::NView` takes the associated type `CD` twice in `Pos` at src/a.rs:4:18: for the `pub` sub-nodes \
+                 `c_d` and `c__d`; name one of the fields apart",
+            ]
+        );
+        assert!(!expanded_at(source, 0).to_string().contains("struct"));
+    }
+
+    #[test]
+    fn a_nested_types_views_and_trait_take_their_names_in_its_module() {
+        let source: &str = "lithia::types!();\n\nfn a() {\n    let p: Pos = node!(size: node!(x: u8 = 1), \
+                            size_dto: node!(y: u8 = 1), size_view: node!(z: u8 = 1));\n}\n";
+        assert_eq!(
+            errors_of(source),
+            [
+                "`pos::SizeDto` is defined twice in `Pos` at src/a.rs:4:18: as the values of the sub-graph `size` and \
+                 as the type of the sub-graph `size_dto`; name one of the fields apart",
+                "`pos::SizeView` is defined twice in `Pos` at src/a.rs:4:18: as the trait of the sub-graph `size` and \
+                 as the type of the sub-graph `size_view`; name one of the fields apart",
+            ]
+        );
+    }
+
+    #[test]
+    fn attributes_go_on_the_views_they_name_and_the_ecosystems_on_its_view_and_no_alias() {
+        let source: &str = "lithia::types!(#[derive(Debug)] #[non_exhaustive], Dto: #[derive(PartialEq, Default)], \
+                            Setter: #[doc(hidden)]);\n\nfn a() {\n    \
                             let p: Pos = node!(x: u32 = 1, n: node!(w: u16 = 3, i: node!(v: u8 = 4)));\n    \
                             let b: Bar = node!(5u32);\n}\n";
         let file: std::path::PathBuf =
             std::env::temp_dir().join(format!("lithia-types-attributes-{}.rs", std::process::id()));
         std::fs::write(&file, source).expect("written");
-        let manifest: &str = "[dependencies]\nschema = { package = \"linbo\", version = \"0.1\", optional = true }\n";
-        let found: Vec<lithia_ecosystem::Attribute> = lithia_ecosystem::attributes(manifest, None).expect("TOML");
-        let given: TokenStream = quote!(#[derive(PartialEq, Debug)]);
-        let expanded: TokenStream = expand(given, Some(&file), "src/a.rs", 1, 1, carried::ecosystem(&found));
+        let found: Vec<lithia_ecosystem::Attribute> = crate::node::schema_attributes();
+        let given: TokenStream = quote! {
+            #[derive(Debug)] #[non_exhaustive], Dto: #[derive(PartialEq, Default)], Setter: #[doc(hidden)]
+        };
+        let expanded: TokenStream = expand(given, Some(&file), "src/a.rs", 1, 1, &carried::ecosystem(&found));
         let _ = std::fs::remove_file(&file);
         let defined: String = expanded.to_string().replace(' ', "");
-        let carried: &str = "#[allow(dead_code)]#[derive(PartialEq)]\
-                             #[cfg_attr(feature=\"schema\",derive(::schema::Schema))]pubstruct";
-        for name in ["Pos<", "__lithia_Pos__N<", "__lithia_Pos__N_I<"] {
-            assert!(defined.contains(&format!("{carried}{name}")), "{name} in {defined}");
+        // Each view's structs, nested ones too, carry its attributes after their own, in the order given.
+        let (handles, setter, dto): (&str, &str, &str) = (
+            "#[allow(dead_code)]#[non_exhaustive]pubstruct",
+            "#[allow(dead_code)]#[non_exhaustive]#[doc(hidden)]pubstruct",
+            "#[allow(dead_code)]#[derive(Debug)]#[non_exhaustive]#[derive(PartialEq,Default)]\
+             #[cfg_attr(feature=\"schema\",derive(::schema::Schema))]pubstruct",
+        );
+        for name in ["Pos", "__lithia_Pos__N", "__lithia_Pos__N_I"] {
+            for (carried, view) in [(handles, ""), (handles, "Accessor"), (setter, "Setter"), (dto, "Dto")] {
+                assert!(defined.contains(&format!("{carried}{name}{view}{{")), "{name}{view} in {defined}");
+            }
         }
-        assert_eq!(defined.matches("derive(PartialEq)").count(), 3, "{defined}");
-        assert!(defined.contains("pubtypeBar<K=::lithia::Own>=<Kas::lithia::Kind>::Source<u32>;"), "{defined}");
-        assert!(!defined.contains("derive(PartialEq)]pubtype"), "{defined}");
+        assert_eq!(defined.matches("derive(PartialEq,Default)").count(), 3, "{defined}");
+        assert_eq!(defined.matches("::schema::Schema").count(), 3, "{defined}");
+        assert!(defined.contains("pubtypeBar=::lithia::SourceNode<u32>;"), "{defined}");
+        // An alias carries its doc and no attribute given or the ecosystem's.
+        assert!(defined.contains("\"]#[allow(dead_code)]pubtypeBarDto=u32;"), "{defined}");
     }
 }

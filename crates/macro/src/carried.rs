@@ -1,72 +1,215 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The attributes the types lithia generates carry: those `types!(…)` is given, then those lithia's ecosystem
-//! adds where the compiled crate depends on its crates (spec §4.3).
+//! The attributes the types lithia generates carry: those `types!(…)` is given, each on the views its label names,
+//! then those lithia's ecosystem adds where the compiled crate depends on its crates (spec §4.3).
 
-use proc_macro2::{Span, TokenStream};
+use lithia_ecosystem::View;
+use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
-use syn::parse::Parser;
+use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
-use syn::{Attribute, Meta, Path, Token};
+use syn::{Attribute, Ident, Meta, Path, Token};
 
 /// Why `types!(…)` refuses input that is not attributes.
 pub(crate) const NOT_ATTRIBUTES: &str = "lithia::types!() takes only attributes, which it puts on every type it \
-                                         defines, as `#[derive(PartialEq)]`; it reads the module it stands in";
+                                         defines, as `#[doc(hidden)]`, or on one view's where a label names it, as \
+                                         `Dto: #[derive(PartialEq)]`; it reads the module it stands in";
+
+/// Why `types!(…)` refuses a label after attributes that no comma ends.
+const NO_COMMA: &str = "lithia::types!() takes a comma before a label, which starts a group of attributes of its \
+                        own, as `#[doc(hidden)], Dto: #[derive(PartialEq)]`";
 
 /// Why `types!(…)` refuses `#[cfg]`.
 const CFG: &str = "lithia::types!() puts no `#[cfg]` on its types, whose impls it writes apart from them; put it on \
                    the call, `#[cfg(…)] lithia::types!(…);`";
 
-/// Why `types!(…)` refuses to derive `Default`.
-const DEFAULT: &str = "the types lithia::types!() defines cannot derive `Default`: a derive asks it of their kind, \
-                       and no kind has a value; implement it by hand where a type holds values, as \
-                       `impl Default for Pos<DTO>`";
+/// Why `types!(…)` refuses to derive `Default` for a view of handles.
+const DEFAULT: &str = "the views of handles lithia::types!() defines cannot derive `Default`, as no handle has a \
+                       default; label it for the values' view, `Dto: #[derive(Default)]`";
 
-/// The ecosystem's attributes as an item carries them, `#[derive(::linbo::Schema)]`, of those `found`.
-pub(crate) fn ecosystem(found: &[lithia_ecosystem::Attribute]) -> TokenStream {
+/// The views, in the order a named type's structs are defined.
+pub(crate) const VIEWS: [View; 4] = [View::Own, View::Accessor, View::Setter, View::Dto];
+
+/// The label that names `view` in `types!(…)`, and the associated type of `lithia::Views` that names it.
+pub(crate) fn label(view: View) -> &'static str {
+    match view {
+        View::Own => "Own",
+        View::Accessor => "Accessor",
+        View::Setter => "Setter",
+        View::Dto => "Dto",
+    }
+}
+
+/// The attributes each view's structs carry, in the order given.
+#[derive(Clone, Default)]
+pub(crate) struct Carried {
+    own: TokenStream,
+    accessor: TokenStream,
+    setter: TokenStream,
+    dto: TokenStream,
+}
+
+impl Carried {
+    /// The attributes `view`'s structs carry.
+    pub(crate) fn on(&self, view: View) -> &TokenStream {
+        match view {
+            View::Own => &self.own,
+            View::Accessor => &self.accessor,
+            View::Setter => &self.setter,
+            View::Dto => &self.dto,
+        }
+    }
+
+    /// Adds `attributes` to those of `view`, or of every view where it is `None`.
+    fn add(&mut self, view: Option<View>, attributes: &TokenStream) {
+        for each in VIEWS.into_iter().filter(|each: &View| view.is_none_or(|view: View| view == *each)) {
+            let held: &mut TokenStream = match each {
+                View::Own => &mut self.own,
+                View::Accessor => &mut self.accessor,
+                View::Setter => &mut self.setter,
+                View::Dto => &mut self.dto,
+            };
+            held.extend(attributes.clone());
+        }
+    }
+
+    /// Adds `other`'s attributes after this one's, view by view.
+    pub(crate) fn extend(&mut self, other: &Carried) {
+        for view in VIEWS {
+            self.add(Some(view), other.on(view));
+        }
+    }
+}
+
+/// The ecosystem's attributes as items carry them, `#[derive(::linbo::Schema)]`, of those `found`, by view.
+pub(crate) fn ecosystem(found: &[lithia_ecosystem::Attribute]) -> Carried {
+    let mut carried: Carried = Carried::default();
+    for attribute in found {
+        if let Ok(meta) = attribute.as_str().parse::<TokenStream>() {
+            carried.add(attribute.view(), &quote!(#[#meta]));
+        }
+    }
+    carried
+}
+
+/// The ecosystem's attributes of those `found` that go on every view, which an unnamed sub-graph's struct carries:
+/// it stands for its own views too.
+pub(crate) fn every_view(found: &[lithia_ecosystem::Attribute]) -> TokenStream {
     found
         .iter()
+        .filter(|attribute: &&lithia_ecosystem::Attribute| attribute.view().is_none())
         .filter_map(|attribute: &lithia_ecosystem::Attribute| attribute.as_str().parse::<TokenStream>().ok())
         .map(|meta: TokenStream| quote!(#[#meta]))
         .collect()
 }
 
-/// The ecosystem's attributes for the crate being compiled, which its `Cargo.toml` asks for.
-pub(crate) fn compiled() -> TokenStream {
+/// The ecosystem's attributes for the crate being compiled, which its `Cargo.toml` asks for, by view.
+pub(crate) fn compiled() -> Carried {
     ecosystem(&lithia_ecosystem::compiled())
 }
 
-/// The attributes `types!(…)` is given, as it puts them on every type it defines, and an error for each it refuses:
-/// `#[cfg]` and a derive of `Default`. A derive of `Clone` or `Debug`, which the types have already, is left out.
-pub(crate) fn given(input: TokenStream) -> (TokenStream, TokenStream) {
-    let attributes: Vec<Attribute> = match Attribute::parse_outer.parse2(input.clone()) {
-        Ok(attributes) => attributes,
-        Err(_) => {
-            let at: Span =
-                input.into_iter().next().map_or_else(Span::call_site, |tree: proc_macro2::TokenTree| tree.span());
-            return (TokenStream::new(), syn::Error::new(at, NOT_ATTRIBUTES).to_compile_error());
+/// The ecosystem's attributes for an unnamed sub-graph's struct in the crate being compiled.
+pub(crate) fn compiled_local() -> TokenStream {
+    every_view(&lithia_ecosystem::compiled())
+}
+
+/// One group of `types!(…)`'s input: the view its label names, or none for every view, and its attributes.
+struct Group {
+    view: Option<View>,
+    attributes: Vec<Attribute>,
+}
+
+/// `types!(…)`'s input: groups of outer attributes, each but the first after a comma, each labelled `Own:`,
+/// `Accessor:`, `Setter:` or `Dto:` or not, a trailing comma allowed (spec §4.3).
+fn groups(input: ParseStream<'_>) -> syn::Result<Vec<Group>> {
+    let mut groups: Vec<Group> = Vec::new();
+    while !input.is_empty() {
+        let labelled: bool = input.peek(Ident) && input.peek2(Token![:]) && !input.peek2(Token![::]);
+        let view: Option<(View, Ident)> = match labelled {
+            true => {
+                let ident: Ident = input.parse()?;
+                let _: Token![:] = input.parse()?;
+                let view: View = VIEWS.into_iter().find(|view: &View| ident == label(*view)).ok_or_else(|| {
+                    let message: String = format!(
+                        "`{ident}` names no view of the types lithia::types!() defines; label attributes `Own:`, \
+                         `Accessor:`, `Setter:` or `Dto:`, or none for every view"
+                    );
+                    syn::Error::new(ident.span(), message)
+                })?;
+                Some((view, ident))
+            }
+            false => None,
+        };
+        let inner: bool = input.peek(Token![#]) && input.peek2(Token![!]);
+        let attributes: Vec<Attribute> = if inner { Vec::new() } else { Attribute::parse_outer(input)? };
+        if attributes.is_empty() {
+            return Err(match view {
+                Some((_, ident)) => syn::Error::new(
+                    ident.span(),
+                    format!(
+                        "`{ident}:` labels no attribute; write those of that view after it, as `{ident}: \
+                         #[derive(PartialEq)]`"
+                    ),
+                ),
+                None => input.error(NOT_ATTRIBUTES),
+            });
         }
+        groups.push(Group { view: view.map(|(view, _): (View, Ident)| view), attributes });
+        if input.is_empty() {
+            break;
+        }
+        if !input.peek(Token![,]) {
+            let label: bool = input.peek(Ident) && input.peek2(Token![:]) && !input.peek2(Token![::]);
+            return Err(input.error(if label { NO_COMMA } else { NOT_ATTRIBUTES }));
+        }
+        let _: Token![,] = input.parse()?;
+    }
+    Ok(groups)
+}
+
+/// The attributes `types!(…)` is given, by view, and an error for each `#[cfg]` and derive of `Default` on a view of
+/// handles, which leaves out the `Clone` and `Debug` it has; the values' view keeps every derive (spec §4.3).
+pub(crate) fn given(input: TokenStream) -> (Carried, TokenStream) {
+    let groups: Vec<Group> = match groups.parse2(input) {
+        Ok(groups) => groups,
+        Err(error) => return (Carried::default(), error.to_compile_error()),
     };
-    let (mut kept, mut refused): (TokenStream, Vec<syn::Error>) = (TokenStream::new(), Vec::new());
-    for attribute in attributes {
-        if let Some(meta) = carried(&attribute.meta, &mut refused) {
-            kept.extend(quote!(#[#meta]));
+    let (mut kept, mut refused): (Carried, Vec<syn::Error>) = (Carried::default(), Vec::new());
+    for Group { view, attributes } in groups {
+        for attribute in attributes {
+            let meta: &Meta = &attribute.meta;
+            let attribute = |meta: Option<TokenStream>| -> TokenStream {
+                meta.map(|meta: TokenStream| quote!(#[#meta])).unwrap_or_default()
+            };
+            match view {
+                // What the views of handles refuse is reported once, and the values' view refuses no more.
+                None => {
+                    let handles: TokenStream = attribute(carried(meta, true, &mut refused));
+                    for view in [View::Own, View::Accessor, View::Setter] {
+                        kept.add(Some(view), &handles);
+                    }
+                    kept.add(Some(View::Dto), &attribute(carried(meta, false, &mut Vec::new())));
+                }
+                Some(View::Dto) => kept.add(Some(View::Dto), &attribute(carried(meta, false, &mut refused))),
+                Some(view) => kept.add(Some(view), &attribute(carried(meta, true, &mut refused))),
+            }
         }
     }
     (kept, refused.iter().map(syn::Error::to_compile_error).collect())
 }
 
-/// What a generated type carries of `meta`: it as written, a derive without `Clone` and `Debug`, or nothing where
-/// that leaves nothing; an error in `refused` for each part it cannot carry. `cfg_attr`'s are read alike.
-fn carried(meta: &Meta, refused: &mut Vec<syn::Error>) -> Option<TokenStream> {
+/// What a struct carries of `meta`: it as written, on a view of `handles` a derive without `Clone` and `Debug`, or
+/// nothing; an error in `refused` for each part it cannot carry, `cfg_attr`'s read alike.
+fn carried(meta: &Meta, handles: bool, refused: &mut Vec<syn::Error>) -> Option<TokenStream> {
     if meta.path().is_ident("cfg") {
         refused.push(syn::Error::new_spanned(meta.path(), CFG));
         return None;
     }
     let Meta::List(list) = meta else { return Some(meta.to_token_stream()) };
     // What does not parse is kept as written, for rustc to report.
-    if list.path.is_ident("derive")
+    if handles
+        && list.path.is_ident("derive")
         && let Ok(paths) = Punctuated::<Path, Token![,]>::parse_terminated.parse2(list.tokens.clone())
     {
         let mut derived: Vec<&Path> = Vec::new();
@@ -74,7 +217,7 @@ fn carried(meta: &Meta, refused: &mut Vec<syn::Error>) -> Option<TokenStream> {
             if standard(path, "default", "Default") {
                 refused.push(syn::Error::new_spanned(path, DEFAULT));
             } else if !standard(path, "clone", "Clone") && !standard(path, "fmt", "Debug") {
-                // `Clone` and `Debug` the types implement already, and a derive of them would conflict (spec §4.3).
+                // `Clone` and `Debug` the views of handles implement already, and a derive of them would conflict.
                 derived.push(path);
             }
         }
@@ -87,7 +230,7 @@ fn carried(meta: &Meta, refused: &mut Vec<syn::Error>) -> Option<TokenStream> {
     {
         let mut parts: syn::punctuated::IntoIter<Meta> = parts.into_iter();
         let predicate: Option<Meta> = parts.next();
-        let inner: Vec<TokenStream> = parts.filter_map(|part: Meta| carried(&part, refused)).collect();
+        let inner: Vec<TokenStream> = parts.filter_map(|part: Meta| carried(&part, handles, refused)).collect();
         let cfg_attr: &Path = &list.path;
         return (!inner.is_empty()).then(|| quote!(#cfg_attr(#predicate, #(#inner),*)));
     }
@@ -111,9 +254,9 @@ fn standard(path: &Path, module: &str, name: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// What `types!(…)` keeps of `input`, and the messages of what it refuses.
-    fn read(input: TokenStream) -> (String, Vec<String>) {
-        let (kept, refused): (TokenStream, TokenStream) = given(input);
+    /// What `types!(…)` keeps of `input` for each view, in `VIEWS`' order, and the messages of what it refuses.
+    fn read(input: TokenStream) -> ([String; 4], Vec<String>) {
+        let (kept, refused): (Carried, TokenStream) = given(input);
         let messages: Vec<String> = refused
             .into_iter()
             .filter_map(|tree: proc_macro2::TokenTree| match tree {
@@ -122,45 +265,105 @@ mod tests {
             })
             .map(|message: syn::LitStr| message.value())
             .collect();
-        (kept.to_string().replace(' ', ""), messages)
+        (VIEWS.map(|view: View| kept.on(view).to_string().replace(' ', "")), messages)
+    }
+
+    /// What `types!(…)` keeps of unlabelled `input` on the views of handles, which keep alike, and on the values'.
+    fn handles_and_values(input: TokenStream) -> (String, String) {
+        let ([own, accessor, setter, dto], refused): ([String; 4], Vec<String>) = read(input);
+        assert!(refused.is_empty() && own == accessor && own == setter, "{refused:?}");
+        (own, dto)
     }
 
     #[test]
-    fn given_attributes_are_kept_as_written_without_the_derives_the_types_have() {
-        let (kept, refused): (String, Vec<String>) = read(
+    fn unlabelled_attributes_go_on_every_view_and_the_handles_leave_out_the_derives_they_have() {
+        let (handles, values): (String, String) = handles_and_values(
             quote!(#[derive(PartialEq, Eq, Hash, Debug)] #[derive(Clone)] #[doc = "Shared."] #[allow(missing_docs)]),
         );
-        assert_eq!(kept, "#[derive(PartialEq,Eq,Hash)]#[doc=\"Shared.\"]#[allow(missing_docs)]");
-        assert!(refused.is_empty());
-        let (kept, _): (String, Vec<String>) =
-            read(quote!(#[derive(std::fmt::Debug, core::clone::Clone, fmt::Debug, my::Debug, ::std::fmt::Debug)]));
-        assert_eq!(kept, "#[derive(my::Debug)]");
-        let (kept, _): (String, Vec<String>) = read(quote! {
+        assert_eq!(handles, "#[derive(PartialEq,Eq,Hash)]#[doc=\"Shared.\"]#[allow(missing_docs)]");
+        assert_eq!(
+            values,
+            "#[derive(PartialEq,Eq,Hash,Debug)]#[derive(Clone)]#[doc=\"Shared.\"]#[allow(missing_docs)]"
+        );
+        let (handles, _): (String, String) = handles_and_values(
+            quote!(#[derive(std::fmt::Debug, core::clone::Clone, fmt::Debug, my::Debug, ::std::fmt::Debug)]),
+        );
+        assert_eq!(handles, "#[derive(my::Debug)]");
+        let (handles, values): (String, String) = handles_and_values(quote! {
             #[cfg_attr(feature = "x", derive(Debug), derive(Hash))]
             #[cfg_attr(test, derive(Clone))]
             #[cfg_attr(a, cfg_attr(b, derive(Eq, Debug)))]
         });
-        assert_eq!(kept, "#[cfg_attr(feature=\"x\",derive(Hash))]#[cfg_attr(a,cfg_attr(b,derive(Eq)))]");
+        assert_eq!(handles, "#[cfg_attr(feature=\"x\",derive(Hash))]#[cfg_attr(a,cfg_attr(b,derive(Eq)))]");
+        assert!(values.contains("derive(Clone)") && values.contains("derive(Eq,Debug)"), "{values}");
     }
 
     #[test]
-    fn a_cfg_a_default_derive_and_anything_but_attributes_are_refused() {
-        let (kept, refused): (String, Vec<String>) =
+    fn a_label_puts_its_attributes_on_its_view_alone_in_the_order_given() {
+        let (kept, refused): ([String; 4], Vec<String>) = read(quote! {
+            #[doc(hidden)], Dto: #[derive(PartialEq, Default, Debug, Clone)] #[repr(C)], Accessor: #[derive(Debug, Eq)],
+            Setter: #[allow(dead_code)], Own: #[must_use], Dto: #[non_exhaustive],
+        });
+        assert!(refused.is_empty(), "{refused:?}");
+        assert_eq!(
+            kept,
+            [
+                "#[doc(hidden)]#[must_use]",
+                "#[doc(hidden)]#[derive(Eq)]",
+                "#[doc(hidden)]#[allow(dead_code)]",
+                "#[doc(hidden)]#[derive(PartialEq,Default,Debug,Clone)]#[repr(C)]#[non_exhaustive]",
+            ]
+            .map(str::to_owned)
+        );
+        assert_eq!(VIEWS.map(label), ["Own", "Accessor", "Setter", "Dto"]);
+    }
+
+    #[test]
+    fn a_cfg_and_a_default_derive_on_a_view_of_handles_are_refused() {
+        let (kept, refused): ([String; 4], Vec<String>) =
             read(quote!(#[cfg(test)] #[derive(PartialEq, Default)] #[cfg_attr(unix, cfg(test))] #[repr(C)]));
-        assert_eq!(kept, "#[derive(PartialEq)]#[repr(C)]");
+        assert_eq!(kept[0], "#[derive(PartialEq)]#[repr(C)]");
+        assert_eq!(kept[3], "#[derive(PartialEq,Default)]#[repr(C)]");
         assert_eq!(refused, [CFG, DEFAULT, CFG]);
+        // The values' view takes `Default`, a view of handles labelled refuses it, and a `cfg` is refused anywhere.
+        let (kept, refused): ([String; 4], Vec<String>) =
+            read(quote!(Dto: #[derive(Default)] #[cfg(unix)], Setter: #[derive(Default, Hash)]));
+        assert_eq!((kept[2].as_str(), kept[3].as_str()), ("#[derive(Hash)]", "#[derive(Default)]"));
+        assert_eq!(refused, [CFG, DEFAULT]);
+    }
+
+    #[test]
+    fn input_out_of_the_grammar_is_refused_with_what_to_write() {
         assert_eq!(read(quote!(Pos)).1, [NOT_ATTRIBUTES]);
         assert_eq!(read(quote!(#![allow(dead_code)])).1, [NOT_ATTRIBUTES]);
         assert_eq!(read(quote!(#[derive(PartialEq)] ;)).1, [NOT_ATTRIBUTES]);
+        assert_eq!(read(quote!(Dto: #[doc(hidden)], ,)).1, [NOT_ATTRIBUTES]);
+        assert_eq!(read(quote!(#[doc(hidden)] Dto: #[derive(Debug)])).1, [NO_COMMA]);
+        assert_eq!(
+            read(quote!(Values: #[derive(Debug)])).1,
+            ["`Values` names no view of the types lithia::types!() defines; label attributes `Own:`, `Accessor:`, \
+              `Setter:` or `Dto:`, or none for every view"]
+        );
+        assert_eq!(
+            read(quote!(#[doc(hidden)], Dto:)).1,
+            ["`Dto:` labels no attribute; write those of that view after it, as `Dto: #[derive(PartialEq)]`"]
+        );
+        // A path is no label, and a trailing comma is allowed.
+        assert_eq!(read(quote!(lithia::Dto: #[doc(hidden)])).1, [NOT_ATTRIBUTES]);
+        assert!(read(quote!(#[doc(hidden)],)).1.is_empty());
+        assert!(read(TokenStream::new()).1.is_empty());
     }
 
     #[test]
-    fn the_ecosystems_attributes_are_written_as_an_item_carries_them() {
+    fn the_ecosystems_attributes_go_on_the_view_each_names() {
         let manifest: &str = "[dependencies]\nlinbo = { version = \"0.1\", optional = true }\n";
         let found: Vec<lithia_ecosystem::Attribute> = lithia_ecosystem::attributes(manifest, None).expect("TOML");
+        let carried: Carried = ecosystem(&found);
         assert_eq!(
-            ecosystem(&found).to_string().replace(' ', ""),
-            "#[cfg_attr(feature=\"linbo\",derive(::linbo::Schema))]"
+            VIEWS.map(|view: View| carried.on(view).to_string().replace(' ', "")),
+            ["", "", "", "#[cfg_attr(feature=\"linbo\",derive(::linbo::Schema))]"].map(str::to_owned)
         );
+        // An unnamed sub-graph's struct stands for its views, so it takes only what goes on every view.
+        assert!(every_view(&found).is_empty());
     }
 }

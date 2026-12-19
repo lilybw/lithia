@@ -1,21 +1,26 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! `types!(…)` puts the attributes it is given on every struct it defines, nested ones too, and none on a named
-//! leaf's alias; a derive holds for each kind whose values or handles have the trait, `Clone` and `Debug` are
-//! the types' own, and a type holding values that lack a trait builds all the same (spec §4.3).
+//! `types!(…)` puts the attributes it is given on the structs of the views they name, nested ones too, and none on
+//! a named leaf's aliases: a derive for every view leaves `Clone` and `Debug` out where the views of handles have
+//! them, `Default` and every other derive go on the values' view, and `cfg_attr` is read alike (spec §4.3).
 #![deny(warnings, missing_docs)]
 
 use std::collections::HashSet;
 use std::fmt::Debug;
 use std::hash::Hash;
 
-use lithia::{Accessor, DTO, SourceNode, node};
+use lithia::{SourceNode, node};
 
-lithia::types!(#[derive(PartialEq, Eq, Hash, Debug)] #[derive(Clone)] #[cfg_attr(test, derive(PartialOrd))]);
+lithia::types!(
+    #[derive(Debug)] #[derive(Clone)],
+    Dto: #[derive(PartialEq, Eq, Hash, Default)] #[cfg_attr(test, derive(PartialOrd))],
+    Accessor: #[doc(alias = "OrderView")],
+);
 
 /// A value that has none of the traits, which a node holds all the same.
-pub struct Opaque;
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+pub struct Plain;
 
 /// A sub-graph with a sub-node of each role, a nested one, and a named leaf.
 fn make(n: &SourceNode<u32>) -> (Order, Level) {
@@ -29,31 +34,27 @@ fn make(n: &SourceNode<u32>) -> (Order, Level) {
             emit { upper: format!("W{}", w.get()) };
             format!("w{}", w.get())
         }),
+        pub plain: Plain = Plain,
     );
     (order, level)
 }
 
-/// A sub-graph that holds a value of none of the traits.
-fn held() -> Held {
-    let held: Held = node!(pub opaque: Opaque = Opaque);
-    held
-}
-
-/// Asks `T` for what the types derive.
-fn derived<T: PartialEq + Eq + Hash + Debug>() {}
+/// Asks `T` for what the values derive.
+fn derived<T: PartialEq + Eq + Hash + Debug + Clone + Default>() {}
 
 #[lithia::main]
 async fn main() {
     let n: SourceNode<u32> = node!(2);
     let (order, level): (Order, Level) = make(&n);
-    derived::<Order<DTO>>();
-    derived::<order::Size<DTO>>();
-    derived::<order::size::Label<DTO>>();
-    let _: Option<HashSet<Order<DTO>>> = None;
+    derived::<OrderDto>();
+    derived::<order::SizeDto>();
+    derived::<order::size::LabelDto>();
+    let _: Option<HashSet<OrderDto>> = None;
+    let blank: OrderDto = OrderDto::default();
+    assert_eq!(blank.clone(), blank);
     // A named leaf is its handle's type, which takes no attribute.
-    let _: (Level<DTO>, u8) = (4u8, *level.get());
-    let _: fn() -> Held = held;
-    // `Clone` and `Debug` are the types' own, for every kind.
-    let view: Order<Accessor> = order.accessor();
-    let _ = format!("{:?} {:?}", order.clone(), view);
+    let _: (LevelDto, u8) = (4u8, *level.get());
+    // `Clone` and `Debug` are the views of handles' own.
+    let view: OrderAccessor = order.accessor();
+    let _ = format!("{:?} {:?} {:?}", order.clone(), view, order.setter());
 }

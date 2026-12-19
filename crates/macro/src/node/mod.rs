@@ -16,8 +16,8 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type, Visibility};
 pub(crate) use lithia_parsing::NodeInput;
 use lithia_parsing::{
     DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Missing, Named, Naming, OptionArg, OutputSpec, PARAM,
-    Position, Rival, Role, Sub, handle_type, is_internal, module_name, nested_name, role_of, ungrouped, with_option,
-    with_type,
+    Position, Rival, Role, Sub, Taken, handle_type, is_internal, module_name, nested_name, role_of, ungrouped,
+    with_option, with_type,
 };
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
@@ -103,20 +103,26 @@ pub(crate) const TYPES_MODULE: &str = "lithia_types";
 pub(crate) type NameOf = fn(&str, bool) -> Result<Naming, Mismatch>;
 
 /// Gives the attributes lithia's ecosystem adds to a struct local to a call, which the crate's dependencies ask
-/// for (spec §4.3).
+/// for: those for every view, as the struct stands for its views too (spec §4.3).
 pub(crate) type Ecosystem = fn() -> TokenStream;
 
 /// Why `node!` refuses a named site, from what its file says: no `types!()`, or what takes its name or route
 /// before it (spec §4.3, §4.6); `what` is "sub-graph" or "node".
 fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
     let Named { name, declared, taken, missing, differs, .. }: &Named = named;
-    let clash = |verb: &str, p: &Position| -> String {
+    // How a `let` names the type taken, `Pos` or one of its views' or trait's, for a message.
+    let names = |taken: &str, by: &str| -> String { if taken == by { "it".to_owned() } else { format!("`{by}`") } };
+    let clash = |taken: &str, verb: &str, p: &Position| -> String {
         format!(
-            "lithia generates the type `{name}` for this `node!`, whose `let` names it, and this module {verb} \
-             `{name}` at line {}, column {}; rename one of the two",
-            p.line, p.column
+            "lithia generates the type `{taken}` for this `node!`, whose `let` names {}, and this module {verb} \
+             `{taken}` at line {}, column {}; rename one of the two",
+            names(taken, name),
+            p.line,
+            p.column
         )
     };
+    let taken: Option<(&str, &Rival, Option<&str>)> =
+        taken.as_ref().map(|taken: &Taken| (taken.name.as_str(), &taken.rival, taken.by.as_deref()));
     match (declared, taken) {
         (false, _) => Some(match missing {
             Missing::Module => format!("`{name}` names this {what}'s {NO_TYPES}"),
@@ -131,13 +137,21 @@ fn refusal(named: &Named, route: &str, what: &str) -> Option<String> {
             ),
         }),
         (true, None) if differs.is_some() => differs.clone(),
-        (true, Some(Rival::Item(p))) => Some(clash("declares", p)),
-        (true, Some(Rival::Import(p))) => Some(clash("imports", p)),
-        (true, Some(Rival::Site(p))) => Some(format!(
+        (true, Some((taken, Rival::Item(p), _))) => Some(clash(taken, "declares", p)),
+        (true, Some((taken, Rival::Import(p), _))) => Some(clash(taken, "imports", p)),
+        (true, Some((taken, Rival::Site(p), by))) if taken == name && by == Some(taken) => Some(format!(
             "`{name}` already names the `node!` at line {}, column {} of this file; name this one apart",
             p.line, p.column
         )),
-        (true, Some(Rival::Route(p))) => Some(format!(
+        (true, Some((taken, Rival::Site(p), by))) => Some(format!(
+            "lithia generates the type `{taken}` for this `node!`, whose `let` names {}, and for the `node!` at line \
+             {}, column {} of this file, whose `let` names {}; name one of the two apart",
+            names(taken, name),
+            p.line,
+            p.column,
+            names(taken, by.unwrap_or(taken))
+        )),
+        (true, Some((_, Rival::Route(p), _))) => Some(format!(
             "the sub-graph at line {}, column {} of this file takes this one's route, `{route}`; bind one by another \
              name",
             p.line, p.column
@@ -401,12 +415,19 @@ pub(crate) fn no_ecosystem() -> TokenStream {
     TokenStream::new()
 }
 
-/// The ecosystem of a crate that depends on linbo, renamed `schema` and built by the feature `schema`.
+/// The ecosystem of a crate that depends on linbo, renamed `schema` and built by the feature `schema`, as an
+/// unnamed sub-graph's struct carries it.
 #[cfg(test)]
 pub(crate) fn schema_ecosystem() -> TokenStream {
+    crate::carried::every_view(&schema_attributes())
+}
+
+/// The attributes the ecosystem asks of a crate that depends on linbo, renamed `schema` and built by the feature
+/// `schema`.
+#[cfg(test)]
+pub(crate) fn schema_attributes() -> Vec<lithia_ecosystem::Attribute> {
     let manifest: &str = "[dependencies]\nschema = { package = \"linbo\", version = \"0.1\", optional = true }\n";
-    let found: Vec<lithia_ecosystem::Attribute> = lithia_ecosystem::attributes(manifest, None).expect("TOML");
-    crate::carried::ecosystem(&found)
+    lithia_ecosystem::attributes(manifest, None).expect("TOML")
 }
 
 /// The naming tests give a call a `let` names `Pos`, in a module whose `types!()` defines it.

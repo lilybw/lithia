@@ -18,16 +18,16 @@ use super::walk::{shown, type_text};
 use super::{Binding, FileSites, Position};
 use crate::{FieldSpec, Form, Hosted, NodeInput, Role, handle_type, role_of, ungrouped};
 
-/// The handle a field's node is held by in a named type, `Pos<K>`.
+/// The handle a field's node is held by in a named type, `Pos`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Handle {
-    /// A source node, `K::Source<T>`.
+    /// A source node, `SourceNode<T>`.
     Source,
-    /// A derived node, `K::Derived<T>`.
+    /// A derived node, `DerivedNode<T>`.
     Derived,
-    /// An accessor, `K::Accessor<T>`.
+    /// An accessor, `Accessor<T>`.
     Accessor,
-    /// A named sub-graph bound elsewhere, `Size<K>`, by its type's path from the site's module: `Size`, or
+    /// A named sub-graph bound elsewhere, `Size`, by its type's path from the site's module: `Size`, or
     /// `other::Size` for one an inline module of the file defines.
     Named(String),
 }

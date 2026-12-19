@@ -10,18 +10,18 @@ use syn::{Expr, GenericArgument, Ident, PathArguments, Type, Visibility};
 
 use crate::{Form, Handle, Hosted, Inferred, NodeInput, ungrouped};
 
-/// Which handle a node is held by in a named type, `Pos<K>`: each maps to one of `Kind`'s types.
+/// Which handle a node is held by in a named type, `Pos`, which decides what each of its views holds (spec §3.3).
 #[derive(Clone)]
 pub enum Role {
-    /// A source node, `K::Source<T>`.
+    /// A source node, `SourceNode<T>`.
     Source,
-    /// A derived node, `K::Derived<T>`.
+    /// A derived node, `DerivedNode<T>`.
     Derived,
-    /// An accessor, `K::Accessor<T>`.
+    /// An accessor, `Accessor<T>`.
     Accessor,
     /// A nested sub-graph, a named type of its own; the tokens of the `node!` input that makes it.
     Graph(TokenStream),
-    /// A named sub-graph bound elsewhere, `Size<K>`, by its type's path from the site's module, `Size` or
+    /// A named sub-graph bound elsewhere, `Size`, by its type's path from the site's module, `Size` or
     /// `other::Size` (spec §4.3).
     Named(syn::Path),
 }

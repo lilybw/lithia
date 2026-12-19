@@ -1,11 +1,17 @@
 error: lithia::types!() puts no `#[cfg]` on its types, whose impls it writes apart from them; put it on the call, `#[cfg(…)] lithia::types!(…);`
- --> tests/compile_errors/named_types/types_attributes_refused.rs:8:18
+ --> tests/compile_errors/named_types/types_attributes_refused.rs:9:18
   |
-8 | lithia::types!(#[cfg(test)] #[derive(PartialEq, Default)]);
+9 | lithia::types!(#[cfg(test)] #[derive(Default)], Setter: #[derive(Default)], Dto: #[derive(PartialEq)]);
   |                  ^^^
 
-error: the types lithia::types!() defines cannot derive `Default`: a derive asks it of their kind, and no kind has a value; implement it by hand where a type holds values, as `impl Default for Pos<DTO>`
- --> tests/compile_errors/named_types/types_attributes_refused.rs:8:49
+error: the views of handles lithia::types!() defines cannot derive `Default`, as no handle has a default; label it for the values' view, `Dto: #[derive(Default)]`
+ --> tests/compile_errors/named_types/types_attributes_refused.rs:9:38
   |
-8 | lithia::types!(#[cfg(test)] #[derive(PartialEq, Default)]);
-  |                                                 ^^^^^^^
+9 | lithia::types!(#[cfg(test)] #[derive(Default)], Setter: #[derive(Default)], Dto: #[derive(PartialEq)]);
+  |                                      ^^^^^^^
+
+error: the views of handles lithia::types!() defines cannot derive `Default`, as no handle has a default; label it for the values' view, `Dto: #[derive(Default)]`
+ --> tests/compile_errors/named_types/types_attributes_refused.rs:9:66
+  |
+9 | lithia::types!(#[cfg(test)] #[derive(Default)], Setter: #[derive(Default)], Dto: #[derive(PartialEq)]);
+  |                                                                  ^^^^^^^

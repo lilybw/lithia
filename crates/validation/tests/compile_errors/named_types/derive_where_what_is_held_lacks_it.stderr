@@ -1,70 +1,87 @@
-error[E0277]: can't compare `SourceNode<()>` with `SourceNode<()>`
-  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:24:16
-   |
-24 |     compared::<Rect>();
-   |                ^^^^ no implementation for `SourceNode<()> == SourceNode<()>`
-   |
-   = help: the trait `PartialEq` is not implemented for `SourceNode<()>`
-note: required for `lithia_types::Rect` to implement `PartialEq`
-  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
-   |
- 8 | lithia::types!(#[derive(PartialEq)]);
-   | ^^^^^^^^^^^^^^^^^^^^^^^^---------^^^
-   |                         |
-   |                         type parameter would need to implement `PartialEq`
-   |                         in this derive macro expansion
-   = help: consider manually implementing `PartialEq` to avoid undesired bounds
-note: required by a bound in `compared`
-  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:19:16
-   |
-19 | fn compared<T: PartialEq>() {}
-   |                ^^^^^^^^^ required by this bound in `compared`
+error[E0277]: the trait bound `SourceNode<()>: Hash` is not satisfied
+ --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
+  |
+8 | lithia::types!(#[derive(Hash)], Dto: #[derive(PartialEq)]);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^----^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | |                       |
+  | |                       in this derive macro expansion
+  | the trait `Hash` is not implemented for `SourceNode<()>`
 
-error[E0277]: can't compare `SourceNode<u32>` with `SourceNode<u32>`
-  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:24:16
-   |
-24 |     compared::<Rect>();
-   |                ^^^^ no implementation for `SourceNode<u32> == SourceNode<u32>`
-   |
-   = help: the trait `PartialEq` is not implemented for `SourceNode<u32>`
-note: required for `lithia_types::Rect` to implement `PartialEq`
-  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
-   |
- 8 | lithia::types!(#[derive(PartialEq)]);
-   | ^^^^^^^^^^^^^^^^^^^^^^^^---------^^^
-   |                         |
-   |                         type parameter would need to implement `PartialEq`
-   |                         in this derive macro expansion
-   = help: consider manually implementing `PartialEq` to avoid undesired bounds
-note: required by a bound in `compared`
-  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:19:16
-   |
-19 | fn compared<T: PartialEq>() {}
-   |                ^^^^^^^^^ required by this bound in `compared`
+error[E0277]: the trait bound `SourceNode<Opaque>: Hash` is not satisfied
+ --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
+  |
+8 | lithia::types!(#[derive(Hash)], Dto: #[derive(PartialEq)]);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^----^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | |                       |
+  | |                       in this derive macro expansion
+  | the trait `Hash` is not implemented for `SourceNode<Opaque>`
 
-error[E0277]: can't compare `Opaque` with `Opaque`
-  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:25:16
-   |
-25 |     compared::<Held<DTO>>();
-   |                ^^^^^^^^^ no implementation for `Opaque == Opaque`
-   |
-   = help: the trait `PartialEq` is not implemented for `Opaque`
-note: required for `lithia_types::Held<DTO>` to implement `PartialEq`
+error[E0277]: the trait bound `Accessor<()>: Hash` is not satisfied
+ --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
+  |
+8 | lithia::types!(#[derive(Hash)], Dto: #[derive(PartialEq)]);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^----^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | |                       |
+  | |                       in this derive macro expansion
+  | the trait `Hash` is not implemented for `Accessor<()>`
+
+error[E0277]: the trait bound `Accessor<Opaque>: Hash` is not satisfied
+ --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
+  |
+8 | lithia::types!(#[derive(Hash)], Dto: #[derive(PartialEq)]);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^----^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | |                       |
+  | |                       in this derive macro expansion
+  | the trait `Hash` is not implemented for `Accessor<Opaque>`
+
+error[E0277]: the trait bound `Setter<()>: Hash` is not satisfied
+ --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
+  |
+8 | lithia::types!(#[derive(Hash)], Dto: #[derive(PartialEq)]);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^----^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | |                       |
+  | |                       in this derive macro expansion
+  | the trait `Hash` is not implemented for `Setter<()>`
+
+error[E0277]: the trait bound `Setter<Opaque>: Hash` is not satisfied
+ --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
+  |
+8 | lithia::types!(#[derive(Hash)], Dto: #[derive(PartialEq)]);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^----^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | |                       |
+  | |                       in this derive macro expansion
+  | the trait `Hash` is not implemented for `Setter<Opaque>`
+
+error[E0369]: binary operation `==` cannot be applied to type `Opaque`
   --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
    |
- 8 | lithia::types!(#[derive(PartialEq)]);
-   | ^^^^^^^^^^^^^^^^^^^^^^^^---------^^^
-   |                         |
-   |                         type parameter would need to implement `PartialEq`
-   |                         in this derive macro expansion
-   = help: consider manually implementing `PartialEq` to avoid undesired bounds
-note: required by a bound in `compared`
-  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:19:16
+ 8 | lithia::types!(#[derive(Hash)], Dto: #[derive(PartialEq)]);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^---------^^^
+   |                                               |
+   |                                               in this derive macro expansion
    |
-19 | fn compared<T: PartialEq>() {}
-   |                ^^^^^^^^^ required by this bound in `compared`
+note: an implementation of `PartialEq` might be missing for `Opaque`
+  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:11:1
+   |
+11 | struct Opaque;
+   | ^^^^^^^^^^^^^ must implement `PartialEq`
 help: consider annotating `Opaque` with `#[derive(PartialEq)]`
    |
 11 + #[derive(PartialEq)]
+12 | struct Opaque;
+   |
+
+error[E0277]: the trait bound `Opaque: Hash` is not satisfied
+  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:8:1
+   |
+ 8 | lithia::types!(#[derive(Hash)], Dto: #[derive(PartialEq)]);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^----^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   | |                       |
+   | |                       in this derive macro expansion
+   | the trait `Hash` is not implemented for `Opaque`
+   |
+help: consider annotating `Opaque` with `#[derive(Hash)]`
+   |
+11 + #[derive(Hash)]
 12 | struct Opaque;
    |

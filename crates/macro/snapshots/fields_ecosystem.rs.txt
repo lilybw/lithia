@@ -22,7 +22,7 @@
         } ;
         (&& __lithia_p ) . __lithia_implicit ()
     } ) ;
-    # [allow (non_camel_case_types ) ] # [cfg_attr (feature = "schema" , derive (:: schema :: Schema ) ) ] struct __lithia_Subs < __lithia_T0 , __lithia_T1 > {
+    # [allow (non_camel_case_types ) ] struct __lithia_Subs < __lithia_T0 , __lithia_T1 > {
         pub w : __lithia_T0 , h : __lithia_T1 ,
     } impl < __lithia_T0 : :: core :: clone :: Clone , __lithia_T1 : :: core :: clone :: Clone > :: core :: clone :: Clone for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
         fn clone (& self ) -> Self {

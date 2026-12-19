@@ -325,6 +325,18 @@ impl Site {
         name
     }
 
+    /// The names a named site's types take in its module: its type's, `Pos`, its views', `PosAccessor`, `PosSetter`
+    /// and `PosDto`, and a sub-graph's trait's, `PosView`; none for an unnamed site (spec §4.3).
+    pub fn type_names(&self) -> Vec<String> {
+        let Some(name) = &self.named else { return Vec::new() };
+        let mut names: Vec<String> = vec![name.clone()];
+        names.extend(VIEW_SUFFIXES.iter().map(|suffix: &&str| format!("{name}{suffix}")));
+        if self.sub_graph {
+            names.push(format!("{name}{TRAIT_SUFFIX}"));
+        }
+        names
+    }
+
     /// The site's route below its module: its item path, `_` where it has none, then its binding.
     /// `let todos = node!(…)` in `fn make_store` is `make_store/todos`, whatever module it is in.
     pub fn url(&self) -> String {
@@ -413,13 +425,30 @@ pub struct Named {
     pub declared: bool,
     /// Where `types!()` is missing, where it is.
     pub missing: Missing,
-    /// What takes the name before the site: an item the module declares, or an earlier named site.
-    pub taken: Option<Rival>,
+    /// What takes one of its types before the site: an item the module declares, or an earlier named site.
+    pub taken: Option<Taken>,
     /// What each of its fields holds, as its file says (spec §4.3).
     pub fields: Vec<super::Inferred>,
     /// Where the site shares its `let` with an earlier one whose type differs: the first difference.
     pub differs: Option<String>,
 }
+
+/// One of a named site's types, which something takes before it (spec §4.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Taken {
+    /// The type taken: the site's own, `Pos`, or one of its views' or its trait's, `PosDto`.
+    pub name: String,
+    /// What takes it.
+    pub rival: Rival,
+    /// The type a rival site's `let` names, which takes it among its own.
+    pub by: Option<String>,
+}
+
+/// The names of a named type's views after its own, `Pos`: `PosAccessor`, `PosSetter` and `PosDto` (spec §4.3).
+pub const VIEW_SUFFIXES: [&str; 3] = ["Accessor", "Setter", "Dto"];
+
+/// The name of a named sub-graph's trait after its type's, `PosView` (spec §4.3).
+pub const TRAIT_SUFFIX: &str = "View";
 
 /// Where the `types!()` that would define a named site's type goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -554,10 +583,11 @@ fn negates(cfg: &str, other: &str) -> bool {
     inner == Some(p.as_str())
 }
 
-/// Each site of one module that collides with an earlier one built together with it: a sub-graph by route, a
-/// named one by name or with an item or import of its name; an unnamed site's name is no type, only its `NAME`.
+/// Each site of one module that collides with an earlier one built together with it: a sub-graph by route, a named
+/// one by one of its types' names or with an item or import of it; an unnamed site's name is only its `NAME`.
 pub(super) fn collisions(sites: &[&Site], declared: &[&Declared]) -> Vec<Collision> {
     let routes: Vec<String> = sites.iter().map(|site: &&Site| site.url()).collect();
+    let names: Vec<Vec<String>> = sites.iter().map(|site: &&Site| site.type_names()).collect();
     // The earlier sites of each route and each name, so a site is compared only with those that may collide.
     let mut by_route: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
@@ -579,32 +609,40 @@ pub(super) fn collisions(sites: &[&Site], declared: &[&Declared]) -> Vec<Collisi
         if site.sub_graph {
             by_route.entry(routes[at].as_str()).or_default().push(at);
         }
-        let Some(name) = &site.named else {
+        if site.named.is_none() {
             collisions.extend(route.map(|rival: Rival| Collision {
                 name: routes[at].clone(),
                 site: site.position,
                 rival,
             }));
             continue;
-        };
-        let earlier: Option<Rival> = by_name
-            .get(name.as_str())
-            .and_then(|earlier: &Vec<usize>| earlier.iter().find(|other: &&usize| together(**other)))
-            .map(|other: &usize| Rival::Site(sites[*other].position));
-        by_name.entry(name.as_str()).or_default().push(at);
+        }
+        // The first of its names an item or an import takes, else an earlier site.
+        let taken: Option<(&String, Rival)> = names[at].iter().find_map(|name: &String| {
+            let earlier: Option<Rival> = by_name
+                .get(name.as_str())
+                .and_then(|earlier: &Vec<usize>| earlier.iter().find(|other: &&usize| together(**other)))
+                .map(|other: &usize| Rival::Site(sites[*other].position));
+            let item: Option<Rival> = items
+                .get(name.as_str())
+                .and_then(|found: &Vec<&Declared>| {
+                    found.iter().find(|item: &&&Declared| built_together(&item.cfgs, &site.cfgs))
+                })
+                .map(
+                    |item: &&Declared| {
+                        if item.import { Rival::Import(item.position) } else { Rival::Item(item.position) }
+                    },
+                );
+            item.or(earlier).map(|rival: Rival| (name, rival))
+        });
+        for name in &names[at] {
+            by_name.entry(name.as_str()).or_default().push(at);
+        }
         if let Some(rival) = route {
             collisions.push(Collision { name: routes[at].clone(), site: site.position, rival });
             continue;
         }
-        let item: Option<Rival> = items
-            .get(name.as_str())
-            .and_then(|found: &Vec<&Declared>| {
-                found.iter().find(|item: &&&Declared| built_together(&item.cfgs, &site.cfgs))
-            })
-            .map(
-                |item: &&Declared| if item.import { Rival::Import(item.position) } else { Rival::Item(item.position) },
-            );
-        if let Some(rival) = item.or(earlier) {
+        if let Some((name, rival)) = taken {
             collisions.push(Collision { name: name.clone(), site: site.position, rival });
         }
     }
