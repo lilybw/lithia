@@ -7,10 +7,11 @@
   release.py check --version V [--dry-run] [--waive-runs]
                                              is HEAD a release candidate for V? Writes tag, prerelease
                                              and previous to $GITHUB_OUTPUT when it is set
-  release.py token                           refuses crates that share a token, or a token not limited
-                                             to publishing
-  release.py publish --version V             publishes lithia-macro, then lithia-core, each with its own
-                                             token, skipping either on crates.io
+  release.py token --version V               refuses crates to publish that share a token, or a token
+                                             not limited to publishing
+  release.py publish --version V             publishes lithia-parsing, lithia-ecosystem, lithia-macro,
+                                             then lithia-core, each with its own token, skipping what
+                                             crates.io has
   release.py revoke                          revokes the crates' tokens, so they cannot publish again
   release.py notes --version V               prints V's section of CHANGELOG.md
 
@@ -33,9 +34,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT: Path = Path(__file__).resolve().parents[2]
-CRATES: list[str] = ["lithia-macro", "lithia-core"]  # in the order they are published; `lithia-core` is the library `lithia`
+# In the order they are published; `lithia-core` is the library `lithia`.
+CRATES: list[str] = ["lithia-parsing", "lithia-ecosystem", "lithia-macro", "lithia-core"]
+# The crates lithia-macro builds on, each at its own version, and how the workspace requires that version.
+HELPERS: dict[str, str] = {"lithia-parsing": "={}", "lithia-ecosystem": "{}"}
 # The secret, passed on under its own name, that holds each crate's stored token.
-TOKENS: dict[str, str] = {"lithia-macro": "CRATES_IO_LITHIA_MACRO", "lithia-core": "CRATES_IO_LITHIA_CORE"}
+TOKENS: dict[str, str] = {
+    "lithia-parsing": "CRATES_IO_LITHIA_PARSING",
+    "lithia-ecosystem": "CRATES_IO_LITHIA_ECOSYSTEM",
+    "lithia-macro": "CRATES_IO_LITHIA_MACRO",
+    "lithia-core": "CRATES_IO_LITHIA_CORE",
+}
 API: str = "https://crates.io/api/v1"
 AGENT: str = "lithia-release (https://github.com/lilybw/lithia)"
 VERSION: re.Pattern[str] = re.compile(r"(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?")
@@ -155,6 +164,11 @@ def metadata() -> dict[str, dict[str, object]]:
     return {str(p["name"]): p for p in listed if isinstance(p, dict) and p.get("name") in CRATES}
 
 
+def versions(version: str, packages: dict[str, dict[str, object]]) -> dict[str, str]:
+    """The version each crate publishes: the release's, or a helper's own from its Cargo.toml."""
+    return {crate: str(packages.get(crate, {}).get("version", "")) if crate in HELPERS else version for crate in CRATES}
+
+
 def changelog_section(base: str) -> tuple[str, str]:
     """The heading of `base`'s section in CHANGELOG.md, and its text."""
     text: str = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -179,18 +193,26 @@ def check(version: str, dry_run: bool, waive_runs: bool) -> int:
     findings.hard(ref == "refs/heads/nightly", f"run from `nightly`, not `{ref}`: a release candidate is a nightly commit")
 
     packages: dict[str, dict[str, object]] = metadata()
+    own: dict[str, str] = versions(version, packages)
     for crate in CRATES:
         found: object = packages.get(crate, {}).get("version")
-        findings.hard(found == version, f"Cargo.toml says {crate} {found}, not {version}: commit the version first")
+        if crate in HELPERS:
+            findings.hard(VERSION.fullmatch(own[crate]) is not None, f"Cargo.toml gives {crate} no version")
+        else:
+            findings.hard(found == version, f"Cargo.toml says {crate} {found}, not {version}: commit the version first")
         findings.strict(packages.get(crate, {}).get("publish") is None,
                         f"Cargo.toml keeps {crate} from being published (`publish`)", dry_run)
     deps: dict[str, object] = table(table(manifest(), "workspace"), "dependencies")
     pin: object = table(deps, "lithia-macro").get("version")
     findings.hard(pin == f"={version}", f"lithia-macro is pinned to {pin!r}, not \"={version}\"")
     findings.hard(table(deps, "lithia").get("version") == version, f"the workspace's lithia dependency is not {version}")
+    for helper, form in HELPERS.items():
+        required: object = table(deps, helper).get("version")
+        findings.hard(required == form.format(own[helper]),
+                      f"the workspace requires {helper} {required!r}, not {form.format(own[helper])!r}")
 
     repository: str = str(table(table(manifest(), "workspace"), "package").get("repository", ""))
-    previous: str = ""
+    newest_of: dict[str, str] = {}
     for crate in CRATES:
         theirs: str
         newest: str
@@ -198,14 +220,26 @@ def check(version: str, dry_run: bool, waive_runs: bool) -> int:
         findings.hard(not newest or theirs.rstrip("/") == repository.rstrip("/"),
                       f"crates.io's `{crate}` is another project ({theirs or 'no repository'}); "
                       "publish under another package name, or have its owners add you")
-        if crate == "lithia-core":
-            previous = newest
+        newest_of[crate] = newest
+    previous: str = newest_of["lithia-core"]
     tag: str = f"v{version}"
     findings.hard(not git("ls-remote", "--tags", "origin", f"refs/tags/{tag}"), f"the tag {tag} exists already")
-    on_crates: list[bool] = [published(crate, version) for crate in CRATES]
-    findings.hard(not all(on_crates), f"crates.io has {version} of both crates already")
-    if on_crates[0] and not on_crates[1]:
-        findings.warnings.append(f"crates.io has lithia-macro {version} but not lithia-core: publishing resumes with lithia-core")
+    on_crates: dict[str, bool] = {crate: published(crate, own[crate]) for crate in CRATES}
+    engine: list[str] = [crate for crate in CRATES if crate not in HELPERS]
+    findings.hard(not all(on_crates[crate] for crate in engine), f"crates.io has {version} of {' and '.join(engine)} already")
+    for crate in engine:
+        if on_crates[crate] and not all(on_crates[c] for c in engine):
+            findings.warnings.append(f"crates.io has {crate} {version} already: publishing resumes after it")
+    # A helper crates.io has at its version is skipped, so its sources must be what crates.io has.
+    for helper in HELPERS:
+        if not (on_crates[helper] and previous):
+            continue
+        if not git("tag", "--list", f"v{previous}"):
+            findings.warnings.append(f"no tag v{previous}, so whether {helper} changed since it is not known")
+            continue
+        sources: str = Path(str(packages[helper]["manifest_path"])).parent.relative_to(ROOT).as_posix()
+        findings.hard(not git("diff", "--name-only", f"v{previous}", "HEAD", "--", sources),
+                      f"{helper} changed since v{previous}, but crates.io has its {own[helper]} already: raise its version")
 
     heading: str
     heading, _ = changelog_section(base)
@@ -248,6 +282,9 @@ def check(version: str, dry_run: bool, waive_runs: bool) -> int:
     if output:
         with open(output, "a", encoding="utf-8") as f:
             f.write(f"tag={tag}\nprerelease={'true' if prerelease else 'false'}\nprevious={previous}\n")
+            for helper in HELPERS:
+                short: str = helper.removeprefix("lithia-")
+                f.write(f"{short}={own[helper]}\n{short}_previous={newest_of[helper]}\n")
     if findings.refusals:
         return 1
     kind: str = "release candidate" if prerelease else "release"
@@ -255,8 +292,9 @@ def check(version: str, dry_run: bool, waive_runs: bool) -> int:
     return 0
 
 
-def token() -> int:
-    secrets: dict[str, str] = {crate: os.environ.get(name, "") for crate, name in TOKENS.items()}
+def token(version: str) -> int:
+    own: dict[str, str] = versions(version, metadata())
+    secrets: dict[str, str] = {crate: os.environ.get(TOKENS[crate], "") for crate in CRATES if not published(crate, own[crate])}
     missing: list[str] = [TOKENS[crate] for crate, secret in secrets.items() if not secret]
     if missing:
         print(f"refused: no {' or '.join(missing)} secret, in the repository or the `crates-io` environment")
@@ -281,18 +319,19 @@ def token() -> int:
 
 
 def publish(version: str) -> int:
+    own: dict[str, str] = versions(version, metadata())
     for crate in CRATES:
-        if published(crate, version):
-            print(f"{crate} {version} is on crates.io already; skipped")
+        if published(crate, own[crate]):
+            print(f"{crate} {own[crate]} is on crates.io already; skipped")
             continue
-        # A stored token is the crate's own; trusted publishing gives the job one token for both.
+        # A stored token is the crate's own; trusted publishing gives the job one token for all.
         secret: str = os.environ.get(TOKENS[crate]) or os.environ.get("CARGO_REGISTRY_TOKEN", "")
         if not secret:
             print(f"refused: no token for {crate}")
             return 1
         env: dict[str, str] = {k: v for k, v in os.environ.items() if k not in TOKENS.values()}
         env["CARGO_REGISTRY_TOKEN"] = secret
-        print(f"publishing {crate} {version}", flush=True)
+        print(f"publishing {crate} {own[crate]}", flush=True)
         done: subprocess.CompletedProcess[str] = subprocess.run(
             ["cargo", "publish", "-p", crate, "--locked"], cwd=ROOT, encoding="utf-8", env=env,
         )
@@ -306,7 +345,10 @@ def revoke() -> int:
     body: str
     for crate, name in TOKENS.items():
         secret: str = os.environ.get(name, "")
-        status, body = request("DELETE", f"{API}/tokens/current", secret) if secret else (0, "no token")
+        if not secret:
+            print(f"{name} was not given; nothing to revoke")
+            continue
+        status, body = request("DELETE", f"{API}/tokens/current", secret)
         if status in (200, 204):
             print(f"{name} is revoked: store a new one for {crate}'s next release")
         else:
@@ -334,8 +376,8 @@ def main(argv: list[str]) -> int:
     version: str = argv[argv.index("--version") + 1] if "--version" in argv[:-1] else ""
     if command == "check" and version:
         return check(version, "--dry-run" in argv, "--waive-runs" in argv)
-    if command == "token":
-        return token()
+    if command == "token" and version:
+        return token(version)
     if command == "publish" and version:
         return publish(version)
     if command == "revoke":

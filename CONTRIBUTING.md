@@ -32,38 +32,44 @@ A research round runs on its own branches, `<release>/research/<round>/...`, and
 
 ## Publishing to crates.io
 
-[`publish.yml`](.github/workflows/publish.yml) publishes `lithia-macro`, then `lithia-core`, from a release
-candidate: a `nightly` commit whose `nightly` run passed, and whose full `extended` run, cargo-mutants
-included, passed too (`gh workflow run extended.yml --ref nightly` starts one). The maintainer runs it
+[`publish.yml`](.github/workflows/publish.yml) publishes `lithia-parsing` and `lithia-ecosystem`, each at its
+own version, then `lithia-macro` and `lithia-core`, from a release candidate: a `nightly` commit whose
+`nightly` run passed, and whose full `extended` run, cargo-mutants included, passed too
+(`gh workflow run extended.yml --ref nightly` starts one). The maintainer runs it
 by hand from `nightly` with the version already committed there. A version such as `1.0.0-rc.1`
 publishes a release candidate, which Cargo picks only when asked for it.
 
-- **Version.** The input confirms what is committed; it changes nothing. The run refuses unless both
-  crates have that version, `lithia-macro` is pinned to it with `=`, no tag `v<version>` exists, and
-  crates.io lacks it. A release also needs `CHANGELOG.md`'s section dated, the spec file of that
+- **Version.** The input confirms what is committed; it changes nothing. The run refuses unless
+  `lithia-macro` and `lithia-core` have that version, `lithia-macro` is pinned to it with `=`, no tag
+  `v<version>` exists, and crates.io lacks it. `lithia-parsing` and `lithia-ecosystem` keep their own
+  versions, which the workspace requires as `=` and `^` respectively; one crates.io already has at its
+  version is skipped, and refused if its sources changed since the last release's tag, so raise its
+  version whenever it changes. A release also needs `CHANGELOG.md`'s section dated, the spec file of that
   version with its PDF, and the README's install line; a dry run reports those as warnings.
-- **Dry run.** The default: every check, `cargo package` of both crates, the docs, and
-  `cargo-semver-checks` against the last published version. Nothing is published.
+- **Dry run.** The default: every check, `cargo package` of every crate, the docs, and
+  `cargo-semver-checks` of `lithia-core` and `lithia-ecosystem` against their last published versions
+  (`lithia-macro` takes any compatible `lithia-ecosystem`). Nothing is published.
 - **Credentials.** The publish job runs in the `crates-io` environment, which must require the
   maintainer's approval. With `auth: trusted`, crates.io's trusted publishing gives the job a token
   that lives for the job only; set it up on crates.io for `publish.yml` and the `crates-io`
-  environment once both crates exist. The first release needs `auth: token`: one token per crate,
-  each with only the `publish-new` and `publish-update` scopes for that crate, stored as the
-  `CRATES_IO_LITHIA_MACRO` and `CRATES_IO_LITHIA_CORE` secrets (of the repository, or of the
+  environment once every crate exists. A release with a crate crates.io lacks needs `auth: token`: one
+  token per crate to publish, each with only the `publish-new` and `publish-update` scopes for that
+  crate, stored as the `CRATES_IO_LITHIA_PARSING`, `CRATES_IO_LITHIA_ECOSYSTEM`, `CRATES_IO_LITHIA_MACRO`
+  and `CRATES_IO_LITHIA_CORE` secrets (of the repository, or of the
   environment, which keeps them from other jobs); give them a short expiry, which the job cannot read.
   Each crate is published with its own token. The job refuses crates that share a token, or a token
-  that can read `/api/v1/me`, which only a token not limited by scopes can; afterwards it revokes both,
-  so each token publishes once.
+  that can read `/api/v1/me`, which only a token not limited by scopes can; afterwards it revokes every
+  token it was given, so each publishes once.
 - **Waiving the runs.** `waive-runs` lets the maintainer publish a commit before its `nightly` and
   full `extended` runs have passed; a run that already failed still stops it.
-- **Afterwards.** The job tags `v<version>` and makes a GitHub release with both packages, the docs and
+- **Afterwards.** The job tags `v<version>` and makes a GitHub release with the packages, the docs and
   the spec PDF, then rebuilds the docs site, pre-releases included; each push to
   `research-and-development` rebuilds it too, with that branch as the version in development
   (`versions/dev/`, never the latest). `compare.yml` then runs `crates/compare` on Linux, macOS and
   Windows runners and commits the results, their charts and the
   README's verification badges to the `stats` branch; it never fails the release, and can be run by
   hand.
-- **Retrying.** A run that failed between the two crates can be run again: a crate crates.io already
+- **Retrying.** A run that failed between crates can be run again: a crate crates.io already
   has is skipped.
 
 ## Layout
