@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // A named type's fields take the visibility written at the site, private where none is: another module reads
-// only the `pub` ones, its nested sub-graphs' included (spec §3.7, §4.3).
+// only the `pub` ones, its nested sub-graphs' included, and the type's trait has a getter of only those
+// (spec §3.7, §4.3).
 mod shapes {
     use lithia::node;
 
@@ -20,4 +21,5 @@ fn main() {
     let _ = (pos.x.get(), pos.size.w.get());
     let _ = pos.y.get();
     let _ = pos.size.h.get();
+    let _ = (<shapes::Pos as shapes::PosView>::x(&pos), <shapes::Pos as shapes::PosView>::y(&pos));
 }

@@ -241,7 +241,7 @@ fn holds(source: &str, name: &str) -> Vec<String> {
 }
 
 const FIELDS: &str = r#"
-fn make(start: u32, a: &Accessor<u8>, view: Size<Accessor>) -> Pos {
+fn make(start: u32, a: &Accessor<u8>, view: SizeAccessor) -> Pos {
     let n: SourceNode<u32> = node!(1);
     let doubled: DerivedNode<u32> = node!(|n| *n.get() * 2);
     let read = n.accessor();
@@ -295,7 +295,7 @@ fn a_fields_handle_and_type_follow_its_value_to_its_binding() {
 }
 
 const UNSAID: &str = r#"
-fn make(view: Size<Accessor>) -> Pos {
+fn make(view: SizeAccessor) -> Pos {
     let made = make_node();
     let doubled = node!(|n| *n.get() * 2);
     let plain = node!(a: 1u32);
@@ -360,7 +360,7 @@ fn a_field_its_file_says_too_little_of_names_why_and_the_fix() {
         ),
         format!(
             "`view` does not say which node the field `l` holds: `view`, at line {}, column 9, is of type \
-             `Size<Accessor>`, which is no handle lithia knows; write its handle's type, as `l: DerivedNode<T> = \
+             `SizeAccessor`, which is no handle lithia knows; write its handle's type, as `l: DerivedNode<T> = \
              view`, or for a source node its value's, `l: T = view`",
             line("fn make")
         ),

@@ -38,7 +38,7 @@ pub use api::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, status, 
 pub use changes::Changes;
 pub use handles::{Accessor, DerivedNode, Dispose, Readable, Reflow, Setter, SourceNode, Writable};
 pub use lithia_macro::{main, node, test, types};
-pub use named::{DTO, Kind, Own};
+pub use named::Views;
 pub use options::{batches, disposed, resilience};
 pub use reference::Ref;
 pub use site::Site;
@@ -88,7 +88,7 @@ pub mod __private {
     pub use crate::graph::outputs::{Out, OutputDecl, emit, output_decl};
     pub use crate::handles::NodeHandle;
     pub use crate::handles::sealed::Sealed;
-    pub use crate::named::{Modify, Scope, UnitHost, Untyped, Update, read_only_clone, unit_host};
+    pub use crate::named::{UnitHost, Untyped, read_only_clone, unit_host};
     pub use crate::options::{
         EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, layer, no_implicit,
     };

@@ -4,8 +4,8 @@
 //! Another crate's named types: `lithia_validation`'s library names them, and this crate writes them, their views
 //! and their nested types in its signatures, reads `Generated` of them, and depends on them.
 
-use lithia::{Accessor, DerivedNode, Generated, Setter, SourceNode, node};
-use lithia_validation::{Count, Plot, Till};
+use lithia::{DerivedNode, Generated, SourceNode, Views, node};
+use lithia_validation::{Count, CountAccessor, Plot, PlotAccessor, PlotSetter, PlotView, Till};
 
 /// `Generated`'s name and route of a type, through a bound.
 fn named<G: Generated>(_: &G) -> (&'static str, &'static str) {
@@ -13,22 +13,22 @@ fn named<G: Generated>(_: &G) -> (&'static str, &'static str) {
 }
 
 /// Reads through the type's view, its nested view included.
-fn read(view: &Plot<Accessor>) -> u32 {
+fn read(view: &PlotAccessor) -> u32 {
     *view.x.get() + *view.size.w.get()
 }
 
 /// Writes through the nested type's setter view.
-fn write(set: &Plot<Setter>) {
+fn write(set: &PlotSetter) {
     set.size.w.set(10);
 }
 
 /// The nested type, by its path in the other crate.
-fn size_of(size: &lithia_validation::plot::Size<Accessor>) -> u32 {
+fn size_of(size: &lithia_validation::plot::SizeAccessor) -> u32 {
     *size.h.get()
 }
 
 /// A named leaf's view.
-fn counted(count: &Count<Accessor>) -> u32 {
+fn counted(count: &CountAccessor) -> u32 {
     *count.get()
 }
 
@@ -51,4 +51,13 @@ async fn another_crate_writes_named_types_their_views_and_nested_types() {
     assert_eq!(named(&plot.size), ("plot::Size", "lithia_validation/plot/plot/size"));
     assert_eq!(named(&plot.accessor()), named(&plot));
     assert_eq!(plot.subtles(), ["x", "y", "hidden", "size"]);
+    // The other crate's trait and values: its `pub` sub-nodes, read through any view.
+    assert_eq!((*x_of(&plot).get(), *x_of(&plot.accessor()).get()), (1, 1));
+    let values: <Plot as Views>::Dto = lithia_validation::values(1);
+    assert_eq!((*x_of(&values), values.size.h), (1, 4));
+}
+
+/// The sub-node `x` of any view of the other crate's type.
+fn x_of<V: PlotView>(view: &V) -> &V::X {
+    view.x()
 }

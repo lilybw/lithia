@@ -1,18 +1,19 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Types given derives by `types!(…)`, which put them on every struct, nested ones too: a field of another
-//! module's type that derives them too has them, one of a type that does not leaves the outer without them.
+//! Types given derives by `types!(…)`, which put them on the structs of the views they name, nested ones too: a
+//! derive for every view leaves out `Clone` and `Debug` where the views of handles have them, and the values'
+//! view derives what its fields' types have, another module's values included.
 
 use lithia::{SourceNode, node};
 
-lithia::types!(#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]);
+lithia::types!(#[derive(Clone, Debug)], Dto: #[derive(Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]);
 
-/// A module whose types derive what the outer module's do, and one of a type that derives nothing.
+/// A module whose values derive what the outer module's do, and one whose types derive nothing.
 pub mod parts {
     use lithia::node;
 
-    lithia::types!(#[derive(Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]);
+    lithia::types!(Dto: #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]);
 
     /// A named sub-graph with a nested one.
     pub fn part(weight: u16) -> Part {
@@ -31,6 +32,13 @@ pub mod parts {
             let bare: Bare = node!(pub b: u8 = 1);
             bare
         }
+
+        /// A sub-graph with a field of a type that derives nothing, whose values derive nothing either.
+        pub fn holder() -> Holder {
+            let bare: Bare = bare();
+            let holder: Holder = node!(pub a: u8 = 1, pub bare: bare);
+            holder
+        }
     }
 }
 
@@ -46,11 +54,4 @@ pub fn order(n: &SourceNode<u32>) -> Order {
         pub part: part,
     );
     order
-}
-
-/// A sub-graph with a field of a type that derives nothing: it derives all the same, and has none of them.
-pub fn holder() -> Holder {
-    let bare: parts::plain::Bare = parts::plain::bare();
-    let holder: Holder = node!(pub a: u8 = 1, pub bare: bare);
-    holder
 }

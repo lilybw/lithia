@@ -16,19 +16,34 @@ use toml::{Table, Value};
 #[cfg(test)]
 mod tests;
 
+/// One of the views `types!()` defines for a named sub-graph, `Pos`: the nodes, `Pos`, or `PosAccessor`,
+/// `PosSetter` or `PosDto`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum View {
+    /// The type that holds the nodes, `Pos`.
+    Own,
+    /// The read-only view, `PosAccessor`.
+    Accessor,
+    /// The set-only view, `PosSetter`.
+    Setter,
+    /// The values the nodes hold, `PosDto`.
+    Dto,
+}
+
 /// A crate of lithia's ecosystem: its package, and the attributes its dependents' generated types carry,
 /// as written inside `#[…]`, `$crate` standing for the path a dependent names it by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Member {
     /// Its package's name, as a dependency's `package = "…"` gives it.
     pub package: &'static str,
-    /// The attributes, as `derive($crate::Schema)`.
-    pub attributes: &'static [&'static str],
+    /// The attributes, each with the view it goes on or `None` for every view:
+    /// `(Some(View::Dto), "derive($crate::Schema)")`.
+    pub attributes: &'static [(Option<View>, &'static str)],
 }
 
-/// The crates of lithia's ecosystem: linbo, whose `Schema` each generated type derives, and lita.
+/// The crates of lithia's ecosystem: linbo, whose `Schema` each named type's values derive, and lita.
 pub const MEMBERS: &[Member] = &[
-    Member { package: "linbo", attributes: &["derive($crate::Schema)"] },
+    Member { package: "linbo", attributes: &[(Some(View::Dto), "derive($crate::Schema)")] },
     Member { package: "lita", attributes: &[] },
 ];
 
@@ -37,6 +52,7 @@ pub const MEMBERS: &[Member] = &[
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Attribute {
     package: &'static str,
+    view: Option<View>,
     text: String,
 }
 
@@ -44,6 +60,11 @@ impl Attribute {
     /// The package of the member that adds it, `linbo`.
     pub fn package(&self) -> &'static str {
         self.package
+    }
+
+    /// The view it goes on, `Some(View::Dto)`, or `None` for every view and an unnamed sub-graph's struct.
+    pub fn view(&self) -> Option<View> {
+        self.view
     }
 
     /// The attribute as written inside `#[…]`.
@@ -322,13 +343,13 @@ fn render(declared: Vec<Declared>) -> Vec<Attribute> {
             true => None,
             false => Some(any(whens.into_iter().flatten().collect())),
         };
-        for attribute in member.attributes {
+        for (view, attribute) in member.attributes {
             let text: String = attribute.replace("$crate", &path);
             let text: String = match &when {
                 Some(cfg) => format!("cfg_attr({cfg}, {text})"),
                 None => text,
             };
-            attributes.push(Attribute { package: member.package, text });
+            attributes.push(Attribute { package: member.package, view: *view, text });
         }
     }
     attributes

@@ -1,0 +1,23 @@
+error: `Values` names no view of the types lithia::types!() defines; label attributes `Own:`, `Accessor:`, `Setter:` or `Dto:`, or none for every view
+ --> tests/compile_errors/named_types/types_attributes_grammar.rs:8:20
+  |
+8 |     lithia::types!(Values: #[derive(Debug)]);
+  |                    ^^^^^^
+
+error: `Dto:` labels no attribute; write those of that view after it, as `Dto: #[derive(PartialEq)]`
+  --> tests/compile_errors/named_types/types_attributes_grammar.rs:12:36
+   |
+12 |     lithia::types!(#[doc(hidden)], Dto:);
+   |                                    ^^^
+
+error: lithia::types!() takes a comma before a label, which starts a group of attributes of its own, as `#[doc(hidden)], Dto: #[derive(PartialEq)]`
+  --> tests/compile_errors/named_types/types_attributes_grammar.rs:16:35
+   |
+16 |     lithia::types!(#[doc(hidden)] Dto: #[derive(Debug)]);
+   |                                   ^^^
+
+error: lithia::types!() takes only attributes, which it puts on every type it defines, as `#[doc(hidden)]`, or on one view's where a label names it, as `Dto: #[derive(PartialEq)]`; it reads the module it stands in
+  --> tests/compile_errors/named_types/types_attributes_grammar.rs:20:43
+   |
+20 |     lithia::types!(Dto: #[derive(Debug)], derive(Debug));
+   |                                           ^^^^^^

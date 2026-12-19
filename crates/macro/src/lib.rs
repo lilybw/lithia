@@ -23,7 +23,7 @@ mod types;
 #[proc_macro]
 pub fn node(input: TokenStream) -> TokenStream {
     let expanded = |input: node::NodeInput| -> syn::Result<proc_macro2::TokenStream> {
-        node::expand(input, call_naming, carried::compiled)
+        node::expand(input, call_naming, carried::compiled_local)
     };
     match syn::parse::<node::NodeInput>(input).and_then(expanded) {
         Ok(tokens) => tokens.into(),
@@ -46,13 +46,13 @@ fn call_naming(tokens: &str, leaf: bool) -> Result<lithia_parsing::Naming, lithi
     lithia_parsing::Naming::of_call(file.as_deref(), call.line(), call.column(), tokens)
 }
 
-/// Defines the types the `let`s of its module name, one per `let pos: Pos = node!(…)`, read from its file, each
-/// struct carrying the attributes given. `lithia::types!(#[derive(PartialEq)]); fn make() -> Pos { … }`
+/// Defines the types the `let`s of its module name, `Pos` and its views for `let pos: Pos = node!(…)`, read from its
+/// file, each carrying the attributes given for it. `lithia::types!(Dto: #[derive(PartialEq)]); fn make() -> Pos { … }`
 #[proc_macro]
 pub fn types(input: TokenStream) -> TokenStream {
     let call: proc_macro::Span = proc_macro::Span::call_site();
     let file: Option<std::path::PathBuf> = call.local_file();
-    types::expand(input.into(), file.as_deref(), &call.file(), call.line(), call.column(), carried::compiled()).into()
+    types::expand(input.into(), file.as_deref(), &call.file(), call.line(), call.column(), &carried::compiled()).into()
 }
 
 /// Runs `async fn main` as a lithia task, so its polls form batches and `flush()` is scoped to it.

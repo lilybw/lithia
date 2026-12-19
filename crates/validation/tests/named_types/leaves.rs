@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Leaves named by their `let`: each name is its handle's type, `Bar` a `SourceNode<u32>` and `Bar<Accessor>`
-//! and `Bar<Setter>` its views, the value's type read from a suffix, a cast, a typed closure, a typed `init`
-//! or a binding; fields given a cast or a named leaf.
+//! Leaves named by their `let`: each name is its handle's type, `Bar` a `SourceNode<u32>`, `BarAccessor` and
+//! `BarSetter` its views and `BarDto` its value, the value's type read from a suffix, a cast, a typed closure, a
+//! typed `init` or a binding; fields given a cast or a named leaf.
 
-use lithia::{Accessor, DerivedNode, Setter, SourceNode, node};
+use lithia::{DerivedNode, SourceNode, node};
 
 lithia::types!();
 
@@ -36,12 +36,12 @@ pub fn others(n: &SourceNode<u32>) -> (Arrowed, Initial, Fetched, Seen, Keyed, F
 }
 
 /// Reads a source leaf through its read-only view.
-pub fn read(bar: &Bar<Accessor>) -> u32 {
+pub fn read(bar: &BarAccessor) -> u32 {
     *bar.get()
 }
 
 /// Writes a source leaf through its set-only view.
-pub fn write(bar: &Bar<Setter>, value: u32) {
+pub fn write(bar: &BarSetter, value: u32) {
     bar.set(value);
 }
 

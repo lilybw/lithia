@@ -97,11 +97,11 @@ async fn main() {
     let _: Up = (*spelled::make().up.get()).clone();
     let count: Count = node!(0u32);
     count.set(1);
-    let _: (Count<Accessor>, SourceNode<u32>) = (count.accessor(), count.clone());
+    let _: (CountAccessor, SourceNode<u32>) = (count.accessor(), count.clone());
     let n: SourceNode<u32> = node!(3);
     let (fields, derived, later, source, fed): (forms::Fields, forms::Derived, forms::Later, forms::Source, forms::Fed) =
         forms::all(&n);
-    let view: forms::Fields<Accessor> = fields.accessor();
+    let view: forms::FieldsAccessor = fields.accessor();
     let _: (&Accessor<u32>, &DerivedNode<u32>, &Accessor<u32>) = (&view.w, &view.h, &view.r);
     let _: (&DerivedNode<u32>, &SourceNode<u32>, &SourceNode<u32>) = (&later.low, &source.low, &fed.low);
     let _ = derived;

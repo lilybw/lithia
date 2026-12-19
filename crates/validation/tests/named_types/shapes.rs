@@ -23,6 +23,11 @@ pub fn hidden(pos: &Pos) -> u32 {
     *pos.hidden.get()
 }
 
+/// A position's values, by a struct literal, which only this module can write: it sees the private field.
+pub fn values(x: u32) -> PosDto {
+    PosDto { x, y: x * 2, seen: x, hidden: 7 }
+}
+
 /// A label of this module, whose name a nested sub-graph's type takes too: `rect::Label`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Label(pub String);
