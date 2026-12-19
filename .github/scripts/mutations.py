@@ -819,8 +819,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N56", "An unnamed sub-graph's struct carrying the ecosystem's attributes of one view, as linbo's schema of the values",
         "crates/macro/src/carried.rs",
-        "        found.iter().filter(|attribute: &&lithia_ecosystem::Attribute| attribute.view().is_none()).cloned().collect();\n",
-        "        found.to_vec();\n",
+        "        .filter(|attribute: &&lithia_ecosystem::Attribute| attribute.view().is_none())\n",
+        "",
         "macro", "the_ecosystems_attributes_go_on_the_view_each_names",
     ),
     Mutation(

@@ -96,9 +96,12 @@ pub(crate) fn ecosystem(found: &[lithia_ecosystem::Attribute]) -> Carried {
 /// The ecosystem's attributes of those `found` that go on every view, which an unnamed sub-graph's struct carries:
 /// it stands for its own views too.
 pub(crate) fn every_view(found: &[lithia_ecosystem::Attribute]) -> TokenStream {
-    let every: Vec<lithia_ecosystem::Attribute> =
-        found.iter().filter(|attribute: &&lithia_ecosystem::Attribute| attribute.view().is_none()).cloned().collect();
-    ecosystem(&every).own
+    found
+        .iter()
+        .filter(|attribute: &&lithia_ecosystem::Attribute| attribute.view().is_none())
+        .filter_map(|attribute: &lithia_ecosystem::Attribute| attribute.as_str().parse::<TokenStream>().ok())
+        .map(|meta: TokenStream| quote!(#[#meta]))
+        .collect()
 }
 
 /// The ecosystem's attributes for the crate being compiled, which its `Cargo.toml` asks for, by view.
