@@ -42,5 +42,5 @@ async fn main() {
     assert_eq!(name_of(&typed), "MainTyped");
     assert_eq!(name_of(&inside()), "MainNode1");
     assert_eq!(Shop.open(&n), "ShopOpenTill");
-    assert_eq!(rect.names(), ["w", "h"]);
+    assert_eq!(rect.subtles(), ["w", "h"]);
 }

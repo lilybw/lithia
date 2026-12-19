@@ -19,6 +19,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 2, 3.7, 4.3 | `Generated::NAMES` is `Generated::SUBTLES`, and `names()` of a sub-graph, its views and a named type is `subtles()`, after lithia's word for a sub-node among its host-node's others, which §2 now defines | design review |
 | 4.3, 4.6, 13 | A `let` that names a type names each `node!` its value may end with, the branches of an `if`, the arms of a `match` and a block's value: they build one type, with one name and route, and must make one alike; where they differ, the later `node!` names both and the first difference. A named `let` over two branches was "cannot find type `Pos`" | design |
 | 4.3, 4.6, 13 | A type a `use` inside an enclosing function brings in is reported at `types!()` as one declared there is, "imported inside `fn make`", where it was rustc's "cannot find type" at `types!()`, the locals check passing it by | a test |
 | 4.3, 4.6 | A later field given an earlier field written `inner: node!(…)`, which holds a sub-graph, says that no other field can hold it and to bind the sub-graph by a named `let`, where it said to name the field by its `let`, which cannot be done; a field given `size.accessor()` of a named sub-graph says to give the sub-graph, where it said to write `DerivedNode<T>` | a test |

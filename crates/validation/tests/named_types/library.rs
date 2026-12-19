@@ -50,5 +50,5 @@ async fn another_crate_writes_named_types_their_views_and_nested_types() {
     assert_eq!(named(&plot), ("Plot", "lithia_validation/plot/plot"));
     assert_eq!(named(&plot.size), ("plot::Size", "lithia_validation/plot/plot/size"));
     assert_eq!(named(&plot.accessor()), named(&plot));
-    assert_eq!(plot.names(), ["x", "y", "hidden", "size"]);
+    assert_eq!(plot.subtles(), ["x", "y", "hidden", "size"]);
 }

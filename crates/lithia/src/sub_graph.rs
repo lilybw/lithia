@@ -132,8 +132,8 @@ pub trait Generated {
     const URL: &'static str;
     /// Where the call is written, `file:line:column`; it moves with the code, so it is for messages only.
     const SITE: &'static str;
-    /// The sub-nodes' names, in the order they are declared.
-    const NAMES: &'static [&'static str];
+    /// The names of the subtles, the sub-graph's sub-nodes, in the order they are declared.
+    const SUBTLES: &'static [&'static str];
 }
 
 /// A sub-graph tells what its struct does, so code generic over `Generated` takes a named sub-graph and
@@ -142,7 +142,7 @@ impl<N, F: Generated> Generated for SubGraph<N, F> {
     const NAME: &'static str = F::NAME;
     const URL: &'static str = F::URL;
     const SITE: &'static str = F::SITE;
-    const NAMES: &'static [&'static str] = F::NAMES;
+    const SUBTLES: &'static [&'static str] = F::SUBTLES;
 }
 
 /// Makes the sub-graph of `host` and its sub-nodes `subs`.
@@ -248,9 +248,9 @@ impl<N, F: Generated> SubGraph<N, F> {
         F::SITE
     }
 
-    /// The sub-nodes' names in the order they are declared, `Generated::NAMES`.
-    pub fn names(&self) -> &'static [&'static str] {
-        F::NAMES
+    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
+    pub fn subtles(&self) -> &'static [&'static str] {
+        F::SUBTLES
     }
 }
 

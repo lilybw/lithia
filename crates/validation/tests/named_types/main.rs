@@ -83,14 +83,14 @@ async fn a_named_type_tells_its_name_route_and_sub_nodes() {
     assert_eq!(pos.name(), "Pos");
     assert!(pos.url().ends_with("named_types::shapes/pos/pos"), "{}", pos.url());
     assert_eq!(route(&pos), pos.url());
-    assert_eq!(pos.names(), ["x", "y", "seen", "hidden"]);
+    assert_eq!(pos.subtles(), ["x", "y", "seen", "hidden"]);
     assert!(pos.site().contains("shapes.rs:"), "{}", pos.site());
     let view: Pos<Accessor> = pos.accessor();
-    assert_eq!((view.name(), pos.setter().names().len()), ("Pos", 4));
+    assert_eq!((view.name(), pos.setter().subtles().len()), ("Pos", 4));
 
     let rect: Rect = shapes::rect();
     lithia::flush().await;
-    assert_eq!(rect.names(), ["w", "size", "label"]);
+    assert_eq!(rect.subtles(), ["w", "size", "label"]);
     assert_eq!((rect.size.name(), rect.label.name()), ("rect::Size", "rect::Label"));
     assert!(rect.size.url().ends_with("shapes/rect/rect/size"), "{}", rect.size.url());
     assert_eq!(
@@ -143,7 +143,7 @@ async fn a_field_given_by_name_holds_the_handle_and_type_its_binding_says() {
     let (seen, again): (&Accessor<u32>, &Accessor<u32>) = (&joined.seen, &joined.again);
     assert_eq!((*start.get(), *doubled.get(), *twice.get(), *read.get()), (2, 4, 4, 2));
     assert_eq!((*five.get(), *size.h.get(), *tripled.get(), *seen.get(), *again.get()), (5, 4, 6, 2, 2));
-    assert_eq!(joined.names(), ["start", "doubled", "twice", "read", "five", "size", "tripled", "seen", "again"]);
+    assert_eq!(joined.subtles(), ["start", "doubled", "twice", "read", "five", "size", "tripled", "seen", "again"]);
     // A named sub-graph held by name is its own type in the views too.
     let view: inferred::Joined<Accessor> = joined.accessor();
     let w: &Accessor<u8> = &view.size.w;
