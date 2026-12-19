@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::Ref;
 use crate::changes::Changes;
 use crate::context::{self, ClosureCreations, ClosureGuard};
-use crate::graph::ids::Stamp;
+use crate::graph::ids::{NodeId, Stamp};
 use crate::graph::node::{Header, NodeRef, TypedNodeRef};
 use crate::graph::outputs::OutputCell;
 use crate::handles::NodeHandle;
@@ -36,6 +36,14 @@ impl<K: NodeValue> Place<K> {
         match self {
             Place::Node(node) => &node.header,
             Place::Output(host, _) => host.header(),
+        }
+    }
+
+    /// Its identity: the node's, or the output's own, since an output is a node to whoever uses it (spec §3.7 rule 1).
+    pub(crate) fn id(&self) -> NodeId {
+        match self {
+            Place::Node(node) => node.header.id,
+            Place::Output(_, cell) => cell.id,
         }
     }
 

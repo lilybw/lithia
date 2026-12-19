@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use futures_core::Stream;
+use futures_core::stream::FusedStream;
 use tokio_stream::wrappers::WatchStream;
 
 use crate::graph::node::{ChangeSender, ChangeSeq, Header, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef};
@@ -113,6 +114,13 @@ impl<K: NodeValue> Stream for Changes<K> {
                 Poll::Ready(value)
             }
         }
+    }
+}
+
+/// Ended once it has returned `None`, so `select!` can poll it without `fuse()` (spec §3.6).
+impl<K: NodeValue> FusedStream for Changes<K> {
+    fn is_terminated(&self) -> bool {
+        self.inner.is_none()
     }
 }
 

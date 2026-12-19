@@ -11,7 +11,7 @@ use crate::access::sub_nodes::SubNodeSet;
 use crate::changes::Changes;
 use crate::context::{self, ClosureCreations, ClosureGuard};
 use crate::expand::capture::SharedLease;
-use crate::graph::ids::Stamp;
+use crate::graph::ids::{NodeId, Stamp};
 use crate::graph::node::{Commit, Displaced, Header, Kind, Node, NodeRef};
 use crate::place::Place;
 use crate::sync::MutexGuard;
@@ -300,7 +300,7 @@ macro_rules! readable {
         impl<K: NodeValue> fmt::Debug for $ty<K> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.debug_struct(stringify!($ty))
-                    .field("id", &self.node.header().id)
+                    .field("id", &self.node.id())
                     .field("creator", &self.node.header().creator)
                     .field("status", &self.node.handle().status())
                     .field("site", &format_args!("{}", self.node.header().site))
@@ -462,9 +462,18 @@ kind_of!(Accessor, false);
 
 macro_rules! handle_id {
     ($ty:ident) => {
+        impl<K: NodeValue> $ty<K> {
+            /// The node's identity, the same through every handle and view of it; an output has its own (spec §5.1).
+            /// `assert_eq!(count.accessor().id(), count.id());`
+            pub fn id(&self) -> NodeId {
+                self.node.id()
+            }
+        }
+
+        /// A probe compares by `id()`, so two outputs of one host-node are two inputs (spec §4.7).
         impl<K: NodeValue> crate::expand::keyed::HandleId for $ty<K> {
-            fn __lithia_node_id(&self) -> crate::graph::ids::NodeId {
-                self.node.header().id
+            fn __lithia_node_id(&self) -> NodeId {
+                self.node.id()
             }
         }
     };
@@ -528,7 +537,7 @@ impl<K: NodeValue> Setter<K> {
 impl<K: NodeValue> fmt::Debug for Setter<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Setter")
-            .field("id", &self.node.header().id)
+            .field("id", &self.node.id())
             .field("site", &format_args!("{}", self.node.header().site))
             .finish()
     }
@@ -650,6 +659,44 @@ impl<K: NodeValue> DerivedNode<K> {
         let erased: NodeRef = self.node.erased();
         crate::lifetime::support::scope(&erased);
         self
+    }
+}
+
+// A view from the handle that grants it, by value or by reference, as its `accessor()` or `setter()` makes
+// it (spec §3.3). Written out, so a compile error lists them as they are.
+impl<K: NodeValue> From<SourceNode<K>> for Accessor<K> {
+    fn from(node: SourceNode<K>) -> Accessor<K> {
+        node.accessor()
+    }
+}
+
+impl<K: NodeValue> From<&SourceNode<K>> for Accessor<K> {
+    fn from(node: &SourceNode<K>) -> Accessor<K> {
+        node.accessor()
+    }
+}
+
+impl<K: NodeValue> From<DerivedNode<K>> for Accessor<K> {
+    fn from(node: DerivedNode<K>) -> Accessor<K> {
+        node.accessor()
+    }
+}
+
+impl<K: NodeValue> From<&DerivedNode<K>> for Accessor<K> {
+    fn from(node: &DerivedNode<K>) -> Accessor<K> {
+        node.accessor()
+    }
+}
+
+impl<K: NodeValue> From<SourceNode<K>> for Setter<K> {
+    fn from(node: SourceNode<K>) -> Setter<K> {
+        node.setter()
+    }
+}
+
+impl<K: NodeValue> From<&SourceNode<K>> for Setter<K> {
+    fn from(node: &SourceNode<K>) -> Setter<K> {
+        node.setter()
     }
 }
 
