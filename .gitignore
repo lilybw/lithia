@@ -11,3 +11,5 @@
 __pycache__/
 # Models tlc.py writes for one depth-bounded run and deletes after it.
 docs/tla/models/Shallow_*
+# The Solid runner's packages, which npm installs from crates/compare/solid/package-lock.json.
+/crates/compare/solid/node_modules

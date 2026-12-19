@@ -3,7 +3,7 @@
 
 # Comparison results
 
-`crates/compare` runs the same cases on lithia, Leptos, Dioxus and Sycamore. Each folder here holds one machine's results, written by `.github/scripts/compare_local.py` and named after the machine; the GitHub-hosted runners' results are written after every release to [`github-runner` on the `stats` branch](https://github.com/lilybw/lithia/blob/stats/docs/comparative/github-runner/README.md). Everything below was detected by the runs themselves.
+`crates/compare` runs the same cases on lithia, Leptos, Dioxus and Sycamore, and `crates/compare/solid` on Solid 2.0 under Node, wherever Node is installed. Each folder here holds one machine's results, written by `.github/scripts/compare_local.py` and named after the machine; the GitHub-hosted runners' results are written after every release to [`github-runner` on the `stats` branch](https://github.com/lilybw/lithia/blob/stats/docs/comparative/github-runner/README.md). Everything below was detected by the runs themselves.
 
 | set | machine | system | compiler and allocator | commit | date | results |
 |---|---|---|---|---|---|---|
