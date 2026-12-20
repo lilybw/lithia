@@ -43,7 +43,7 @@ impl<K: NodeValue> Leaf<K> {
 
 /// A host-node's handle whose node a sub-graph's `node` scopes: a `SourceNode` or a `DerivedNode` (spec §10.2).
 #[doc(hidden)]
-pub trait Scope {
+pub trait ScopeByHandles {
     /// Marks the node to live by its handles alone.
     fn __lithia_scope(&self);
 }
@@ -57,13 +57,13 @@ pub trait Update: Writable {
     fn __lithia_ghost_write(&self) -> !;
 }
 
-impl<K: NodeValue> Scope for SourceNode<K> {
+impl<K: NodeValue> ScopeByHandles for SourceNode<K> {
     fn __lithia_scope(&self) {
         crate::engine::lifetime::support::edges::scope(&self.place().erased());
     }
 }
 
-impl<K: NodeValue> Scope for DerivedNode<K> {
+impl<K: NodeValue> ScopeByHandles for DerivedNode<K> {
     fn __lithia_scope(&self) {
         crate::engine::lifetime::support::edges::scope(&self.place().erased());
     }
@@ -373,7 +373,7 @@ where
 
 impl<T: HasNode> NodeOf<T>
 where
-    T::Inner: Scope,
+    T::Inner: ScopeByHandles,
 {
     /// Lets the host-node live by its handles alone, its sub-nodes' included, for every holder and for good
     /// (spec §10.2). `let rect = node!(w: 2u32, h: 3u32); rect.node.scoped();`

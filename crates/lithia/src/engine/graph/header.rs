@@ -18,7 +18,7 @@ use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{ChangeSender, ChangeSeq, Children, NodeRef, Parents, WeakNodeRef};
 use crate::engine::graph::sched::{Sched, SchedGuard};
 use crate::engine::graph::scope::Scope;
-use crate::engine::graph::sub_nodes::{SubNodeStamps, SubNodes};
+use crate::engine::graph::sub_nodes::{SubNodeRecord, SubNodeStamps};
 use crate::engine::lifetime::handles::SharedLease;
 use crate::{Failure, Site};
 
@@ -81,7 +81,7 @@ pub(crate) struct Header {
     /// some of them share (spec §7.6).
     pub(crate) stamps: Arc<crate::engine::graph::sub_nodes::SubNodeStamps>,
     /// The stamps it reads of its parents and a host-node's outputs, if it has either (spec §3.7, §7.6).
-    pub(crate) sub_nodes: Option<Box<crate::engine::graph::sub_nodes::SubNodes>>,
+    pub(crate) sub_nodes: Option<Box<crate::engine::graph::sub_nodes::SubNodeRecord>>,
     /// Nodes this node's body may write.
     pub(crate) targets: Box<[WeakNodeRef]>,
     /// The identity it writes under in writer sets: its id, or for a node created in a run, its
@@ -210,7 +210,7 @@ pub(crate) struct HeaderInit {
     pub(crate) value_type: TypeId,
     pub(crate) shape: Shape,
     pub(crate) stamps: Arc<SubNodeStamps>,
-    pub(crate) sub_nodes: Option<Box<SubNodes>>,
+    pub(crate) sub_nodes: Option<Box<SubNodeRecord>>,
     pub(crate) parents: Parents,
     pub(crate) parent_ids: Box<[NodeId]>,
     pub(crate) targets: Box<[WeakNodeRef]>,

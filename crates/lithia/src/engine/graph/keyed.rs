@@ -17,7 +17,7 @@ use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::{own_value, sub_node_of};
 use crate::engine::graph::sched::Sched;
-use crate::engine::graph::sub_nodes::{Read, SubNodeStamps, SubNodes, WHOLE};
+use crate::engine::graph::sub_nodes::{Read, SubNodeRecord, SubNodeStamps, WHOLE};
 
 /// A key's hash, mixed with its site's address; equal keys at one site hash alike.
 pub(crate) type KeyHash = u64;
@@ -299,7 +299,7 @@ pub(crate) fn read_masks<'a>(
 /// Whether `header` reads of each of its parents what `masks` name: a node that would read other sub-nodes of one
 /// is never reclaimed, as its parents' subscriber entries hold what it reads (spec §10.1, Keyed nodes).
 pub(crate) fn same_reads(header: &Header, masks: &ReadMasks<'_>) -> bool {
-    let reads: &[Option<Read>] = header.sub_nodes.as_deref().map_or(&[], |sub_nodes: &SubNodes| &sub_nodes.reads);
+    let reads: &[Option<Read>] = header.sub_nodes.as_deref().map_or(&[], |sub_nodes: &SubNodeRecord| &sub_nodes.reads);
     reads.len() == masks.len()
         && reads.iter().zip(masks).all(|(read, mask): (&Option<Read>, &ParentRead<'_>)| {
             read.as_ref().map(|read: &Read| read.mask) == mask.map(|(mask, _): (SubNodeSet, &Arc<SubNodeStamps>)| mask)

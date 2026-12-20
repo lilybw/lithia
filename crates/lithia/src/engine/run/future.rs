@@ -450,7 +450,7 @@ impl<K: NodeValue> Node<K> {
     ) {
         let header: &Header = &self.header;
         let mut displaced: Displaced<K> = Displaced::default();
-        let mut left: crate::engine::graph::outputs::Displaced = Vec::new();
+        let mut left: crate::engine::graph::outputs::DisplacedOutputs = Vec::new();
         let mut superseded: Option<crate::engine::graph::outputs::Emits> = None;
         {
             let _write: MutexGuard<'_, ()> = header.write.lock();

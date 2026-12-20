@@ -34,12 +34,12 @@ pub struct Changes<K: NodeValue> {
 enum Watched<K: NodeValue> {
     Node(WeakTypedNodeRef<K>),
     Output(WeakNodeRef, std::sync::Weak<OutputCell<K>>),
-    Told(Told<K>),
+    Told(ToldWatch<K>),
 }
 
 /// A node's state or error, watched: read by `read` of the node and the output named, and changed whenever the stamp
 /// of `part` moves; the stamp last yielded, if any.
-struct Told<K> {
+struct ToldWatch<K> {
     node: WeakNodeRef,
     output: Option<u32>,
     part: Part,
@@ -85,7 +85,7 @@ impl<K: NodeValue> Watched<K> {
     }
 }
 
-impl<K: NodeValue> Told<K> {
+impl<K: NodeValue> ToldWatch<K> {
     fn value(&mut self) -> Found<K> {
         let Some(node) = self.node.upgrade() else { return Found::End };
         let stamp: SubNode = if self.part == Part::Error { SubNode::ERROR } else { SubNode::STATE };
@@ -142,8 +142,13 @@ impl<K: NodeValue> Changes<K> {
             let mut slot: crate::engine::sync::MutexGuard<'_, Option<ChangeSender>> = header.stamps.watchers.lock();
             slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()
         });
-        let told: Told<K> =
-            Told { node: std::sync::Arc::downgrade(&handle.0), output: handle.1, part: handle.2, read, last: None };
+        let told: ToldWatch<K> = ToldWatch {
+            node: std::sync::Arc::downgrade(&handle.0),
+            output: handle.1,
+            part: handle.2,
+            read,
+            last: None,
+        };
         Changes { watched: Watched::Told(told), inner: receiver.map(WatchStream::new) }
     }
 

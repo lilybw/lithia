@@ -357,7 +357,7 @@ impl<K: NodeValue> Node<K> {
         commit: Commit<'_>,
         equals: Option<&Equals<K>>,
         displaced: &mut Displaced<K>,
-        left: &mut crate::engine::graph::outputs::Displaced,
+        left: &mut crate::engine::graph::outputs::DisplacedOutputs,
     ) -> Option<Stamp> {
         let header: &Header = &self.header;
         let outputs: &[Arc<dyn AnyOutput>] = header.outputs();

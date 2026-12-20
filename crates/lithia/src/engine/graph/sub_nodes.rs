@@ -15,7 +15,7 @@ use std::sync::atomic::Ordering;
 
 /// The stamps a node reads of its parents, and a host-node's outputs, boxed apart from its header so a node with
 /// neither pays one pointer there.
-pub(crate) struct SubNodes {
+pub(crate) struct SubNodeRecord {
     /// By parent index: the sub-nodes read of a parent with sub-nodes; one parent's inline.
     pub(crate) reads: Reads,
     /// A host-node's outputs, sub-nodes 1 and up of its value; empty for any other node (spec §3.7, §7.6).
@@ -31,10 +31,10 @@ pub(crate) struct Read {
     pub(crate) versions: Arc<SubNodeStamps>,
 }
 
-impl SubNodes {
+impl SubNodeRecord {
     /// The box for a node with `reads` or `outputs`, or none when it has neither: a source without outputs.
-    pub(crate) fn boxed(reads: Reads, outputs: Outputs) -> Option<Box<SubNodes>> {
-        (reads.iter().any(Option::is_some) || !outputs.is_empty()).then(|| Box::new(SubNodes { reads, outputs }))
+    pub(crate) fn boxed(reads: Reads, outputs: Outputs) -> Option<Box<SubNodeRecord>> {
+        (reads.iter().any(Option::is_some) || !outputs.is_empty()).then(|| Box::new(SubNodeRecord { reads, outputs }))
     }
 
     /// The change a release carrying `carry` from the parent at `index` hands this node, last run at
@@ -252,7 +252,7 @@ mod tests {
     fn a_release_hands_a_reader_only_changes_of_its_sub_nodes() {
         let versions: Arc<SubNodeStamps> = SubNodeStamps::new(2, false);
         let read: Read = Read { mask: SubNode::value(1).into(), versions: versions.clone() };
-        let sub_nodes: SubNodes = SubNodes { reads: smallvec::smallvec![Some(read)], outputs: Box::new([]) };
+        let sub_nodes: SubNodeRecord = SubNodeRecord { reads: smallvec::smallvec![Some(read)], outputs: Box::new([]) };
         let (one, two, three): (Stamp, Stamp, Stamp) = (
             crate::engine::graph::ids::stamp(),
             crate::engine::graph::ids::stamp(),
@@ -274,9 +274,9 @@ mod tests {
     #[test]
     fn only_a_node_that_reads_a_parent_or_has_outputs_has_a_box() {
         // A source without outputs reads nothing; a child keeps a read of each parent.
-        assert!(SubNodes::boxed(smallvec::smallvec![], Box::new([])).is_none());
+        assert!(SubNodeRecord::boxed(smallvec::smallvec![], Box::new([])).is_none());
         let read: Read = Read { mask: WHOLE, versions: SubNodeStamps::plain(false) };
-        assert!(SubNodes::boxed(smallvec::smallvec![Some(read)], Box::new([])).is_some());
+        assert!(SubNodeRecord::boxed(smallvec::smallvec![Some(read)], Box::new([])).is_some());
     }
 
     #[test]
@@ -297,7 +297,7 @@ mod tests {
         // settles the reader's children, so only a change strictly older than the release is dropped.
         let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
         let read: Read = Read { mask: SubNode::value(0).into(), versions: versions.clone() };
-        let sub_nodes: SubNodes = SubNodes { reads: smallvec::smallvec![Some(read)], outputs: Box::new([]) };
+        let sub_nodes: SubNodeRecord = SubNodeRecord { reads: smallvec::smallvec![Some(read)], outputs: Box::new([]) };
         let (one, two): (Stamp, Stamp) = (crate::engine::graph::ids::stamp(), crate::engine::graph::ids::stamp());
         versions.set(SubNode::value(0).into(), one);
         assert_eq!(sub_nodes.stamp_for(0, one, one), one);

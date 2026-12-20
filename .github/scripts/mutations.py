@@ -388,8 +388,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P3", "A sub-node reader recovering from its parents' failure rerunning for a change of a sub-node it does not read",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "            sub_nodes.map_or(changed, |sub_nodes: &SubNodes| sub_nodes.stamp_for(index, changed, ran_at)) > ran_at\n",
-        "            sub_nodes.map_or(changed, |_: &SubNodes| changed) > ran_at\n",
+        "            sub_nodes.map_or(changed, |sub_nodes: &SubNodeRecord| sub_nodes.stamp_for(index, changed, ran_at)) > ran_at\n",
+        "            sub_nodes.map_or(changed, |_: &SubNodeRecord| changed) > ran_at\n",
         "edge", "a_recovered_child_ignores_changes_to_sub_nodes_it_does_not_read",
     ),
     Mutation(

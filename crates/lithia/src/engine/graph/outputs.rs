@@ -22,10 +22,10 @@ use crate::engine::word::ValueCell;
 pub(crate) type AnyValue = Arc<dyn Any + Send + Sync>;
 
 /// Values an item's outputs displaced, by output index, dropped once the write lock is released.
-pub(crate) type Displaced = Vec<(u32, AnyValue)>;
+pub(crate) type DisplacedOutputs = Vec<(u32, AnyValue)>;
 
 /// Drops what `outputs` displaced, off the protocol where a drop may run user code (spec §10.3).
-pub(crate) fn release(outputs: &[Arc<dyn AnyOutput>], displaced: Displaced, runtime: Option<&Handle>) {
+pub(crate) fn release(outputs: &[Arc<dyn AnyOutput>], displaced: DisplacedOutputs, runtime: Option<&Handle>) {
     for (index, value) in displaced {
         if let Some(cell) = outputs.get(index as usize) {
             cell.drop_displaced(value, runtime);
@@ -157,7 +157,7 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     fn as_any(&self) -> &(dyn Any + Send + Sync);
     /// Lands an emitted value, stamped with `stamp` before any reader can see it; the stamp, or none if
     /// it changed nothing. The value it displaced, or the emitted one when equal, goes to `displaced`.
-    fn land_any(&self, value: AnyValue, displaced: &mut Displaced, stamp: &dyn Fn() -> Stamp) -> Option<Stamp>;
+    fn land_any(&self, value: AnyValue, displaced: &mut DisplacedOutputs, stamp: &dyn Fn() -> Stamp) -> Option<Stamp>;
     /// Drops a value `land_any` displaced, off the protocol where its drop may run user code.
     fn drop_displaced(&self, value: AnyValue, runtime: Option<&Handle>);
     /// Lands the value a creation run emitted, or the output's init when it emitted none.
@@ -181,7 +181,7 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         self
     }
 
-    fn land_any(&self, value: AnyValue, displaced: &mut Displaced, stamp: &dyn Fn() -> Stamp) -> Option<Stamp> {
+    fn land_any(&self, value: AnyValue, displaced: &mut DisplacedOutputs, stamp: &dyn Fn() -> Stamp) -> Option<Stamp> {
         // The emit's box is the output's from now on: it is not unwrapped and boxed again.
         let value: Arc<T> = match value.downcast::<T>() {
             Ok(value) => value,

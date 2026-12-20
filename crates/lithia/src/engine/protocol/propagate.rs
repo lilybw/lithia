@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::State;
-use crate::engine::graph::sub_nodes::SubNodes;
+use crate::engine::graph::sub_nodes::SubNodeRecord;
 
 /// Failures of a node's parents that fail it in turn.
 pub(super) type Causes = Vec<Arc<Failure>>;
@@ -212,11 +212,11 @@ fn disposed(header: &Header, site: &'static Site) -> Arc<Failure> {
 /// `ran_at`, the start of the node's last run (spec §7.6).
 pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
     let parents: MutexGuard<'_, Option<Parents>> = node.header().parents.lock();
-    let sub_nodes: Option<&SubNodes> = node.header().sub_nodes.as_deref();
+    let sub_nodes: Option<&SubNodeRecord> = node.header().sub_nodes.as_deref();
     parents.as_ref().is_some_and(|list: &Parents| {
         list.iter().enumerate().any(|(index, parent): (usize, &NodeRef)| {
             let changed: Stamp = parent.header().changed_or_told();
-            sub_nodes.map_or(changed, |sub_nodes: &SubNodes| sub_nodes.stamp_for(index, changed, ran_at)) > ran_at
+            sub_nodes.map_or(changed, |sub_nodes: &SubNodeRecord| sub_nodes.stamp_for(index, changed, ran_at)) > ran_at
         })
     })
 }

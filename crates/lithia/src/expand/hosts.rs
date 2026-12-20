@@ -10,7 +10,7 @@ use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
 use crate::api::options::{Options, PickEquals};
 use crate::engine::graph::header::Kind;
 use crate::engine::graph::node::{Body, BoxFut, NodeRef};
-use crate::engine::graph::outputs::{Displaced, Emits, OutputCell, Outputs, typed_cell};
+use crate::engine::graph::outputs::{DisplacedOutputs, Emits, OutputCell, Outputs, typed_cell};
 use crate::engine::graph::place::Place;
 use crate::engine::run::emit::Sink;
 use crate::expand::capture::Captured;
@@ -102,7 +102,7 @@ fn source_host_node<K: NodeValue>(
     options: Options<K>,
     implicit: PickEquals<K>,
 ) -> SourceNode<K> {
-    let mut displaced: Displaced = Vec::new();
+    let mut displaced: DisplacedOutputs = Vec::new();
     for emit in emits {
         if let Some(cell) = outputs.get(emit.index as usize) {
             // Before the node exists, so no reader can see it yet and no stamp is due.

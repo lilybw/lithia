@@ -82,7 +82,7 @@ pub(super) enum Claim {
     Older(Arc<Trial>),
 }
 
-pub(super) enum Outcome {
+pub(super) enum TrialOutcome {
     /// Done; flagged if an increment cut its let-go short, so its candidates are candidates again.
     Done { flagged: bool },
     /// A claimed creator let go of edges the trial counted: walk again.
@@ -107,13 +107,13 @@ pub(crate) fn trials(candidates: Vec<NodeRef>) {
             break;
         }
         let trial: Arc<Trial> = Arc::new(Trial::new());
-        let outcome: Outcome = attempt(&trial, &roots);
+        let outcome: TrialOutcome = attempt(&trial, &roots);
         let handed: Vec<NodeRef> = trial.handed.lock().take().unwrap_or_default();
         pending.extend(handed);
         match outcome {
-            Outcome::Done { flagged: false } => {}
-            Outcome::Done { flagged: true } | Outcome::Again => pending.extend(roots),
-            Outcome::Stopped(older) => {
+            TrialOutcome::Done { flagged: false } => {}
+            TrialOutcome::Done { flagged: true } | TrialOutcome::Again => pending.extend(roots),
+            TrialOutcome::Stopped(older) => {
                 let mut taken: crate::engine::sync::MutexGuard<'_, Option<Vec<NodeRef>>> = older.handed.lock();
                 match taken.as_mut() {
                     Some(list) => list.extend(roots),
@@ -155,7 +155,7 @@ pub(super) fn needs_trial(node: &NodeRef) -> bool {
 
 /// One trial from `roots`: claims the supported looped nodes they reach, subtracts the edges between
 /// them, keeps what is still counted from outside and what that reaches, and lets go of the rest.
-pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> Outcome {
+pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> TrialOutcome {
     let mut members: Vec<Member> = Vec::new();
     let mut index: HashMap<NodeId, usize> = HashMap::new();
     let mut stack: Vec<NodeRef> = roots.to_vec();
@@ -169,7 +169,7 @@ pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> Outcome {
             Claim::Older(older) => {
                 release(trial, &members);
                 crate::engine::diag::trial(roots.len(), members.len(), 0, true);
-                return Outcome::Stopped(older);
+                return TrialOutcome::Stopped(older);
             }
             Claim::Took(member) => {
                 for after in &member.out {
@@ -198,7 +198,7 @@ pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> Outcome {
     if trial.dirty.load(Ordering::SeqCst) {
         release(trial, &members);
         crate::engine::diag::trial(roots.len(), members.len(), 0, false);
-        return Outcome::Again;
+        return TrialOutcome::Again;
     }
     let mut reached: Vec<(NodeRef, bool)> = Vec::new();
     let mut let_go: usize = 0;
@@ -225,7 +225,7 @@ pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> Outcome {
     release(trial, &members);
     let flagged: bool = trial.flagged.load(Ordering::SeqCst);
     crate::engine::diag::trial(roots.len(), members.len(), let_go, false);
-    Outcome::Done { flagged }
+    TrialOutcome::Done { flagged }
 }
 
 /// Marks kept everything a kept member reaches among the members.

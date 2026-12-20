@@ -32,17 +32,17 @@ pub struct Site {
     /// `app::store::make_store@todos`.
     pub path: &'static str,
     /// Nodes from this site that support holds, for the pile-up warning (spec §12).
-    pub(crate) held: &'static dyn Held,
+    pub(crate) held: &'static dyn SiteCount,
 }
 
 /// Reaches a site's count. A `Site` holds it as `dyn`, so a map keyed by sites shows clippy no atomic
 /// inside its key, which `mutable_key_type` would flag though equality and hashing never read it.
-pub(crate) trait Held: Sync {
+pub(crate) trait SiteCount: Sync {
     #[allow(clippy::disallowed_types)]
     fn count(&self) -> &std::sync::atomic::AtomicUsize;
 }
 
-impl Held for SiteCounter {
+impl SiteCount for SiteCounter {
     #[allow(clippy::disallowed_types)]
     fn count(&self) -> &std::sync::atomic::AtomicUsize {
         &self.0

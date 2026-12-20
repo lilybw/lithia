@@ -24,7 +24,7 @@ use crate::engine::graph::node::{Body, BodySlot, BoxFut, Code, Node, NodeRef, Pa
 use crate::engine::graph::outputs::Outputs;
 use crate::engine::graph::sched::SchedGuard;
 use crate::engine::graph::scope::Scope;
-use crate::engine::graph::sub_nodes::{Read, Reads, SubNodeStamps, SubNodes};
+use crate::engine::graph::sub_nodes::{Read, Reads, SubNodeRecord, SubNodeStamps};
 use crate::engine::lifetime::handles::{HandleCount, SharedLease};
 use crate::engine::lifetime::support;
 use crate::engine::protocol::batch;
@@ -109,7 +109,7 @@ pub(super) fn new_node<K: NodeValue>(
         None
     };
     let sync_body: bool = matches!(body, Some(Body::Sync(_)));
-    let (stamps, sub_nodes): (Arc<SubNodeStamps>, Option<Box<SubNodes>>) =
+    let (stamps, sub_nodes): (Arc<SubNodeStamps>, Option<Box<SubNodeRecord>>) =
         stamps_of(kind, masks, outputs, options.sub_nodes);
     let owned: Parents = parents.iter().map(|p: &&NodeRef| (*p).clone()).collect();
     let chain_root: ChainRoot = ChainRoot::of(&owned, options.shape.whole_batches());
@@ -241,7 +241,7 @@ fn stamps_of(
     masks: ReadMasks<'_>,
     outputs: Outputs,
     sub_nodes: Option<u8>,
-) -> (Arc<SubNodeStamps>, Option<Box<SubNodes>>) {
+) -> (Arc<SubNodeStamps>, Option<Box<SubNodeRecord>>) {
     let reads: Reads = masks
         .into_iter()
         .map(|read: ParentRead<'_>| -> Option<Read> {
@@ -255,7 +255,7 @@ fn stamps_of(
         Some(count) => SubNodeStamps::new(count, starts_pending),
         None => SubNodeStamps::plain(starts_pending),
     };
-    (stamps, SubNodes::boxed(reads, outputs))
+    (stamps, SubNodeRecord::boxed(reads, outputs))
 }
 
 /// The distinct nodes a new node's captures may write: its targets (spec §7.4).

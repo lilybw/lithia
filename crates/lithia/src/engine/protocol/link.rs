@@ -84,7 +84,7 @@ fn with_readers(sched: &mut Sched, waves: Vec<Wave>) -> Vec<(Wave, Children)> {
 fn reads_of(child: &Header, parent: NodeId) -> SubNodeSet {
     let read: Option<&crate::engine::graph::sub_nodes::Read> =
         child.sub_nodes.as_deref().zip(child.parent_index(parent)).and_then(
-            |(sub_nodes, index): (&crate::engine::graph::sub_nodes::SubNodes, usize)| {
+            |(sub_nodes, index): (&crate::engine::graph::sub_nodes::SubNodeRecord, usize)| {
                 sub_nodes.reads.get(index)?.as_ref()
             },
         );
