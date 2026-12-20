@@ -8,8 +8,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{Header, NodeRef, Parents, SchedGuard, WeakNodeRef};
+use crate::engine::graph::node::{NodeRef, Parents, WeakNodeRef};
+use crate::engine::graph::sched::SchedGuard;
 use crate::engine::lifetime::support::OWED_FALL;
 use crate::engine::lifetime::support::counts::{
     Change, apply, count, flags_of, hold, is_anchor, looped, settle_later, settle_now,

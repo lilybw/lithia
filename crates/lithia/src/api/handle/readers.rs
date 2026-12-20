@@ -14,8 +14,8 @@ use futures_core::stream::FusedStream;
 
 use crate::api::handle::changes::Changes;
 use crate::api::handle::{NodeHandle, Part, Readable};
+use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::Kind;
 use crate::engine::lifetime::handles::{HandleCount, drop_ref, new_ref, record_field, take_moved};
 use crate::{Failure, Ghosted, Ref, State};
 

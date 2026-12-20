@@ -17,10 +17,11 @@ use crate::NodeValue;
 use crate::api::site::SiteKey;
 use crate::engine::context::{self, Frame, Target};
 use crate::engine::graph::epoch::Tokens;
+use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{Atomic, NodeId, RunId, Stamp};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{
-    AsyncFn, Body, BoxFut, Code, Commit, Displaced, GenFn, Header, Node, NodeRef, SyncFn, WeakNodeRef,
+    AsyncFn, Body, BoxFut, Code, Commit, Displaced, GenFn, Node, NodeRef, SyncFn, WeakNodeRef,
 };
 use crate::engine::graph::scope::Scope;
 use crate::engine::protocol::batch::Batch;

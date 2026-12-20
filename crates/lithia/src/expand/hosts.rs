@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
 use crate::api::options::{Options, PickEquals};
-use crate::engine::graph::node::{Body, BoxFut, Kind, NodeRef};
+use crate::engine::graph::header::Kind;
+use crate::engine::graph::node::{Body, BoxFut, NodeRef};
 use crate::engine::graph::outputs::{Displaced, Emits, OutputCell, Outputs, typed_cell};
 use crate::engine::graph::place::Place;
 use crate::engine::run::emit::Sink;

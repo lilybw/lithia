@@ -7,7 +7,11 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::engine::graph::node::{Header, LetGo, NodeRef, SchedGuard, WeakNodeRef};
+use crate::engine::graph::header::Header;
+
+use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+
+use crate::engine::graph::sched::{LetGo, SchedGuard};
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::counts::{add, flags_of, settle_later};
 use crate::engine::lifetime::support::flags::{

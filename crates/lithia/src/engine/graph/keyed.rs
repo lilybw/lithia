@@ -12,9 +12,11 @@ use std::sync::Arc;
 use crate::Site;
 use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::handle::{NodeHandle, Part};
+use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{Header, NodeRef, Sched, WeakNodeRef};
+use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::{own_value, sub_node_of};
+use crate::engine::graph::sched::Sched;
 use crate::engine::graph::sub_nodes::{Read, SubNodeStamps, SubNodes, WHOLE};
 
 /// A key's hash, mixed with its site's address; equal keys at one site hash alike.

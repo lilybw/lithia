@@ -4,7 +4,7 @@
 //! A step's gathered work, carried out once its locks are released (spec §11.4, step 1).
 
 use super::*;
-use crate::engine::graph::node::LetGo;
+use crate::engine::graph::sched::LetGo;
 
 /// Runs to wake once a step's locks are released.
 pub(super) type Wakes = Vec<Arc<RunControl>>;

@@ -9,8 +9,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{Header, NodeRef, SchedGuard, WeakNodeRef};
+use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::sched::SchedGuard;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::RISING;
 use crate::engine::lifetime::support::counts::{flags_of, lagging, settle_now};

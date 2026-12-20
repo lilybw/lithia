@@ -99,7 +99,7 @@ impl<T: HasNode> NodeOf<T> {
 #[cfg(test)]
 impl<K: NodeValue, T: HasNode<Inner = Leaf<K>>> NodeOf<T> {
     /// The header of the node that schedules it: the node, or an output's host-node.
-    pub(crate) fn header(&self) -> &crate::engine::graph::node::Header {
+    pub(crate) fn header(&self) -> &crate::engine::graph::header::Header {
         self.inner.place.header()
     }
 

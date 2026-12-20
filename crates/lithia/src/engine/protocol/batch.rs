@@ -100,7 +100,7 @@ fn note_written(here: Here<'_>, node: &NodeRef) {
     let Some(writer) = here.run().and_then(|run: &Arc<RunControl>| run.node.upgrade()) else {
         return;
     };
-    let header: &crate::engine::graph::node::Header = writer.header();
+    let header: &crate::engine::graph::header::Header = writer.header();
     let target: *const () = Arc::as_ptr(node).cast::<()>();
     let edge: bool = std::ptr::eq(Arc::as_ptr(&writer).cast::<()>(), target)
         || header.targets.iter().any(|weak: &WeakNodeRef| std::ptr::eq(weak.as_ptr().cast::<()>(), target));

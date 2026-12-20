@@ -10,13 +10,14 @@ use std::sync::atomic::Ordering;
 use crate::engine::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex};
 use tokio::runtime::Handle;
 
-#[allow(unused_imports)]
-use super::node::*;
 use crate::api::options::Shape;
 use crate::api::options::disposed::Ghost;
 use crate::engine::graph::ids::{Atomic, NodeId, RunId, Stamp, WriterId};
 use crate::engine::graph::keyed::{Inputs, Key};
 use crate::engine::graph::lineage::Lineage;
+#[allow(unused_imports)]
+use crate::engine::graph::node::{ChangeSender, ChangeSeq, Children, NodeRef, Parents, WeakNodeRef};
+use crate::engine::graph::sched::{Sched, SchedGuard};
 use crate::engine::graph::scope::Scope;
 use crate::engine::lifetime::handles::SharedLease;
 use crate::{Failure, Site, State};
@@ -148,7 +149,11 @@ pub(crate) fn wave_under_way(node: &NodeRef) -> bool {
     // The wave's epoch keeps a token open from the write's delivery until the last release it
     // causes has opened its child's entry (spec §11.4 step 6), so no part of the write is missed.
     chain_root(node).is_some_and(|root: NodeRef| {
-        root.header().lock_sched().waves.iter().any(|wave: &super::sched::Wave| wave.under_way().is_some())
+        root.header()
+            .lock_sched()
+            .waves
+            .iter()
+            .any(|wave: &crate::engine::graph::sched::waves::Wave| wave.under_way().is_some())
     })
 }
 

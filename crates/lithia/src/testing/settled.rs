@@ -12,8 +12,9 @@ use tokio::sync::futures::Notified;
 
 use crate::Readable;
 use crate::engine::context;
+use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{Header, NodeRef, WeakNodeRef};
+use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::scope::Scope;
 use crate::testing::progress::{self, SettleSeq};
 

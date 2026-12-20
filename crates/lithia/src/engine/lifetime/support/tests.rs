@@ -8,8 +8,10 @@ use std::sync::atomic::Ordering;
 use crate::api::handle::SourceNode;
 use crate::api::options::{Implicit, Options, Shape};
 use crate::api::site::SiteCounter;
+use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{Header, NodeRef, SchedGuard};
+use crate::engine::graph::node::NodeRef;
+use crate::engine::graph::sched::SchedGuard;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::counts::{
     apply, count, derive, flags_of, is_anchor, is_held, lagging, settle_now, settle_one, stale, unread,
@@ -567,7 +569,7 @@ fn a_ghost_is_no_anchor_and_reached_by_no_support() {
     let header: &Header = n.header();
     counted(header, 1, 1, 0, false, 0);
     assert!(is_anchor(header) && derive(header).0);
-    header.transition(crate::engine::graph::node::phase::GHOST, crate::engine::graph::node::phase::PENDING);
+    header.transition(crate::engine::graph::header::phase::GHOST, crate::engine::graph::header::phase::PENDING);
     assert!(!is_anchor(header) && !derive(header).0);
 }
 

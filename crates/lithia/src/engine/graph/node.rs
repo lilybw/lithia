@@ -17,13 +17,11 @@ use tokio::sync::watch;
 use crate::access::sub_nodes::SubNodeSet;
 use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
+use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::outputs::{AnyOutput, Emits};
 use crate::engine::run::Yielder;
 use crate::{NodeValue, Ref};
-
-pub(crate) use super::header::*;
-pub(crate) use super::sched::*;
 
 /// Strong, type-erased reference to a node.
 pub(crate) type NodeRef = Arc<dyn AnyNode>;

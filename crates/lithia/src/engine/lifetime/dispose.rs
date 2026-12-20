@@ -7,8 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::engine::context;
+use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{ChangeSender, Header, LetGo, NodeRef, Parents, SchedGuard, WeakNodeRef, phase};
+use crate::engine::graph::node::{ChangeSender, NodeRef, Parents, WeakNodeRef};
+use crate::engine::graph::sched::{LetGo, SchedGuard};
 use crate::engine::lifetime::support;
 use crate::engine::lifetime::teardown::detach;
 use crate::engine::protocol;

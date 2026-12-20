@@ -16,14 +16,13 @@ use crate::api::options::{Equals, Options, PickEquals};
 use crate::api::site::SiteKey;
 use crate::engine::context;
 use crate::engine::diag::DiagState;
+use crate::engine::graph::header::{ChainRoot, Header, KeyedState, Kind, Lifetime, phase};
 use crate::engine::graph::ids::{self, Atomic, NodeId, RunId, Stamp, WriterId};
 use crate::engine::graph::keyed::{Inputs, Key, ParentRead, ReadMasks, read_masks, same_reads, same_targets};
 use crate::engine::graph::lineage::Lineage;
-use crate::engine::graph::node::{
-    Body, BodySlot, BoxFut, ChainRoot, Code, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched,
-    SchedGuard, TypedNodeRef, phase,
-};
+use crate::engine::graph::node::{Body, BodySlot, BoxFut, Code, Node, NodeRef, Parents, TypedNodeRef};
 use crate::engine::graph::outputs::Outputs;
+use crate::engine::graph::sched::{Sched, SchedGuard};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::{Read, Reads, SubNodeStamps, SubNodes};
 use crate::engine::lifetime::handles::{HandleCount, SharedLease};

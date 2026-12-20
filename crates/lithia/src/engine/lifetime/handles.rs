@@ -9,8 +9,9 @@ use std::sync::atomic::Ordering;
 
 use crate::NodeValue;
 use crate::api::handle::NodeHandle;
+use crate::engine::graph::header::{Header, Kind};
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{Header, Kind, NodeRef};
+use crate::engine::graph::node::NodeRef;
 use crate::engine::graph::place::Place;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support;

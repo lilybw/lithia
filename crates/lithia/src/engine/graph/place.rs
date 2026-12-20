@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use crate::NodeValue;
 use crate::api::handle::{NodeHandle, Part};
+use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{Header, NodeRef, TypedNodeRef};
+use crate::engine::graph::node::{NodeRef, TypedNodeRef};
 use crate::engine::graph::outputs::OutputCell;
 use crate::engine::word::ValueCell;
 

@@ -9,11 +9,12 @@ use std::sync::Arc;
 
 use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
 use crate::api::options::{Options, PickEquals, Shape};
+use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::keyed::{
     DynKey, Inputs, Key, KeyProbe, Probe, ReadMasks, StoredInput, parent_ids, read_masks,
 };
-use crate::engine::graph::node::{Kind, Node, NodeRef, TypedNodeRef};
+use crate::engine::graph::node::{Node, NodeRef, TypedNodeRef};
 use crate::engine::graph::place::Place;
 use crate::engine::protocol::reclaim::{decided, reclaim};
 use crate::{NodeValue, Site};

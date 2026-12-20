@@ -13,8 +13,9 @@ use std::sync::Arc;
 
 use crate::api::handle::changes::Changes;
 use crate::api::handle::node_of::{HasNode, Leaf, NodeOf};
+use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{Kind, NodeRef};
+use crate::engine::graph::node::NodeRef;
 use crate::engine::graph::place::Place;
 use crate::engine::lifetime::handles::{HandleCount, drop_ref, new_ref, record_field, take_moved};
 use crate::{Ghosted, NodeValue, Ref, Rejected, State};

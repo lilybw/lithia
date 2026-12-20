@@ -59,10 +59,10 @@ exclude_re = [
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ <impl\\ Hasher\\ for\\ Mix>::write_usize\\ with\\ \\(\\)$",
     # Buffers kept for reuse, consecutive tokens of one epoch merged, duplicate spawns removed: work only.
     "graph/epoch\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ Arc::ptr_eq\\(last,\\ \\&epoch\\)\\ with\\ false\\ in\\ Tokens::add$",
-    "graph/sched\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ Entries::shrink$",
-    "graph/sched\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ Entries::shrink$",
-    "graph/sched\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ Entries::shrink$",
-    "graph/sched\\.rs:\\d+:\\d+: replace\\ Entries::shrink\\ with\\ \\(\\)$",
+    "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ Entries::shrink$",
+    "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ Entries::shrink$",
+    "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ Entries::shrink$",
+    "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ Entries::shrink\\ with\\ \\(\\)$",
     "lifetime/drops\\.rs:\\d+:\\d+: replace\\ >=\\ with\\ <\\ in\\ drop_on_pool$",
     "protocol/work\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ <impl\\ Drop\\ for\\ Work>::drop$",
     "protocol/work\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ <impl\\ Drop\\ for\\ Work>::drop$",
@@ -100,10 +100,10 @@ exclude_re = [
     "lifetime/support/\\w+\\.rs:\\d+:\\d+: delete\\ !\\ in\\ needs_sweep$",
     "lifetime/support/\\w+\\.rs:\\d+:\\d+: replace\\ any_let_go\\ \\->\\ bool\\ with\\ true$",
     # Debug builds' invariant checks, which hold, and the clean-up of a node being freed, whose state goes with it.
-    "graph/sched\\.rs:\\d+:\\d+: replace\\ Sched::check\\ with\\ \\(\\)$",
-    "graph/sched\\.rs:\\d+:\\d+: replace\\ Subscribers::clear\\ with\\ \\(\\)$",
-    "graph/sched\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ SchedGuard<'_>>::drop\\ with\\ \\(\\)$",
-    "graph/sched\\.rs:\\d+:\\d+: delete\\ !\\ in\\ <impl\\ Drop\\ for\\ SchedGuard<'_>>::drop$",
+    "graph/sched/mod\\.rs:\\d+:\\d+: replace\\ Sched::check\\ with\\ \\(\\)$",
+    "graph/sched/subscribers\\.rs:\\d+:\\d+: replace\\ Subscribers::clear\\ with\\ \\(\\)$",
+    "graph/sched/mod\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ SchedGuard<'_>>::drop\\ with\\ \\(\\)$",
+    "graph/sched/mod\\.rs:\\d+:\\d+: delete\\ !\\ in\\ <impl\\ Drop\\ for\\ SchedGuard<'_>>::drop$",
     "testing/trace\\.rs:\\d+:\\d+: replace\\ Trace::clear\\ with\\ \\(\\)$",
     # Safety nets for a protocol step a panic leaves undrained, and for tokens dropped unclosed; no correct run reaches them.
     "graph/epoch\\.rs:\\d+:\\d+: replace\\ Tokens::is_empty\\ \\->\\ bool\\ with\\ true$",
@@ -213,8 +213,8 @@ exclude_re = [
     "lifetime/support/trial\\.rs:\\d+:38: replace\\ <\\ with\\ <=\\ in\\ claim$",
     # `FIRST`, `REFLOW` and `FORCE` are distinct bits, so `|` and `^` build one mask; a list with room for `count` nodes
     # is not grown by a `reserve_exact(count)`, so reserving only past the inline size or from it changes nothing.
-    "graph/sched\\.rs:\\d+:(42|56): replace\\ \\|\\ with\\ \\^\\ in\\ Entry::reflow_only$",
-    "graph/sched\\.rs:\\d+:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::live$",
+    "graph/sched/entries\\.rs:\\d+:(42|56): replace\\ \\|\\ with\\ \\^\\ in\\ Entry::reflow_only$",
+    "graph/sched/subscribers\\.rs:\\d+:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::live$",
     # The flag constants name distinct bits, so `|` and `^` build one mask in `LOOPED` and in the tests of a node's
     # flags against `LIVE | CLAIMED` and `LIVE | INFLIGHT`.
     "lifetime/support/mod\\.rs:\\d+:42: replace\\ \\|\\ with\\ \\^$",

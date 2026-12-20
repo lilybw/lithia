@@ -6,7 +6,11 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::engine::graph::node::{Header, NodeRef, SchedGuard, WeakNodeRef};
+use crate::engine::graph::header::Header;
+
+use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+
+use crate::engine::graph::sched::SchedGuard;
 use crate::engine::lifetime::support::counts::{derive_now, flags_of};
 use crate::engine::lifetime::support::flags::{ABOVE, INFLIGHT, LIVE};
 use crate::engine::lifetime::support::rise::out_edges;

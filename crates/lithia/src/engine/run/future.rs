@@ -117,7 +117,7 @@ impl<K: NodeValue> RunFuture<K> {
     /// A run of the node `node` refers to, made with that node's header and the control `kept` an
     /// ended run left, if any; the run takes `node` over.
     pub(crate) fn new(node: WeakNodeRef, header: &Header, kept: Option<Arc<RunControl>>) -> RunFuture<K> {
-        let expected: RunId = if header.kind == crate::engine::graph::node::Kind::AsyncSource {
+        let expected: RunId = if header.kind == crate::engine::graph::header::Kind::AsyncSource {
             header.block_run.load(Ordering::SeqCst)
         } else {
             RunId::NONE
@@ -299,7 +299,7 @@ fn poll_body<K: NodeValue>(
         // A derived host-node's emits are compared as they are made, a source host-node's at the land,
         // where a write from outside may have come before them (spec §3.7 rules 3, 4).
         let sink: Option<crate::engine::run::emit::Sink> = host.then(|| -> crate::engine::run::emit::Sink {
-            let derived: bool = typed.header.kind == crate::engine::graph::node::Kind::Derived;
+            let derived: bool = typed.header.kind == crate::engine::graph::header::Kind::Derived;
             crate::engine::run::emit::Sink::enter(derived.then(|| node.clone()))
         });
         let polled: Result<Polled<K>, PanicPayload> = {
@@ -360,7 +360,7 @@ impl<K: NodeValue> Node<K> {
         let header: &Header = &self.header;
         // Only an async source block waits for a run id of its own, and its body is never synchronous.
         debug_assert!(
-            header.kind != crate::engine::graph::node::Kind::AsyncSource,
+            header.kind != crate::engine::graph::header::Kind::AsyncSource,
             "lithia: an async source ran as a plain call"
         );
         let frame: Frame = Frame::new(Target::Run(RunControl::for_run(kept.take(), weak, header, RunId::NONE)));

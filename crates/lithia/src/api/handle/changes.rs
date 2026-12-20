@@ -14,10 +14,9 @@ use tokio_stream::wrappers::WatchStream;
 
 use crate::access::sub_nodes::SubNode;
 use crate::api::handle::{NodeHandle, Part};
+use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::node::{
-    ChangeSender, ChangeSeq, Header, NodeRef, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef,
-};
+use crate::engine::graph::node::{ChangeSender, ChangeSeq, NodeRef, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef};
 use crate::engine::graph::outputs::OutputCell;
 use crate::engine::graph::place::Place;
 use crate::engine::sync::AtomicBool;

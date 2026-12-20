@@ -723,12 +723,12 @@ pub(crate) fn runtime_of(node: &NodeRef) -> RuntimeKey {
 }
 
 #[cfg(not(lithia_loom))]
-pub(crate) fn runtime_key(header: &crate::engine::graph::node::Header) -> RuntimeKey {
+pub(crate) fn runtime_key(header: &crate::engine::graph::header::Header) -> RuntimeKey {
     header.runtime.as_ref().map(tokio::runtime::Handle::id)
 }
 
 #[cfg(lithia_loom)]
-pub(crate) fn runtime_key(_: &crate::engine::graph::node::Header) -> RuntimeKey {
+pub(crate) fn runtime_key(_: &crate::engine::graph::header::Header) -> RuntimeKey {
     RuntimeKey
 }
 
