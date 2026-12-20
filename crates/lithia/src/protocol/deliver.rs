@@ -4,7 +4,7 @@
 //! Delivering a batch's writes, creations and reflows into the epochs it belongs to (spec §6.2, §7.1).
 
 use super::*;
-use crate::access::sub_nodes::SubNodeSet;
+use crate::access::sub_nodes::{SubNode, SubNodeSet};
 
 /// Epochs a run serves, each with the writer set its entry carried.
 pub(crate) type ServedEpochs = Vec<(Arc<Epoch>, WriterSet)>;
@@ -132,14 +132,19 @@ fn deliver_framed(
     let mut writes: Written = upgrade_writes(writes);
     // A written node tells a changed state or error with its release (spec §7.6, State and error stamps). A plain
     // source is `Ready`, with no error, until its disposal, which tells it: its writes tell nothing and reach the
-    // readers of the values they changed alone. Any other node's write tells, and reaches every child.
+    // readers of the values they changed alone, and of its state where an output's first write moved its state stamp
+    // (spec §3.7 rule 5). Any other node's write tells, and reaches every child.
     for (node, stamp, sub_nodes) in writes.iter_mut() {
         let header: &Header = node.header();
         if header.kind != Kind::Source {
-            *stamp = (*stamp).max(header.tell(|| true));
+            let told: Stamp = header.tell();
+            if told.is_some() {
+                header.stamps.wake();
+            }
+            *stamp = (*stamp).max(told);
             *sub_nodes = SubNodeSet::ALL;
         } else {
-            *sub_nodes = sub_nodes.intersection(SubNodeSet::VALUES);
+            *sub_nodes = sub_nodes.intersection(SubNodeSet::VALUES.with(SubNode::STATE));
         }
     }
     // Rare, so kept in a plain list; the live ones are held inline.

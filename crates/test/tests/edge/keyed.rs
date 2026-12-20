@@ -185,6 +185,64 @@ async fn a_swapped_output_of_one_host_node_reruns_the_same_node() {
     assert_eq!(*first.get(), 2);
 }
 
+/// A dependency moved to another output of one host-node reads other sub-nodes of the same parent, which the
+/// parent's subscriber entry names: a new node takes the key, and it reruns on the output it reads (spec §10.1).
+#[lithia::test]
+async fn a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node() {
+    let pair = node!((low, high) { emit { low: 1u32, high: 2u32 } });
+    let use_low: SourceNode<bool> = node!(true);
+    let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_low| {
+        let source: SourceNode<u32> = if *use_low.get() { pair.low.clone() } else { pair.high.clone() };
+        Some(node!(|source| *source.get(), { key: 0u8 }))
+    });
+    lithia::flush().await;
+    let first: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    use_low.set(false);
+    lithia::flush().await;
+    let second: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    assert_eq!(*second.get(), 2);
+    pair.high.set(3);
+    lithia::flush().await;
+    assert_eq!(*second.get(), 3, "the node reading `high` reruns when it changes");
+    assert_ne!(first.id(), second.id());
+    drop(first);
+}
+
+lithia::__lita_access!("3ea31c80");
+
+/// Two sub-nodes of a pair: value 0 for `.0`, value 1 for `.1`.
+fn pair_diff(old: &(u32, u32), new: &(u32, u32)) -> lithia_access::SubNodeSet {
+    let first: lithia_access::SubNodeSet =
+        if old.0 != new.0 { lithia_access::SubNode::value(0).into() } else { lithia_access::SubNodeSet::EMPTY };
+    if old.1 != new.1 { first.with(lithia_access::SubNode::value(1)) } else { first }
+}
+
+/// Masks a crate gives a keyed node are compared when a creation refreshes it: told to read another sub-node of its
+/// parent, it is made anew (spec §7.6, Access; §10.1, Keyed nodes).
+#[lithia::test]
+async fn a_keyed_node_a_crate_gives_other_masks_is_made_anew() {
+    use lithia_access::{Options, SubNode};
+    let pair: SourceNode<(u32, u32)> =
+        node!((1, 2), { __layer: |o: Options<(u32, u32)>| lithia_access::sub_nodes(o, 2, pair_diff) });
+    let use_first: SourceNode<bool> = node!(true);
+    let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_first| {
+        let first: bool = *use_first.get();
+        let at: u8 = if first { 0 } else { 1 };
+        Some(node!(
+            |pair| if *first { pair.get().0 } else { pair.get().1 },
+            { key: 0u8, __layer: move |o: Options<u32>| lithia_access::reads(o, &[SubNode::value(at).into()]) },
+        ))
+    });
+    lithia::flush().await;
+    use_first.set(false);
+    lithia::flush().await;
+    let second: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    assert_eq!(*second.get(), 2);
+    pair.set((1, 5));
+    lithia::flush().await;
+    assert_eq!(*second.get(), 5, "the node told to read `.1` reruns when it changes");
+}
+
 #[derive(Clone, PartialEq)]
 struct Label {
     name: String,
