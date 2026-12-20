@@ -393,21 +393,24 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             served.writers.union(&entry.writers);
             served.framed |= entry.framed;
         }
-        None => work.release(Release {
-            from: node.header().id,
-            // The walk's reference may be the last; the release holds the node until it is carried out.
-            hold: Some(node.clone()),
-            children: sched.children(),
-            epoch: entry.epoch.id,
+        None => {
             // A node tells a changed state or error with the release; a run in its first poll is passing
             // through `Pending` (spec §7.6, State and error stamps).
-            carry: entry
-                .carry
-                .max(node.header().tell(|| sched.run.as_ref().is_none_or(|slot: &RunSlot| slot.shared.first_done()))),
-            writers: entry.writers,
-            origin: entry.origin,
-            uncounted: (!entry.framed).then(|| entry.epoch.clone()),
-        }),
+            let told: Stamp =
+                node.header().tell(|| sched.run.as_ref().is_none_or(|slot: &RunSlot| slot.shared.first_done()));
+            work.told(node.header(), told);
+            work.release(Release {
+                from: node.header().id,
+                // The walk's reference may be the last; the release holds the node until it is carried out.
+                hold: Some(node.clone()),
+                children: sched.children(),
+                epoch: entry.epoch.id,
+                carry: entry.carry.max(told),
+                writers: entry.writers,
+                origin: entry.origin,
+                uncounted: (!entry.framed).then(|| entry.epoch.clone()),
+            });
+        }
     }
     work.closes.push(entry.epoch);
 }

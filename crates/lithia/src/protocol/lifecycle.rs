@@ -120,6 +120,7 @@ pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList
     let mut released: usize = 0;
     // A node tells a changed state or error through the releases (spec §7.6, State and error stamps).
     let told: Stamp = node.header().tell(|| false);
+    work.told(node.header(), told);
     for mut record in served {
         if !record.released {
             released += 1;
@@ -192,6 +193,9 @@ pub(crate) fn after_poll(
     // A node tells a changed state or error with its release, or through child epochs after its first poll;
     // a run's passing `Pending` is no state unless the poll leaves the run suspended.
     let told: Stamp = header.tell(|| !matches!(outcome, Outcome::Ended | Outcome::Panicked(_)));
+    if told.is_some() {
+        header.stamps.wake();
+    }
     // A run that fails after releasing its epochs tells its children through child epochs (spec §9.2).
     let tells: bool = (failed || told.is_some()) && !first;
     // The served epochs are copied only when there is something to deliver into them.
@@ -320,6 +324,7 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         // stamp, or folded into an entry opened meanwhile, and its tokens close (spec §7.3 item 2).
         let mut released: usize = 0;
         let told: Stamp = header.tell(|| false);
+        work.told(header, told);
         for mut record in slot.served {
             if !record.released {
                 record.carry = record.carry.max(own_stamp).max(told);
@@ -442,6 +447,7 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
             }
             let mut released: usize = 0;
             let told: Stamp = header.tell(|| false);
+            work.told(header, told);
             for mut record in slot.served {
                 if !record.released {
                     record.carry = record.carry.max(told);
@@ -514,6 +520,9 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     pending.append(drain_deferred(work));
     // Told whether or not a child is left to reach, so its readers see the failure (spec §3.4).
     let told: Stamp = if ghost { Stamp::NONE } else { header.tell(|| false) };
+    if told.is_some() {
+        header.stamps.wake();
+    }
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
         pending.append(deliver_children(node, &served, Batch::default(), told, true));
@@ -563,4 +572,112 @@ pub(crate) fn retire(node: &NodeRef) {
         shared.wake();
     }
     drain(work);
+}
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::expand::capture::Captured;
+    use crate::expand::create::{derived, node_ref, source};
+    use crate::handles::{DerivedNode, SourceNode};
+    use crate::options::{Implicit, Options, Shape};
+    use crate::site::SiteCounter;
+    use crate::{ErrorReader, State, StateReader};
+    use futures_core::Stream;
+    use std::pin::Pin;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    fn here() -> &'static str {
+        "tests"
+    }
+
+    static HELD: SiteCounter = SiteCounter::new();
+    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", "", "", &HELD);
+
+    /// A waker that counts its wakes, and those that came while `node`'s scheduling lock was held: on a runtime of
+    /// one thread, by the thread waking it.
+    struct LockProbe {
+        node: NodeRef,
+        wakes: AtomicUsize,
+        locked: AtomicUsize,
+    }
+
+    impl Wake for LockProbe {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.wakes.fetch_add(1, Ordering::SeqCst);
+            if self.node.header().sched.is_locked() {
+                self.locked.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    impl LockProbe {
+        fn new(node: NodeRef) -> Arc<LockProbe> {
+            Arc::new(LockProbe { node, wakes: AtomicUsize::new(0), locked: AtomicUsize::new(0) })
+        }
+
+        /// Polls `stream` with this probe as its waker until it waits, so the next change wakes the probe.
+        fn arm<S: Stream + Unpin>(self: &Arc<Self>, stream: &mut S) {
+            let waker: Waker = Waker::from(self.clone());
+            let mut cx: Context<'_> = Context::from_waker(&waker);
+            while let Poll::Ready(Some(_)) = Pin::new(&mut *stream).poll_next(&mut cx) {}
+        }
+    }
+
+    #[test]
+    fn a_tell_wakes_state_and_error_streams_with_no_scheduling_lock_held() {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        runtime.block_on(async {
+            let input: SourceNode<u32> = source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None);
+            let read: SourceNode<u32> = input.clone();
+            // Fails on an odd input: its next run, which succeeds, ends in one section that tells under its lock.
+            let failing: DerivedNode<u32> = derived(
+                &SITE,
+                &[node_ref(&input)],
+                &Captured::default(),
+                0,
+                move || -> u32 {
+                    let value: u32 = *read.get();
+                    assert!(value % 2 == 0, "an odd input");
+                    value
+                },
+                Options::new(Shape::new()),
+                |_: Implicit<u32>| None,
+            );
+            // Fails through its parent as an entry settles, which tells under its lock too (spec §9.2).
+            let strict: DerivedNode<u32> = derived(
+                &SITE,
+                &[node_ref(&failing)],
+                &Captured::default(),
+                0,
+                || 0,
+                Options::new(Shape::new().resilience(crate::options::resilience::NONE)),
+                |_: Implicit<u32>| None,
+            );
+            crate::api::flush().await;
+            let state: Arc<LockProbe> = LockProbe::new(failing.node.erased());
+            let error: Arc<LockProbe> = LockProbe::new(strict.node.erased());
+            let mut states: StateReader = failing.node.state();
+            let mut errors: ErrorReader = strict.node.error();
+            state.arm(&mut states);
+            error.arm(&mut errors);
+            input.set(1);
+            crate::api::flush().await;
+            assert_eq!(*failing.node.state().get(), State::Failed);
+            assert!(strict.node.error().get().is_some(), "its parent failed it");
+            state.arm(&mut states);
+            input.set(2);
+            crate::api::flush().await;
+            assert_eq!(*failing.node.state().get(), State::Ready);
+            for probe in [&state, &error] {
+                assert!(probe.wakes.load(Ordering::SeqCst) > 0, "a tell woke no stream");
+                assert_eq!(probe.locked.load(Ordering::SeqCst), 0, "a stream was woken under a scheduling lock");
+            }
+        });
+    }
 }

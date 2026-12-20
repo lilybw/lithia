@@ -136,7 +136,11 @@ fn deliver_framed(
     for (node, stamp, sub_nodes) in writes.iter_mut() {
         let header: &Header = node.header();
         if header.kind != Kind::Source {
-            *stamp = (*stamp).max(header.tell(|| true));
+            let told: Stamp = header.tell(|| true);
+            if told.is_some() {
+                header.stamps.wake();
+            }
+            *stamp = (*stamp).max(told);
             *sub_nodes = SubNodeSet::ALL;
         } else {
             *sub_nodes = sub_nodes.intersection(SubNodeSet::VALUES);

@@ -8,7 +8,7 @@ use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::graph::ids::{Atomic, Stamp};
 use crate::graph::outputs::Outputs;
 use crate::state::Failure;
-use crate::sync::{AtomicU32, Mutex};
+use crate::sync::{ArcCell, AtomicU32, Mutex};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -43,14 +43,14 @@ impl Told {
     /// Beside them while a tell holds the lock, so no compare without it finds the state told already.
     const BUSY: u32 = 8;
 
-    /// The stamps in which `now` differs from this: the state stamp for its kind, the error stamp for its error,
-    /// compared as `Arc`s.
-    pub(crate) fn changed(&self, now: &Told) -> SubNodeSet {
-        let error: bool = match (&self.error, &now.error) {
-            (Some(was), Some(is)) => !Arc::ptr_eq(was, is),
+    /// The stamps in which `now` differs from a state of kind `kind` with the error `error`: the state stamp for its
+    /// kind, the error stamp for its error, compared by identity.
+    fn changed(kind: u8, error: Option<&Failure>, now: &Told) -> SubNodeSet {
+        let error: bool = match (error, now.error.as_deref()) {
+            (Some(was), Some(is)) => !std::ptr::eq(was, is),
             (was, is) => was.is_some() != is.is_some(),
         };
-        let state: SubNodeSet = if self.kind != now.kind { SubNode::STATE.into() } else { SubNodeSet::EMPTY };
+        let state: SubNodeSet = if kind != now.kind { SubNode::STATE.into() } else { SubNodeSet::EMPTY };
         if error { state.with(SubNode::ERROR) } else { state }
     }
 
@@ -94,9 +94,12 @@ pub(crate) struct Slots<S: ?Sized> {
     count: u8,
     /// Whether the node has sub-nodes of its own, outputs or a crate's, rather than its value alone.
     own: bool,
-    /// `told`'s word, readable without its lock; written under it whenever `told` changes.
+    /// Held by a tell while it compares and records what is told.
+    told: Mutex<()>,
+    /// The kind of state told and whether an error was, read without the lock; written under it.
     told_kind: AtomicU32,
-    told: Mutex<Told>,
+    /// The error told, read without the lock, as `Header::error` is; written under it (spec §3.4).
+    told_error: ArcCell<Failure>,
     /// The channel of the streams of the node's state and error, made by the first one (spec §3.4).
     pub(crate) watchers: Mutex<Option<crate::graph::node::ChangeSender>>,
     stamps: S,
@@ -119,7 +122,8 @@ fn needed(count: u8, own: bool) -> usize {
 fn sized<const N: usize>(count: u8, own: bool, told: Told) -> Arc<SubNodeStamps> {
     let stamps: [Atomic<Stamp>; N] = std::array::from_fn(|_: usize| Atomic::new(Stamp::NONE));
     let told_kind: AtomicU32 = AtomicU32::new(told.word());
-    Arc::new(Slots { count, own, told_kind, told: Mutex::new(told), watchers: Mutex::new(None), stamps })
+    let told_error: ArcCell<Failure> = ArcCell::new(told.error);
+    Arc::new(Slots { count, own, told: Mutex::new(()), told_kind, told_error, watchers: Mutex::new(None), stamps })
 }
 
 /// The mask of a read of every sub-node and neither the state nor the error stamp, which tests the version alone:
@@ -250,18 +254,19 @@ impl SubNodeStamps {
 
     /// The error the children were last told.
     pub(crate) fn last_told_error(&self) -> Option<Arc<Failure>> {
-        self.told.lock().error.clone()
+        self.told_error.load_full()
     }
 
     /// Records what `now` reads under the lock as what the children are told; moves the state and error stamps it
-    /// changes and returns the stamp, or none if nothing changed.
+    /// changes and returns the stamp, or none if nothing changed. Its streams are woken apart, by `wake`.
     pub(crate) fn tell(&self, now: impl FnOnce() -> Told) -> Stamp {
-        let mut told: crate::sync::MutexGuard<'_, Told> = self.told.lock();
+        let told: crate::sync::MutexGuard<'_, ()> = self.told.lock();
         // Busy before the state is read: a tell whose change this read misses finds it busy, takes the lock after this
         // one and tells its change, where finding it told already it would leave this one's record (spec §11.4 step 1).
         let word: u32 = self.told_kind.fetch_or(Told::BUSY, Ordering::SeqCst);
         let now: Told = now();
-        let changed: SubNodeSet = told.changed(&now);
+        let kind: u8 = u8::try_from(word & Told::KIND).unwrap_or(Told::READY);
+        let changed: SubNodeSet = self.told_error.with(|error: Option<&Failure>| Told::changed(kind, error, &now));
         if changed.is_empty() {
             self.told_kind.store(word, Ordering::SeqCst);
             return Stamp::NONE;
@@ -269,16 +274,22 @@ impl SubNodeStamps {
         // What is told first, its stamp after, as a value before its version: a run whose `ran_at` is at or above
         // the stamp reads it (spec §11.4 step 5). Under the lock, so the copy changes only where a locked compare would
         // see the change.
-        self.told_kind.store(now.word(), Ordering::SeqCst);
-        *told = now;
+        let (now_word, error): (u32, Option<Arc<Failure>>) = (now.word(), now.error);
+        let (was, ()): (Option<Arc<Failure>>, ()) = self.told_error.swap_then(error, || ());
+        self.told_kind.store(now_word, Ordering::SeqCst);
         let stamp: Stamp = crate::graph::ids::stamp();
         self.set(changed, stamp);
         drop(told);
-        // After the stamps, which a stream compares to tell a change of what it watches from another's.
+        drop(was);
+        stamp
+    }
+
+    /// Wakes the streams of the node's state and error after a tell that changed them, once no scheduling lock is
+    /// held: a stream compares the stamps to tell a change of what it watches from another's (spec §11.4 step 1).
+    pub(crate) fn wake(&self) {
         if let Some(sender) = self.watchers.lock().as_ref() {
             sender.send_modify(|seq: &mut crate::graph::node::ChangeSeq| *seq = seq.wrapping_add(1));
         }
-        stamp
     }
 }
 

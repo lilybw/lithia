@@ -32,6 +32,12 @@ impl<T> Mutex<T> {
     pub(crate) fn get_mut(&mut self) -> &mut T {
         self.0.get_mut()
     }
+
+    /// Whether a thread holds the lock, for a test that checks none does where one must not.
+    #[cfg(test)]
+    pub(crate) fn is_locked(&self) -> bool {
+        self.0.is_locked()
+    }
 }
 
 /// Declares an atomic of the engine over std's, with the operations the engine uses.
