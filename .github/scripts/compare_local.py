@@ -10,9 +10,8 @@ GitHub's runners.
 The results replace this machine's set, docs/comparative/<machine>/<library>/<os>.json, where the
 machine is named by its host name or --machine; the charts go to its charts folder, and its index.html
 shows them all. docs/comparative/README.md is then rewritten to list every machine's set; commit it
-with them. --out writes elsewhere and leaves it alone. --only runs
-one library and keeps the others' earlier results; --case runs one case or series, and the results
-then hold only it. --mimalloc runs every Rust library on mimalloc, which the charts then name.
+with them. --out writes elsewhere and leaves it alone. --only runs one library and keeps the others'
+earlier results; --case runs one case or series, and the results then hold only it. --mimalloc runs every Rust library on mimalloc, which the charts then name.
 --update first moves the compared libraries to their newest compatible releases, as the workflow
 does; that changes crates/compare/Cargo.lock and crates/compare/solid/package-lock.json.
 Solid runs when Node 22.18 or later is installed, which runs its TypeScript as it is; npm installs

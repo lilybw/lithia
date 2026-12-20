@@ -9,10 +9,10 @@
 
 Reads DIR/<library>/<os>.json (default docs/comparative) and writes, under DIR/charts, for each OS:
 <os>-cases-<mode>.svg, a panel per case; <os>-width-<mode>.svg, <os>-throughput-<mode>.svg and
-<os>-work-<mode>.svg, a line per library as the parallel work grows. DIR/README.md lists every number and the environment behind it.
-Time axes are linear from zero; medians are drawn, with the fastest and slowest sample around them.
---readme rewrites docs/comparative/README.md, an index of every machine's set under docs/comparative,
-from whatever sets are there.
+<os>-work-<mode>.svg, a line per library as the parallel work grows. DIR/README.md lists every number
+and the environment behind it. Time axes are linear from zero; medians are drawn, with the fastest and
+slowest sample around them. --readme rewrites docs/comparative/README.md, an index of every machine's
+set under docs/comparative, from whatever sets are there.
 """
 
 import datetime
