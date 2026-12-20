@@ -9,8 +9,9 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Expr, Ident};
 
+use lithia_parsing::input::{Form, HIDDEN_OPTIONS, NodeInput};
+use lithia_parsing::site::Naming;
 use lithia_parsing::syntax::{combine, ungroup_all};
-use lithia_parsing::{Form, HIDDEN_OPTIONS, Naming, NodeInput};
 
 use super::keyed::KeyArg;
 

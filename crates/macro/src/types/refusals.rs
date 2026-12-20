@@ -10,10 +10,10 @@ use syn::{Ident, Visibility};
 
 use lithia_ecosystem::View;
 use lithia_parsing::diagnostics::{self, Speaker};
+use lithia_parsing::layout::{Layout, Sub};
 use lithia_parsing::names::{VIEWS, module_name, nested_name, trait_name, view_name};
-use lithia_parsing::{
-    Collision, Declaration, FileSites, Layout, Local, LocalKind, Named, Naming, Position, Rival, Site, Sub,
-    built_together,
+use lithia_parsing::site::{
+    Collision, Declaration, FileSites, Local, LocalKind, Named, Naming, Position, Rival, Site, built_together,
 };
 
 use super::Defined;

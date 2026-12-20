@@ -24,9 +24,10 @@ use super::bindings::{self, Bound, BoundBy, Init, NodeShape, Region, Scopes, end
 use super::include::{Include, Target};
 use super::naming::{self, Found};
 use super::{Call, Declaration, Declared, FileSites, InMacro, Local, LocalKind, NotFound, Position, infer};
+use crate::hosted::Hosted;
+use crate::input::NodeInput;
 use crate::macros::{is_node_macro, lithia_macro};
 use crate::syntax::{spell, ungroup_all};
-use crate::{Hosted, NodeInput};
 
 /// Held while proc-macro2 is forced onto its fallback, which is global to the process.
 // `force()` sets a flag of the process, read by every proc-macro2 call of the copy linked into
@@ -564,7 +565,7 @@ impl Walker {
             self.transparent.insert(position(closure.inputs_begin.spans[0]));
         }
         let from: Position = self.regions.start(scope);
-        for rename in input.paths.iter().filter_map(|path: &crate::DepPath| path.rename.as_ref()) {
+        for rename in input.paths.iter().filter_map(|path: &crate::hosted::DepPath| path.rename.as_ref()) {
             let bound: Bound =
                 Bound { position: position(rename.span()), by: BoundBy::Pattern, ty: None, init: Init::Unread };
             self.regions.bind(scope, rename, from, bound);

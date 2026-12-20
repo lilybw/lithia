@@ -4,7 +4,7 @@
 //! The resolver on fixture files: scopes, shadowing, parameters, patterns, other macros and chains of
 //! bindings; and what a named site's fields hold, followed to where their values are bound.
 
-use crate::{Bound, BoundBy, DEPTH, FileSites, Hop, Inferred, Init, NodeShape, Position, Resolution, Site, Via};
+use crate::site::{Bound, BoundBy, DEPTH, FileSites, Hop, Inferred, Init, NodeShape, Position, Resolution, Site, Via};
 
 /// The position just after the comment `/*marker*/` in `source`, where the name it marks starts.
 fn marked(source: &str, marker: &str) -> Position {

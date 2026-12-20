@@ -8,8 +8,10 @@ use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::ext::IdentExt;
 use syn::{Expr, GenericArgument, Ident, PathArguments, Type, Visibility};
 
+use crate::hosted::Hosted;
+use crate::input::{Form, NodeInput};
+use crate::site::{Handle, Inferred};
 use crate::syntax::ungroup_all;
-use crate::{Form, Handle, Hosted, Inferred, NodeInput};
 
 /// Which handle a node is held by in a named type, `Pos`, which decides what each of its views holds (spec §3.3).
 #[derive(Clone)]
@@ -59,11 +61,11 @@ impl NodeInput {
     /// What a named type of this input holds, or `None` for an input that makes no sub-graph.
     pub fn layout(&self) -> Option<Layout> {
         let unit: Type = syn::parse_quote!(());
-        let (host, outputs): (Role, &[crate::OutputSpec]) = match self.hosted.as_ref()? {
+        let (host, outputs): (Role, &[crate::hosted::OutputSpec]) = match self.hosted.as_ref()? {
             Hosted::Fields(fields) => {
                 let subs: Vec<Sub> = fields
                     .iter()
-                    .map(|field: &crate::FieldSpec| -> Sub {
+                    .map(|field: &crate::hosted::FieldSpec| -> Sub {
                         // A handle's type written at a field, `x: DerivedNode<u32> = d`, is its role and value's type.
                         let (role, ty): (Role, Option<Type>) =
                             match (role_of(&field.form), field.ty.as_ref().and_then(handle_type)) {
@@ -85,7 +87,7 @@ impl NodeInput {
         };
         let subs: Vec<Sub> = outputs
             .iter()
-            .map(|output: &crate::OutputSpec| Sub {
+            .map(|output: &crate::hosted::OutputSpec| Sub {
                 vis: output.vis.clone(),
                 name: output.name.clone(),
                 ty: output.ty.clone(),
@@ -174,7 +176,7 @@ pub fn role_of(form: &TokenStream) -> Role {
     match input.form() {
         Ok(Form::Derived(_)) => Role::Derived,
         Ok(Form::Source(value)) => match ungroup_all(value) {
-            Expr::Macro(call) if crate::is_node_macro(&call.mac.path) => role_of(&call.mac.tokens),
+            Expr::Macro(call) if crate::macros::is_node_macro(&call.mac.path) => role_of(&call.mac.tokens),
             Expr::MethodCall(call) if call.method == "accessor" && call.args.is_empty() => Role::Accessor,
             _ => Role::Source,
         },

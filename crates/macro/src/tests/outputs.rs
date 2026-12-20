@@ -137,8 +137,8 @@ fn expanded(input: &str, name: crate::node::NameOf) -> Result<String, String> {
 
 #[test]
 fn a_named_site_is_refused_where_it_cannot_be_built_named() {
-    fn mismatched(_: &str, _: bool) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
-        Err(lithia_parsing::Mismatch { name: "Pos".to_owned(), in_macro: None, returned: false })
+    fn mismatched(_: &str, _: bool) -> Result<lithia_parsing::site::Naming, lithia_parsing::site::Mismatch> {
+        Err(lithia_parsing::site::Mismatch { name: "Pos".to_owned(), in_macro: None, returned: false })
     }
     // Tokens that are not the file's: built unnamed, it would not be the `Pos` its `let` names.
     let refused: String = expanded("x: u32 = 1", mismatched).expect_err("refused");
@@ -147,8 +147,8 @@ fn a_named_site_is_refused_where_it_cannot_be_built_named() {
         "{refused}"
     );
     // A function's value has no `let` to leave unannotated, so its message offers none.
-    fn returned(_: &str, _: bool) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
-        Err(lithia_parsing::Mismatch { name: "Pos".to_owned(), in_macro: None, returned: true })
+    fn returned(_: &str, _: bool) -> Result<lithia_parsing::site::Naming, lithia_parsing::site::Mismatch> {
+        Err(lithia_parsing::site::Mismatch { name: "Pos".to_owned(), in_macro: None, returned: true })
     }
     let refused: String = expanded("x: u32 = 1", returned).expect_err("refused");
     assert!(refused.contains("write the call where no macro rewrites it\""), "{refused}");
@@ -221,19 +221,19 @@ fn a_typed_fields_value_is_given_the_type_its_field_writes() {
 
 #[test]
 fn a_named_site_says_whether_its_let_or_its_functions_return_type_names_it() {
-    fn returned(_: &str, _: bool) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
-        let taken: lithia_parsing::Taken = lithia_parsing::Taken {
+    fn returned(_: &str, _: bool) -> Result<lithia_parsing::site::Naming, lithia_parsing::site::Mismatch> {
+        let taken: lithia_parsing::site::Taken = lithia_parsing::site::Taken {
             name: "PosDto".to_owned(),
-            rival: lithia_parsing::Rival::Site(lithia_parsing::Position { line: 4, column: 9 }),
+            rival: lithia_parsing::site::Rival::Site(lithia_parsing::site::Position { line: 4, column: 9 }),
             by: Some("Pos".to_owned()),
             namer: "`let`",
             declaration: None,
         };
-        let named: lithia_parsing::Named = lithia_parsing::Named {
+        let named: lithia_parsing::site::Named = lithia_parsing::site::Named {
             name: "PosDto".to_owned(),
             file: "src/a.rs".to_owned(),
             declared: true,
-            missing: lithia_parsing::Missing::Module,
+            missing: lithia_parsing::site::Missing::Module,
             taken: Some(taken),
             fields: Vec::new(),
             differs: None,
@@ -241,7 +241,11 @@ fn a_named_site_says_whether_its_let_or_its_functions_return_type_names_it() {
             bound: None,
             handle: None,
         };
-        Ok(lithia_parsing::Naming { name: "PosDto".to_owned(), path: "make@return".to_owned(), named: Some(named) })
+        Ok(lithia_parsing::site::Naming {
+            name: "PosDto".to_owned(),
+            path: "make@return".to_owned(),
+            named: Some(named),
+        })
     }
     let refused: String = expanded("x: u32 = 1", returned).expect_err("refused");
     let message: &str = "lithia generates the type `PosDto` for this `node!`, whose function's return type names it, \

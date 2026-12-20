@@ -11,7 +11,7 @@ use syn::{
 };
 
 use super::{Binding, Collision, Declared, Local, Position, Rival, Site};
-use crate::NodeInput;
+use crate::input::NodeInput;
 use crate::macros::is_node_macro;
 use crate::names;
 

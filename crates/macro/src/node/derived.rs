@@ -13,8 +13,8 @@ use syn::visit_mut::VisitMut;
 use syn::{Expr, ExprClosure, Ident, Pat, Type};
 
 use lithia_parsing::diagnostics::PARAM;
+use lithia_parsing::hosted::{DepPath, OutputSpec};
 use lithia_parsing::syntax::{YieldScan, body_stmts, combine, never_completes, scan_yields, ungroup_all};
-use lithia_parsing::{DepPath, OutputSpec};
 
 use super::emit::{Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack};
 use super::hosted::{declarations, never_pending, out_tokens, output_sub_graph, top_stmts, typed_value};

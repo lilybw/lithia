@@ -9,7 +9,9 @@ use emit::site;
 use hosted::{LowerEmit, NoEmit, expand_fields, expand_source_host};
 use keyed::KeyArg;
 use lithia_parsing::diagnostics;
-use lithia_parsing::{DepPath, Form, Hosted, Mismatch, Naming, OutputSpec, is_internal};
+use lithia_parsing::hosted::{DepPath, Hosted, OutputSpec};
+use lithia_parsing::input::{Form, is_internal};
+use lithia_parsing::site::{Mismatch, Naming};
 use options::{Chains, Resolved, resolve_options};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
@@ -20,7 +22,7 @@ use syn::visit_mut::VisitMut;
 use syn::{Expr, Ident, Type};
 use target::{Target, leaf_naming, target_of};
 
-pub(crate) use lithia_parsing::NodeInput;
+pub(crate) use lithia_parsing::input::NodeInput;
 
 mod derived;
 mod emit;

@@ -11,8 +11,9 @@ use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Expr, ExprAsync, Ident};
 
+use lithia_parsing::hosted::OutputSpec;
+use lithia_parsing::input::{NodeInput, OptionArg};
 use lithia_parsing::syntax::{YieldScan, never_completes, scan_yields, ungroup_all, unparen_one};
-use lithia_parsing::{NodeInput, OptionArg, OutputSpec};
 
 use super::emit::{Analysis, analyse_block, by_reference, capture_take, self_clone, session_begin, session_end};
 use super::hosted::{declarations, out_tokens, output_sub_graph};

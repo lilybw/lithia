@@ -9,7 +9,9 @@ use syn::ext::IdentExt;
 
 use super::{Binding, Inferred, Site};
 use crate::diagnostics::place;
-use crate::{Handle, Layout, NodeInput, Role, Sub};
+use crate::input::NodeInput;
+use crate::layout::{Layout, Role, Sub};
+use crate::site::Handle;
 
 /// The first way `site` makes another type than `head`, the earlier site of its `let`, naming both; `None` where
 /// they make one.

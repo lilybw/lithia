@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::diagnostics::{self, Speaker};
-use crate::site::doctest::{Call, in_doctest};
+use crate::site::doctest::{Looked, in_doctest};
 use crate::site::include::includer_in;
 use crate::site::{Binding, FileSites, LocalKind, Mismatch, Naming, NotFound, Position, Site, included, locate};
 
@@ -546,10 +546,10 @@ fn a_standalone_doctests_calls_are_found_in_the_doc_comment_its_code_comes_from(
     // rustdoc compiles the code after a line of its own, and counts its lines from the fence's line less one.
     let (offset, types, call): (isize, (usize, usize), (usize, usize)) = (fence(0) as isize - 1, (4, 1), (7, 24));
     let (sites, at): (Arc<FileSites>, Position) =
-        in_doctest(&path, offset, types.0, types.1, Call::Types).expect("the types!() call");
+        in_doctest(&path, offset, types.0, types.1, Looked::Types).expect("the types!() call");
     assert_eq!(sites.placement(at.line, at.column), Ok(crate::site::Placement::First));
     let (sites, at): (Arc<FileSites>, Position) =
-        in_doctest(&path, offset, call.0, call.1, Call::Node("pub x: u32 = 1")).expect("the node! call");
+        in_doctest(&path, offset, call.0, call.1, Looked::Node("pub x: u32 = 1")).expect("the node! call");
     let site: Site = sites.locate(at.line, at.column).expect("a site");
     assert_eq!(
         (site.name(), site.path(), sites.declares_types(&site.module)),
@@ -558,13 +558,16 @@ fn a_standalone_doctests_calls_are_found_in_the_doc_comment_its_code_comes_from(
     // Wrapped in `fn main`, one line on, and its first line trimmed by rustdoc: found by its line and tokens.
     let offset: isize = fence(2) as isize - 1;
     let (sites, at): (Arc<FileSites>, Position) =
-        in_doctest(&path, offset, 3, 12, Call::Node("a: 1u32")).expect("the wrapped call");
+        in_doctest(&path, offset, 3, 12, Looked::Node("a: 1u32")).expect("the wrapped call");
     assert_eq!(sites.locate(at.line, at.column).expect("a site").path(), "main@made");
     assert_eq!(
-        in_doctest(&path, offset, 3, 12, Call::Node("b: 2u32")).map(|_: (Arc<FileSites>, Position)| ()),
+        in_doctest(&path, offset, 3, 12, Looked::Node("b: 2u32")).map(|_: (Arc<FileSites>, Position)| ()),
         Err(NotFound::NoCall)
     );
-    assert_eq!(in_doctest(&path, 1, 1, 1, Call::Types).map(|_: (Arc<FileSites>, Position)| ()), Err(NotFound::NoCall));
+    assert_eq!(
+        in_doctest(&path, 1, 1, 1, Looked::Types).map(|_: (Arc<FileSites>, Position)| ()),
+        Err(NotFound::NoCall)
+    );
 }
 
 const WRAPPED: &str = r#"//! A crate.
@@ -607,7 +610,7 @@ fn a_doctest_is_wrapped_unless_it_parses_with_a_main_and_its_block_ends_at_a_fen
     for (fence, line, tokens, path_of) in cases {
         let offset: isize = fences[fence].line as isize - 1;
         let (sites, at): (Arc<FileSites>, Position) =
-            in_doctest(&path, offset, line, 1, Call::Node(tokens)).expect("the wrapped call");
+            in_doctest(&path, offset, line, 1, Looked::Node(tokens)).expect("the wrapped call");
         assert_eq!(sites.locate(at.line, at.column).expect("a site").path(), path_of, "{tokens}");
     }
 }

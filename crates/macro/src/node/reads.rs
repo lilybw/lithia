@@ -13,9 +13,10 @@ use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Block, Expr, Ident, Pat, Stmt, Token};
 
+use lithia_parsing::hosted::DepPath;
+use lithia_parsing::macros::is_node_macro;
 use lithia_parsing::macros::{Known, Matches, Select, TracingPart, known, macro_name, tracing_parts, tracing_tokens};
 use lithia_parsing::syntax::ungroup_all;
-use lithia_parsing::{DepPath, is_node_macro};
 
 /// Rewrites a read of a dependency, `count.get()`, as `*count.get()` where a `Ref` cannot stand: an
 /// operator's operand, a compound assignment's right side, a condition, a range's end beside a value (spec §3.1).
@@ -411,7 +412,7 @@ mod tests {
     use syn::Expr;
     use syn::visit_mut::VisitMut;
 
-    use lithia_parsing::NodeInput;
+    use lithia_parsing::input::NodeInput;
 
     use super::DerefReads;
 

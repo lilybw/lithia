@@ -10,11 +10,11 @@ use std::time::{Duration, SystemTime};
 
 use syn::parse::Parser;
 
+use crate::input::{Form, NodeInput};
 use crate::names::pascal;
-use crate::{
-    Binding, Collision, Declaration, FileSites, Form, Inferred, Local, LocalKind, Mismatch, Missing, Named, Naming,
-    NodeInput, NotFound, Placement, Position, Rival, Site, Taken, bytes_read, collisions, file_sites, locate,
-    module_sites,
+use crate::site::{
+    Binding, Collision, Declaration, FileSites, Inferred, Local, LocalKind, Mismatch, Missing, Named, Naming, NotFound,
+    Placement, Position, Rival, Site, Taken, bytes_read, collisions, file_sites, locate, module_sites,
 };
 
 /// Where each `needle` in `source` starts, as a macro's span would give it.

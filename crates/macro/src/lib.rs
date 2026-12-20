@@ -35,13 +35,13 @@ pub fn node(input: TokenStream) -> TokenStream {
 
 /// What names this call's types: its site, read from the file its span names, whose tokens must be `tokens`,
 /// the macro's input; the fallback otherwise, or an error for a named sub-graph; a `leaf`'s name only (spec §4.3).
-fn call_naming(tokens: &str, leaf: bool) -> Result<lithia_parsing::Naming, lithia_parsing::Mismatch> {
+fn call_naming(tokens: &str, leaf: bool) -> Result<lithia_parsing::site::Naming, lithia_parsing::site::Mismatch> {
     let call: proc_macro::Span = proc_macro::Span::call_site();
     let file: Option<std::path::PathBuf> = call.local_file();
     if leaf {
-        return lithia_parsing::Naming::of_leaf(file.as_deref(), call.line(), call.column(), tokens);
+        return lithia_parsing::site::Naming::of_leaf(file.as_deref(), call.line(), call.column(), tokens);
     }
-    lithia_parsing::Naming::of_call(file.as_deref(), call.line(), call.column(), tokens)
+    lithia_parsing::site::Naming::of_call(file.as_deref(), call.line(), call.column(), tokens)
 }
 
 // The page's examples run as doctests of lithia-core, which this crate cannot depend on.

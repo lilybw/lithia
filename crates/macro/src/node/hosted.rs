@@ -12,12 +12,13 @@ use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Expr, Ident, Type, Visibility};
 
+use lithia_parsing::diagnostics;
+use lithia_parsing::hosted::{FieldSpec, OutputSpec};
+use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type};
+use lithia_parsing::macros::{is_node_macro, node_call_at};
 use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
+use lithia_parsing::site::{Inferred, Naming, field_call};
 use lithia_parsing::syntax::{Exits, YieldScan, combine, scan_yields, ungroup_all};
-use lithia_parsing::{
-    FieldSpec, Inferred, Naming, OutputSpec, Role, diagnostics, field_call, handle_type, is_node_macro, node_call_at,
-    role_of, with_option, with_type,
-};
 
 use super::full_path;
 use super::options::Chains;

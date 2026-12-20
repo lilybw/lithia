@@ -17,8 +17,10 @@ use super::bindings::{self, Bound, BoundBy, DEPTH, Init, NodeShape, Resolution, 
 use super::walk::type_text;
 use super::{Binding, FileSites, Position};
 use crate::diagnostics::place;
+use crate::hosted::{FieldSpec, Hosted};
+use crate::input::{Form, NodeInput};
+use crate::layout::{Role, handle_type, role_of};
 use crate::syntax::{spell, ungroup_all, unparen_all};
-use crate::{FieldSpec, Form, Hosted, NodeInput, Role, handle_type, role_of};
 
 /// The handle a field's node is held by in a named type, `Pos`.
 #[derive(Clone, Debug, PartialEq, Eq)]

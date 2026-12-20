@@ -6,7 +6,7 @@
 
 use proc_macro2::TokenStream;
 
-use lithia_parsing::{Mismatch, Missing, Named, Naming};
+use lithia_parsing::site::{Mismatch, Missing, Named, Naming};
 
 use crate::carried;
 

@@ -20,7 +20,7 @@ use std::fmt;
 
 pub use bindings::{Bound, BoundBy, DEPTH, Hop, Init, NodeShape, Resolution, Via, looked_at};
 pub use cache::{bytes_read, file_sites};
-pub use doctest::{Call as Looked, sites_of};
+pub use doctest::{Looked, sites_of};
 pub use include::{Includer, generated, included, includer};
 pub use infer::{Handle, Inferred};
 use naming::LET;

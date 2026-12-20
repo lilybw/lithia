@@ -12,10 +12,11 @@ use syn::visit_mut::{self, VisitMut};
 use syn::{Ident, Type, Visibility};
 
 use lithia_ecosystem::View;
+use lithia_parsing::layout::{Layout, Role, Sub};
 use lithia_parsing::names::{
     TRAIT_SUFFIX, TYPES_MODULE, VIEWS, hidden_name, module_name, nested_name, suffixed, type_ident, view_name,
 };
-use lithia_parsing::{Handle, Inferred, Layout, Role, Site, Sub};
+use lithia_parsing::site::{Handle, Inferred, Site};
 
 use super::impls::impls_of;
 use super::refusals::{Mentions, coinciding, unnameable};

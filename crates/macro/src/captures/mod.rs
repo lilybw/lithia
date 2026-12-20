@@ -10,7 +10,7 @@ use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::{Block, Expr, Macro, Pat, Stmt, Token};
 
-use lithia_parsing::NodeInput;
+use lithia_parsing::input::NodeInput;
 use lithia_parsing::macros::{Known, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts};
 
 mod self_;

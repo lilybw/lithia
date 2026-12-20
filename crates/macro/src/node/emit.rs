@@ -7,7 +7,7 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::{Expr, Ident};
 
-use lithia_parsing::Naming;
+use lithia_parsing::site::Naming;
 
 use crate::captures::{Captures, Class, FieldPath};
 

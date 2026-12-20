@@ -10,9 +10,11 @@ use syn::spanned::Spanned;
 use syn::{Expr, ExprAsync, Ident, Pat, Token};
 
 use lithia_parsing::diagnostics::{self, Speaker};
+use lithia_parsing::input::{Form, NodeInput};
+use lithia_parsing::layout::{Layout, Role, Sub};
 use lithia_parsing::names::{TYPES_MODULE, type_ident};
+use lithia_parsing::site::{Inferred, Mismatch, Named, Naming, Position, Rival, Taken};
 use lithia_parsing::syntax::combine;
-use lithia_parsing::{Form, Inferred, Layout, Mismatch, Named, Naming, NodeInput, Position, Rival, Role, Sub, Taken};
 
 use super::options::Resolved;
 use super::{Ecosystem, NameOf};

@@ -13,10 +13,10 @@ use syn::ext::IdentExt;
 
 use lithia_ecosystem::View;
 use lithia_parsing::diagnostics;
+use lithia_parsing::input::NodeInput;
+use lithia_parsing::layout::Layout;
 use lithia_parsing::names::{TYPES_MODULE, VIEWS, module_name, trait_name, type_ident, view_name};
-use lithia_parsing::{
-    Collision, FileSites, Layout, Looked, NodeInput, NotFound, Placement, Position, Site, included, sites_of,
-};
+use lithia_parsing::site::{Collision, FileSites, Looked, NotFound, Placement, Position, Site, included, sites_of};
 
 use crate::carried::{self, Carried};
 

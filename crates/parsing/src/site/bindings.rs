@@ -13,9 +13,9 @@ use syn::visit::{self, Visit};
 use syn::{Expr, Ident, Lit, Pat, PatIdent, PatType, ReturnType, Type, UnOp};
 
 use super::Position;
+use crate::input::{Form, NodeInput, OptionArg};
 use crate::macros::is_node_macro;
 use crate::syntax::ungroup_all;
-use crate::{Form, NodeInput, OptionArg};
 
 /// How many bindings `FileSites::follow` goes through, from `e` to `d` in `let e = d.clone()`, before it stops.
 pub const DEPTH: usize = 8;

@@ -120,8 +120,8 @@ fn expansions_match_their_snapshots() {
             stale.push(name);
         }
     }
-    let sites: lithia_parsing::FileSites =
-        lithia_parsing::FileSites::parse_file(TYPES, "src/shapes.rs").expect("the file parses");
+    let sites: lithia_parsing::site::FileSites =
+        lithia_parsing::site::FileSites::parse_file(TYPES, "src/shapes.rs").expect("the file parses");
     let at: usize = TYPES.lines().position(|line: &str| line.contains("types!")).expect("a types!() call") + 1;
     let (mut attributes, refused): (crate::carried::Carried, TokenStream) =
         crate::carried::given(GIVEN.parse::<TokenStream>().expect("attributes"));

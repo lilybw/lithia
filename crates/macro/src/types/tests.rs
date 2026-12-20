@@ -8,7 +8,7 @@ use quote::{ToTokens, quote};
 use syn::visit::Visit;
 use syn::{Ident, Type, Visibility};
 
-use lithia_parsing::FileSites;
+use lithia_parsing::site::FileSites;
 
 use super::define::{rebased, rebased_vis};
 use lithia_parsing::diagnostics::{IN_ITEM, NO_FILE};
