@@ -22,7 +22,7 @@ research round (`research/OPTIMIZATION_PROTOCOL.md`) can take it up.
   anchored in-neighbour as support from outside every loop would spare them
   (`research/ownership/experiments/counted-support.md`).
 - Each node that support lets go of costs one allocation more than it needs. `Change::finish` in
-  `lifetime/support.rs` hands `keep_to_end` a one-element `Vec`, `vec![me]`: +10 000 allocations (+6.3%)
+  `lifetime/support/counts.rs` hands `keep_to_end` a one-element `Vec`, `vec![me]`: +10 000 allocations (+6.3%)
   when `hub-drop`'s 10 000 watchers go (`research/ownership/README.md`, Handed on).
 - A `move` body's dependency used only through field paths is still captured whole, as if the body might
   write every field: `node!(move |user.id| user.name.set(…))` gets a writer edge to `id` too, so `id` and
@@ -36,7 +36,7 @@ research round (`research/OPTIMIZATION_PROTOCOL.md`) can take it up.
 ## Contexts
 
 - A write or read from a plain `tokio::spawn`ed task finds its scope by task id in `TASK_SCOPES`, one
-  process-wide mutex (`context.rs`, `task_scope`), which also prunes the map. A thread skips it while it keeps
+  process-wide mutex (`graph/scope.rs`, `task_scope`), which also prunes the map. A thread skips it while it keeps
   working for the task it looked up last, so the `clock` row of `benches/scaling.rs`, one long task per thread,
   takes it once per task. Many short tasks, or tasks that alternate on one worker, take it on every switch,
   and no row measures them. Open: what the lock costs at 8 to 32 threads with such tasks, and whether a

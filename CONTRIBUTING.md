@@ -78,9 +78,10 @@ Cargo picks only when asked for it.
 | `crates/macro` | `lithia-macro` | `node!`, `types!`, `#[lithia::main]`, `#[lithia::test]` |
 | `crates/parsing` | `lithia-parsing` | The syntax tree of a `node!` call and its parsers, which `lithia-macro` expands, and where each call stands in its file |
 | `crates/ecosystem` | `lithia-ecosystem` | The crates of lithia's ecosystem and the attributes each adds to generated types, and the reader of a crate's `Cargo.toml` that finds which it depends on, for `lithia-macro` |
-| `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, one file per case in `tests/validation_cases` named for its letter and subject (`bv_batches_whole.rs`), built as one binary; the compile-fail cases in `tests/compile_errors`, one folder per domain with each expected error beside its test, the programs that must compile in `tests/compiles`, and named sub-graph types across real modules in `tests/named_types` |
+| `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, one file per case in `tests/validation` named for its letter and subject (`bv_batches_whole.rs`), built as one binary; the compile-fail cases in `tests/compile_errors`, one folder per domain with each expected error beside its test (`access` for a stale access hash), the programs that must compile in `tests/compiles`, and named sub-graph types across real modules in `tests/named_types` |
+| `crates/validation/features-off` | `lithia-features-off` | The compile errors of lithia built without its features (§4.6), from a workspace of its own, where lithia-test cannot turn them on; `check.py` runs them |
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |
-| `crates/bench` | `lithia-bench` | lithia's workloads (`src/workloads`, by what they exercise) and how they are measured (`src/measure`, `src/cpus.rs`): the spec's benchmarks (§15, `benches/`), and the comparison harness's cases, which its runner `lithia-bench` writes as lithia-compare does and the profiling suite runs |
+| `crates/bench` | `lithia-bench` | lithia's workloads (`src/workloads`, by what they exercise) and how they are measured (`src/measure`, `src/cpus.rs`): the spec's benchmarks (§15, `benches/`, with `scaling` and `cut_short` run only on request), and the comparison harness's cases, which its runner `lithia-bench` writes as lithia-compare does and the profiling suite runs |
 | `crates/compare` | `lithia-compare` | Leptos, Dioxus and Sycamore in the harness's cases, beside lithia's from lithia-bench, each measured by lithia-bench; a workspace of its own, so other builds never compile those libraries |
 | `crates/compare/solid` | `lithia-compare-solid` (npm) | Solid 2.0 in the same cases, in TypeScript that Node 22.18+ runs as it is: it reads the cases, sizes and timing from lithia-bench's sources, measures as lithia-bench does, and writes results in lithia-compare's format; `package-lock.json` pins its packages, and `check.py` runs `tsc` on it once `npm ci --prefix crates/compare/solid` has installed them |
 | `docs/spec` | | The design spec; on `research-and-development`, the version in development |
@@ -95,18 +96,16 @@ Inside `crates/lithia/src`:
 
 | Module | Holds |
 |---|---|
-| `api.rs`, `handles.rs`, `node_of.rs`, `readers.rs`, `sub_graph.rs`, `named.rs`, `changes.rs`, `reference.rs`, `task.rs`, `state.rs`, `site.rs`, `options.rs`, `value.rs` | The public API |
-| `expand/` | What the macro's expansions call: creation, keyed reclaim, captures, the hidden traits, the entry points |
-| `graph/` | The node record: ids and the clock, header, scheduler state, sets, epochs, lineages |
-| `protocol/` | The scheduling protocol (§7, §11.4): work done after unlocking, propagation, delivery, the run lifecycle, linking, defers |
-| `run/` | A run's future and control block, the yielder, tasks |
-| `lifetime/` | Operations, counted support and trials, disposal, teardown, drops (§10) |
-| `exec/` | Spawning, the fast path, and the loom executor |
+| `api/` | The public API: the free functions (`free.rs`); handles and what reads them (`handle/`: the handles and capability traits, a handle's `node`, the state and error readers, `Ref`, change streams); sub-graphs and named types (`sub_graph/`, with `named`, and `subtles`, the hidden hook through which a crate of lithia's ecosystem reaches a named type's subtles, spec §4.3); sites, states, options, tasks and the value bound |
+| `engine/graph/` | The node record: ids and the clock, header, the told protocol, scheduler state (`sched/`: entries, the run slot, subscribers, waves), sets, scopes, epochs, lineages, sub-node stamps, outputs' cells, keyed nodes, where a handle's value lives |
+| `engine/protocol/` | The scheduling protocol (§7, §11.4): batches, the read and write path, delivery, propagation, the run lifecycle, linking, keyed reclaim, defers, work done after unlocking |
+| `engine/run/` | A run's future and control block, the yielder, a body's emits |
+| `engine/lifetime/` | Operations, handle counts and leases, counted support (`support/`: counts and settling, rises, marks, edges, trials), disposal, teardown and freeing, drops (§10) |
+| `engine/exec/` | Spawning, the fast path, and the loom executor |
+| `engine/context.rs`, `diag.rs`, `sync.rs`, `word.rs` | The thread's frame and closure guards, diagnostics, the lock and atomic types every module uses, and the value cells: a primitive of up to eight bytes in one atomic word, any other in an `Arc` |
+| `expand/` | Only what the macro's expansions call: creation, keyed lookups, captures, outputs and sub-graphs as `node!` declares them, the hidden traits, the entry points; `exports.rs` is `__private` |
 | `testing/` | What `lithia::test` reads: settledness, its trace of created and written nodes, progress |
-| `place.rs`, `word.rs` | Where a handle's value lives, and the value cells: a primitive of up to eight bytes in one atomic word, any other in an `Arc` |
 | `access/` | What crates built on lithia reach of it (spec §7.6) |
-| `subtles.rs` | The hidden hook through which a crate of lithia's ecosystem reaches a named type's subtles (spec §4.3) |
-| `context.rs`, `diag.rs`, `sync.rs` | The run context, diagnostics, and the lock and atomic types every module uses |
 
 ## Commands
 
@@ -118,6 +117,7 @@ cargo test -p lithia-test --test edge  # the edge-case tests
 cargo bench -p lithia-bench     # prints a results table; LITHIA_BENCH=spawn,clock runs only those rows
 cargo bench -p lithia-bench --bench allocs  # heap allocations per run, per write and per node
 cargo bench -p lithia-bench --bench scaling # only on request: shared state at 1 to N threads
+cargo bench -p lithia-bench --bench cut_short  # only on request: a write `equals` cuts short, over 100 to 10 000 nodes
 cargo run --release -p lithia-bench --features tokio-full -- --case deep --cpus 1  # a harness case, into target/bench/lithia
 python3 research/profiling/run.py --quick --against research-and-development  # where the engine's time goes, and what moved
 RUSTFLAGS="--cfg lithia_loom" CARGO_TARGET_DIR=target/loom cargo test --release -p lithia-test --test loom
@@ -128,7 +128,7 @@ python3 .github/scripts/check.py full    # fmt, clippy, rustdoc, tests and loom,
 .github/scripts/mutations.py    # each kept mutation must fail the test named for it (docs/VERIFICATION.md)
 .github/scripts/stress.sh 100 50 50  # every test binary 100 times in release, 50 in debug, 50 on one core
 python3 .github/scripts/site.py snapshot --version 0.0.0 --out target/site-snapshot  # needs pandoc and npx
-python3 .github/scripts/mutants.py crates/lithia/src/api.rs  # cargo-mutants in place on a few files
+python3 .github/scripts/mutants.py crates/lithia/src/api/free.rs  # cargo-mutants in place on a few files
 python3 .github/scripts/coverage.py  # line, region and function coverage per crate; needs cargo-llvm-cov
 python3 .github/scripts/spec_pdf.py  # reprints the spec's PDF; needs pandoc and Playwright
 python3 .github/scripts/compare_local.py --mimalloc  # this machine's set and the index in docs/comparative; Solid 2.0 needs Node
