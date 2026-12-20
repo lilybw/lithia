@@ -179,11 +179,36 @@ fn a_field_written_as_a_node_call_is_named_by_its_field() {
     let x: &str = r#":: lithia :: node ! (5u32 , { __name : ("NodeL1C1X" , "@L1C1.x") })"#;
     assert!(built.contains(x), "{built}");
     assert!(built.contains(r#"{ __name : ("NodeL1C1Y" , "@L1C1.y") , equals : same }"#), "{built}");
-    // In a named sub-graph too, and a form that is more than one `node!` is left whole.
+    // In a named sub-graph too, and a form that is more than one `node!` is left whole; each is given its field's type.
     let named: String =
         expanded("pub x: u32 = node!(5u32), z: u8 = node!(1u8) + 1u8", crate::node::named_naming).expect("expands");
-    assert!(named.contains(r#"(5u32 , { __name : ("PosX" , "make@pos.x") })"#), "{named}");
-    assert!(named.contains(r#"node ! (1u8) + 1u8 , { __name : ("PosZ" , "make@pos.z") }"#), "{named}");
+    let holds = |ty: &str| -> String { format!("__holds : :: core :: marker :: PhantomData :: < {ty} >") };
+    assert!(named.contains(&format!(r#"(5u32 , {{ __name : ("PosX" , "make@pos.x") , {} }})"#, holds("u32"))));
+    assert!(
+        named.contains(&format!(r#"node ! (1u8) + 1u8 , {{ __name : ("PosZ" , "make@pos.z") , {} }}"#, holds("u8")))
+    );
+}
+
+#[test]
+fn a_typed_fields_value_is_given_the_type_its_field_writes() {
+    // The type a field writes, at the field or in its handle's type, is its node's `__holds`, which a value takes
+    // before its kind is read; a field with no type, `_` or a named type held as written has none (spec §3.7).
+    let built: String = expanded(
+        r#"a: String = "a".into(), b: SourceNode<u8> = 1.into(), c: DerivedNode<_> = |a| a.get().len(), d: 4u8"#,
+        crate::node::fixed_naming,
+    )
+    .expect("expands");
+    let holds = |ty: &str| -> String { format!(", __holds : :: core :: marker :: PhantomData :: < {ty} > }}") };
+    assert!(built.contains(&format!(r#"__name : ("NodeL1C1A" , "@L1C1.a") {}"#, holds("String"))), "{built}");
+    assert!(built.contains(&format!(r#"__name : ("NodeL1C1B" , "@L1C1.b") {}"#, holds("u8"))), "{built}");
+    assert_eq!(built.matches("__holds").count(), 2, "{built}");
+    // Its node's value takes it ahead of the probes that read its kind.
+    let field: String =
+        expanded(r#""a".into(), { __holds: ::core::marker::PhantomData::<String> }"#, crate::node::fixed_naming)
+            .expect("expands");
+    let (taken, kind): (Option<usize>, Option<usize>) =
+        (field.find("__lithia_holds ()"), field.find("__lithia_kind ()"));
+    assert!(taken.zip(kind).is_some_and(|(taken, kind): (usize, usize)| taken < kind), "{field}");
 }
 
 #[test]

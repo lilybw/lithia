@@ -10,8 +10,8 @@
 suite's tests, the spec citations and the access modules' names (access.py).
 `full`: also clippy under `--cfg lithia_loom` and the loom models with and without the fast path.
 Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, doc, test, loom, loom-slow, tools,
-profiling, spec-refs, access. `tools` adds mypy where it is installed, and `solid`, tsc on the Solid
-runner, where `npm ci --prefix crates/compare/solid` has installed its packages. Exits 1 if any fails.
+profiling, spec-refs, access, mutations (each kept mutation still finds its code). `tools` adds mypy
+where it is installed, and `solid`, tsc on the Solid runner, where `npm ci --prefix crates/compare/solid` has installed its packages. Exits 1 if any fails.
 """
 
 from __future__ import annotations
@@ -66,9 +66,10 @@ STEPS: list[Step] = [
     Step("profiling", [sys.executable, "-m", "unittest", "discover", "-s", "research/profiling", "-q"]),
     Step("spec-refs", [sys.executable, ".github/scripts/spec_refs.py", "--check"]),
     Step("access", [sys.executable, ".github/scripts/access.py", "--check"]),
+    Step("mutations", [sys.executable, ".github/scripts/mutations.py", "--check"]),
 ]
 QUICK: list[str] = ["fmt", "clippy", "clippy-scaling", "clippy-runner", "doc", "test", "tools", "profiling",
-                     "spec-refs", "access"]
+                     "spec-refs", "access", "mutations"]
 
 
 def summary(step: Step, output: str) -> str:

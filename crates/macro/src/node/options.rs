@@ -7,9 +7,10 @@ use super::*;
 
 pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
 
-/// Options left out of the documented list: `__layer` for crates built on lithia, and `__type` and
-/// `__name`, the named type or the name and node path of a nested sub-graph, which its outer `node!` gives it (spec §4.3).
-const HIDDEN: &[&str] = &["__layer", "__type", "__name"];
+/// Options left out of the documented list: `__layer` for crates built on lithia; `__type` and `__name`, the named
+/// type or the name and node path of a nested sub-graph, and `__holds`, the type a typed field writes, which its outer
+/// `node!` gives it (spec §3.7, §4.3).
+const HIDDEN: &[&str] = &["__layer", "__type", "__name", "__holds"];
 
 /// Validated options, as token streams ready for the expansion.
 pub(super) struct Resolved {
@@ -27,6 +28,8 @@ pub(super) struct Resolved {
     pub(super) named: Option<syn::Path>,
     /// The name and node path of a nested sub-graph of an unnamed one, its outer's with its field's (spec §4.3).
     pub(super) naming: Option<Naming>,
+    /// The type a typed field writes, as `PhantomData::<T>`, which its value takes where its type is open (spec §3.7).
+    pub(super) holds: Option<Expr>,
 }
 
 pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result<Resolved> {
@@ -39,6 +42,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     let mut layer: Option<Expr> = None;
     let mut named: Option<syn::Path> = None;
     let mut naming: Option<Naming> = None;
+    let mut holds: Option<Expr> = None;
     let mut implicit: TokenStream = quote!(|__lithia_p: ::lithia::__private::Implicit<_>| {
         #[allow(unused_imports)]
         use ::lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
@@ -157,6 +161,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                 Expr::Path(path) if path.qself.is_none() => named = Some(path.path.clone()),
                 _ => combine(&mut errors, syn::Error::new_spanned(value, "`__type` takes a type's path")),
             },
+            "__holds" => holds = Some(value.clone()),
             "__name" => match name_and_path(value) {
                 Some(given) => naming = Some(given),
                 None => combine(&mut errors, syn::Error::new_spanned(value, "`__name` takes a name and a node path")),
@@ -179,7 +184,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     }
     match errors {
         Some(errors) => Err(errors),
-        None => Ok(Resolved { init, shape, equals, implicit, key, layer, named, naming }),
+        None => Ok(Resolved { init, shape, equals, implicit, key, layer, named, naming, holds }),
     }
 }
 

@@ -785,7 +785,6 @@ fn define(
         fields.push(Field { sub, inside, outside });
     }
     let name: &str = shown.rsplit("::").next().unwrap_or(shown);
-    let host_ty: TokenStream = rebased(layout.host_ty.clone()).to_token_stream();
     // A nested type is defined beside the outer one, so the types it spells resolve as the site's do, and is
     // named in its module by a re-export (spec §4.3).
     let hidden_attrs: TokenStream =
@@ -811,19 +810,14 @@ fn define(
                  neither fills from a sub-graph nor writes back."
             ),
         };
-        // The values' view holds no host-node's value, which has no visibility of its own (spec §4.3). The views
-        // that read hold the host-node as their reserved sub-node `node`; the set-only one, which reads nothing, in a
-        // hidden field (spec §3.3).
+        // The values' view holds no host-node's value, which has no visibility of its own (spec §4.3). The views of
+        // handles hold the host-node as their reserved sub-node `node`, the set-only one's only writing (spec §3.3).
         let host: TokenStream = match view {
             View::Dto => TokenStream::new(),
-            View::Own | View::Accessor => quote! {
+            View::Own | View::Accessor | View::Setter => quote! {
                 #[doc = "The host-node, the type's reserved sub-node: everything about the node itself."]
                 pub node: ::lithia::NodeOf<#view_ident>,
             },
-            View::Setter => {
-                let handle: TokenStream = held(&layout.host, view, &host_ty);
-                quote!(pub(super) __lithia_host: #handle,)
-            }
         };
         // The values' view holds only `pub` sub-nodes, a nested sub-graph's with all it holds (spec §4.3).
         let public =
@@ -1052,22 +1046,14 @@ fn impls_of(
     let subtles: TokenStream = subtles_of(fields, &this, cfgs);
     let value: &Type = &layout.host_ty;
     let handle: TokenStream = held(&layout.host, view, &value.to_token_stream());
-    // A view that reads holds its host-node as `node`, the set-only view in a hidden field (spec §3.3).
-    let named_node: bool = view != View::Setter;
-    let host_ref: TokenStream =
-        if named_node { quote!(::lithia::NodeOf::__lithia_inner(&self.node)) } else { quote!((&self.__lithia_host)) };
-    let host_field = |value: TokenStream| -> TokenStream {
-        if named_node { quote!(node: ::lithia::NodeOf::__lithia_new(#value)) } else { quote!(__lithia_host: #value) }
-    };
-    let has_node: TokenStream = if named_node {
-        quote! {
-            #cfgs
-            impl ::lithia::__private::HasNode for #this {
-                type Inner = #handle;
-            }
+    // Each view of handles holds its host-node as `node`, by the handle it holds the host-node by, which tells what
+    // its `node` offers: the set-only view's sets and names it, as a sub-graph's `setter()` view's does (spec §3.3).
+    let host_ref: TokenStream = quote!(::lithia::NodeOf::__lithia_inner(&self.node));
+    let has_node: TokenStream = quote! {
+        #cfgs
+        impl ::lithia::__private::HasNode for #this {
+            type Inner = #handle;
         }
-    } else {
-        TokenStream::new()
     };
     // What a view that reads offers of its host-node is its `node`'s, which lithia gives every `NodeOf` of a
     // handle that reads; the view keeps only what a body's expansion calls (spec §3.7, §4.3).
@@ -1107,24 +1093,6 @@ fn impls_of(
     } else {
         TokenStream::new()
     };
-    // The set-only view holds no `node`, as a `Setter` holds none, so it sets its host-node itself (spec §3.3).
-    let sets: TokenStream = if host.writes() && !named_node {
-        quote! {
-            /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
-            #[track_caller]
-            pub fn set(&self, value: #value) {
-                ::lithia::Writable::set(#host_ref, value);
-            }
-
-            /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-            #[track_caller]
-            pub fn try_set(&self, value: #value) -> ::core::result::Result<(), ::lithia::Rejected<#value>> {
-                ::lithia::Writable::try_set(#host_ref, value)
-            }
-        }
-    } else {
-        TokenStream::new()
-    };
     let views: TokenStream = if view == View::Own {
         quote! {
             /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
@@ -1140,7 +1108,7 @@ fn impls_of(
             #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
             pub fn setter(&self) -> #setter {
                 #setter {
-                    __lithia_host: ::lithia::__private::View::setter_view(#host_ref),
+                    node: ::lithia::NodeOf::__lithia_new(::lithia::__private::View::setter_view(#host_ref)),
                     #(#names: ::lithia::__private::View::setter_view(&self.#names),)*
                 }
             }
@@ -1244,18 +1212,7 @@ fn impls_of(
     } else {
         TokenStream::new()
     };
-    // Every view names its host-node, an `Unsettable` too, though it holds no handle of it (spec §5.1): by its
-    // `node`, and the set-only view, which holds none, by its own `id()`.
-    let own_id: TokenStream = if named_node {
-        TokenStream::new()
-    } else {
-        quote! {
-            /// The host-node's identity, as its handle's `id()` gives it.
-            pub fn id(&self) -> ::lithia::NodeId {
-                ::lithia::__private::HandleId::__lithia_node_id(#host_ref)
-            }
-        }
-    };
+    // Every view names its host-node, an `Unsettable` too, though it holds no handle of it (spec §5.1).
     let id: TokenStream = quote! {
         #cfgs
         impl ::lithia::__private::HandleId for #this {
@@ -1283,8 +1240,20 @@ fn impls_of(
     } else {
         TokenStream::new()
     };
-    let cloned_host: TokenStream = host_field(quote!(::core::clone::Clone::clone(#host_ref)));
-    let shown_host: &str = if named_node { "node" } else { "host" };
+    // A view's own methods are about all its nodes, and those a body's expansion calls; everything about its
+    // host-node is its `node`'s, so the set-only view has none (spec §3.3, §4.3).
+    let inherent: TokenStream = if reads.is_empty() && views.is_empty() {
+        TokenStream::new()
+    } else {
+        quote! {
+            #cfgs
+            #[allow(dead_code)]
+            impl #this {
+                #reads
+                #views
+            }
+        }
+    };
     // A view of handles is `Clone` and `Debug` as every handle is (spec §4.3).
     quote! {
         #shared
@@ -1293,7 +1262,7 @@ fn impls_of(
         impl ::core::clone::Clone for #this {
             fn clone(&self) -> Self {
                 Self {
-                    #cloned_host,
+                    node: ::lithia::NodeOf::__lithia_new(::core::clone::Clone::clone(#host_ref)),
                     #(#names: ::core::clone::Clone::clone(&self.#names),)*
                 }
             }
@@ -1302,20 +1271,12 @@ fn impls_of(
         #cfgs
         impl ::core::fmt::Debug for #this {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                f.debug_struct(#shown).field(#shown_host, #host_ref).finish_non_exhaustive()
+                f.debug_struct(#shown).field("node", #host_ref).finish_non_exhaustive()
             }
         }
 
         #display
-
-        #cfgs
-        #[allow(dead_code)]
-        impl #this {
-            #own_id
-            #reads
-            #sets
-            #views
-        }
+        #inherent
 
         #cfgs
         impl ::lithia::__private::Sealed for #this {}
@@ -1695,9 +1656,8 @@ mod tests {
                             let p: Pos = node!(pub x: u32 = 1, pub d: u8 = |x| 2, pub a: c.accessor(), \
                             pub n: node!(w: u16 = 3), pub s: size);\n}\n";
         let expanded: TokenStream = expanded_at(source, 0);
-        let table: [(&str, [&str; 4]); 7] = [
-            ("pubnode", ["::lithia::NodeOf<Pos>", "::lithia::NodeOf<PosAccessor>", "", ""]),
-            ("pub(super)__lithia_host", ["", "", "::lithia::Setter<()>", ""]),
+        let table: [(&str, [&str; 4]); 6] = [
+            ("pubnode", ["::lithia::NodeOf<Pos>", "::lithia::NodeOf<PosAccessor>", "::lithia::NodeOf<PosSetter>", ""]),
             ("pubx", ["::lithia::SourceNode<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"]),
             ("pubd", ["::lithia::DerivedNode<u8>", "::lithia::DerivedNode<u8>", "::lithia::Unsettable<u8>", "u8"]),
             ("puba", ["::lithia::Accessor<u8>", "::lithia::Accessor<u8>", "::lithia::Unsettable<u8>", "u8"]),

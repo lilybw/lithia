@@ -238,8 +238,9 @@ async fn a_named_type_has_its_host_nodes_operations() {
     assert_eq!((*unit, *counter.low.get(), *counter.high.get()), ((), 1, 2));
     counter.node.set(());
     counter.node.update(|_: &()| ());
-    // The set-only view holds no `node`, as a `Setter` holds none, and sets its host-node itself.
-    counter.setter().set(());
+    // The set-only view's `node` only writes, as a sub-graph's `setter()` view's does.
+    counter.setter().node.set(());
+    assert!(counter.setter().node.try_set(()).is_ok());
     counter.low.set(5);
     let low: &SourceNode<u32> = &counter.low;
     assert_eq!(*low.get(), 5);
@@ -620,13 +621,13 @@ async fn types_nested_three_deep_are_written_by_their_paths() {
 async fn each_view_of_a_named_type_names_its_host_node_and_each_sub_node_its_own() {
     let pos: Pos = shapes::pos(3);
     let id: NodeId = pos.node.id();
-    assert_eq!((pos.accessor().node.id(), pos.setter().id(), pos.node.handle().id()), (id, id, id));
+    assert_eq!((pos.accessor().node.id(), pos.setter().node.id(), pos.node.handle().id()), (id, id, id));
     assert_ne!(pos.x.id(), id);
-    // A derived host-node's set-only view holds no handle, yet names it and its outputs.
+    // A derived host-node's set-only view holds no handle of it, yet its `node` names it, and its outputs theirs.
     let n: SourceNode<u32> = node!(4);
     let till: Till = shapes::till(&n);
     let set: shapes::TillSetter = till.setter();
-    assert_eq!((set.id(), set.coins.id(), set.high.id()), (till.node.id(), till.coins.id(), till.high.id()));
+    assert_eq!((set.node.id(), set.coins.id(), set.high.id()), (till.node.id(), till.coins.id(), till.high.id()));
     // A sub-node named `id` is the field, and its type's trait's getter, which no inherent method hides: the
     // host-node's identity is its `node`'s.
     let order: derived::Order = derived::order(&n);
@@ -635,5 +636,32 @@ async fn each_view_of_a_named_type_names_its_host_node_and_each_sub_node_its_own
     {
         use derived::OrderView;
         assert_eq!(order.id().id(), order.id.id());
+    }
+}
+
+#[lithia::test]
+async fn a_named_types_set_only_view_has_a_node_that_only_writes() {
+    let counter: Counter = shapes::counter();
+    let set: shapes::CounterSetter = counter.setter();
+    // Its `node` sets and names the host-node, lends its `Setter` and names the subtles, as a sub-graph's
+    // `setter()` view's does; it reads nothing.
+    set.node.set(());
+    assert!(set.node.try_set(()).is_ok());
+    let host: &Setter<()> = set.node.handle();
+    assert_eq!((set.node.id(), host.id()), (counter.node.id(), counter.node.id()));
+    assert_eq!(set.node.subtles(), counter.node.subtles());
+    // A derived host-node's names it by the `Unsettable` it holds, which sets nothing.
+    let n: SourceNode<u32> = node!(4);
+    let till: Till = shapes::till(&n);
+    let unset: shapes::TillSetter = till.setter();
+    let host: &Unsettable<u64> = unset.node.handle();
+    assert_eq!((host.id(), unset.node.subtles()), (till.node.id(), till.node.subtles()));
+    // A sub-node named `id` is the field and its trait's getter, which no inherent method of the view hides.
+    let order: derived::Order = derived::order(&n);
+    let set: derived::OrderSetter = order.setter();
+    {
+        use derived::OrderView;
+        let id: &Setter<u32> = set.id();
+        assert_eq!((id.id(), set.node.id()), (order.id.id(), order.node.id()));
     }
 }

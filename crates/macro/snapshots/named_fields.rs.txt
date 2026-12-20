@@ -11,10 +11,10 @@
         ""
     } , "Pos" , :: core :: concat ! (:: core :: module_path ! () , "::" , "make@pos" ) , & __LITHIA_HELD , ) ;
     let x = :: lithia :: __private :: owned (:: lithia :: __private :: typed_field :: < u32 , _ > (:: lithia :: node ! (start , {
-        __name : ("PosX" , "make@pos.x" )
+        __name : ("PosX" , "make@pos.x" ) , __holds : :: core :: marker :: PhantomData :: < u32 >
     } ) ) ) ;
     let y = :: lithia :: __private :: owned (:: lithia :: __private :: typed_field :: < u32 , _ > (:: lithia :: node ! (| x | * x . get () * 2 , {
-        __name : ("PosY" , "make@pos.y" )
+        __name : ("PosY" , "make@pos.y" ) , __holds : :: core :: marker :: PhantomData :: < u32 >
     } ) ) ) ;
     let size = :: lithia :: __private :: owned (:: lithia :: node ! (pub w : u32 = 3 , {
         __name : ("pos::Size" , "make@pos.size" ) , __type : self :: lithia_types :: pos :: Size , disposed : MASK

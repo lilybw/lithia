@@ -860,7 +860,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N50", "A field's own node given no name by its outer `node!`, so its site falls back to its position",
         "crates/macro/src/node/hosted.rs",
-        "                    Some(with_option(form, quote!(__name: (#joined, #field_path))))\n",
+        "                    Some(with_option(form, quote!(__name: (#joined, #field_path) #holds)))\n",
         "                    drop(form);\n                    None\n",
         "macro", "a_fields_sub_graph_takes_its_outers_name_and_node_path",
     ),
@@ -962,8 +962,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N64", "The values' view holding its host-node's value, which has no visibility of its own",
         "crates/macro/src/types.rs",
-        "            View::Dto => TokenStream::new(),\n            View::Own | View::Accessor => quote! {\n",
-        "            View::Own | View::Accessor | View::Dto => quote! {\n",
+        "            View::Dto => TokenStream::new(),\n            View::Own | View::Accessor | View::Setter => quote! {\n",
+        "            View::Own | View::Accessor | View::Setter | View::Dto => quote! {\n",
         "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
     ),
     Mutation(
@@ -1059,10 +1059,12 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_sub_graphs_node_has_everything_about_its_host_node",
     ),
     Mutation(
-        "N78", "A named type's own view given `set` beside its `node`, so a getter `set` of its trait is hidden",
+        "N78", "A named type's set-only view given its own `set` beside its `node`, so a getter `set` of its trait is hidden",
         "crates/macro/src/types.rs",
-        "    let sets: TokenStream = if host.writes() && !named_node {\n",
-        "    let sets: TokenStream = if host.writes() {\n",
+        "    let views: TokenStream = if view == View::Own {\n",
+        "    let views: TokenStream = if view == View::Setter && host.writes() {\n"
+        "        quote!(pub fn set(&self, value: #value) { ::lithia::Writable::set(#host_ref, value); })\n"
+        "    } else if view == View::Own {\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1087,6 +1089,21 @@ MUTATIONS: list[Mutation] = [
         'const NODE_READS: &[&str] = &["get", "try_get", "changes", "site", "state", "error", "id", "subtles"];\n',
         'const NODE_READS: &[&str] = &["get", "site", "state", "error"];\n',
         "macro", "a_method_of_a_handles_node_is_a_use_of_the_handle",
+    ),
+    Mutation(
+        "N82", "A typed field's type not given to its node, so a value of an open type, `z: String = \"z\".into()`, "
+        "cannot infer it",
+        "crates/macro/src/node/hosted.rs",
+        "                    Some(with_option(form, quote!(__name: (#joined, #field_path) #holds)))\n",
+        "                    Some(with_option(form, quote!(__name: (#joined, #field_path))))\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N83", "A field's node reading its value's kind without first giving it the field's type",
+        "crates/macro/src/node/mod.rs",
+        "                let __lithia_raw = #value;\n                #holds\n                let __lithia_made",
+        "                let __lithia_raw = #value;\n                let __lithia_made",
+        "macro", "a_typed_fields_value_is_given_the_type_its_field_writes",
     ),
     Mutation(
         "M1", "An optional dependency's attributes emitted without the `cfg_attr` of the features that build it",
@@ -1340,7 +1357,25 @@ def run(mutation: Mutation, copy: Path, target: Path) -> str:
         path.write_text(original)
 
 
+def stale() -> list[str]:
+    """Each kept mutation whose code is not found exactly once in its file, or whose id repeats."""
+    seen: set[str] = set()
+    found: list[str] = []
+    for mutation in MUTATIONS:
+        count: int = (ROOT / mutation.file).read_text().count(mutation.old)
+        if count != 1 or mutation.id in seen:
+            found.append(f"{mutation.id}: found {count} times in {mutation.file}" if count != 1
+                         else f"{mutation.id}: the id repeats")
+        seen.add(mutation.id)
+    return found
+
+
 def main(argv: list[str]) -> int:
+    if "--check" in argv:
+        problems: list[str] = stale()
+        for problem in problems:
+            print(f"stale mutation {problem}")
+        return 1 if problems else 0
     if "--list" in argv:
         for mutation in MUTATIONS:
             print(f"{mutation.id}  {mutation.what}")
