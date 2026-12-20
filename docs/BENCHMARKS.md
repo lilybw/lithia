@@ -12,14 +12,14 @@ harness (`crates/compare`) and the profiling suite (`research/profiling`) run th
 ## Scaling with threads
 
 The spec rows run on one to four threads. `cargo bench -p lithia-bench --bench scaling` runs only when
-asked for, and measures lithia's shared state as threads are added: one column per thread count, the
-powers of two up to the machine's hardware threads and that count itself, or the counts in
+asked for, and measures lithia's shared state as threads are added. It prints one column per thread
+count: the powers of two up to the machine's hardware threads and that count itself, or the counts in
 `LITHIA_BENCH_THREADS=1,8,64`. `LITHIA_BENCH` picks rows, as for the spec rows. `LITHIA_BENCH_PIN=dense`
-pins worker `i` to logical CPU `i`, and `spread` to every other logical CPU first, which on most machines
-is one per physical core first; and `--features mimalloc`
-runs it on mimalloc instead of the system allocator, which tells the allocator's share of a cost. Rows that time one
-operation per thread give its median and, in brackets, the fastest and slowest thread: a wide range is
-threads waiting for each other.
+pins worker `i` to logical CPU `i`, and `spread` pins to every other logical CPU first, which on most
+machines is one per physical core first. `--features mimalloc` runs it on mimalloc instead of the system
+allocator, which shows the allocator's share of a cost. Rows that time one operation per thread give its
+median and, in brackets, the fastest and slowest thread; a wide range means threads waiting for each
+other.
 
 | Row | Shared state | A cell is | Reads well when |
 | --- | --- | --- | --- |
