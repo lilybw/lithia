@@ -402,7 +402,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "P5", "A node never moving its state and error stamps, so no state or error reaches their readers",
-        "crates/lithia/src/engine/graph/sub_nodes.rs",
+        "crates/lithia/src/engine/graph/told.rs",
         "        if changed.is_empty() {\n            self.told_kind.store(word, Ordering::SeqCst);\n",
         "        if changed.is_empty() || !changed.is_empty() {\n            self.told_kind.store(word, Ordering::SeqCst);\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
@@ -431,7 +431,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P9", "The state and error told, as read without the lock, leaving the error out, so a kind told with an "
         "error is found told already with none (spec §7.6)",
-        "crates/lithia/src/engine/graph/sub_nodes.rs",
+        "crates/lithia/src/engine/graph/told.rs",
         "        u32::from(self.kind) | if self.error.is_some() { Told::ERRORED } else { 0 }\n",
         "        u32::from(self.kind)\n",
         "lib", "a_state_told_already_is_told_again_only_where_an_error_may_differ",
@@ -468,11 +468,11 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P14", "What a node tells stored after its stamp, so a run whose `ran_at` is past the stamp may read the state "
         "told before (spec §7.6, §11.4 step 5)",
-        "crates/lithia/src/engine/graph/sub_nodes.rs",
+        "crates/lithia/src/engine/graph/told.rs",
         "        let (was, ()): (Option<Arc<Failure>>, ()) = self.told_error.swap_then(error, || ());\n"
         "        self.told_kind.store(now_word, Ordering::SeqCst);\n"
-        "        let stamp: Stamp = crate::engine::graph::ids::stamp();\n        self.set(changed, stamp);\n",
-        "        let stamp: Stamp = crate::engine::graph::ids::stamp();\n        self.set(changed, stamp);\n"
+        "        let stamp: Stamp = ids::stamp();\n        self.set(changed, stamp);\n",
+        "        let stamp: Stamp = ids::stamp();\n        self.set(changed, stamp);\n"
         "        let (was, ()): (Option<Arc<Failure>>, ()) = self.told_error.swap_then(error, || ());\n"
         "        self.told_kind.store(now_word, Ordering::SeqCst);\n",
         "loom", "a_reader_of_an_outputs_state_is_told_its_hosts_last_state",
@@ -480,7 +480,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P15", "A reader of a node's state reading its phase, so it sees a synchronous run's passing `Pending`, which "
         "is never told, and is not rerun when the run ends as it began (spec §3.4)",
-        "crates/lithia/src/engine/graph/header.rs",
+        "crates/lithia/src/engine/graph/told.rs",
         "        match self.stamps.last_told_kind() {\n",
         "        match self.told_kind(self.phase() | phase::SHOWN_PENDING) {\n",
         "loom", "a_reader_of_an_outputs_state_is_told_its_hosts_last_state",
@@ -498,7 +498,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P17", "A tell holding the lock not marked busy, so another's change it missed is found told already without "
         "the lock and goes untold (spec §11.4 step 1)",
-        "crates/lithia/src/engine/graph/sub_nodes.rs",
+        "crates/lithia/src/engine/graph/told.rs",
         "        let word: u32 = self.told_kind.fetch_or(Told::BUSY, Ordering::SeqCst);\n",
         "        let word: u32 = self.told_kind.load(Ordering::SeqCst);\n",
         "lib", "a_tell_under_way_is_never_found_told_already_without_the_lock",
@@ -516,7 +516,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P19", "A tell waking the streams of the state and error under the scheduling lock its caller may hold "
         "(spec §11.4 step 1)",
-        "crates/lithia/src/engine/graph/sub_nodes.rs",
+        "crates/lithia/src/engine/graph/told.rs",
         "        drop(told);\n        drop(was);\n        stamp\n",
         "        drop(told);\n        drop(was);\n        self.wake();\n        stamp\n",
         "lib", "a_tell_wakes_state_and_error_streams_with_no_scheduling_lock_held",

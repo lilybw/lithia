@@ -8,6 +8,7 @@ use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::state::Failure;
 use crate::engine::graph::ids::{Atomic, Stamp};
 use crate::engine::graph::outputs::Outputs;
+use crate::engine::graph::told::Told;
 use crate::engine::sync::{ArcCell, AtomicU32, Mutex};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -23,42 +24,6 @@ pub(crate) struct SubNodes {
 
 /// The sub-nodes a node reads of each parent, by parent index; one parent's kept inline.
 pub(crate) type Reads = smallvec::SmallVec<[Option<Read>; 1]>;
-
-/// A state and an error as the state and error stamps compare them: the state's kind, and the error, which a
-/// node holds apart from its state (spec §3.4).
-pub(crate) struct Told {
-    pub(crate) kind: u8,
-    pub(crate) error: Option<Arc<Failure>>,
-}
-
-impl Told {
-    pub(crate) const READY: u8 = 0;
-    pub(crate) const PENDING: u8 = 1;
-    pub(crate) const FAILED: u8 = 2;
-    pub(crate) const GHOST: u8 = 3;
-    /// Beside a told kind, in the copy read without the lock: the error told was some.
-    const ERRORED: u32 = 4;
-    /// The told kind's bits in that copy.
-    const KIND: u32 = 3;
-    /// Beside them while a tell holds the lock, so no compare without it finds the state told already.
-    const BUSY: u32 = 8;
-
-    /// The stamps in which `now` differs from a state of kind `kind` with the error `error`: the state stamp for its
-    /// kind, the error stamp for its error, compared by identity.
-    fn changed(kind: u8, error: Option<&Failure>, now: &Told) -> SubNodeSet {
-        let error: bool = match (error, now.error.as_deref()) {
-            (Some(was), Some(is)) => !std::ptr::eq(was, is),
-            (was, is) => was.is_some() != is.is_some(),
-        };
-        let state: SubNodeSet = if kind != now.kind { SubNode::STATE.into() } else { SubNodeSet::EMPTY };
-        if error { state.with(SubNode::ERROR) } else { state }
-    }
-
-    /// The copy of this read without the lock: the kind, and whether an error was told.
-    fn word(&self) -> u32 {
-        u32::from(self.kind) | if self.error.is_some() { Told::ERRORED } else { 0 }
-    }
-}
 
 /// The sub-nodes a child reads of one parent, and that parent's stamps.
 pub(crate) struct Read {
@@ -94,11 +59,11 @@ pub(crate) struct Slots<S: ?Sized> {
     /// Whether the node has sub-nodes of its own, outputs or a crate's, rather than its value alone.
     own: bool,
     /// Held by a tell while it compares and records what is told.
-    told: Mutex<()>,
+    pub(super) told: Mutex<()>,
     /// The kind of state told and whether an error was, read without the lock; written under it.
-    told_kind: AtomicU32,
+    pub(super) told_kind: AtomicU32,
     /// The error told, read without the lock, as `Header::error` is; written under it (spec §3.4).
-    told_error: ArcCell<Failure>,
+    pub(super) told_error: ArcCell<Failure>,
     /// The channel of the streams of the node's state and error, made by the first one (spec §3.4).
     pub(crate) watchers: Mutex<Option<crate::engine::graph::node::ChangeSender>>,
     stamps: S,
@@ -242,60 +207,6 @@ impl SubNodeStamps {
             newest = newest.max(self.stamps[self.slot(sub_node)].load(Ordering::Acquire));
         }
         newest
-    }
-
-    /// Whether a state of kind `kind`, with no error, is what the children were last told, read without the lock:
-    /// telling it would change nothing (spec §7.6).
-    #[inline(always)]
-    pub(crate) fn told_already(&self, kind: u8, errored: bool) -> bool {
-        // An error may change while the kind stays, `Failed` or `Pending` after a failure, so only the lock's
-        // compare can tell; a kind told with no error is told again if an error was told with it.
-        !errored && self.told_kind.load(Ordering::SeqCst) == u32::from(kind)
-    }
-
-    /// The kind of state the children were last told, read without the lock.
-    pub(crate) fn last_told_kind(&self) -> u8 {
-        u8::try_from(self.told_kind.load(Ordering::SeqCst) & Told::KIND).unwrap_or(Told::READY)
-    }
-
-    /// The error the children were last told.
-    pub(crate) fn last_told_error(&self) -> Option<Arc<Failure>> {
-        self.told_error.load_full()
-    }
-
-    /// Records what `now` reads under the lock as what the children are told; moves the state and error stamps it
-    /// changes and returns the stamp, or none if nothing changed. Its streams are woken apart, by `wake`.
-    pub(crate) fn tell(&self, now: impl FnOnce() -> Told) -> Stamp {
-        let told: crate::engine::sync::MutexGuard<'_, ()> = self.told.lock();
-        // Busy before the state is read: a tell whose change this read misses finds it busy, takes the lock after this
-        // one and tells its change, where finding it told already it would leave this one's record (spec §11.4 step 1).
-        let word: u32 = self.told_kind.fetch_or(Told::BUSY, Ordering::SeqCst);
-        let now: Told = now();
-        let kind: u8 = u8::try_from(word & Told::KIND).unwrap_or(Told::READY);
-        let changed: SubNodeSet = self.told_error.with(|error: Option<&Failure>| Told::changed(kind, error, &now));
-        if changed.is_empty() {
-            self.told_kind.store(word, Ordering::SeqCst);
-            return Stamp::NONE;
-        }
-        // What is told first, its stamp after, as a value before its version: a run whose `ran_at` is at or above
-        // the stamp reads it (spec §11.4 step 5). Under the lock, so the copy changes only where a locked compare would
-        // see the change.
-        let (now_word, error): (u32, Option<Arc<Failure>>) = (now.word(), now.error);
-        let (was, ()): (Option<Arc<Failure>>, ()) = self.told_error.swap_then(error, || ());
-        self.told_kind.store(now_word, Ordering::SeqCst);
-        let stamp: Stamp = crate::engine::graph::ids::stamp();
-        self.set(changed, stamp);
-        drop(told);
-        drop(was);
-        stamp
-    }
-
-    /// Wakes the streams of the node's state and error after a tell that changed them, once no scheduling lock is
-    /// held: a stream compares the stamps to tell a change of what it watches from another's (spec §11.4 step 1).
-    pub(crate) fn wake(&self) {
-        if let Some(sender) = self.watchers.lock().as_ref() {
-            sender.send_modify(|seq: &mut crate::engine::graph::node::ChangeSeq| *seq = seq.wrapping_add(1));
-        }
     }
 }
 

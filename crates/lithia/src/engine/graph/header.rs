@@ -11,7 +11,6 @@ use crate::engine::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize
 use tokio::runtime::Handle;
 
 use crate::api::options::Shape;
-use crate::api::options::disposed::Ghost;
 use crate::engine::graph::ids::{Atomic, NodeId, RunId, Stamp, WriterId};
 use crate::engine::graph::keyed::{Inputs, Key};
 use crate::engine::graph::lineage::Lineage;
@@ -20,7 +19,7 @@ use crate::engine::graph::node::{ChangeSender, ChangeSeq, Children, NodeRef, Par
 use crate::engine::graph::sched::{Sched, SchedGuard};
 use crate::engine::graph::scope::Scope;
 use crate::engine::lifetime::handles::SharedLease;
-use crate::{Failure, Site, State};
+use crate::{Failure, Site};
 
 /// Bits of a node's phase word; its `State` derives from it, and whether it holds an error (spec §5.3).
 pub(crate) mod phase {
@@ -219,23 +218,6 @@ impl Header {
         self.phase.fetch_and(!bits, Ordering::SeqCst);
     }
 
-    /// The node's state as its children were last told it, which its readers see: never one it passes through
-    /// untold, such as a synchronous run's `Pending`; a ghost shows what its `disposed` option names (spec §3.4, §5.3).
-    pub(crate) fn state(&self) -> State {
-        use crate::engine::graph::sub_nodes::Told;
-        match self.stamps.last_told_kind() {
-            Told::PENDING => State::Pending,
-            Told::FAILED => State::Failed,
-            Told::GHOST => State::Ghost,
-            _ => State::Ready,
-        }
-    }
-
-    /// The error its children were last told, which its readers see (spec §3.4, §7.6).
-    pub(crate) fn told_error(&self) -> Option<Arc<Failure>> {
-        self.stamps.last_told_error()
-    }
-
     /// The node's error: its latest failure, until its next success, whatever its state (spec §3.4).
     pub(crate) fn error(&self) -> Option<Arc<Failure>> {
         if self.phase() & phase::ERRORED == 0 {
@@ -323,47 +305,6 @@ impl Header {
     /// it told carries (spec §7.6).
     pub(crate) fn changed_or_told(&self) -> Stamp {
         self.version.load(Ordering::SeqCst).max(self.stamps.told_stamp())
-    }
-
-    /// For a node about to release its children: moves the state stamp or the error stamp where its state or error
-    /// changed since it last told them; the stamp to raise the release's carry to, or none (spec §7.6). The caller
-    /// wakes their streams, once it holds no scheduling lock (spec §11.4 step 1).
-    #[inline(always)]
-    pub(crate) fn tell(&self) -> Stamp {
-        let bits: u32 = self.phase();
-        // A state of the kind last told, with no error now or then, is tested without the lock.
-        if self.stamps.told_already(self.told_kind(bits), bits & phase::ERRORED != 0) {
-            Stamp::NONE
-        } else {
-            self.tell_state()
-        }
-    }
-
-    /// Tells the state and error read under the told lock: one read before another tell's change and recorded
-    /// after it would leave the children told what the node no longer holds (spec §11.4 step 1).
-    #[inline(never)]
-    fn tell_state(&self) -> Stamp {
-        use crate::engine::graph::sub_nodes::Told;
-        self.stamps.tell(|| Told { kind: self.told_kind(self.phase()), error: self.error() })
-    }
-
-    /// The kind of state its children are told, from the phase `bits` alone, so every tell decides it alike.
-    #[inline(always)]
-    fn told_kind(&self, bits: u32) -> u8 {
-        use crate::engine::graph::sub_nodes::Told;
-        if bits & phase::GHOST != 0 {
-            match self.shape.disposed.0 {
-                Ghost::Fail => Told::GHOST,
-                Ghost::Mask => Told::READY,
-                Ghost::Pend => Told::PENDING,
-            }
-        } else if bits & phase::FAILED != 0 {
-            Told::FAILED
-        } else if bits & (phase::PENDING | phase::SHOWN_PENDING) == phase::PENDING | phase::SHOWN_PENDING {
-            Told::PENDING
-        } else {
-            Told::READY
-        }
     }
 
     /// Index of `parent` in this node's parent list.

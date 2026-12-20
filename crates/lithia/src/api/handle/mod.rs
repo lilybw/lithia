@@ -9,7 +9,6 @@ pub(crate) mod readers;
 pub(crate) mod reference;
 
 use std::fmt;
-use std::sync::Arc;
 
 use crate::api::handle::changes::Changes;
 use crate::api::handle::node_of::{HasNode, Leaf, NodeOf};
@@ -18,7 +17,7 @@ use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
 use crate::engine::graph::place::Place;
 use crate::engine::lifetime::handles::{HandleCount, drop_ref, new_ref, record_field, take_moved};
-use crate::{Ghosted, NodeValue, Ref, Rejected, State};
+use crate::{Ghosted, NodeValue, Ref, Rejected};
 
 /// Type-erased reference to a node, used by `node!` and the free functions: the node, the output named, and what
 /// a dependency on it reads.
@@ -599,29 +598,3 @@ macro_rules! capability {
 
 capability!(Reflow, __lithia_reflow_node, SourceNode, DerivedNode, Setter);
 capability!(Dispose, __lithia_dispose_node, SourceNode, DerivedNode);
-
-impl NodeHandle {
-    /// The node's state as last told; an output's is its host-node's, and `Pending` until it is first emitted (spec
-    /// §3.4, §3.7 rule 5).
-    pub(crate) fn state(&self) -> State {
-        let state: State = self.0.header().state();
-        match (self.1, state) {
-            (Some(index), State::Ready)
-                if self
-                    .0
-                    .header()
-                    .outputs()
-                    .get(index as usize)
-                    .is_some_and(|output: &Arc<dyn crate::engine::graph::outputs::AnyOutput>| !output.is_emitted()) =>
-            {
-                State::Pending
-            }
-            _ => state,
-        }
-    }
-
-    /// The node's error as last told, an output's its host-node's (spec §3.4, §3.7 rule 5).
-    pub(crate) fn error(&self) -> Option<Arc<crate::Failure>> {
-        self.0.header().told_error()
-    }
-}
