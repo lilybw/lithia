@@ -4,7 +4,7 @@
 //! The node graph: identities and the clock, nodes, their scheduling state, writer sets and epochs.
 
 /// The bytes a plain source node of `u64` asks the allocator for, one entry an allocation: its record and
-/// its stamp record, each with its `Arc`'s counts, and its sub-node box. For lithia-bench's baselines.
+/// its stamp record, each with its `Arc`'s counts. For lithia-bench's baselines.
 #[doc(hidden)]
 pub const NODE_ALLOCATIONS: &[usize] = {
     use std::alloc::Layout;
@@ -16,8 +16,7 @@ pub const NODE_ALLOCATIONS: &[usize] = {
     }
     &[
         in_arc(Layout::new::<node::Node<u64>>()),
-        in_arc(Layout::new::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 8]>>()),
-        std::mem::size_of::<sub_nodes::SubNodes>(),
+        in_arc(Layout::new::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 4]>>()),
     ]
 };
 

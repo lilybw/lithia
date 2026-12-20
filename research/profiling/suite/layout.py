@@ -34,7 +34,7 @@ TYPES: list[tuple[str, str, str]] = [
     ("Lifetime", r"Lifetime", "counts, support and disposal"),
     ("Entry", r"Entry", "one epoch's entry in the scheduling state"),
     ("Release", r"Release", "a release one node hands another"),
-    ("SubNodes", r"SubNodes|Ports", "the sub-node box: stamps, reads and outputs (Ports before 1.0.0-rc.4)"),
+    ("SubNodes", r"SubNodes|Ports", "the sub-node box: reads of parents' sub-nodes and outputs (Ports before 1.0.0-rc.4)"),
     ("stamp record", r"Slots<\[Atomic<Stamp>; \d+\]>", "a plain node's stamp record, the smallest size"),
     ("SourceNode<u64>", r"SourceNode<u64>", "a source node's handle"),
     ("DerivedNode<u64>", r"DerivedNode<u64>", "a derived node's handle"),
