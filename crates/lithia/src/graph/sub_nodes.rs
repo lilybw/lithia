@@ -206,16 +206,23 @@ impl SubNodeStamps {
     pub(crate) fn set(&self, changed: SubNodeSet, stamp: Stamp) {
         let known: SubNodeSet = self.known(changed);
         for sub_node in known.iter() {
-            self.stamps[self.slot(sub_node)].store(stamp, Ordering::Release);
+            let slot: &Atomic<Stamp> = &self.stamps[self.slot(sub_node)];
+            // A tell moves the state and error stamps under its lock, and an output's first emit the state stamp under
+            // its host-node's write lock, each with a stamp taken there: the newer stays.
+            if sub_node.is_state_or_error() {
+                slot.fetch_max(stamp, Ordering::Release);
+            } else {
+                slot.store(stamp, Ordering::Release);
+            }
         }
         // After the sub-nodes, as the header's version is (spec §11.4 step 5). Every change of a sub-node
         // comes here under the node's write lock with a stamp taken under it, so the slot only rises.
         if self.own && !known.intersection(SubNodeSet::VALUES).is_empty() {
             self.version().store(stamp, Ordering::Release);
         }
-        // After the state and error stamps' own; only `tell` names them, under its lock, so it only rises.
+        // After the state and error stamps' own, rising as they do.
         if !known.intersection(SubNodeSet::STATE_AND_ERROR).is_empty() {
-            self.told().store(stamp, Ordering::Release);
+            self.told().fetch_max(stamp, Ordering::Release);
         }
     }
 

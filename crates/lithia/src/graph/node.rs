@@ -231,6 +231,17 @@ pub(crate) fn stamp_version(header: &Header, changed: SubNodeSet) -> Stamp {
     stamp
 }
 
+/// `stamp_version` for a change of an output, `sub_node`: its `first`, which ends the output's own `Pending`, moves the
+/// host-node's state stamp too, which a reader of the output's state reads (spec §3.7 rule 5, §7.6).
+#[inline]
+pub(crate) fn stamp_output(header: &Header, sub_node: SubNodeSet, first: bool) -> Stamp {
+    let stamp: Stamp = stamp_version(header, sub_node);
+    if first {
+        header.stamps.set(crate::access::sub_nodes::SubNode::STATE.into(), stamp);
+    }
+    stamp
+}
+
 impl<K: NodeValue> Node<K> {
     /// Lands `next` over the current value, `held` if the caller loaded it, under the node's write
     /// lock, unless the comparator finds them equal; returns the change's stamp and sub-nodes (spec §6.1, §6.4).
@@ -287,7 +298,8 @@ impl<K: NodeValue> Node<K> {
             run.note_stamp(stamp);
         }
         header.notify_changes();
-        Some((stamp, changed))
+        // Its values alone: only an output's first change moves a state stamp.
+        Some((stamp, changed.intersection(SubNodeSet::VALUES)))
     }
 
     /// Stores `next` as the value, in place when no reader holds the current `Arc` and the old value
@@ -342,17 +354,20 @@ impl<K: NodeValue> Node<K> {
         let mut changed: SubNodeSet = SubNodeSet::EMPTY;
         let mut newest: Stamp = Stamp::NONE;
         let mut touched: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
+        let mut shown: bool = false;
         for emit in emits {
             let Some(cell) = outputs.get(emit.index as usize) else {
                 continue;
             };
             // Each output's value is stamped under its cell's lock, as a node's own is, so no reader sees
-            // it before its stamp exists (spec §11.4 step 5).
+            // it before its stamp exists (spec §11.4 step 5). Every land holds the write lock, as this one does.
             let sub_node: SubNodeSet = crate::graph::outputs::sub_node_of(emit.index);
-            if let Some(stamp) = cell.land_any(emit.value, left, &|| -> Stamp { stamp_version(header, sub_node) }) {
+            let first: bool = !cell.is_emitted();
+            if let Some(stamp) = cell.land_any(emit.value, left, &|| stamp_output(header, sub_node, first)) {
                 changed = changed.union(sub_node);
                 newest = stamp;
                 touched.push(emit.index);
+                shown |= first;
             }
         }
         if let Commit::Item(_) = commit {
@@ -392,6 +407,9 @@ impl<K: NodeValue> Node<K> {
         }
         for index in touched {
             outputs[index as usize].notify();
+        }
+        if shown {
+            header.stamps.wake();
         }
         Some(stamp)
     }
