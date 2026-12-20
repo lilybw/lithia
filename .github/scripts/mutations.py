@@ -1319,8 +1319,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "I8", "A refresh ignoring the masks a crate gives, so a keyed node told to read another sub-node keeps "
         "reading the first", "crates/lithia/src/expand/create.rs",
-        "                if same_targets(&node.header, &captured.0) && (!given || same_reads(&node.header, &masks)) {\n",
-        "                if same_targets(&node.header, &captured.0) && (!given || true) {\n",
+        "    same_targets(header, &captured.0) && (!given || same_reads(header, masks))\n",
+        "    same_targets(header, &captured.0) && (!given || true)\n",
         "edge", "a_keyed_node_a_crate_gives_other_masks_is_made_anew",
     ),
     Mutation(

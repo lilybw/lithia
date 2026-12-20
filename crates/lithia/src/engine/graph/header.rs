@@ -18,6 +18,7 @@ use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{ChangeSender, ChangeSeq, Children, NodeRef, Parents, WeakNodeRef};
 use crate::engine::graph::sched::{Sched, SchedGuard};
 use crate::engine::graph::scope::Scope;
+use crate::engine::graph::sub_nodes::{SubNodeStamps, SubNodes};
 use crate::engine::lifetime::handles::SharedLease;
 use crate::{Failure, Site};
 
@@ -197,6 +198,120 @@ pub(crate) struct KeyedState {
     pub(crate) undecided: AtomicBool,
     /// A crate named what it reads of each parent, which a keyed lookup does not compare (spec §7.6, Access).
     pub(crate) reads_given: bool,
+}
+
+/// What a new node's header is made from; the rest of it starts as every node's does (spec §5).
+pub(crate) struct HeaderInit {
+    pub(crate) id: NodeId,
+    pub(crate) site: &'static Site,
+    pub(crate) creator: Option<NodeId>,
+    pub(crate) kind: Kind,
+    pub(crate) is_unit: bool,
+    pub(crate) value_type: TypeId,
+    pub(crate) shape: Shape,
+    pub(crate) stamps: Arc<SubNodeStamps>,
+    pub(crate) sub_nodes: Option<Box<SubNodes>>,
+    pub(crate) parents: Parents,
+    pub(crate) parent_ids: Box<[NodeId]>,
+    pub(crate) targets: Box<[WeakNodeRef]>,
+    pub(crate) writer: WriterId,
+    pub(crate) lineage: Option<Arc<Lineage>>,
+    pub(crate) runtime: Option<Handle>,
+    pub(crate) sync_body: bool,
+    pub(crate) scope: Arc<Scope>,
+    /// Its support flags to start with.
+    pub(crate) flags: u32,
+    pub(crate) supportable: bool,
+    /// The lease of an async source block's `move` captures.
+    pub(crate) lease: Option<SharedLease>,
+    pub(crate) key: Option<Key>,
+    pub(crate) inputs: Option<Inputs>,
+    pub(crate) reads_given: bool,
+    pub(crate) warn_first_run: bool,
+    pub(crate) chain_root: ChainRoot,
+}
+
+impl Header {
+    /// A new node's header: pending unless it is a plain source, anchored once by the handle its creation returns.
+    #[inline]
+    pub(crate) fn new(init: HeaderInit) -> Header {
+        let HeaderInit {
+            id,
+            site,
+            creator,
+            kind,
+            is_unit,
+            value_type,
+            shape,
+            stamps,
+            sub_nodes,
+            parents,
+            parent_ids,
+            targets,
+            writer,
+            lineage,
+            runtime,
+            sync_body,
+            scope,
+            flags,
+            supportable,
+            lease,
+            key,
+            inputs,
+            reads_given,
+            warn_first_run,
+            chain_root,
+        }: HeaderInit = init;
+        let pending: bool = kind != Kind::Source;
+        let first_run: RunId = if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE };
+        Header {
+            id,
+            site,
+            creator,
+            kind,
+            is_unit,
+            value_type,
+            shape,
+            version: Atomic::new(Stamp::NONE),
+            stamps,
+            sub_nodes,
+            phase: AtomicU32::new(if pending { phase::PENDING | phase::SHOWN_PENDING } else { 0 }),
+            error: ArcCell::new(None),
+            runs: Atomic::new(first_run),
+            block_run: Atomic::new(first_run),
+            write: Mutex::new(()),
+            sched: Mutex::new(Sched::new(pending)),
+            parents: Mutex::new(Some(parents)),
+            parent_ids,
+            targets,
+            writer,
+            lineage,
+            runtime,
+            sync_body,
+            heavy: Default::default(),
+            scope,
+            changes: Mutex::new(None),
+            streamed: AtomicBool::new(false),
+            lifetime: Lifetime {
+                counted: AtomicBool::new(true),
+                anchors: AtomicUsize::new(1),
+                captured: AtomicUsize::new(0),
+                support: Mutex::new(None),
+                edges: AtomicU64::new(0),
+                blocked: AtomicU64::new(0),
+                flags: AtomicU32::new(flags),
+                trial: Mutex::new(None),
+                scoped: AtomicBool::new(false),
+                supportable,
+                held_by: Mutex::new(None),
+                writers: Mutex::new(Vec::new()),
+                lease: Mutex::new(lease),
+            },
+            keyed: KeyedState { key, inputs: Mutex::new(inputs), undecided: AtomicBool::new(false), reads_given },
+            diag: crate::engine::diag::DiagState::new(warn_first_run),
+            chain_root,
+        }
+    }
 }
 
 impl Header {
