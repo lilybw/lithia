@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from suite import callgrind, compile, dhat, report, svg, times  # noqa: E402
+from suite import callgrind, compile, dhat, layout, report, svg, times  # noqa: E402
 from suite.build import workspace  # noqa: E402
 from suite.summary import Summary, assemble, display, look_here  # noqa: E402
 
@@ -90,6 +90,86 @@ class CompileTest(unittest.TestCase):
         passes, macros = compile.timings(output)
         self.assertEqual(passes, {"expand": 0.12, "type check": 0.3})
         self.assertEqual(macros["node!"], (12, 2340, 14000))
+
+
+TYPE_SIZES: str = """print-type-size type: `graph::header::Header`: 40 bytes, alignment: 8 bytes
+print-type-size     field `.id`: 8 bytes
+print-type-size     field `.flag`: 1 bytes
+print-type-size     padding: 7 bytes
+print-type-size     field `.parents`: 24 bytes, alignment: 8 bytes
+print-type-size type: `graph::sub_nodes::Slots<[graph::ids::Atomic<graph::ids::Stamp>; 12]>`: 128 bytes, alignment: 8 bytes
+print-type-size type: `graph::sub_nodes::Slots<[graph::ids::Atomic<graph::ids::Stamp>; 8]>`: 96 bytes, alignment: 8 bytes
+print-type-size     field `.stamps`: 64 bytes
+print-type-size     end padding: 2 bytes
+print-type-size type: `std::option::Option<graph::header::Header>`: 40 bytes, alignment: 8 bytes
+print-type-size     variant `Some`: 40 bytes
+print-type-size         field `.0`: 40 bytes
+print-type-size type: `alloc::sync::ArcInner<lithia::graph::node::Node<u64>>`: 1048 bytes, alignment: 8 bytes
+print-type-size     field `.strong`: 8 bytes
+print-type-size type: `lithia::handles::HandleCount`: 24 bytes, alignment: 8 bytes
+print-type-size type: `graph::header::Header`: 999 bytes, alignment: 8 bytes
+"""
+
+
+def held_document(blocks: int, size: int) -> dict[str, object]:
+    """DHAT's output with `blocks` records of `size` bytes and one runtime block, all still allocated at exit."""
+    return {"ftbl": ["[root]", "0x1: malloc (in /lib/vgpreload.so)",
+                     "0x2: new<lithia::graph::node::Node<u64>> (library/alloc/src/sync.rs:427)",
+                     "0x3: tokio::runtime::builder::Builder::build (builder.rs:1)"],
+            "pps": [{"tb": 9 * size, "tbk": 9, "eb": blocks * size, "ebk": blocks, "fs": [1, 2]},
+                    {"tb": 64, "tbk": 1, "eb": 64, "ebk": 1, "fs": [1, 3]}]}
+
+
+class LayoutTest(unittest.TestCase):
+    def test_reads_lithia_types_from_both_builds(self) -> None:
+        types: dict[str, layout.Layout] = layout.parse(TYPE_SIZES, {"graph", "handles"})
+        self.assertEqual(types["Header"], {"size": 40, "align": 8, "padding": 7,
+                                           "fields": [["id", 8], ["flag", 1], ["parents", 24]]})
+        self.assertEqual(types["Slots<[Atomic<Stamp>; 8]>"]["padding"], 2)
+        self.assertEqual(types["ArcInner<Node<u64>>"]["size"], 1048)
+        self.assertIn("HandleCount", types)
+        self.assertNotIn("Option<Header>", types)
+        found: dict[str, layout.Layout] = layout.chosen(types)
+        self.assertEqual(list(found), ["ArcInner<Node<u64>>", "Header", "stamp record", "HandleCount"])
+        self.assertEqual(found["stamp record"]["name"], "Slots<[Atomic<Stamp>; 8]>")
+        self.assertEqual(found["stamp record"]["size"], 96)
+
+    def test_heap_a_node_keeps(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            raw: Path = Path(scratch)
+            short_n, long_n = layout.HELD_COUNTS
+            for n in (short_n, long_n):
+                path: Path = raw / f"held-source-{n}.dhat"
+                path.write_text(json.dumps(held_document(n, 1048)), encoding="utf-8")
+            kept: dict[str, object] = layout.per_node(raw, "source")
+        self.assertEqual((kept["bytes"], kept["allocations"]), (1048.0, 1.0))
+        self.assertEqual(list(kept["sites"]), ["new<lithia::graph::node::Node<u64>> (library/alloc/src/sync.rs:427)"])  # type: ignore[call-overload]
+
+    def test_diff_and_findings_compare_bytes(self) -> None:
+        def with_layout(label: str, commit: str, record: int, kept: float) -> Summary:
+            summary: Summary = timed_summary(label, commit, None, 90.0, 100.0, 110.0)
+            summary["layout"] = {
+                "types": {"ArcInner<Node<u64>>": {"size": record, "align": 8, "padding": 0, "fields": [],
+                                                  "name": "ArcInner<Node<u64>>", "what": "a node's allocation"}},
+                "held": {"source": {"what": "a source", "bytes": kept, "allocations": 3.0,
+                                    "sites": {"new<lithia::graph::node::Node<u64>> (library/alloc/src/sync.rs:427)":
+                                              {"bytes": float(record), "allocations": 1.0}}}}}
+            return summary
+        base: Summary = with_layout("base", "aaa", 1048, 1240.0)
+        branch: Summary = with_layout("branch", "bbb", 1024, 1216.0)
+        with tempfile.TemporaryDirectory() as scratch:
+            report.write_diff(base, branch, Path(scratch))
+            text: str = (Path(scratch) / "diff.md").read_text(encoding="utf-8")
+            report.write(assemble({"label": "t", "engine": "e", "commit": "bbb", "machine": "m", "cpu": "c", "os": "o",
+                                   "allocator": "system", "date": "d"}, {}, None, branch["layout"]),  # type: ignore[arg-type]
+                         Path(scratch))
+            page: str = (Path(scratch) / "report.md").read_text(encoding="utf-8")
+        self.assertIn("| ArcInner<Node<u64>> | 1,048 → 1,024 | 0 → 0 | -24 |", text)
+        self.assertIn("| source | 1 240 → 1 216 | 3 → 3 | -24 |", text)
+        self.assertIn("new<Node<u64>> (sync.rs:427) 1 024", page)
+        lines: list[str] = assemble({"label": "t"}, {}, None, base["layout"])["derived"]["look_here"]  # type: ignore[arg-type, index]
+        self.assertEqual(lines, ["Bytes each kind of node keeps allocated while it lives, and in how many allocations:"
+                                 " source 1,240 in 3. A node's record, with its Arc's counts, is 1,048 bytes, 24 over 1 KiB."])
 
 
 class TimesTest(unittest.TestCase):

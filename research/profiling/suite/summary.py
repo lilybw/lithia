@@ -158,20 +158,37 @@ def compile_findings(compiled: dict[str, object] | None) -> list[str]:
             f" largest share in {top} ({passes.get(top, 0.0) / uses[dearest]:.2f} ms)."]
 
 
+def layout_findings(layout: dict[str, object] | None) -> list[str]:
+    """What each kind of node keeps allocated while it lives, and its largest allocation."""
+    if not layout or not layout.get("held"):
+        return []
+    held: dict[str, dict[str, object]] = layout["held"]  # type: ignore[assignment]
+    kept: str = ", ".join(f"{kind} {float(str(v['bytes'])):,.0f} in {float(str(v['allocations'])):,.0f}"
+                          for kind, v in held.items())
+    line: str = f"Bytes each kind of node keeps allocated while it lives, and in how many allocations: {kept}."
+    record: dict[str, object] | None = layout.get("types", {}).get("ArcInner<Node<u64>>")  # type: ignore[attr-defined]
+    if record is not None:
+        size: int = int(str(record["size"]))
+        line += f" A node's record, with its Arc's counts, is {size:,} bytes"
+        line += f", {size - 1024} over 1 KiB." if size > 1024 else "."
+    return [line]
+
+
 # What measurements.json's meta holds for this machine only, such as the runner's local path, and a
 # summary, which is published, leaves out.
 LOCAL: set[str] = {"binary"}
 
 
-def assemble(meta: dict[str, object], cases: dict[str, Case], compiled: dict[str, object] | None = None) -> Summary:
+def assemble(meta: dict[str, object], cases: dict[str, Case], compiled: dict[str, object] | None = None,
+             layout: dict[str, object] | None = None) -> Summary:
     phases: dict[str, dict[str, float]] = mean_shares(cases, "phases")
     functions: list[dict[str, object]] = hot_functions(cases, 25)
     return {
         "schema": 1, "meta": {k: v for k, v in meta.items() if k not in LOCAL}, "cases": cases,
-        "compile": compiled or {},
+        "compile": compiled or {}, "layout": layout or {},
         "derived": {
             "phases": phases, "kinds": mean_shares(cases, "kinds"), "functions": functions,
             "per_case": per_case(cases),
-            "look_here": look_here(cases, phases, functions) + compile_findings(compiled),
+            "look_here": look_here(cases, phases, functions) + compile_findings(compiled) + layout_findings(layout),
         },
     }
