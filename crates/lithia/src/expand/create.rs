@@ -211,8 +211,7 @@ pub(super) fn new_node<K: NodeValue>(
     let mut reads: Reads = parents
         .iter()
         .map(|parent: &NodeRef| -> Option<Read> {
-            let versions: &Arc<SubNodeStamps> = parent.header().sub_nodes.as_deref()?.versions.as_ref()?;
-            Some(Read { mask: SubNodeSet::EMPTY, versions: versions.clone() })
+            Some(Read { mask: SubNodeSet::EMPTY, versions: parent.header().stamps.clone() })
         })
         .collect();
     for (at, dep) in deps.iter().enumerate() {
@@ -244,12 +243,11 @@ pub(super) fn new_node<K: NodeValue>(
     let value_count: Option<u8> =
         if outputs.is_empty() { options.sub_nodes } else { Some(crate::graph::outputs::value_count(outputs.len())) };
     let starts_pending: bool = kind != Kind::Source;
-    let versions: Arc<SubNodeStamps> = match value_count {
+    let stamps: Arc<SubNodeStamps> = match value_count {
         Some(count) => SubNodeStamps::new(count, starts_pending),
         None => SubNodeStamps::plain(starts_pending),
     };
-    let versions: Option<Arc<SubNodeStamps>> = Some(versions);
-    let sub_nodes: Option<Box<SubNodes>> = SubNodes::boxed(versions, reads, outputs);
+    let sub_nodes: Option<Box<SubNodes>> = SubNodes::boxed(reads, outputs);
     let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
     let run: Option<Arc<RunControl>> = context::creating_run();
     let scope: Arc<Scope> = context::current_scope();
@@ -294,6 +292,7 @@ pub(super) fn new_node<K: NodeValue>(
             value_type: std::any::TypeId::of::<K>(),
             shape: options.shape,
             version: Atomic::new(Stamp::NONE),
+            stamps,
             sub_nodes,
             phase: AtomicU32::new(if pending { phase::PENDING } else { 0 }),
             error: ArcCell::new(None),

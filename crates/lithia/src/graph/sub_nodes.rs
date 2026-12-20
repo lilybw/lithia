@@ -12,12 +12,9 @@ use crate::sync::{AtomicU32, Mutex};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-/// A node's change stamps and those it reads of its parents, and a host-node's outputs, boxed apart
-/// from its header so a node with none of them pays one pointer there.
+/// The stamps a node reads of its parents, and a host-node's outputs, boxed apart from its header so a node with
+/// neither pays one pointer there.
 pub(crate) struct SubNodes {
-    /// Each sub-node's last change and the state and error last told; every node has them, and the children
-    /// reading some of them share them.
-    pub(crate) versions: Option<Arc<SubNodeStamps>>,
     /// By parent index: the sub-nodes read of a parent with sub-nodes; one parent's inline.
     pub(crate) reads: Reads,
     /// A host-node's outputs, sub-nodes 1 and up of its value; empty for any other node (spec §3.7, §7.6).
@@ -70,10 +67,9 @@ pub(crate) struct Read {
 }
 
 impl SubNodes {
-    /// The box for a node with `versions`, `reads` or `outputs`, or none when it has none of them.
-    pub(crate) fn boxed(versions: Option<Arc<SubNodeStamps>>, reads: Reads, outputs: Outputs) -> Option<Box<SubNodes>> {
-        (versions.is_some() || reads.iter().any(Option::is_some) || !outputs.is_empty())
-            .then(|| Box::new(SubNodes { versions, reads, outputs }))
+    /// The box for a node with `reads` or `outputs`, or none when it has neither: a source without outputs.
+    pub(crate) fn boxed(reads: Reads, outputs: Outputs) -> Option<Box<SubNodes>> {
+        (reads.iter().any(Option::is_some) || !outputs.is_empty()).then(|| Box::new(SubNodes { reads, outputs }))
     }
 
     /// The change a release carrying `carry` from the parent at `index` hands this node, last run at
@@ -92,7 +88,8 @@ impl SubNodes {
 }
 
 /// A node's stamp record, sized by `S`: its sub-node count and whether they are its own, the state and error told,
-/// each sub-node's change stamp, the state and error stamps, the version and the newest told stamp (spec §7.6).
+/// each sub-node's change stamp, the state and error stamps, the version and the newest told stamp (spec §7.6). A
+/// node whose value is its one sub-node keeps its version in that sub-node's slot.
 pub(crate) struct Slots<S: ?Sized> {
     count: u8,
     /// Whether the node has sub-nodes of its own, outputs or a crate's, rather than its value alone.
@@ -109,10 +106,16 @@ pub(crate) struct Slots<S: ?Sized> {
 /// changed holds `Stamp::NONE`.
 pub(crate) type SubNodeStamps = Slots<[Atomic<Stamp>]>;
 
-/// Slots after the sub-nodes': the state and error stamps', the version's and the newest told stamp's.
+/// Slots after the sub-nodes': the state and error stamps', the version's unless the node has no sub-nodes of its
+/// own, and the newest told stamp's.
 const EXTRA: usize = 4;
 
-/// The record built with `N` stamp slots, `N` at least the sub-node count plus `EXTRA`.
+/// The slots a record with `count` sub-nodes needs, whether they are its `own` or its value alone.
+fn needed(count: u8, own: bool) -> usize {
+    usize::from(count) + if own { EXTRA } else { EXTRA - 1 }
+}
+
+/// The record built with `N` stamp slots, `N` at least those `needed`.
 fn sized<const N: usize>(count: u8, own: bool, told: Told) -> Arc<SubNodeStamps> {
     let stamps: [Atomic<Stamp>; N] = std::array::from_fn(|_: usize| Atomic::new(Stamp::NONE));
     let told_kind: AtomicU32 = AtomicU32::new(told.word());
@@ -142,8 +145,9 @@ impl SubNodeStamps {
         );
         let told: Told = Told { kind: if pending { Told::PENDING } else { Told::READY }, error: None };
         // Built at the smallest of a few fixed sizes that holds every slot, so it unsizes into one `Arc`.
-        match usize::from(count) + EXTRA {
-            0..=8 => sized::<8>(count, own, told),
+        match needed(count, own) {
+            0..=4 => sized::<4>(count, own, told),
+            5..=8 => sized::<8>(count, own, told),
             9..=12 => sized::<12>(count, own, told),
             13..=16 => sized::<16>(count, own, told),
             17..=24 => sized::<24>(count, own, told),
@@ -172,14 +176,15 @@ impl SubNodeStamps {
         }
     }
 
-    /// The version's slot, after the state and error stamps'.
+    /// The version's slot: after the state and error stamps', or the value's own for a node whose value is its one
+    /// sub-node.
     fn version(&self) -> &Atomic<Stamp> {
-        &self.stamps[usize::from(self.count) + 2]
+        &self.stamps[if self.own { usize::from(self.count) + 2 } else { 0 }]
     }
 
-    /// The newest told stamp's slot, after the version's.
+    /// The newest told stamp's slot, the last.
     fn told(&self) -> &Atomic<Stamp> {
-        &self.stamps[usize::from(self.count) + 3]
+        &self.stamps[needed(self.count, self.own) - 1]
     }
 
     /// The sub-nodes and state and error stamps among `sub_nodes` that this node has.
@@ -201,7 +206,7 @@ impl SubNodeStamps {
         }
         // After the sub-nodes, as the header's version is (spec §11.4 step 5). Every change of a sub-node
         // comes here under the node's write lock with a stamp taken under it, so the slot only rises.
-        if !known.intersection(SubNodeSet::VALUES).is_empty() {
+        if self.own && !known.intersection(SubNodeSet::VALUES).is_empty() {
             self.version().store(stamp, Ordering::Release);
         }
         // After the state and error stamps' own; only `tell` names them, under its lock, so it only rises.
@@ -297,18 +302,10 @@ mod tests {
     }
 
     #[test]
-    fn a_node_without_sub_nodes_pays_one_pointer() {
-        // The header's field is one pointer; a parent read partially, three words in its child, one of
-        // them kept inline in the child's box.
-        assert_eq!(std::mem::size_of::<Option<Box<SubNodes>>>(), std::mem::size_of::<usize>());
-        assert_eq!(std::mem::size_of::<Option<Read>>(), 3 * std::mem::size_of::<usize>());
-    }
-
-    #[test]
     fn stamp_records_hold_every_stamp_in_one_allocation() {
         for count in 1..=SubNode::VALUES {
             let versions: Arc<SubNodeStamps> = SubNodeStamps::new(count, false);
-            assert!(versions.stamps.len() >= usize::from(count) + EXTRA, "{count} sub-nodes");
+            assert!(versions.stamps.len() >= needed(count, true), "{count} sub-nodes");
             let stamp: Stamp = crate::graph::ids::stamp();
             versions.set(SubNodeSet::values(count).union(SubNodeSet::STATE_AND_ERROR), stamp);
             assert_eq!(versions.newest(SubNode::value(count - 1).into()), stamp);
@@ -316,7 +313,7 @@ mod tests {
             assert_eq!(versions.newest(WHOLE), stamp);
             // Slots past the told stamp's are never written.
             assert!(
-                versions.stamps[usize::from(count) + EXTRA..]
+                versions.stamps[needed(count, true)..]
                     .iter()
                     .all(|slot: &Atomic<Stamp>| { slot.load(Ordering::Relaxed) == Stamp::NONE })
             );
@@ -327,8 +324,7 @@ mod tests {
     fn a_release_hands_a_reader_only_changes_of_its_sub_nodes() {
         let versions: Arc<SubNodeStamps> = SubNodeStamps::new(2, false);
         let read: Read = Read { mask: SubNode::value(1).into(), versions: versions.clone() };
-        let sub_nodes: SubNodes =
-            SubNodes { versions: None, reads: smallvec::smallvec![Some(read)], outputs: Box::new([]) };
+        let sub_nodes: SubNodes = SubNodes { reads: smallvec::smallvec![Some(read)], outputs: Box::new([]) };
         let (one, two, three): (Stamp, Stamp, Stamp) =
             (crate::graph::ids::stamp(), crate::graph::ids::stamp(), crate::graph::ids::stamp());
         versions.set(SubNode::value(1).into(), one);
@@ -345,15 +341,23 @@ mod tests {
     }
 
     #[test]
-    fn a_node_with_nothing_to_box_has_no_box() {
-        let none: Option<Box<SubNodes>> = SubNodes::boxed(None, smallvec::smallvec![], Box::new([]));
-        assert!(none.is_none());
-        let only_reads: Reads = smallvec::smallvec![None];
-        assert!(SubNodes::boxed(None, only_reads, Box::new([])).is_none());
-        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
-        assert!(SubNodes::boxed(Some(versions.clone()), smallvec::smallvec![], Box::new([])).is_some());
-        let read: Read = Read { mask: WHOLE, versions };
-        assert!(SubNodes::boxed(None, smallvec::smallvec![Some(read)], Box::new([])).is_some());
+    fn only_a_node_that_reads_a_parent_or_has_outputs_has_a_box() {
+        // A source without outputs reads nothing; a child keeps a read of each parent.
+        assert!(SubNodes::boxed(smallvec::smallvec![], Box::new([])).is_none());
+        let read: Read = Read { mask: WHOLE, versions: SubNodeStamps::plain(false) };
+        assert!(SubNodes::boxed(smallvec::smallvec![Some(read)], Box::new([])).is_some());
+    }
+
+    #[test]
+    fn a_plain_record_keeps_its_version_in_its_values_slot() {
+        let plain: Arc<SubNodeStamps> = SubNodeStamps::plain(false);
+        assert_eq!(plain.stamps.len(), 4, "its value, the state and error stamps and the newest told stamp");
+        let (value, told): (Stamp, Stamp) = (crate::graph::ids::stamp(), crate::graph::ids::stamp());
+        plain.set(plain.all(), value);
+        plain.set(SubNode::STATE.into(), told);
+        assert_eq!((plain.newest(WHOLE), plain.newest(SubNode::value(0).into())), (value, value));
+        assert_eq!((plain.newest(SubNode::STATE.into()), plain.told_stamp()), (told, told));
+        assert_eq!(plain.newest(SubNode::ERROR.into()), Stamp::NONE);
     }
 
     #[test]
@@ -362,8 +366,7 @@ mod tests {
         // settles the reader's children, so only a change strictly older than the release is dropped.
         let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
         let read: Read = Read { mask: SubNode::value(0).into(), versions: versions.clone() };
-        let sub_nodes: SubNodes =
-            SubNodes { versions: None, reads: smallvec::smallvec![Some(read)], outputs: Box::new([]) };
+        let sub_nodes: SubNodes = SubNodes { reads: smallvec::smallvec![Some(read)], outputs: Box::new([]) };
         let (one, two): (Stamp, Stamp) = (crate::graph::ids::stamp(), crate::graph::ids::stamp());
         versions.set(SubNode::value(0).into(), one);
         assert_eq!(sub_nodes.stamp_for(0, one, one), one);

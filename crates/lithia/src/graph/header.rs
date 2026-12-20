@@ -73,8 +73,10 @@ pub(crate) struct Header {
     pub(crate) parents: Mutex<Option<Parents>>,
     /// Parent ids, sorted; a parent's index is its position here.
     pub(crate) parent_ids: Box<[NodeId]>,
-    /// Its sub-nodes and the sub-nodes it reads of its parents, if it has or reads fewer than all of any,
-    /// and a host-node's outputs; `version` is the newest of its change stamps (spec §3.7, §7.6).
+    /// Its change stamps, `version` the newest of them, and its state and error stamps, which the children reading
+    /// some of them share (spec §7.6).
+    pub(crate) stamps: Arc<crate::graph::sub_nodes::SubNodeStamps>,
+    /// The stamps it reads of its parents and a host-node's outputs, if it has either (spec §3.7, §7.6).
     pub(crate) sub_nodes: Option<Box<crate::graph::sub_nodes::SubNodes>>,
     /// Nodes this node's body may write.
     pub(crate) targets: Box<[WeakNodeRef]>,
@@ -211,36 +213,17 @@ impl Header {
     /// untold, such as a synchronous run's `Pending`; a ghost shows what its `disposed` option names (spec §3.4, §5.3).
     pub(crate) fn state(&self) -> State {
         use crate::graph::sub_nodes::Told;
-        if let Some(versions) = self.sub_node_stamps() {
-            return match versions.last_told_kind() {
-                Told::PENDING => State::Pending,
-                Told::FAILED => State::Failed,
-                Told::GHOST => State::Ghost,
-                _ => State::Ready,
-            };
-        }
-        let bits: u32 = self.phase();
-        if bits & phase::GHOST != 0 {
-            match self.shape.disposed.0 {
-                Ghost::Fail => State::Ghost,
-                Ghost::Mask => State::Ready,
-                Ghost::Pend => State::Pending,
-            }
-        } else if bits & phase::FAILED != 0 {
-            State::Failed
-        } else if bits & phase::PENDING != 0 {
-            State::Pending
-        } else {
-            State::Ready
+        match self.stamps.last_told_kind() {
+            Told::PENDING => State::Pending,
+            Told::FAILED => State::Failed,
+            Told::GHOST => State::Ghost,
+            _ => State::Ready,
         }
     }
 
     /// The error its children were last told, which its readers see (spec §3.4, §7.6).
     pub(crate) fn told_error(&self) -> Option<Arc<Failure>> {
-        match self.sub_node_stamps() {
-            Some(versions) => versions.last_told_error(),
-            None => self.error(),
-        }
+        self.stamps.last_told_error()
     }
 
     /// The node's error: its latest failure, until its next success, whatever its state (spec §3.4).
@@ -318,37 +301,23 @@ impl Header {
         }
     }
 
-    /// Its change stamps and its state and error stamps (spec §7.6); every node has them.
-    pub(crate) fn sub_node_stamps(&self) -> Option<&crate::graph::sub_nodes::SubNodeStamps> {
-        self.sub_nodes
-            .as_deref()
-            .and_then(|sub_nodes: &crate::graph::sub_nodes::SubNodes| sub_nodes.versions.as_deref())
-    }
-
     /// Its version, or the newest stamp its state or error took if that is newer: what a release of every change
     /// it told carries (spec §7.6).
     pub(crate) fn changed_or_told(&self) -> Stamp {
-        let version: Stamp = self.version.load(Ordering::SeqCst);
-        self.sub_node_stamps()
-            .map_or(version, |versions: &crate::graph::sub_nodes::SubNodeStamps| version.max(versions.told_stamp()))
+        self.version.load(Ordering::SeqCst).max(self.stamps.told_stamp())
     }
 
     /// For a node about to release its children: moves the state stamp or the error stamp where its state or error
     /// changed since it last told them; the stamp to raise the release's carry to, or none (spec §7.6).
     #[inline(always)]
     pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
-        match self.sub_node_stamps() {
-            Some(versions) => {
-                let pending: bool = pending();
-                let bits: u32 = self.phase();
-                // A state of the kind last told, with no error now or then, is tested without the lock.
-                if versions.told_already(self.told_kind(bits, pending), bits & phase::ERRORED != 0) {
-                    Stamp::NONE
-                } else {
-                    self.tell_state(versions, pending)
-                }
-            }
-            None => Stamp::NONE,
+        let pending: bool = pending();
+        let bits: u32 = self.phase();
+        // A state of the kind last told, with no error now or then, is tested without the lock.
+        if self.stamps.told_already(self.told_kind(bits, pending), bits & phase::ERRORED != 0) {
+            Stamp::NONE
+        } else {
+            self.tell_state(&self.stamps, pending)
         }
     }
 

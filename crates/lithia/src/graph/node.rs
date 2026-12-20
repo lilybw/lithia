@@ -225,9 +225,7 @@ pub(crate) fn stamp_version(header: &Header, changed: SubNodeSet) -> Stamp {
     let stamp: Stamp = crate::graph::ids::stamp();
     debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
     // A sub-node's change stamp lands before the node's, which releases read after it (spec §7.6).
-    if let Some(versions) = header.sub_node_stamps() {
-        versions.set(changed.intersection(versions.all()), stamp);
-    }
+    header.stamps.set(changed.intersection(header.stamps.all()), stamp);
     // Readers load it with at least acquire ordering.
     header.version.store(stamp, Ordering::Release);
     stamp
