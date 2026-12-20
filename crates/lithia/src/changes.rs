@@ -88,7 +88,7 @@ impl<K: NodeValue> Told<K> {
     fn value(&mut self) -> Found<K> {
         let Some(node) = self.node.upgrade() else { return Found::End };
         let stamp: SubNode = if self.part == Part::Error { SubNode::ERROR } else { SubNode::STATE };
-        let now: Stamp = node.header().sub_node_stamps().map_or(Stamp::NONE, |versions| versions.newest(stamp.into()));
+        let now: Stamp = node.header().stamps.newest(stamp.into());
         if self.last == Some(now) {
             // Its disposal told the state alone; a stream of the error ends with it.
             return if node.header().is_ghost() { Found::End } else { Found::Same };
@@ -137,11 +137,10 @@ impl<K: NodeValue> Changes<K> {
     /// A stream of the state or the error of `handle`'s node, as `read` reads it, current first (spec §3.4).
     pub(crate) fn told(handle: &NodeHandle, read: fn(&NodeHandle) -> Ref<K>) -> Changes<K> {
         let header: &Header = handle.0.header();
-        let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
-            header.sub_node_stamps().filter(|_| !header.is_ghost()).map(|versions| {
-                let mut slot: crate::sync::MutexGuard<'_, Option<ChangeSender>> = versions.watchers.lock();
-                slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()
-            });
+        let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> = (!header.is_ghost()).then(|| {
+            let mut slot: crate::sync::MutexGuard<'_, Option<ChangeSender>> = header.stamps.watchers.lock();
+            slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()
+        });
         let told: Told<K> =
             Told { node: std::sync::Arc::downgrade(&handle.0), output: handle.1, part: handle.2, read, last: None };
         Changes { watched: Watched::Told(told), inner: receiver.map(WatchStream::new) }

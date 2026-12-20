@@ -454,6 +454,11 @@ impl Entries {
         let at: usize = match self.position(epoch) {
             Ok(at) => at,
             Err(at) => {
+                // One entry at first, as most nodes hold: a backlog still doubles it, but a node that ran once
+                // keeps one entry's buffer for life, not the four `Vec` starts with.
+                if self.0.capacity() == 0 {
+                    self.0.reserve_exact(1);
+                }
                 self.0.insert(at, (epoch, make()));
                 at
             }

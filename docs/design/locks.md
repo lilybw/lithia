@@ -1,0 +1,66 @@
+<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+
+# Locks
+
+Every lock lithia's engine takes, what it guards, and what may be held around it or taken inside it. Spec §11.4
+step 1 states the same order in prose; this table is the one to check a change against. It replaces
+`locking.md`, the record of the sweep lock that rc.3's counted support removed.
+
+## The order
+
+1. A lease's lock, then scheduling locks. Ending a lease holds its lock while the anchors it counts settle.
+2. A write lock, then scheduling locks. No thread takes a write lock while it holds a scheduling lock, and the
+   protocol takes none: only writes, publishes, disposal's ghost mark and settling inside an `update`,
+   `modify` or `equals` closure hold one.
+3. Scheduling locks one at a time, except two cases, where a node takes a lock of a node with a smaller
+   `NodeId` inside its own: a creation takes each parent's and its creator's (step 7), and a run start
+   takes its creator's (spec §7.2, Creator order). Parents and creators have smaller ids (spec §5.1), so every
+   nested pair runs from a larger id to a smaller one.
+4. Everything else is a leaf: nothing is locked inside it. The told lock and a parent list take only the error's
+   lock inside them, itself a leaf.
+
+No user code runs under a scheduling lock or a leaf. An `update`, `modify` or `equals` closure runs under its
+node's write lock, inside a closure guard that refuses writes; a read closure runs under the value cell's read
+side. What any of them lets go of drops once the lock is released (spec §10.3).
+
+## The table
+
+| Lock | Guards | Taken under | Takes inside | Leaf |
+| --- | --- | --- | --- | --- |
+| Lease (`capture::Lease`) | the handles a `move` body took over, and whether the lease ended | nothing | scheduling locks, one at a time, while the anchors it ends settle | no |
+| Write lock (`Header::write`) | the order of commits to one node: a write, a publish, a ghost mark | a lease's lock, or nothing | the code lock (a source write's comparator), the value cell, the stream sender, an output's cell; settling's scheduling locks inside a closure | no |
+| Scheduling lock (`Header::sched`) | entries, run slot and served epochs, last run's stamp, subscribers, generation and holdover, waves | a write lock, a lease's lock, or a larger node's scheduling lock (creation, run start) | a smaller node's scheduling lock (creation, run start), and the leaves below marked so | no |
+| Told lock (`Slots::told`) | what the children were last told: the state's kind and the error | a scheduling lock, or nothing | the error's lock | no |
+| Code lock (`Node::code`) | a node's body and comparator, which disposal and a keyed refresh replace | nothing, or a write lock (a source write reads the comparator) | nothing; a run start copies both and lets go | yes |
+| Value cell (`ArcCell`, or a `WordCell`'s sequence count) | a node's or an output's value and the stamp it takes | a write lock, or nothing (a read) | nothing: held for a clone, a swap or a store of at most 1 KiB, and the stamp after it | yes |
+| Error (`Header::error`) | a node's error and the phase bit that says it holds one | the told lock, a child's parent list, a scheduling lock, or nothing | nothing | yes |
+| Parent list (`Header::parents`) | the strong references to a node's parents, taken at teardown | its node's scheduling lock (deciding whether parents fail it or changed since its last run), or nothing | each parent's error | no |
+| Stream sender (`Header::changes`, an output's `changes`) | the channel a node's or an output's value streams watch | a write lock, or nothing | nothing | yes |
+| State and error watchers (`Slots::watchers`) | the channel the state and error streams watch | a scheduling lock (a tell's wake), or nothing | nothing | yes |
+| Support's self-reference (`Lifetime::support`) | the reference support holds to a node it keeps alive | a scheduling lock (settling), or nothing (creation) | nothing | yes |
+| Trial (`Lifetime::trial`) | the trial that claimed the node | a scheduling lock | nothing | yes |
+| Held by (`Lifetime::held_by`) | the creator that holds a created node | the creator's scheduling lock, or nothing | nothing | yes |
+| Writers (`Lifetime::writers`) | the writers that may write a node | the writer's scheduling lock, or nothing | nothing | yes |
+| A node's lease (`Lifetime::lease`) | the lease of an async source block's running block | nothing | nothing | yes |
+| Kept inputs (`KeyedState::inputs`) | what a keyed node's body last captured | nothing | nothing | yes |
+| Handed (`Trial::handed`) | the roots a later trial handed to an older one | nothing | nothing | yes |
+| Epoch's writes (`Epoch::writes`) | the writers and nodes an epoch's batches wrote | nothing | nothing | yes |
+| Epoch's hooks (`Epoch::hooks`) | what runs once an epoch settles | nothing | nothing; hooks run after it | yes |
+| Scope's last epoch (`Scope::last`) | the scope's newest epoch | nothing | nothing | yes |
+| Lineage's creations (`Lineage::created`) | the lineages a run's creations descend into | a scheduling lock (a run's end), or nothing | nothing; keys compare after it | yes |
+| Run's creations (`RunControl::creations`) | a run's lineage and its count of creations per site | nothing | nothing: it lets go to take the creator's scheduling lock | yes |
+| Run's waker (`RunControl::waker`) | the waker of a parked run | nothing | nothing | yes |
+| Deferred functions (`protocol::defer`) | the functions waiting for several epochs to settle | nothing | nothing | yes |
+| Task scopes (`TASK_SCOPES`) | the scope of each plain task that wrote | nothing | nothing | yes |
+| Diagnostic sets (`UNREAD_WARNED`, `WHOLE_WARNED`) | the sites already warned about | nothing | nothing | yes |
+
+Under `--cfg lithia_loom` every lock above is loom's, and the model executor's queue (`exec::model::EXEC`) is
+one more leaf, which no engine lock is held around.
+
+## Checking a change
+
+A new lock goes in the table and in spec §11.4 step 1. A lock taken inside another is either a leaf or one of
+the nested pairs above; anything else needs the order argued here first. The loom models
+(`crates/test/tests/loom/`) take these locks through the shim in `sync.rs`, so a cycle among the locks they
+reach shows as a deadlock there.

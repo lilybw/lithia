@@ -286,6 +286,39 @@ async fn an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached() {
 }
 
 #[lithia::test]
+async fn a_reader_of_an_outputs_state_reruns_at_its_first_emit() {
+    let n: SourceNode<u32> = node!(0);
+    let b = node!(|n| (len) {
+        let text: String = format!("{}", nonzero(*n.get())?);
+        emit { len: text.len() as u32 };
+        Some(())
+    });
+    let ready: DerivedNode<bool> = node!(|b.len.node.state() as state| *state.get() == State::Ready);
+    lithia::flush().await;
+    assert!(!*ready.get(), "the body left before the emit");
+    n.set(42); // a synchronous rerun: the host-node's state stays `Ready`
+    lithia::flush().await;
+    assert!(*ready.get(), "the first emit reruns the readers of the output's state");
+}
+
+#[lithia::test]
+async fn a_reader_of_a_source_outputs_state_reruns_at_its_first_write() {
+    let shown: SourceNode<bool> = node!(false);
+    let reach: bool = *shown.get();
+    let s = node!((x { init: 0u32 }) {
+        if reach {
+            emit { x: 1 };
+        }
+    });
+    let ready: DerivedNode<bool> = node!(|s.x.node.state() as state| *state.get() == State::Ready);
+    lithia::flush().await;
+    assert!(!*ready.get(), "never emitted");
+    s.x.set(5);
+    lithia::flush().await;
+    assert!(*ready.get(), "the first write reruns the readers of the output's state");
+}
+
+#[lithia::test]
 async fn a_write_to_a_feeds_own_value_never_stops_it() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();

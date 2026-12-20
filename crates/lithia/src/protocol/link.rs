@@ -8,7 +8,7 @@ use crate::access::sub_nodes::SubNodeSet;
 
 /// Links a new node to its parents and frames again the unframed writes under way at their chain
 /// roots (spec §7.2, §11.4 step 7). Returns whether every parent had been torn down as a ghost.
-pub(crate) fn link(node: &NodeRef, parents: &[NodeRef]) -> bool {
+pub(crate) fn link(node: &NodeRef, parents: &[&NodeRef]) -> bool {
     let all_closed: bool = link_entries(node, parents);
     // A join or a `batches: WHOLE` node ends its roots' cut-off; a write already under way there is
     // framed again, so this node waits for its parents in it as framing would have made it (Case N).
@@ -90,7 +90,7 @@ fn reads_of(child: &Header, parent: NodeId) -> SubNodeSet {
 }
 
 /// Subscribes `node` to `parents` and opens its entries; true if every parent was closed.
-fn link_entries(node: &NodeRef, parents: &[NodeRef]) -> bool {
+fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
     let header: &Header = node.header();
     let weak: crate::graph::node::WeakNodeRef = Arc::downgrade(node);
     let mut all_closed: bool = true;

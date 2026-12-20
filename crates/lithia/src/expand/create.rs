@@ -19,8 +19,8 @@ use crate::graph::epoch::Scope;
 use crate::graph::ids::{self, Atomic, NodeId, RunId, Stamp, WriterId};
 use crate::graph::lineage::Lineage;
 use crate::graph::node::{
-    Body, BodySlot, BoxFut, ChainRoot, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched, SchedGuard,
-    TypedNodeRef, WeakNodeRef, phase,
+    Body, BodySlot, BoxFut, ChainRoot, Code, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched,
+    SchedGuard, TypedNodeRef, WeakNodeRef, phase,
 };
 use crate::graph::outputs::Outputs;
 use crate::graph::sub_nodes::{Read, Reads, SubNodeStamps, SubNodes};
@@ -65,14 +65,78 @@ fn runtime_for(kind: Kind, site: &Site) -> Option<Handle> {
     }
 }
 
+/// One parent's read: the sub-nodes a creation reads of it, and that parent's stamps.
+pub(crate) type ParentRead<'a> = Option<(SubNodeSet, &'a Arc<SubNodeStamps>)>;
+/// What a creation reads of each parent, by parent index; four parents inline.
+pub(crate) type ReadMasks<'a> = smallvec::SmallVec<[ParentRead<'a>; 4]>;
+
+/// The ids of the nodes `deps` depend on, sorted and distinct: a new node's parents, by index.
+pub(crate) fn parent_ids(deps: &[NodeHandle]) -> smallvec::SmallVec<[NodeId; 4]> {
+    let mut ids: smallvec::SmallVec<[NodeId; 4]> = deps.iter().map(|dep: &NodeHandle| dep.0.header().id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// The sub-nodes `deps` read of each parent in `parent_ids`, or those `given` names, one mask per dependency
+/// (spec §7.6); node creation and a keyed lookup both use it (spec §10.1, Keyed nodes).
+pub(crate) fn read_masks<'a>(
+    parent_ids: &[NodeId],
+    deps: &'a [NodeHandle],
+    given: Option<&[SubNodeSet]>,
+) -> ReadMasks<'a> {
+    // Dependencies on one parent merge into its read. Every node has stamps, so a child keeps those of each parent and
+    // filters each release on its own side. A dependency reads its parent's value, an output's if it names one, unless
+    // it reads the parent's state or error: a state or error told with a raised carry is no change to a reader of
+    // values, and a change of value none to a reader of the state or the error (spec §3.4, §7.6, State and error
+    // stamps). A crate's masks name what each dependency reads; any value they name of a parent without sub-nodes of
+    // its own is its value.
+    if let Some(masks) = given {
+        assert_eq!(masks.len(), deps.len(), "lithia: one sub-node mask per dependency");
+    }
+    let mut reads: ReadMasks<'a> = smallvec::smallvec![None; parent_ids.len()];
+    for (at, dep) in deps.iter().enumerate() {
+        let header: &'a Header = dep.0.header();
+        let Ok(index) = parent_ids.binary_search(&header.id) else { continue };
+        let versions: &'a Arc<SubNodeStamps> = &header.stamps;
+        let mask: SubNodeSet = match (given, dep.2, dep.1) {
+            (Some(masks), _, _) => masks[at],
+            (None, Part::State, _) => SubNode::STATE.into(),
+            (None, Part::Error, _) => SubNode::ERROR.into(),
+            (None, Part::Value, Some(output)) => crate::graph::outputs::sub_node_of(output),
+            (None, Part::Value, None) if !header.outputs().is_empty() => crate::graph::outputs::own_value(),
+            (None, Part::Value, None) => versions.all(),
+        };
+        let mask: SubNodeSet = if !versions.own() && !mask.intersection(SubNodeSet::VALUES).is_empty() {
+            mask.union(versions.all())
+        } else {
+            mask
+        };
+        let read: &mut (SubNodeSet, &'a Arc<SubNodeStamps>) = reads[index].get_or_insert((SubNodeSet::EMPTY, versions));
+        read.0 = read.0.union(mask.intersection(versions.all().union(SubNodeSet::STATE_AND_ERROR)));
+    }
+    // Every sub-node and neither the state nor the error stamp: a whole read, which tests the version alone.
+    for (mask, versions) in reads.iter_mut().flatten() {
+        if *mask == versions.all() {
+            *mask = crate::graph::sub_nodes::WHOLE;
+        }
+    }
+    reads
+}
+
+/// Whether `header` reads of each of its parents what `masks` name: a node that would read other sub-nodes of one
+/// is never reclaimed, as its parents' subscriber entries hold what it reads (spec §10.1, Keyed nodes).
+pub(crate) fn same_reads(header: &Header, masks: &ReadMasks<'_>) -> bool {
+    let reads: &[Option<Read>] = header.sub_nodes.as_deref().map_or(&[], |sub_nodes: &SubNodes| &sub_nodes.reads);
+    reads.len() == masks.len()
+        && reads.iter().zip(masks).all(|(read, mask): (&Option<Read>, &ParentRead<'_>)| {
+            read.as_ref().map(|read: &Read| read.mask) == mask.map(|(mask, _): (SubNodeSet, &Arc<SubNodeStamps>)| mask)
+        })
+}
+
 /// Whether a reclaimed node's body may write the same nodes the new captures would.
 fn same_targets(header: &Header, captured: &Captured) -> bool {
-    let mut wanted: Vec<NodeId> = captured
-        .0
-        .iter()
-        .filter(|(_, writes): &&(NodeRef, bool)| *writes)
-        .map(|(node, _): &(NodeRef, bool)| node.header().id)
-        .collect();
+    let mut wanted: Vec<NodeId> = captured.0.iter().map(|node: &NodeRef| node.header().id).collect();
     wanted.sort_unstable();
     wanted.dedup();
     let mut held: Vec<NodeId> =
@@ -112,7 +176,7 @@ fn refresh<K: NodeValue>(
             header.block_run.store(next, Ordering::SeqCst);
         }
     }
-    let old: BodySlot<K> = std::mem::replace(&mut *node.body.lock(), body);
+    let old: BodySlot<K> = std::mem::replace(&mut node.code.lock().body, body);
     let old_inputs: Option<Inputs> = header.keyed.inputs.lock().replace(inputs);
     let erased: NodeRef = node.clone();
     if header.kind == Kind::AsyncSource {
@@ -157,12 +221,21 @@ pub(super) fn new_node<K: NodeValue>(
     mut options: Options<K>,
     outputs: crate::graph::outputs::Outputs,
 ) -> TypedNodeRef<K> {
+    // Sorted and distinct, borrowed from `deps`, which hold them for the whole call; the header clones them once.
+    let mut parents: smallvec::SmallVec<[&NodeRef; 4]> = deps.iter().map(|dep: &NodeHandle| &dep.0).collect();
+    parents.sort_by_key(|p: &&NodeRef| p.header().id);
+    parents.dedup_by_key(|p: &mut &NodeRef| p.header().id);
+    let parent_ids: Box<[NodeId]> = parents.iter().map(|p: &&NodeRef| p.header().id).collect();
+    let masks: ReadMasks<'_> = read_masks(&parent_ids, deps, options.reads.as_deref());
     let (key, inputs): (Option<Key>, Option<Inputs>) = match options.keyed.take() {
         None => (None, None),
         Some(mut keyed) => {
             if let Some(reclaimed) = keyed.reclaimed.take() {
                 let node: TypedNodeRef<K> = keyed::typed(reclaimed);
-                if same_targets(&node.header, captured) {
+                // The lookup compared what the dependencies read; masks a crate gave either node are compared here
+                // (spec §7.6, Access).
+                let given: bool = node.header.keyed.reads_given || options.reads.is_some();
+                if same_targets(&node.header, captured) && (!given || same_reads(&node.header, &masks)) {
                     let (key, inputs): (Key, Inputs) = keyed.key(site);
                     refresh(&node, value, body, inputs, options.equals, captured.2.clone());
                     keep_lineage(&node.header);
@@ -171,7 +244,7 @@ pub(super) fn new_node<K: NodeValue>(
                     crate::lifetime::drops::drop_later(key, node.header.runtime.as_ref());
                     return node;
                 }
-                // Its body would write other nodes now: a new node takes the key instead.
+                // Its body would write other nodes now, or read other sub-nodes of a parent: a new node takes the key.
                 let erased: NodeRef = node;
                 keyed::unclaim(&erased);
             }
@@ -188,76 +261,30 @@ pub(super) fn new_node<K: NodeValue>(
         || options.equals.as_ref().is_some_and(Equals::owns_data);
     let runtime: Option<Handle> = if needs_runtime { runtime_for(kind, site) } else { None };
     let sync_body: bool = matches!(body, Some(Body::Sync(_)));
-    let mut parents: Parents = Vec::with_capacity(deps.len());
-    for dep in deps {
-        let header: &Header = dep.0.header();
-        if !parents.iter().any(|p: &NodeRef| p.header().id == header.id) {
-            parents.push(dep.0.clone());
-        }
-    }
-    parents.sort_by_key(|p: &NodeRef| p.header().id);
-    let parent_ids: Box<[NodeId]> = parents.iter().map(|p: &NodeRef| p.header().id).collect();
-    // The sub-nodes read of each parent: dependencies on one parent merge into its `Read` (spec §7.6). Every node
-    // has stamps, so a child keeps those of each parent and filters each release on its own side. A dependency reads
-    // its parent's value, an output's if it names one, unless it reads the parent's state or error: a state or error
-    // told with a raised carry is no change to a reader of values, and a change of value none to a reader of the state
-    // or the error (spec §3.4, §7.6, State and error stamps). A crate's masks name what each dependency reads; any
-    // value they name of a parent without sub-nodes of its own is its value. Each mask folds into its parent's `Read`
-    // as it is found, so no list of masks is built.
-    let given: Option<&[SubNodeSet]> = options.reads.as_deref();
-    if let Some(masks) = given {
-        assert_eq!(masks.len(), deps.len(), "lithia: one sub-node mask per dependency");
-    }
-    let mut reads: Reads = parents
-        .iter()
-        .map(|parent: &NodeRef| -> Option<Read> {
-            let versions: &Arc<SubNodeStamps> = parent.header().sub_nodes.as_deref()?.versions.as_ref()?;
-            Some(Read { mask: SubNodeSet::EMPTY, versions: versions.clone() })
+    let reads: Reads = masks
+        .into_iter()
+        .map(|read: ParentRead<'_>| -> Option<Read> {
+            read.map(|(mask, versions): (SubNodeSet, &Arc<SubNodeStamps>)| Read { mask, versions: versions.clone() })
         })
         .collect();
-    for (at, dep) in deps.iter().enumerate() {
-        let Ok(index) = parent_ids.binary_search(&dep.0.header().id) else { continue };
-        let Some(read) = reads[index].as_mut() else { continue };
-        let mask: SubNodeSet = match (given, dep.2, dep.1) {
-            (Some(masks), _, _) => masks[at],
-            (None, Part::State, _) => SubNode::STATE.into(),
-            (None, Part::Error, _) => SubNode::ERROR.into(),
-            (None, Part::Value, Some(output)) => crate::graph::outputs::sub_node_of(output),
-            (None, Part::Value, None) if !dep.0.header().outputs().is_empty() => crate::graph::outputs::own_value(),
-            (None, Part::Value, None) => read.versions.all(),
-        };
-        let mask: SubNodeSet = if !read.versions.own() && !mask.intersection(SubNodeSet::VALUES).is_empty() {
-            mask.union(read.versions.all())
-        } else {
-            mask
-        };
-        read.mask = read.mask.union(mask.intersection(read.versions.all().union(SubNodeSet::STATE_AND_ERROR)));
-    }
-    // Every sub-node and neither the state nor the error stamp: a whole read, which tests the version alone.
-    for read in reads.iter_mut().flatten() {
-        if read.mask == read.versions.all() {
-            read.mask = crate::graph::sub_nodes::WHOLE;
-        }
-    }
     // A host-node has a change stamp for its own value and one per output, any other node one for its value, and
     // every node its state and error stamps (spec §7.6).
     let value_count: Option<u8> =
         if outputs.is_empty() { options.sub_nodes } else { Some(crate::graph::outputs::value_count(outputs.len())) };
     let starts_pending: bool = kind != Kind::Source;
-    let versions: Arc<SubNodeStamps> = match value_count {
+    let stamps: Arc<SubNodeStamps> = match value_count {
         Some(count) => SubNodeStamps::new(count, starts_pending),
         None => SubNodeStamps::plain(starts_pending),
     };
-    let versions: Option<Arc<SubNodeStamps>> = Some(versions);
-    let sub_nodes: Option<Box<SubNodes>> = SubNodes::boxed(versions, reads, outputs);
-    let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
-    let run: Option<Arc<RunControl>> = context::creating_run();
-    let scope: Arc<Scope> = context::current_scope();
+    let sub_nodes: Option<Box<SubNodes>> = SubNodes::boxed(reads, outputs);
+    let owned: Parents = parents.iter().map(|p: &&NodeRef| (*p).clone()).collect();
+    let chain_root: ChainRoot = ChainRoot::of(&owned, options.shape.whole_batches());
+    let (run, scope): (Option<Arc<RunControl>>, Arc<Scope>) = context::creation();
     let creator: Option<NodeId> = run.as_ref().and_then(|r: &Arc<RunControl>| r.node_id);
     let pending: bool = kind != Kind::Source;
     let mut targets: Vec<NodeRef> = Vec::new();
-    for (node, writes) in &captured.0 {
-        if *writes && !targets.iter().any(|known: &NodeRef| known.header().id == node.header().id) {
+    for node in &captured.0 {
+        if !targets.iter().any(|known: &NodeRef| known.header().id == node.header().id) {
             targets.push(node.clone());
         }
     }
@@ -294,14 +321,15 @@ pub(super) fn new_node<K: NodeValue>(
             value_type: std::any::TypeId::of::<K>(),
             shape: options.shape,
             version: Atomic::new(Stamp::NONE),
+            stamps,
             sub_nodes,
-            phase: AtomicU32::new(if pending { phase::PENDING } else { 0 }),
+            phase: AtomicU32::new(if pending { phase::PENDING | phase::SHOWN_PENDING } else { 0 }),
             error: ArcCell::new(None),
             runs: Atomic::new(if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE }),
             block_run: Atomic::new(if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE }),
             write: Mutex::new(()),
             sched: Mutex::new(Sched::new(kind != Kind::Source)),
-            parents: Mutex::new(Some(parents.clone())),
+            parents: Mutex::new(Some(owned)),
             parent_ids,
             targets: targets.iter().map(Arc::downgrade).collect(),
             writer,
@@ -328,19 +356,22 @@ pub(super) fn new_node<K: NodeValue>(
                 writers: Mutex::new(Vec::new()),
                 lease: Mutex::new(if kind == Kind::AsyncSource { captured.2.clone() } else { None }),
             },
-            keyed: KeyedState { key, inputs: Mutex::new(inputs), undecided: AtomicBool::new(false) },
+            keyed: KeyedState {
+                key,
+                inputs: Mutex::new(inputs),
+                undecided: AtomicBool::new(false),
+                reads_given: options.reads.is_some(),
+            },
             diag: DiagState::new(warn_first_run),
             chain_root,
         },
         value: crate::word::ValueCell::new(Some(value)),
-        body: Mutex::new(body),
-        equals: options.equals.map(Mutex::new),
+        code: Mutex::new(Code { body, equals: options.equals }),
     });
     let erased: NodeRef = node.clone();
     // A new child of ghosts is linked as disposal leaves a surviving one; with only ghosts for
     // parents, it is disposed as disposal would have (spec §10.5).
     let orphan: bool = !parents.is_empty() && protocol::link(&erased, &parents);
-    drop(parents);
     let keyed: bool = erased.header().keyed.key.is_some();
     if keyed && top_level {
         crate::diag::key_outside_run(site);
@@ -497,7 +528,7 @@ pub fn source<K: NodeValue>(
 #[cfg(test)]
 pub(crate) fn source_writing(site: &'static Site, targets: &[NodeRef]) -> SourceNode<u32> {
     let mut captured: Captured = Captured::default();
-    captured.0.extend(targets.iter().map(|target: &NodeRef| (target.clone(), true)));
+    captured.0.extend(targets.iter().cloned());
     source_node(
         site,
         Kind::Source,
