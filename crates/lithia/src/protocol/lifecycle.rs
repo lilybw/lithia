@@ -324,48 +324,84 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
             }
         };
         shared.set_first_done();
-        // As in `finalize`: `commit` cleared it already unless the run published nothing, and only a run start, under
-        // this lock, sets it; a run's end is a success, which clears the error, told with the release (spec §3.4, §7.3).
-        if header.phase() & phase::PENDING != 0 {
-            header.succeed(phase::PENDING);
-        }
-        // As `after_poll` at a first item: each record not yet released is released with the item's
-        // stamp, or folded into an entry opened meanwhile, and its tokens close (spec §7.3 item 2).
-        let mut released: usize = 0;
-        let told: Stamp = header.tell();
-        work.told(header, told);
-        for mut record in slot.served {
-            if !record.released {
-                record.carry = record.carry.max(own_stamp).max(told);
-                released += usize::from(release_or_fold(&mut sched.entries, node, &record, &mut work));
+        // As `after_poll` at a first item, each record is released with the item's stamp (spec §7.3 item 2).
+        let_go = end_unsuperseded(node, sched, slot.served, own_stamp, End::Finished, &mut work);
+    }
+    // The children are released before the tokens close, which the caller does (spec §11.4 step 6).
+    Some(drain_end(header, work, let_go))
+}
+
+/// Ends, under its node's lock `sched`, a run with no successor (spec §7.3, §7.4). A finished run's end is a success,
+/// a shutdown a failure; either is told with the releases of the records `served` not yet released, raised to
+/// `own_stamp`. Returns the creations' places it let go of, to drop once the lock is released.
+fn end_unsuperseded(
+    node: &NodeRef,
+    sched: &mut Sched,
+    served: ServedList,
+    own_stamp: Stamp,
+    end: End,
+    work: &mut Work,
+) -> Option<Places> {
+    let header: &Header = node.header();
+    match end {
+        // `commit` cleared it already unless the run published nothing; only a run start, under this lock, sets it,
+        // so it is tested first. The success clears the error before the release tells it (spec §3.4).
+        End::Finished => {
+            if header.phase() & phase::PENDING != 0 {
+                header.succeed(phase::PENDING);
             }
+        }
+        // No success: the node fails before the release tells, so nothing sees it `Ready` first (spec §9.2, §11.3).
+        End::Shutdown => {
+            if !header.is_ghost() {
+                header.fail(Failure::new("runtime shut down", *header.site));
+            }
+        }
+    }
+    // Each record not yet released is released, or folded into an entry opened meanwhile; a poll that did not yield
+    // has closed its tokens already.
+    let mut released: usize = 0;
+    let told: Stamp = header.tell();
+    work.told(header, told);
+    for mut record in served {
+        if !record.released {
+            record.carry = record.carry.max(own_stamp).max(told);
+            released += usize::from(release_or_fold(&mut sched.entries, node, &record, work));
+        }
+        if record.tokens > 0 {
             work.closes.add(record.epoch, record.tokens);
         }
-        address_releases(sched, &mut work, released);
-        // As `finalize` for a run that ended without a successor (spec §7.4).
-        sched.drain_holdover(&mut work.released);
-        let_go = header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
-        if !work.released.is_empty() {
-            sched.releasing = true;
-        }
-        let follow_up: bool =
-            !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
-        if follow_up && !sched.queued && !header.is_ghost() {
-            sched.queued = true;
-            work.spawns.push(node.clone());
-        }
-        wake_gated(sched, &mut work);
-        header.diag.under_way.store(true, Ordering::Release);
     }
+    address_releases(sched, work, released);
+    // Keyed nodes it did not reclaim are let go, and its creations' lineages are the ones the next run finds (§7.4).
+    sched.drain_holdover(&mut work.released);
+    let let_go: Option<Places> =
+        header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
+    if !work.released.is_empty() {
+        sched.releasing = true;
+    }
+    let follow_up: bool =
+        !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
+    if end == End::Finished && follow_up && !sched.queued && !header.is_ghost() {
+        sched.queued = true;
+        work.spawns.push(node.clone());
+    }
+    wake_gated(sched, work);
+    header.diag.under_way.store(true, Ordering::Release);
+    let_go
+}
+
+/// Carries out a run end's `work` once its node's lock is released, after dropping the places `let_go`; returns the
+/// tokens for the caller to close.
+fn drain_end(header: &Header, work: Work, let_go: Option<Places>) -> Tokens {
     drop(let_go);
-    // The children are released before the tokens close, which the caller does (spec §11.4 step 6).
     let releasing: bool = !work.released.is_empty();
     let closes: Tokens = drain_deferred(work);
     if releasing {
         header.lock_sched().releasing = false;
         crate::testing::progress::bump();
     }
-    Some(closes)
+    closes
 }
 
 /// A superseded run published its first item: the run that takes its epochs over releases them
@@ -412,6 +448,11 @@ pub(crate) enum End {
 /// Ends a run: hands its epochs to the next run if superseded, otherwise closes them.
 /// Returns tokens for the caller to close once it holds no strong reference to the node.
 pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> Tokens {
+    end_run(node, shared, end).unwrap_or_default()
+}
+
+/// `finalize`, or `None`, changing nothing, if the run is no longer its node's.
+fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> Option<Tokens> {
     let header: &Header = node.header();
     let mut work: Work = Work::default();
     let mut let_go: Option<Places> = None;
@@ -422,24 +463,17 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
             Some(slot) if slot.id == shared.id() => slot,
             other => {
                 sched.run = other;
-                return Tokens::new();
+                return None;
             }
         };
         let restart: bool = slot.restart && end == End::Finished && !header.is_ghost();
         if restart || shared.is_cancelled() {
             sched.take_generation(&mut work.released);
         }
-        if !restart {
-            // The run ended without a successor: keyed nodes it did not reclaim are let go, and its
-            // creations' lineages are the ones the next run finds (spec §7.4).
-            sched.drain_holdover(&mut work.released);
-            let_go =
-                header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
-        }
-        if !work.released.is_empty() {
-            sched.releasing = true;
-        }
         if restart {
+            if !work.released.is_empty() {
+                sched.releasing = true;
+            }
             for record in slot.served {
                 merge_served(&mut sched.handover, record);
             }
@@ -447,45 +481,13 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
                 sched.queued = true;
                 work.spawns.push(node.clone());
             }
+            wake_gated(sched, &mut work);
+            header.diag.under_way.store(true, Ordering::Release);
         } else {
-            // `commit` cleared it already unless the run published nothing; only a run start, under this lock, sets
-            // it, so it is tested first. A run's end is a success, which clears the error before the release tells
-            // it (spec §3.4, §7.3).
-            if header.phase() & phase::PENDING != 0 {
-                header.succeed(phase::PENDING);
-            }
-            let mut released: usize = 0;
-            let told: Stamp = header.tell();
-            work.told(header, told);
-            for mut record in slot.served {
-                if !record.released {
-                    record.carry = record.carry.max(told);
-                    released += usize::from(release_or_fold(&mut sched.entries, node, &record, &mut work));
-                }
-                // A poll that did not yield has closed its tokens already.
-                if record.tokens > 0 {
-                    work.closes.add(record.epoch.clone(), record.tokens);
-                }
-            }
-            address_releases(sched, &mut work, released);
-            let follow_up: bool =
-                !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
-            if end == End::Finished && follow_up && !sched.queued && !header.is_ghost() {
-                sched.queued = true;
-                work.spawns.push(node.clone());
-            }
+            let_go = end_unsuperseded(node, sched, slot.served, Stamp::NONE, end, &mut work);
         }
-        wake_gated(sched, &mut work);
-        header.diag.under_way.store(true, Ordering::Release);
     }
-    drop(let_go);
-    let releasing: bool = !work.released.is_empty();
-    let closes: Tokens = drain_deferred(work);
-    if releasing {
-        header.lock_sched().releasing = false;
-        crate::testing::progress::bump();
-    }
-    closes
+    Some(drain_end(header, work, let_go))
 }
 
 /// Gives up on a node whose run task was dropped because its runtime shut down (spec §11.3).
@@ -501,7 +503,10 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
             _ => Vec::new(),
         }
     };
-    let mut pending: Tokens = finalize(node, shared, End::Shutdown);
+    // Ending the run fails the node, told with its releases.
+    let ended: Option<Tokens> = end_run(node, shared, End::Shutdown);
+    let failed: bool = ended.is_some();
+    let mut pending: Tokens = ended.unwrap_or_default();
     let mut work: Work = Work::default();
     {
         let mut guard: SchedGuard<'_> = header.lock_sched();
@@ -510,6 +515,10 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
             return pending;
         }
         sched.queued = false;
+        // Failed before what is left settles, so each release tells the failure.
+        if !failed && !header.is_ghost() {
+            header.fail(Failure::new("runtime shut down", *header.site));
+        }
         let ready: Vec<EpochId> = sched
             .entries
             .iter()
@@ -523,15 +532,17 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
         close_served(node, sched, handover, &mut work);
     }
     let ghost: bool = header.is_ghost();
-    if !ghost {
-        header.fail(Failure::new("runtime shut down", *header.site));
-    }
     pending.append(drain_deferred(work));
-    // Told whether or not a child is left to reach, so its readers see the failure (spec §3.4).
-    let told: Stamp = if ghost { Stamp::NONE } else { header.tell() };
-    if told.is_some() {
-        header.stamps.wake();
-    }
+    // Told whether or not a child is left to reach, so its readers see the failure (spec §3.4); the epochs released
+    // before it carry the stamp that told it, which their children's readers of the state test.
+    let told: Stamp = if ghost {
+        Stamp::NONE
+    } else {
+        if header.tell().is_some() {
+            header.stamps.wake();
+        }
+        header.stamps.told_stamp()
+    };
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
         pending.append(deliver_children(node, &served, Batch::default(), told, true));
@@ -635,6 +646,41 @@ mod tests {
             let mut cx: Context<'_> = Context::from_waker(&waker);
             while let Poll::Ready(Some(_)) = Pin::new(&mut *stream).poll_next(&mut cx) {}
         }
+    }
+
+    #[test]
+    fn a_run_its_runtime_drops_is_told_failed_and_never_ready_first() {
+        let doomed: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        let (input, node): (SourceNode<u32>, DerivedNode<u32>) = doomed.block_on(async {
+            let input: SourceNode<u32> = source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None);
+            // Suspended for good once its first poll has released its epochs.
+            let node: DerivedNode<u32> = crate::expand::create::derived_async(
+                &SITE,
+                &[node_ref(&input)],
+                &Captured::default(),
+                0,
+                || std::future::pending::<u32>(),
+                Options::new(Shape::new()),
+                |_: Implicit<u32>| None,
+            );
+            crate::api::flush().await;
+            (input, node)
+        });
+        let erased: NodeRef = node.node.erased();
+        assert_eq!(erased.header().state(), State::Pending);
+        // Each tell that changes the state or the error wakes the streams' channel once.
+        let tells: tokio::sync::watch::Receiver<crate::graph::node::ChangeSeq> = {
+            let mut slot: MutexGuard<'_, Option<crate::graph::node::ChangeSender>> =
+                erased.header().stamps.watchers.lock();
+            slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()
+        };
+        drop(doomed);
+        assert_eq!(erased.header().state(), State::Failed);
+        let error: Option<Arc<Failure>> = erased.header().told_error();
+        assert_eq!(error.map(|failure: Arc<Failure>| failure.message.clone()).as_deref(), Some("runtime shut down"));
+        assert_eq!(*tells.borrow(), 1, "the shutdown told a state between `Pending` and `Failed`");
+        drop((input, node));
     }
 
     #[test]
