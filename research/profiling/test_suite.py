@@ -164,12 +164,12 @@ class LayoutTest(unittest.TestCase):
                                    "allocator": "system", "date": "d"}, {}, None, branch["layout"]),  # type: ignore[arg-type]
                          Path(scratch))
             page: str = (Path(scratch) / "report.md").read_text(encoding="utf-8")
-        self.assertIn("| ArcInner<Node<u64>> | 1,048 → 1,024 | 0 → 0 | -24 |", text)
+        self.assertIn("| ArcInner<Node<u64>> | 1 048 → 1 024 | 0 → 0 | -24 |", text)
         self.assertIn("| source | 1 240 → 1 216 | 3 → 3 | -24 |", text)
         self.assertIn("new<Node<u64>> (sync.rs:427) 1 024", page)
         lines: list[str] = assemble({"label": "t"}, {}, None, base["layout"])["derived"]["look_here"]  # type: ignore[arg-type, index]
         self.assertEqual(lines, ["Bytes each kind of node keeps allocated while it lives, and in how many allocations:"
-                                 " source 1,240 in 3. A node's record, with its Arc's counts, is 1,048 bytes, 24 over 1 KiB."])
+                                 " source 1 240 in 3. A node's record, with its Arc's counts, is 1 048 bytes, 24 over 1 KiB."])
 
 
 class TimesTest(unittest.TestCase):

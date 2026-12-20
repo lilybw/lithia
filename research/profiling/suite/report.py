@@ -212,8 +212,8 @@ def layout_diff_rows(base: Summary, branch: Summary) -> tuple[list[list[str]], l
     for label in [t for t in a_types if t in b_types]:
         a: int = int(str(a_types[label]["size"]))
         b: int = int(str(b_types[label]["size"]))
-        sizes.append([label, f"{a:,} → {b:,}", f"{a_types[label]['padding']} → {b_types[label]['padding']}",
-                      f"{b - a:+,}" if b != a else ""])
+        sizes.append([label, f"{whole(a)} → {whole(b)}", f"{a_types[label]['padding']} → {b_types[label]['padding']}",
+                      f"{b - a:+}" if b != a else ""])
     heap: list[list[str]] = [["kind", "bytes", "allocations", "change"]]
     a_held: dict[str, dict[str, object]] = layout_of(base).get("held", {})
     b_held: dict[str, dict[str, object]] = layout_of(branch).get("held", {})
@@ -222,7 +222,7 @@ def layout_diff_rows(base: Summary, branch: Summary) -> tuple[list[list[str]], l
         bytes_b: float = float(str(b_held[kind]["bytes"]))
         heap.append([kind, f"{whole(bytes_a)} → {whole(bytes_b)}",
                      f"{whole(float(str(a_held[kind]['allocations'])))} → {whole(float(str(b_held[kind]['allocations'])))}",
-                     f"{bytes_b - bytes_a:+,.0f}" if round(bytes_b - bytes_a) else ""])
+                     f"{bytes_b - bytes_a:+.0f}" if round(bytes_b - bytes_a) else ""])
     return sizes, heap
 
 

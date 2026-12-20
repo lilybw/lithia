@@ -163,13 +163,14 @@ def layout_findings(layout: dict[str, object] | None) -> list[str]:
     if not layout or not layout.get("held"):
         return []
     held: dict[str, dict[str, object]] = layout["held"]  # type: ignore[assignment]
-    kept: str = ", ".join(f"{kind} {float(str(v['bytes'])):,.0f} in {float(str(v['allocations'])):,.0f}"
+    kept: str = ", ".join(f"{kind} {float(str(v['bytes'])):,.0f} in {float(str(v['allocations'])):,.0f}".replace(",", " ")
                           for kind, v in held.items())
     line: str = f"Bytes each kind of node keeps allocated while it lives, and in how many allocations: {kept}."
     record: dict[str, object] | None = layout.get("types", {}).get("ArcInner<Node<u64>>")  # type: ignore[attr-defined]
     if record is not None:
         size: int = int(str(record["size"]))
-        line += f" A node's record, with its Arc's counts, is {size:,} bytes"
+        figure: str = f"{size:,}".replace(",", " ")
+        line += f" A node's record, with its Arc's counts, is {figure} bytes"
         line += f", {size - 1024} over 1 KiB." if size > 1024 else "."
     return [line]
 
