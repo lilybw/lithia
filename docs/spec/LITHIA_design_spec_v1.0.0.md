@@ -94,7 +94,7 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 | Epoch | The propagation of one outside batch, or of one later delivery from a run for one of the epochs it serves. Epochs form a tree (7.1). |
 | Causal chain | The sequence of runs and writes that led to a run, recorded as its writer set (7.4). |
 | Site | Where a node was created: file, line, column, module, function and the macro's tokens, and the stable name and node path of that place. |
-| Node path | Where a node's call stands: the Rust path of its code, `@` and the site, then `.` and each field below it, `app::shop::make@pos.size.w` (4.3). A site carries it, and `Generated::PATH` gives a sub-graph's. |
+| Node path | lithia's variant of a URL, for nodes: where a node's call stands: the Rust path of its code, `@` and the site, then `.` and each field below it, `app::shop::make@pos.size.w` (4.3). A site carries it, and `Generated::PATH` gives a sub-graph's. |
 | Ghost | A handle whose node was freed by `lithia::dispose` (10.4). |
 
 ### Lifetime terms
@@ -766,7 +766,7 @@ A sub-graph's `node` answers them without its type being named (3.3): its host-n
 *The name and the node path.* Both are read from where the call stands in its file, so that they stay the same when code moves and when lines are inserted above it:
 
 - The name is the enclosing item's path in PascalCase, then the binding: `let todos = node!(…)` in `fn make_store` is `MakeStoreTodos`. Inline modules belong to the module path, not to the item.
-- The node path is the Rust path of the code, `module_path!()` then the enclosing item's path in Rust's own syntax, then `@` and the site, then `.` and a field for each field's node or nested sub-graph below it. `let todos = node!(…)` in `fn make_store` of `app::store` is `app::store::make_store@todos`, and a field `w` of its `size` is `app::store::make_store@todos.size.w`. `@` stands once in a path, `::` only before it and `.` only after it, so the code's path, the site and a field never run into each other. The grammar, with run-time forms reserved:
+- The node path is lithia's variant of a URL, for nodes: the Rust path of the code, `module_path!()` then the enclosing item's path in Rust's own syntax, then `@` and the site, then `.` and a field for each field's node or nested sub-graph below it. `let todos = node!(…)` in `fn make_store` of `app::store` is `app::store::make_store@todos`, and a field `w` of its `size` is `app::store::make_store@todos.size.w`. `@` stands once in a path, `::` only before it and `.` only after it, so the code's path, the site and a field never run into each other. The grammar, with run-time forms reserved:
 
   ```text
   path   = module ("::" item)* "@" site ("." field | "[" key "]")*
