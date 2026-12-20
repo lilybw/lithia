@@ -439,14 +439,14 @@ pub(super) fn expand_fields(
             }
             .filter(|ty: &Type| !matches!(ty, Type::Infer(_)));
             let holds: TokenStream = match holds {
-                Some(ty) => quote!(, __holds: ::core::marker::PhantomData::<#ty>),
+                Some(ty) => quote!(, __lithia_holds: ::core::marker::PhantomData::<#ty>),
                 None => TokenStream::new(),
             };
             let nested: Option<TokenStream> = match (target, role) {
                 (Target::Named { path, .. }, Role::Graph(tokens)) => match nested_path(path, name) {
                     Ok(nested) => {
                         let shown: String = nested_shown(outer, &field_name).unwrap_or(joined);
-                        Some(with_option(with_type(tokens, &nested), quote!(__name: (#shown, #field_path))))
+                        Some(with_option(with_type(tokens, &nested), quote!(__lithia_name: (#shown, #field_path))))
                     }
                     Err(why) => {
                         let message: String =
@@ -455,13 +455,13 @@ pub(super) fn expand_fields(
                         None
                     }
                 },
-                (_, Role::Graph(tokens)) => Some(with_option(tokens, quote!(__name: (#joined, #field_path)))),
+                (_, Role::Graph(tokens)) => Some(with_option(tokens, quote!(__lithia_name: (#joined, #field_path)))),
                 // A field written `x: node!(5u32)` is that `node!`'s input, so the node it makes is named by the
                 // field, as a field's own node is, rather than as a call of the file no `let` binds (spec §4.3).
                 _ => {
                     let form: TokenStream =
                         field_call(&field.form).map_or_else(|| field.form.clone(), |call: syn::Macro| call.tokens);
-                    Some(with_option(form, quote!(__name: (#joined, #field_path) #holds)))
+                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds)))
                 }
             };
             let form: &TokenStream = nested.as_ref().unwrap_or(&field.form);

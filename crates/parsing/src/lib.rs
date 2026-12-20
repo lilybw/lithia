@@ -19,7 +19,7 @@ pub use layout::{
     Layout, Role, Sub, handle_type, module_name, nested_name, nested_shown, role_of, with_option, with_type,
 };
 pub use macros::{is_node_macro, node_call_at};
-pub use parse::{Form, NodeInput, OptionArg, is_internal, ungrouped};
+pub use parse::{Form, HIDDEN_OPTIONS, NodeInput, OptionArg, is_internal, ungrouped};
 pub use site::{
     Binding, Bound, BoundBy, Collision, DEPTH, Declaration, FileSites, Handle, Hop, Includer, Inferred, Init, Local,
     LocalKind, Looked, Mismatch, Missing, Named, Naming, NodeShape, NotFound, Placement, Position, Resolution, Rival,

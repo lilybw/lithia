@@ -860,7 +860,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N50", "A field's own node given no name by its outer `node!`, so its site falls back to its position",
         "crates/macro/src/node/hosted.rs",
-        "                    Some(with_option(form, quote!(__name: (#joined, #field_path) #holds)))\n",
+        "                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds)))\n",
         "                    drop(form);\n                    None\n",
         "macro", "a_fields_sub_graph_takes_its_outers_name_and_node_path",
     ),
@@ -1094,8 +1094,8 @@ MUTATIONS: list[Mutation] = [
         "N82", "A typed field's type not given to its node, so a value of an open type, `z: String = \"z\".into()`, "
         "cannot infer it",
         "crates/macro/src/node/hosted.rs",
-        "                    Some(with_option(form, quote!(__name: (#joined, #field_path) #holds)))\n",
-        "                    Some(with_option(form, quote!(__name: (#joined, #field_path))))\n",
+        "                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds)))\n",
+        "                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path))))\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1331,6 +1331,13 @@ MUTATIONS: list[Mutation] = [
         "        if name == \"select\"\n",
         "        if name == \"select\" && false\n",
         "macro", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
+    ),
+    Mutation(
+        "N87", "A hidden option a user writes taken as an expansion's, so code can set a node's name and node path",
+        "crates/parsing/src/parse.rs",
+        "    HIDDEN_OPTIONS.contains(&name.as_str()) && ident.span().source_text().as_deref() != Some(name.as_str())\n",
+        "    HIDDEN_OPTIONS.contains(&name.as_str())\n",
+        "parsing", "hidden_options_pass_only_where_an_expansion_wrote_them",
     ),
 ]
 

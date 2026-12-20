@@ -241,10 +241,10 @@ pub fn module_name(ty: &str) -> Ident {
     }
 }
 
-/// `tokens`, a `node!` input, with the hidden option `__type: path` added to its options, so the
+/// `tokens`, a `node!` input, with the hidden option `__lithia_type: path` added to its options, so the
 /// `node!` it is given to builds the named type at `path` (spec §4.3).
 pub fn with_type(tokens: TokenStream, path: &TokenStream) -> TokenStream {
-    with_option(tokens, quote::quote!(__type: #path))
+    with_option(tokens, quote::quote!(__lithia_type: #path))
 }
 
 /// `tokens`, a `node!` input, with `option`, as `name: value`, first among its options (spec §3.2).
