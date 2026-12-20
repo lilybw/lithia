@@ -12,10 +12,6 @@ mod include;
 mod infer;
 mod naming;
 #[cfg(test)]
-mod places;
-#[cfg(test)]
-mod resolving;
-#[cfg(test)]
 mod tests;
 mod walk;
 

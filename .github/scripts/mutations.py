@@ -1075,7 +1075,7 @@ MUTATIONS: list[Mutation] = [
         "crates/parsing/src/hosted.rs",
         '    (name.unraw() == "node").then(|| syn::Error::new_spanned(name, reserved_name(what)))\n',
         '    (*name == "node").then(|| syn::Error::new_spanned(name, reserved_name(what)))\n',
-        "parsing", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
+        "forms", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
     ),
     Mutation(
         "N74", "A host-node's one output named `node`, written without parentheses, let through",
@@ -1083,14 +1083,14 @@ MUTATIONS: list[Mutation] = [
         "        if let Some(error) = refuse_reserved(&name, \"output\") {\n            return Err(error);\n        }\n"
         "        outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);\n",
         "        outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);\n",
-        "parsing", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
+        "forms", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
     ),
     Mutation(
         "N75", "A named type's field refused for a sub-node named `node` taken for a source node, whose type it then asks",
         "crates/parsing/src/layout.rs",
         "        Err(error) if names_node(&error) => return Role::Graph(form.clone()),\n",
         "        Err(error) if names_node(&error) => return Role::Source,\n",
-        "parsing", "a_named_types_field_refused_for_a_sub_node_named_node_is_a_sub_graph_still",
+        "forms", "a_named_types_field_refused_for_a_sub_node_named_node_is_a_sub_graph_still",
     ),
     Mutation(
         "N76", "A sub-graph's `node.scoped()` marking nothing, so its host-node outlives its last handle",
@@ -1377,7 +1377,7 @@ MUTATIONS: list[Mutation] = [
         "as a sub-graph", "crates/parsing/src/macros.rs",
         "    macro_of(path) == Some(\"node\")\n",
         "    path.segments.last().is_some_and(|last: &syn::PathSegment| last.ident == \"node\")\n",
-        "parsing", "only_lithias_node_makes_a_field_a_sub_graph",
+        "forms", "only_lithias_node_makes_a_field_a_sub_graph",
     ),
     Mutation(
         "N85", "Macros in a body's last loop not read, so a `select!` arm's `break v` is forced to `()`",
@@ -1396,10 +1396,10 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N87", "A hidden option a user writes taken as an expansion's, so code can set a node's name and node path",
-        "crates/parsing/src/parse.rs",
+        "crates/parsing/src/input.rs",
         "    HIDDEN_OPTIONS.contains(&name.as_str()) && ident.span().source_text().as_deref() != Some(name.as_str())\n",
         "    HIDDEN_OPTIONS.contains(&name.as_str())\n",
-        "parsing", "hidden_options_pass_only_where_an_expansion_wrote_them",
+        "forms", "hidden_options_pass_only_where_an_expansion_wrote_them",
     ),
     Mutation(
         "N88", "Each `node!` reads and hashes its whole file again, so naming a file's sites costs the square of their "
@@ -1488,6 +1488,7 @@ SUITES: dict[str, list[str]] = {
     "macro": ["-p", "lithia-macro", "--lib"],
     "parsing": ["-p", "lithia-parsing", "--lib"],
     "ecosystem": ["-p", "lithia-ecosystem", "--lib"],
+    "forms": ["-p", "lithia-parsing", "--test", "forms"],
     "cost": ["-p", "lithia-parsing", "--test", "cost"],
     "doc": ["-p", "lithia-validation", "--doc"],
     "named": ["-p", "lithia-validation", "--test", "named_types"],

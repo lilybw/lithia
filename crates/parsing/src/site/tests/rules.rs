@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use syn::parse::Parser;
 
-use super::naming::pascal;
+use crate::site::naming::pascal;
 use crate::{
     Binding, Collision, Declaration, FileSites, Form, Inferred, Local, LocalKind, Mismatch, Missing, Named, Naming,
     NodeInput, NotFound, Placement, Position, Rival, Site, Taken, bytes_read, collisions, file_sites, locate,
