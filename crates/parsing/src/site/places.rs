@@ -480,6 +480,40 @@ fn a_modules_included_files_are_followed_and_name_their_includer() {
     assert_eq!(includer_in(&scratch.0, &scratch.0.join("src/no.rs")), None);
 }
 
+#[test]
+fn an_included_files_includer_is_its_packages_own_module_and_one_without_types_is_named() {
+    let scratch: Scratch = Scratch::new("includers");
+    let generated: &str = "fn made() { let g: Made = lithia::node!(x: u8 = 1); }\n";
+    let included: PathBuf = scratch.write("src/gen.rs", generated);
+    scratch.write("src/lib.rs", "mod made {\n    include!(\"gen.rs\");\n}\n");
+    // What other crates of the package, another package below it and a target folder include is no module of it.
+    let with_types: &str = "lithia::types!();\ninclude!(\"../src/gen.rs\");\n";
+    for other in ["tests/x.rs", "examples/x.rs", "benches/x.rs", "member/src/x.rs", "build/out/x.rs"] {
+        scratch.write(other, with_types);
+    }
+    scratch.write("member/Cargo.toml", "[package]\nname = \"member\"\n");
+    scratch.write("build/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55\n");
+    let found: super::Includer = includer_in(&scratch.0, &included).expect("included");
+    assert_eq!(
+        (found.place(), found.types, found.beside),
+        (format!("{}:2:5", scratch.0.join("src").join("lib.rs").display()), false, None)
+    );
+
+    // Of two modules that include one file, the one without `types!()` is named, beside the one with it, so its
+    // site's message says which lacks the type; agreeing modules give the first by path.
+    let scratch: Scratch = Scratch::new("includers-disagree");
+    let included: PathBuf = scratch.write("src/gen.rs", generated);
+    scratch.write("src/a.rs", "lithia::types!();\ninclude!(\"gen.rs\");\n");
+    scratch.write("src/b.rs", "include!(\"gen.rs\");\n");
+    scratch.write("src/c.rs", "include!(\"gen.rs\");\n");
+    let found: super::Includer = includer_in(&scratch.0, &included).expect("included");
+    let place = |file: &str, line: usize| -> String {
+        let path: PathBuf = file.split('/').fold(scratch.0.clone(), |path: PathBuf, part: &str| path.join(part));
+        format!("{}:{line}:1", path.display())
+    };
+    assert_eq!((found.place(), found.types, found.beside), (place("src/b.rs", 1), false, Some(place("src/a.rs", 2))));
+}
+
 const DOCUMENTED: &str = r#"//! A crate.
 
 /// Text first.
@@ -531,6 +565,51 @@ fn a_standalone_doctests_calls_are_found_in_the_doc_comment_its_code_comes_from(
         Err(NotFound::NoCall)
     );
     assert_eq!(in_doctest(&path, 1, 1, 1, Call::Types).map(|_: (Arc<FileSites>, Position)| ()), Err(NotFound::NoCall));
+}
+
+const WRAPPED: &str = r#"//! A crate.
+
+/// A helper named like `main`, which leaves the code wrapped in `fn main`.
+///
+/// ```
+/// fn main_helper() {}
+/// let helped = node!(a: 1u32);
+/// ```
+pub fn helper() {}
+
+/// Call this from fn main, the comment says, and the code is wrapped still:
+///
+/// ```
+/// // call this from fn main
+/// let commented = node!(b: 2u32);
+/// ```
+pub fn commented() {}
+
+/// A block of four backticks holds one of three as its text.
+///
+/// ````
+/// /// ```
+/// /// let nothing = 1;
+/// /// ```
+/// let fenced = node!(c: 3u32);
+/// ````
+pub fn fenced() {}
+"#;
+
+#[test]
+fn a_doctest_is_wrapped_unless_it_parses_with_a_main_and_its_block_ends_at_a_fence_as_long() {
+    let scratch: Scratch = Scratch::new("wrapped");
+    let path: PathBuf = scratch.write("lib.rs", WRAPPED);
+    // Each doctest by its opening fence, the line of its call in rustdoc's text, the call's input and its node path.
+    let cases: [(usize, usize, &str, &str); 3] =
+        [(0, 3, "a: 1u32", "main@helped"), (2, 3, "b: 2u32", "main@commented"), (4, 5, "c: 3u32", "main@fenced")];
+    let fences: Vec<Position> = positions(WRAPPED, "```");
+    for (fence, line, tokens, path_of) in cases {
+        let offset: isize = fences[fence].line as isize - 1;
+        let (sites, at): (Arc<FileSites>, Position) =
+            in_doctest(&path, offset, line, 1, Call::Node(tokens)).expect("the wrapped call");
+        assert_eq!(sites.locate(at.line, at.column).expect("a site").path(), path_of, "{tokens}");
+    }
 }
 
 #[test]

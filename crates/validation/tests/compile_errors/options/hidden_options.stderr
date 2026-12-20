@@ -1,0 +1,34 @@
+error: names starting with `__lithia` are node!'s own
+  --> tests/compile_errors/options/hidden_options.rs:16:45
+   |
+16 |     let _a: SourceNode<u32> = node!(5u32, { __lithia_name: ("Spoofed", "app@spoofed") });
+   |                                             ^^^^^^^^^^^^^
+
+error: names starting with `__lithia` are node!'s own
+  --> tests/compile_errors/options/hidden_options.rs:17:45
+   |
+17 |     let _b: SourceNode<u32> = node!(5u32, { __lithia_holds: ::core::marker::PhantomData::<u32> });
+   |                                             ^^^^^^^^^^^^^^
+
+error: names starting with `__lithia` are node!'s own
+  --> tests/compile_errors/options/hidden_options.rs:18:38
+   |
+18 |     let _c = node!(pub x: u32 = 1, { __lithia_type: String });
+   |                                      ^^^^^^^^^^^^^
+
+error: names starting with `__lithia` are node!'s own
+  --> tests/compile_errors/options/hidden_options.rs:11:23
+   |
+11 |         node!(5u32, { __lithia_name: ("Spoofed", "app@spoofed") })
+   |                       ^^^^^^^^^^^^^
+...
+19 |     let _d: SourceNode<u32> = spoofed!();
+   |                               ---------- in this macro invocation
+   |
+   = note: this error originates in the macro `spoofed` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: unknown option `__name`; expected one of init, equals, no_equals, key, batches, resilience, disposed
+  --> tests/compile_errors/options/hidden_options.rs:20:45
+   |
+20 |     let _e: SourceNode<u32> = node!(5u32, { __name: ("Spoofed", "app@spoofed") });
+   |                                             ^^^^^^

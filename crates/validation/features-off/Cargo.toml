@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 lithia Authors
+# SPDX-License-Identifier: MPL-2.0
+
+# The compile errors of lithia built without its features (spec §4.6). Features unify across a workspace, where
+# lithia-test turns on `test-util`, so these cases build from a workspace of their own.
+[package]
+name = "lithia-features-off"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+lithia = { package = "lithia-core", path = "../../lithia" }
+
+[dev-dependencies]
+# tokio's attribute, as a case names it; without `test-util`, which lithia's feature would turn on.
+tokio = { version = "1.47", features = ["rt", "macros"] }
+trybuild = "1"

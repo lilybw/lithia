@@ -84,6 +84,16 @@ pub struct Includer {
     pub position: Position,
     /// Whether the module the `include!` stands in calls `types!()`, which defines the types of the file's sites.
     pub types: bool,
+    /// Another module that includes the file and calls `types!()` where this one does not, by the place of its
+    /// `include!`, `file:line:column`: a site of the file then names a type one of its modules lacks.
+    pub beside: Option<String>,
+}
+
+impl Includer {
+    /// Where its `include!` stands, as a message shows it: `file:line:column`.
+    pub fn place(&self) -> String {
+        format!("{}:{}:{}", self.file.display(), self.position.line, self.position.column)
+    }
 }
 
 /// The files `module` of `sites`, the sites of `file`, `include!`s that do not call `types!()` themselves, with
@@ -121,19 +131,24 @@ fn follow(
 }
 
 /// The files of the package being built that may include others: those that write `include!`, found once per
-/// package in this process, as a crate's build reads its package's files once.
+/// package in this process, as a crate's build reads its package's files once, in the order of their paths.
 static CANDIDATES: Mutex<BTreeMap<PathBuf, Vec<PathBuf>>> = Mutex::new(BTreeMap::new());
 
 /// How deep below the package's directory its files are looked for.
 const DEPTH: usize = 8;
 
-/// The file of the package being built, `CARGO_MANIFEST_DIR`, whose module `include!`s `file`, if one does.
+/// The folders of a package's root that hold other crates' targets, which no module of its library or binaries
+/// includes from: Cargo's integration tests, examples and benchmarks.
+const OTHER_TARGETS: [&str; 3] = ["tests", "examples", "benches"];
+
+/// The file of the package being built, `CARGO_MANIFEST_DIR`, whose module `include!`s `file`, if one does: one whose
+/// module lacks `types!()` where another's has it, so a site names a type that module lacks, else the first by path.
 pub fn includer(file: &Path) -> Option<Includer> {
     let package: PathBuf = std::env::var_os("CARGO_MANIFEST_DIR")?.into();
     includer_in(&package, file)
 }
 
-/// The file below `package` whose module `include!`s `file`, if one does.
+/// The file below `package` whose module `include!`s `file`, as `includer` picks it among those that do.
 pub(crate) fn includer_in(package: &Path, file: &Path) -> Option<Includer> {
     let wanted: PathBuf = canonical(file);
     let candidates: Vec<PathBuf> = {
@@ -143,32 +158,49 @@ pub(crate) fn includer_in(package: &Path, file: &Path) -> Option<Includer> {
             .entry(package.to_path_buf())
             .or_insert_with(|| {
                 let mut files: Vec<PathBuf> = Vec::new();
-                sources(package, DEPTH, &mut files);
+                sources(package, DEPTH, true, &mut files);
+                files.sort();
                 files
             })
             .clone()
     };
+    let mut found: Vec<Includer> = Vec::new();
     for candidate in candidates {
         let Ok(sites) = file_sites(&candidate) else { continue };
         for include in &sites.includes {
             if include.target.resolve(&candidate).is_some_and(|path: PathBuf| canonical(&path) == wanted) {
                 let types: bool = sites.declares_types(&include.module);
-                return Some(Includer { file: candidate, position: include.position, types });
+                found.push(Includer { file: candidate.clone(), position: include.position, types, beside: None });
             }
         }
     }
-    None
+    let declaring: Option<String> = found.iter().find(|includer: &&Includer| includer.types).map(Includer::place);
+    let mut chosen: Includer = match found.iter().position(|includer: &Includer| !includer.types) {
+        Some(lacking) => found.swap_remove(lacking),
+        None => found.into_iter().next()?,
+    };
+    chosen.beside = declaring.filter(|_: &String| !chosen.types);
+    Some(chosen)
 }
 
-/// The `.rs` files below `dir` that write `include!`, `depth` levels down at most, past `target` and hidden folders.
-fn sources(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) {
+/// The `.rs` files below `dir` that write `include!`, `depth` levels down at most, past hidden folders, other
+/// packages, Cargo's target folders and, at the package's `root`, the folders of its tests, examples and benchmarks.
+fn sources(dir: &Path, depth: usize, root: bool, files: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path: PathBuf = entry.path();
         let name: String = entry.file_name().to_string_lossy().into_owned();
         let Ok(kind) = entry.file_type() else { continue };
-        if kind.is_dir() && depth > 0 && name != "target" && !name.starts_with('.') {
-            sources(&path, depth - 1, files);
+        if kind.is_dir() {
+            let skipped: bool = name == "target"
+                || name.starts_with('.')
+                || (root && OTHER_TARGETS.contains(&name.as_str()))
+                // A package of its own, as a workspace's member below its root, or a target folder Cargo marks.
+                || path.join("Cargo.toml").is_file()
+                || path.join("CACHEDIR.TAG").is_file();
+            if depth > 0 && !skipped {
+                sources(&path, depth - 1, false, files);
+            }
         } else if kind.is_file()
             && name.ends_with(".rs")
             && std::fs::read_to_string(&path).is_ok_and(|text: String| text.contains("include!"))

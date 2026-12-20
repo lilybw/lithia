@@ -88,6 +88,21 @@ impl Site {
     }
 }
 
+impl Site {
+    /// Whether the node path is the fallback's, `app::shop@L3C9`, which holds only while nothing above the call moves:
+    /// its site could not be read from its file, and code keying state by node paths may refuse it (spec §4.3).
+    pub fn is_positional(&self) -> bool {
+        // A path read from the file has an item between its module and `@`; the fallback's has none, and its site,
+        // up to a field's `.`, is `L` and `C` with the line and the column.
+        let Some(site) = self.path.strip_prefix(self.module).and_then(|rest: &str| rest.strip_prefix("@L")) else {
+            return false;
+        };
+        let site: &str = site.split('.').next().unwrap_or(site);
+        let digits = |text: &str| -> bool { !text.is_empty() && text.bytes().all(|byte: u8| byte.is_ascii_digit()) };
+        site.split_once('C').is_some_and(|(line, column): (&str, &str)| digits(line) && digits(column))
+    }
+}
+
 impl fmt::Debug for Site {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Site")
@@ -171,6 +186,25 @@ mod tests {
             site("src/a.rs", (3, 5), "RunCount", "app::run@total"),
         ];
         assert!(others.iter().all(|other: &Site| *other != here));
+    }
+
+    #[test]
+    fn only_the_fallbacks_node_path_is_positional() {
+        let path =
+            |path: &'static str| -> Site { Site::__new("src/a.rs", 3, 9, "app::shop", one, "", "", path, &FIRST) };
+        let positional: [&'static str; 2] = ["app::shop@L3C9", "app::shop@L3C9.size.w"];
+        assert!(positional.iter().all(|at: &&'static str| path(at).is_positional()), "{positional:?}");
+        // A binding may be spelled like the fallback's site, below an item; and a site outside every item has an
+        // ordinal for its binding.
+        let read: [&'static str; 6] = [
+            "app::shop::make@L3C9",
+            "app::shop::make@pos",
+            "app::shop@1",
+            "app::shop@LC9",
+            "app::shop@L3C",
+            "other@L3C9",
+        ];
+        assert!(read.iter().all(|at: &&'static str| !path(at).is_positional()), "{read:?}");
     }
 
     #[test]

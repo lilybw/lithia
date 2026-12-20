@@ -12,6 +12,7 @@ use syn::{
 
 use super::{Binding, Collision, Declared, Local, Position, Rival, Site};
 use crate::NodeInput;
+use crate::macros::is_node_macro;
 
 /// A site as the walk finds it, before its ordinal is counted.
 pub(super) struct Found {
@@ -35,29 +36,11 @@ pub(super) struct Found {
     pub(super) locals: Vec<Local>,
 }
 
-/// Which of lithia's macros a path of `segments` calls, `::` before them if `leading`: `node` or `types`,
-/// written bare, as `lithia::node` or as `::lithia::node`; any other path calls neither.
-pub(super) fn lithia_macro(leading: bool, segments: &[String]) -> Option<&'static str> {
-    let name: &str = match segments {
-        [name] if !leading => name,
-        [krate, name] if krate == "lithia" => name,
-        _ => return None,
-    };
-    ["node", "types"].into_iter().find(|known: &&str| *known == name)
-}
-
-/// Which of lithia's macros a macro path calls, as `lithia_macro` reads it.
-pub(super) fn macro_of(path: &Path) -> Option<&'static str> {
-    let segments: Vec<String> =
-        path.segments.iter().map(|segment: &syn::PathSegment| segment.ident.to_string()).collect();
-    lithia_macro(path.leading_colon.is_some(), &segments)
-}
-
 /// The `node!` call a field's form is, whole, as in `x: node!(5u32)`: lithia's, by its path (spec §4.3).
 /// `field_call(&quote!(node!(5u32)))` is that call, and `field_call(&quote!(node!(5u32) + 1))` is `None`.
 pub fn field_call(form: &proc_macro2::TokenStream) -> Option<syn::Macro> {
     match syn::parse2::<Expr>(form.clone()).ok()? {
-        Expr::Macro(call) if macro_of(&call.mac.path) == Some("node") && call.attrs.is_empty() => Some(call.mac),
+        Expr::Macro(call) if is_node_macro(&call.mac.path) && call.attrs.is_empty() => Some(call.mac),
         _ => None,
     }
 }
@@ -80,14 +63,16 @@ pub(super) fn binding(pat: &Pat) -> Option<(String, Option<&Type>)> {
     }
 }
 
-/// The name an annotation gives its site: a bare identifier other than `Self`, with no path or generics.
+/// The name an annotation gives its site: a bare identifier other than `Self`, `self`, `super` and `crate`, which name
+/// no type of their own, with no path or generics; a raw one names its type raw, `r#match` (spec §4.3).
 pub(super) fn named_type(ty: &Type) -> Option<String> {
     let Type::Path(path): &Type = ty else { return None };
     if path.qself.is_some() || path.path.leading_colon.is_some() || path.path.segments.len() != 1 {
         return None;
     }
     let segment: &syn::PathSegment = &path.path.segments[0];
-    let bare: bool = matches!(segment.arguments, PathArguments::None) && segment.ident != "Self";
+    let reserved: bool = ["Self", "self", "super", "crate"].iter().any(|word: &&str| segment.ident == word);
+    let bare: bool = matches!(segment.arguments, PathArguments::None) && !reserved;
     bare.then(|| segment.ident.unraw().to_string())
 }
 
@@ -575,6 +560,14 @@ pub enum Missing {
     Includer(String),
     /// In the module that includes the site's file, which a build script wrote and no file of the package names.
     Generated,
+    /// In the module whose `include!` of the site's file stands at `lacking`, `file:line:column`, where the one at
+    /// `declaring` includes it too and calls `types!()`, so one module of the two has the type and the other not.
+    Includers {
+        /// The place of the `include!` whose module calls no `types!()`.
+        lacking: String,
+        /// The place of the `include!` whose module calls `types!()`.
+        declaring: String,
+    },
 }
 
 impl Named {
@@ -660,8 +653,10 @@ impl Naming {
                 match super::includer(file) {
                     Some(includer) if includer.types => declared = true,
                     Some(includer) => {
-                        let at: super::Position = includer.position;
-                        missing = Missing::Includer(format!("{}:{}:{}", includer.file.display(), at.line, at.column));
+                        missing = match includer.beside.clone() {
+                            Some(declaring) => Missing::Includers { lacking: includer.place(), declaring },
+                            None => Missing::Includer(includer.place()),
+                        };
                     }
                     None if super::generated(file) => missing = Missing::Generated,
                     None => {}
