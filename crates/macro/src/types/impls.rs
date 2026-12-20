@@ -120,8 +120,66 @@ pub(super) fn impls_of(
 ) -> TokenStream {
     let Context { cfgs, .. }: &Context<'_> = context;
     let this: TokenStream = path(view);
+    let shared: TokenStream = shared(view, &this, path, view_trait, shown, node_path, fields, cfgs);
+    // The values' view is plain data: its traits and methods beyond these are the user's (spec §4.3).
+    let Some(host) = Host::of(&layout.host, view) else { return shared };
+    let value: &Type = &layout.host_ty;
+    let handles: Handles<'_> = Handles {
+        view,
+        host,
+        handle: held(&layout.host, view, &value.to_token_stream()),
+        // Each view of handles holds its host-node as `node`, by the handle it holds the host-node by, which tells
+        // what its `node` offers: the set-only view's sets and names it, as a sub-graph's `setter()` view's does
+        // (spec §3.3).
+        host_ref: quote!(::lithia::NodeOf::__lithia_inner(&self.node)),
+        this,
+        value,
+        names: fields.iter().map(|field: &Field<'_>| &field.sub.name).collect(),
+        shown,
+        cfgs,
+    };
+    let subtles: TokenStream = subtles_of(fields, &handles.this, cfgs);
+    let (handle_impls, display, inherent): (TokenStream, TokenStream, TokenStream) =
+        (handles.clone_and_debug(), handles.display(), handles.inherent(&path(View::Accessor), &path(View::Setter)));
+    let (sealed, has_node, readable, writable): (TokenStream, TokenStream, TokenStream, TokenStream) =
+        (handles.owned(), handles.has_node(), handles.readable(), handles.writable());
+    let (reflow, dispose, id, view_impl): (TokenStream, TokenStream, TokenStream, TokenStream) = (
+        handles.reflow(),
+        handles.dispose(),
+        handles.id(),
+        handles.view_impl(&path(View::Accessor), &path(View::Setter)),
+    );
+    quote! {
+        #shared
+        #handle_impls
+        #display
+        #inherent
+        #sealed
+        #has_node
+        #readable
+        #writable
+        #reflow
+        #dispose
+        #id
+        #view_impl
+        #subtles
+    }
+}
+
+/// What every view of a named type has, its values' view too: its name and node path, its link to the other views,
+/// and its `view_trait`, each `pub` sub-node as the view holds it (spec §4.3).
+#[allow(clippy::too_many_arguments)]
+fn shared(
+    view: View,
+    this: &TokenStream,
+    path: &dyn Fn(View) -> TokenStream,
+    view_trait: &TokenStream,
+    shown: &str,
+    node_path: &str,
+    fields: &[Field<'_>],
+    cfgs: &TokenStream,
+) -> TokenStream {
     let full: TokenStream = crate::node::full_path(node_path);
-    let names: Vec<&Ident> = fields.iter().map(|field: &Field<'_>| &field.sub.name).collect();
     // The values' view names only the sub-nodes it holds: the `pub` ones (spec §4.3).
     let labels: Vec<String> = fields
         .iter()
@@ -145,7 +203,7 @@ pub(super) fn impls_of(
             })
         })
         .collect();
-    let shared: TokenStream = quote! {
+    quote! {
         #cfgs
         impl ::lithia::Generated for #this {
             const NAME: &'static str = #shown;
@@ -165,24 +223,101 @@ pub(super) fn impls_of(
         impl #view_trait for #this {
             #(#members)*
         }
-    };
-    // The values' view is plain data: its traits and methods beyond these are the user's (spec §4.3).
-    let Some(host) = Host::of(&layout.host, view) else { return shared };
-    let subtles: TokenStream = subtles_of(fields, &this, cfgs);
-    let value: &Type = &layout.host_ty;
-    let handle: TokenStream = held(&layout.host, view, &value.to_token_stream());
-    // Each view of handles holds its host-node as `node`, by the handle it holds the host-node by, which tells what
-    // its `node` offers: the set-only view's sets and names it, as a sub-graph's `setter()` view's does (spec §3.3).
-    let host_ref: TokenStream = quote!(::lithia::NodeOf::__lithia_inner(&self.node));
-    let has_node: TokenStream = quote! {
-        #cfgs
-        impl ::lithia::__private::HasNode for #this {
-            type Inner = #handle;
+    }
+}
+
+/// A view of handles, whose impls are its host-node handle's operations as `host` offers them (spec §3.3, §4.3).
+struct Handles<'a> {
+    view: View,
+    host: Host,
+    /// The view's struct, as the impls name it.
+    this: TokenStream,
+    /// The handle it holds its host-node by, of the host-node's value.
+    handle: TokenStream,
+    /// That handle, reached from `self`.
+    host_ref: TokenStream,
+    /// The host-node's own type.
+    value: &'a Type,
+    /// Its sub-nodes' fields.
+    names: Vec<&'a Ident>,
+    /// The type's name, as its `NAME` shows it.
+    shown: &'a str,
+    cfgs: &'a TokenStream,
+}
+
+impl Handles<'_> {
+    /// `Clone` and `Debug`, which a view of handles is as every handle is (spec §4.3).
+    fn clone_and_debug(&self) -> TokenStream {
+        let Handles { this, host_ref, names, shown, cfgs, .. }: &Handles<'_> = self;
+        quote! {
+            #cfgs
+            impl ::core::clone::Clone for #this {
+                fn clone(&self) -> Self {
+                    Self {
+                        node: ::lithia::NodeOf::__lithia_new(::core::clone::Clone::clone(#host_ref)),
+                        #(#names: ::core::clone::Clone::clone(&self.#names),)*
+                    }
+                }
+            }
+
+            #cfgs
+            impl ::core::fmt::Debug for #this {
+                fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                    f.debug_struct(#shown).field("node", #host_ref).finish_non_exhaustive()
+                }
+            }
         }
-    };
-    // What a view that reads offers of its host-node is its `node`'s, which lithia gives every `NodeOf` of a
-    // handle that reads; the view keeps only what a body's expansion calls (spec §3.7, §4.3).
-    let reads: TokenStream = if host.reads() {
+    }
+
+    /// `Display` where the host-node's value is, for a view that reads (spec §4.3).
+    fn display(&self) -> TokenStream {
+        let Handles { host, this, handle, host_ref, value, cfgs, .. }: &Handles<'_> = self;
+        // A host-node of `()` is never `Display`, and an impl that never applies would still conflict with the user's
+        // own (spec §4.3). A bound of a type without parameters holds or fails where it is written, unless it binds a
+        // lifetime, which leaves it to each use as a parameter's would be: so the impl is missing where the host-node's
+        // value is not `Display`, rather than an error.
+        if !host.reads() || matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {
+            return TokenStream::new();
+        }
+        quote! {
+            /// Formats the host-node's value as its handle does.
+            #cfgs
+            impl ::core::fmt::Display for #this
+            where
+                for<'__lithia> #handle: ::core::fmt::Display,
+            {
+                fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                    ::core::fmt::Display::fmt(#host_ref, f)
+                }
+            }
+        }
+    }
+
+    /// The view's own methods: about all its nodes, and those a body's expansion calls; everything about its
+    /// host-node is its `node`'s, so the set-only view has none (spec §3.3, §4.3).
+    fn inherent(&self, accessor: &TokenStream, setter: &TokenStream) -> TokenStream {
+        let Handles { this, cfgs, .. }: &Handles<'_> = self;
+        let (reads, views): (TokenStream, TokenStream) = (self.captured(), self.views(accessor, setter));
+        if reads.is_empty() && views.is_empty() {
+            return TokenStream::new();
+        }
+        quote! {
+            #cfgs
+            #[allow(dead_code)]
+            impl #this {
+                #reads
+                #views
+            }
+        }
+    }
+
+    /// What a view that reads offers of its host-node is its `node`'s, which lithia gives every `NodeOf` of a
+    /// handle that reads; the view keeps only what a body's expansion calls (spec §3.7, §4.3).
+    fn captured(&self) -> TokenStream {
+        let Handles { host, host_ref, names, .. }: &Handles<'_> = self;
+        if !host.reads() {
+            return TokenStream::new();
+        }
         quote! {
             /// Clones the sub-graph for a body, recorded as a capture its body only reads.
             #[doc(hidden)]
@@ -215,10 +350,14 @@ pub(super) fn impls_of(
                 #(::lithia::__private::field_of(&self.#names);)*
             }
         }
-    } else {
-        TokenStream::new()
-    };
-    let views: TokenStream = if view == View::Own {
+    }
+
+    /// The type's own view's `accessor()` and `setter()`, the other two views of handles (spec §3.3).
+    fn views(&self, accessor: &TokenStream, setter: &TokenStream) -> TokenStream {
+        let Handles { view, host_ref, names, .. }: &Handles<'_> = self;
+        if *view != View::Own {
+            return TokenStream::new();
+        }
         quote! {
             /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
             #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
@@ -238,30 +377,44 @@ pub(super) fn impls_of(
                 }
             }
         }
-    } else {
-        TokenStream::new()
-    };
-    // A host-node of `()` is never `Display`, and an impl that never applies would still conflict with the user's
-    // own (spec §4.3). A bound of a type without parameters holds or fails where it is written, unless it binds a
-    // lifetime, which leaves it to each use as a parameter's would be: so the impl is missing where the host-node's
-    // value is not `Display`, rather than an error.
-    let display: TokenStream = if host.reads() && !matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {
+    }
+
+    /// The sealed traits every handle has, by which lithia takes it as one it owns.
+    fn owned(&self) -> TokenStream {
+        let Handles { this, cfgs, .. }: &Handles<'_> = self;
         quote! {
-            /// Formats the host-node's value as its handle does.
             #cfgs
-            impl ::core::fmt::Display for #this
-            where
-                for<'__lithia> #handle: ::core::fmt::Display,
-            {
-                fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                    ::core::fmt::Display::fmt(#host_ref, f)
+            impl ::lithia::__private::Sealed for #this {}
+
+            #cfgs
+            #[diagnostic::do_not_recommend]
+            impl ::lithia::__private::OwnedHandle for #this {
+                type Handle = Self;
+
+                fn __lithia_owned(self) -> Self {
+                    self
                 }
             }
         }
-    } else {
-        TokenStream::new()
-    };
-    let readable: TokenStream = if host.reads() {
+    }
+
+    /// The handle the view holds its host-node by, which its `node`, a `NodeOf`, holds (spec §3.3).
+    fn has_node(&self) -> TokenStream {
+        let Handles { this, handle, cfgs, .. }: &Handles<'_> = self;
+        quote! {
+            #cfgs
+            impl ::lithia::__private::HasNode for #this {
+                type Inner = #handle;
+            }
+        }
+    }
+
+    /// `Readable`, for a view that reads: its host-node's value, and its sub-nodes moved with it.
+    fn readable(&self) -> TokenStream {
+        let Handles { host, this, host_ref, value, names, cfgs, .. }: &Handles<'_> = self;
+        if !host.reads() {
+            return TokenStream::new();
+        }
         quote! {
             #cfgs
             impl ::lithia::Readable for #this {
@@ -290,10 +443,14 @@ pub(super) fn impls_of(
                 }
             }
         }
-    } else {
-        TokenStream::new()
-    };
-    let writable: TokenStream = if host.writes() {
+    }
+
+    /// `Writable`, for a view that writes its host-node.
+    fn writable(&self) -> TokenStream {
+        let Handles { host, this, host_ref, value, cfgs, .. }: &Handles<'_> = self;
+        if !host.writes() {
+            return TokenStream::new();
+        }
         quote! {
             #cfgs
             impl ::lithia::Writable for #this {
@@ -310,10 +467,14 @@ pub(super) fn impls_of(
                 }
             }
         }
-    } else {
-        TokenStream::new()
-    };
-    let reflow: TokenStream = if host.node() || host == Host::Setter {
+    }
+
+    /// `Reflow`, for a view that holds its host-node's own handle or sets it.
+    fn reflow(&self) -> TokenStream {
+        let Handles { host, this, host_ref, cfgs, .. }: &Handles<'_> = self;
+        if !host.node() && *host != Host::Setter {
+            return TokenStream::new();
+        }
         quote! {
             #cfgs
             impl ::lithia::Reflow for #this {
@@ -322,10 +483,14 @@ pub(super) fn impls_of(
                 }
             }
         }
-    } else {
-        TokenStream::new()
-    };
-    let dispose: TokenStream = if host.node() {
+    }
+
+    /// `Dispose`, for a view that holds its host-node's own handle.
+    fn dispose(&self) -> TokenStream {
+        let Handles { host, this, host_ref, cfgs, .. }: &Handles<'_> = self;
+        if !host.node() {
+            return TokenStream::new();
+        }
         quote! {
             #cfgs
             impl ::lithia::Dispose for #this {
@@ -334,19 +499,28 @@ pub(super) fn impls_of(
                 }
             }
         }
-    } else {
-        TokenStream::new()
-    };
-    // Every view names its host-node, an `Unsettable` too, though it holds no handle of it (spec §5.1).
-    let id: TokenStream = quote! {
-        #cfgs
-        impl ::lithia::__private::HandleId for #this {
-            fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-                ::lithia::__private::HandleId::__lithia_node_id(#host_ref)
+    }
+
+    /// The id of its host-node, which every view names, an `Unsettable` too, though it holds no handle of it
+    /// (spec §5.1).
+    fn id(&self) -> TokenStream {
+        let Handles { this, host_ref, cfgs, .. }: &Handles<'_> = self;
+        quote! {
+            #cfgs
+            impl ::lithia::__private::HandleId for #this {
+                fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
+                    ::lithia::__private::HandleId::__lithia_node_id(#host_ref)
+                }
             }
         }
-    };
-    let view_impl: TokenStream = if view == View::Own {
+    }
+
+    /// The hidden link from the type's own view to its other views of handles, which a sub-graph holding it reads.
+    fn view_impl(&self, accessor: &TokenStream, setter: &TokenStream) -> TokenStream {
+        let Handles { view, this, cfgs, .. }: &Handles<'_> = self;
+        if *view != View::Own {
+            return TokenStream::new();
+        }
         quote! {
             #cfgs
             impl ::lithia::__private::View for #this {
@@ -362,67 +536,5 @@ pub(super) fn impls_of(
                 }
             }
         }
-    } else {
-        TokenStream::new()
-    };
-    // A view's own methods are about all its nodes, and those a body's expansion calls; everything about its
-    // host-node is its `node`'s, so the set-only view has none (spec §3.3, §4.3).
-    let inherent: TokenStream = if reads.is_empty() && views.is_empty() {
-        TokenStream::new()
-    } else {
-        quote! {
-            #cfgs
-            #[allow(dead_code)]
-            impl #this {
-                #reads
-                #views
-            }
-        }
-    };
-    // A view of handles is `Clone` and `Debug` as every handle is (spec §4.3).
-    quote! {
-        #shared
-
-        #cfgs
-        impl ::core::clone::Clone for #this {
-            fn clone(&self) -> Self {
-                Self {
-                    node: ::lithia::NodeOf::__lithia_new(::core::clone::Clone::clone(#host_ref)),
-                    #(#names: ::core::clone::Clone::clone(&self.#names),)*
-                }
-            }
-        }
-
-        #cfgs
-        impl ::core::fmt::Debug for #this {
-            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                f.debug_struct(#shown).field("node", #host_ref).finish_non_exhaustive()
-            }
-        }
-
-        #display
-        #inherent
-
-        #cfgs
-        impl ::lithia::__private::Sealed for #this {}
-
-        #cfgs
-        #[diagnostic::do_not_recommend]
-        impl ::lithia::__private::OwnedHandle for #this {
-            type Handle = Self;
-
-            fn __lithia_owned(self) -> Self {
-                self
-            }
-        }
-
-        #has_node
-        #readable
-        #writable
-        #reflow
-        #dispose
-        #id
-        #view_impl
-        #subtles
     }
 }

@@ -866,8 +866,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N44", "`Display` generated for a host-node of `()`, which a user's own `Display` then conflicts with",
         "crates/macro/src/types/impls.rs",
-        "    let display: TokenStream = if host.reads() && !matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {\n",
-        "    let display: TokenStream = if host.reads() {\n",
+        "        if !host.reads() || matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {\n",
+        "        if !host.reads() {\n",
         "macro", "only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_display",
     ),
     Mutation(
@@ -1109,10 +1109,12 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N78", "A named type's set-only view given its own `set` beside its `node`, so a getter `set` of its trait is hidden",
         "crates/macro/src/types/impls.rs",
-        "    let views: TokenStream = if view == View::Own {\n",
-        "    let views: TokenStream = if view == View::Setter && host.writes() {\n"
-        "        quote!(pub fn set(&self, value: #value) { ::lithia::Writable::set(#host_ref, value); })\n"
-        "    } else if view == View::Own {\n",
+        "        let Handles { view, host_ref, names, .. }: &Handles<'_> = self;\n        if *view != View::Own {\n",
+        "        let Handles { view, host, host_ref, value, names, .. }: &Handles<'_> = self;\n"
+        "        if *view == View::Setter && host.writes() {\n"
+        "            return quote!(pub fn set(&self, value: #value) { ::lithia::Writable::set(#host_ref, value); });\n"
+        "        }\n"
+        "        if *view != View::Own {\n",
         "compile", "compile_errors",
     ),
     Mutation(
