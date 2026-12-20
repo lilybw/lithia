@@ -4,6 +4,7 @@
 //! Framing, releases and deciding an entry: run, settle, join a run, or cut (spec §7.1–§7.4).
 
 use super::*;
+use crate::State;
 use crate::graph::sub_nodes::SubNodes;
 
 /// Failures of a node's parents that fail it in turn.
@@ -163,7 +164,11 @@ pub(super) fn release_children(
     }
 }
 
-/// Failures of the parents that fail the node, if its resilience gives way to them (spec §9.2).
+/// The message of the failure a ghost parent under `disposed: FAIL` contributes to its children's (spec §9.2).
+const DISPOSED: &str = "parent disposed";
+
+/// Failures of the parents that fail the node, if its resilience gives way to them: each parent's state and error as
+/// it last told them, which its readers see (spec §3.4, §9.2).
 pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<Causes> {
     let all: bool = match resilience.0 {
         Fails::Never => return None,
@@ -176,19 +181,31 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
     let mut causes: Causes = Vec::new();
     for parent in list {
         let parent_header: &Header = parent.header();
-        let bits: u32 = parent_header.phase();
-        if bits & phase::GHOST != 0 {
-            if parent_header.shape.ghost_fails() {
-                causes.push(Arc::new(Failure::new("parent disposed", *parent_header.site)));
-            }
-        } else if bits & phase::FAILED != 0 {
-            let failure: Arc<Failure> =
-                parent_header.error().unwrap_or_else(|| Arc::new(Failure::new("failed", *parent_header.site)));
-            causes.push(failure);
+        match parent_header.state() {
+            // Told only under `disposed: FAIL`. The failure it contributes already is kept, so a failure that holds
+            // again is the same one.
+            State::Ghost => causes.push(disposed(header, parent_header.site)),
+            State::Failed => causes.push(
+                parent_header.told_error().unwrap_or_else(|| Arc::new(Failure::new("failed", *parent_header.site))),
+            ),
+            _ => {}
         }
     }
     let holds: bool = !causes.is_empty() && (!all || causes.len() == list.len());
     holds.then_some(causes)
+}
+
+/// The failure a ghost parent created at `site` contributes to `header`'s node: the one its error names already, if
+/// any, else a new one (spec §9.2).
+fn disposed(header: &Header, site: &'static Site) -> Arc<Failure> {
+    let kept: Option<Arc<Failure>> = header.error().and_then(|error: Arc<Failure>| {
+        error
+            .causes
+            .iter()
+            .find(|cause: &&Arc<Failure>| cause.causes.is_empty() && cause.message == DISPOSED && cause.site == *site)
+            .cloned()
+    });
+    kept.unwrap_or_else(|| Arc::new(Failure::new(DISPOSED, *site)))
 }
 
 /// Whether a parent's version or told state or error, as the node reads it of that parent, is newer than
@@ -214,8 +231,16 @@ pub(super) fn whole_epochs_wait(header: &Header, sched: &Sched) -> bool {
         && sched.entries.values().any(|entry: &Entry| !entry.waiting.is_empty())
 }
 
-/// Fails a node whose resilience gave way to its parents' failures (spec §9.2).
+/// Fails a node whose resilience gave way to its parents' failures (spec §9.2). A failure that holds again with the same
+/// causes is the same failure: the node keeps it, so its error's readers do not rerun and it is logged once.
 pub(super) fn fail_by_parents(header: &Header, sched: &mut Sched, causes: Causes, work: &mut Work) {
+    let same = |error: Arc<Failure>| -> bool {
+        error.causes.len() == causes.len()
+            && error.causes.iter().zip(&causes).all(|(was, is): (&Arc<Failure>, &Arc<Failure>)| Arc::ptr_eq(was, is))
+    };
+    if sched.failed_by_parents && header.phase() & phase::FAILED != 0 && header.error().is_some_and(same) {
+        return;
+    }
     let parent: String = causes.first().map(|cause: &Arc<Failure>| cause.message.clone()).unwrap_or_default();
     header.fail(Failure { causes, ..Failure::new("parent failed", *header.site) });
     sched.failed_by_parents = true;
