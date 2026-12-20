@@ -25,12 +25,12 @@ use std::fmt::Debug;
 use std::hash::Hash;
 
 use lithia::{
-    Accessor, DerivedNode, ErrorReader, Generated, NodeId, Ref, Setter, Site, SourceNode, State, Unsettable, Views,
+    Accessor, DerivedNode, ErrorReader, NodeId, Ref, Setter, Site, SourceNode, State, SubGraphType, Unsettable, Views,
     node,
 };
 
-use shapes::rect::{self, SizeView};
-use shapes::{Counter, Pos, PosAccessor, PosDto, PosSetter, PosView, Rect, RectView, Till};
+use shapes::rect::{self, SizeFields};
+use shapes::{Counter, Pos, PosAccessor, PosDto, PosFields, PosSetter, Rect, RectFields, Till};
 
 /// Asks `T` for every trait `derived`'s values derive.
 fn derives_all<T: Copy + PartialEq + Eq + PartialOrd + Ord + Hash + Debug + Default>() {}
@@ -69,8 +69,8 @@ async fn derives_given_for_the_values_view_hold_there() {
     assert_eq!((*order.total.get(), *order.part.weight.get(), *holder.bare.b.get()), (10, 3, 1));
 }
 
-/// `Generated`'s constants, read through a bound.
-fn node_path<G: Generated>(_: &G) -> &'static str {
+/// `SubGraphType`'s constants, read through a bound.
+fn node_path<G: SubGraphType>(_: &G) -> &'static str {
     G::PATH
 }
 
@@ -110,11 +110,11 @@ async fn the_values_view_holds_each_pub_sub_nodes_value() {
         (board::values(&written, &rect::SizeDto { w: 1, h: 2 }, 4), sealed.open),
         ([3, 6, 3, 1, 2, 4], *made.open.get())
     );
-    assert_eq!(made.node.subtles(), ["open", "kept", "shared", "up", "inner"]);
+    assert_eq!(made.node.subtle_names(), ["open", "kept", "shared", "up", "inner"]);
     assert_eq!(TypeId::of::<leaves::BarDto>(), TypeId::of::<u32>());
     assert_eq!(
-        (<PosDto as Generated>::NAME, <PosDto as Generated>::PATH),
-        (<Pos as Generated>::NAME, <Pos as Generated>::PATH)
+        (<PosDto as SubGraphType>::NAME, <PosDto as SubGraphType>::PATH),
+        (<Pos as SubGraphType>::NAME, <Pos as SubGraphType>::PATH)
     );
     // A named leaf's aliases are its handle's views and its value.
     let aliases: [TypeId; 4] = [
@@ -156,12 +156,12 @@ async fn every_view_of_a_named_type_is_linked_to_the_others() {
 }
 
 /// The sub-node `x` of any view of `Pos`, by its trait.
-fn x_of<V: PosView>(pos: &V) -> &V::X {
+fn x_of<V: PosFields>(pos: &V) -> &V::X {
     pos.x()
 }
 
 /// The nested sub-graph's sub-node `w` of any view of `Rect`, through its own trait.
-fn size_w<V: RectView>(rect: &V) -> &<V::Size as SizeView>::W {
+fn size_w<V: RectFields>(rect: &V) -> &<V::Size as SizeFields>::W {
     rect.size().w()
 }
 
@@ -203,7 +203,7 @@ async fn a_named_sites_node_path_is_its_types() {
     lithia::flush().await;
     // A named sub-graph's host-node and a nested type's carry their types' names and node paths.
     let types: [(&str, &str); 2] = [
-        (<runtime::Failing as Generated>::NAME, <runtime::Failing as Generated>::PATH),
+        (<runtime::Failing as SubGraphType>::NAME, <runtime::Failing as SubGraphType>::PATH),
         (held.inner.node.site().name, held.inner.node.site().path),
     ];
     assert_eq!([failed_at(failing.node.error()), failed_at(held.inner.node.error())], types);
@@ -275,15 +275,15 @@ async fn a_named_type_tells_its_name_node_path_and_sub_nodes() {
     let site: &Site = pos.node.site();
     assert_eq!((site.name, site.path), ("Pos", "named_types::shapes::pos@pos"));
     assert_eq!(node_path(&pos), site.path);
-    assert_eq!(pos.node.subtles(), ["x", "y", "seen", "hidden"]);
-    assert_eq!(<PosDto as Generated>::SUBTLES, ["x", "y", "seen"]);
+    assert_eq!(pos.node.subtle_names(), ["x", "y", "seen", "hidden"]);
+    assert_eq!(<PosDto as SubGraphType>::SUBTLE_NAMES, ["x", "y", "seen"]);
     assert!(site.file.ends_with("shapes.rs"), "{site}");
     let view: PosAccessor = pos.accessor();
-    assert_eq!((view.node.site().name, <PosSetter as Generated>::SUBTLES.len()), ("Pos", 4));
+    assert_eq!((view.node.site().name, <PosSetter as SubGraphType>::SUBTLE_NAMES.len()), ("Pos", 4));
 
     let rect: Rect = shapes::rect();
     lithia::flush().await;
-    assert_eq!(rect.node.subtles(), ["w", "size", "label"]);
+    assert_eq!(rect.node.subtle_names(), ["w", "size", "label"]);
     assert_eq!((rect.size.node.site().name, rect.label.node.site().name), ("rect::Size", "rect::Label"));
     assert_eq!(rect.size.node.site().path, "named_types::shapes::rect@rect.size");
     assert_eq!(
@@ -337,7 +337,7 @@ async fn a_field_given_by_name_holds_the_handle_and_type_its_binding_says() {
     assert_eq!((*start.get(), *doubled.get(), *twice.get(), *read.get()), (2, 4, 4, 2));
     assert_eq!((*five.get(), *size.h.get(), *tripled.get(), *seen.get(), *again.get()), (5, 4, 6, 2, 2));
     assert_eq!(
-        joined.node.subtles(),
+        joined.node.subtle_names(),
         ["start", "doubled", "twice", "read", "five", "size", "tripled", "seen", "again"]
     );
     // A named sub-graph held by name is its own type in the views too.
@@ -631,9 +631,9 @@ async fn each_view_of_a_named_type_names_its_host_node_and_each_sub_node_its_own
     // host-node's identity is its `node`'s.
     let order: derived::Order = derived::order(&n);
     assert_ne!(order.id.id(), order.node.id());
-    assert_eq!(derived::OrderView::id(&order).id(), order.id.id());
+    assert_eq!(derived::OrderFields::id(&order).id(), order.id.id());
     {
-        use derived::OrderView;
+        use derived::OrderFields;
         assert_eq!(order.id().id(), order.id.id());
     }
 }
@@ -648,18 +648,18 @@ async fn a_named_types_set_only_view_has_a_node_that_only_writes() {
     assert!(set.node.try_set(()).is_ok());
     let host: &Setter<()> = set.node.handle();
     assert_eq!((set.node.id(), host.id()), (counter.node.id(), counter.node.id()));
-    assert_eq!(set.node.subtles(), counter.node.subtles());
+    assert_eq!(set.node.subtle_names(), counter.node.subtle_names());
     // A derived host-node's names it by the `Unsettable` it holds, which sets nothing.
     let n: SourceNode<u32> = node!(4);
     let till: Till = shapes::till(&n);
     let unset: shapes::TillSetter = till.setter();
     let host: &Unsettable<u64> = unset.node.handle();
-    assert_eq!((host.id(), unset.node.subtles()), (till.node.id(), till.node.subtles()));
+    assert_eq!((host.id(), unset.node.subtle_names()), (till.node.id(), till.node.subtle_names()));
     // A sub-node named `id` is the field and its trait's getter, which no inherent method of the view hides.
     let order: derived::Order = derived::order(&n);
     let set: derived::OrderSetter = order.setter();
     {
-        use derived::OrderView;
+        use derived::OrderFields;
         let id: &Setter<u32> = set.id();
         assert_eq!((id.id(), set.node.id()), (order.id.id(), order.node.id()));
     }

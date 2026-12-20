@@ -343,14 +343,14 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], t
                 #(#lithia::__private::field_of(&self.#names);)*
             }
         }
-        impl<#(#params: #lithia::__private::View),*> #lithia::__private::SubViews for __lithia_Subs<#(#params),*> {
-            type Accessors = __lithia_Subs<#(<#params as #lithia::__private::View>::Accessor),*>;
-            type Setters = __lithia_Subs<#(<#params as #lithia::__private::View>::Setter),*>;
+        impl<#(#params: #lithia::__private::HandleViews),*> #lithia::__private::SubViews for __lithia_Subs<#(#params),*> {
+            type Accessors = __lithia_Subs<#(<#params as #lithia::__private::HandleViews>::Accessor),*>;
+            type Setters = __lithia_Subs<#(<#params as #lithia::__private::HandleViews>::Setter),*>;
             fn accessors(&self) -> Self::Accessors {
-                __lithia_Subs { #(#names: #lithia::__private::View::accessor_view(&self.#names),)* }
+                __lithia_Subs { #(#names: #lithia::__private::HandleViews::accessor_view(&self.#names),)* }
             }
             fn setters(&self) -> Self::Setters {
-                __lithia_Subs { #(#names: #lithia::__private::View::setter_view(&self.#names),)* }
+                __lithia_Subs { #(#names: #lithia::__private::HandleViews::setter_view(&self.#names),)* }
             }
         }
         #generated
@@ -359,7 +359,7 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], t
     }
 }
 
-/// The `Generated` impl of the sub-nodes struct, beside it in the call's block, so the impl is
+/// The `SubGraphType` impl of the sub-nodes struct, beside it in the call's block, so the impl is
 /// local and `non_local_definitions` has nothing to say (spec §4.3).
 fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
@@ -367,10 +367,10 @@ fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream
     let path: TokenStream = full_path(path);
     let labels: Vec<String> = names.iter().map(|name: &&Ident| name.unraw().to_string()).collect();
     quote! {
-        impl<#(#params),*> #lithia::Generated for __lithia_Subs<#(#params),*> {
+        impl<#(#params),*> #lithia::SubGraphType for __lithia_Subs<#(#params),*> {
             const NAME: &'static str = #name;
             const PATH: &'static str = #path;
-            const SUBTLES: &'static [&'static str] = &[#(#labels),*];
+            const SUBTLE_NAMES: &'static [&'static str] = &[#(#labels),*];
         }
     }
 }

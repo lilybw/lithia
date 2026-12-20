@@ -38,22 +38,22 @@
             :: lithia :: __private :: field_of (& self . w ) ;
             :: lithia :: __private :: field_of (& self . h ) ;
         }
-    } impl < __lithia_T0 : :: lithia :: __private :: View , __lithia_T1 : :: lithia :: __private :: View > :: lithia :: __private :: SubViews for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
-        type Accessors = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: View > :: Accessor , < __lithia_T1 as :: lithia :: __private :: View > :: Accessor > ;
-        type Setters = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: View > :: Setter , < __lithia_T1 as :: lithia :: __private :: View > :: Setter > ;
+    } impl < __lithia_T0 : :: lithia :: __private :: HandleViews , __lithia_T1 : :: lithia :: __private :: HandleViews > :: lithia :: __private :: SubViews for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
+        type Accessors = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: HandleViews > :: Accessor , < __lithia_T1 as :: lithia :: __private :: HandleViews > :: Accessor > ;
+        type Setters = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: HandleViews > :: Setter , < __lithia_T1 as :: lithia :: __private :: HandleViews > :: Setter > ;
         fn accessors (& self ) -> Self :: Accessors {
             __lithia_Subs {
-                w : :: lithia :: __private :: View :: accessor_view (& self . w ) , h : :: lithia :: __private :: View :: accessor_view (& self . h ) ,
+                w : :: lithia :: __private :: HandleViews :: accessor_view (& self . w ) , h : :: lithia :: __private :: HandleViews :: accessor_view (& self . h ) ,
             }
         } fn setters (& self ) -> Self :: Setters {
             __lithia_Subs {
-                w : :: lithia :: __private :: View :: setter_view (& self . w ) , h : :: lithia :: __private :: View :: setter_view (& self . h ) ,
+                w : :: lithia :: __private :: HandleViews :: setter_view (& self . w ) , h : :: lithia :: __private :: HandleViews :: setter_view (& self . h ) ,
             }
         }
-    } impl < __lithia_T0 , __lithia_T1 > :: lithia :: Generated for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
+    } impl < __lithia_T0 , __lithia_T1 > :: lithia :: SubGraphType for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
         const NAME : & 'static str = "NodeL1C1" ;
         const PATH : & 'static str = :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) ;
-        const SUBTLES : & 'static [& 'static str ] = & ["w" , "h" ] ;
+        const SUBTLE_NAMES : & 'static [& 'static str ] = & ["w" , "h" ] ;
     } let __lithia_subs = __lithia_Subs {
         w : w , h : h ,
     } ;

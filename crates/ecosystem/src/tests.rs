@@ -25,17 +25,17 @@ fn scratch(name: &str) -> PathBuf {
 #[test]
 fn linbo_derives_its_schema_on_the_values_view_and_lita_adds_nothing() {
     let linbo: Option<&Member> = MEMBERS.iter().find(|member: &&Member| member.package == "linbo");
-    let schema: &[(Option<View>, &str)] = &[(Some(View::Dto), "derive($crate::Schema)")];
+    let schema: &[(Option<ViewKind>, &str)] = &[(Some(ViewKind::Dto), "derive($crate::Schema)")];
     assert_eq!(linbo.map(|member: &Member| member.attributes), Some(schema));
     assert_eq!(asked("[dependencies]\nlinbo = \"0.1\"\n", None), ["derive(::linbo::Schema)"]);
     assert_eq!(asked("[dependencies.linbo]\nversion = \"0.1\"\n", None), ["derive(::linbo::Schema)"]);
     let found: Vec<Attribute> = attributes("[dependencies]\nlinbo = \"0.1\"\n", None).expect("TOML");
     assert_eq!((found[0].package(), found[0].as_str()), ("linbo", "derive(::linbo::Schema)"));
     // The view goes with the attribute, under a `cfg_attr` too.
-    assert_eq!(found[0].view(), Some(View::Dto));
+    assert_eq!(found[0].view(), Some(ViewKind::Dto));
     let optional: &str = "[dependencies]\nlinbo = { version = \"0.1\", optional = true }\n";
     let found: Vec<Attribute> = attributes(optional, None).expect("TOML");
-    assert_eq!(found.iter().map(Attribute::view).collect::<Vec<Option<View>>>(), [Some(View::Dto)]);
+    assert_eq!(found.iter().map(Attribute::view).collect::<Vec<Option<ViewKind>>>(), [Some(ViewKind::Dto)]);
     assert!(asked("[dependencies]\nlita = \"0.1\"\ntokio = \"1\"\nserde = \"1\"\n", None).is_empty());
     assert!(asked("[package]\nname = \"linbo\"\n", None).is_empty());
 }
@@ -183,9 +183,9 @@ fn the_compiled_crates_attributes_are_read_again_when_a_manifest_changes() {
 
 #[test]
 fn each_view_is_named_by_its_suffix_after_its_types_name_and_by_its_label_in_types() {
-    let views: [View; 4] = [View::Own, View::Accessor, View::Setter, View::Dto];
-    assert_eq!(views.map(View::suffix), ["", "Accessor", "Setter", "Dto"]);
-    assert_eq!(views.map(View::label), ["Own", "Accessor", "Setter", "Dto"]);
+    let views: [ViewKind; 4] = [ViewKind::Own, ViewKind::Accessor, ViewKind::Setter, ViewKind::Dto];
+    assert_eq!(views.map(ViewKind::suffix), ["", "Accessor", "Setter", "Dto"]);
+    assert_eq!(views.map(ViewKind::label), ["Own", "Accessor", "Setter", "Dto"]);
 }
 
 /// The path and names by which `manifest` reaches lithia, facades found among `members`.

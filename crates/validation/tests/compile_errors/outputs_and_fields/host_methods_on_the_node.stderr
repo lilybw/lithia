@@ -65,50 +65,50 @@ help: trait `Writable` which provides `set` is implemented but not in scope; per
 error[E0599]: no method named `id` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
   --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:19
    |
-12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtles());
+12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtle_names());
    |                   ^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
    |
 help: one of the expressions' fields has a method of the same name
    |
-12 |     let _ = (rect.node.id(), rect.host(), rect.site(), rect.subtles());
+12 |     let _ = (rect.node.id(), rect.host(), rect.site(), rect.subtle_names());
    |                   +++++
 help: some of the expressions' fields have a method of the same name
    |
-12 |     let _ = (rect.h.id(), rect.host(), rect.site(), rect.subtles());
+12 |     let _ = (rect.h.id(), rect.host(), rect.site(), rect.subtle_names());
    |                   ++
-12 |     let _ = (rect.w.id(), rect.host(), rect.site(), rect.subtles());
+12 |     let _ = (rect.w.id(), rect.host(), rect.site(), rect.subtle_names());
    |                   ++
 
 error[E0599]: no method named `host` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
   --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:30
    |
-12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtles());
+12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtle_names());
    |                              ^^^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
 
 error[E0599]: no method named `site` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
   --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:43
    |
-12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtles());
+12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtle_names());
    |                                           ^^^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
    |
 help: one of the expressions' fields has a method of the same name
    |
-12 |     let _ = (rect.id(), rect.host(), rect.node.site(), rect.subtles());
+12 |     let _ = (rect.id(), rect.host(), rect.node.site(), rect.subtle_names());
    |                                           +++++
 help: some of the expressions' fields have a method of the same name
    |
-12 |     let _ = (rect.id(), rect.host(), rect.h.node.site(), rect.subtles());
+12 |     let _ = (rect.id(), rect.host(), rect.h.node.site(), rect.subtle_names());
    |                                           +++++++
-12 |     let _ = (rect.id(), rect.host(), rect.w.node.site(), rect.subtles());
+12 |     let _ = (rect.id(), rect.host(), rect.w.node.site(), rect.subtle_names());
    |                                           +++++++
 
-error[E0599]: no method named `subtles` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+error[E0599]: no method named `subtle_names` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
   --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:56
    |
-12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtles());
-   |                                                        ^^^^^^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
+12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtle_names());
+   |                                                        ^^^^^^^^^^^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
    |
 help: one of the expressions' fields has a method of the same name
    |
-12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.node.subtles());
+12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.node.subtle_names());
    |                                                        +++++

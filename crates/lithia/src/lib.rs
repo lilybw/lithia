@@ -25,7 +25,7 @@ pub use api::handle::{Accessor, DerivedNode, Dispose, Readable, Reflow, Setter, 
 pub use api::site::Site;
 pub use api::state::{Failure, Ghosted, Rejected, State};
 pub use api::sub_graph::named::Views;
-pub use api::sub_graph::{Generated, SubGraph, Unsettable};
+pub use api::sub_graph::{SubGraph, SubGraphType, Unsettable};
 pub use api::task::{JoinError, JoinHandle};
 pub use api::value::NodeValue;
 pub use engine::graph::ids::NodeId;
@@ -60,7 +60,7 @@ pub mod __private {
 #[doc = "```standalone_crate\nlet pos = lithia::node!(x: 0u32, y: 1u32);\nlet site: &lithia::Site = pos.node.site();\n\
          assert!(site.name.starts_with(\"NodeL\"), \"{}\", site.name);\n\
          assert!(site.path.ends_with(&format!(\"@{}\", &site.name[4..])), \"{}\", site.path);\n\
-         assert_eq!(pos.node.subtles(), [\"x\", \"y\"]);\n```"]
+         assert_eq!(pos.node.subtle_names(), [\"x\", \"y\"]);\n```"]
 struct GeneratedInDoctest;
 
 /// The `node!` page's examples, compiled and run as doctests; the macro crate cannot run them.

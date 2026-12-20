@@ -44,7 +44,7 @@ use lithia from inside any tokio runtime.
 - `get()` gives a [`Ref`], which shares the value without copying it, so values need no `Clone`.
 - Each handle's `node` field is the node itself: its [`State`], its [`Failure`], its [`Site`], its
   [`NodeId`] and its [`Changes`] stream, with [`StateReader`] and [`ErrorReader`] to depend on the first two.
-- [`NodeOf`] is the type of that field, and [`SubGraph`], with [`Unsettable`] and [`Generated`], those of
+- [`NodeOf`] is the type of that field, and [`SubGraph`], with [`Unsettable`] and [`SubGraphType`], those of
   a node with outputs or fields.
 
 # Options

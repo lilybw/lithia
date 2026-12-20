@@ -11,7 +11,7 @@ use syn::visit::Visit;
 use syn::visit_mut::{self, VisitMut};
 use syn::{Ident, Type, Visibility};
 
-use lithia_ecosystem::View;
+use lithia_ecosystem::ViewKind;
 use lithia_parsing::layout::{Layout, Role, Sub};
 use lithia_parsing::names::{
     TRAIT_SUFFIX, TYPES_MODULE, VIEWS, hidden_name, module_name, nested_name, suffixed, type_ident, view_name,
@@ -31,7 +31,7 @@ pub(super) fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &m
         found.and_then(|leaf: &Inferred| leaf.ty.as_deref()).and_then(|ty: &str| syn::parse_str::<Type>(ty).ok());
     let names: Vec<Defined> = VIEWS
         .into_iter()
-        .map(|view: View| Defined {
+        .map(|view: ViewKind| Defined {
             name: view_name(&name, view),
             cfgs: site.cfgs.clone(),
             what: format!("{} the node at {place}", view_what(view)),
@@ -60,16 +60,16 @@ pub(super) fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &m
     let cfgs: TokenStream = cfgs_of(site);
     let aliases: Vec<TokenStream> = VIEWS
         .into_iter()
-        .map(|view: View| {
+        .map(|view: ViewKind| {
             let alias: Ident = suffixed(&ident, view.suffix());
             let doc: String = match view {
-                View::Own => format!(
+                ViewKind::Own => format!(
                     "A named node's handle, as its `node!` makes it; `{ident}Accessor` and `{ident}Setter` are its \
                      views, and `{ident}Dto` its value."
                 ),
-                View::Accessor => format!("The read-only view of `{ident}`, as `accessor()` gives it."),
-                View::Setter => format!("The set-only view of `{ident}`, as `setter()` gives it."),
-                View::Dto => format!("The value of `{ident}`, its node's type."),
+                ViewKind::Accessor => format!("The read-only view of `{ident}`, as `accessor()` gives it."),
+                ViewKind::Setter => format!("The set-only view of `{ident}`, as `setter()` gives it."),
+                ViewKind::Dto => format!("The value of `{ident}`, its node's type."),
             };
             let handle: TokenStream = held.ty(view, &TokenStream::new(), true);
             quote! {
@@ -84,12 +84,12 @@ pub(super) fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &m
 }
 
 /// What `view` is of a named type, for a message: "the type of", "the read-only view of".
-pub(super) fn view_what(view: View) -> &'static str {
+pub(super) fn view_what(view: ViewKind) -> &'static str {
     match view {
-        View::Own => "the type of",
-        View::Accessor => "the read-only view of",
-        View::Setter => "the set-only view of",
-        View::Dto => "the values of",
+        ViewKind::Own => "the type of",
+        ViewKind::Accessor => "the read-only view of",
+        ViewKind::Setter => "the set-only view of",
+        ViewKind::Dto => "the values of",
     }
 }
 
@@ -106,15 +106,15 @@ fn supers(depth: usize) -> TokenStream {
 
 /// What a sub-node of `role` holding `value` is in `view`: its handle in a view of handles, its value in the values'
 /// view (spec §3.3). A nested sub-graph, `Role::Graph`, without a layout of its own is held as a source node.
-pub(super) fn held(role: &Role, view: View, value: &TokenStream) -> TokenStream {
+pub(super) fn held(role: &Role, view: ViewKind, value: &TokenStream) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     match (view, role) {
-        (View::Dto, _) => value.clone(),
-        (View::Own | View::Accessor, Role::Derived) => quote!(#lithia::DerivedNode<#value>),
-        (View::Own, Role::Accessor) | (View::Accessor, _) => quote!(#lithia::Accessor<#value>),
-        (View::Own, _) => quote!(#lithia::SourceNode<#value>),
-        (View::Setter, Role::Derived | Role::Accessor) => quote!(#lithia::Unsettable<#value>),
-        (View::Setter, _) => quote!(#lithia::Setter<#value>),
+        (ViewKind::Dto, _) => value.clone(),
+        (ViewKind::Own | ViewKind::Accessor, Role::Derived) => quote!(#lithia::DerivedNode<#value>),
+        (ViewKind::Own, Role::Accessor) | (ViewKind::Accessor, _) => quote!(#lithia::Accessor<#value>),
+        (ViewKind::Own, _) => quote!(#lithia::SourceNode<#value>),
+        (ViewKind::Setter, Role::Derived | Role::Accessor) => quote!(#lithia::Unsettable<#value>),
+        (ViewKind::Setter, _) => quote!(#lithia::Setter<#value>),
     }
 }
 
@@ -146,7 +146,7 @@ pub(super) enum Held {
 
 impl Held {
     /// What `view` holds of it, `types` being the types' module's path, spelled `inside` that module or not.
-    pub(super) fn ty(&self, view: View, types: &TokenStream, inside: bool) -> TokenStream {
+    pub(super) fn ty(&self, view: ViewKind, types: &TokenStream, inside: bool) -> TokenStream {
         match self {
             Held::Nested(hidden) => {
                 let ident: Ident = suffixed(hidden, view.suffix());
@@ -271,7 +271,7 @@ pub(super) fn define(
                     Tree { ident: &inner_ident, chain: inner_chain, shown: inner_shown, depth: depth + 1 };
                 let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, context, items, impls);
                 // A nested type, its views and its trait are named in its module by re-exports (spec §4.3).
-                for suffix in VIEWS.map(View::suffix).into_iter().chain([TRAIT_SUFFIX]) {
+                for suffix in VIEWS.map(ViewKind::suffix).into_iter().chain([TRAIT_SUFFIX]) {
                     let (hidden, named): (Ident, Ident) = (suffixed(&inner_ident, suffix), suffixed(&nested, suffix));
                     reexports.push(quote!(#[doc(inline)] pub use #up::#hidden as #named;));
                 }
@@ -297,20 +297,20 @@ pub(super) fn define(
     for view in VIEWS {
         let view_ident: Ident = suffixed(ident, view.suffix());
         let doc: String = match view {
-            View::Own => format!(
+            ViewKind::Own => format!(
                 "A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. \
                  `{name}Accessor` and `{name}Setter` are its views, `{name}Dto` holds its `pub` sub-nodes' values, \
                  and `{name}{TRAIT_SUFFIX}` is what each of them has."
             ),
-            View::Accessor => format!(
+            ViewKind::Accessor => format!(
                 "The read-only view of `{name}`, which its `accessor()` gives: each source node as its `Accessor`, \
                  every other handle as it is."
             ),
-            View::Setter => format!(
+            ViewKind::Setter => format!(
                 "The set-only view of `{name}`, which its `setter()` gives: each source node as its `Setter`, any \
                  other an `Unsettable`."
             ),
-            View::Dto => format!(
+            ViewKind::Dto => format!(
                 "The values of `{name}`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia \
                  neither fills from a sub-graph nor writes back."
             ),
@@ -318,23 +318,23 @@ pub(super) fn define(
         // The values' view holds no host-node's value, which has no visibility of its own (spec §4.3). The views of
         // handles hold the host-node as their reserved sub-node `node`, the set-only one's only writing (spec §3.3).
         let host: TokenStream = match view {
-            View::Dto => TokenStream::new(),
-            View::Own | View::Accessor | View::Setter => quote! {
+            ViewKind::Dto => TokenStream::new(),
+            ViewKind::Own | ViewKind::Accessor | ViewKind::Setter => quote! {
                 #[doc = "The host-node, the type's reserved sub-node: everything about the node itself."]
                 pub node: #lithia::NodeOf<#view_ident>,
             },
         };
         // The values' view holds only `pub` sub-nodes, a nested sub-graph's with all it holds (spec §4.3).
         let public =
-            |field: &&Field<'_>| -> bool { view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)) };
+            |field: &&Field<'_>| -> bool { view != ViewKind::Dto || matches!(field.sub.vis, Visibility::Public(_)) };
         let view_fields: Vec<TokenStream> = fields
             .iter()
             .filter(public)
             .map(|Field { sub, inside, .. }: &Field<'_>| {
                 let (field, nested): (Ident, bool) = (sub.name.unraw(), matches!(inside, Held::Nested(_)));
                 let doc: String = match (view, nested) {
-                    (View::Dto, true) => format!("The values of the sub-graph `{field}`."),
-                    (View::Dto, false) => format!("The value of the sub-node `{field}`."),
+                    (ViewKind::Dto, true) => format!("The values of the sub-graph `{field}`."),
+                    (ViewKind::Dto, false) => format!("The value of the sub-node `{field}`."),
                     (_, true) => format!("The sub-graph `{field}`."),
                     (_, false) => format!("The sub-node `{field}`."),
                 };
@@ -357,7 +357,7 @@ pub(super) fn define(
         });
     }
     items.extend(view_trait(ident, name, &fields, cfgs, &hidden_attrs));
-    let path = |view: View| -> TokenStream {
+    let path = |view: ViewKind| -> TokenStream {
         let view_ident: Ident = suffixed(ident, view.suffix());
         quote!(#types #view_ident)
     };
@@ -423,7 +423,7 @@ fn view_trait(
         #cfgs
         #hidden_attrs
         #[allow(dead_code)]
-        pub trait #trait_ident: #lithia::Views + #lithia::Generated {
+        pub trait #trait_ident: #lithia::Views + #lithia::SubGraphType {
             #(#members)*
         }
     }

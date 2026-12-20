@@ -337,7 +337,7 @@ fn a_field_of_another_modules_named_type_is_held_by_its_path_in_each_view() {
     assert!(defined.contains("pub(super)l:::lithia::SourceNode<u16>,"), "{defined}");
     assert!(defined.contains("pub(super)s:::lithia::Accessor<super::super::x::Y>,"), "{defined}");
     // The trait's associated type is bound by the other type's trait.
-    assert!(defined.contains("typeM:other::ElsewhereView;"), "{defined}");
+    assert!(defined.contains("typeM:other::ElsewhereFields;"), "{defined}");
     assert!(defined.contains("typeM=other::ElsewhereSetter;"), "{defined}");
 }
 
@@ -387,7 +387,7 @@ fn every_view_holds_each_sub_node_as_its_role_takes_it_there() {
     }
     // A nested type, its views and trait are re-exported.
     let defined: String = expanded.to_string().replace(' ', "");
-    for name in ["N", "NAccessor", "NSetter", "NDto", "NView"] {
+    for name in ["N", "NAccessor", "NSetter", "NDto", "NFields"] {
         assert!(defined.contains(&format!("pubusesuper::__lithia_Pos__{name}as{name};")), "{name} in {defined}");
     }
 }
@@ -432,16 +432,16 @@ fn each_view_links_to_the_others_and_has_the_types_trait_of_its_pub_sub_nodes() 
              typeSetter={types}PosSetter;typeDto={types}PosDto;}}"
         );
         assert!(defined.contains(&links), "{view} in {defined}");
-        assert!(defined.contains(&format!("impl{types}PosViewfor{types}{view}{{")), "{view} in {defined}");
+        assert!(defined.contains(&format!("impl{types}PosFieldsfor{types}{view}{{")), "{view} in {defined}");
     }
-    assert!(defined.contains("pubtraitPosView:::lithia::Views+::lithia::Generated{"), "{defined}");
+    assert!(defined.contains("pubtraitPosFields:::lithia::Views+::lithia::SubGraphType{"), "{defined}");
     // A getter for each `pub` sub-node only, a nested one's type bound by its own trait.
-    assert!(defined.contains("typeX;") && defined.contains("typeN:__lithia_Pos__NView;"), "{defined}");
-    assert!(defined.contains("fnx(&self)->&<SelfasPosView>::X;"), "{defined}");
+    assert!(defined.contains("typeX;") && defined.contains("typeN:__lithia_Pos__NFields;"), "{defined}");
+    assert!(defined.contains("fnx(&self)->&<SelfasPosFields>::X;"), "{defined}");
     assert!(!defined.contains("typeY") && !defined.contains("typeZ"), "{defined}");
     assert!(defined.contains("typeX=::lithia::Setter<u32>;fnx(&self)->&::lithia::Setter<u32>{&self.x}"), "{defined}");
     assert!(defined.contains("typeN=self::lithia_types::__lithia_Pos__NDto;"), "{defined}");
-    assert!(defined.contains("pubtrait__lithia_Pos__NView:::lithia::Views+::lithia::Generated{"), "{defined}");
+    assert!(defined.contains("pubtrait__lithia_Pos__NFields:::lithia::Views+::lithia::SubGraphType{"), "{defined}");
 }
 
 #[test]
@@ -452,11 +452,11 @@ fn pub_sub_nodes_whose_names_make_no_associated_type_or_one_alike_are_refused() 
     assert_eq!(
         errors_of(source),
         [
-            "the `pub` sub-node `self_` of `Pos` at src/a.rs:4:18 has no associated type in `PosView`: `self_` is \
+            "the `pub` sub-node `self_` of `Pos` at src/a.rs:4:18 has no associated type in `PosFields`: `self_` is \
              `Self` in PascalCase, which Rust reserves; name the field apart",
-            "`PosView` takes the associated type `AB` twice in `Pos` at src/a.rs:4:18: for the `pub` sub-nodes \
+            "`PosFields` takes the associated type `AB` twice in `Pos` at src/a.rs:4:18: for the `pub` sub-nodes \
              `a_b` and `a__b`; name one of the fields apart",
-            "`pos::NView` takes the associated type `CD` twice in `Pos` at src/a.rs:4:18: for the `pub` sub-nodes \
+            "`pos::NFields` takes the associated type `CD` twice in `Pos` at src/a.rs:4:18: for the `pub` sub-nodes \
              `c_d` and `c__d`; name one of the fields apart",
         ]
     );
@@ -466,14 +466,14 @@ fn pub_sub_nodes_whose_names_make_no_associated_type_or_one_alike_are_refused() 
 #[test]
 fn a_nested_types_views_and_trait_take_their_names_in_its_module() {
     let source: &str = "lithia::types!();\n\nfn a() {\n    let p: Pos = node!(size: node!(x: u8 = 1), \
-                        size_dto: node!(y: u8 = 1), size_view: node!(z: u8 = 1));\n}\n";
+                        size_dto: node!(y: u8 = 1), size_fields: node!(z: u8 = 1));\n}\n";
     assert_eq!(
         errors_of(source),
         [
             "`pos::SizeDto` is defined twice in `Pos` at src/a.rs:4:18: as the values of the sub-graph `size` and \
              as the type of the sub-graph `size_dto`; name one of the fields apart",
-            "`pos::SizeView` is defined twice in `Pos` at src/a.rs:4:18: as the trait of the sub-graph `size` and \
-             as the type of the sub-graph `size_view`; name one of the fields apart",
+            "`pos::SizeFields` is defined twice in `Pos` at src/a.rs:4:18: as the trait of the sub-graph `size` and \
+             as the type of the sub-graph `size_fields`; name one of the fields apart",
         ]
     );
 }

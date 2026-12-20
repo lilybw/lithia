@@ -27,7 +27,7 @@ trait Shape {
     fn view_name(&self) -> &'static str;
 }
 
-impl<V: RectView> Shape for V {
+impl<V: RectFields> Shape for V {
     fn view_name(&self) -> &'static str {
         std::any::type_name::<V>()
     }

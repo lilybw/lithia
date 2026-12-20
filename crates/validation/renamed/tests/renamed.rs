@@ -14,7 +14,7 @@ async fn a_renamed_lithia_builds_and_names_every_form() {
     assert_eq!((*pos.x.get(), *pos.doubled.get(), *pos.size.w.get()), (4, 8, 3));
     let site: &reactive::Site = pos.node.site();
     assert_eq!((site.name, site.path, site.is_positional()), ("Pos", "lithia_renamed::make@pos", false));
-    assert_eq!(<Pos as reactive::Generated>::PATH, "lithia_renamed::make@pos");
+    assert_eq!(<Pos as reactive::SubGraphType>::PATH, "lithia_renamed::make@pos");
     let count: Count = count(5);
     assert_eq!((*count.get(), count.node.site().name), (5, "Count"));
     assert_eq!(rect(), ("RectRect", "lithia_renamed::rect@rect"));

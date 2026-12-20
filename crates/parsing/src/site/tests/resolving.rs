@@ -574,9 +574,9 @@ fn earlier_sub_graph() -> AnEarlier {
     a
 }
 
-fn view_of_named() -> AView {
+fn view_of_named() -> AFields {
     let size: Size = node!(pub w: u8 = 1);
-    let a: AView = node!(v: size.accessor());
+    let a: AFields = node!(v: size.accessor());
     a
 }
 
@@ -650,7 +650,7 @@ fn every_reason_a_field_says_too_little_names_the_value_and_the_fix() {
     // The nested sub-graph's own field comes first, as its file writes it.
     assert_eq!(holds(UNSAID_MORE, "AnEarlier"), ["Source u8".to_owned(), inner, split]);
     assert_eq!(
-        holds(UNSAID_MORE, "AView"),
+        holds(UNSAID_MORE, "AFields"),
         ["`size.accessor()` does not say which node the field `v` holds: the sub-graph of type `Size` gives its \
           `accessor()` view, which no field holds; give the sub-graph itself, as `v: size`, whose view this type's \
           view holds"]

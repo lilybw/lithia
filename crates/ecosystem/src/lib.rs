@@ -19,7 +19,7 @@ mod tests;
 /// One of the views `types!()` defines for a named sub-graph, `Pos`: the nodes, `Pos`, or `PosAccessor`,
 /// `PosSetter` or `PosDto`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum View {
+pub enum ViewKind {
     /// The type that holds the nodes, `Pos`.
     Own,
     /// The read-only view, `PosAccessor`.
@@ -30,14 +30,14 @@ pub enum View {
     Dto,
 }
 
-impl View {
+impl ViewKind {
     /// The name of its struct after its type's, `Pos`: none for its own, `Accessor`, `Setter` or `Dto` (spec §4.3).
     pub fn suffix(self) -> &'static str {
         match self {
-            View::Own => "",
-            View::Accessor => "Accessor",
-            View::Setter => "Setter",
-            View::Dto => "Dto",
+            ViewKind::Own => "",
+            ViewKind::Accessor => "Accessor",
+            ViewKind::Setter => "Setter",
+            ViewKind::Dto => "Dto",
         }
     }
 
@@ -45,10 +45,10 @@ impl View {
     /// `Accessor`, `Setter` or `Dto` (spec §4.3).
     pub fn label(self) -> &'static str {
         match self {
-            View::Own => "Own",
-            View::Accessor => "Accessor",
-            View::Setter => "Setter",
-            View::Dto => "Dto",
+            ViewKind::Own => "Own",
+            ViewKind::Accessor => "Accessor",
+            ViewKind::Setter => "Setter",
+            ViewKind::Dto => "Dto",
         }
     }
 }
@@ -60,8 +60,8 @@ pub struct Member {
     /// Its package's name, as a dependency's `package = "…"` gives it.
     pub package: &'static str,
     /// The attributes, each with the view it goes on or `None` for every view:
-    /// `(Some(View::Dto), "derive($crate::Schema)")`.
-    pub attributes: &'static [(Option<View>, &'static str)],
+    /// `(Some(ViewKind::Dto), "derive($crate::Schema)")`.
+    pub attributes: &'static [(Option<ViewKind>, &'static str)],
     /// Where it re-exports lithia-core whole, `$crate::lithia`, if it is a facade that re-exports lithia's macros:
     /// a crate that depends on it and not on lithia-core reaches lithia there (spec §4.3).
     pub lithia: Option<&'static str>,
@@ -69,7 +69,7 @@ pub struct Member {
 
 /// The crates of lithia's ecosystem: linbo, whose `Schema` each named type's values derive, and lita.
 pub const MEMBERS: &[Member] = &[
-    Member { package: "linbo", attributes: &[(Some(View::Dto), "derive($crate::Schema)")], lithia: None },
+    Member { package: "linbo", attributes: &[(Some(ViewKind::Dto), "derive($crate::Schema)")], lithia: None },
     Member { package: "lita", attributes: &[], lithia: None },
 ];
 
@@ -110,7 +110,7 @@ impl Default for Lithia {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Attribute {
     package: &'static str,
-    view: Option<View>,
+    view: Option<ViewKind>,
     text: String,
 }
 
@@ -120,8 +120,8 @@ impl Attribute {
         self.package
     }
 
-    /// The view it goes on, `Some(View::Dto)`, or `None` for every view and an unnamed sub-graph's struct.
-    pub fn view(&self) -> Option<View> {
+    /// The view it goes on, `Some(ViewKind::Dto)`, or `None` for every view and an unnamed sub-graph's struct.
+    pub fn view(&self) -> Option<ViewKind> {
         self.view
     }
 

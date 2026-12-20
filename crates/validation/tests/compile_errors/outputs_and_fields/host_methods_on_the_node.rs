@@ -9,5 +9,5 @@ fn main() {
     let rect = node!(w: 2u32, h: 3u32);
     let _ = rect.get();
     rect.set(());
-    let _ = (rect.id(), rect.host(), rect.site(), rect.subtles());
+    let _ = (rect.id(), rect.host(), rect.site(), rect.subtle_names());
 }

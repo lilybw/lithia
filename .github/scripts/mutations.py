@@ -668,7 +668,7 @@ MUTATIONS: list[Mutation] = [
         "compile", "compile_errors",
     ),
     Mutation(
-        "N16", "An unnamed sub-graph's `Generated` constants not its struct's",
+        "N16", "An unnamed sub-graph's `SubGraphType` constants not its struct's",
         "crates/lithia/src/api/sub_graph/mod.rs",
         "    const PATH: &'static str = F::PATH;\n",
         "    const PATH: &'static str = F::NAME;\n",
@@ -894,8 +894,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N48", "The values' view holding a derived sub-node as its node, as the read-only view does, not as its value",
         "crates/macro/src/types/define.rs",
-        "        (View::Dto, _) => value.clone(),\n",
-        "        (View::Dto, Role::Derived) => quote!(::lithia::DerivedNode<#value>),\n        (View::Dto, _) => value.clone(),\n",
+        "        (ViewKind::Dto, _) => value.clone(),\n",
+        "        (ViewKind::Dto, Role::Derived) => quote!(::lithia::DerivedNode<#value>),\n        (ViewKind::Dto, _) => value.clone(),\n",
         "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
     ),
     Mutation(
@@ -967,8 +967,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N58", "The values' view refusing a derive of `Default` and leaving out `Clone` and `Debug`, as a view of handles does",
         "crates/macro/src/carried.rs",
-        "                Some(View::Dto) => kept.add(Some(View::Dto), &attribute(carried(meta, Handles::None, &mut refused))),\n",
-        "                Some(View::Dto) => kept.add(Some(View::Dto), &attribute(carried(meta, Handles::Labelled, &mut refused))),\n",
+        "                    kept.add(Some(ViewKind::Dto), &attribute(carried(meta, Handles::None, &mut refused)))\n",
+        "                    kept.add(Some(ViewKind::Dto), &attribute(carried(meta, Handles::Labelled, &mut refused)))\n",
         "macro", "a_label_puts_its_attributes_on_its_view_alone_in_the_order_given",
     ),
     Mutation(
@@ -982,7 +982,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N60", "A named site's views taking no name in its module, so an item of a view's name hides it unreported",
         "crates/parsing/src/names.rs",
-        "    let mut names: Vec<String> = VIEWS.into_iter().map(|view: View| view_name(ty, view)).collect();\n",
+        "    let mut names: Vec<String> = VIEWS.into_iter().map(|view: ViewKind| view_name(ty, view)).collect();\n",
         "    let mut names: Vec<String> = vec![ty.to_owned()];\n",
         "parsing", "a_named_sites_views_and_trait_take_their_names_too",
     ),
@@ -1004,21 +1004,21 @@ MUTATIONS: list[Mutation] = [
         "N63", "The values' view keeping a sub-node that is `pub(crate)`, `pub(super)` or `pub(in …)`, which is never "
         "networked",
         "crates/macro/src/types/define.rs",
-        "view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)) };\n",
-        "view != View::Dto || !matches!(field.sub.vis, Visibility::Inherited) };\n",
+        "view != ViewKind::Dto || matches!(field.sub.vis, Visibility::Public(_)) };\n",
+        "view != ViewKind::Dto || !matches!(field.sub.vis, Visibility::Inherited) };\n",
         "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
     ),
     Mutation(
         "N64", "The values' view holding its host-node's value, which has no visibility of its own",
         "crates/macro/src/types/define.rs",
-        "            View::Dto => TokenStream::new(),\n            View::Own | View::Accessor | View::Setter => quote! {\n",
-        "            View::Own | View::Accessor | View::Setter | View::Dto => quote! {\n",
+        "            ViewKind::Dto => TokenStream::new(),\n            ViewKind::Own | ViewKind::Accessor | ViewKind::Setter => quote! {\n",
+        "            ViewKind::Own | ViewKind::Accessor | ViewKind::Setter | ViewKind::Dto => quote! {\n",
         "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
     ),
     Mutation(
         "N65", "The values' view naming among its subtles the sub-nodes that are not `pub`, which it does not hold",
         "crates/macro/src/types/impls.rs",
-        "        .filter(|field: &&Field<'_>| view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)))\n",
+        "        .filter(|field: &&Field<'_>| view != ViewKind::Dto || matches!(field.sub.vis, Visibility::Public(_)))\n",
         "        .filter(|_: &&Field<'_>| true)\n",
         "named", "a_named_type_tells_its_name_node_path_and_sub_nodes",
     ),
@@ -1110,12 +1110,12 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N78", "A named type's set-only view given its own `set` beside its `node`, so a getter `set` of its trait is hidden",
         "crates/macro/src/types/impls.rs",
-        "        let Handles { view, host_ref, names, .. }: &Handles<'_> = self;\n        if *view != View::Own {\n",
+        "        let Handles { view, host_ref, names, .. }: &Handles<'_> = self;\n        if *view != ViewKind::Own {\n",
         "        let Handles { view, host, host_ref, value, names, .. }: &Handles<'_> = self;\n"
-        "        if *view == View::Setter && host.writes() {\n"
+        "        if *view == ViewKind::Setter && host.writes() {\n"
         "            return quote!(pub fn set(&self, value: #value) { ::lithia::Writable::set(#host_ref, value); });\n"
         "        }\n"
-        "        if *view != View::Own {\n",
+        "        if *view != ViewKind::Own {\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1128,16 +1128,16 @@ MUTATIONS: list[Mutation] = [
         "compile", "compile_errors",
     ),
     Mutation(
-        "N80", "A sub-graph's `node.subtles()` naming none of its sub-nodes",
+        "N80", "A sub-graph's `node.subtle_names()` naming none of its sub-nodes",
         "crates/lithia/src/api/handle/node_of.rs",
-        "        T::SUBTLES\n",
+        "        T::SUBTLE_NAMES\n",
         "        &[]\n",
         "edge", "a_sub_graphs_node_has_everything_about_its_host_node",
     ),
     Mutation(
-        "N81", "A capture's `node.try_get()`, `changes()`, `id()` or `subtles()` taken for a write, so its body gets a writer edge",
+        "N81", "A capture's `node.try_get()`, `changes()`, `id()` or `subtle_names()` taken for a write, so its body gets a writer edge",
         "crates/macro/src/captures/mod.rs",
-        'const NODE_READS: &[&str] = &["get", "try_get", "changes", "site", "state", "error", "id", "subtles"];\n',
+        'const NODE_READS: &[&str] = &["get", "try_get", "changes", "site", "state", "error", "id", "subtle_names"];\n',
         'const NODE_READS: &[&str] = &["get", "site", "state", "error"];\n',
         "macro", "a_method_of_a_handles_node_is_a_use_of_the_handle",
     ),

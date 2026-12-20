@@ -11,7 +11,7 @@ use quote::quote;
 use syn::Ident;
 use syn::ext::IdentExt;
 
-use lithia_ecosystem::View;
+use lithia_ecosystem::ViewKind;
 use lithia_parsing::diagnostics;
 use lithia_parsing::input::NodeInput;
 use lithia_parsing::layout::Layout;
@@ -131,7 +131,7 @@ pub(crate) fn of_sites(
         refusals.extend(view_refusals(&layout, &name, &name, &place));
         let mut names: Vec<Defined> = VIEWS
             .into_iter()
-            .map(|view: View| Defined {
+            .map(|view: ViewKind| Defined {
                 name: view_name(&name, view),
                 cfgs: site.cfgs.clone(),
                 what: format!("{} the sub-graph at {place}", view_what(view)),

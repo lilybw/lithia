@@ -9,7 +9,7 @@ use quote::{ToTokens, quote};
 use syn::ext::IdentExt;
 use syn::{Ident, Type, Visibility};
 
-use lithia_ecosystem::View;
+use lithia_ecosystem::ViewKind;
 use lithia_parsing::layout::{Layout, Role};
 use lithia_parsing::names::nested_name;
 
@@ -28,16 +28,16 @@ enum Host {
 
 impl Host {
     /// The handle `view` holds a host-node of `role` by; `None` in the values' view, which holds no handle.
-    fn of(role: &Role, view: View) -> Option<Host> {
+    fn of(role: &Role, view: ViewKind) -> Option<Host> {
         let derived: bool = matches!(role, Role::Derived);
         match view {
-            View::Own if derived => Some(Host::Derived),
-            View::Own => Some(Host::Source),
-            View::Accessor if derived => Some(Host::Derived),
-            View::Accessor => Some(Host::Accessor),
-            View::Setter if derived => Some(Host::Unsettable),
-            View::Setter => Some(Host::Setter),
-            View::Dto => None,
+            ViewKind::Own if derived => Some(Host::Derived),
+            ViewKind::Own => Some(Host::Source),
+            ViewKind::Accessor if derived => Some(Host::Derived),
+            ViewKind::Accessor => Some(Host::Accessor),
+            ViewKind::Setter if derived => Some(Host::Unsettable),
+            ViewKind::Setter => Some(Host::Setter),
+            ViewKind::Dto => None,
         }
     }
 
@@ -112,8 +112,8 @@ fn subtles_of(fields: &[Field<'_>], this: &TokenStream, cfgs: &TokenStream) -> T
 #[allow(clippy::too_many_arguments)]
 pub(super) fn impls_of(
     layout: &Layout,
-    view: View,
-    path: &dyn Fn(View) -> TokenStream,
+    view: ViewKind,
+    path: &dyn Fn(ViewKind) -> TokenStream,
     view_trait: &TokenStream,
     shown: &str,
     node_path: &str,
@@ -142,15 +142,18 @@ pub(super) fn impls_of(
         cfgs,
     };
     let subtles: TokenStream = subtles_of(fields, &handles.this, cfgs);
-    let (handle_impls, display, inherent): (TokenStream, TokenStream, TokenStream) =
-        (handles.clone_and_debug(), handles.display(), handles.inherent(&path(View::Accessor), &path(View::Setter)));
+    let (handle_impls, display, inherent): (TokenStream, TokenStream, TokenStream) = (
+        handles.clone_and_debug(),
+        handles.display(),
+        handles.inherent(&path(ViewKind::Accessor), &path(ViewKind::Setter)),
+    );
     let (sealed, has_node, readable, writable): (TokenStream, TokenStream, TokenStream, TokenStream) =
         (handles.owned(), handles.has_node(), handles.readable(), handles.writable());
     let (reflow, dispose, id, view_impl): (TokenStream, TokenStream, TokenStream, TokenStream) = (
         handles.reflow(),
         handles.dispose(),
         handles.id(),
-        handles.view_impl(&path(View::Accessor), &path(View::Setter)),
+        handles.view_impl(&path(ViewKind::Accessor), &path(ViewKind::Setter)),
     );
     quote! {
         #shared
@@ -173,9 +176,9 @@ pub(super) fn impls_of(
 /// and its `view_trait`, each `pub` sub-node as the view holds it (spec §4.3).
 #[allow(clippy::too_many_arguments)]
 fn shared(
-    view: View,
+    view: ViewKind,
     this: &TokenStream,
-    path: &dyn Fn(View) -> TokenStream,
+    path: &dyn Fn(ViewKind) -> TokenStream,
     view_trait: &TokenStream,
     shown: &str,
     node_path: &str,
@@ -187,11 +190,11 @@ fn shared(
     // The values' view names only the sub-nodes it holds: the `pub` ones (spec §4.3).
     let labels: Vec<String> = fields
         .iter()
-        .filter(|field: &&Field<'_>| view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)))
+        .filter(|field: &&Field<'_>| view != ViewKind::Dto || matches!(field.sub.vis, Visibility::Public(_)))
         .map(|field: &Field<'_>| field.sub.name.unraw().to_string())
         .collect();
     let (own, accessor, setter, dto): (TokenStream, TokenStream, TokenStream, TokenStream) =
-        (path(View::Own), path(View::Accessor), path(View::Setter), path(View::Dto));
+        (path(ViewKind::Own), path(ViewKind::Accessor), path(ViewKind::Setter), path(ViewKind::Dto));
     let types: TokenStream = types_path();
     let members: Vec<TokenStream> = fields
         .iter()
@@ -209,10 +212,10 @@ fn shared(
         .collect();
     quote! {
         #cfgs
-        impl #lithia::Generated for #this {
+        impl #lithia::SubGraphType for #this {
             const NAME: &'static str = #shown;
             const PATH: &'static str = #full;
-            const SUBTLES: &'static [&'static str] = &[#(#labels),*];
+            const SUBTLE_NAMES: &'static [&'static str] = &[#(#labels),*];
         }
 
         #cfgs
@@ -232,7 +235,7 @@ fn shared(
 
 /// A view of handles, whose impls are its host-node handle's operations as `host` offers them (spec §3.3, §4.3).
 struct Handles<'a> {
-    view: View,
+    view: ViewKind,
     host: Host,
     /// The view's struct, as the impls name it.
     this: TokenStream,
@@ -362,7 +365,7 @@ impl Handles<'_> {
     fn views(&self, accessor: &TokenStream, setter: &TokenStream) -> TokenStream {
         let lithia: TokenStream = crate::krate::lithia();
         let Handles { view, host_ref, names, .. }: &Handles<'_> = self;
-        if *view != View::Own {
+        if *view != ViewKind::Own {
             return TokenStream::new();
         }
         quote! {
@@ -370,8 +373,8 @@ impl Handles<'_> {
             #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
             pub fn accessor(&self) -> #accessor {
                 #accessor {
-                    node: #lithia::NodeOf::__lithia_new(#lithia::__private::View::accessor_view(#host_ref)),
-                    #(#names: #lithia::__private::View::accessor_view(&self.#names),)*
+                    node: #lithia::NodeOf::__lithia_new(#lithia::__private::HandleViews::accessor_view(#host_ref)),
+                    #(#names: #lithia::__private::HandleViews::accessor_view(&self.#names),)*
                 }
             }
 
@@ -379,8 +382,8 @@ impl Handles<'_> {
             #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
             pub fn setter(&self) -> #setter {
                 #setter {
-                    node: #lithia::NodeOf::__lithia_new(#lithia::__private::View::setter_view(#host_ref)),
-                    #(#names: #lithia::__private::View::setter_view(&self.#names),)*
+                    node: #lithia::NodeOf::__lithia_new(#lithia::__private::HandleViews::setter_view(#host_ref)),
+                    #(#names: #lithia::__private::HandleViews::setter_view(&self.#names),)*
                 }
             }
         }
@@ -533,12 +536,12 @@ impl Handles<'_> {
     fn view_impl(&self, accessor: &TokenStream, setter: &TokenStream) -> TokenStream {
         let lithia: TokenStream = crate::krate::lithia();
         let Handles { view, this, cfgs, .. }: &Handles<'_> = self;
-        if *view != View::Own {
+        if *view != ViewKind::Own {
             return TokenStream::new();
         }
         quote! {
             #cfgs
-            impl #lithia::__private::View for #this {
+            impl #lithia::__private::HandleViews for #this {
                 type Accessor = #accessor;
                 type Setter = #setter;
 

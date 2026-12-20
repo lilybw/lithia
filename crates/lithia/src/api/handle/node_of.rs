@@ -8,7 +8,7 @@ use std::fmt;
 
 use crate::api::handle::readers::{ErrorReader, StateReader};
 use crate::api::handle::{Accessor, DerivedNode, Readable, SourceNode, Writable};
-use crate::api::sub_graph::Generated;
+use crate::api::sub_graph::SubGraphType;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::place::Place;
 use crate::engine::lifetime::handles::HandleCount;
@@ -266,7 +266,7 @@ where
     }
 
     /// Where the host-node was created, with the sub-graph's name and node path (spec §4.3).
-    /// `assert_eq!(pos.node.site().path, <Pos as Generated>::PATH);`
+    /// `assert_eq!(pos.node.site().path, <Pos as SubGraphType>::PATH);`
     pub fn site(&self) -> &'static Site {
         Readable::__lithia_node(&self.inner).0.header().site
     }
@@ -382,12 +382,12 @@ where
     }
 }
 
-/// A sub-graph's subtles, which its struct's `Generated` names (spec §4.3).
-impl<T: HasNode + Generated> NodeOf<T> {
-    /// The names of the sub-graph's subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    /// `assert_eq!(node!(w: 2u32, h: 3u32).node.subtles(), ["w", "h"]);`
-    pub fn subtles(&self) -> &'static [&'static str] {
-        T::SUBTLES
+/// A sub-graph's subtles, which its struct's `SubGraphType` names (spec §4.3).
+impl<T: HasNode + SubGraphType> NodeOf<T> {
+    /// The names of the sub-graph's subtles, its sub-nodes, in the order they are declared: `SubGraphType::SUBTLE_NAMES`.
+    /// `assert_eq!(node!(w: 2u32, h: 3u32).node.subtle_names(), ["w", "h"]);`
+    pub fn subtle_names(&self) -> &'static [&'static str] {
+        T::SUBTLE_NAMES
     }
 }
 

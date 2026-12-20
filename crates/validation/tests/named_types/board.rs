@@ -6,7 +6,7 @@
 use lithia::{Accessor, DerivedNode, SourceNode, Unsettable};
 
 use crate::leaves::{BarAccessor, BarDto};
-use crate::shapes::{PosAccessor, PosDto, PosSetter, PosView, Rect, rect};
+use crate::shapes::{PosAccessor, PosDto, PosFields, PosSetter, Rect, rect};
 
 /// Reads a position through its read-only view.
 pub fn sum(pos: &PosAccessor) -> u32 {
@@ -23,7 +23,7 @@ pub fn move_to(pos: &PosSetter, x: u32) {
 }
 
 /// A field of any view of the type, by its trait.
-pub fn x_of<V: PosView>(pos: &V) -> &V::X {
+pub fn x_of<V: PosFields>(pos: &V) -> &V::X {
     pos.x()
 }
 
