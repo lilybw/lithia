@@ -114,7 +114,10 @@ impl VisitMut for LowerEmit<'_> {
             }
             let token: Ident = out_token(index);
             let value: TokenStream = typed_value(self.outputs[index].ty.as_ref(), &field.expr);
-            calls.push(quote_spanned!(name.span()=> ::lithia::__private::emit(#token, #value)));
+            calls.push({
+                let lithia: TokenStream = crate::krate::lithia_at(name.span());
+                quote_spanned!(name.span()=> #lithia::__private::emit(#token, #value))
+            });
         }
         *expr = syn::parse_quote!({ #(#calls;)* });
     }
@@ -242,9 +245,13 @@ pub(super) fn out_tokens(outputs: &[OutputSpec]) -> TokenStream {
             // A typed output's token holds its type, which its emits and `init` take as well (`typed_value`).
             match &output.ty {
                 Some(ty) => {
-                    quote_spanned!(output.name.span()=> let #token = ::lithia::__private::Out::<#ty>::new(#at);)
+                    let lithia: TokenStream = crate::krate::lithia_at(output.name.span());
+                    quote_spanned!(output.name.span()=> let #token = #lithia::__private::Out::<#ty>::new(#at);)
                 }
-                None => quote_spanned!(output.name.span()=> let #token = ::lithia::__private::Out::new(#at);),
+                None => {
+                    let lithia: TokenStream = crate::krate::lithia_at(output.name.span());
+                    quote_spanned!(output.name.span()=> let #token = #lithia::__private::Out::new(#at);)
+                }
             }
         })
         .collect();
@@ -254,6 +261,7 @@ pub(super) fn out_tokens(outputs: &[OutputSpec]) -> TokenStream {
 /// A closure making the outputs' declarations, called after the body's emits fix their types;
 /// `init_needed` unless the body runs at creation and emits the never-pending ones then.
 pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init_needed: bool) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let decls: Vec<TokenStream> = outputs
         .iter()
         .enumerate()
@@ -267,50 +275,54 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
                     quote!(::core::option::Option::Some(#init))
                 }
                 (None, true) => quote!(::core::option::Option::None),
-                (None, false) => quote_spanned!(name.span()=>
-                    ::core::option::Option::Some(<_ as ::lithia::__private::OutputDefault>::__lithia_output_init())
-                ),
+                (None, false) => {
+                    let lithia: TokenStream = crate::krate::lithia_at(name.span());
+                    quote_spanned!(name.span()=>
+                        ::core::option::Option::Some(<_ as #lithia::__private::OutputDefault>::__lithia_output_init())
+                    )
+                }
             };
             let equals: TokenStream = match &output.equals {
                 Some(equals) => quote!(.equals(#equals)),
                 None => TokenStream::new(),
             };
             let implicit: TokenStream = if output.equals.is_some() || output.no_equals {
-                quote!(::lithia::__private::no_implicit)
+                quote!(#lithia::__private::no_implicit)
             } else {
-                quote!(|__lithia_p: ::lithia::__private::Implicit<_>| {
+                quote!(|__lithia_p: #lithia::__private::Implicit<_>| {
                     #[allow(unused_imports)]
-                    use ::lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
+                    use #lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
                     (&&__lithia_p).__lithia_implicit()
                 })
             };
             quote! {
-                ::lithia::__private::output_decl(
+                #lithia::__private::output_decl(
                     #token,
                     #init,
                     #never_pending,
-                    ::lithia::__private::Options::new(::lithia::__private::Shape::new()) #equals,
+                    #lithia::__private::Options::new(#lithia::__private::Shape::new()) #equals,
                     #implicit,
                 )
             }
         })
         .collect();
-    quote!(|| -> ::std::vec::Vec<::lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
+    quote!(|| -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
 }
 
 /// The sub-graph of `__lithia_host`, whose sub-nodes `names`, of visibility `vis`, hold `values`: a struct
 /// local to the call, or the named type `types!()` defines (spec §3.7, §4.3).
 fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], target: &Target) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let (naming, attributes): (&Naming, &TokenStream) = match target {
         Target::Local(naming, attributes) => (naming, attributes),
         // Its fields are the type's, so a value of another handle is rustc's mismatch at the field.
         Target::Named { path, .. } => {
-            return quote!(#path { #(#names: #values,)* node: ::lithia::NodeOf::__lithia_new(__lithia_host) });
+            return quote!(#path { #(#names: #values,)* node: #lithia::NodeOf::__lithia_new(__lithia_host) });
         }
     };
     let params: Vec<Ident> = (0..names.len()).map(|i: usize| format_ident!("__lithia_T{}", i)).collect();
     let handle: TokenStream =
-        quote!(::lithia::Readable + ::core::clone::Clone + ::core::marker::Send + ::core::marker::Sync + 'static);
+        quote!(#lithia::Readable + ::core::clone::Clone + ::core::marker::Send + ::core::marker::Sync + 'static);
     let generated: TokenStream = generated(&params, names, naming);
     quote! {
         #[allow(non_camel_case_types)]
@@ -323,38 +335,39 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], t
                 __lithia_Subs { #(#names: ::core::clone::Clone::clone(&self.#names),)* }
             }
         }
-        impl<#(#params: #handle),*> ::lithia::__private::SubNodes for __lithia_Subs<#(#params),*> {
+        impl<#(#params: #handle),*> #lithia::__private::SubNodes for __lithia_Subs<#(#params),*> {
             fn __lithia_move_dep(&self, read_only: bool) {
-                #(::lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
+                #(#lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
             }
             fn __lithia_field(&self) {
-                #(::lithia::__private::field_of(&self.#names);)*
+                #(#lithia::__private::field_of(&self.#names);)*
             }
         }
-        impl<#(#params: ::lithia::__private::View),*> ::lithia::__private::SubViews for __lithia_Subs<#(#params),*> {
-            type Accessors = __lithia_Subs<#(<#params as ::lithia::__private::View>::Accessor),*>;
-            type Setters = __lithia_Subs<#(<#params as ::lithia::__private::View>::Setter),*>;
+        impl<#(#params: #lithia::__private::View),*> #lithia::__private::SubViews for __lithia_Subs<#(#params),*> {
+            type Accessors = __lithia_Subs<#(<#params as #lithia::__private::View>::Accessor),*>;
+            type Setters = __lithia_Subs<#(<#params as #lithia::__private::View>::Setter),*>;
             fn accessors(&self) -> Self::Accessors {
-                __lithia_Subs { #(#names: ::lithia::__private::View::accessor_view(&self.#names),)* }
+                __lithia_Subs { #(#names: #lithia::__private::View::accessor_view(&self.#names),)* }
             }
             fn setters(&self) -> Self::Setters {
-                __lithia_Subs { #(#names: ::lithia::__private::View::setter_view(&self.#names),)* }
+                __lithia_Subs { #(#names: #lithia::__private::View::setter_view(&self.#names),)* }
             }
         }
         #generated
         let __lithia_subs = __lithia_Subs { #(#names: #values,)* };
-        ::lithia::__private::sub_graph(__lithia_host, __lithia_subs)
+        #lithia::__private::sub_graph(__lithia_host, __lithia_subs)
     }
 }
 
 /// The `Generated` impl of the sub-nodes struct, beside it in the call's block, so the impl is
 /// local and `non_local_definitions` has nothing to say (spec §4.3).
 fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let Naming { name, path, .. }: &Naming = naming;
     let path: TokenStream = full_path(path);
     let labels: Vec<String> = names.iter().map(|name: &&Ident| name.unraw().to_string()).collect();
     quote! {
-        impl<#(#params),*> ::lithia::Generated for __lithia_Subs<#(#params),*> {
+        impl<#(#params),*> #lithia::Generated for __lithia_Subs<#(#params),*> {
             const NAME: &'static str = #name;
             const PATH: &'static str = #path;
             const SUBTLES: &'static [&'static str] = &[#(#labels),*];
@@ -364,13 +377,14 @@ fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream
 
 /// The sub-graph of a host-node with outputs, its handles from `out` (`derived_out` or `source_out`).
 pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool, target: &Target) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let vis: Vec<&Visibility> = outputs.iter().map(|output: &OutputSpec| &output.vis).collect();
     let names: Vec<&Ident> = outputs.iter().map(|output: &OutputSpec| &output.name).collect();
     let out: TokenStream = if source { quote!(source_out) } else { quote!(derived_out) };
     let values: Vec<TokenStream> = (0..outputs.len())
         .map(|index: usize| {
             let token: Ident = out_token(index);
-            quote!(::lithia::__private::#out(&__lithia_host, #token))
+            quote!(#lithia::__private::#out(&__lithia_host, #token))
         })
         .collect();
     sub_graph_of(&vis, &names, &values, target)
@@ -384,6 +398,7 @@ pub(super) fn expand_source_host(
     chains: &Chains,
     target: &Target,
 ) -> syn::Result<TokenStream> {
+    let lithia: TokenStream = crate::krate::lithia();
     let options: &TokenStream = &chains.create;
     // A body with outputs emits, as the derived and async forms check too (spec §4.6).
     if let Some(at) = scan_yields(|scan: &mut YieldScan| scan.visit_block(block))? {
@@ -408,7 +423,7 @@ pub(super) fn expand_source_host(
     Ok(quote! {{
         #site
         #tokens
-        let __lithia_host = ::lithia::__private::source_host(&__LITHIA_SITE, || #ty { #(#stmts)* }, #options, #decls);
+        let __lithia_host = #lithia::__private::source_host(&__LITHIA_SITE, || #ty { #(#stmts)* }, #options, #decls);
         #sub_graph
     }})
 }
@@ -421,6 +436,7 @@ pub(super) fn expand_fields(
     chains: &Chains,
     target: &Target,
 ) -> syn::Result<TokenStream> {
+    let lithia: TokenStream = crate::krate::lithia();
     let options: &TokenStream = &chains.create;
     let mut errors: Option<syn::Error> = None;
     // The fields written with a named type, `m: other::Size = made`: that type is what the field holds, not a
@@ -488,37 +504,49 @@ pub(super) fn expand_fields(
             // sub-graph's struct is generic over its fields' types, and holds a `'static` reference (spec §4.3).
             let owned = |span: Span, made: TokenStream| -> TokenStream {
                 match target {
-                    Target::Named { .. } => quote_spanned!(span=> ::lithia::__private::owned(#made)),
+                    Target::Named { .. } => {
+                        let lithia: TokenStream = crate::krate::lithia_at(span);
+                        quote_spanned!(span=> #lithia::__private::owned(#made))
+                    }
                     Target::Local(..) => made,
                 }
             };
             match (&field.ty, field.ty.as_ref().and_then(handle_type)) {
                 // A handle's type written at a field is its node's, and its argument the value's (spec §4.3).
                 (Some(handle), Some((_, Some(value)))) => {
-                    let made: TokenStream = owned(
-                        at,
-                        quote_spanned!(at=> ::lithia::__private::typed_field::<#value, _>(::lithia::node!(#form))),
-                    );
+                    let made: TokenStream = owned(at, {
+                        let lithia: TokenStream = crate::krate::lithia_at(at);
+                        quote_spanned!(at=> #lithia::__private::typed_field::<#value, _>(#lithia::node!(#form)))
+                    });
                     quote_spanned!(at=> let #name: #handle = #made;)
                 }
                 (Some(handle), Some((_, None))) => {
-                    let made: TokenStream = owned(at, quote_spanned!(at=> ::lithia::node!(#form)));
+                    let made: TokenStream = owned(at, {
+                        let lithia: TokenStream = crate::krate::lithia_at(at);
+                        quote_spanned!(at=> #lithia::node!(#form))
+                    });
                     quote_spanned!(at=> let #name: #handle = #made;)
                 }
                 (Some(_), None) if held.contains(&name.unraw().to_string()) => {
-                    let made: TokenStream = owned(at, quote_spanned!(at=> ::lithia::node!(#form)));
+                    let made: TokenStream = owned(at, {
+                        let lithia: TokenStream = crate::krate::lithia_at(at);
+                        quote_spanned!(at=> #lithia::node!(#form))
+                    });
                     quote_spanned!(at=> let #name = #made;)
                 }
                 // A typed field's node holds its type, whatever node its form makes; a mismatch points at its value.
                 (Some(ty), None) => {
-                    let made: TokenStream = owned(
-                        at,
-                        quote_spanned!(at=> ::lithia::__private::typed_field::<#ty, _>(::lithia::node!(#form))),
-                    );
+                    let made: TokenStream = owned(at, {
+                        let lithia: TokenStream = crate::krate::lithia_at(at);
+                        quote_spanned!(at=> #lithia::__private::typed_field::<#ty, _>(#lithia::node!(#form)))
+                    });
                     quote_spanned!(at=> let #name = #made;)
                 }
                 (None, _) => {
-                    let made: TokenStream = owned(name.span(), quote_spanned!(name.span()=> ::lithia::node!(#form)));
+                    let made: TokenStream = owned(name.span(), {
+                        let lithia: TokenStream = crate::krate::lithia_at(name.span());
+                        quote_spanned!(name.span()=> #lithia::node!(#form))
+                    });
                     quote_spanned!(name.span()=> let #name = #made;)
                 }
             }
@@ -544,7 +572,7 @@ pub(super) fn expand_fields(
     Ok(quote! {{
         #site
         #(#lets)*
-        let __lithia_host = ::lithia::__private::source(&__LITHIA_SITE, (), #options);
+        let __lithia_host = #lithia::__private::source(&__LITHIA_SITE, (), #options);
         #sub_graph
     }})
 }

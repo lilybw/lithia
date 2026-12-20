@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 lithia Authors
+# SPDX-License-Identifier: MPL-2.0
+
+# Case CM: a crate that names lithia-core `reactive`, with no crate named `lithia`, so every path an expansion writes
+# must be the one its Cargo.toml gives (spec §4.3).
+[package]
+name = "lithia-renamed"
+description = "Case CM of the lithia spec: lithia-core under another name."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+reactive = { package = "lithia-core", path = "../../lithia" }
+
+[dev-dependencies]
+# tokio's attribute, as a test names it.
+tokio = { workspace = true }
+
+[lints]
+workspace = true

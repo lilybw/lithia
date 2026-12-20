@@ -6,6 +6,7 @@ members = [
     "crates/parsing",
     "crates/ecosystem",
     "crates/validation",
+    "crates/validation/renamed",
     "crates/test",
     "crates/bench",
 ]

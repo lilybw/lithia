@@ -60,6 +60,7 @@ impl Host {
 /// The hook a crate of lithia's ecosystem reads a view of handles `this` by: each `pub` subtle shown to a visitor
 /// by its path, role and handle, a nested or named sub-graph's under its field's name (spec §4.3).
 fn subtles_of(fields: &[Field<'_>], this: &TokenStream, cfgs: &TokenStream) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let visits: Vec<TokenStream> = fields
         .iter()
         .filter(|field: &&Field<'_>| matches!(field.sub.vis, Visibility::Public(_)))
@@ -73,16 +74,16 @@ fn subtles_of(fields: &[Field<'_>], this: &TokenStream, cfgs: &TokenStream) -> T
                         _ => quote!(Source),
                     };
                     quote! {
-                        ::lithia::__private::SubtleHandle::visit_handle(
+                        #lithia::__private::SubtleHandle::visit_handle(
                             &self.#name,
                             __lithia_path,
-                            ::lithia::__private::SubtleRole::#role,
+                            #lithia::__private::SubtleRole::#role,
                             __lithia_visitor,
                         )
                     }
                 }
                 Held::Nested(_) | Held::Named(_) => quote! {
-                    ::lithia::__private::Subtles::visit_subtles_at(&self.#name, __lithia_path, __lithia_visitor)
+                    #lithia::__private::Subtles::visit_subtles_at(&self.#name, __lithia_path, __lithia_visitor)
                 },
             };
             quote! {
@@ -94,8 +95,8 @@ fn subtles_of(fields: &[Field<'_>], this: &TokenStream, cfgs: &TokenStream) -> T
         .collect();
     quote! {
         #cfgs
-        impl ::lithia::__private::Subtles for #this {
-            fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
+        impl #lithia::__private::Subtles for #this {
+            fn visit_subtles_at<__V: #lithia::__private::SubtleVisitor>(
                 &self,
                 __lithia_path: &mut ::std::vec::Vec<&'static str>,
                 __lithia_visitor: &mut __V,
@@ -119,6 +120,7 @@ pub(super) fn impls_of(
     fields: &[Field<'_>],
     context: &Context<'_>,
 ) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let Context { cfgs, .. }: &Context<'_> = context;
     let this: TokenStream = path(view);
     let shared: TokenStream = shared(view, &this, path, view_trait, shown, node_path, fields, cfgs);
@@ -132,7 +134,7 @@ pub(super) fn impls_of(
         // Each view of handles holds its host-node as `node`, by the handle it holds the host-node by, which tells
         // what its `node` offers: the set-only view's sets and names it, as a sub-graph's `setter()` view's does
         // (spec §3.3).
-        host_ref: quote!(::lithia::NodeOf::__lithia_inner(&self.node)),
+        host_ref: quote!(#lithia::NodeOf::__lithia_inner(&self.node)),
         this,
         value,
         names: fields.iter().map(|field: &Field<'_>| &field.sub.name).collect(),
@@ -180,6 +182,7 @@ fn shared(
     fields: &[Field<'_>],
     cfgs: &TokenStream,
 ) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let full: TokenStream = crate::node::full_path(node_path);
     // The values' view names only the sub-nodes it holds: the `pub` ones (spec §4.3).
     let labels: Vec<String> = fields
@@ -206,14 +209,14 @@ fn shared(
         .collect();
     quote! {
         #cfgs
-        impl ::lithia::Generated for #this {
+        impl #lithia::Generated for #this {
             const NAME: &'static str = #shown;
             const PATH: &'static str = #full;
             const SUBTLES: &'static [&'static str] = &[#(#labels),*];
         }
 
         #cfgs
-        impl ::lithia::Views for #this {
+        impl #lithia::Views for #this {
             type Own = #own;
             type Accessor = #accessor;
             type Setter = #setter;
@@ -249,13 +252,14 @@ struct Handles<'a> {
 impl Handles<'_> {
     /// `Clone` and `Debug`, which a view of handles is as every handle is (spec §4.3).
     fn clone_and_debug(&self) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
         let Handles { this, host_ref, names, shown, cfgs, .. }: &Handles<'_> = self;
         quote! {
             #cfgs
             impl ::core::clone::Clone for #this {
                 fn clone(&self) -> Self {
                     Self {
-                        node: ::lithia::NodeOf::__lithia_new(::core::clone::Clone::clone(#host_ref)),
+                        node: #lithia::NodeOf::__lithia_new(::core::clone::Clone::clone(#host_ref)),
                         #(#names: ::core::clone::Clone::clone(&self.#names),)*
                     }
                 }
@@ -315,6 +319,7 @@ impl Handles<'_> {
     /// What a view that reads offers of its host-node is its `node`'s, which lithia gives every `NodeOf` of a
     /// handle that reads; the view keeps only what a body's expansion calls (spec §3.7, §4.3).
     fn captured(&self) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
         let Handles { host, host_ref, names, .. }: &Handles<'_> = self;
         if !host.reads() {
             return TokenStream::new();
@@ -323,19 +328,19 @@ impl Handles<'_> {
             /// Clones the sub-graph for a body, recorded as a capture its body only reads.
             #[doc(hidden)]
             pub fn __lithia_capture_ro(&self) -> Self {
-                ::lithia::__private::read_only_clone(self)
+                #lithia::__private::read_only_clone(self)
             }
 
             /// Flags the handles a `move` body is about to take as internal.
             #[doc(hidden)]
             pub fn __lithia_move(&self) {
-                ::lithia::Readable::__lithia_move_dep(self, false);
+                #lithia::Readable::__lithia_move_dep(self, false);
             }
 
             /// Like `__lithia_move`, recorded as a capture its body only reads.
             #[doc(hidden)]
             pub fn __lithia_move_ro(&self) {
-                ::lithia::Readable::__lithia_move_dep(self, true);
+                #lithia::Readable::__lithia_move_dep(self, true);
             }
 
             /// A field path whose value is this sub-graph.
@@ -347,14 +352,15 @@ impl Handles<'_> {
             /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
             #[doc(hidden)]
             pub fn __lithia_field(&self) {
-                ::lithia::__private::field_of(#host_ref);
-                #(::lithia::__private::field_of(&self.#names);)*
+                #lithia::__private::field_of(#host_ref);
+                #(#lithia::__private::field_of(&self.#names);)*
             }
         }
     }
 
     /// The type's own view's `accessor()` and `setter()`, the other two views of handles (spec §3.3).
     fn views(&self, accessor: &TokenStream, setter: &TokenStream) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
         let Handles { view, host_ref, names, .. }: &Handles<'_> = self;
         if *view != View::Own {
             return TokenStream::new();
@@ -364,8 +370,8 @@ impl Handles<'_> {
             #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
             pub fn accessor(&self) -> #accessor {
                 #accessor {
-                    node: ::lithia::NodeOf::__lithia_new(::lithia::__private::View::accessor_view(#host_ref)),
-                    #(#names: ::lithia::__private::View::accessor_view(&self.#names),)*
+                    node: #lithia::NodeOf::__lithia_new(#lithia::__private::View::accessor_view(#host_ref)),
+                    #(#names: #lithia::__private::View::accessor_view(&self.#names),)*
                 }
             }
 
@@ -373,8 +379,8 @@ impl Handles<'_> {
             #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
             pub fn setter(&self) -> #setter {
                 #setter {
-                    node: ::lithia::NodeOf::__lithia_new(::lithia::__private::View::setter_view(#host_ref)),
-                    #(#names: ::lithia::__private::View::setter_view(&self.#names),)*
+                    node: #lithia::NodeOf::__lithia_new(#lithia::__private::View::setter_view(#host_ref)),
+                    #(#names: #lithia::__private::View::setter_view(&self.#names),)*
                 }
             }
         }
@@ -382,14 +388,15 @@ impl Handles<'_> {
 
     /// The sealed traits every handle has, by which lithia takes it as one it owns.
     fn owned(&self) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
         let Handles { this, cfgs, .. }: &Handles<'_> = self;
         quote! {
             #cfgs
-            impl ::lithia::__private::Sealed for #this {}
+            impl #lithia::__private::Sealed for #this {}
 
             #cfgs
             #[diagnostic::do_not_recommend]
-            impl ::lithia::__private::OwnedHandle for #this {
+            impl #lithia::__private::OwnedHandle for #this {
                 type Handle = Self;
 
                 fn __lithia_owned(self) -> Self {
@@ -401,10 +408,11 @@ impl Handles<'_> {
 
     /// The handle the view holds its host-node by, which its `node`, a `NodeOf`, holds (spec §3.3).
     fn has_node(&self) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
         let Handles { this, handle, cfgs, .. }: &Handles<'_> = self;
         quote! {
             #cfgs
-            impl ::lithia::__private::HasNode for #this {
+            impl #lithia::__private::HasNode for #this {
                 type Inner = #handle;
             }
         }
@@ -412,35 +420,36 @@ impl Handles<'_> {
 
     /// `Readable`, for a view that reads: its host-node's value, and its sub-nodes moved with it.
     fn readable(&self) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
         let Handles { host, this, host_ref, value, names, cfgs, .. }: &Handles<'_> = self;
         if !host.reads() {
             return TokenStream::new();
         }
         quote! {
             #cfgs
-            impl ::lithia::Readable for #this {
+            impl #lithia::Readable for #this {
                 type Value = #value;
 
                 #[track_caller]
-                fn get(&self) -> ::lithia::Ref<#value> {
-                    ::lithia::Readable::get(#host_ref)
+                fn get(&self) -> #lithia::Ref<#value> {
+                    #lithia::Readable::get(#host_ref)
                 }
 
-                fn try_get(&self) -> ::core::result::Result<::lithia::Ref<#value>, ::lithia::Ghosted> {
-                    ::lithia::Readable::try_get(#host_ref)
+                fn try_get(&self) -> ::core::result::Result<#lithia::Ref<#value>, #lithia::Ghosted> {
+                    #lithia::Readable::try_get(#host_ref)
                 }
 
-                fn changes(&self) -> ::lithia::Changes<#value> {
-                    ::lithia::Readable::changes(#host_ref)
+                fn changes(&self) -> #lithia::Changes<#value> {
+                    #lithia::Readable::changes(#host_ref)
                 }
 
-                fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-                    ::lithia::Readable::__lithia_node(#host_ref)
+                fn __lithia_node(&self) -> #lithia::__private::NodeHandle {
+                    #lithia::Readable::__lithia_node(#host_ref)
                 }
 
                 fn __lithia_move_dep(&self, read_only: bool) {
-                    ::lithia::Readable::__lithia_move_dep(#host_ref, read_only);
-                    #(::lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
+                    #lithia::Readable::__lithia_move_dep(#host_ref, read_only);
+                    #(#lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
                 }
             }
         }
@@ -448,23 +457,24 @@ impl Handles<'_> {
 
     /// `Writable`, for a view that writes its host-node.
     fn writable(&self) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
         let Handles { host, this, host_ref, value, cfgs, .. }: &Handles<'_> = self;
         if !host.writes() {
             return TokenStream::new();
         }
         quote! {
             #cfgs
-            impl ::lithia::Writable for #this {
+            impl #lithia::Writable for #this {
                 type Value = #value;
 
                 #[track_caller]
                 fn set(&self, value: #value) {
-                    ::lithia::Writable::set(#host_ref, value);
+                    #lithia::Writable::set(#host_ref, value);
                 }
 
                 #[track_caller]
-                fn try_set(&self, value: #value) -> ::core::result::Result<(), ::lithia::Rejected<#value>> {
-                    ::lithia::Writable::try_set(#host_ref, value)
+                fn try_set(&self, value: #value) -> ::core::result::Result<(), #lithia::Rejected<#value>> {
+                    #lithia::Writable::try_set(#host_ref, value)
                 }
             }
         }
@@ -472,15 +482,16 @@ impl Handles<'_> {
 
     /// `Reflow`, for a view that holds its host-node's own handle or sets it.
     fn reflow(&self) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
         let Handles { host, this, host_ref, cfgs, .. }: &Handles<'_> = self;
         if !host.node() && *host != Host::Setter {
             return TokenStream::new();
         }
         quote! {
             #cfgs
-            impl ::lithia::Reflow for #this {
-                fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-                    ::lithia::Reflow::__lithia_reflow_node(#host_ref)
+            impl #lithia::Reflow for #this {
+                fn __lithia_reflow_node(&self) -> #lithia::__private::NodeHandle {
+                    #lithia::Reflow::__lithia_reflow_node(#host_ref)
                 }
             }
         }
@@ -488,15 +499,16 @@ impl Handles<'_> {
 
     /// `Dispose`, for a view that holds its host-node's own handle.
     fn dispose(&self) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
         let Handles { host, this, host_ref, cfgs, .. }: &Handles<'_> = self;
         if !host.node() {
             return TokenStream::new();
         }
         quote! {
             #cfgs
-            impl ::lithia::Dispose for #this {
-                fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
-                    ::lithia::Dispose::__lithia_dispose_node(#host_ref)
+            impl #lithia::Dispose for #this {
+                fn __lithia_dispose_node(&self) -> #lithia::__private::NodeHandle {
+                    #lithia::Dispose::__lithia_dispose_node(#host_ref)
                 }
             }
         }
@@ -505,12 +517,13 @@ impl Handles<'_> {
     /// The id of its host-node, which every view names, an `Unsettable` too, though it holds no handle of it
     /// (spec §5.1).
     fn id(&self) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
         let Handles { this, host_ref, cfgs, .. }: &Handles<'_> = self;
         quote! {
             #cfgs
-            impl ::lithia::__private::HandleId for #this {
-                fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-                    ::lithia::__private::HandleId::__lithia_node_id(#host_ref)
+            impl #lithia::__private::HandleId for #this {
+                fn __lithia_node_id(&self) -> #lithia::__private::NodeId {
+                    #lithia::__private::HandleId::__lithia_node_id(#host_ref)
                 }
             }
         }
@@ -518,13 +531,14 @@ impl Handles<'_> {
 
     /// The hidden link from the type's own view to its other views of handles, which a sub-graph holding it reads.
     fn view_impl(&self, accessor: &TokenStream, setter: &TokenStream) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
         let Handles { view, this, cfgs, .. }: &Handles<'_> = self;
         if *view != View::Own {
             return TokenStream::new();
         }
         quote! {
             #cfgs
-            impl ::lithia::__private::View for #this {
+            impl #lithia::__private::View for #this {
                 type Accessor = #accessor;
                 type Setter = #setter;
 

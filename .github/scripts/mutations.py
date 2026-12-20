@@ -751,8 +751,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N28", "A named site's field given a reference to a handle keeps the reference, which its type cannot hold",
         "crates/macro/src/node/hosted.rs",
-        "Target::Named { .. } => quote_spanned!(span=> ::lithia::__private::owned(#made)),",
-        "Target::Named { .. } => made,",
+        "                        quote_spanned!(span=> #lithia::__private::owned(#made))\n",
+        "                        { let _ = lithia; made }\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1173,8 +1173,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "M3", "A `workspace = true` dependency not read from the workspace root, so its rename is missed",
         "crates/ecosystem/src/lib.rs",
-        "            Some(Value::Boolean(true)) => shared.and_then(|shared: &Table| table(shared, key)),\n",
-        "            Some(Value::Boolean(true)) => shared.and(None),\n",
+        "        Some(Value::Boolean(true)) => shared.and_then(|shared: &Table| table(shared, key)),\n",
+        "        Some(Value::Boolean(true)) => shared.and(None),\n",
         "ecosystem", "a_workspace_dependency_is_read_from_its_root",
     ),
     Mutation(
@@ -1329,22 +1329,22 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "T1", "`#[lithia::main]`'s body run as a plain future, so the entry task's writes are batched one by one",
         "crates/macro/src/attrs.rs",
-        "        Entry::Main => quote_spanned!(span=> ::lithia::__private::entry(async move #body).await),\n",
+        "        Entry::Main => quote_spanned!(span=> #lithia::__private::entry(async move #body).await),\n",
         "        Entry::Main => quote_spanned!(span=> (async move #body).await),\n",
         "validation", "case_ck_main_batches_on_the_runtime_tokio_starts",
     ),
     Mutation(
         "T2", "`#[lithia::test]`'s body run as a plain future, so the entry task's writes are batched one by one",
         "crates/macro/src/attrs.rs",
-        "            quote_spanned!(span=> ::lithia::__private::entry_test(#name, async move #body).await)\n",
+        "            quote_spanned!(span=> #lithia::__private::entry_test(#name, async move #body).await)\n",
         "            quote_spanned!(span=> { let _ = #name; (async move #body).await })\n",
         "validation", "case_ck_batches_on_a_multi_threaded_runtime",
     ),
     Mutation(
         "T3", "A bare attribute's tokio named by the crate's own `tokio`, which a crate need not have",
         "crates/macro/src/attrs.rs",
-        "        Entry::Main => syn::parse_quote!(::lithia::__private::tokio::main(crate = \"::lithia::__private::tokio\")),\n",
-        "        Entry::Main => syn::parse_quote!(::lithia::__private::tokio::main),\n",
+        "        Entry::Main => syn::parse_quote!(#lithia::__private::tokio::main(crate = #tokio)),\n",
+        "        Entry::Main => syn::parse_quote!(#lithia::__private::tokio::main),\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1371,8 +1371,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "T7", "A bare `#[lithia::test]` on tokio's current-thread default, so lithia's tests no longer run threaded",
         "crates/macro/src/attrs.rs",
-        "            crate = \"::lithia::__private::tokio\",\n            flavor = \"multi_thread\"\n",
-        "            crate = \"::lithia::__private::tokio\"\n",
+        "syn::parse_quote!(#lithia::__private::tokio::test(crate = #tokio, flavor = \"multi_thread\")),\n",
+        "syn::parse_quote!(#lithia::__private::tokio::test(crate = #tokio)),\n",
         "validation", "case_ck_a_bare_test_runs_threaded",
     ),
     Mutation(

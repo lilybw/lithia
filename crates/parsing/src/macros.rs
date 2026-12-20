@@ -4,17 +4,44 @@
 //! The macros lithia's analyses know: lithia's own `node!` and `types!()`, by the paths spec §4.3 names, and the
 //! one table of other macros, with parsers for those whose arguments are read as code (spec §3.7, §4.2).
 
+use std::cell::RefCell;
+
 use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::parse::{Parse, ParseStream};
 use syn::{Expr, Pat, Path, Token};
 
+thread_local! {
+    /// The crate names other than `lithia` that the crate being expanded reaches lithia by: a renamed dependency's,
+    /// a facade's.
+    static NAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Sets the crate names a path to lithia's macros may start with besides `lithia`, for the crate whose calls this
+/// thread expands next: `["reactive"]` where it depends on `reactive = { package = "lithia-core" }` (spec §4.3).
+pub fn set_lithia_names(names: &[String]) {
+    let others: Vec<String> = names.iter().filter(|name: &&String| *name != "lithia").cloned().collect();
+    NAMES.with(|known: &RefCell<Vec<String>>| *known.borrow_mut() = others);
+}
+
+/// The crate names `set_lithia_names` set, besides `lithia`.
+pub(crate) fn lithia_names() -> Vec<String> {
+    NAMES.with(|known: &RefCell<Vec<String>>| known.borrow().clone())
+}
+
+/// Whether `krate` names lithia: `lithia`, or a name `set_lithia_names` set.
+fn names_lithia(krate: &str) -> bool {
+    krate == "lithia"
+        || NAMES.with(|known: &RefCell<Vec<String>>| known.borrow().iter().any(|name: &String| name == krate))
+}
+
 /// Which of lithia's macros a path of `segments` calls, `::` before them if `leading`: `node` or `types`,
-/// written bare, as `lithia::node` or as `::lithia::node`; any other path calls neither (spec §4.3).
+/// written bare, as `lithia::node` or as `::lithia::node`, `lithia` or a name the crate reaches it by; any other
+/// path calls neither (spec §4.3).
 pub(crate) fn lithia_macro(leading: bool, segments: &[String]) -> Option<&'static str> {
     let name: &str = match segments {
         [name] if !leading => name,
-        [krate, name] if krate == "lithia" => name,
+        [krate, name] if names_lithia(krate) => name,
         _ => return None,
     };
     ["node", "types"].into_iter().find(|known: &&str| *known == name)
@@ -27,8 +54,8 @@ pub(crate) fn macro_of(path: &Path) -> Option<&'static str> {
     lithia_macro(path.leading_colon.is_some(), &segments)
 }
 
-/// Whether a macro's path calls lithia's `node!`: `node`, `lithia::node` or `::lithia::node`, and no other path
-/// that ends in `node`, as `other::node` (spec §4.3).
+/// Whether a macro's path calls lithia's `node!`: `node`, `lithia::node` or `::lithia::node`, or so under a name
+/// the crate reaches lithia by, and no other path that ends in `node`, as `other::node` (spec §4.3).
 pub fn is_node_macro(path: &Path) -> bool {
     macro_of(path) == Some("node")
 }
@@ -439,6 +466,22 @@ mod tests {
         assert!(node("node") && node("lithia::node") && node("::lithia::node"));
         let others: [&str; 6] = ["other::node", "::node", "crate::node", "lithia::types", "lithia::x::node", "nodes"];
         assert!(others.iter().all(|path: &&str| !node(path)), "{others:?}");
+    }
+
+    #[test]
+    fn a_name_the_crate_reaches_lithia_by_calls_node_too() {
+        let node = |path: &str| -> bool { is_node_macro(&syn::parse_str::<Path>(path).expect("a path")) };
+        assert!(!node("reactive::node"));
+        super::set_lithia_names(&["lithia".to_owned(), "reactive".to_owned()]);
+        let found: [bool; 4] =
+            [node("reactive::node"), node("::reactive::node"), node("lithia::node"), node("other::node")];
+        let trees: Vec<TokenTree> =
+            "::reactive::node!(1)".parse::<TokenStream>().expect("tokens").into_iter().collect();
+        let past: Option<usize> = node_call_at(&trees, 0);
+        super::set_lithia_names(&[]);
+        assert_eq!(found, [true, true, true, false]);
+        assert_eq!(past, Some(8));
+        assert!(!node("reactive::node"));
     }
 
     #[test]

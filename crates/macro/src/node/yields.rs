@@ -34,8 +34,9 @@ impl VisitMut for LowerYield {
 
 /// Wraps a body's future so its output is `ty`, when one is known.
 pub(super) fn typed_future(ty: Option<TokenStream>, future: TokenStream) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     match ty {
-        Some(ty) => quote!(::lithia::__private::output::<#ty, _>(#future)),
+        Some(ty) => quote!(#lithia::__private::output::<#ty, _>(#future)),
         None => future,
     }
 }

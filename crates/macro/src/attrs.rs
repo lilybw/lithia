@@ -60,12 +60,11 @@ pub(crate) fn expand(entry: Entry, args: TokenStream, item: TokenStream) -> Toke
 /// tokio's attribute through lithia's own dependency, for an attribute given none, so the user's crate
 /// need not depend on tokio; a test runs threaded, as lithia's tests do unless they say otherwise.
 fn default_attribute(entry: Entry) -> Meta {
+    let (lithia, tokio): (TokenStream, String) =
+        (crate::krate::lithia(), format!("{}::__private::tokio", crate::krate::lithia_text()));
     match entry {
-        Entry::Main => syn::parse_quote!(::lithia::__private::tokio::main(crate = "::lithia::__private::tokio")),
-        Entry::Test => syn::parse_quote!(::lithia::__private::tokio::test(
-            crate = "::lithia::__private::tokio",
-            flavor = "multi_thread"
-        )),
+        Entry::Main => syn::parse_quote!(#lithia::__private::tokio::main(crate = #tokio)),
+        Entry::Test => syn::parse_quote!(#lithia::__private::tokio::test(crate = #tokio, flavor = "multi_thread")),
     }
 }
 
@@ -161,11 +160,12 @@ fn wrapped(entry: Entry, attribute: &Meta, function: &ItemFn) -> TokenStream {
     let body: &syn::Block = &function.block;
     // tokio points the runtime's code at the body's last statement, which the user's braces stand for.
     let span: Span = body.brace_token.span.join();
+    let lithia: TokenStream = crate::krate::lithia_at(span);
     let run: TokenStream = match entry {
-        Entry::Main => quote_spanned!(span=> ::lithia::__private::entry(async move #body).await),
+        Entry::Main => quote_spanned!(span=> #lithia::__private::entry(async move #body).await),
         Entry::Test => {
             let name: String = function.sig.ident.to_string();
-            quote_spanned!(span=> ::lithia::__private::entry_test(#name, async move #body).await)
+            quote_spanned!(span=> #lithia::__private::entry_test(#name, async move #body).await)
         }
     };
     let attrs: &[Attribute] = &function.attrs;
@@ -194,9 +194,10 @@ fn start_paused(attribute: &Meta) -> TokenStream {
     if !pauses {
         return TokenStream::new();
     }
+    let lithia: TokenStream = crate::krate::lithia();
     quote! {
         #[allow(unused_imports)]
-        use ::lithia::__private::StartPaused as _;
+        use #lithia::__private::StartPaused as _;
     }
 }
 

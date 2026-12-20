@@ -24,6 +24,8 @@ struct Entry {
     racy: bool,
     /// A hash of the content the sites were read from.
     content: u64,
+    /// The crate names besides `lithia` that named lithia's macros when it was parsed (spec §4.3).
+    names: Vec<String>,
     sites: Result<Arc<FileSites>, NotFound>,
 }
 
@@ -64,8 +66,10 @@ pub fn file_sites(path: &Path) -> Result<Arc<FileSites>, NotFound> {
     let checked: SystemTime = SystemTime::now();
     let metadata: std::fs::Metadata = std::fs::metadata(path).map_err(|_: std::io::Error| NotFound::Unread)?;
     let (len, modified): (u64, Option<SystemTime>) = (metadata.len(), metadata.modified().ok());
+    let names: Vec<String> = crate::macros::lithia_names();
     if let Some(entry) = files().get(path)
         && (entry.len, entry.modified, entry.racy) == (len, modified, false)
+        && entry.names == names
     {
         return entry.sites.clone();
     }
@@ -77,12 +81,13 @@ pub fn file_sites(path: &Path) -> Result<Arc<FileSites>, NotFound> {
         .is_none_or(|modified: SystemTime| modified.checked_add(RACY).is_none_or(|end: SystemTime| end > checked));
     if let Some(entry) = files().get_mut(path)
         && entry.content == content
+        && entry.names == names
     {
         (entry.len, entry.modified, entry.racy) = (len, modified, racy);
         return entry.sites.clone();
     }
     let shown: String = crate::diagnostics::shown_file(path);
     let sites: Result<Arc<FileSites>, NotFound> = FileSites::parse_file(&source, &shown).map(Arc::new);
-    files().insert(path.to_path_buf(), Entry { len, modified, racy, content, sites: sites.clone() });
+    files().insert(path.to_path_buf(), Entry { len, modified, racy, content, names, sites: sites.clone() });
     sites
 }

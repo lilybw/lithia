@@ -107,13 +107,14 @@ fn supers(depth: usize) -> TokenStream {
 /// What a sub-node of `role` holding `value` is in `view`: its handle in a view of handles, its value in the values'
 /// view (spec §3.3). A nested sub-graph, `Role::Graph`, without a layout of its own is held as a source node.
 pub(super) fn held(role: &Role, view: View, value: &TokenStream) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     match (view, role) {
         (View::Dto, _) => value.clone(),
-        (View::Own | View::Accessor, Role::Derived) => quote!(::lithia::DerivedNode<#value>),
-        (View::Own, Role::Accessor) | (View::Accessor, _) => quote!(::lithia::Accessor<#value>),
-        (View::Own, _) => quote!(::lithia::SourceNode<#value>),
-        (View::Setter, Role::Derived | Role::Accessor) => quote!(::lithia::Unsettable<#value>),
-        (View::Setter, _) => quote!(::lithia::Setter<#value>),
+        (View::Own | View::Accessor, Role::Derived) => quote!(#lithia::DerivedNode<#value>),
+        (View::Own, Role::Accessor) | (View::Accessor, _) => quote!(#lithia::Accessor<#value>),
+        (View::Own, _) => quote!(#lithia::SourceNode<#value>),
+        (View::Setter, Role::Derived | Role::Accessor) => quote!(#lithia::Unsettable<#value>),
+        (View::Setter, _) => quote!(#lithia::Setter<#value>),
     }
 }
 
@@ -245,6 +246,7 @@ pub(super) fn define(
     items: &mut TokenStream,
     impls: &mut TokenStream,
 ) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let Context { cfgs, attributes, .. }: &Context<'_> = context;
     let Tree { ident, chain, shown, depth }: &Tree<'_> = tree;
     let last: &String = chain.last().unwrap_or(&chain[0]);
@@ -319,7 +321,7 @@ pub(super) fn define(
             View::Dto => TokenStream::new(),
             View::Own | View::Accessor | View::Setter => quote! {
                 #[doc = "The host-node, the type's reserved sub-node: everything about the node itself."]
-                pub node: ::lithia::NodeOf<#view_ident>,
+                pub node: #lithia::NodeOf<#view_ident>,
             },
         };
         // The values' view holds only `pub` sub-nodes, a nested sub-graph's with all it holds (spec §4.3).
@@ -389,6 +391,7 @@ fn view_trait(
     cfgs: &TokenStream,
     hidden_attrs: &TokenStream,
 ) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let trait_ident: Ident = suffixed(ident, TRAIT_SUFFIX);
     let doc: String = format!(
         "What every view of `{name}` has, `{name}` itself, `{name}Accessor`, `{name}Setter` and `{name}Dto`: each \
@@ -420,7 +423,7 @@ fn view_trait(
         #cfgs
         #hidden_attrs
         #[allow(dead_code)]
-        pub trait #trait_ident: ::lithia::Views + ::lithia::Generated {
+        pub trait #trait_ident: #lithia::Views + #lithia::Generated {
             #(#members)*
         }
     }
@@ -428,8 +431,9 @@ fn view_trait(
 
 /// A sub-node's type, or the stand-in for one not written, which `node!` reports at the sub-node.
 fn untyped(ty: Option<&Type>) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     match ty {
         Some(ty) => ty.to_token_stream(),
-        None => quote!(::lithia::__private::Untyped),
+        None => quote!(#lithia::__private::Untyped),
     }
 }

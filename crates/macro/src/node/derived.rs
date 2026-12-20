@@ -51,6 +51,7 @@ struct Dependencies {
 
 /// Reads a closure's dependencies: plain identifiers and outputs' paths, each once (spec §4.1, §3.7 rule 7).
 fn dependencies(closure: &ExprClosure, paths: &[DepPath], plain: Option<&Vec<String>>) -> syn::Result<Dependencies> {
+    let lithia: TokenStream = crate::krate::lithia();
     let mut params: Vec<Ident> = Vec::new();
     let mut checks: Vec<TokenStream> = Vec::new();
     let mut names: HashSet<String> = HashSet::new();
@@ -79,11 +80,17 @@ fn dependencies(closure: &ExprClosure, paths: &[DepPath], plain: Option<&Vec<Str
     let mut handles: Vec<TokenStream> = params
         .iter()
         .filter(|param: &&Ident| plain.contains(&param.to_string()))
-        .map(|param: &Ident| quote_spanned!(param.span()=> ::lithia::__private::node_ref(&#param)))
+        .map(|param: &Ident| {
+            let lithia: TokenStream = crate::krate::lithia_at(param.span());
+            quote_spanned!(param.span()=> #lithia::__private::node_ref(&#param))
+        })
         .collect();
     for path in paths {
         let (handle, span): (TokenStream, Span) = path_handle(path);
-        handles.push(quote_spanned!(span=> ::lithia::__private::node_ref(&#handle)));
+        handles.push({
+            let lithia: TokenStream = crate::krate::lithia_at(span);
+            quote_spanned!(span=> #lithia::__private::node_ref(&#handle))
+        });
     }
     let count: usize = handles.len();
     // A renamed output, state or error is a handle of its own, which a `move` body may take over (spec §3.4,
@@ -104,7 +111,7 @@ fn dependencies(closure: &ExprClosure, paths: &[DepPath], plain: Option<&Vec<Str
     let renames: TokenStream =
         if names.is_empty() { TokenStream::new() } else { quote!(let (#(#names,)*) = (#(#values,)*);) };
     let tokens: TokenStream = quote! {
-        let __lithia_deps: [::lithia::__private::NodeHandle; #count] = [#(#handles),*];
+        let __lithia_deps: [#lithia::__private::NodeHandle; #count] = [#(#handles),*];
         #renames
     };
     Ok(Dependencies { params, checks, plain, tokens })
@@ -243,6 +250,7 @@ fn wrapped(
     chains: &Chains,
     probed: &TokenStream,
 ) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let Dependencies { checks, tokens: deps, .. }: &Dependencies = deps;
     let Some(key) = key else {
         return quote! {{
@@ -255,7 +263,7 @@ fn wrapped(
     let key_value: TokenStream = key.value();
     let key_ref: TokenStream = key.lookup();
     let body: TokenStream = lookup_or_create(
-        quote!(::lithia::__private::reclaim_derived(#key_ref, &__lithia_shape, &__lithia_deps, &__lithia_probes)),
+        quote!(#lithia::__private::reclaim_derived(#key_ref, &__lithia_shape, &__lithia_deps, &__lithia_probes)),
         quote!(derived),
         &chains.same,
         create,
@@ -285,6 +293,7 @@ fn sync_call(
     options: &TokenStream,
     target: &Target,
 ) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let rebind: TokenStream = by_reference(kept);
     let body_tokens: &TokenStream = &body.tokens;
     // The node's own type, `|…|: T`, is the closure's, so a body of another type is a mismatch at its value.
@@ -300,14 +309,14 @@ fn sync_call(
             let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
             quote! {
                 #tokens
-                let __lithia_host = ::lithia::__private::derived_host(
+                let __lithia_host = #lithia::__private::derived_host(
                     &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options, #decls,
                 );
                 #sub_graph
             }
         }
         None => quote! {
-            ::lithia::__private::derived(&__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options)
+            #lithia::__private::derived(&__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options)
         },
     }
 }
@@ -324,6 +333,7 @@ fn async_call(
     options: &TokenStream,
     target: &Target,
 ) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let unpacked: TokenStream = unpack(kept);
     let body_tokens: &TokenStream = &body.tokens;
     if body.generator {
@@ -334,12 +344,12 @@ fn async_call(
             (syn::ReturnType::Default, None) => quote!(_),
         };
         return quote! {
-            ::lithia::__private::derived_gen(
+            #lithia::__private::derived_gen(
                 &__LITHIA_SITE,
                 &__lithia_deps,
                 &__lithia_captured,
                 #init,
-                move |__lithia_y: ::lithia::__private::Yielder<#item>| {
+                move |__lithia_y: #lithia::__private::Yielder<#item>| {
                     let __lithia_caps = ::std::sync::Arc::clone(&__lithia_caps);
                     async move {
                         #unpacked
@@ -361,7 +371,7 @@ fn async_call(
         let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
         return quote! {
             #tokens
-            let __lithia_host = ::lithia::__private::derived_host_async(
+            let __lithia_host = #lithia::__private::derived_host_async(
                 &__LITHIA_SITE,
                 &__lithia_deps,
                 &__lithia_captured,
@@ -383,7 +393,7 @@ fn async_call(
     };
     let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
     quote! {
-        ::lithia::__private::derived_async(
+        #lithia::__private::derived_async(
             &__LITHIA_SITE,
             &__lithia_deps,
             &__lithia_captured,
