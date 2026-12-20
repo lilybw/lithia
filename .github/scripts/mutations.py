@@ -1357,7 +1357,25 @@ def run(mutation: Mutation, copy: Path, target: Path) -> str:
         path.write_text(original)
 
 
+def stale() -> list[str]:
+    """Each kept mutation whose code is not found exactly once in its file, or whose id repeats."""
+    seen: set[str] = set()
+    found: list[str] = []
+    for mutation in MUTATIONS:
+        count: int = (ROOT / mutation.file).read_text().count(mutation.old)
+        if count != 1 or mutation.id in seen:
+            found.append(f"{mutation.id}: found {count} times in {mutation.file}" if count != 1
+                         else f"{mutation.id}: the id repeats")
+        seen.add(mutation.id)
+    return found
+
+
 def main(argv: list[str]) -> int:
+    if "--check" in argv:
+        problems: list[str] = stale()
+        for problem in problems:
+            print(f"stale mutation {problem}")
+        return 1 if problems else 0
     if "--list" in argv:
         for mutation in MUTATIONS:
             print(f"{mutation.id}  {mutation.what}")
