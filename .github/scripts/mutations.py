@@ -388,8 +388,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P3", "A sub-node reader recovering from its parents' failure rerunning for a change of a sub-node it does not read",
         "crates/lithia/src/protocol/propagate.rs",
-        "            sub_nodes.map_or(version, |sub_nodes: &SubNodes| sub_nodes.stamp_for(index, version, ran_at)) > ran_at\n",
-        "            sub_nodes.map_or(version, |_: &SubNodes| version) > ran_at\n",
+        "            sub_nodes.map_or(changed, |sub_nodes: &SubNodes| sub_nodes.stamp_for(index, changed, ran_at)) > ran_at\n",
+        "            sub_nodes.map_or(changed, |_: &SubNodes| changed) > ran_at\n",
         "edge", "a_recovered_child_ignores_changes_to_sub_nodes_it_does_not_read",
     ),
     Mutation(
@@ -401,32 +401,70 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_change_of_one_sub_node_of_a_derived_node_does_not_wait_for_a_reader_of_another",
     ),
     Mutation(
-        "P5", "A node with sub-nodes never moving its status stamps, so no status or failure reaches their readers",
+        "P5", "A node never moving its state and error stamps, so no state or error reaches their readers",
         "crates/lithia/src/graph/sub_nodes.rs",
         "        if changed.is_empty() {\n            return Stamp::NONE;\n        }\n",
         "        if changed.is_empty() || !changed.is_empty() {\n            return Stamp::NONE;\n        }\n",
-        "edge", "readers_of_the_status_stamps_run_when_status_or_failure_changes",
+        "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
-        "P6", "A plain reader of a node with sub-nodes reading it unfiltered, so a told status reruns it",
+        "P6", "A reader of a node's value reading its state and error stamps too, so a told state or error reruns it",
         "crates/lithia/src/expand/create.rs",
-        "                (None, None) => read.versions.all(),\n",
-        "                (None, None) => read.versions.all().union(SubNodeSet::STATUS_STAMPS),\n",
-        "edge", "readers_of_the_status_stamps_run_when_status_or_failure_changes",
+        "            (None, Part::Value, None) => read.versions.all(),\n",
+        "            (None, Part::Value, None) => read.versions.all().union(SubNodeSet::STATE_AND_ERROR),\n",
+        "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
-        "P7", "A first poll's release not raised to the status it tells, so a failure reaches no status reader",
+        "P7", "A first poll's release not raised to the state it tells, so a failure reaches no reader of the state",
         "crates/lithia/src/protocol/lifecycle.rs",
         "                    record.carry = record.carry.max(own_stamp).max(told);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
         "                    record.carry = record.carry.max(own_stamp);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
-        "edge", "readers_of_the_status_stamps_run_when_status_or_failure_changes",
+        "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
-        "P8", "A suspended async run's pending not told, so a status reader never sees an async cell pending",
+        "P8", "A suspended async run's pending not told, so a reader of the state never sees an async cell pending",
         "crates/lithia/src/protocol/lifecycle.rs",
         "    let told: Stamp = header.tell(|| !matches!(outcome, Outcome::Ended | Outcome::Panicked(_)));\n",
         "    let told: Stamp = header.tell(|| false);\n",
-        "edge", "a_reader_of_status_sees_an_async_cell_pending_then_ready",
+        "edge", "a_reader_of_the_state_sees_an_async_cell_pending_then_ready",
+    ),
+    Mutation(
+        "P9", "The state and error told, as read without the lock, leaving the error out, so a kind told with an "
+        "error is found told already with none (spec §7.6)",
+        "crates/lithia/src/graph/sub_nodes.rs",
+        "        u32::from(self.kind) | if self.error.is_some() { Told::ERRORED } else { 0 }\n",
+        "        u32::from(self.kind)\n",
+        "lib", "a_state_told_already_is_told_again_only_where_an_error_may_differ",
+    ),
+    Mutation(
+        "P10", "A run's start clearing the error, so a node rerunning after a failure is `Pending` with none (spec §3.4)",
+        "crates/lithia/src/graph/header.rs",
+        "    pub(crate) fn begin_run(&self) {\n        self.transition(phase::PENDING, phase::FAILED);\n",
+        "    pub(crate) fn begin_run(&self) {\n        self.transition(phase::PENDING, phase::FAILED);\n        self.succeed(0);\n",
+        "edge", "the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success",
+    ),
+    Mutation(
+        "P11", "An item ending `Pending` but keeping the error, so an equal item after a failure clears none (spec §3.4)",
+        "crates/lithia/src/graph/node.rs",
+        "        if let Commit::Item(_) = commit {\n            header.succeed(phase::PENDING);\n        }\n        if equal {",
+        "        if let Commit::Item(_) = commit {\n            header.clear_bits(phase::PENDING);\n        }\n        if equal {",
+        "edge", "an_equal_item_and_a_write_are_successes_that_clear_the_error",
+    ),
+    Mutation(
+        "P12", "A dependency on a node's state reading its value, so its reader reruns for each change of the value "
+        "(spec §7.6)",
+        "crates/lithia/src/expand/create.rs",
+        "            (None, Part::State, _) => SubNode::STATE.into(),\n",
+        "            (None, Part::State, _) => read.versions.all(),\n",
+        "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
+    ),
+    Mutation(
+        "P13", "A node without sub-nodes of its own given no state and error stamps, so a reader of its state reads it "
+        "whole (spec §7.6)",
+        "crates/lithia/src/expand/create.rs",
+        "    let versions: Option<Arc<SubNodeStamps>> = Some(versions);\n",
+        "    let versions: Option<Arc<SubNodeStamps>> = value_count.map(|_: u8| versions);\n",
+        "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
     ),
     Mutation(
         "N1", "A value in parentheses passed on with them, so `unused_parens` fires in the caller's code",
@@ -989,8 +1027,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E2", "A write to a host-node's own value is a run that supersedes its body",
         "crates/lithia/src/graph/node.rs",
-        "            if !host {\n                // A write is a run whose only item is the new value.",
-        "            if true {\n                // A write is a run whose only item is the new value.",
+        "            if !host {\n                // A write is a run whose only item is the new value: a success",
+        "            if true {\n                // A write is a run whose only item is the new value: a success",
         "edge", "a_write_to_a_feeds_own_value_never_stops_it",
     ),
     Mutation(

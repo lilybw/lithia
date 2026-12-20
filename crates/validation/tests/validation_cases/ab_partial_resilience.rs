@@ -3,7 +3,7 @@
 
 //! Case AB: `resilience: PARTIAL` fails only when every parent has failed (spec §9.2).
 
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 
 #[lithia::test]
 async fn case_ab_partial_resilience() {
@@ -15,8 +15,8 @@ async fn case_ab_partial_resilience() {
     lithia::flush().await;
     a.set(0); // one parent fails
     lithia::flush().await;
-    assert!(matches!(lithia::status(&sum), Status::Ready));
+    assert!(sum.node.state().get() == State::Ready);
     b.set(0); // now every parent has
     lithia::flush().await;
-    assert!(matches!(lithia::status(&sum), Status::Failed(_)));
+    assert!(sum.node.state().get() == State::Failed);
 }

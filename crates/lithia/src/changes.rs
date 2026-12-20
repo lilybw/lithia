@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The `changes()` stream (spec §3.6, §10.5).
+//! The `changes()` stream of a node's values, and of its state or its error (spec §3.4, §3.6, §10.5).
 
 use std::future::poll_fn;
 use std::pin::Pin;
@@ -12,8 +12,11 @@ use futures_core::Stream;
 use futures_core::stream::FusedStream;
 use tokio_stream::wrappers::WatchStream;
 
-use crate::graph::node::{ChangeSender, ChangeSeq, Header, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef};
+use crate::access::sub_nodes::SubNode;
+use crate::graph::ids::Stamp;
+use crate::graph::node::{ChangeSender, ChangeSeq, Header, NodeRef, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef};
 use crate::graph::outputs::OutputCell;
+use crate::handles::{NodeHandle, Part};
 use crate::place::Place;
 use crate::sync::AtomicBool;
 use crate::{NodeValue, Ref};
@@ -25,28 +28,73 @@ pub struct Changes<K: NodeValue> {
     inner: Option<WatchStream<ChangeSeq>>,
 }
 
-/// What a stream watches: a node's own value, or an output of a host-node (spec §3.7 rule 1).
+/// What a stream watches: a node's own value, an output of a host-node (spec §3.7 rule 1), or a node's state or
+/// error, as its children are told them (spec §3.4).
 enum Watched<K: NodeValue> {
     Node(WeakTypedNodeRef<K>),
     Output(WeakNodeRef, std::sync::Weak<OutputCell<K>>),
+    Told(Told<K>),
+}
+
+/// A node's state or error, watched: read by `read` of the node and the output named, and changed whenever the stamp
+/// of `part` moves; the stamp last yielded, if any.
+struct Told<K> {
+    node: WeakNodeRef,
+    output: Option<u32>,
+    part: Part,
+    read: fn(&NodeHandle) -> Ref<K>,
+    last: Option<Stamp>,
+}
+
+/// What a wake of a stream finds: a value to yield, nothing new for it, or its end.
+enum Found<K> {
+    Value(Ref<K>),
+    Same,
+    End,
 }
 
 impl<K: NodeValue> Watched<K> {
-    /// The current value, unless the node is gone or a ghost.
-    fn value(&self) -> Option<Ref<K>> {
-        match self {
+    /// What the stream yields now: the current value, unless the node is gone or a ghost; for a state or error,
+    /// only a change of it, and the ghost's state once.
+    fn value(&mut self) -> Found<K> {
+        let found: Option<Ref<K>> = match self {
             Watched::Node(node) => node
                 .upgrade()
                 .filter(|node: &TypedNodeRef<K>| !node.header.is_ghost())
                 .and_then(|node: TypedNodeRef<K>| node.value.load()),
-            Watched::Output(host, cell) => {
-                let host: crate::graph::node::NodeRef = host.upgrade()?;
+            Watched::Output(host, cell) => (|| -> Option<Ref<K>> {
+                let host: NodeRef = host.upgrade()?;
                 if host.header().is_ghost() {
                     return None;
                 }
                 cell.upgrade()?.value.load()
-            }
+            })(),
+            Watched::Told(told) => return told.value(),
+        };
+        found.map_or(Found::End, Found::Value)
+    }
+
+    /// The node watched, if it lives.
+    fn node(&self) -> Option<NodeRef> {
+        match self {
+            Watched::Node(node) => node.upgrade().map(|node: TypedNodeRef<K>| -> NodeRef { node }),
+            Watched::Output(host, _) => host.upgrade(),
+            Watched::Told(told) => told.node.upgrade(),
         }
+    }
+}
+
+impl<K: NodeValue> Told<K> {
+    fn value(&mut self) -> Found<K> {
+        let Some(node) = self.node.upgrade() else { return Found::End };
+        let stamp: SubNode = if self.part == Part::Error { SubNode::ERROR } else { SubNode::STATE };
+        let now: Stamp = node.header().sub_node_stamps().map_or(Stamp::NONE, |versions| versions.newest(stamp.into()));
+        if self.last == Some(now) {
+            // Its disposal told the state alone; a stream of the error ends with it.
+            return if node.header().is_ghost() { Found::End } else { Found::Same };
+        }
+        self.last = Some(now);
+        Found::Value((self.read)(&NodeHandle(node, self.output, self.part)))
     }
 }
 
@@ -86,6 +134,19 @@ impl<K: NodeValue> Changes<K> {
         Changes { watched, inner: receiver.map(WatchStream::new) }
     }
 
+    /// A stream of the state or the error of `handle`'s node, as `read` reads it, current first (spec §3.4).
+    pub(crate) fn told(handle: &NodeHandle, read: fn(&NodeHandle) -> Ref<K>) -> Changes<K> {
+        let header: &Header = handle.0.header();
+        let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
+            header.sub_node_stamps().filter(|_| !header.is_ghost()).map(|versions| {
+                let mut slot: crate::sync::MutexGuard<'_, Option<ChangeSender>> = versions.watchers.lock();
+                slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()
+            });
+        let told: Told<K> =
+            Told { node: std::sync::Arc::downgrade(&handle.0), output: handle.1, part: handle.2, read, last: None };
+        Changes { watched: Watched::Told(told), inner: receiver.map(WatchStream::new) }
+    }
+
     /// Next value, or `None` once the node is freed or disposed.
     pub async fn next(&mut self) -> Option<Ref<K>> {
         poll_fn(|cx: &mut Context<'_>| Pin::new(&mut *self).poll_next(cx)).await
@@ -97,21 +158,25 @@ impl<K: NodeValue> Stream for Changes<K> {
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this: &mut Changes<K> = self.get_mut();
-        let Some(inner) = this.inner.as_mut() else {
-            return Poll::Ready(None);
-        };
-        match Pin::new(inner).poll_next(cx) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(None) => {
-                this.inner = None;
-                Poll::Ready(None)
-            }
-            Poll::Ready(Some(_)) => {
-                let value: Option<Ref<K>> = this.watched.value();
-                if value.is_none() {
+        loop {
+            let Some(inner) = this.inner.as_mut() else {
+                return Poll::Ready(None);
+            };
+            match Pin::new(inner).poll_next(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(None) => {
                     this.inner = None;
+                    return Poll::Ready(None);
                 }
-                Poll::Ready(value)
+                Poll::Ready(Some(_)) => match this.watched.value() {
+                    Found::Value(value) => return Poll::Ready(Some(value)),
+                    // A change of what another stream of its channel watches: it waits for the next.
+                    Found::Same => {}
+                    Found::End => {
+                        this.inner = None;
+                        return Poll::Ready(None);
+                    }
+                },
             }
         }
     }
@@ -127,19 +192,10 @@ impl<K: NodeValue> FusedStream for Changes<K> {
 impl<K: NodeValue> Drop for Changes<K> {
     fn drop(&mut self) {
         // The last stream of a memo may leave it unread (spec §12).
-        if self.inner.take().is_some() {
-            match &self.watched {
-                Watched::Node(node) => {
-                    if let Some(node) = node.upgrade() {
-                        crate::lifetime::support::check_unread(&node.header);
-                    }
-                }
-                Watched::Output(host, _) => {
-                    if let Some(host) = host.upgrade() {
-                        crate::lifetime::support::check_unread(host.header());
-                    }
-                }
-            }
+        if self.inner.take().is_some()
+            && let Some(node) = self.watched.node()
+        {
+            crate::lifetime::support::check_unread(node.header());
         }
     }
 }

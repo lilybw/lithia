@@ -118,7 +118,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
 /// Releases unreleased records unchanged and closes their tokens; `sched` is the node's, locked.
 pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList, work: &mut Work) {
     let mut released: usize = 0;
-    // A node with sub-nodes tells a changed status through the releases (spec §7.6, Status stamps).
+    // A node tells a changed state or error through the releases (spec §7.6, State and error stamps).
     let told: Stamp = node.header().tell(|| false);
     for mut record in served {
         if !record.released {
@@ -189,8 +189,8 @@ pub(crate) fn after_poll(
         }
     }
     let first: bool = !shared.first_done();
-    // A node with sub-nodes tells a changed status with its release, or through child epochs after its
-    // first poll; a run's passing `Pending` is no status unless the poll leaves the run suspended.
+    // A node tells a changed state or error with its release, or through child epochs after its first poll;
+    // a run's passing `Pending` is no state unless the poll leaves the run suspended.
     let told: Stamp = header.tell(|| !matches!(outcome, Outcome::Ended | Outcome::Panicked(_)));
     // A run that fails after releasing its epochs tells its children through child epochs (spec §9.2).
     let tells: bool = (failed || told.is_some()) && !first;
@@ -330,9 +330,9 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
             sched.releasing = true;
         }
         // As in `finalize`: `commit` cleared it already unless the run published nothing, and only a
-        // run start, under this lock, sets it (spec §7.3).
+        // run start, under this lock, sets it; a run's end is a success, which clears the error (spec §3.4, §7.3).
         if header.phase() & phase::PENDING != 0 {
-            header.clear_bits(phase::PENDING);
+            header.succeed(phase::PENDING);
         }
         let follow_up: bool =
             !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
@@ -448,9 +448,9 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
             }
             address_releases(sched, &mut work, released);
             // `commit` cleared it already unless the run published nothing; only a run start, under
-            // this lock, sets it, so it is tested first (spec §7.3).
+            // this lock, sets it, so it is tested first. A run's end is a success, which clears the error (spec §3.4, §7.3).
             if header.phase() & phase::PENDING != 0 {
-                header.clear_bits(phase::PENDING);
+                header.succeed(phase::PENDING);
             }
             let follow_up: bool =
                 !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());

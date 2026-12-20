@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedNode, Generated, Readable, Site, SourceNode, Status, SubGraph, node};
+use lithia::{DerivedNode, ErrorReader, Generated, Site, SourceNode, SubGraph, node};
 
 /// A sub-graph's `Generated` constants, read through its value.
 #[derive(Debug, PartialEq, Eq)]
@@ -162,11 +162,11 @@ async fn sub_graphs_without_a_site_of_their_own_fall_back() {
     assert_eq!(seen.lock().expect("unpoisoned").first(), Some(&"SubGraphsWithoutASiteOfTheirOwnFallBackInner"));
 }
 
-/// The site a node's failure carries, once its body has panicked.
-fn failed_at(node: &impl Readable) -> Site {
-    match lithia::status(node) {
-        Status::Failed(failure) => failure.site,
-        other => panic!("the body panicked, yet the node is {other:?}"),
+/// The site a node's failure carries, once its body has panicked: its error's.
+fn failed_at(error: ErrorReader) -> Site {
+    match &*error.get() {
+        Some(failure) => failure.site,
+        None => panic!("the body panicked, yet the node holds no error"),
     }
 }
 
@@ -205,18 +205,18 @@ async fn every_site_carries_its_name_and_node_path() {
     let written: DerivedNode<u32> = failing!(n);
     lithia::flush().await;
 
-    assert_eq!(named(&failed_at(&rect)), (rect.name(), rect.path()));
+    assert_eq!(named(&failed_at(rect.node.error())), (rect.name(), rect.path()));
     assert_eq!(rect.path(), format!("{module}::{item}@rect"));
-    assert_eq!(named(&failed_at(&parts.split)), (parts.split.name(), parts.split.path()));
+    assert_eq!(named(&failed_at(parts.split.node.error())), (parts.split.name(), parts.split.path()));
     let area: (String, String) = (format!("{}Area", parts.name()), format!("{}.area", parts.path()));
-    assert_eq!(named(&failed_at(&parts.area)), (&*area.0, &*area.1));
+    assert_eq!(named(&failed_at(parts.area.node.error())), (&*area.0, &*area.1));
     assert_eq!(area.0, "EverySiteCarriesItsNameAndNodePathPartsArea");
     let leaf: (String, String) = (format!("{}Leaf", parts.name()), format!("{}.leaf", parts.path()));
-    assert_eq!(named(&failed_at(&parts.leaf)), (&*leaf.0, &*leaf.1));
-    let (probe_at, unbound_at): (Site, Site) = (failed_at(&probe), failed_at(&unbound));
+    assert_eq!(named(&failed_at(parts.leaf.node.error())), (&*leaf.0, &*leaf.1));
+    let (probe_at, unbound_at): (Site, Site) = (failed_at(probe.node.error()), failed_at(unbound.node.error()));
     assert_eq!(named(&probe_at), ("EverySiteCarriesItsNameAndNodePathProbe", &*format!("{module}::{item}@probe")));
     assert_eq!(named(&unbound_at), ("EverySiteCarriesItsNameAndNodePathNode1", &*format!("{module}::{item}@1")));
-    let fallback: Site = failed_at(&written);
+    let fallback: Site = failed_at(written.node.error());
     assert!(fallback.name.starts_with("NodeL"), "{}", fallback.name);
     // The fallback has no item: `@` and the position its name holds, `@L12C5` for `NodeL12C5`.
     assert_eq!(fallback.path, format!("{module}@{}", &fallback.name[4..]));

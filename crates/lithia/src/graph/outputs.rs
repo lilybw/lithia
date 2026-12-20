@@ -179,6 +179,8 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     fn notify(&self);
     /// Whether the output has been emitted.
     fn is_emitted(&self) -> bool;
+    /// The output's own identity (spec §5.1).
+    fn id(&self) -> crate::graph::ids::NodeId;
     /// Ends the output's streams and drops its value off the protocol, as its host-node's disposal does.
     fn release(&self, drop_value: bool, runtime: Option<&Handle>);
 }
@@ -223,6 +225,10 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
 
     fn is_emitted(&self) -> bool {
         self.emitted()
+    }
+
+    fn id(&self) -> crate::graph::ids::NodeId {
+        self.id
     }
 
     fn release(&self, drop_value: bool, runtime: Option<&Handle>) {

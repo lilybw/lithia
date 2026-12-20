@@ -3,7 +3,7 @@
 
 //! Case BB: an effect owned by a struct field through `.scoped()` (spec §10.2).
 
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 
 use crate::common::bump;
 
@@ -45,7 +45,7 @@ async fn case_bb_a_scoped_field() {
     count.set(3);
     lithia::flush().await;
     assert_eq!(*runs.get(), 4); // the clone keeps it running
-    assert!(matches!(lithia::status(&kept), Status::Ready), "no ghost");
+    assert!(kept.node.state().get() == State::Ready, "no ghost");
     drop(kept);
     assert_eq!(lithia::test::live_nodes().await, base);
 }

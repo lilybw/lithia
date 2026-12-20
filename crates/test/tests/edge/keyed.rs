@@ -243,7 +243,7 @@ async fn one_site_with_two_value_types_never_mixes_them() {
     let (number_value, text_value): (Ref<u32>, Ref<String>) = (number.get(), text.get());
     rerun.set(1);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&pair), lithia::Status::Ready));
+    assert!(pair.node.state().get() == lithia::State::Ready);
     let (again_number, again_text): (SourceNode<u32>, SourceNode<String>) = (*pair.get()).clone().expect("pair");
     assert!(Ref::ptr_eq(&number_value, &again_number.get()));
     assert!(Ref::ptr_eq(&text_value, &again_text.get()));

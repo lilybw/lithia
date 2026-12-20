@@ -15,12 +15,47 @@ use crate::captures::{Matches, Select, TRACING_MACROS, TracingPart, tracing_part
 pub(super) struct DerefReads {
     /// The names the input list brings into the body: plain dependencies and renamed sub-nodes.
     names: HashSet<String>,
-    /// The sub-nodes read through their host-node's name, as `b.c`.
+    /// The paths read through a handle's name, keyed as written: an output's, `b.c`, or a node's state or error,
+    /// `b.node.state()` and `b.c.node.error()`; each with its handle's name.
     paths: HashSet<(String, String)>,
     /// The names the body binds, by scope; each shadows a dependency of its name.
     scopes: Vec<HashSet<String>>,
     /// How many reads were dereferenced so far.
     rewritten: usize,
+}
+
+/// A dependency path's handle as the body writes it, and its key as `DepPath::key` gives it: `b.c`, `b.node.state()`
+/// or `b.c.node.error()` (spec §3.4, §3.7 rule 7).
+fn path_key(expr: &Expr) -> Option<(&Ident, String)> {
+    /// A handle's name, `b`, or an output's path, `b.c`.
+    fn output(expr: &Expr) -> Option<(&Ident, Option<String>)> {
+        match ungrouped(expr) {
+            Expr::Path(path) => Some((single_name(path)?, None)),
+            Expr::Field(field) => {
+                let (Expr::Path(path), syn::Member::Named(member)) = (ungrouped(&field.base), &field.member) else {
+                    return None;
+                };
+                Some((single_name(path)?, Some(member.to_string())))
+            }
+            _ => None,
+        }
+    }
+    match expr {
+        Expr::Field(_) => match output(expr)? {
+            (base, Some(member)) => Some((base, format!("{base}.{member}"))),
+            (_, None) => None,
+        },
+        Expr::MethodCall(call) if call.args.is_empty() && (call.method == "state" || call.method == "error") => {
+            let Expr::Field(node) = ungrouped(&call.receiver) else { return None };
+            if !matches!(&node.member, syn::Member::Named(member) if member == "node") {
+                return None;
+            }
+            let (base, member): (&Ident, Option<String>) = output(&node.base)?;
+            let field: String = member.map(|member: String| format!(".{member}")).unwrap_or_default();
+            Some((base, format!("{base}{field}.node.{}()", call.method)))
+        }
+        _ => None,
+    }
 }
 
 impl DerefReads {
@@ -34,7 +69,7 @@ impl DerefReads {
                     names.insert(rename.to_string());
                 }
                 None => {
-                    read_paths.insert((path.base.to_string(), path.field.to_string()));
+                    read_paths.insert((path.base.to_string(), path.key()));
                 }
             }
         }
@@ -98,15 +133,10 @@ impl DerefReads {
                 let name: &Ident = single_name(path)?;
                 (self.names.contains(&name.to_string()) && !self.bound(&name.to_string())).then(|| name.span())
             }
-            Expr::Field(field) => {
-                let (Expr::Path(path), syn::Member::Named(member)) = (ungrouped(&field.base), &field.member) else {
-                    return None;
-                };
-                let base: &Ident = single_name(path)?;
-                let key: (String, String) = (base.to_string(), member.to_string());
-                (self.paths.contains(&key) && !self.bound(&key.0)).then(|| base.span())
+            receiver => {
+                let (base, key): (&Ident, String) = path_key(receiver)?;
+                (self.paths.contains(&(base.to_string(), key)) && !self.bound(&base.to_string())).then(|| base.span())
             }
-            _ => None,
         }
     }
 

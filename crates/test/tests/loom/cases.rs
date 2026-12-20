@@ -422,13 +422,13 @@ fn case_e_failure_follows_a_failing_parent() {
             scope.flush();
             scope.batch(|| n.set(0));
             scope.flush();
-            assert!(matches!(lithia::status(&inv), Status::Failed(_)));
-            assert!(matches!(lithia::status(&strict), Status::Failed(_)));
-            assert!(matches!(lithia::status(&lenient), Status::Ready));
+            assert!(inv.node.state().get() == State::Failed);
+            assert!(strict.node.state().get() == State::Failed);
+            assert!(lenient.node.state().get() == State::Ready);
             scope.batch(|| n.set(4));
             scope.flush();
             assert_eq!((*inv.get(), *strict.get()), (25, 26));
-            assert!(matches!(lithia::status(&strict), Status::Ready));
+            assert!(strict.node.state().get() == State::Ready);
         });
     });
 }
@@ -504,7 +504,7 @@ fn case_g_a_write_stops_an_async_source() {
             scope.batch(|| slow.set(2));
             scope.settle(&slow);
             assert_eq!((*slow.get(), *copy.get()), (2, 2));
-            assert!(matches!(lithia::status(&slow), Status::Ready));
+            assert!(slow.node.state().get() == State::Ready);
             assert!(model::quiet(&slow));
         });
     });

@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 use tokio::sync::oneshot;
 
 #[lithia::test]
@@ -24,7 +24,7 @@ async fn case_l_yield() {
     });
     lithia::flush().await; // runs until the body waits on the gate
     assert_eq!(status.get().as_str(), "loading"); // the first yield published
-    assert!(matches!(lithia::status(&status), Status::Ready)); // Ready, though the run continues
+    assert!(status.node.state().get() == State::Ready); // Ready, though the run continues
     tx.send(()).unwrap();
     lithia::test::settled(&status).await;
     assert_eq!(status.get().as_str(), "done: a");

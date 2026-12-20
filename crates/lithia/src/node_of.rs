@@ -1,16 +1,18 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! A handle's reserved sub-node `node`: the node it stands for, with its site and own value (spec §3.3).
+//! A handle's reserved sub-node `node`: the node it stands for, with its state, error, site and own value
+//! (spec §3.3, §3.4).
 
 use std::fmt;
 
 use crate::handles::{Accessor, DerivedNode, HandleCount, Readable, SourceNode, Writable};
 use crate::place::Place;
+use crate::readers::{ErrorReader, StateReader};
 use crate::{NodeValue, Ref, Site};
 
 /// The node a handle of type `T` stands for, its reserved sub-node `node`: a host-node's for a sub-graph.
-/// `let count: SourceNode<u32> = node!(3); count.node.set(4); assert_eq!(*count.node.get(), 4);`
+/// `let count: SourceNode<u32> = node!(3); assert_eq!(count.node.state().get(), State::Ready);`
 pub struct NodeOf<T: HasNode> {
     pub(crate) inner: T::Inner,
 }
@@ -77,6 +79,20 @@ impl<K: NodeValue, T: HasNode<Inner = Leaf<K>>> NodeOf<T> {
 macro_rules! leaf_reads {
     ($($ty:ident),+) => {$(
         impl<K: NodeValue> NodeOf<$ty<K>> {
+            /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
+            /// `node!(|count.node.state() as state| *state.get() == State::Pending)`
+            #[must_use = "a reader dropped at once anchors and lets go of the node for nothing"]
+            pub fn state(&self) -> StateReader {
+                StateReader::of(&self.inner.place.handle())
+            }
+
+            /// The node's error, its latest failure until its next success, as a reader as `state()` gives.
+            /// `if let Some(failure) = &*count.node.error().get() { eprintln!("{failure}"); }`
+            #[must_use = "a reader dropped at once anchors and lets go of the node for nothing"]
+            pub fn error(&self) -> ErrorReader {
+                ErrorReader::of(&self.inner.place.handle())
+            }
+
             /// Where the node was created; an output's is its host-node's (spec §4.3).
             /// `eprintln!("made at {}", count.node.site());`
             pub fn site(&self) -> &'static Site {
@@ -109,6 +125,18 @@ impl<T: HasNode> NodeOf<T>
 where
     T::Inner: Readable,
 {
+    /// The host-node's state, as a reader that reruns a child only when it changes (spec §3.4).
+    #[must_use = "a reader dropped at once anchors and lets go of the node for nothing"]
+    pub fn state(&self) -> StateReader {
+        StateReader::of(&Readable::__lithia_node(&self.inner))
+    }
+
+    /// The host-node's error, its latest failure until its next success, as a reader (spec §3.4).
+    #[must_use = "a reader dropped at once anchors and lets go of the node for nothing"]
+    pub fn error(&self) -> ErrorReader {
+        ErrorReader::of(&Readable::__lithia_node(&self.inner))
+    }
+
     /// Where the host-node was created (spec §4.3).
     pub fn site(&self) -> &'static Site {
         Readable::__lithia_node(&self.inner).0.header().site

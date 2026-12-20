@@ -6,7 +6,7 @@
 
 use std::sync::LazyLock;
 
-use lithia::{Status, node};
+use lithia::{State, node};
 use tokio::sync::Notify;
 
 /// Holds the async body of Case CA until the case has seen its outputs pending.
@@ -18,16 +18,16 @@ async fn case_ca_a_source_body_runs_at_creation() {
         emit { a: 3, b: 4 };
     });
     assert_eq!((*source.a.get(), *source.b.get(), *source.c.get()), (3, 4, 9));
-    assert!(matches!(lithia::status(&source.a), Status::Ready));
-    assert!(matches!(lithia::status(&source.c), Status::Pending)); // never emitted
+    assert!(source.a.node.state().get() == State::Ready);
+    assert!(source.c.node.state().get() == State::Pending); // never emitted
     let later = node!((x { init: 1u32 }) async {
         GATE.notified().await;
         emit { x: 2 };
     });
     assert_eq!(*later.x.get(), 1);
-    assert!(matches!(lithia::status(&later.x), Status::Pending));
+    assert!(later.x.node.state().get() == State::Pending);
     GATE.notify_one();
     lithia::test::settled(&later.x).await;
     assert_eq!(*later.x.get(), 2);
-    assert!(matches!(lithia::status(&later.x), Status::Ready));
+    assert!(later.x.node.state().get() == State::Ready);
 }

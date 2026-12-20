@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use lithia::{Changes, DerivedNode, SourceNode, Status, node};
+use lithia::{Changes, DerivedNode, SourceNode, State, node};
 
 /// A value that counts its drops; every two compare equal.
 struct Counted(Arc<AtomicUsize>);
@@ -50,7 +50,7 @@ async fn children_of_a_masked_ghost_keep_working() {
     lithia::flush().await;
     lithia::dispose(&frozen);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&child), Status::Ready));
+    assert!(child.node.state().get() == State::Ready);
     k.set(10);
     lithia::flush().await;
     assert_eq!(*child.get(), 15);
@@ -63,7 +63,7 @@ async fn children_of_a_masked_ghost_keep_working() {
     assert_eq!((*child.get(), *late.get()), (7, 10));
     // With only the ghost for a parent, it is disposed at once, as disposal would have done.
     let orphan: DerivedNode<i32> = node!(|frozen| *frozen.get());
-    assert!(matches!(lithia::status(&orphan), Status::Ghost));
+    assert!(orphan.node.state().get() == State::Ghost);
     lithia::flush().await;
     assert!(orphan.try_get().is_err());
 }
@@ -77,26 +77,28 @@ async fn a_failing_ghost_fails_non_resilient_children() {
     lithia::flush().await;
     lithia::dispose(&doomed);
     lithia::flush().await;
-    match lithia::status(&strict) {
-        Status::Failed(failure) => {
+    assert_eq!(strict.node.state().get(), State::Failed);
+    match &*strict.node.error().get() {
+        Some(failure) => {
             assert_eq!(failure.message, "parent failed");
             assert_eq!(failure.causes.len(), 1);
             assert_eq!(failure.causes[0].message, "parent disposed");
         }
-        other => panic!("expected Failed, got {other:?}"),
+        None => panic!("a failed node holds its failure"),
     }
-    assert!(matches!(lithia::status(&lenient), Status::Ready), "the body never reads the ghost");
+    assert!(lenient.node.state().get() == State::Ready, "the body never reads the ghost");
     // New children behave as the surviving ones do.
     let late_strict: DerivedNode<i32> = node!(|doomed, k| *k.get(), { resilience: NONE });
     let late_lenient: DerivedNode<i32> = node!(|doomed, k| *k.get());
     let late_reader: DerivedNode<i32> = node!(|doomed, k| *doomed.get() + *k.get());
     lithia::flush().await;
-    match lithia::status(&late_strict) {
-        Status::Failed(failure) => assert_eq!(failure.causes[0].message, "parent disposed"),
-        other => panic!("expected Failed, got {other:?}"),
+    assert_eq!(late_strict.node.state().get(), State::Failed);
+    match &*late_strict.node.error().get() {
+        Some(failure) => assert_eq!(failure.causes[0].message, "parent disposed"),
+        None => panic!("a failed node holds its failure"),
     }
-    assert!(matches!(lithia::status(&late_lenient), Status::Ready));
-    assert!(matches!(lithia::status(&late_reader), Status::Failed(_)), "reading the ghost panics");
+    assert!(late_lenient.node.state().get() == State::Ready);
+    assert!(late_reader.node.state().get() == State::Failed, "reading the ghost panics");
 }
 
 #[lithia::test]
@@ -110,7 +112,7 @@ async fn live_nodes_counts_disposals_and_drops() {
     lithia::dispose(&root);
     lithia::dispose(&root);
     assert_eq!(lithia::test::live_nodes().await, base);
-    assert!(matches!(lithia::status(&b), Status::Ghost));
+    assert!(b.node.state().get() == State::Ghost);
     drop((a, b));
     assert_eq!(lithia::test::live_nodes().await, base);
 }
@@ -301,16 +303,16 @@ async fn disposal_ends_a_run_parked_on_a_future_that_never_wakes_it() {
 }
 
 #[lithia::test]
-async fn a_ghost_reports_the_status_its_disposed_option_names() {
+async fn a_ghost_reports_the_state_its_disposed_option_names() {
     let failing: SourceNode<u32> = node!(1);
     let masked: SourceNode<u32> = node!(2, { disposed: MASK });
     let pending: SourceNode<u32> = node!(3, { disposed: PEND });
     for node in [&failing, &masked, &pending] {
         lithia::dispose(node);
     }
-    assert!(matches!(lithia::status(&failing), Status::Ghost));
-    assert!(matches!(lithia::status(&masked), Status::Ready));
-    assert!(matches!(lithia::status(&pending), Status::Pending));
+    assert!(failing.node.state().get() == State::Ghost);
+    assert!(masked.node.state().get() == State::Ready);
+    assert!(pending.node.state().get() == State::Pending);
     assert_eq!((masked.try_set(4), pending.try_set(5)), (Err(lithia::Rejected(4)), Err(lithia::Rejected(5))));
     assert_eq!((*masked.get(), *pending.get()), (2, 3));
 }

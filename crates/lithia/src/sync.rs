@@ -221,14 +221,6 @@ impl<T> ArcCell<T> {
         return self.0.lock().clone();
     }
 
-    /// Replaces the value, returning the previous one.
-    pub(crate) fn swap(&self, value: Slot<T>) -> Slot<T> {
-        #[cfg(not(lithia_loom))]
-        return std::mem::replace(&mut *self.0.write(), value);
-        #[cfg(lithia_loom)]
-        return std::mem::replace(&mut *self.0.lock(), value);
-    }
-
     /// Calls `f` with the current value, borrowed, so no reference count changes.
     pub(crate) fn with<R>(&self, f: impl FnOnce(Option<&T>) -> R) -> R {
         #[cfg(not(lithia_loom))]
@@ -278,9 +270,12 @@ impl<T> ArcCell<T> {
         (previous, then())
     }
 
-    /// Replaces the value; the previous one drops here.
-    pub(crate) fn store(&self, value: Slot<T>) {
-        drop(self.swap(value));
+    /// Calls `f` with the slot under the cell's lock, so a change of it and what goes with it land together.
+    pub(crate) fn update<R>(&self, f: impl FnOnce(&mut Slot<T>) -> R) -> R {
+        #[cfg(not(lithia_loom))]
+        return f(&mut self.0.write());
+        #[cfg(lithia_loom)]
+        return f(&mut self.0.lock());
     }
 }
 

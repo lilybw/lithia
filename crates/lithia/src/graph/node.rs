@@ -262,8 +262,9 @@ impl<K: NodeValue> Node<K> {
                 (false, false, SubNodeSet::ALL)
             }
         };
+        // An item is a success, equal or not: it ends `Pending` and clears the error (spec §3.4).
         if let Commit::Item(_) = commit {
-            header.clear_bits(phase::PENDING);
+            header.succeed(phase::PENDING);
         }
         if equal {
             displaced.discarded = Some(next);
@@ -274,13 +275,13 @@ impl<K: NodeValue> Node<K> {
         let changed: SubNodeSet = if host { crate::graph::outputs::own_value() } else { changed };
         if let Commit::Write = commit {
             if !host {
-                // A write is a run whose only item is the new value.
+                // A write is a run whose only item is the new value: a success, which clears the error.
                 header.runs.advance(Ordering::SeqCst);
-                header.clear_pending_failed();
+                header.succeed(phase::PENDING | phase::FAILED);
             } else {
                 // A host-node's body carries its behaviour, so a write neither stops it nor clears its
-                // failure (spec §3.7 rule 4).
-                header.clear_bits(phase::PENDING);
+                // failure; it ends a pending host-node's `Pending`, an error with it (spec §3.4, §3.7 rule 4).
+                header.succeed(phase::PENDING);
             }
         }
         let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, changed));
@@ -357,7 +358,7 @@ impl<K: NodeValue> Node<K> {
             }
         }
         if let Commit::Item(_) = commit {
-            header.clear_bits(phase::PENDING);
+            header.succeed(phase::PENDING);
         }
         let stamp: Stamp = match own {
             Some(next) => {

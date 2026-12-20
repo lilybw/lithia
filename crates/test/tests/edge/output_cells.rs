@@ -144,6 +144,6 @@ async fn a_displaced_emit_whose_drop_panics_is_reported_not_raised() {
     )
     .await;
     assert!(reported.is_some(), "the panic is reported where the value drops");
-    assert!(matches!(lithia::status(&host.out), lithia::Status::Ready));
+    assert!(host.out.node.state().get() == lithia::State::Ready);
     assert!(!host.out.get().0);
 }

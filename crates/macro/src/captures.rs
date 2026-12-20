@@ -273,18 +273,8 @@ impl Captures {
                 if !callee_is_name {
                     self.expr(&call.func);
                 }
-                // `lithia::status(&name)` only reads its argument.
-                let status: bool = matches!(&*call.func, Expr::Path(path)
-                    if path.path.segments.last().is_some_and(|s: &syn::PathSegment| s.ident == "status")
-                        && path.path.segments.len() == 2
-                        && path.path.segments[0].ident == "lithia");
                 for arg in &call.args {
-                    match arg {
-                        Expr::Reference(reference) if status && reference.mutability.is_none() => {
-                            self.read_expr(&reference.expr)
-                        }
-                        _ => self.expr(arg),
-                    }
+                    self.expr(arg);
                 }
             }
             Expr::MethodCall(call) => {
@@ -1211,7 +1201,6 @@ mod tests {
                 ("d".into(), read.clone())
             ]
         );
-        assert_eq!(classes("lithia::status(&a)"), vec![("a".into(), read.clone())]);
         assert_eq!(
             classes("println!(\"{a} {}\", b.get())"),
             vec![("b".into(), read.clone()), ("a".into(), read.clone())]

@@ -25,7 +25,7 @@ use std::any::TypeId;
 use std::fmt::Debug;
 use std::hash::Hash;
 
-use lithia::{Accessor, DerivedNode, Generated, Readable, Ref, Setter, SourceNode, Status, Unsettable, Views, node};
+use lithia::{Accessor, DerivedNode, ErrorReader, Generated, Ref, Setter, SourceNode, State, Unsettable, Views, node};
 
 use shapes::rect::{self, SizeView};
 use shapes::{Counter, Pos, PosAccessor, PosDto, PosSetter, PosView, Rect, RectView, Till};
@@ -186,11 +186,11 @@ async fn a_named_types_trait_reaches_each_pub_sub_node_of_every_view() {
     assert_eq!((*w.get(), *size_w(&rect.accessor()).get(), *size_w(&dto)), (3, 3, 3));
 }
 
-/// The site a node's failure carries, once its body has panicked: its name and node path.
-fn failed_at(node: &impl Readable) -> (&'static str, &'static str) {
-    match lithia::status(node) {
-        Status::Failed(failure) => (failure.site.name, failure.site.path),
-        other => panic!("the body panicked, yet the node is {other:?}"),
+/// The site a node's failure carries, once its body has panicked, by its error: its name and node path.
+fn failed_at(error: ErrorReader) -> (&'static str, &'static str) {
+    match &*error.get() {
+        Some(failure) => (failure.site.name, failure.site.path),
+        None => panic!("the body panicked, yet the node holds no error"),
     }
 }
 
@@ -204,11 +204,11 @@ async fn a_named_sites_node_path_is_its_types() {
         (<runtime::Failing as Generated>::NAME, <runtime::Failing as Generated>::PATH),
         (held.inner.name(), held.inner.path()),
     ];
-    assert_eq!([failed_at(&failing), failed_at(&held.inner)], types);
+    assert_eq!([failed_at(failing.node.error()), failed_at(held.inner.node.error())], types);
     assert_eq!(types[1].0, "held::Inner");
     // A field's node takes its outer's name and node path with its field's, and a named leaf its type's name.
-    assert_eq!(failed_at(&held.x), ("HeldX", &*format!("{}.x", held.path())));
-    assert_eq!(failed_at(&leafy), ("Leafy", "named_types::runtime::failing@leafy"));
+    assert_eq!(failed_at(held.x.node.error()), ("HeldX", &*format!("{}.x", held.path())));
+    assert_eq!(failed_at(leafy.node.error()), ("Leafy", "named_types::runtime::failing@leafy"));
 }
 
 #[lithia::test]
@@ -219,7 +219,7 @@ async fn a_named_type_has_its_host_nodes_operations() {
     let host: &DerivedNode<u64> = till.host();
     let value: Ref<u64> = till.get();
     assert_eq!((*value, *host.get(), *till.coins.get(), *till.r#high.get()), (300, 300, 3, false));
-    assert!(matches!(lithia::status(&till), Status::Ready));
+    assert!(till.node.state().get() == State::Ready);
     // A dependency on the named sub-graph, its host-node, and on one of its outputs.
     let doubled: DerivedNode<u64> = node!(|till| *till.get() * 2);
     let coins: DerivedNode<u32> = node!(|till.coins as coins| *coins.get() + 1);
@@ -252,6 +252,11 @@ async fn a_named_types_node_is_its_host_node_in_the_views_that_read() {
     assert_eq!((*till.node.get(), *till.accessor().node.get()), (300, 300));
     assert_eq!(till.node.site(), till.accessor().node.site());
     assert_eq!(till.node.site().path, till.path());
+    // Its state and error are its host-node's, and depended on as any node's are.
+    assert_eq!((*till.node.state().get(), till.accessor().node.error().get().is_none()), (State::Ready, true));
+    let ready: DerivedNode<bool> = node!(|till.node.state() as state| *state.get() == State::Ready);
+    lithia::flush().await;
+    assert!(*ready.get());
     let counter: Counter = shapes::counter();
     // A source host-node's `node` writes it, in the type, as its `set` does.
     counter.node.set(());
@@ -458,8 +463,8 @@ async fn a_field_written_as_a_node_is_named_by_its_outer_and_its_field() {
     let probe: returned::Probe = returned::probe(&n);
     lithia::flush().await;
     let path: &str = "named_types::returned::probe@return";
-    assert_eq!(failed_at(&probe.x), ("ProbeX", &*format!("{path}.x")));
-    assert_eq!(failed_at(&probe.size.w), ("probe::SizeW", &*format!("{path}.size.w")));
+    assert_eq!(failed_at(probe.x.node.error()), ("ProbeX", &*format!("{path}.x")));
+    assert_eq!(failed_at(probe.size.w.node.error()), ("probe::SizeW", &*format!("{path}.size.w")));
 }
 
 #[lithia::test]

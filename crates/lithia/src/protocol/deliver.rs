@@ -130,14 +130,16 @@ fn deliver_framed(
     let seeds: bool = !(reflows.is_empty() && creations.is_empty() && reruns.is_empty() && refreshes.is_empty());
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Written = upgrade_writes(writes);
-    // A written node with sub-nodes tells a changed status with its release (spec §7.6, Status stamps).
-    // A plain source's status is `Ready` until its disposal, which tells it: its writes tell nothing and
-    // reach the readers of the sub-nodes they changed. Any other node's write tells, and reaches every child.
+    // A written node tells a changed state or error with its release (spec §7.6, State and error stamps). A plain
+    // source is `Ready`, with no error, until its disposal, which tells it: its writes tell nothing and reach the
+    // readers of the values they changed alone. Any other node's write tells, and reaches every child.
     for (node, stamp, sub_nodes) in writes.iter_mut() {
         let header: &Header = node.header();
         if header.kind != Kind::Source {
             *stamp = (*stamp).max(header.tell(|| true));
             *sub_nodes = SubNodeSet::ALL;
+        } else {
+            *sub_nodes = sub_nodes.intersection(SubNodeSet::VALUES);
         }
     }
     // Rare, so kept in a plain list; the live ones are held inline.

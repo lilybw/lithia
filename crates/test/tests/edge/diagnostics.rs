@@ -6,16 +6,13 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lithia::{Changes, DerivedNode, Site, SourceNode, Status, node};
+use lithia::{Changes, DerivedNode, ErrorReader, Failure, Site, SourceNode, State, node};
 use tracing::Level;
 
 use lithia_test::{Captured, events, find};
 
-fn site_of(status: Status) -> Option<Site> {
-    match status {
-        Status::Failed(failure) => Some(failure.site),
-        _ => None,
-    }
+fn site_of(error: ErrorReader) -> Option<Site> {
+    error.get().as_deref().map(|failure: &Failure| failure.site)
 }
 
 #[lithia::test]
@@ -29,7 +26,7 @@ async fn a_site_records_where_the_node_was_created() {
         0
     });
     lithia::flush().await;
-    let site: Site = site_of(lithia::status(&failing)).expect("the body panicked");
+    let site: Site = site_of(failing.node.error()).expect("the body panicked");
     assert!(site.file.ends_with("diagnostics.rs"), "{}", site.file);
     assert_eq!(site.line, line);
     assert!(site.module.ends_with("diagnostics"), "{}", site.module);
@@ -248,7 +245,7 @@ async fn a_panicking_subscriber_leaves_lithia_working() {
     let flushed: Result<(), tokio::time::error::Elapsed> =
         tokio::time::timeout(Duration::from_secs(2), lithia::flush()).await;
     assert!(flushed.is_ok(), "flush hung after the subscriber panicked");
-    assert!(matches!(lithia::status(&checked), Status::Failed(_)));
+    assert!(checked.node.state().get() == State::Failed);
     n.set(2);
     lithia::flush().await;
     assert_eq!(*checked.get(), 2);
@@ -296,7 +293,7 @@ async fn failures_and_sites_format_their_parts() {
     let failing: DerivedNode<u32> = node!(|root| if *root.get() == 0 { panic!("format-probe-7784") } else { 0 });
     let through: DerivedNode<u32> = node!(|failing| *failing.get(), { resilience: NONE });
     lithia::flush().await;
-    let Status::Failed(own) = lithia::status(&failing) else { panic!("the body panicked") };
+    let Some(own) = (*failing.node.error().get()).clone() else { panic!("the body panicked") };
     assert_eq!(own.to_string(), format!("{} ({})", own.message, own.site));
     assert!(
         own.to_string().contains("format-probe-7784") && own.to_string().contains(&format!("diagnostics.rs:{line}:"))
@@ -306,7 +303,7 @@ async fn failures_and_sites_format_their_parts() {
     assert!(site.contains("module: \"") && site.contains("failures_and_sites_format_their_parts"), "{site}");
     assert!(site.contains("name: \"FailuresAndSitesFormatTheirPartsFailing\", path: \""), "{site}");
     assert!(std::error::Error::source(&*own).is_none(), "its own panic has no cause");
-    let Status::Failed(caused) = lithia::status(&through) else { panic!("the child failed through its parent") };
+    let Some(caused) = (*through.node.error().get()).clone() else { panic!("the child failed through its parent") };
     let source: &dyn std::error::Error = std::error::Error::source(&*caused).expect("the parent's failure");
     assert_eq!(source.to_string(), own.to_string());
 }
@@ -319,7 +316,7 @@ async fn parent_failures_and_ghost_reads_report_at_debug() {
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
     let through: DerivedNode<u32> = node!(|failing| *failing.get(), { resilience: NONE });
     lithia::flush().await;
-    assert!(matches!(lithia::status(&through), Status::Failed(_)));
+    assert!(through.node.state().get() == State::Failed);
     let event: Option<Captured> =
         find(Level::DEBUG, &["node failed through its parents", "parent-probe-7785", &line], Duration::from_secs(2))
             .await;

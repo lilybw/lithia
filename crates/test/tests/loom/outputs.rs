@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Outputs: a reader settles on whole runs, writes to different outputs race as sub-nodes do, and a reader is
-//! told its host-node's last status (spec §3.7, §7.6).
+//! told its host-node's last state (spec §3.7, §7.6).
 
 use super::*;
 use loom::sync::atomic::AtomicUsize;
@@ -35,7 +35,7 @@ fn a_reader_of_two_outputs_settles_on_a_whole_run() {
                 loom::thread::yield_now();
             }
         }
-        assert!(matches!(lithia::status(&reader), Status::Ready));
+        assert!(reader.node.state().get() == State::Ready);
         assert_eq!(*reader.get(), (11, 11));
     });
 }
@@ -116,15 +116,15 @@ fn a_write_to_an_output_races_its_feeds_emits() {
         let last: i32 = *x.get();
         assert!(last == 2 || last == 3, "the body's last emit or the write, whichever committed later: {last}");
         assert_eq!(*reader.get(), last);
-        assert!(matches!(lithia::status(&x), Status::Ready));
+        assert!(x.node.state().get() == State::Ready);
         assert!(ended.load(Ordering::SeqCst), "the write stopped the body");
     });
 }
 
 /// Two writers race a failing and a recovering input of a host-node: whichever lands last, the reader
-/// of its output is told the status the node ends with, through the status stamps (spec §7.6).
+/// of its output's state is told the state the node ends with, through the state stamp (spec §7.6).
 #[test]
-fn a_reader_of_an_output_is_told_its_hosts_last_status() {
+fn a_reader_of_an_outputs_state_is_told_its_hosts_last_state() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (n, out, told): (SourceNode<i32>, DerivedNode<i32>, DerivedNode<bool>) = scope.batch(|| {
@@ -132,9 +132,9 @@ fn a_reader_of_an_output_is_told_its_hosts_last_status() {
             // An odd input divides by zero: the node fails, and recovers at the next even one.
             let b = node!(|n| (value) { emit { value: 1 / (*n.get() % 2 - 1) } });
             let out: DerivedNode<i32> = b.value.clone();
-            let told: DerivedNode<bool> = node!(|b.value| {
+            let told: DerivedNode<bool> = node!(|b.value, b.value.node.state()| {
                 let _: i32 = *b.value.get();
-                matches!(lithia::status(&b.value), Status::Failed(_))
+                b.value.node.state().get() == State::Failed
             });
             (n, out, told)
         });
@@ -154,9 +154,9 @@ fn a_reader_of_an_output_is_told_its_hosts_last_status() {
                 loom::thread::yield_now();
             }
         }
-        let failed: bool = matches!(lithia::status(&out), Status::Failed(_));
+        let failed: bool = out.node.state().get() == State::Failed;
         assert_eq!(failed, *n.get() == 1);
-        assert_eq!(*told.get(), failed, "the reader was told a status the node no longer has");
+        assert_eq!(*told.get(), failed, "the reader was told a state the node no longer has");
     });
 }
 

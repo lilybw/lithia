@@ -16,12 +16,22 @@ use crate::graph::node::{Commit, Displaced, Header, Kind, Node, NodeRef};
 use crate::node_of::{HasNode, Leaf, NodeOf};
 use crate::place::Place;
 use crate::sync::MutexGuard;
-use crate::{Ghosted, NodeValue, Ref, Rejected, Status, diag, protocol};
+use crate::{Ghosted, NodeValue, Ref, Rejected, State, diag, protocol};
 
-/// Type-erased reference to a node, used by `node!` and the free functions.
+/// Type-erased reference to a node, used by `node!` and the free functions: the node, the output named, and what
+/// a dependency on it reads.
 #[doc(hidden)]
 #[derive(Clone)]
-pub struct NodeHandle(pub(crate) NodeRef, pub(crate) Option<u32>);
+pub struct NodeHandle(pub(crate) NodeRef, pub(crate) Option<u32>, pub(crate) Part);
+
+/// What a dependency reads of its node: its value, an output's if the handle names one, its state or its error
+/// (spec §3.4, §7.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    Value,
+    State,
+    Error,
+}
 
 impl fmt::Debug for NodeHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -35,12 +45,13 @@ pub(crate) mod sealed {
     pub trait Sealed {}
 }
 
-/// Read access, required of every dependency; implemented by `SourceNode`, `DerivedNode` and `Accessor`.
+/// Read access, required of every dependency; implemented by the nodes, `Accessor`, and a node's state and error readers.
 /// `fn show(n: &impl Readable<Value = u32>) { println!("{}", n.get()); }`
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be read, so it cannot be a dependency",
     label = "not `Readable`",
-    note = "dependencies are nodes or `Accessor`s; a `Setter` is write-only, and being notified of changes would read it"
+    note = "dependencies are nodes, `Accessor`s and a node's `node.state()` or `node.error()`; a `Setter` is \
+            write-only, and being notified of changes would read it"
 )]
 pub trait Readable: sealed::Sealed + Send + Sync {
     /// The node's value type.
@@ -387,7 +398,7 @@ pub(crate) fn debug_node<K: NodeValue>(f: &mut fmt::Formatter<'_>, name: &str, p
     f.debug_struct(name)
         .field("id", &place.id())
         .field("creator", &place.header().creator)
-        .field("status", &place.handle().status())
+        .field("state", &place.handle().state())
         .field("site", &format_args!("{}", place.header().site))
         .finish()
 }
@@ -408,8 +419,36 @@ impl HandleCount {
     }
 }
 
+/// What a handle holds of its node: a place, or for a node's state or error, the node and an output's index.
+pub(crate) trait Held {
+    /// The header of the node that schedules it.
+    fn header(&self) -> &Header;
+    /// That node, type-erased.
+    fn erased(&self) -> NodeRef;
+}
+
+impl<K: NodeValue> Held for Place<K> {
+    fn header(&self) -> &Header {
+        Place::header(self)
+    }
+
+    fn erased(&self) -> NodeRef {
+        Place::erased(self)
+    }
+}
+
+impl Held for NodeHandle {
+    fn header(&self) -> &Header {
+        self.0.header()
+    }
+
+    fn erased(&self) -> NodeRef {
+        self.0.clone()
+    }
+}
+
 /// Records a new handle: internal in capture mode, otherwise an outside handle.
-fn new_ref<K: NodeValue>(node: &Place<K>, writes: bool) -> bool {
+pub(crate) fn new_ref<P: Held>(node: &P, writes: bool) -> bool {
     if crate::expand::capture::active() {
         node.header().lifetime.captured.fetch_add(1, Ordering::SeqCst);
         let erased: NodeRef = node.erased();
@@ -419,8 +458,8 @@ fn new_ref<K: NodeValue>(node: &Place<K>, writes: bool) -> bool {
     anchor_outside(node, writes)
 }
 
-fn anchor_outside<K: NodeValue>(node: &Place<K>, writes: bool) -> bool {
-    // `writes` is false only for `Accessor`, which anchors only a node with a body.
+fn anchor_outside<P: Held>(node: &P, writes: bool) -> bool {
+    // `writes` is false only for `Accessor` and a state or error reader, which anchor only a node with a body.
     if writes || node.header().kind != Kind::Source {
         crate::lifetime::support::add_anchors(node.header(), 1, || node.erased());
     }
@@ -428,7 +467,7 @@ fn anchor_outside<K: NodeValue>(node: &Place<K>, writes: bool) -> bool {
 }
 
 /// Records a node a body reaches by a field path, without a handle of its own.
-fn record_field<K: NodeValue>(node: &Place<K>, writes: bool) {
+pub(crate) fn record_field<P: Held>(node: &P, writes: bool) {
     if crate::expand::capture::active() {
         let erased: NodeRef = node.erased();
         crate::expand::capture::record(erased, writes);
@@ -437,7 +476,7 @@ fn record_field<K: NodeValue>(node: &Place<K>, writes: bool) {
 
 /// Flags a handle a `move` body takes as internal, under the expansion's lease; its anchoring
 /// count drops after creation.
-fn take_moved<K: NodeValue>(node: &Place<K>, count: &HandleCount, writes: bool, anchoring: bool) {
+pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleCount, writes: bool, anchoring: bool) {
     if !crate::expand::capture::active() {
         return;
     }
@@ -457,7 +496,7 @@ fn take_moved<K: NodeValue>(node: &Place<K>, count: &HandleCount, writes: bool, 
 
 /// Releases a handle; dropping the last anchoring handle may settle its node (spec §10.1), and the
 /// last captured one may leave a memo unread (spec §12).
-fn drop_ref<K: NodeValue>(node: &Place<K>, count: &HandleCount, anchoring: bool) {
+pub(crate) fn drop_ref<P: Held>(node: &P, count: &HandleCount, anchoring: bool) {
     let header: &Header = node.header();
     if count.internal.load(Ordering::Relaxed) {
         let ended: bool = count.lease.get().is_some_and(|lease: &SharedLease| !lease.release(header.id));
@@ -757,11 +796,11 @@ capability!(Reflow, __lithia_reflow_node, SourceNode, DerivedNode, Setter);
 capability!(Dispose, __lithia_dispose_node, SourceNode, DerivedNode);
 
 impl NodeHandle {
-    /// The node's status; an output's is its host-node's, and `Pending` until it is first emitted (spec §3.7 rule 5).
-    pub(crate) fn status(&self) -> Status {
-        let status: Status = self.0.header().status();
-        match (self.1, &status) {
-            (Some(index), Status::Ready)
+    /// The node's state; an output's is its host-node's, and `Pending` until it is first emitted (spec §3.7 rule 5).
+    pub(crate) fn state(&self) -> State {
+        let state: State = self.0.header().state();
+        match (self.1, state) {
+            (Some(index), State::Ready)
                 if self
                     .0
                     .header()
@@ -769,9 +808,14 @@ impl NodeHandle {
                     .get(index as usize)
                     .is_some_and(|output: &Arc<dyn crate::graph::outputs::AnyOutput>| !output.is_emitted()) =>
             {
-                Status::Pending
+                State::Pending
             }
-            _ => status,
+            _ => state,
         }
+    }
+
+    /// The node's error, an output's its host-node's (spec §3.4, §3.7 rule 5).
+    pub(crate) fn error(&self) -> Option<Arc<crate::Failure>> {
+        self.0.header().error()
     }
 }

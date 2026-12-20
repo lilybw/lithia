@@ -15,8 +15,13 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type, Visibility};
 
 use crate::parse::{assign_ahead, combine};
 
-/// The message for a parameter that is neither a plain identifier nor an output's path.
-pub const PARAM: &str = "dependencies are named by plain identifiers or outputs' paths, each once";
+/// The message for a parameter that is neither a plain identifier nor an output's path, nor a node's state or error.
+pub const PARAM: &str = "dependencies are named by plain identifiers, outputs' paths, and a node's \
+                         `.node.state()` or `.node.error()`, each once";
+
+/// The message for a dependency on a handle's `node` itself, `|b.node|`.
+const NODE_ITSELF: &str = "a handle's `node` is the node itself: depend on the handle for its value, or on \
+                           `.node.state()` or `.node.error()` after it for its state or its error";
 
 /// The message for a visibility on what is no field or output: a dependency or an option.
 pub const NO_VISIBILITY: &str = "only fields and outputs take a visibility";
@@ -28,22 +33,70 @@ pub const RESERVED: &str = "`node` is reserved: a handle's `node` is the node it
 /// The message for a type on a dependency on an output, `|b.c: T|`.
 const TYPED_PATH: &str = "a dependency on an output takes no type; it has the output's";
 
-/// A dependency on an output, `|b.c|` or `|b.c as color|`.
+/// What a dependency path reads of the node it names, after `.node`: its state or its error (spec §3.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepPart {
+    /// `.node.state()`.
+    State,
+    /// `.node.error()`.
+    Error,
+}
+
+/// A dependency on an output, `|b.c|` or `|b.c as color|`, or on a node's state or error, as written in Rust:
+/// `|b.node.state()|`, `|b.c.node.error() as failure|` (spec §3.4, §3.7).
 #[derive(Clone)]
 pub struct DepPath {
-    /// The host-node's name, `b`.
+    /// The handle's name, `b`.
     pub base: Ident,
-    /// The output's name, `c`.
-    pub field: Ident,
+    /// The output's name, `c`, if the path names one.
+    pub field: Option<Ident>,
+    /// The state or the error it reads, with the method's name as written, if it reads one.
+    pub part: Option<(DepPart, Ident)>,
     /// The name given with `as`, if any.
     pub rename: Option<Ident>,
 }
 
 impl DepPath {
-    /// The name the body knows the dependency by: the rename, or the host-node's.
+    /// The name the body knows the dependency by: the rename, or the handle's.
     pub fn binding(&self) -> &Ident {
         self.rename.as_ref().unwrap_or(&self.base)
     }
+
+    /// The path as written, without its rename: `b.c`, `b.node.state()`.
+    pub fn key(&self) -> String {
+        let field: String = self.field.as_ref().map(|field: &Ident| format!(".{field}")).unwrap_or_default();
+        let part: &str = match self.part {
+            Some((DepPart::State, _)) => ".node.state()",
+            Some((DepPart::Error, _)) => ".node.error()",
+            None => "",
+        };
+        format!("{}{field}{part}", self.base)
+    }
+}
+
+/// `.node.state()` or `.node.error()` ahead, after a dependency's handle; the part and the method's name.
+fn node_part(input: ParseStream<'_>) -> Option<(DepPart, Ident)> {
+    let ahead: ParseBuffer<'_> = input.fork();
+    let parsed = |ahead: ParseStream<'_>| -> syn::Result<Option<(DepPart, Ident)>> {
+        ahead.parse::<Token![.]>()?;
+        let node: Ident = ahead.parse()?;
+        if node != "node" || !ahead.peek(Token![.]) {
+            return Ok(None);
+        }
+        ahead.parse::<Token![.]>()?;
+        let method: Ident = ahead.parse()?;
+        let part: DepPart = match method.to_string().as_str() {
+            "state" => DepPart::State,
+            "error" => DepPart::Error,
+            _ => return Ok(None),
+        };
+        let args: ParseBuffer<'_>;
+        syn::parenthesized!(args in ahead);
+        Ok(args.is_empty().then_some((part, method)))
+    };
+    let part: (DepPart, Ident) = parsed(&ahead).ok().flatten()?;
+    input.advance_to(&ahead);
+    Some(part)
 }
 
 /// One output: its visibility, name and type, and the options in braces after it.
@@ -218,8 +271,18 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
             }
             let base: Ident = input.parse().ok()?;
             if input.peek(Token![.]) && !input.peek(Token![..]) {
-                input.parse::<Token![.]>().ok()?;
-                let field: Ident = input.parse().ok()?;
+                let mut part: Option<(DepPart, Ident)> = node_part(input);
+                let mut field: Option<Ident> = None;
+                if part.is_none() {
+                    input.parse::<Token![.]>().ok()?;
+                    let named: Ident = input.parse().ok()?;
+                    part = node_part(input);
+                    if named == "node" && part.is_none() {
+                        message = NODE_ITSELF;
+                        return None;
+                    }
+                    field = Some(named);
+                }
                 if input.peek(Token![.]) {
                     return None;
                 }
@@ -233,11 +296,13 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
                     message = TYPED_PATH;
                     return None;
                 }
-                let key: String = format!("{base}.{field}");
-                if !names.insert(key) || rename.as_ref().is_some_and(|r: &Ident| !names.insert(r.to_string())) {
+                let path: DepPath = DepPath { base, field, part, rename };
+                if !names.insert(path.key())
+                    || path.rename.as_ref().is_some_and(|r: &Ident| !names.insert(r.to_string()))
+                {
                     return None;
                 }
-                paths.push(DepPath { base, field, rename });
+                paths.push(path);
             } else {
                 let ty: Option<Type> = if input.peek(Token![:]) && !input.peek(Token![::]) {
                     input.parse::<Token![:]>().ok()?;

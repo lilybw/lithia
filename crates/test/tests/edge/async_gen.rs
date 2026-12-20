@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use lithia::{Changes, DerivedNode, SourceNode, Status, node};
+use lithia::{Changes, DerivedNode, SourceNode, State, node};
 use tokio::sync::mpsc;
 
 #[lithia::test]
@@ -70,7 +70,7 @@ async fn an_async_source_generator_feeds_items() {
     lithia::test::settled(&counter).await;
     assert_eq!(*counter.get(), 5);
     assert_eq!(*seen.get(), 5);
-    assert!(matches!(lithia::status(&counter), Status::Ready));
+    assert!(counter.node.state().get() == State::Ready);
 }
 
 #[lithia::test]
@@ -123,7 +123,7 @@ async fn a_pending_parent_never_blocks_its_children() {
     );
     let child: DerivedNode<u32> = node!(|never| *never.get() + 1);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&never), Status::Pending));
+    assert!(never.node.state().get() == State::Pending);
     assert_eq!(*child.get(), 8, "the child ran on the prior value");
     lithia::dispose(&never);
 }
@@ -245,7 +245,7 @@ async fn a_write_outlives_the_panic_of_the_block_it_stopped() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     lithia::flush().await;
     assert_eq!(*fed.get(), 5);
-    assert!(matches!(lithia::status(&fed), Status::Ready), "{:?}", lithia::status(&fed));
+    assert_eq!(fed.node.state().get(), State::Ready);
 }
 
 #[lithia::test]
@@ -275,16 +275,16 @@ async fn a_failure_after_the_first_suspension_reaches_strict_children() {
     input.set(0);
     lithia::test::settled(&slow).await;
     lithia::flush().await;
-    assert!(matches!(lithia::status(&slow), Status::Failed(_)));
-    assert!(matches!(lithia::status(&strict), Status::Failed(_)), "the late failure reached the strict child");
-    assert!(matches!(lithia::status(&partial), Status::Failed(_)), "and then the child failing through both");
-    assert!(matches!(lithia::status(&lenient), Status::Ready));
+    assert!(slow.node.state().get() == State::Failed);
+    assert!(strict.node.state().get() == State::Failed, "the late failure reached the strict child");
+    assert!(partial.node.state().get() == State::Failed, "and then the child failing through both");
+    assert!(lenient.node.state().get() == State::Ready);
 
     input.set(2);
     lithia::test::settled(&slow).await;
     lithia::flush().await;
     assert_eq!((*strict.get(), *partial.get()), (3, 5));
-    assert!(matches!(lithia::status(&strict), Status::Ready));
+    assert!(strict.node.state().get() == State::Ready);
 }
 
 #[lithia::test]
@@ -301,6 +301,6 @@ async fn a_generator_failing_after_an_item_fails_its_strict_children() {
     input.set(0);
     lithia::test::settled(&items).await;
     lithia::flush().await;
-    assert!(matches!(lithia::status(&items), Status::Failed(_)));
-    assert!(matches!(lithia::status(&strict), Status::Failed(_)));
+    assert!(items.node.state().get() == State::Failed);
+    assert!(strict.node.state().get() == State::Failed);
 }

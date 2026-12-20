@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Writes, equality, closures and status transitions (spec §5.3, §6).
+//! Writes, equality, closures and state transitions (spec §5.3, §6).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use lithia::{Changes, DerivedNode, Ghosted, Ref, Rejected, SourceNode, Status, node};
+use lithia::{Changes, DerivedNode, Ghosted, Ref, Rejected, SourceNode, State, node};
 
 #[lithia::test]
 async fn writes_are_visible_immediately() {
@@ -62,7 +62,7 @@ async fn writes_inside_closures_panic_and_leave_values_unchanged() {
         a.modify(|_v: &mut u32| lithia::dispose(&b));
     }));
     assert!(nested_dispose.is_err());
-    assert!(matches!(lithia::status(&b), Status::Ready));
+    assert!(b.node.state().get() == State::Ready);
 
     a.set(5); // the write lock does not poison
     assert_eq!(*a.get(), 5);
@@ -124,11 +124,11 @@ async fn a_panicking_comparator_fails_the_run() {
     assert_eq!(*picky.get(), 1);
     n.set(13);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&picky), Status::Failed(_)));
+    assert!(picky.node.state().get() == State::Failed);
     assert_eq!(*picky.get(), 1);
     n.set(3);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&picky), Status::Ready));
+    assert!(picky.node.state().get() == State::Ready);
     assert_eq!(*picky.get(), 3);
 }
 
@@ -309,25 +309,26 @@ async fn reflow_of_a_derived_node_reruns_it_and_its_children() {
 }
 
 #[lithia::test]
-async fn status_follows_runs_failures_and_writes() {
+async fn state_follows_runs_failures_and_writes() {
     let n: SourceNode<u32> = node!(1);
     let derived: DerivedNode<u32> = node!(|n| *n.get());
-    assert!(matches!(lithia::status(&derived), Status::Pending));
-    assert!(matches!(lithia::status(&n), Status::Ready));
+    assert!(derived.node.state().get() == State::Pending);
+    assert!(n.node.state().get() == State::Ready);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&derived), Status::Ready));
+    assert!(derived.node.state().get() == State::Ready);
 
     let broken: SourceNode<u32> = node!(async {
         tokio::time::sleep(Duration::from_millis(5)).await;
         panic!("async source failed")
     });
     lithia::test::settled(&broken).await;
-    match lithia::status(&broken) {
-        Status::Failed(failure) => assert_eq!(failure.message, "async source failed"),
-        other => panic!("expected Failed, got {other:?}"),
+    assert_eq!(broken.node.state().get(), State::Failed);
+    match &*broken.node.error().get() {
+        Some(failure) => assert_eq!(failure.message, "async source failed"),
+        None => panic!("a failed node holds its failure"),
     }
     broken.set(4); // a write is a new run, which clears the failure
-    assert!(matches!(lithia::status(&broken), Status::Ready));
+    assert!(broken.node.state().get() == State::Ready);
     assert_eq!(*broken.get(), 4);
 }
 
@@ -344,16 +345,16 @@ async fn a_rerun_in_flight_is_pending_and_clears_a_failure_as_it_starts() {
         value
     });
     lithia::flush().await;
-    assert!(matches!(lithia::status(&slow), Status::Ready));
+    assert!(slow.node.state().get() == State::Ready);
     n.set(1);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&slow), Status::Failed(_)));
+    assert!(slow.node.state().get() == State::Failed);
     n.set(2); // the rerun starts, and waits at the gate: no longer failed, not yet ready
     lithia::flush().await;
-    assert!(matches!(lithia::status(&slow), Status::Pending), "{:?}", lithia::status(&slow));
+    assert_eq!(slow.node.state().get(), State::Pending);
     gate.notify_one();
     lithia::test::settled(&slow).await;
-    assert!(matches!(lithia::status(&slow), Status::Ready));
+    assert!(slow.node.state().get() == State::Ready);
     assert_eq!(*slow.get(), 2);
 }
 
@@ -370,7 +371,7 @@ async fn a_node_failing_through_its_parent_again_stays_failed() {
     for value in 1..=3 {
         n.set(value); // the parent fails again; the child fails through it again
         lithia::flush().await;
-        assert!(matches!(lithia::status(&child), Status::Failed(_)), "{value}: {:?}", lithia::status(&child));
+        assert_eq!(child.node.state().get(), State::Failed, "{value}");
     }
 }
 
@@ -404,10 +405,10 @@ async fn a_non_resilient_child_whose_parent_recovers_unchanged_is_restored_witho
     lithia::flush().await;
     n.set(0); // `inv` fails, and `strict` with it, without running
     lithia::flush().await;
-    assert!(matches!(lithia::status(&strict), Status::Failed(_)));
-    n.set(1); // `inv` recovers to an equal value: only its status changed
+    assert!(strict.node.state().get() == State::Failed);
+    n.set(1); // `inv` recovers to an equal value: only its state changed
     lithia::flush().await;
-    assert!(matches!(lithia::status(&strict), Status::Ready));
+    assert!(strict.node.state().get() == State::Ready);
     assert_eq!((*strict.get(), runs.load(Ordering::SeqCst)), (101, 1));
     n.set(2); // a real change runs it
     lithia::flush().await;

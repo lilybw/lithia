@@ -17,7 +17,7 @@ use crate::graph::node::Header;
 use crate::handles::NodeHandle;
 use crate::run::{self};
 use crate::sync::MutexGuard;
-use crate::{Dispose, Ghosted, JoinHandle, Readable, Reflow, Status, lifetime::dispose as disposal, protocol};
+use crate::{Dispose, Ghosted, JoinHandle, Reflow, lifetime::dispose as disposal, protocol};
 
 /// Delivers the pending batch, then waits until every run in the caller's scope has ended or suspended.
 /// `lithia::flush().await;` never waits for async results; tests use `lithia::test::settled`.
@@ -93,12 +93,6 @@ pub fn defer(f: impl FnOnce() + Send + 'static) {
     let token: ScopeToken = ScopeToken::take(context::current_scope());
     let runtime: Option<Handle> = Handle::try_current().ok();
     context::record_defer(Deferred { f: Box::new(f), token, runtime });
-}
-
-/// Current condition of the node.
-/// `let s: Status = lithia::status(&user);`
-pub fn status<N: Readable>(node: &N) -> Status {
-    node.__lithia_node().status()
 }
 
 /// Comparator for the `equals` option, using `PartialEq`.

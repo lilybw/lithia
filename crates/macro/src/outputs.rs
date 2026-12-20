@@ -74,12 +74,12 @@ const ERRORS: &[(&str, &str, &str)] = &[
     (
         "a path of a path",
         "|b.c.d| *b.c.d.get()",
-        "dependencies are named by plain identifiers or outputs' paths, each once",
+        "dependencies are named by plain identifiers, outputs' paths, and a node's ",
     ),
     (
         "an output dependency named twice",
         "|b.c, b.c| *b.c.get()",
-        "dependencies are named by plain identifiers or outputs' paths, each once",
+        "dependencies are named by plain identifiers, outputs' paths, and a node's ",
     ),
     ("a visibility on a dependency", "|pub n| *n.get()", lithia_parsing::NO_VISIBILITY),
     ("a visibility on an option", "0, { pub no_equals }", lithia_parsing::NO_VISIBILITY),
