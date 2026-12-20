@@ -3,9 +3,25 @@
 
 //! Host-nodes: lowering `emit`, declaring outputs, their sub-graphs and nodes of fields (spec §3.7).
 
-use syn::ext::IdentExt;
+use std::collections::HashSet;
 
-use super::*;
+use proc_macro2::{Span, TokenStream};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
+use syn::ext::IdentExt;
+use syn::visit::Visit;
+use syn::visit_mut::VisitMut;
+use syn::{Expr, Ident, Type, Visibility};
+
+use lithia_parsing::{
+    FieldSpec, Inferred, Naming, OutputSpec, Role, field_call, handle_type, is_node_macro, module_name, nested_name,
+    nested_shown, node_call_at, role_of, ungrouped, with_option, with_type,
+};
+
+use super::exits::Exits;
+use super::options::Chains;
+use super::target::{Target, unit_tail};
+use super::yields::{YieldScan, scan_yields};
+use super::{combine, first_yield, full_path};
 
 /// The internal name of output `index`'s token.
 pub(super) fn out_token(index: usize) -> Ident {
@@ -546,7 +562,10 @@ pub(super) fn nested_path(outer: &syn::Path, field: &Ident) -> Result<TokenStrea
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use syn::Expr;
+    use syn::visit::Visit;
+
+    use super::NoEmit;
 
     #[test]
     fn emits_inside_lithias_node_are_its_own_and_inside_another_macro_the_bodys() {

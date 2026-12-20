@@ -3,7 +3,15 @@
 
 //! Generator bodies: finding and lowering `yield` (spec §4.6), and how a body's future is typed.
 
-use super::*;
+use proc_macro2::{Span, TokenStream};
+use quote::{ToTokens, quote};
+use syn::visit::Visit;
+use syn::visit_mut::VisitMut;
+use syn::{Expr, ExprAsync, ExprClosure, Ident};
+
+use lithia_parsing::{is_node_macro, node_call_at};
+
+use super::combine;
 
 /// Finds `yield` in a body: direct ones make a generator, nested ones are errors (spec §4.6).
 #[derive(Default)]
@@ -136,7 +144,10 @@ pub(super) fn typed_future(ty: Option<TokenStream>, future: TokenStream) -> Toke
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use syn::Expr;
+    use syn::visit::Visit;
+
+    use super::{YieldScan, scan_yields};
 
     /// Bodies, and what the yield scan says of each: `Some(direct)`, or `None` where it refuses one (spec §4.6).
     const YIELDS: &[(&str, &str, Option<bool>)] = &[

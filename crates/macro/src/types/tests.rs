@@ -488,7 +488,7 @@ fn attributes_go_on_the_views_they_name_and_the_ecosystems_on_its_view_and_no_al
     let file: std::path::PathBuf =
         std::env::temp_dir().join(format!("lithia-types-attributes-{}.rs", std::process::id()));
     std::fs::write(&file, source).expect("written");
-    let found: Vec<lithia_ecosystem::Attribute> = crate::node::schema_attributes();
+    let found: Vec<lithia_ecosystem::Attribute> = crate::tests::schema_attributes();
     let given: TokenStream = quote! {
         #[derive(Debug)] #[non_exhaustive], Dto: #[derive(PartialEq, Default)], Setter: #[doc(hidden)]
     };

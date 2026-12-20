@@ -4,7 +4,12 @@
 //! What may leave a body's code: the one scan behind never-pending outputs (spec §3.7 rule 5) and bodies that
 //! never complete (spec §4.2), which reads macro calls as conservatively as it can.
 
-use super::*;
+use proc_macro2::TokenStream;
+use syn::visit::Visit;
+use syn::{Expr, ExprAsync, ExprClosure};
+
+use lithia_parsing::is_node_macro;
+
 use crate::captures::{Matches, Select};
 
 /// What counts as leaving the code a scan visits.
@@ -200,7 +205,11 @@ pub(super) fn never_completes(stmts: &[syn::Stmt]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use syn::Expr;
+
+    use super::never_completes;
+    use crate::node::hosted::{never_pending, top_stmts};
+    use crate::node::yields::body_stmts;
 
     /// Bodies, and whether each ends in a loop it can never leave (spec §4.2).
     const LOOPS: &[(&str, &str, bool)] = &[

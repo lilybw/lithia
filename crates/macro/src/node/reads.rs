@@ -3,11 +3,18 @@
 
 //! Dereferencing a dependency's reads where a `Ref` cannot stand (spec §3.1).
 
-use syn::parse::Parser;
-use syn::punctuated::Punctuated;
-use syn::{Block, Stmt};
+use std::collections::HashSet;
 
-use super::*;
+use proc_macro2::{Span, TokenStream};
+use quote::{ToTokens, quote};
+use syn::parse::{ParseStream, Parser};
+use syn::punctuated::Punctuated;
+use syn::visit::Visit;
+use syn::visit_mut::VisitMut;
+use syn::{Block, Expr, Ident, Pat, Stmt, Token};
+
+use lithia_parsing::{DepPath, is_node_macro, ungrouped};
+
 use crate::captures::{Matches, Select, TRACING_MACROS, TracingPart, tracing_parts, tracing_tokens};
 
 /// Rewrites a read of a dependency, `count.get()`, as `*count.get()` where a `Ref` cannot stand: an
@@ -399,7 +406,15 @@ impl VisitMut for DerefReads {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::HashSet;
+
+    use quote::ToTokens;
+    use syn::Expr;
+    use syn::visit_mut::VisitMut;
+
+    use lithia_parsing::NodeInput;
+
+    use super::DerefReads;
 
     /// A derived node's input, and its body as the rewrite leaves it.
     const CASES: &[(&str, &str, &str)] = &[

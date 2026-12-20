@@ -3,7 +3,16 @@
 
 //! Validating options into the chains a creation passes on (spec §3.2).
 
-use super::*;
+use std::collections::HashSet;
+
+use proc_macro2::TokenStream;
+use quote::quote;
+use syn::{Expr, Ident};
+
+use lithia_parsing::{Form, HIDDEN_OPTIONS, Naming, NodeInput, ungrouped};
+
+use super::combine;
+use super::keyed::KeyArg;
 
 pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
 

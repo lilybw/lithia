@@ -103,10 +103,10 @@ fn expansions_match_their_snapshots() {
     type Naming = crate::node::NameOf;
     type Ecosystem = crate::node::Ecosystem;
     let (fixed, named, none, schema): (Naming, Naming, Ecosystem, Ecosystem) = (
-        crate::node::fixed_naming,
-        crate::node::named_naming,
-        crate::node::no_ecosystem,
-        crate::node::schema_ecosystem,
+        crate::tests::fixed_naming,
+        crate::tests::named_naming,
+        crate::tests::no_ecosystem,
+        crate::tests::schema_ecosystem,
     );
     let mut cases: Vec<(&(&str, &str), Naming, Ecosystem)> =
         CASES.iter().map(|case: &(&str, &str)| (case, fixed, none)).collect();
@@ -125,7 +125,7 @@ fn expansions_match_their_snapshots() {
     let (mut attributes, refused): (crate::carried::Carried, TokenStream) =
         crate::carried::given(GIVEN.parse::<TokenStream>().expect("attributes"));
     assert!(refused.is_empty(), "{refused}");
-    attributes.extend(&crate::carried::ecosystem(&crate::node::schema_attributes()));
+    attributes.extend(&crate::carried::ecosystem(&crate::tests::schema_attributes()));
     // What `types!()` defines is items, which prettyplease prints as rustfmt would.
     let items: syn::File =
         syn::parse2(crate::types::of_sites(&sites, &[], "src/shapes.rs", at, 1, &attributes)).expect("items");
