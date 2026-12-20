@@ -49,20 +49,24 @@ def engine(ref: str | None, work: Path) -> tuple[Path, str]:
     return tree, commit
 
 
-def workspace(tree: Path) -> str:
-    """This checkout's workspace manifest with lithia-bench its only member and lithia's crates those at
-    `tree`, whatever their version, so the bench crate inherits its settings and dependencies as here."""
+def workspace(tree: Path, bench: Path = ROOT) -> str:
+    """The workspace manifest of `bench`'s checkout, this one by default, with lithia-bench its only member
+    and lithia's crates those at `tree`, whatever their version, so the bench crate inherits its settings
+    and dependencies as there."""
     def engine_path(match: re.Match[str]) -> str:
         return f'path = "{(tree / match[1]).as_posix()}"'
 
-    text: str = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    text: str = (bench / "Cargo.toml").read_text(encoding="utf-8")
     text = re.sub(r"(?m)^members = \[[^\]]*\]", 'members = ["bench"]', text)
     return re.sub(r'path = "(crates/[\w-]+)"(?:, version = "[^"]*")?', engine_path, text)
 
 
-def harness(tree: Path, name: str, work: Path, mimalloc: bool, lock: Path | None, dest: Path) -> Path:
-    """lithia-bench's runner from this checkout, built in release with line tables on the engine at `tree`,
-    as `dest/name`. Runs sharing `work` take turns on `lock`, which covers the copy, the build and the binary."""
+def harness(tree: Path, name: str, work: Path, mimalloc: bool, lock: Path | None, dest: Path,
+            own: bool = False) -> Path:
+    """lithia-bench's runner from this checkout, or with `own` from the engine's, built in release with line
+    tables on the engine at `tree`, as `dest/name`. Runs sharing `work` take turns on `lock`, which covers the
+    copy, the build and the binary."""
+    bench: Path = tree if own else ROOT
     copy: Path = work / "harness" / name
     env: dict[str, str] = {**os.environ, "CARGO_TARGET_DIR": str(work / "build"),
                            "CARGO_PROFILE_RELEASE_DEBUG": "line-tables-only"}
@@ -72,10 +76,10 @@ def harness(tree: Path, name: str, work: Path, mimalloc: bool, lock: Path | None
     binary: Path = dest / f"{name}{EXE}"
     with held(lock):
         shutil.rmtree(copy, ignore_errors=True)
-        shutil.copytree(ROOT / "crates/bench", copy / "bench", ignore=shutil.ignore_patterns("target"))
-        (copy / "Cargo.toml").write_text(workspace(tree), encoding="utf-8", newline="\n")
+        shutil.copytree(bench / "crates/bench", copy / "bench", ignore=shutil.ignore_patterns("target"))
+        (copy / "Cargo.toml").write_text(workspace(tree, bench), encoding="utf-8", newline="\n")
         # lithia-compare's lock, so lithia runs on the versions compare measures it with; Cargo drops the rest.
-        shutil.copy2(ROOT / "crates/compare/Cargo.lock", copy / "Cargo.lock")
+        shutil.copy2(bench / "crates/compare/Cargo.lock", copy / "Cargo.lock")
         if subprocess.run(command, cwd=copy, env=env).returncode != 0:
             sys.exit(f"profile: the harness failed to build on {tree}")
         binary.parent.mkdir(parents=True, exist_ok=True)

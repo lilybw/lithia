@@ -34,8 +34,10 @@ def run(binary: Path, case: str, out: Path, lock: Path | None) -> None:
             raise RuntimeError(f"DHAT failed on {case}:\n{done.stderr[-1500:]}")
 
 
-def sites(path: Path) -> dict[str, tuple[int, int]]:
-    """Blocks and bytes by the first named lithia function on the stack, with its file and line."""
+def sites(path: Path, blocks: str = "tbk", size: str = "tb", ours: str = "lithia") -> dict[str, tuple[int, int]]:
+    """Blocks and bytes by the first function on the stack whose name `ours` matches, lithia's by default, with
+    its file and line; all made by default, or those of DHAT's other counts, such as `ebk` and `eb` for those
+    still allocated at exit."""
     document: dict[str, object] = json.loads(path.read_text(encoding="utf-8"))
     frames: list[str] = document["ftbl"]  # type: ignore[assignment]
     found: dict[str, list[int]] = defaultdict(lambda: [0, 0])
@@ -46,11 +48,11 @@ def sites(path: Path) -> dict[str, tuple[int, int]]:
             if frame is None:
                 continue
             name: str = frame.group(1)
-            if "lithia" in name and not re.search(PLUMBING, name):
+            if re.search(ours, name) and not re.search(PLUMBING, name):
                 site = f"{name} ({frame.group(2) or '?'})"
                 break
-        found[site][0] += int(pp["tbk"])
-        found[site][1] += int(pp["tb"])
+        found[site][0] += int(pp[blocks])
+        found[site][1] += int(pp[size])
     return {site: (v[0], v[1]) for site, v in found.items()}
 
 

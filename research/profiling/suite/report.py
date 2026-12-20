@@ -7,6 +7,7 @@ from html import escape
 from pathlib import Path
 
 from . import svg
+from .layout import short
 from .summary import Summary, display
 
 PHASE_ORDER_LAST: list[str] = ["harness", "tokio", "unattributed"]
@@ -34,6 +35,11 @@ def ns(value: float) -> str:
     if value >= 1e3:
         return f"{value / 1e3:,.1f} µs"
     return f"{value:,.0f} ns"
+
+
+def whole(value: float) -> str:
+    """Bytes or blocks, whole where they are within a hundredth of a whole number."""
+    return f"{round(value):,}".replace(",", " ") if abs(value - round(value)) < 0.01 else count(value)
 
 
 def count(value: float) -> str:
@@ -166,6 +172,60 @@ def compile_chart(summary: Summary) -> str:
     return svg.bars(items, lambda v: f"{v:.2f} ms", label="Milliseconds to check one node! invocation, by form")
 
 
+def layout_of(summary: Summary) -> dict[str, dict[str, dict[str, object]]]:
+    return summary.get("layout") or {}  # type: ignore[return-value]
+
+
+def site_name(site: str) -> str:
+    """An allocation site without module paths: `new<Node<u64>> (sync.rs:427)`."""
+    name, _, place = site.partition(" (")
+    return short(name.replace("::<", "<")) + (f" ({place.rsplit('/', 1)[-1]}" if place else "")
+
+
+def type_rows(summary: Summary) -> list[list[str]]:
+    """One row a record or handle: its size, alignment and padding, and its largest fields."""
+    rows: list[list[str]] = [["type", "what", "bytes", "alignment", "padding", "largest fields"]]
+    for label, t in layout_of(summary).get("types", {}).items():
+        listed: list[list[object]] = t["fields"]  # type: ignore[assignment]
+        fields: list[list[object]] = sorted(listed, key=lambda f: -int(str(f[1])))[:4]
+        rows.append([label if label == t["name"] else f"{label}: {t['name']}", str(t["what"]), whole(float(str(t["size"]))),
+                     str(t["align"]), str(t["padding"]), ", ".join(f"{f[0]} {f[1]}" for f in fields)])
+    return rows
+
+
+def held_rows(summary: Summary) -> list[list[str]]:
+    """One row a kind of node: the bytes and allocations it keeps while it lives, and where the most are."""
+    rows: list[list[str]] = [["kind", "what", "bytes", "allocations", "largest allocations"]]
+    for kind, v in layout_of(summary).get("held", {}).items():
+        sites: dict[str, dict[str, float]] = v["sites"]  # type: ignore[assignment]
+        largest: list[tuple[str, dict[str, float]]] = sorted(sites.items(), key=lambda kv: -kv[1]["bytes"])[:4]
+        rows.append([kind, str(v["what"]), whole(float(str(v["bytes"]))), whole(float(str(v["allocations"]))),
+                     "; ".join(f"{site_name(site)} {whole(f['bytes'])}" for site, f in largest)])
+    return rows
+
+
+def layout_diff_rows(base: Summary, branch: Summary) -> tuple[list[list[str]], list[list[str]]]:
+    """Each type's size, and each kind of node's heap, in the base and the branch."""
+    sizes: list[list[str]] = [["type", "bytes", "padding", "change"]]
+    a_types: dict[str, dict[str, object]] = layout_of(base).get("types", {})
+    b_types: dict[str, dict[str, object]] = layout_of(branch).get("types", {})
+    for label in [t for t in a_types if t in b_types]:
+        a: int = int(str(a_types[label]["size"]))
+        b: int = int(str(b_types[label]["size"]))
+        sizes.append([label, f"{whole(a)} → {whole(b)}", f"{a_types[label]['padding']} → {b_types[label]['padding']}",
+                      f"{b - a:+}" if b != a else ""])
+    heap: list[list[str]] = [["kind", "bytes", "allocations", "change"]]
+    a_held: dict[str, dict[str, object]] = layout_of(base).get("held", {})
+    b_held: dict[str, dict[str, object]] = layout_of(branch).get("held", {})
+    for kind in [k for k in a_held if k in b_held]:
+        bytes_a: float = float(str(a_held[kind]["bytes"]))
+        bytes_b: float = float(str(b_held[kind]["bytes"]))
+        heap.append([kind, f"{whole(bytes_a)} → {whole(bytes_b)}",
+                     f"{whole(float(str(a_held[kind]['allocations'])))} → {whole(float(str(b_held[kind]['allocations'])))}",
+                     f"{bytes_b - bytes_a:+.0f}" if round(bytes_b - bytes_a) else ""])
+    return sizes, heap
+
+
 def html_table(rows: list[list[str]], names: int = 1) -> str:
     head: str = "".join(f"<th>{escape(c)}</th>" for c in rows[0])
     body: str = "".join("<tr>" + "".join(f"<td{' class=name' if i < names else ''}>{escape(c)}</td>"
@@ -188,6 +248,9 @@ def meta_lines(summary: Summary) -> list[str]:
     return lines
 
 
+LAYOUT: str = ("Sizes as rustc lays the types out, padding included; the stamp record at its smallest size. The"
+               " heap is what one node of each kind keeps allocated once settled, from DHAT, by the line that asked"
+               " for it; a handle's own bytes are its type's size.")
 READING: str = ("Every figure is one iteration of a case: one write and the runs it causes, or one graph built and"
                 " freed. Instructions, misses and locked instructions come from callgrind on one CPU, allocations"
                 " from DHAT, kernel time and thread switches from the process's own accounting; times are native."
@@ -240,6 +303,10 @@ def write(summary: Summary, out: Path) -> None:
                         " lines and bytes node! writes out for the compiler.</p>"
                         f"<div class=scroll>{figures['compile'].replace('<!--style-->', '')}</div>"
                         + html_table(compile_rows(summary)))
+    if len(type_rows(summary)) > 1 or len(held_rows(summary)) > 1:
+        sections.append("<h2>What a node is made of</h2><p class=note>" + escape(LAYOUT) + "</p>"
+                        + (html_table(type_rows(summary), names=2) if len(type_rows(summary)) > 1 else "")
+                        + (html_table(held_rows(summary), names=2) if len(held_rows(summary)) > 1 else ""))
     details: list[str] = []
     for name in cases:
         inner: list[str] = []
@@ -271,6 +338,9 @@ def write(summary: Summary, out: Path) -> None:
     if compile_forms(summary):
         md += ["## Compiling node!", "", "Per invocation, from a crate of many copies of each form against one without.",
                "", "![Milliseconds to check one node! invocation](charts/compile.svg)", "", md_table(compile_rows(summary)), ""]
+    if len(type_rows(summary)) > 1 or len(held_rows(summary)) > 1:
+        md += ["## What a node is made of", "", LAYOUT, ""]
+        md += [md_table(rows) + "\n" for rows in (type_rows(summary), held_rows(summary)) if len(rows) > 1]
     (out / "report.md").write_text("\n".join(md), encoding="utf-8", newline="\n")
 
 
@@ -367,6 +437,7 @@ def write_diff(base: Summary, branch: Summary, out: Path) -> str:
             rb: dict[str, object] = b_forms[form]
             compiled.append([form] + [f"{per_use(ra, k):.2f} → {per_use(rb, k):.2f}" for k in ("check_ms", "release_ms")]
                             + [f"{float(str(ra['expansion_lines'])):,.0f} → {float(str(rb['expansion_lines'])):,.0f}"])
+    sizes, heap = layout_diff_rows(base, branch)
     a_meta: dict[str, object] = base["meta"]  # type: ignore[assignment]
     b_meta: dict[str, object] = branch["meta"]  # type: ignore[assignment]
     title: str = f"{b_meta['label']} against {a_meta['label']}"
@@ -388,7 +459,10 @@ def write_diff(base: Summary, branch: Summary, out: Path) -> str:
                     f" the base's total, the mean over cases and the largest.</p>{html_table(movers)}"
                     if len(movers) > 1 else "")
                  + (f"<h2>Compiling node!</h2><p class=note>Milliseconds an invocation, base → branch.</p>"
-                    f"{html_table(compiled)}" if len(compiled) > 1 else "") + "</main></body></html>\n")
+                    f"{html_table(compiled)}" if len(compiled) > 1 else "")
+                 + (f"<h2>Bytes</h2><p class=note>Type sizes and the heap one node of each kind keeps, base → branch."
+                    f"</p>{html_table(sizes) if len(sizes) > 1 else ''}{html_table(heap) if len(heap) > 1 else ''}"
+                    if len(sizes) > 1 or len(heap) > 1 else "") + "</main></body></html>\n")
     (out / "diff.html").write_text(html, encoding="utf-8", newline="\n")
     md: list[str] = ["<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->", "<!-- SPDX-License-Identifier: MPL-2.0 -->",
                      "", f"# {title}", "", note, "", md_table(rows), ""]
@@ -398,5 +472,7 @@ def write_diff(base: Summary, branch: Summary, out: Path) -> str:
         md += ["## Functions that moved most", "", md_table(movers), ""]
     if len(compiled) > 1:
         md += ["## Compiling node!", "", md_table(compiled), ""]
+    if len(sizes) > 1 or len(heap) > 1:
+        md += ["## Bytes", ""] + [md_table(rows) + "\n" for rows in (sizes, heap) if len(rows) > 1]
     (out / "diff.md").write_text("\n".join(md), encoding="utf-8", newline="\n")
     return md_table(rows)

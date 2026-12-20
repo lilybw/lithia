@@ -734,9 +734,20 @@ impl Subscribers {
     }
 
     /// The live subscribers in id order that read any of `changed`, tested before they are upgraded;
-    /// freed ones among them and removed ones are pruned (spec §7.6). Not sized: the readers are not counted.
+    /// freed ones among them and removed ones are pruned (spec §7.6). Sized once from a count of the readers.
     pub(crate) fn reading(&mut self, changed: SubNodeSet) -> Children {
         let mut out: Children = Children::new();
+        // Counting is a mask test per entry, cheaper than the doublings a wide fan-out would make.
+        let count: usize = self
+            .list
+            .iter()
+            .filter(|(_, entry): &&(NodeId, Option<Subscriber>)| {
+                entry.as_ref().is_some_and(|subscriber: &Subscriber| !subscriber.reads.intersection(changed).is_empty())
+            })
+            .count();
+        if count > out.inline_size() {
+            out.reserve_exact(count);
+        }
         self.keep(|entry: &mut Option<Subscriber>| -> bool {
             let Some(subscriber) = entry else {
                 return false;
@@ -903,6 +914,21 @@ mod tests {
     fn source() -> crate::handles::SourceNode<u32> {
         use crate::options::{Implicit, Options, Shape};
         crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None)
+    }
+
+    #[test]
+    fn readers_of_a_change_are_gathered_into_a_list_sized_once() {
+        use crate::handles::Readable;
+        const MOST: usize = 64;
+        let nodes: Vec<crate::handles::SourceNode<u32>> = (0..MOST).map(|_: usize| source()).collect();
+        let mut subscribers: Subscribers = Subscribers::new();
+        for (at, node) in nodes.iter().enumerate() {
+            let reads: SubNodeSet = if at % 3 == 0 { SubNodeSet::ALL } else { SubNodeSet::STATE_AND_ERROR };
+            subscribers.insert(crate::graph::ids::next_node_id(), Arc::downgrade(&node.__lithia_node().0), reads);
+        }
+        // A third read values, 22 of 64: exactly that many, never a doubled guess of 32.
+        let readers: Children = subscribers.reading(SubNodeSet::VALUES);
+        assert_eq!((readers.len(), readers.capacity()), (22, 22));
     }
 
     #[test]
