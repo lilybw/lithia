@@ -213,6 +213,18 @@ pub fn nested_shown(outer: &str, field: &str) -> Result<String, String> {
     })
 }
 
+/// The identifier of the type a `let` names `name`, given without `r#`: raw where `name` is a keyword, as
+/// `let p: r#match = node!(…)` names `r#match` (spec §4.3).
+pub fn type_ident(name: &str, span: Span) -> Ident {
+    match syn::parse_str::<Ident>(name) {
+        Ok(mut ident) => {
+            ident.set_span(span);
+            ident
+        }
+        Err(_) => Ident::new_raw(name, span),
+    }
+}
+
 /// The module that holds a named type's nested types, its name in snake_case: `Pos` is `pos`,
 /// `HttpServer` and `HTTPServer` are `http_server`; a keyword is raw, `r#type`.
 pub fn module_name(ty: &str) -> Ident {

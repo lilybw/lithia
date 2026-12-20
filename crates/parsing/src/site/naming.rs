@@ -63,14 +63,16 @@ pub(super) fn binding(pat: &Pat) -> Option<(String, Option<&Type>)> {
     }
 }
 
-/// The name an annotation gives its site: a bare identifier other than `Self`, with no path or generics.
+/// The name an annotation gives its site: a bare identifier other than `Self`, `self`, `super` and `crate`, which name
+/// no type of their own, with no path or generics; a raw one names its type raw, `r#match` (spec §4.3).
 pub(super) fn named_type(ty: &Type) -> Option<String> {
     let Type::Path(path): &Type = ty else { return None };
     if path.qself.is_some() || path.path.leading_colon.is_some() || path.path.segments.len() != 1 {
         return None;
     }
     let segment: &syn::PathSegment = &path.path.segments[0];
-    let bare: bool = matches!(segment.arguments, PathArguments::None) && segment.ident != "Self";
+    let reserved: bool = ["Self", "self", "super", "crate"].iter().any(|word: &&str| segment.ident == word);
+    let bare: bool = matches!(segment.arguments, PathArguments::None) && !reserved;
     bare.then(|| segment.ident.unraw().to_string())
 }
 
@@ -558,6 +560,14 @@ pub enum Missing {
     Includer(String),
     /// In the module that includes the site's file, which a build script wrote and no file of the package names.
     Generated,
+    /// In the module whose `include!` of the site's file stands at `lacking`, `file:line:column`, where the one at
+    /// `declaring` includes it too and calls `types!()`, so one module of the two has the type and the other not.
+    Includers {
+        /// The place of the `include!` whose module calls no `types!()`.
+        lacking: String,
+        /// The place of the `include!` whose module calls `types!()`.
+        declaring: String,
+    },
 }
 
 impl Named {
@@ -643,8 +653,10 @@ impl Naming {
                 match super::includer(file) {
                     Some(includer) if includer.types => declared = true,
                     Some(includer) => {
-                        let at: super::Position = includer.position;
-                        missing = Missing::Includer(format!("{}:{}:{}", includer.file.display(), at.line, at.column));
+                        missing = match includer.beside.clone() {
+                            Some(declaring) => Missing::Includers { lacking: includer.place(), declaring },
+                            None => Missing::Includer(includer.place()),
+                        };
                     }
                     None if super::generated(file) => missing = Missing::Generated,
                     None => {}

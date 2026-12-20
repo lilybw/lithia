@@ -586,11 +586,11 @@ MUTATIONS: list[Mutation] = [
         "parsing", "unnamed_sites_collide_by_node_path_and_named_ones_by_name",
     ),
     Mutation(
-        "N11", "A file's sites kept whatever its content, so an edit within the clock's resolution goes unseen",
+        "N11", "A file's recent time trusted, so an edit of the same length within the clock's resolution goes unseen",
         "crates/parsing/src/site/cache.rs",
-        "        && entry.content == content\n",
-        "        && entry.sites.is_ok()\n",
-        "parsing", "the_cache_reads_a_file_once_per_change",
+        "        .is_none_or(|modified: SystemTime| modified.checked_add(RACY).is_none_or(|end: SystemTime| end > checked));\n",
+        "        .is_none_or(|_: SystemTime| false);\n",
+        "parsing", "the_cache_reads_a_file_again_only_where_its_length_or_time_changes_or_its_time_is_recent",
     ),
     Mutation(
         "N12", "A `types!()` inside an item taken for its module's", "crates/parsing/src/site/mod.rs",
@@ -635,8 +635,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N18", "The first binding of a name before its use taken, so a `let` does not shadow the one before it",
         "crates/parsing/src/site/bindings.rs",
-        "                .max_by_key(|binding: &&Binding| binding.from);",
-        "                .min_by_key(|binding: &&Binding| binding.from);",
+        "seen.checked_sub(1).map(|latest: usize| &self.bindings[bound[latest]])",
+        "(seen > 0).then(|| &self.bindings[bound[0]])",
         "parsing", "a_name_resolves_to_the_latest_binding_before_it_in_its_scopes",
     ),
     Mutation(
@@ -1338,6 +1338,81 @@ MUTATIONS: list[Mutation] = [
         "    HIDDEN_OPTIONS.contains(&name.as_str()) && ident.span().source_text().as_deref() != Some(name.as_str())\n",
         "    HIDDEN_OPTIONS.contains(&name.as_str())\n",
         "parsing", "hidden_options_pass_only_where_an_expansion_wrote_them",
+    ),
+    Mutation(
+        "N88", "Each `node!` reads and hashes its whole file again, so naming a file's sites costs the square of their "
+        "number", "crates/parsing/src/site/cache.rs",
+        "        && (entry.len, entry.modified, entry.racy) == (len, modified, false)\n",
+        "        && false\n",
+        "cost", "naming_each_site_reads_its_file_once_while_it_stays",
+    ),
+    Mutation(
+        "N89", "A name resolved by looking at every scope of its file, so reading a file costs the square of its names",
+        "crates/parsing/src/site/bindings.rs",
+        "        let started: usize = self.by_start.partition_point(|index: &usize| self.scopes[*index].start <= at);\n"
+        "        let mut chain: Vec<usize> = Vec::new();\n",
+        "        let mut chain: Vec<usize> = (0..self.scopes.len())\n"
+        "            .filter(|index: &usize| {\n                looked(1);\n"
+        "                self.scopes[*index].start <= at && at < self.scopes[*index].end\n            })\n"
+        "            .collect();\n"
+        "        chain.sort_by(|a: &usize, b: &usize| {\n"
+        "            let (outer, inner): (&Scope, &Scope) = (&self.scopes[*a], &self.scopes[*b]);\n"
+        "            inner.start.cmp(&outer.start).then(outer.end.cmp(&inner.end)).then(b.cmp(a))\n        });\n"
+        "        let started: usize = 0;\n",
+        "cost", "reading_a_file_resolves_each_name_in_steps_that_do_not_grow_with_the_file",
+    ),
+    Mutation(
+        "N90", "A name's bindings found among every binding of its file, so reading a file costs the square of its names",
+        "crates/parsing/src/site/bindings.rs",
+        "                .map_or(&[], Vec::as_slice);\n            looked(1);\n",
+        "                .map_or(&[], Vec::as_slice);\n"
+        "            let all: Vec<usize> = (0..self.bindings.len())\n"
+        "                .filter(|binding: &usize| {\n                    looked(1);\n"
+        "                    self.bindings[*binding].scope == index && self.bindings[*binding].name == name\n"
+        "                })\n                .collect();\n"
+        "            let bound: &[usize] = if all.len() == bound.len() { &all } else { bound };\n",
+        "cost", "reading_a_file_resolves_each_name_in_steps_that_do_not_grow_with_the_file",
+    ),
+    Mutation(
+        "N91", "A doctest wrapped in `fn main` only where its text lacks `fn main`, so `fn main_helper` leaves it unwrapped",
+        "crates/parsing/src/site/doctest.rs",
+        "        let wrapped: usize = usize::from(!super::walk::has_main(&text));\n",
+        "        let wrapped: usize = usize::from(!text.contains(\"fn main\"));\n",
+        "parsing", "a_doctest_is_wrapped_unless_it_parses_with_a_main_and_its_block_ends_at_a_fence_as_long",
+    ),
+    Mutation(
+        "N92", "An included file's includer looked for in the package's tests, examples and benches too",
+        "crates/parsing/src/site/include.rs",
+        "                || (root && OTHER_TARGETS.contains(&name.as_str()))\n",
+        "                || (root && OTHER_TARGETS.contains(&name.as_str()) && false)\n",
+        "parsing", "an_included_files_includer_is_its_packages_own_module_and_one_without_types_is_named",
+    ),
+    Mutation(
+        "N93", "A type named by a keyword spelled as the keyword, which the macro cannot write", "crates/parsing/src/layout.rs",
+        "        Err(_) => Ident::new_raw(name, span),\n",
+        "        Err(_) => Ident::new(name, span),\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N94", "syn's reason for a file it cannot read dropped, so `types!()` says only that it could not parse it",
+        "crates/parsing/src/site/walk.rs",
+        "        NotFound::Unparsed { message: error.to_string(), at: position(error.span()) }\n",
+        "        NotFound::Unparsed { message: String::new(), at: position(error.span()) }\n",
+        "parsing", "a_file_syn_cannot_read_says_what_and_where",
+    ),
+    Mutation(
+        "N95", "No node path taken for the fallback's, so code keying state by paths cannot refuse a positional one",
+        "crates/lithia/src/site.rs",
+        ".and_then(|rest: &str| rest.strip_prefix(\"@L\"))",
+        ".and_then(|rest: &str| rest.strip_prefix(\"L\"))",
+        "lib", "only_the_fallbacks_node_path_is_positional",
+    ),
+    Mutation(
+        "T8", "A test's timer thread sleeping out its whole limit, one sleeping thread kept per test that ended",
+        "crates/lithia/src/expand/entry.rs",
+        "            if ended.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {\n",
+        "            std::thread::sleep(limit);\n            if ended.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty) {\n",
+        "lib", "a_tests_timer_thread_ends_with_the_test_not_with_its_limit",
     ),
 ]
 

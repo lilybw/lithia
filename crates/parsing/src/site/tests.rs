@@ -13,7 +13,8 @@ use syn::parse::Parser;
 use super::naming::pascal;
 use crate::{
     Binding, Collision, Declaration, FileSites, Form, Inferred, Local, LocalKind, Mismatch, Missing, Named, Naming,
-    NodeInput, NotFound, Placement, Position, Rival, Site, Taken, collisions, file_sites, locate, module_sites,
+    NodeInput, NotFound, Placement, Position, Rival, Site, Taken, bytes_read, collisions, file_sites, locate,
+    module_sites,
 };
 
 /// Where each `needle` in `source` starts, as a macro's span would give it.
@@ -384,7 +385,18 @@ fn make() {
     for at in shifted {
         assert_eq!(not_found(source, at), NotFound::NoCall, "{at:?}");
     }
-    assert_eq!(locate("fn broken( {", 1, 1), Err(NotFound::Unparsed));
+    assert!(matches!(locate("fn broken( {", 1, 1), Err(NotFound::Unparsed { .. })));
+}
+
+#[test]
+fn a_file_syn_cannot_read_says_what_and_where() {
+    // A guard pattern, which rustc may read where syn does not: every call of the file falls back (spec §4.3).
+    let source: &str = "fn make() {\n    let a = node!(1u32);\n    match a { (b if b > 0) | 0 => {} }\n}\n";
+    let found: Result<Site, NotFound> = locate(source, 2, 13);
+    let at: Position = Position { line: 3, column: 18 };
+    assert_eq!(found, Err(NotFound::Unparsed { message: "expected `,`".to_owned(), at }));
+    let shown: String = found.map(|site: Site| site.name()).unwrap_err().to_string();
+    assert_eq!(shown, "the file does not parse at line 3, column 18: expected `,`");
 }
 
 #[test]
@@ -616,41 +628,67 @@ impl Drop for Scratch {
 
 /// Sets the modification time of the file at `path` to `seconds` after the epoch.
 fn touch(path: &PathBuf, seconds: u64) {
+    touch_at(path, SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+}
+
+/// Sets the modification time of the file at `path` to `time`.
+fn touch_at(path: &PathBuf, time: SystemTime) {
     let file: File = File::options().write(true).open(path).expect("opened");
-    file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)).expect("modified");
+    file.set_modified(time).expect("modified");
 }
 
 #[test]
-fn the_cache_reads_a_file_once_per_change() {
+fn the_cache_reads_a_file_again_only_where_its_length_or_time_changes_or_its_time_is_recent() {
     let scratch: Scratch = Scratch(std::env::temp_dir().join(format!("lithia-parsing-sites-{}", std::process::id())));
     fs::create_dir_all(&scratch.0).expect("a scratch directory");
     let path: PathBuf = scratch.0.join("cached.rs");
-    let name = |sites: &FileSites| -> String { sites.locate(2, 13).expect("the site").name() };
+    let name = |sites: &FileSites| -> String { sites.sites()[0].name() };
+    // The bytes each call reads, and the sites it finds.
+    let read = |path: &PathBuf| -> (usize, Arc<FileSites>) {
+        let before: usize = bytes_read();
+        let sites: Arc<FileSites> = file_sites(path).expect("read");
+        (bytes_read() - before, sites)
+    };
+    let source = |binding: &str| -> String { format!("fn make() {{\n    let {binding} = node!(1);\n}}\n") };
 
-    fs::write(&path, "fn make() {\n    let a = node!(1);\n}\n").expect("written");
-    let first: Arc<FileSites> = file_sites(&path).expect("read");
-    let second: Arc<FileSites> = file_sites(&path).expect("read");
-    assert!(Arc::ptr_eq(&first, &second), "read twice");
-    assert_eq!(name(&first), "MakeA");
-
-    fs::write(&path, "fn make() {\n    let b = node!(1);\n}\n").expect("written");
+    // Written long before it is read, the file is read once while its length and time stay.
+    fs::write(&path, source("a")).expect("written");
     touch(&path, 1_000_000);
-    let changed: Arc<FileSites> = file_sites(&path).expect("read");
-    assert!(!Arc::ptr_eq(&first, &changed), "a new modification time is a change");
-    assert_eq!(name(&changed), "MakeB");
-    assert!(Arc::ptr_eq(&changed, &file_sites(&path).expect("read")));
+    let (bytes, first): (usize, Arc<FileSites>) = read(&path);
+    assert_eq!((bytes, name(&first)), (source("a").len(), "MakeA".to_owned()));
+    let (bytes, second): (usize, Arc<FileSites>) = read(&path);
+    assert!(Arc::ptr_eq(&first, &second) && bytes == 0, "read twice");
 
-    fs::write(&path, "fn makes() {\n    let b = node!(1);\n}\n").expect("written");
-    touch(&path, 1_000_000);
-    assert_eq!(name(&file_sites(&path).expect("read")), "MakesB", "a new length is a change");
+    fs::write(&path, source("b")).expect("written");
+    touch(&path, 1_000_001);
+    let (_, changed): (usize, Arc<FileSites>) = read(&path);
+    assert_eq!(name(&changed), "MakeB", "a new modification time is a change");
+    assert!(Arc::ptr_eq(&changed, &read(&path).1));
 
-    // The same length at the same modification time, as two writes within the clock's resolution give.
-    fs::write(&path, "fn makes() {\n    let c = node!(1);\n}\n").expect("written");
-    touch(&path, 1_000_000);
-    assert_eq!(name(&file_sites(&path).expect("read")), "MakesC", "new content is a change");
+    fs::write(&path, source("bb")).expect("written");
+    touch(&path, 1_000_001);
+    assert_eq!(name(&read(&path).1), "MakeBb", "a new length is a change");
+
+    // The same length at the same time long past: no write within the clock's resolution of the read can give it.
+    fs::write(&path, source("cc")).expect("written");
+    touch(&path, 1_000_001);
+    assert_eq!(read(&path).0, 0, "an old time and the same length are taken for no change");
+
+    // A time too close to the read to tell a later write of the same length apart: the file is read and hashed on
+    // every call while it is, and parsed again only when its content changes.
+    let now: SystemTime = SystemTime::now();
+    fs::write(&path, source("d")).expect("written");
+    touch_at(&path, now);
+    let (_, recent): (usize, Arc<FileSites>) = read(&path);
+    assert_eq!(name(&recent), "MakeD");
+    let (bytes, again): (usize, Arc<FileSites>) = read(&path);
+    assert!(Arc::ptr_eq(&recent, &again) && bytes == source("d").len(), "a recent file is read and hashed again");
+    fs::write(&path, source("e")).expect("written");
+    touch_at(&path, now);
+    assert_eq!(name(&read(&path).1), "MakeE", "new content within the clock's resolution is a change");
 
     fs::write(&path, "fn broken( {\n").expect("written");
-    assert_eq!(file_sites(&path).map(|_: Arc<FileSites>| ()), Err(NotFound::Unparsed));
+    assert!(matches!(file_sites(&path), Err(NotFound::Unparsed { .. })));
     fs::remove_file(&path).expect("removed");
     assert_eq!(file_sites(&path).map(|_: Arc<FileSites>| ()), Err(NotFound::Unread));
 }

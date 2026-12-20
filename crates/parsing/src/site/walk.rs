@@ -73,8 +73,23 @@ pub(super) fn relexed(text: &str) -> Option<String> {
     printed
 }
 
+/// Whether `text` parses as a file with a function `main` among its items, as rustdoc reads a doctest's code: a name
+/// that starts with `main`, or `fn main` in a comment or a string, is none.
+pub(super) fn has_main(text: &str) -> bool {
+    let _fallback: Fallback = Fallback::force();
+    let is_main = |item: &Item| -> bool { matches!(item, Item::Fn(function) if function.sig.ident == "main") };
+    let found: bool = syn::parse_file(text).is_ok_and(|file: syn::File| file.items.iter().any(is_main));
+    proc_macro2::extra::invalidate_current_thread_spans();
+    found
+}
+
 fn walk(source: &str) -> Result<FileSites, NotFound> {
-    let file: syn::File = syn::parse_file(source).map_err(|_: syn::Error| NotFound::Unparsed)?;
+    // syn's reason is kept, which `types!()` shows: a file rustc reads and syn does not names every call by its
+    // position (spec §4.3).
+    let unparsed = |error: syn::Error| -> NotFound {
+        NotFound::Unparsed { message: error.to_string(), at: position(error.span()) }
+    };
+    let file: syn::File = syn::parse_file(source).map_err(unparsed)?;
     let mut walker: Walker = Walker::default();
     walker.visit_file(&file);
     let Walker { mut found, calls, declared, chains, locals, regions, streams, includes, in_macros, modules, .. }: Walker =
@@ -85,8 +100,14 @@ fn walk(source: &str) -> Result<FileSites, NotFound> {
         let chain: &[usize] = chains.get(&site.scope).map_or(&[], Vec::as_slice);
         site.locals = chain.iter().filter_map(|scope: &usize| locals.get(scope)).flatten().cloned().collect();
     }
+    let sites: Vec<super::Site> = naming::number(found);
+    let by_position: HashMap<Position, usize> =
+        sites.iter().enumerate().map(|(index, site): (usize, &super::Site)| (site.position, index)).collect();
+    let mut regions: Scopes = regions;
+    regions.index();
     let mut sites: FileSites = FileSites {
-        sites: naming::number(found),
+        sites,
+        by_position,
         calls,
         declared,
         scopes: regions,

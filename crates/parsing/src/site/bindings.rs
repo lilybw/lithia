@@ -4,6 +4,9 @@
 //! The bindings of a file as its walk reads them, and the resolver that finds the one a name used at a
 //! position refers to: a `let`, a parameter or a field before it, or none it can read (spec §4.3).
 
+use std::cell::Cell;
+use std::collections::HashMap;
+
 use proc_macro2::Span;
 use syn::ext::IdentExt;
 use syn::visit::{self, Visit};
@@ -149,11 +152,35 @@ struct Binding {
     bound: Bound,
 }
 
-/// The scopes of a file and the names bound in them, as owned data.
+/// The scopes of a file and the names bound in them, as owned data, indexed once the walk is done so a name is
+/// resolved in steps that do not grow with the file.
 #[derive(Debug, Default)]
 pub(super) struct Scopes {
     scopes: Vec<Scope>,
     bindings: Vec<Binding>,
+    /// The scopes in the order they start; of two that start together, the outer first.
+    by_start: Vec<usize>,
+    /// The innermost scope around each scope, by its number.
+    parent: Vec<Option<usize>>,
+    /// Each scope's bindings of each name, in the order they are seen from.
+    by_name: HashMap<usize, HashMap<String, Vec<usize>>>,
+}
+
+thread_local! {
+    /// The scopes and bindings this thread's resolutions have looked at.
+    static LOOKED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The scopes and bindings the resolutions of names on this thread have looked at, for tests of what reading a file
+/// costs: each resolution looks at the scopes around its use and the bindings of its name there.
+#[doc(hidden)]
+pub fn looked_at() -> usize {
+    LOOKED.with(Cell::get)
+}
+
+/// Counts `steps` more scopes or bindings looked at.
+fn looked(steps: usize) {
+    LOOKED.with(|looked: &Cell<usize>| looked.set(looked.get() + steps));
 }
 
 impl Scopes {
@@ -173,19 +200,62 @@ impl Scopes {
         self.bindings.push(Binding { scope, name: name.unraw().to_string(), from, bound });
     }
 
+    /// Indexes the scopes by where they start and by what they nest in, and their bindings by name; the walk calls
+    /// it once it has recorded every scope and binding.
+    pub(super) fn index(&mut self) {
+        // Scopes nest, so of two that start together the one that ends later is the outer, and of two alike the one
+        // recorded later is inside the other.
+        let mut by_start: Vec<usize> = (0..self.scopes.len()).collect();
+        by_start.sort_by(|a: &usize, b: &usize| {
+            let (one, other): (&Scope, &Scope) = (&self.scopes[*a], &self.scopes[*b]);
+            one.start.cmp(&other.start).then(other.end.cmp(&one.end)).then(a.cmp(b))
+        });
+        let mut parent: Vec<Option<usize>> = vec![None; self.scopes.len()];
+        let mut open: Vec<usize> = Vec::new();
+        for index in &by_start {
+            let scope: &Scope = &self.scopes[*index];
+            while let Some(outer) = open.last().map(|outer: &usize| &self.scopes[*outer]) {
+                if outer.start <= scope.start && scope.end <= outer.end {
+                    break;
+                }
+                open.pop();
+            }
+            parent[*index] = open.last().copied();
+            open.push(*index);
+        }
+        let mut by_name: HashMap<usize, HashMap<String, Vec<usize>>> = HashMap::new();
+        for (index, binding) in self.bindings.iter().enumerate() {
+            by_name.entry(binding.scope).or_default().entry(binding.name.clone()).or_default().push(index);
+        }
+        // A stable sort keeps the later of two bindings seen from one position last, which shadows the other.
+        for list in by_name.values_mut().flat_map(HashMap::values_mut) {
+            list.sort_by_key(|binding: &usize| self.bindings[*binding].from);
+        }
+        (self.by_start, self.parent, self.by_name) = (by_start, parent, by_name);
+    }
+
+    /// The scopes around `at`, innermost first: the last scope to start at or before it is the innermost around it
+    /// or one inside that, so they are it and the scopes it nests in that hold `at`.
+    fn chain(&self, at: Position) -> Vec<usize> {
+        let started: usize = self.by_start.partition_point(|index: &usize| self.scopes[*index].start <= at);
+        let mut chain: Vec<usize> = Vec::new();
+        let mut next: Option<usize> = started.checked_sub(1).map(|last: usize| self.by_start[last]);
+        while let Some(index) = next {
+            looked(1);
+            let scope: &Scope = &self.scopes[index];
+            if scope.start <= at && at < scope.end {
+                chain.push(index);
+            }
+            next = self.parent[index];
+        }
+        chain
+    }
+
     /// What `name`, used at `at`, refers to: the latest binding of it seen there, innermost scope first,
     /// up to the item it stands in. A use inside another macro's call is not resolved.
     pub(super) fn resolve(&self, name: &str, at: Position) -> Resolution {
         let name: &str = name.strip_prefix("r#").unwrap_or(name);
-        let mut chain: Vec<usize> = (0..self.scopes.len())
-            .filter(|index: &usize| self.scopes[*index].start <= at && at < self.scopes[*index].end)
-            .collect();
-        // Scopes nest, so those around a position form a chain: the innermost starts last and ends first,
-        // and of two alike the one recorded later is inside the other.
-        chain.sort_by(|a: &usize, b: &usize| {
-            let (outer, inner): (&Scope, &Scope) = (&self.scopes[*a], &self.scopes[*b]);
-            inner.start.cmp(&outer.start).then(outer.end.cmp(&inner.end)).then(b.cmp(a))
-        });
+        let chain: Vec<usize> = self.chain(at);
         let inside: Option<&String> = chain.iter().find_map(|index: &usize| match &self.scopes[*index].region {
             Region::Macro(name) => Some(name),
             _ => None,
@@ -194,11 +264,14 @@ impl Scopes {
             return Resolution::InMacro(call.clone());
         }
         for index in chain {
-            let found: Option<&Binding> = self
-                .bindings
-                .iter()
-                .filter(|binding: &&Binding| binding.scope == index && binding.name == name && binding.from <= at)
-                .max_by_key(|binding: &&Binding| binding.from);
+            let bound: &[usize] = self
+                .by_name
+                .get(&index)
+                .and_then(|names: &HashMap<String, Vec<usize>>| names.get(name))
+                .map_or(&[], Vec::as_slice);
+            looked(1);
+            let seen: usize = bound.partition_point(|binding: &usize| self.bindings[*binding].from <= at);
+            let found: Option<&Binding> = seen.checked_sub(1).map(|latest: usize| &self.bindings[bound[latest]]);
             if let Some(binding) = found {
                 return Resolution::Bound(binding.bound.clone());
             }
