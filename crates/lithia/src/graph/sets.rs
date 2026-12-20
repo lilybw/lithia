@@ -5,13 +5,14 @@
 
 use crate::graph::ids::WriterId;
 
-/// The writers on the chains that reached an entry or run; sorted and unique.
+/// The writers on the chains that reached an entry or run; sorted and unique. Two are held inline, so the copies
+/// each entry, release and served record takes allocate nothing on a chain with one writer or two.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct WriterSet(Vec<WriterId>);
+pub(crate) struct WriterSet(smallvec::SmallVec<[WriterId; 2]>);
 
 impl WriterSet {
     pub(crate) fn new() -> WriterSet {
-        WriterSet(Vec::new())
+        WriterSet(smallvec::SmallVec::new())
     }
 
     pub(crate) fn contains(&self, id: WriterId) -> bool {
@@ -55,11 +56,17 @@ impl WriterSet {
     }
 }
 
-/// Releases parents still owe, as a bitmask over the node's parents (the first 64 inline, the rest in
-/// words allocated only for nodes with more parents), plus counts past one, which few entries need.
+/// Releases parents still owe, as a bitmask over the node's parents: the first 64 inline, the rest and counts past
+/// one, which few entries need, in one box made only for them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ParentMask {
     low: u64,
+    rest: Option<Box<MaskRest>>,
+}
+
+/// A parent mask's words past the first 64 parents, and its counts past one.
+#[derive(Clone, Debug, Default)]
+struct MaskRest {
     high: Vec<u64>,
     /// (parent index, releases owed beyond the first): a parent framed again before it released.
     more: Vec<(usize, u32)>,
@@ -67,17 +74,31 @@ pub(crate) struct ParentMask {
 
 impl ParentMask {
     pub(crate) fn new() -> ParentMask {
-        ParentMask { low: 0, high: Vec::new(), more: Vec::new() }
+        ParentMask { low: 0, rest: None }
+    }
+
+    fn rest(&mut self) -> &mut MaskRest {
+        self.rest.get_or_insert_with(Box::default)
+    }
+
+    fn more(&self) -> &[(usize, u32)] {
+        self.rest.as_deref().map_or(&[], |rest: &MaskRest| &rest.more)
+    }
+
+    fn high(&self) -> &[u64] {
+        self.rest.as_deref().map_or(&[], |rest: &MaskRest| &rest.high)
     }
 
     /// Parent `index` owes one more release.
     pub(crate) fn add(&mut self, index: usize) {
         if !self.get(index) {
             self.set(index);
-        } else if let Some((_, count)) = self.more.iter_mut().find(|(at, _): &&mut (usize, u32)| *at == index) {
-            *count += 1;
-        } else {
-            self.more.push((index, 1));
+            return;
+        }
+        let more: &mut Vec<(usize, u32)> = &mut self.rest().more;
+        match more.iter_mut().find(|(at, _): &&mut (usize, u32)| *at == index) {
+            Some((_, count)) => *count += 1,
+            None => more.push((index, 1)),
         }
     }
 
@@ -93,10 +114,14 @@ impl ParentMask {
         if !self.get(index) {
             return false;
         }
-        match self.more.iter().position(|(at, _): &(usize, u32)| *at == index) {
-            Some(at) if self.more[at].1 > 1 => self.more[at].1 -= 1,
+        match self.more().iter().position(|(at, _): &(usize, u32)| *at == index) {
             Some(at) => {
-                self.more.swap_remove(at);
+                let more: &mut Vec<(usize, u32)> = &mut self.rest().more;
+                if more[at].1 > 1 {
+                    more[at].1 -= 1;
+                } else {
+                    more.swap_remove(at);
+                }
             }
             None => self.clear(index),
         }
@@ -109,16 +134,19 @@ impl ParentMask {
             return;
         }
         let word: usize = index / 64 - 1;
-        if self.high.len() <= word {
-            self.high.resize(word + 1, 0);
+        let high: &mut Vec<u64> = &mut self.rest().high;
+        if high.len() <= word {
+            high.resize(word + 1, 0);
         }
-        self.high[word] |= 1u64 << (index % 64);
+        high[word] |= 1u64 << (index % 64);
     }
 
     fn clear(&mut self, index: usize) {
         if index < 64 {
             self.low &= !(1u64 << index);
-        } else if let Some(bits) = self.high.get_mut(index / 64 - 1) {
+        } else if let Some(bits) =
+            self.rest.as_deref_mut().and_then(|rest: &mut MaskRest| rest.high.get_mut(index / 64 - 1))
+        {
             *bits &= !(1u64 << (index % 64));
         }
     }
@@ -127,11 +155,11 @@ impl ParentMask {
         if index < 64 {
             return self.low & (1u64 << index) != 0;
         }
-        self.high.get(index / 64 - 1).is_some_and(|bits: &u64| bits & (1u64 << (index % 64)) != 0)
+        self.high().get(index / 64 - 1).is_some_and(|bits: &u64| bits & (1u64 << (index % 64)) != 0)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.low == 0 && self.high.iter().all(|bits: &u64| *bits == 0)
+        self.low == 0 && self.high().iter().all(|bits: &u64| *bits == 0)
     }
 }
 
@@ -173,7 +201,7 @@ mod tests {
             assert!(mask.get(index) && !mask.is_empty());
         }
         assert!(!mask.get(62) && !mask.get(65) && !mask.get(129) && !mask.get(500));
-        assert!(mask.high.len() == 3);
+        assert!(mask.high().len() == 3);
         for index in [0usize, 63, 64, 127, 128] {
             mask.clear(index);
             assert!(!mask.get(index) && !mask.is_empty());
@@ -183,7 +211,7 @@ mod tests {
         assert!(mask.is_empty());
         let mut fresh: ParentMask = ParentMask::new();
         fresh.set(5);
-        assert!(fresh.high.is_empty());
+        assert!(fresh.rest.is_none());
     }
 
     #[test]
@@ -195,7 +223,7 @@ mod tests {
         mask.add(70);
         mask.ensure(70);
         mask.add(3);
-        assert!(mask.take(3) && mask.take(3) && mask.get(3) && mask.more.is_empty());
+        assert!(mask.take(3) && mask.take(3) && mask.get(3) && mask.more().is_empty());
         assert!(mask.take(3) && !mask.get(3) && !mask.take(3));
         assert!(mask.take(70) && mask.is_empty() && !mask.take(70));
     }

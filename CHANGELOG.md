@@ -19,6 +19,10 @@ verification details, benchmark history and this changelog kept beside it. Versi
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 4.7, 10.1 | A keyed creation reclaims a node only if it reads the same sub-nodes of each parent, which each parent's subscriber entry holds: a dependency moved to another output of one host-node makes a new node, where the node was refreshed in place and never reran on the output it read. Masks a crate names (7.6, Access) are compared when a creation refreshes the node | review |
+| 10.1, 11.4 | A node's body and comparator share one lock, which a run takes once as it starts, and a run compares its items with the comparator it started with: a keyed refresh's comparator reaches the node's next run, where an item published after the refresh was compared with it | review |
+| 11.4 | Stated: step 1 names every lock, the body and comparator lock and the state and error streams' lock among them, and `docs/design/locks.md` tabulates them with what may be held around each | review |
+| 5.1 | Stated: node ids come from one process-wide counter, whose order alone keeps a node's id above its parents' and its creator's | review |
 | 9.2 | A node its parents keep failing keeps its failure while the causes are the same failures: each epoch that reached it failed it anew, so its error changed and every reader of its error reran, at each level below under `resilience: NONE`, and logged the failure again. A ghost parent contributes the same failure each time | review |
 | 3.4, 9.2 | Resilience reads each parent's state and error as the parent last told them, as readers do, where it read them live, so a child could name in its causes a failure its parent's error reader was never told | review |
 | 9.2, 11.3 | A run its runtime's shutdown drops fails before its end tells it, where its end was a success that told `Ready` with no error and the failure came after, so a child on another runtime could see the node `Ready` first | review |

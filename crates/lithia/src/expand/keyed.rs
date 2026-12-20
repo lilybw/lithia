@@ -9,6 +9,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use crate::context;
+use crate::expand::create::{ReadMasks, parent_ids, read_masks, same_reads};
 use crate::graph::ids::NodeId;
 use crate::handles::{DerivedNode, NodeHandle, SourceNode};
 
@@ -437,9 +438,17 @@ fn creator() -> Option<NodeRef> {
     run.node.upgrade()
 }
 
-/// Reclaims the creator's held-over node with this key, site, kind, value type, shape and parents into the current
-/// generation's keyed set (spec §10.1, Keyed nodes); a candidate gone meanwhile is looked for again.
-fn reclaim(key: &KeyRef<'_>, kind: Kind, value_type: TypeId, shape: &Shape, parent_ids: &[NodeId]) -> Option<NodeRef> {
+/// Reclaims the creator's held-over node with this key, site, kind, value type, shape and parents, reading of each
+/// parent what `masks` name, into the current generation's keyed set (spec §10.1, Keyed nodes); a candidate gone
+/// meanwhile is looked for again.
+fn reclaim(
+    key: &KeyRef<'_>,
+    kind: Kind,
+    value_type: TypeId,
+    shape: &Shape,
+    parent_ids: &[NodeId],
+    masks: &ReadMasks<'_>,
+) -> Option<NodeRef> {
     let creator: NodeRef = creator()?;
     let header: &Header = creator.header();
     let site: &'static Site = key.site;
@@ -450,6 +459,8 @@ fn reclaim(key: &KeyRef<'_>, kind: Kind, value_type: TypeId, shape: &Shape, pare
             && candidate.shape == *shape
             && !candidate.is_ghost()
             && *candidate.parent_ids == *parent_ids
+            // Its parents' subscriber entries hold what it reads of each, so a refresh cannot change it.
+            && (candidate.keyed.reads_given || same_reads(candidate, masks))
     };
     loop {
         let (candidates, created): (Vec<NodeRef>, Vec<NodeRef>) = {
@@ -531,9 +542,10 @@ fn reclaim_or_create<K: NodeValue>(
     kind: Kind,
     shape: &Shape,
     parent_ids: &[NodeId],
+    masks: &ReadMasks<'_>,
     probes: &[&dyn Probe],
 ) -> Reclaim<K> {
-    let Some(node) = reclaim(key, kind, TypeId::of::<K>(), shape, parent_ids) else {
+    let Some(node) = reclaim(key, kind, TypeId::of::<K>(), shape, parent_ids, masks) else {
         return Reclaim::Fresh;
     };
     let node: TypedNodeRef<K> = typed(node);
@@ -555,20 +567,20 @@ pub fn reclaim_derived<K: NodeValue>(
     deps: &[NodeHandle],
     probes: &[&dyn Probe],
 ) -> Reclaim<K> {
-    let mut parent_ids: Vec<NodeId> = deps.iter().map(|dep: &NodeHandle| dep.0.header().id).collect();
-    parent_ids.sort_unstable();
-    parent_ids.dedup();
-    reclaim_or_create(key, Kind::Derived, shape, &parent_ids, probes)
+    let parent_ids: smallvec::SmallVec<[NodeId; 4]> = parent_ids(deps);
+    // What the dependencies read of each parent; a crate's masks are not known until creation (spec §7.6, Access).
+    let masks: ReadMasks<'_> = read_masks(&parent_ids, deps, None);
+    reclaim_or_create(key, Kind::Derived, shape, &parent_ids, &masks, probes)
 }
 
 /// Looks up a keyed async source block; `probes` are its captures. Called by `node!`.
 #[doc(hidden)]
 pub fn reclaim_source_async<K: NodeValue>(key: &KeyRef<'_>, shape: &Shape, probes: &[&dyn Probe]) -> Reclaim<K> {
-    reclaim_or_create(key, Kind::AsyncSource, shape, &[], probes)
+    reclaim_or_create(key, Kind::AsyncSource, shape, &[], &ReadMasks::new(), probes)
 }
 
 /// Looks up a keyed source node; `probe` is its new value. Called by `node!`.
 #[doc(hidden)]
 pub fn reclaim_source<K: NodeValue>(key: &KeyRef<'_>, shape: &Shape, probe: &dyn Probe) -> Reclaim<K> {
-    reclaim_or_create(key, Kind::Source, shape, &[], &[probe])
+    reclaim_or_create(key, Kind::Source, shape, &[], &ReadMasks::new(), &[probe])
 }

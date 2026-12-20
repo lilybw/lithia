@@ -410,8 +410,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P6", "A reader of a node's value reading its state and error stamps too, so a told state or error reruns it",
         "crates/lithia/src/expand/create.rs",
-        "            (None, Part::Value, None) => read.versions.all(),\n",
-        "            (None, Part::Value, None) => read.versions.all().union(SubNodeSet::STATE_AND_ERROR),\n",
+        "            (None, Part::Value, None) => versions.all(),\n",
+        "            (None, Part::Value, None) => versions.all().union(SubNodeSet::STATE_AND_ERROR),\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
@@ -1308,6 +1308,20 @@ MUTATIONS: list[Mutation] = [
         "                (&*self).$method(&*other)\n",
         "                (&*other).$method(&*self)\n",
         "edge", "a_read_computes_iterates_and_converts_as_its_value",
+    ),
+    Mutation(
+        "I7", "A keyed lookup ignoring what the creation reads of each parent, so a node reading one output of a "
+        "host-node is refreshed to read another and never reruns on it", "crates/lithia/src/expand/keyed.rs",
+        "            && (candidate.keyed.reads_given || same_reads(candidate, masks))\n",
+        "            && (candidate.keyed.reads_given || true)\n",
+        "edge", "a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node",
+    ),
+    Mutation(
+        "I8", "A refresh ignoring the masks a crate gives, so a keyed node told to read another sub-node keeps "
+        "reading the first", "crates/lithia/src/expand/create.rs",
+        "                if same_targets(&node.header, captured) && (!given || same_reads(&node.header, &masks)) {\n",
+        "                if same_targets(&node.header, captured) && (!given || true) {\n",
+        "edge", "a_keyed_node_a_crate_gives_other_masks_is_made_anew",
     ),
     Mutation(
         "T1", "`#[lithia::main]`'s body run as a plain future, so the entry task's writes are batched one by one",
