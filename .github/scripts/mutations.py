@@ -860,7 +860,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N50", "A field's own node given no name by its outer `node!`, so its site falls back to its position",
         "crates/macro/src/node/hosted.rs",
-        "                    Some(with_option(form, quote!(__name: (#joined, #field_path))))\n",
+        "                    Some(with_option(form, quote!(__name: (#joined, #field_path) #holds)))\n",
         "                    drop(form);\n                    None\n",
         "macro", "a_fields_sub_graph_takes_its_outers_name_and_node_path",
     ),
@@ -962,8 +962,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N64", "The values' view holding its host-node's value, which has no visibility of its own",
         "crates/macro/src/types.rs",
-        "            View::Dto => TokenStream::new(),\n            View::Own | View::Accessor => quote! {\n",
-        "            View::Own | View::Accessor | View::Dto => quote! {\n",
+        "            View::Dto => TokenStream::new(),\n            View::Own | View::Accessor | View::Setter => quote! {\n",
+        "            View::Own | View::Accessor | View::Setter | View::Dto => quote! {\n",
         "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
     ),
     Mutation(
