@@ -186,7 +186,8 @@ impl<K: NodeValue> Node<K> {
                 compute(&current)
             };
             // The comparator's operand; the commit lets go of it, so it may reuse the value's allocation.
-            self.commit(Some(current), next, Commit::Write, &mut displaced)
+            let equals: Option<crate::options::Equals<K>> = self.comparator();
+            self.commit(Some(current), next, Commit::Write, equals.as_ref(), &mut displaced)
         };
         displaced.release(header.runtime.as_ref());
         if let Some((stamp, sub_nodes)) = change {
@@ -451,8 +452,7 @@ impl Held for NodeHandle {
 pub(crate) fn new_ref<P: Held>(node: &P, writes: bool) -> bool {
     if crate::expand::capture::active() {
         node.header().lifetime.captured.fetch_add(1, Ordering::SeqCst);
-        let erased: NodeRef = node.erased();
-        crate::expand::capture::record(erased, writes);
+        crate::expand::capture::record_with(writes, || node.erased());
         return true;
     }
     anchor_outside(node, writes)
@@ -469,8 +469,7 @@ fn anchor_outside<P: Held>(node: &P, writes: bool) -> bool {
 /// Records a node a body reaches by a field path, without a handle of its own.
 pub(crate) fn record_field<P: Held>(node: &P, writes: bool) {
     if crate::expand::capture::active() {
-        let erased: NodeRef = node.erased();
-        crate::expand::capture::record(erased, writes);
+        crate::expand::capture::record_with(writes, || node.erased());
     }
 }
 
@@ -480,11 +479,11 @@ pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleCount, writes: bool, a
     if !crate::expand::capture::active() {
         return;
     }
-    let erased: NodeRef = node.erased();
-    crate::expand::capture::record(erased.clone(), writes);
+    crate::expand::capture::record_with(writes, || node.erased());
     if count.internal.swap(true, Ordering::Relaxed) {
         return;
     }
+    let erased: NodeRef = node.erased();
     node.header().lifetime.captured.fetch_add(1, Ordering::SeqCst);
     let lease: SharedLease = crate::expand::capture::lease();
     lease.take(erased.clone(), anchoring);

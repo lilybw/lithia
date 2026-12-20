@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Capture mode: handle clones a `node!` expansion makes for a body are internal handles,
-//! and their nodes are recorded for the writer edges of the node being created.
+//! and the nodes they may write are recorded for the writer edges of the node being created.
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
@@ -15,8 +15,8 @@ use crate::sync::{Mutex, MutexGuard};
 
 /// A lease shared by the handles one `move` block took over.
 pub(crate) type SharedLease = Arc<Lease>;
-/// Handles a capture recorded, each with whether it may write.
-type Recorded = Vec<(NodeRef, bool)>;
+/// The nodes captures that may write recorded.
+type Recorded = Vec<NodeRef>;
 
 crate::sync::thread_local! {
     static RECORDING: RefCell<Option<Recorded>> = const { RefCell::new(None) };
@@ -119,12 +119,19 @@ pub(crate) fn active() -> bool {
     RECORDING.try_with(|recording: &RefCell<Option<Recorded>>| recording.borrow().is_some()).unwrap_or(false)
 }
 
-/// Records a captured node; `writes` is false for read-only captures and `Accessor`s.
+/// Records a captured node; `writes` is false for read-only captures and `Accessor`s, which are not recorded.
 pub(crate) fn record(node: NodeRef, writes: bool) {
-    let read_only: bool = READ_ONLY.try_with(Cell::get).unwrap_or(false);
+    record_with(writes, || node);
+}
+
+/// Records the node `node` makes if the capture may write; only writer edges read the record (spec §7.4).
+pub(crate) fn record_with(writes: bool, node: impl FnOnce() -> NodeRef) {
+    if !writes || READ_ONLY.try_with(Cell::get).unwrap_or(false) {
+        return;
+    }
     let _ = RECORDING.try_with(|recording: &RefCell<Option<Recorded>>| {
         if let Some(list) = recording.borrow_mut().as_mut() {
-            list.push((node, writes && !read_only));
+            list.push(node());
         }
     });
 }

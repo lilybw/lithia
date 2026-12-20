@@ -154,7 +154,7 @@ impl Atomic<RunId> {
 
 // The clock and the two busiest counters each sit on lines of their own: every run reads the
 // clock, and every publish, delivery and creation writes one of them. Id counters hand out unique
-// values and order nothing, so loom need not see them; it sees the clock.
+// values and synchronize nothing, so loom need not see them; it sees the clock.
 #[allow(clippy::disallowed_types)]
 static NEXT_NODE: Padded<std::sync::atomic::AtomicU64> = Padded(std::sync::atomic::AtomicU64::new(1));
 #[allow(clippy::disallowed_types)]
@@ -173,7 +173,10 @@ loom::lazy_static! {
 
 /// Allocates the next node id.
 pub(crate) fn next_node_id() -> NodeId {
-    let bits: u64 = NEXT_NODE.fetch_add(1, Ordering::SeqCst);
+    // A node is larger than its parents and its creator (spec §5.1) by the counter's modification order alone: their
+    // creations happen before this one, so their increments come first in it, whatever the ordering. That holds
+    // only for one counter: ids handed out in blocks per thread would break it.
+    let bits: u64 = NEXT_NODE.fetch_add(1, Ordering::Relaxed);
     NodeId(NonZeroU64::new(bits).expect("lithia: node ids start at 1"))
 }
 

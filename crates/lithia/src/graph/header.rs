@@ -186,6 +186,8 @@ pub(crate) struct KeyedState {
     /// A node its creator has yet to finish deciding: being let go of, in the holdover, or being
     /// reclaimed until its refresh is done (spec §7.2, Creator order).
     pub(crate) undecided: AtomicBool,
+    /// A crate named what it reads of each parent, which a keyed lookup does not compare (spec §7.6, Access).
+    pub(crate) reads_given: bool,
 }
 
 impl Header {

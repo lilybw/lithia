@@ -16,7 +16,8 @@ use crate::run::PanicPayload;
 crate::sync::thread_local! {
     static RELEASING: Cell<bool> = const { Cell::new(false) };
     static PENDING_PARENTS: RefCell<Vec<NodeRef>> = const { RefCell::new(Vec::new()) };
-    static BAG: RefCell<Bag> = const { RefCell::new(Bag { depth: 0, parcels: Vec::new(), dropping: false }) };
+    static BAG: RefCell<Bag> =
+        const { RefCell::new(Bag { depth: 0, parcels: smallvec::SmallVec::new_const(), dropping: false }) };
 }
 
 /// Payload drops gathered and not yet run, on any thread.
@@ -66,41 +67,63 @@ pub(crate) fn drops_inline<K: 'static>() -> bool {
 
 /// A value or body on its way to be dropped, type-erased.
 type Payload = Box<dyn Any + Send>;
+/// The parcels of one gather; most gathers drop the payloads of one runtime, which are held inline.
+type Parcels = smallvec::SmallVec<[Parcel; 1]>;
 
 /// Deferred drops gathered on this thread, as one parcel per runtime, so a runtime's handle is cloned
 /// once per parcel rather than once per payload.
 struct Bag {
     depth: u32,
-    parcels: Vec<Parcel>,
+    parcels: Parcels,
     /// Gathered drops are running on this thread: what they gather joins the run.
     dropping: bool,
 }
 
-/// Payloads of one runtime on their way to be dropped, each under its own `catch_unwind`.
+/// Payloads of one runtime on their way to be dropped, each under its own `catch_unwind`; two held inline, so the
+/// drops of one freed node allocate nothing but their boxes.
 struct Parcel {
     runtime: Option<Handle>,
-    payloads: Vec<Payload>,
+    payloads: smallvec::SmallVec<[Payload; 2]>,
 }
 
 /// Drops `payload` on this thread, in its node's runtime context, once the thread holds no lithia
 /// lock: at once outside every gather and closure, otherwise where the last of them ends.
 pub(crate) fn drop_later<T: Send + 'static>(payload: T, runtime: Option<&Handle>) {
+    defer(Box::new(payload), runtime.map(Handle::id), || runtime.cloned());
+}
+
+/// Drops `payload` as `drop_later` does, given the runtime's handle: a new parcel keeps it rather than a clone,
+/// whose count every thread on the runtime changes.
+pub(crate) fn drop_later_taking<T: Send + 'static>(payload: T, runtime: Option<Handle>) {
+    let id: Option<tokio::runtime::Id> = runtime.as_ref().map(Handle::id);
+    let mut given: Option<Handle> = runtime;
+    defer(Box::new(payload), id, move || given.take());
+}
+
+/// Puts `payload` in this thread's parcel for the runtime `id`, which `handle` gives if there is none yet.
+fn defer<F: FnOnce() -> Option<Handle>>(payload: Payload, id: Option<tokio::runtime::Id>, handle: F) {
     QUEUED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let mut loose: Option<Payload> = Some(Box::new(payload));
+    let mut loose: Option<Payload> = Some(payload);
+    let mut handle: Option<F> = Some(handle);
     let _ = BAG.try_with(|bag: &RefCell<Bag>| {
         let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
         let Some(payload) = loose.take() else {
             return;
         };
-        let id: Option<tokio::runtime::Id> = runtime.map(Handle::id);
         match bag.parcels.iter_mut().find(|parcel: &&mut Parcel| parcel.runtime.as_ref().map(Handle::id) == id) {
             Some(parcel) => parcel.payloads.push(payload),
-            None => bag.parcels.push(Parcel { runtime: runtime.cloned(), payloads: vec![payload] }),
+            None => {
+                let runtime: Option<Handle> = handle.take().and_then(|make: F| make());
+                bag.parcels.push(Parcel { runtime, payloads: smallvec::smallvec![payload] });
+            }
         }
     });
     match loose {
         // This thread is shutting down: its gathers are gone with it.
-        Some(payload) => Parcel { runtime: runtime.cloned(), payloads: vec![payload] }.run(),
+        Some(payload) => {
+            let runtime: Option<Handle> = handle.take().and_then(|make: F| make());
+            Parcel { runtime, payloads: smallvec::smallvec![payload] }.run();
+        }
         None => run_gathered(),
     }
 }
@@ -165,7 +188,7 @@ pub(crate) fn run_gathered() {
     }
     let _reset: Reset = Reset;
     loop {
-        let parcels: Vec<Parcel> =
+        let parcels: Parcels =
             BAG.try_with(|bag: &RefCell<Bag>| std::mem::take(&mut bag.borrow_mut().parcels)).unwrap_or_default();
         if parcels.is_empty() {
             break;

@@ -10,6 +10,8 @@ use super::*;
 pub struct Yielder<K: NodeValue> {
     /// The run's control, through whose weak reference the items reach the node (spec §10.1).
     pub(super) shared: Arc<RunControl>,
+    /// The comparator the run started with, which every item it yields is compared with (spec §10.1).
+    pub(super) equals: Option<crate::options::Equals<K>>,
     pub(super) item: std::marker::PhantomData<fn(K)>,
 }
 
@@ -38,7 +40,7 @@ impl<K: NodeValue> Future for YieldItem<'_, K> {
             Some(value) => {
                 let node: Option<NodeRef> = this.yielder.shared.node.upgrade();
                 match node.as_ref().and_then(typed::<K>) {
-                    Some(node) => node.publish(&this.yielder.shared, value),
+                    Some(node) => node.publish(&this.yielder.shared, value, this.yielder.equals.as_ref()),
                     None => crate::lifetime::drops::drop_owned(value, None),
                 }
                 // Read by the same poll, on the same thread.
