@@ -17,7 +17,7 @@ IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersed
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter table,
-S71 the self-reflow table, S72 the seed-hold table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24, L25: the fall's help
+S71 the self-reflow table, S72 the seed-hold table, S73 the told-apart table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24, L25: the fall's help
 they undid is gone) and L32-L35 the cascade mark's.
 """
 
@@ -287,7 +287,8 @@ MUTATIONS: list[SpecMutation] = [
         "ReadsStamped == TRUE", "ReadsStamped == FALSE",
         "MCLanding", "AbsorbedReleased",
     ),
-    # Sub-nodes (spec 7.6): the tables of research/ports' versions and reserved: change stamps, then status stamps.
+    # Sub-nodes (spec 7.6): the tables of research/ports' versions and reserved: change stamps, then the state and
+    # error stamps, which were status stamps then.
     SpecMutation(
         "S37", "A release to a sub-node reader carries the change of the sub-nodes it reads", "Scheduling.tla",
         r"Seen(c, q, ca) == IF Filtered(c, q) /\ ca > 0", r"Seen(c, q, ca) == IF FALSE /\ ca > 0",
@@ -503,7 +504,7 @@ MUTATIONS: list[SpecMutation] = [
         "MCSubNodesReachLink", "NoStuckWait",
     ),
     SpecMutation(
-        "S68", "A delivery that told a status reaches every child", "Scheduling.tla",
+        "S68", "A delivery that told a state or an error reaches every child", "Scheduling.tla",
         r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Told(q, t, cs) \/ SeesChange(c, q, t)",
         r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ SeesChange(c, q, t)",
         "MCSubNodesReachTold", "AbsorbedReleased",
@@ -530,6 +531,14 @@ MUTATIONS: list[SpecMutation] = [
         "S72", "A seed's entry is decided only once the seed's children are framed", "Scheduling.tla",
         r"Undecided(en) == Ready(en.w) /\ ~en.rn /\ ~en.hd", r"Undecided(en) == Ready(en.w) /\ ~en.rn",
         "MCReflowTwice", "NoStuckWait",
+    ),
+    # Scheduling: the state and error stamps told apart (spec 3.4, 7.6).
+    SpecMutation(
+        "S73", "A reader of a node's state or error takes from a release only the change of the stamp it reads",
+        "Scheduling.tla",
+        r"THEN LET nw == Newest(q, EffReads(c, q)) IN",
+        r"THEN LET nw == Newest(q, IF EffReads(c, q) \subseteq ToldStamps THEN ToldStamps ELSE EffReads(c, q)) IN",
+        "MCToldApart", "SubNodesPrecise",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
