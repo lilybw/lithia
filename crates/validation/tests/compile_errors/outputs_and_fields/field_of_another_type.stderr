@@ -5,7 +5,7 @@ error[E0271]: type mismatch resolving `<SourceNode<{float}> as Readable>::Value 
   |                                ^^^ expected `u32`, found floating-point number
   |
 note: required by a bound in `lithia::__private::typed_field`
- --> $WORKSPACE/crates/lithia/src/api/sub_graph/mod.rs
+ --> $WORKSPACE/crates/lithia/src/expand/sub_graph.rs
   |
   | pub fn typed_field<T: NodeValue, R: Readable<Value = T>>(node: R) -> R {
   |                                              ^^^^^^^^^ required by this bound in `typed_field`

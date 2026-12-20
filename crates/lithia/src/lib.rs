@@ -50,7 +50,9 @@ pub mod test {
 
 /// Items used by the macro expansions; not part of the public API.
 #[doc(hidden)]
-pub use expand::exports as __private;
+pub mod __private {
+    pub use crate::expand::exports::*;
+}
 
 /// A sub-graph in a standalone doctest, compiled from no file of the call's: its name falls back to `NodeL…`.
 /// A merged doctest's bundle is a file, and its calls are named in it: `MainPos` there.

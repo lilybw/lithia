@@ -9,7 +9,7 @@ error[E0277]: can't compare `Connection` with `Connection`
    |
    = help: the trait `PartialEq` is not implemented for `Connection`
 help: the trait `lithia::__private::ImplicitViaEq<K>` is implemented for `&lithia::__private::Implicit<K>`
-  --> $WORKSPACE/crates/lithia/src/api/options.rs
+  --> $WORKSPACE/crates/lithia/src/expand/options.rs
    |
    | impl<K: EqualsByDefault> ImplicitViaEq<K> for &Implicit<K> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
