@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use proc_macro2::{Literal, Span, TokenStream};
+use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::ext::IdentExt;
 use syn::visit::{self, Visit};
@@ -232,7 +232,7 @@ pub(crate) fn of_sites(
             continue;
         }
         defined.extend(names);
-        let context: Context<'_> = Context { cfgs: &cfgs_of(site), attributes, site: site.position };
+        let context: Context<'_> = Context { cfgs: &cfgs_of(site), attributes };
         let ident: Ident = Ident::new(&name, Span::call_site());
         let tree: Tree<'_> = Tree { ident: &ident, chain: vec![name.clone()], shown: name.clone(), depth: 0 };
         let module: TokenStream = define(&layout, &tree, &site.path(), &context, &mut items, &mut impls);
@@ -518,11 +518,10 @@ fn view_refusals(layout: &Layout, path: &str, name: &str, place: &str) -> Vec<St
     refusals
 }
 
-/// What every item of one named site's types carries: its `cfg`s, the attributes on each view's structs, its call.
+/// What every item of one named site's types carries: its `cfg`s and the attributes on each view's structs.
 struct Context<'a> {
     cfgs: &'a TokenStream,
     attributes: &'a Carried,
-    site: Position,
 }
 
 /// A compile_error! at `span`.
@@ -662,7 +661,7 @@ impl Host {
         matches!(self, Host::Source | Host::Setter)
     }
 
-    /// Whether it is a node's own handle, which `scoped`, `Dispose` and its own operations take.
+    /// Whether it is a node's own handle, which `Dispose` takes.
     fn node(self) -> bool {
         matches!(self, Host::Source | Host::Derived)
     }
@@ -818,7 +817,7 @@ fn define(
         let host: TokenStream = match view {
             View::Dto => TokenStream::new(),
             View::Own | View::Accessor => quote! {
-                #[doc = "The host-node, the type's reserved sub-node: its site and its own value."]
+                #[doc = "The host-node, the type's reserved sub-node: everything about the node itself."]
                 pub node: ::lithia::NodeOf<#view_ident>,
             },
             View::Setter => {
@@ -1000,7 +999,7 @@ fn impls_of(
     fields: &[Field<'_>],
     context: &Context<'_>,
 ) -> TokenStream {
-    let Context { cfgs, site, .. }: &Context<'_> = context;
+    let Context { cfgs, .. }: &Context<'_> = context;
     let this: TokenStream = path(view);
     let full: TokenStream = crate::node::full_path(node_path);
     let names: Vec<&Ident> = fields.iter().map(|field: &Field<'_>| &field.sub.name).collect();
@@ -1010,8 +1009,6 @@ fn impls_of(
         .filter(|field: &&Field<'_>| view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)))
         .map(|field: &Field<'_>| field.sub.name.unraw().to_string())
         .collect();
-    let (line, column): (Literal, Literal) =
-        (Literal::usize_unsuffixed(site.line), Literal::usize_unsuffixed(site.column));
     let (own, accessor, setter, dto): (TokenStream, TokenStream, TokenStream, TokenStream) =
         (path(View::Own), path(View::Accessor), path(View::Setter), path(View::Dto));
     let types: TokenStream = types_path();
@@ -1034,7 +1031,6 @@ fn impls_of(
         impl ::lithia::Generated for #this {
             const NAME: &'static str = #shown;
             const PATH: &'static str = #full;
-            const SITE: &'static str = ::core::concat!(::core::file!(), ":", #line, ":", #column);
             const SUBTLES: &'static [&'static str] = &[#(#labels),*];
         }
 
@@ -1056,10 +1052,6 @@ fn impls_of(
     let subtles: TokenStream = subtles_of(fields, &this, cfgs);
     let value: &Type = &layout.host_ty;
     let handle: TokenStream = held(&layout.host, view, &value.to_token_stream());
-    let node: TokenStream = match host {
-        Host::Derived => quote!(::lithia::DerivedNode),
-        _ => quote!(::lithia::SourceNode),
-    };
     // A view that reads holds its host-node as `node`, the set-only view in a hidden field (spec §3.3).
     let named_node: bool = view != View::Setter;
     let host_ref: TokenStream =
@@ -1077,26 +1069,10 @@ fn impls_of(
     } else {
         TokenStream::new()
     };
+    // What a view that reads offers of its host-node is its `node`'s, which lithia gives every `NodeOf` of a
+    // handle that reads; the view keeps only what a body's expansion calls (spec §3.7, §4.3).
     let reads: TokenStream = if host.reads() {
         quote! {
-            /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-            #[track_caller]
-            pub fn get(&self) -> ::lithia::Ref<#value> {
-                ::lithia::Readable::get(#host_ref)
-            }
-
-            /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-            #[must_use = "a read has no effect; use the value or drop the call"]
-            pub fn try_get(&self) -> ::core::result::Result<::lithia::Ref<#value>, ::lithia::Ghosted> {
-                ::lithia::Readable::try_get(#host_ref)
-            }
-
-            /// Stream of the host-node's own values from now on.
-            #[must_use = "a stream does nothing unless polled"]
-            pub fn changes(&self) -> ::lithia::Changes<#value> {
-                ::lithia::Readable::changes(#host_ref)
-            }
-
             /// Clones the sub-graph for a body, recorded as a capture its body only reads.
             #[doc(hidden)]
             pub fn __lithia_capture_ro(&self) -> Self {
@@ -1131,18 +1107,8 @@ fn impls_of(
     } else {
         TokenStream::new()
     };
-    let scoped: TokenStream = if host.node() {
-        quote! {
-            /// Lets the host-node live by its handles alone, its sub-nodes' included.
-            #[must_use = "a scoped node lives only while its handles do; bind this one"]
-            pub fn scoped(self) -> Self {
-                Self { node: ::lithia::NodeOf::__lithia_new(#node::scoped(self.node.__lithia_into())), ..self }
-            }
-        }
-    } else {
-        TokenStream::new()
-    };
-    let sets: TokenStream = if host.writes() {
+    // The set-only view holds no `node`, as a `Setter` holds none, so it sets its host-node itself (spec §3.3).
+    let sets: TokenStream = if host.writes() && !named_node {
         quote! {
             /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
             #[track_caller]
@@ -1154,42 +1120,6 @@ fn impls_of(
             #[track_caller]
             pub fn try_set(&self, value: #value) -> ::core::result::Result<(), ::lithia::Rejected<#value>> {
                 ::lithia::Writable::try_set(#host_ref, value)
-            }
-        }
-    } else {
-        TokenStream::new()
-    };
-    // A source host-node holds `()`, as only a derived one's type is written (spec §4.3), so `modify` needs no bound.
-    let updates: TokenStream = if host == Host::Source {
-        quote! {
-            /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
-            #[track_caller]
-            pub fn update(&self, f: impl ::core::ops::FnOnce(&#value) -> #value) {
-                ::lithia::SourceNode::update(#host_ref, f);
-            }
-
-            /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
-            #[track_caller]
-            pub fn try_update(
-                &self,
-                f: impl ::core::ops::FnOnce(&#value) -> #value,
-            ) -> ::core::result::Result<(), ::lithia::Ghosted> {
-                ::lithia::SourceNode::try_update(#host_ref, f)
-            }
-
-            /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
-            #[track_caller]
-            pub fn modify(&self, f: impl ::core::ops::FnOnce(&mut #value)) {
-                ::lithia::SourceNode::modify(#host_ref, f);
-            }
-
-            /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
-            #[track_caller]
-            pub fn try_modify(
-                &self,
-                f: impl ::core::ops::FnOnce(&mut #value),
-            ) -> ::core::result::Result<(), ::lithia::Ghosted> {
-                ::lithia::SourceNode::try_modify(#host_ref, f)
             }
         }
     } else {
@@ -1314,20 +1244,22 @@ fn impls_of(
     } else {
         TokenStream::new()
     };
-    // Every view names its host-node, an `Unsettable` too, though it holds no handle of it (spec §5.1).
+    // Every view names its host-node, an `Unsettable` too, though it holds no handle of it (spec §5.1): by its
+    // `node`, and the set-only view, which holds none, by its own `id()`.
+    let own_id: TokenStream = if named_node {
+        TokenStream::new()
+    } else {
+        quote! {
+            /// The host-node's identity, as its handle's `id()` gives it.
+            pub fn id(&self) -> ::lithia::NodeId {
+                ::lithia::__private::HandleId::__lithia_node_id(#host_ref)
+            }
+        }
+    };
     let id: TokenStream = quote! {
         #cfgs
         impl ::lithia::__private::HandleId for #this {
             fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-                ::lithia::__private::HandleId::__lithia_node_id(#host_ref)
-            }
-        }
-
-        #cfgs
-        #[allow(dead_code)]
-        impl #this {
-            /// The host-node's identity, as its handle's `id()` gives it.
-            pub fn id(&self) -> ::lithia::NodeId {
                 ::lithia::__private::HandleId::__lithia_node_id(#host_ref)
             }
         }
@@ -1379,35 +1311,9 @@ fn impls_of(
         #cfgs
         #[allow(dead_code)]
         impl #this {
-            /// The host-node's handle.
-            pub fn host(&self) -> &#handle {
-                #host_ref
-            }
-
-            /// The stable name of this type, `Generated::NAME`.
-            pub fn name(&self) -> &'static str {
-                <Self as ::lithia::Generated>::NAME
-            }
-
-            /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-            pub fn path(&self) -> &'static str {
-                <Self as ::lithia::Generated>::PATH
-            }
-
-            /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-            pub fn site(&self) -> &'static str {
-                <Self as ::lithia::Generated>::SITE
-            }
-
-            /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-            pub fn subtles(&self) -> &'static [&'static str] {
-                <Self as ::lithia::Generated>::SUBTLES
-            }
-
+            #own_id
             #reads
-            #scoped
             #sets
-            #updates
             #views
         }
 

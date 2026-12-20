@@ -146,6 +146,37 @@ fn parsing_refuses_what_no_form_can_hold() {
 }
 
 #[test]
+fn a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one() {
+    let (field, output): (String, String) = (crate::reserved_name("field"), crate::reserved_name("output"));
+    let cases: &[(&str, &String)] = &[
+        ("node: 1, w: 2", &field),
+        ("w: 2, r#node: 3", &field),
+        ("pub node: u32 = 1", &field),
+        ("|n| (low, node) { }", &output),
+        ("|n| node { }", &output),
+        ("|n| r#node { }", &output),
+        ("|n| pub node: u32 { }", &output),
+        ("|n|: u8 node { 0 }", &output),
+        ("|n|: u8 (node: u32 { init: 0 }) { 0 }", &output),
+        ("(low, node) { }", &output),
+        ("(node) async { }", &output),
+    ];
+    for (src, expected) in cases {
+        assert_eq!(&error(src), *expected, "`{src}`");
+    }
+    // A plain local binding is no field: a dependency renamed `node`, or the parameter itself.
+    for allowed in ["|node| *node.get()", "|b.c as node| 1"] {
+        let _ = parsed(allowed);
+    }
+}
+
+#[test]
+fn a_named_types_field_refused_for_a_sub_node_named_node_is_a_sub_graph_still() {
+    // Its `node!` refuses the name, so the layout neither asks the field's type nor takes it for a source node.
+    assert_eq!(roles("a: 1, b: node!(node: 2), c: node!(|a| node { }), d: node!(x: 3, x: 4)"), "SGGS");
+}
+
+#[test]
 fn options_outside_braces_are_refused_with_their_spelling_in_braces() {
     let cases: &[(&str, &str)] = &[
         ("0, equals = f", "write options in braces: `{ equals: f }`"),

@@ -334,21 +334,21 @@ macro_rules! readable {
 /// Node with no dependencies whose value is set directly; cheap to clone, `Send + Sync`.
 /// `let count: SourceNode<u32> = node!(0); count.set(3);`
 pub struct SourceNode<K: NodeValue> {
-    /// The node itself, the handle's reserved sub-node: its site and its value (spec §3.3).
+    /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value (spec §3.3).
     pub node: NodeOf<SourceNode<K>>,
 }
 
 /// Node whose body produces its value from its dependencies; `DerivedNode<()>` is an effect.
 /// `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);`
 pub struct DerivedNode<K: NodeValue> {
-    /// The node itself, the handle's reserved sub-node: its site and its value (spec §3.3).
+    /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value (spec §3.3).
     pub node: NodeOf<DerivedNode<K>>,
 }
 
 /// Read-only view of a node, as a named sub-graph's `PosAccessor` is of its nodes.
 /// `let reader: Accessor<u32> = count.accessor(); let view: PosAccessor = pos.accessor();`
 pub struct Accessor<K: NodeValue> {
-    /// The node itself, the handle's reserved sub-node: its site and its value (spec §3.3).
+    /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value (spec §3.3).
     pub node: NodeOf<Accessor<K>>,
 }
 

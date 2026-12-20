@@ -13,10 +13,10 @@ use crate::handles::{Accessor, DerivedNode, Dispose, NodeHandle, Readable, Reflo
 use crate::node_of::{HasNode, NodeOf};
 use crate::{Ghosted, NodeValue, Ref, Rejected};
 
-/// A host-node's handle `N` and its sub-nodes `F`, a struct `node!` defines; reads, writes and dependencies go to `N`,
-/// fields through `Deref`. `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); let w: &SourceNode<u32> = &rect.w;`
+/// A host-node's handle `N`, held by its `node`, and its sub-nodes `F`, a struct `node!` defines, reached by `Deref`.
+/// `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); rect.node.set(()); let w: &SourceNode<u32> = &rect.w;`
 pub struct SubGraph<N, F> {
-    /// The host-node, the sub-graph's reserved sub-node: its site and its own value (spec §3.3, §3.7).
+    /// The host-node, the sub-graph's reserved sub-node: everything about the node itself (spec §3.3, §3.7).
     pub node: NodeOf<SubGraph<N, F>>,
     subs: F,
 }
@@ -144,15 +144,13 @@ impl<N: View, F: SubViews> View for SubGraph<N, F> {
     }
 }
 
-/// What `node!`, or `types!()` for a named type, tells of a sub-graph's struct: its name, node path, call and subtles.
+/// What `node!`, or `types!()` for a named type, tells of a sub-graph's struct: its name, node path and subtles.
 /// `fn path<G: Generated>(_: &G) -> &'static str { G::PATH }` reads it for any sub-graph (spec §4.3).
 pub trait Generated {
     /// The struct's stable name, from where its call stands: `MakeStorePos` for `let pos` in `fn make_store`.
     const NAME: &'static str;
     /// The node path: lithia's variant of a URL for nodes, as `app::store::make_store@pos.size.w`.
     const PATH: &'static str;
-    /// Where the call is written, `file:line:column`; it moves with the code, so it is for messages only.
-    const SITE: &'static str;
     /// The names of the subtles, the sub-graph's sub-nodes, in the order they are declared.
     const SUBTLES: &'static [&'static str];
 }
@@ -162,7 +160,6 @@ pub trait Generated {
 impl<N, F: Generated> Generated for SubGraph<N, F> {
     const NAME: &'static str = F::NAME;
     const PATH: &'static str = F::PATH;
-    const SITE: &'static str = F::SITE;
     const SUBTLES: &'static [&'static str] = F::SUBTLES;
 }
 
@@ -240,46 +237,12 @@ pub fn field_of<R: Readable>(sub: &R) {
     }
 }
 
-impl<N: crate::expand::keyed::HandleId, F> SubGraph<N, F> {
-    /// The host-node's identity, as its handle's `id()` gives it (spec §5.1).
-    /// `assert_eq!(rect.id(), rect.host().id());`
-    pub fn id(&self) -> NodeId {
-        self.node.inner.__lithia_node_id()
-    }
-}
-
+// Everything about the host-node itself is its `node`'s; the sub-graph's own methods are about all its nodes
+// (spec §3.7).
 impl<N, F> SubGraph<N, F> {
-    /// The host-node's handle.
-    pub fn host(&self) -> &N {
-        &self.node.inner
-    }
-
     /// The host-node's handle and the sub-nodes, apart.
     pub fn into_parts(self) -> (N, F) {
         (self.node.inner, self.subs)
-    }
-}
-
-/// `Generated`'s constants, read from a sub-graph without naming its type (spec §4.3).
-impl<N, F: Generated> SubGraph<N, F> {
-    /// The stable name of the sub-graph's struct, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        F::NAME
-    }
-
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        F::PATH
-    }
-
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        F::SITE
-    }
-
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        F::SUBTLES
     }
 }
 
@@ -356,24 +319,6 @@ impl<N: Readable, F: SubNodes> Readable for SubGraph<N, F> {
 }
 
 impl<N: Readable, F: SubNodes> SubGraph<N, F> {
-    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-    #[track_caller]
-    pub fn get(&self) -> Ref<N::Value> {
-        self.node.inner.get()
-    }
-
-    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-    #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(&self) -> Result<Ref<N::Value>, Ghosted> {
-        self.node.inner.try_get()
-    }
-
-    /// Stream of the host-node's own values from now on.
-    #[must_use = "a stream does nothing unless polled"]
-    pub fn changes(&self) -> Changes<N::Value> {
-        self.node.inner.changes()
-    }
-
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
     pub fn __lithia_capture_ro(&self) -> Self
@@ -425,56 +370,6 @@ impl<K: NodeValue, F: SubNodes> Writable for SubGraph<SourceNode<K>, F> {
     }
 }
 
-impl<K: NodeValue, F: SubNodes> SubGraph<SourceNode<K>, F> {
-    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
-    #[track_caller]
-    pub fn set(&self, value: K) {
-        self.node.inner.set(value);
-    }
-
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-    #[track_caller]
-    pub fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
-        self.node.inner.try_set(value)
-    }
-
-    /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
-    #[track_caller]
-    pub fn update(&self, f: impl FnOnce(&K) -> K) {
-        self.node.inner.update(f);
-    }
-
-    /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
-    #[track_caller]
-    pub fn try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), Ghosted> {
-        self.node.inner.try_update(f)
-    }
-
-    /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
-    #[track_caller]
-    pub fn modify(&self, f: impl FnOnce(&mut K))
-    where
-        K: Clone,
-    {
-        self.node.inner.modify(f);
-    }
-
-    /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
-    #[track_caller]
-    pub fn try_modify(&self, f: impl FnOnce(&mut K)) -> Result<(), Ghosted>
-    where
-        K: Clone,
-    {
-        self.node.inner.try_modify(f)
-    }
-
-    /// Lets the host-node live by its handles alone, its sub-nodes' included (spec §10.2).
-    #[must_use = "a scoped node lives only while its handles do; bind this one"]
-    pub fn scoped(self) -> Self {
-        SubGraph { node: NodeOf { inner: self.node.inner.scoped() }, subs: self.subs }
-    }
-}
-
 // A sub-graph's `setter()` view writes and reflows its host-node as the host's `Setter` does (spec §3.7).
 impl<K: NodeValue, F: Send + Sync> crate::handles::sealed::Sealed for SubGraph<Setter<K>, F> {}
 
@@ -495,28 +390,6 @@ impl<K: NodeValue, F: Send + Sync> Writable for SubGraph<Setter<K>, F> {
 impl<K: NodeValue, F: Send + Sync> Reflow for SubGraph<Setter<K>, F> {
     fn __lithia_reflow_node(&self) -> NodeHandle {
         self.node.inner.__lithia_reflow_node()
-    }
-}
-
-impl<K: NodeValue, F: Send + Sync> SubGraph<Setter<K>, F> {
-    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
-    #[track_caller]
-    pub fn set(&self, value: K) {
-        self.node.inner.set(value);
-    }
-
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-    #[track_caller]
-    pub fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
-        self.node.inner.try_set(value)
-    }
-}
-
-impl<K: NodeValue, F: SubNodes> SubGraph<DerivedNode<K>, F> {
-    /// Lets the host-node live by its handles alone, its sub-nodes' included (spec §10.2).
-    #[must_use = "a scoped node lives only while its handles do; bind this one"]
-    pub fn scoped(self) -> Self {
-        SubGraph { node: NodeOf { inner: self.node.inner.scoped() }, subs: self.subs }
     }
 }
 

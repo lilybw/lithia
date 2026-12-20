@@ -430,7 +430,6 @@ fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream
         impl<#(#params),*> ::lithia::Generated for __lithia_Subs<#(#params),*> {
             const NAME: &'static str = #name;
             const PATH: &'static str = #path;
-            const SITE: &'static str = ::core::concat!(::core::file!(), ":", ::core::line!(), ":", ::core::column!());
             const SUBTLES: &'static [&'static str] = &[#(#labels),*];
         }
     }

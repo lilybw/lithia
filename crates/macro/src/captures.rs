@@ -108,8 +108,9 @@ const TRANSPARENT_MACROS: &[&str] = &["vec", "dbg"];
 /// Methods that only read a handle.
 const READ_METHODS: &[&str] = &["get", "try_get", "changes", "accessor"];
 
-/// Methods of a handle's `node` that only read the handle: `x.node.state()` reads `x` (spec §3.3).
-const NODE_READS: &[&str] = &["get", "site", "state", "error"];
+/// Methods of a handle's `node` that only read the handle: `x.node.state()` reads `x`; `handle()` lends what may
+/// write (spec §3.3).
+const NODE_READS: &[&str] = &["get", "try_get", "changes", "site", "state", "error", "id", "subtles"];
 
 /// Whether a name is lowercase in the capture rule's sense: not a constant, type or variant. Leading
 /// underscores are skipped, so `_LIMIT` is a constant and `_count` a variable.
@@ -1246,7 +1247,19 @@ mod tests {
                 ("d".into(), read)
             ]
         );
+        assert_eq!(
+            classes("(a.node.try_get(), b.node.changes(), c.node.id(), d.node.subtles())"),
+            vec![
+                ("a".into(), Class::ReadOnly),
+                ("b".into(), Class::ReadOnly),
+                ("c".into(), Class::ReadOnly),
+                ("d".into(), Class::ReadOnly)
+            ]
+        );
         assert_eq!(classes("a.node.set(1)"), vec![("a".into(), Class::Write)]);
+        // The host-node's handle it lends may be written through, as a sub-graph's `node.update(…)` writes.
+        assert_eq!(classes("a.node.handle().set(1)"), vec![("a".into(), Class::Write)]);
+        assert_eq!(classes("a.node.update(|v: &u32| v + 1)"), vec![("a".into(), Class::Write)]);
         assert_eq!(
             classes("{ app.user.node.state(); app.cart.node.set(2) }"),
             vec![("app".into(), Class::Paths { all: fields(&[&["user"], &["cart"]]), written: fields(&[&["cart"]]) })]

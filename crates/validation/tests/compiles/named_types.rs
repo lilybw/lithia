@@ -73,19 +73,21 @@ pub mod spelled {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Up;
 
-/// What a caller does with a sub-graph, written once for both.
+/// What a caller does with a sub-graph, written once for both: everything about its host-node by its `node`.
 macro_rules! exercise {
     ($graph:ident) => {{
-        let _: lithia::Ref<u64> = $graph.get();
-        let _ = ($graph.try_get(), $graph.changes(), $graph.host());
-        let _ = ($graph.name(), $graph.path(), $graph.site(), $graph.subtles());
+        let _: lithia::Ref<u64> = $graph.node.get();
+        let _ = ($graph.node.try_get(), $graph.node.changes(), $graph.node.with(|v: &u64| *v));
+        let _: (&DerivedNode<u64>, lithia::NodeId) = ($graph.node.handle(), $graph.node.id());
+        let _ = ($graph.node.site().name, $graph.node.site().path, $graph.node.subtles());
         let low: &DerivedNode<u32> = &$graph.low;
         let _: &DerivedNode<u32> = &$graph.accessor().low;
-        let doubled: DerivedNode<u64> = node!(|$graph| *$graph.get() * 2);
+        let doubled: DerivedNode<u64> = node!(|$graph| *$graph.node.get() * 2);
         let from_low: DerivedNode<u32> = node!(|$graph.low as low| *low.get() + 1);
         let _ = (low, doubled, from_low, format!("{}", $graph), $graph.node.state(), $graph.node.error());
         lithia::reflow(&$graph);
-        $graph.scoped()
+        $graph.node.scoped();
+        $graph
     }};
 }
 

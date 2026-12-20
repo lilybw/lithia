@@ -65,7 +65,7 @@ async fn a_sub_graph_and_its_sub_nodes_display_their_values() {
     });
     lithia::flush().await;
     assert_eq!(format!("{derived} {} {source} {}", derived.plus, source.low), "n3 4 5 7");
-    source.set(6);
+    source.node.set(6);
     source.low.set(8);
     assert_eq!(format!("{source} {}", source.low), "6 8");
 }

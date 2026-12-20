@@ -22,7 +22,7 @@ pub fn level() -> Level {
 /// An unnamed sub-graph of a generated file: its name and node path.
 pub fn unnamed() -> (&'static str, &'static str) {
     let made = lithia::node!(a: 1u32, b: 2u32);
-    (made.name(), made.path())
+    (made.node.site().name, made.node.site().path)
 }
 ";
 

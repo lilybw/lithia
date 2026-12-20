@@ -115,8 +115,10 @@ pub mod __private {
 /// A sub-graph in a doctest of its own crate, which rustdoc compiles from no file of the call's: it falls back.
 /// (A merged doctest's bundle is a file, and its calls are named in it: `MainPos` there.)
 #[cfg(doctest)]
-#[doc = "```standalone_crate\nlet pos = lithia::node!(x: 0u32, y: 1u32);\nassert!(pos.name().starts_with(\"NodeL\"), \"{}\", pos.name());\n\
-         assert!(pos.path().ends_with(&format!(\"@{}\", &pos.name()[4..])), \"{}\", pos.path());\nassert_eq!(pos.subtles(), [\"x\", \"y\"]);\n```"]
+#[doc = "```standalone_crate\nlet pos = lithia::node!(x: 0u32, y: 1u32);\nlet site: &lithia::Site = pos.node.site();\n\
+         assert!(site.name.starts_with(\"NodeL\"), \"{}\", site.name);\n\
+         assert!(site.path.ends_with(&format!(\"@{}\", &site.name[4..])), \"{}\", site.path);\n\
+         assert_eq!(pos.node.subtles(), [\"x\", \"y\"]);\n```"]
 struct GeneratedInDoctest;
 
 /// The README's example, compiled and run as a doctest.

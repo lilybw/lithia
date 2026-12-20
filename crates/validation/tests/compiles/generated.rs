@@ -20,7 +20,7 @@ impl Shop {
             emit { coins: *n.get() };
             u64::from(*n.get())
         });
-        let _: &DerivedNode<u64> = till.host();
+        let _: &DerivedNode<u64> = till.node.handle();
         let _: &DerivedNode<u32> = &till.coins;
         name_of(&till)
     }
@@ -36,11 +36,12 @@ async fn main() {
     let waiting = node!(async move |m|: String (seen) { emit { seen: *m.get() }; String::new() });
     let rect = node!(w: 2u32, h: |w|: u32 (twice) { emit { twice: *w.get() * 2 }; *w.get() });
     let inside = || node!(x: 1u8);
-    let _: (&DerivedNode<u32>, &DerivedNode<u8>, &DerivedNode<String>) = (typed.host(), typed_one.host(), waiting.host());
+    let _: (&DerivedNode<u32>, &DerivedNode<u8>, &DerivedNode<String>) =
+        (typed.node.handle(), typed_one.node.handle(), waiting.node.handle());
     let _: (&DerivedNode<u32>, &DerivedNode<u64>, &DerivedNode<u32>) = (&typed.low, &typed_one.high, &rect.h.twice);
     let _ = plain;
     assert_eq!(name_of(&typed), "MainTyped");
     assert_eq!(name_of(&inside()), "MainNode1");
     assert_eq!(Shop.open(&n), "ShopOpenTill");
-    assert_eq!(rect.subtles(), ["w", "h"]);
+    assert_eq!(rect.node.subtles(), ["w", "h"]);
 }

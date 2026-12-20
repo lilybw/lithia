@@ -31,13 +31,13 @@ async fn each_output_has_an_id_of_its_own_and_a_sub_graph_its_host_nodes() {
         emit { low: *count.get() % 10, high: *count.get() / 10 };
     });
     let rect = node!(w: 2u32, area: |w| *w.get() * 2);
-    let ids: HashSet<NodeId> = [split.id(), split.low.id(), split.high.id()].into();
+    let ids: HashSet<NodeId> = [split.node.id(), split.low.id(), split.high.id()].into();
     assert_eq!(ids.len(), 3);
-    assert_eq!(split.id(), split.host().id());
+    assert_eq!(split.node.id(), split.node.handle().id());
     assert_eq!(split.low.accessor().id(), split.low.id());
     // A handle's `Debug` names the id `id()` gives.
     assert!(format!("{:?}", split.high).contains(&format!("{:?}", split.high.id())));
-    assert_eq!((rect.accessor().id(), rect.setter().id()), (rect.id(), rect.id()));
+    assert_eq!((rect.accessor().node.id(), rect.setter().node.id()), (rect.node.id(), rect.node.id()));
     // An `Unsettable` holds no handle, but names the node it stands for.
     let area: Unsettable<u32> = rect.setter().area;
     assert_eq!((area.id(), rect.setter().w.id()), (rect.area.id(), rect.w.id()));

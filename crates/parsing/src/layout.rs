@@ -160,7 +160,13 @@ pub fn handle_type(ty: &Type) -> Option<(Role, Option<Type>)> {
 /// The handle a field's form makes: a closure a derived node, a host-node form or a `node!` of one a
 /// sub-graph, `x.accessor()` an accessor, anything else, or a form `node!` will refuse, a source node.
 pub fn role_of(form: &TokenStream) -> Role {
-    let Ok(input): syn::Result<NodeInput> = syn::parse2(form.clone()) else { return Role::Source };
+    let input: NodeInput = match syn::parse2(form.clone()) {
+        Ok(input) => input,
+        // Only a host-node form declares a sub-node, so one refused for a sub-node named `node` makes a sub-graph
+        // still, which `node!` refuses at that name (spec §4.6).
+        Err(error) if names_node(&error) => return Role::Graph(form.clone()),
+        Err(_) => return Role::Source,
+    };
     if input.hosted.is_some() {
         return Role::Graph(form.clone());
     }
@@ -177,6 +183,12 @@ pub fn role_of(form: &TokenStream) -> Role {
         },
         _ => Role::Source,
     }
+}
+
+/// Whether `error` refuses a field or an output named `node`.
+fn names_node(error: &syn::Error) -> bool {
+    let refused: [String; 2] = [crate::reserved_name("field"), crate::reserved_name("output")];
+    error.clone().into_iter().any(|one: syn::Error| refused.contains(&one.to_string()))
 }
 
 /// The name of a nested sub-graph's type, its field's name in PascalCase: `size` is `Size`; why it

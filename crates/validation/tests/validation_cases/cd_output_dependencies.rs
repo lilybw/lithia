@@ -35,7 +35,7 @@ async fn case_cd_a_dependency_on_an_output_reads_that_output_alone() {
     n.set(4); // parity changes
     lithia::flush().await;
     assert_eq!((runs(&direct), runs(&renamed)), (2, 2));
-    assert_eq!((*x.get(), *y.get(), *b.get()), (0, 1, 40));
+    assert_eq!((*x.get(), *y.get(), *b.node.get()), (0, 1, 40));
     let hundreds = node!(|n| (exact) {
         emit { exact: *n.get() };
         *n.get() / 100
@@ -43,7 +43,7 @@ async fn case_cd_a_dependency_on_an_output_reads_that_output_alone() {
     let whole: Arc<AtomicU32> = counter();
     let _z: DerivedNode<u32> = node!(|hundreds| {
         whole.fetch_add(1, Ordering::SeqCst);
-        *hundreds.get()
+        *hundreds.node.get()
     });
     lithia::flush().await;
     n.set(5); // only the output changes: a dependency on the node itself does not rerun
