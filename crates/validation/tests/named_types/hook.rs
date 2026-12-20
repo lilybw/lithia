@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The hidden hook a crate of lithia's ecosystem reads a named type by, used as linbo would: each `pub` subtle of a
-//! view of handles shown by its path, its role and its handle, so a crate built on lithia reads a sub-graph into its
-//! values, writes values back to its sources and subscribes to each subtle (spec §4.3).
+//! The hidden hook a crate of lithia's ecosystem reads a named type by, as linbo would: each `pub` subtle of a view
+//! of handles shown by path, role and handle, to read into values, write back to sources and subscribe to (spec §4.3).
 
 use std::any::Any;
 

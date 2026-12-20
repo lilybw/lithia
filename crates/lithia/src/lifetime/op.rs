@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The operation context: steps that drop references nest in one operation per thread, which settles
-//! the support they changed, runs the trials its falls asked for, and queues the payloads they free
-//! together, when the outermost one ends (spec §10.1).
+//! The operation context: steps that drop references nest in one operation per thread; the outermost
+//! settles their support, runs their trials and queues the payloads they free, together (spec §10.1).
 
 use std::cell::RefCell;
 

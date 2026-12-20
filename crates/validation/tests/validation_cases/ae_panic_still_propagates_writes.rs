@@ -24,6 +24,6 @@ async fn case_ae_panic_still_propagates_writes() {
     lithia::flush().await;
     go.set(true);
     lithia::flush().await;
-    assert_eq!(*seen.get(), 1); // the write before the panic propagated (6.2)
+    assert_eq!(*seen.get(), 1); // the write before the panic propagated (spec §6.2)
     assert!(faulty.node.state().get() == State::Failed);
 }

@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! What `node!` tells of each sub-graph's struct through `Generated`, and its host-node through its `node`: the
-//! name and node path its call's place in its file gives, where the call is written, and its sub-nodes; and the
-//! name and node path every site carries, a leaf's and a field's node's too (spec §4.3).
+//! What `node!` tells of a sub-graph through `Generated` and its host-node's `node`: the name and node path its call's
+//! place gives, where it is written, and its sub-nodes; and the name and node path every site carries (spec §4.3).
 
 use std::sync::{Arc, Mutex};
 

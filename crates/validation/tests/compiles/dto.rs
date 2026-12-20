@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! A named type's values, `OrderDto`, hold each `pub` sub-node's value, whatever its role, in nested types and named
-//! leaves too, and no host-node's value nor anything not `pub`, so they may hold nothing: plain data, written by a
-//! struct literal; it has no `Clone` or `Debug` of its own, so it holds a value that is neither (spec §4.3).
+//! A named type's values, `OrderDto`, are plain data, written by a struct literal: each `pub` sub-node's value of any
+//! role, nested types' and leaves' too, and nothing else, so they may hold nothing (spec §4.3).
+// With no `Clone` or `Debug` of their own, they hold a value that has neither.
 #![deny(warnings, missing_docs)]
 
 use std::fmt::Debug;

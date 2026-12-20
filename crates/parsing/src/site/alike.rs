@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Whether the `node!`s one named `let` takes, as the branches of `let p: Pos = if c { node!(…) } else
-//! { node!(…) }`, or one function returns, make one type: the same fields and outputs, of the same types and
-//! roles, and the same host type (spec §4.3).
+//! Whether the `node!`s one named `let` takes, as in `let p: Pos = if c { node!(…) } else { node!(…) }`, or one
+//! function returns, make one type: the same fields and outputs, types, roles and host type (spec §4.3).
 
 use quote::ToTokens;
 use syn::ext::IdentExt;

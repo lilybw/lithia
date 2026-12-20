@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Fields given by name, whose handles and types come from where their values are bound: an existing
-//! derived node, an accessor, a source node, a named sub-graph, a typed binding and an earlier field, given
-//! as they are or by reference.
+//! Fields given by name, as they are or by reference, whose handles and types come from where their values are bound:
+//! an existing derived node, an accessor, a source node, a named sub-graph, a typed binding and an earlier field.
 
 use lithia::{Accessor, DerivedNode, SourceNode, node};
 

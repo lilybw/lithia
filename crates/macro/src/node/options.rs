@@ -7,9 +7,8 @@ use super::*;
 
 pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
 
-/// Options left out of the documented list: `__layer` for crates built on lithia; `__type` and `__name`, the named
-/// type or the name and node path of a nested sub-graph, and `__holds`, the type a typed field writes, which its outer
-/// `node!` gives it (spec §3.7, §4.3).
+/// Undocumented options: `__layer`, for crates built on lithia; from an outer `node!` to a field's node, `__type` or
+/// `__name`, a nested sub-graph's type or name and node path, and `__holds`, a typed field's type (spec §3.7, §4.3).
 const HIDDEN: &[&str] = &["__layer", "__type", "__name", "__holds"];
 
 /// Validated options, as token streams ready for the expansion.

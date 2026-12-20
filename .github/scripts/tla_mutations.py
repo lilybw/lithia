@@ -5,20 +5,22 @@
 """Replays the rules the mutation tables of docs/tla/README.md undo, each in a copy of docs/tla, and
 checks that TLC finds a violation on the row's model. The working tree is never changed.
 
-Usage: tla_mutations.py [--list] [--minutes M] [--models MODEL... | --tier TIER --jobs N] [ID ...]. `--list` checks that
-every mutation applies and prints it; `--models` checks each mutation against those models instead of
-its own (an argument naming a mutation is an ID wherever it stands); `--tier` runs each mutation on the
-models of counts.tsv's tiers until one catches it, its own model's rows first, N mutations at a time, and
-reports how many the tier catches; `--minutes` stops TLC after M. Exits
-1 if a mutation that should be caught is not caught by its own model. The jar is TLA_TOOLS, else
-target/tla2tools.jar, fetched if missing; TLC runs with one worker.
+  tla_mutations.py [--list] [--minutes M] [--models MODEL... | --tier TIER --jobs N] [ID ...]
+
+`--list` checks that every mutation applies and prints it; `--models` checks each mutation against those
+models instead of its own (an argument naming a mutation is an ID wherever it stands); `--tier` runs each
+mutation on the models of counts.tsv's tiers until one catches it, its own model's rows first, N mutations
+at a time, and reports how many the tier catches; `--minutes` stops TLC after M. Exits 1 if a mutation
+that should be caught is not caught by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
+fetched if missing; TLC runs with one worker.
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
-none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter table,
-S71 the self-reflow table, S72 the seed-hold table, S73 the told-apart table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24, L25: the fall's help
-they undid is gone) and L32-L35 the cascade mark's.
+none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
+table, S71 the self-reflow table, S72 the seed-hold table, S73 the told-apart table, L21-L22 the
+TrustStarts table, L23-L31 the counted-support table (no L24 or L25: the fall's help they undid is gone)
+and L32-L35 the cascade mark's.
 """
 
 from __future__ import annotations

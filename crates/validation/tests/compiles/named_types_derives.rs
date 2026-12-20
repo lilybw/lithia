@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! `types!(…)` puts the attributes it is given on the structs of the views they name, nested ones too, and none on
-//! a named leaf's aliases: a derive for every view leaves `Clone` and `Debug` out where the views of handles have
-//! them, `Default` and every other derive go on the values' view, and `cfg_attr` is read alike (spec §4.3).
+//! `types!(…)` puts its attributes on the structs of the views they name, nested ones too, none on a leaf's aliases: a
+//! derive for every view skips the handles' own `Clone` and `Debug`, and goes whole on the values' view (spec §4.3).
+// `Default` goes on the values' view with every other derive, and `cfg_attr` is read alike.
 #![deny(warnings, missing_docs)]
 
 use std::collections::HashSet;

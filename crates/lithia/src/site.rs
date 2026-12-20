@@ -28,7 +28,8 @@ pub struct Site {
     pub tokens: &'static str,
     /// The call's stable name, from where it stands in its file: `MakeStoreTodos` for `let todos` in `fn make_store`.
     pub name: &'static str,
-    /// The node path: lithia's variant of a URL for nodes, as `Generated::PATH`, `app::store::make_store@todos`.
+    /// The node path, lithia's variant of a URL for nodes, as `Generated::PATH` gives it:
+    /// `app::store::make_store@todos`.
     pub path: &'static str,
     /// Nodes from this site that support holds, for the pile-up warning (spec §12).
     pub(crate) held: &'static dyn Held,

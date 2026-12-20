@@ -450,7 +450,7 @@ pub(super) enum Seed {
 pub(super) fn seed(node: &NodeRef, epoch: &Arc<Epoch>, writers: &WriterSet, kind: Seed, work: &mut Work) -> bool {
     let header: &Header = node.header();
     // The writer check: a node whose lineage already wrote on the chain does not run on it, so a
-    // loop through creation is cut like any other (7.4).
+    // loop through creation is cut like any other (spec §7.4).
     let cut: bool = writers.contains(header.writer);
     let created: Option<Children> = {
         let mut guard: SchedGuard<'_> = header.lock_sched();

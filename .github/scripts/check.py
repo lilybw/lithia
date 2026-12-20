@@ -7,11 +7,12 @@
   check.py [quick|full] [--only STEP,...]
 
 `quick` (the default): fmt, clippy, rustdoc, the workspace tests, the harness tools, the profiling
-suite's tests, the spec citations and the access modules' names (access.py).
+suite's tests, the spec citations, the access modules' names (access.py) and the kept mutations.
 `full`: also clippy under `--cfg lithia_loom` and the loom models with and without the fast path.
 Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, doc, test, loom, loom-slow, tools,
 profiling, spec-refs, access, mutations (each kept mutation still finds its code). `tools` adds mypy
-where it is installed, and `solid`, tsc on the Solid runner, where `npm ci --prefix crates/compare/solid` has installed its packages. Exits 1 if any fails.
+where it is installed, and `solid`, tsc on the Solid runner, where `npm ci --prefix crates/compare/solid`
+has installed its packages. Exits 1 if any fails.
 """
 
 from __future__ import annotations

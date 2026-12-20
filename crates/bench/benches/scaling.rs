@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! How lithia's shared state behaves as threads are added, for the 8–64 cores it targets (spec §15).
-//! Run on purpose: `cargo bench -p lithia-bench --bench scaling`; `LITHIA_BENCH_THREADS=1,8,64` picks counts,
-//! `LITHIA_BENCH_PIN=dense|spread` pins worker threads, and `--features mimalloc` swaps the allocator.
+//! How lithia's shared state behaves as threads are added, for the 8–64 cores it targets (spec §15). Run on purpose:
+//! `cargo bench -p lithia-bench --bench scaling`; `--features mimalloc` swaps the allocator.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
@@ -134,7 +133,7 @@ fn runtime(threads: usize) -> tokio::runtime::Runtime {
     builder.build().unwrap()
 }
 
-/// The logical CPUs to pin workers to, in order: `LITHIA_BENCH_PIN=dense` takes them as numbered,
+/// The logical CPUs to pin worker threads to, in order: `LITHIA_BENCH_PIN=dense` takes them as numbered,
 /// `spread` every other one first, which on most machines is one per physical core first.
 fn pin_order() -> Option<Vec<core_affinity::CoreId>> {
     let mode: String = std::env::var("LITHIA_BENCH_PIN").ok()?;
@@ -159,7 +158,7 @@ fn spread(mut each: Vec<Duration>, count: u64) -> String {
     format!("{} ({}–{})", per(median, count), per(each[0], count), per(each[each.len() - 1], count))
 }
 
-/// `LITHIA_BENCH_THREADS`, or the powers of two up to this machine's parallelism and that count itself.
+/// `LITHIA_BENCH_THREADS`, as `1,8,64`, or the powers of two up to this machine's parallelism and that count itself.
 fn thread_counts() -> Vec<usize> {
     if let Ok(list) = std::env::var("LITHIA_BENCH_THREADS") {
         let counts: Vec<usize> =

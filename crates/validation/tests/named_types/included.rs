@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Sites in files the library `include!`s, one of the crate's and two its build script writes: they take their
-//! names and node paths from the file, below the including module's path, and the including module's `types!()`
-//! defines the named ones, unless the file calls its own.
+//! Sites in files the library `include!`s, one of the crate's and two its build script writes: names and node paths
+//! from the file, below the including module's, whose `types!()` defines the named ones unless the file calls its own.
 
 use lithia::{Generated, SourceNode};
 use lithia_validation::{generated, generated_own, included};

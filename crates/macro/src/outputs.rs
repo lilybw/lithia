@@ -42,7 +42,7 @@ const FORMS: &[(&str, &str)] = &[
     ("raw outputs emitted by their plain names", "|n| (r#high, r#low) { emit { high: 1, r#low: 2 } }"),
 ];
 
-/// Inputs the macro refuses, with the message the spec gives for each (§4.6).
+/// Inputs the macro refuses, with the message the spec gives for each (spec §4.6).
 const ERRORS: &[(&str, &str, &str)] = &[
     (
         "emit of a name that is not an output",

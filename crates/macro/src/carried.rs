@@ -386,7 +386,7 @@ mod tests {
             "std::cmp::PartialEq",
         ];
         assert_eq!(refused, names.map(told));
-        // Labelled for a view of handles, they are rustc's to refuse, but `Default`, which lithia refuses as before.
+        // Labelled for a view of handles, they are rustc's to refuse, but `Default`, which lithia refuses there too.
         let (kept, refused): ([String; 4], Vec<String>) = read(quote!(Own: #[derive(PartialEq, Hash)]));
         assert_eq!((kept[0].as_str(), refused.len()), ("#[derive(PartialEq,Hash)]", 0));
     }

@@ -50,7 +50,7 @@ pub(crate) struct Header {
     pub(crate) site: &'static Site,
     pub(crate) creator: Option<NodeId>,
     pub(crate) kind: Kind,
-    /// Whether the value type is `()`, i.e. the node is an effect.
+    /// Whether the value type is `()`: the node is an effect.
     pub(crate) is_unit: bool,
     /// The value type, for reclaiming a keyed node.
     pub(crate) value_type: TypeId,

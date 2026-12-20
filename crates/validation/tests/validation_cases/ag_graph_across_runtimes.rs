@@ -13,7 +13,7 @@ fn case_ag_graph_across_runtimes() {
     let doubled: DerivedNode<i32> = rt_b.block_on(async { node!(|src| *src.get() * 2) });
     rt_a.block_on(async {
         src.set(5);
-        lithia::flush().await; // waits for `doubled`, whose runs stay on rt_b (11.3)
+        lithia::flush().await; // waits for `doubled`, whose runs stay on rt_b (spec §11.3)
     });
     assert_eq!(*doubled.get(), 10);
 }

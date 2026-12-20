@@ -30,7 +30,7 @@ async fn case_w_reflow_from_its_own_body() {
         child_runs.fetch_add(1, Ordering::SeqCst);
     });
     lithia::flush().await;
-    me.set(Some(node.clone())); // a value cycle, broken at the end (10.1)
+    me.set(Some(node.clone())); // a value cycle, broken at the end (spec §10.1)
     tick.set(0); // the same value: only the reflow can reach the child
     lithia::flush().await;
     // The node did not rerun itself, not even as a cut writer; its child did.

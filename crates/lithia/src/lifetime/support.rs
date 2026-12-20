@@ -473,7 +473,8 @@ fn apply(
             }
         }
         if live {
-            // H1: the increments are made under this lock; a claimed target's trial learns of its own.
+            // H1 of `docs/tla/Lifetimes.tla`: the increments are made under this lock; a claimed target's trial
+            // learns of its own.
             crate::sync::fence(Ordering::SeqCst);
             for (after, _) in &reached[before..] {
                 flag_if_claimed(after.header());
@@ -661,7 +662,7 @@ pub(crate) fn scope(node: &NodeRef) {
     drop(creator);
 }
 
-/// Takes back the creation edge of a node its creator lets go of, under the creator's lock (H1).
+/// Takes back the creation edge of a node its creator lets go of, under the creator's lock (H1 of `Lifetimes.tla`).
 pub(crate) fn creation_lost(header: &Header) {
     if header.lifetime.flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0 {
         add(&header.lifetime.edges, -1);
@@ -891,7 +892,7 @@ fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> Outcome {
                 break;
             }
             let blocks: bool = flags_of(header) & BLOCKS != 0;
-            // H1: the decrements are made before the lock is released.
+            // H1 of `Lifetimes.tla`: the decrements are made before the lock is released.
             apply(&member.node, &mut sched, false, blocks, &mut reached);
             hold(&member.node, &mut change);
         }

@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 lithia Authors
 # SPDX-License-Identifier: MPL-2.0
 
-# Publishes lithia-parsing and lithia-ecosystem, each at its own version, then lithia-macro and lithia-core, the library
-# `lithia`, to crates.io from a release candidate: a `nightly` commit whose
+# Publishes lithia-parsing and lithia-ecosystem, each at its own version, then lithia-macro and
+# lithia-core, the library `lithia`, to crates.io from a release candidate: a `nightly` commit whose
 # `nightly` run passed and whose full `extended` run, cargo-mutants included, passed. Run by hand from
 # `nightly`, once the version is committed there; a pre-release version such as 1.0.0-rc.1 publishes a
 # release candidate. A dry run, the default, checks and packages everything and publishes nothing. The

@@ -13,7 +13,7 @@ async fn case_x_defer_feeds_back_on_purpose() {
         runs.update(|n: &u32| n + 1);
         if *x.get() == 0 {
             let later: SourceNode<u32> = x.clone();
-            lithia::defer(move || later.set(1)); // runs after this epoch settles, in a fresh one (6.3)
+            lithia::defer(move || later.set(1)); // runs after this epoch settles, in a fresh one (spec §6.3)
         }
     });
     let mut seen: Changes<u32> = runs.changes();

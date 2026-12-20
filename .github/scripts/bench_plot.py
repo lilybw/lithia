@@ -4,8 +4,8 @@
 """Charts the scaling benchmark's and lock_bench.py's Markdown tables as one HTML page.
 
 Each row becomes a chart per measure against the thread count, on log scales: the line is the median
-thread, the band the fastest to the slowest. lock_bench.py, which compared sweep locks until rc.3, is at
-4242d12. Usage: `bench_plot.py RESULTS.txt... [--out plot.html]`; `-` reads standard input.
+thread, the band the fastest to the slowest. lock_bench.py, which compared sweep locks, is in the history
+at 4242d12. Usage: `bench_plot.py RESULTS.txt... [--out plot.html]`; `-` reads standard input.
 """
 
 from __future__ import annotations

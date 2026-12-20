@@ -112,8 +112,8 @@ pub mod __private {
     }
 }
 
-/// A sub-graph in a doctest of its own crate, which rustdoc compiles from no file of the call's: it falls back.
-/// (A merged doctest's bundle is a file, and its calls are named in it: `MainPos` there.)
+/// A sub-graph in a standalone doctest, compiled from no file of the call's: its name falls back to `NodeL…`.
+/// A merged doctest's bundle is a file, and its calls are named in it: `MainPos` there.
 #[cfg(doctest)]
 #[doc = "```standalone_crate\nlet pos = lithia::node!(x: 0u32, y: 1u32);\nlet site: &lithia::Site = pos.node.site();\n\
          assert!(site.name.starts_with(\"NodeL\"), \"{}\", site.name);\n\

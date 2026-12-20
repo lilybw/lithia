@@ -61,7 +61,7 @@ pub trait SourceViaNode {
 impl<N: Readable + Clone> SourceViaNode for &&&&Named<'_, N> {}
 impl<N: Readable + Clone> SourceViaNode for &&&&Valued<'_, N> {}
 
-/// Next choice for a name: a function without parameters returning a future.
+/// Second choice, for a name: a function without parameters returning a future.
 #[doc(hidden)]
 pub trait SourceViaCallAwait {
     fn __lithia_kind(&self) -> CallAwait {
@@ -76,7 +76,7 @@ where
 {
 }
 
-/// Second choice for a name: a function without parameters.
+/// Third choice, for a name: a function without parameters.
 #[doc(hidden)]
 pub trait SourceViaCall {
     fn __lithia_kind(&self) -> Call {
@@ -86,7 +86,7 @@ pub trait SourceViaCall {
 
 impl<F, R> SourceViaCall for &&Named<'_, F> where F: FnOnce() -> R {}
 
-/// A future, named or not.
+/// Fourth choice: a future, named or not.
 #[doc(hidden)]
 pub trait SourceViaAwait {
     fn __lithia_kind(&self) -> Await {

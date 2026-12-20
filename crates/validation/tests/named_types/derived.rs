@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Types given derives by `types!(…)`, which put them on the structs of the views they name, nested ones too: a
-//! derive for every view leaves out `Clone` and `Debug` where the views of handles have them, and the values'
-//! view derives what its fields' types have, another module's values included.
+//! Types given derives by `types!(…)`, on the structs of the views they name, nested ones too: a derive for every view
+//! skips the handles' own `Clone` and `Debug`, and the values derive what their fields have, another module's included.
 
 use lithia::{SourceNode, node};
 

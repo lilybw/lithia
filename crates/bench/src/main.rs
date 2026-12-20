@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Runs the harness's cases and series on lithia and writes their timings and the environment, as
-//! lithia-compare does: `lithia-bench [--out DIR] [--only lithia] [--case NAME] [--cpus N] [--fixed N]`; built
-//! with the `counters` feature, `--counters` also counts the events of letting go in each case.
+//! Runs the harness's cases and series on lithia and writes their timings and the environment, as lithia-compare
+//! does: `lithia-bench [--out DIR] [--only lithia] [--case NAME] [--cpus N] [--fixed N] [--counters]`.
 
 use lithia_bench::harness::{self, Options};
 use lithia_bench::measure::environment::BUILD;
@@ -22,6 +21,7 @@ fn main() {
         std::process::exit(2);
     }
     let workers: Option<usize> = options.workers;
+    // Built with the `counters` feature, `--counters` also counts the events of letting go in each case.
     #[cfg(feature = "counters")]
     let counting: bool = args.iter().any(|a: &String| a == "--counters");
     #[cfg(feature = "counters")]

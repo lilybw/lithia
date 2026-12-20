@@ -461,9 +461,9 @@ impl<K: NodeValue> Drop for Node<K> {
 #[cfg(all(test, target_pointer_width = "64", not(lithia_loom)))]
 mod tests {
     /// A node's record is a small request to glibc's allocator only at 1 000 bytes or less with the `Arc`'s
-    /// counts, a chunk of 1 008; 1 024 and up are large, served slowly. Since rc.3 the record is larger.
+    /// counts, a chunk of 1 008; 1 024 and up are large, served slowly.
     #[test]
-    #[ignore = "the record is past 1 000 bytes since rc.3; its size is research/node-size's question"]
+    #[ignore = "the record is past 1 000 bytes; its size is research/node-size's question"]
     fn a_node_record_stays_below_the_allocators_large_requests() {
         let record: usize = std::mem::size_of::<super::Node<u64>>() + 2 * std::mem::size_of::<usize>();
         assert!(

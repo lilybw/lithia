@@ -26,7 +26,7 @@ struct Row {
     informs: &'static str,
 }
 
-/// One task per run against running a cheap body inline (informs the §11.4 step 4 fast path).
+/// One task per run against running a cheap body inline (informs the fast path, spec §11.4 step 4).
 fn spawn_overhead() -> Row {
     const LENGTH: u64 = 1_000;
     const ROUNDS: u64 = 20;
@@ -374,7 +374,7 @@ fn keyed_list(keyed: bool, edit: Edit) -> Duration {
     }))
 }
 
-/// Keyed rows against rows rebuilt on every list rerun, for four kinds of edit (10.1, Keyed nodes).
+/// Keyed rows against rows rebuilt on every list rerun, for four kinds of edit (spec §10.1, Keyed nodes).
 fn keyed_rows() -> Row {
     let parts: Vec<String> = creation::EDITS
         .iter()

@@ -11,7 +11,7 @@ async fn case_ac_ghost_with_a_surviving_child() {
     let doomed: SourceNode<i32> = node!(10, { disposed: PEND });
     let both: DerivedNode<i32> = node!(|kept, doomed| *kept.get() + *doomed.get());
     lithia::flush().await;
-    lithia::dispose(&doomed); // `both` survives through `kept` (10.4)
+    lithia::dispose(&doomed); // `both` survives through `kept` (spec §10.4)
     lithia::flush().await;
     assert!(doomed.node.state().get() == State::Pending); // `PEND` shows a parent pending forever
     kept.set(2);

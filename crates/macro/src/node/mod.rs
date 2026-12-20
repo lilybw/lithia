@@ -215,9 +215,8 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf, ecosystem: Ecosy
     Ok(Target::Named { path: syn::parse_quote!(self::#module::#ident), unit, fields, naming })
 }
 
-/// A leaf's name and node path: those its outer `node!` gives a field's node, else its site's, read from its file.
-/// A leaf its `let` names, `let b: Bar = node!(5u32)`, is checked by what its file says: its module defines the
-/// type, nothing else takes its name, and its value says its type (spec §4.3, §4.6).
+/// A leaf's name and node path: those its outer `node!` gives a field's node, else its site's, read from its file; a
+/// leaf its `let` names, `let b: Bar = node!(5u32)`, is checked by what its file says (spec §4.3, §4.6).
 fn leaf_naming(input: &NodeInput, form: &Form<'_>, resolved: &Resolved, name: NameOf) -> syn::Result<Naming> {
     if let Some(naming) = &resolved.naming {
         return Ok(naming.clone());
@@ -227,6 +226,7 @@ fn leaf_naming(input: &NodeInput, form: &Form<'_>, resolved: &Resolved, name: Na
         Err(why) => return Err(syn::Error::new(Span::call_site(), mismatch(why, "node"))),
     };
     let Some(named) = &naming.named else { return Ok(naming) };
+    // Its module defines the type, nothing else takes its name, and its value says its type.
     if let Some(message) = refusal(named, &naming.path, "node") {
         return Err(syn::Error::new(Span::call_site(), message));
     }

@@ -476,7 +476,7 @@ mod inner {
         collision("Torque", 3, import("Torque}")),
         collision("Speed", 4, Rival::Site(calls[2])),
         collision("Pos", 7, item("Pos;")),
-        // A leaf its `let` names takes the name as a sub-graph does, but no route: `e` collides with nothing.
+        // A leaf its `let` names takes the name as a sub-graph does, but no node path: `e` collides with nothing.
         collision("Pos", 9, item("Pos;")),
         collision("Speed", 10, Rival::Site(calls[2])),
     ];

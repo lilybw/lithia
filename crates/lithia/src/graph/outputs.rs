@@ -103,9 +103,8 @@ impl<T: NodeValue> OutputCell<T> {
         }
     }
 
-    /// Lands `next` unless its comparator finds it equal, taking its stamp with `stamp` before any reader
-    /// can see it (spec §11.4 step 5); the stamp, none if equal, and the value it displaced, or `next` when
-    /// equal, to drop off the protocol. Called under the host-node's write lock.
+    /// Lands `next` under the host-node's write lock unless its comparator finds it equal, stamped before any reader
+    /// sees it (spec §11.4 step 5); the stamp, if any, and the displaced value or `next`, to drop off the protocol.
     pub(crate) fn land(&self, next: T, stamp: impl FnOnce() -> Stamp) -> (Option<Stamp>, Option<Arc<T>>) {
         let current: Option<Ref<T>> = self.value.load();
         let first: bool = self.first.swap(false, Ordering::AcqRel);
