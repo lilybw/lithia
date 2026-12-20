@@ -10,12 +10,13 @@ use syn::spanned::Spanned;
 use syn::{Expr, ExprAsync, Ident, Pat, Token};
 
 use lithia_parsing::names::{TYPES_MODULE, type_ident};
+use lithia_parsing::syntax::combine;
 use lithia_parsing::{
     Declaration, Form, Inferred, Layout, Mismatch, Missing, Named, Naming, NodeInput, Position, Rival, Role, Sub, Taken,
 };
 
 use super::options::Resolved;
-use super::{Ecosystem, NameOf, combine};
+use super::{Ecosystem, NameOf};
 
 /// What a call's sub-graph is built as (spec §4.3).
 pub(crate) enum Target {

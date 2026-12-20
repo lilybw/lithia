@@ -13,7 +13,8 @@ use syn::parse::{Parse, ParseBuffer, ParseStream, discouraged::Speculative};
 use syn::punctuated::Punctuated;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type, Visibility};
 
-use crate::input::{assign_ahead, combine};
+use crate::input::assign_ahead;
+use crate::syntax::combine;
 
 /// The message for a parameter that is neither a plain identifier nor an output's path, nor a node's state or error.
 pub const PARAM: &str = "dependencies are named by plain identifiers, outputs' paths, and a node's \

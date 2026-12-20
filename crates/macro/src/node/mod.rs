@@ -3,22 +3,27 @@
 
 //! Expansion of `node!` (spec §3.1, §3.2, §4); its input is parsed by lithia-parsing.
 
-use std::collections::HashSet;
-
+use crate::captures::Captures;
+use derived::{expand_derived, param_ident};
+use emit::site;
+use hosted::{LowerEmit, NoEmit, expand_fields, expand_source_host};
+use keyed::KeyArg;
+use lithia_parsing::diagnostics;
+use lithia_parsing::{DepPath, Form, Hosted, Mismatch, Naming, OutputSpec, is_internal};
+use options::{Chains, Resolved, resolve_options};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
+use source::{expand_async_source, expand_source};
+use std::collections::HashSet;
 use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Expr, Ident, Type};
+use target::{Target, leaf_naming, target_of};
 
 pub(crate) use lithia_parsing::NodeInput;
-use lithia_parsing::{DepPath, Form, Hosted, Mismatch, Naming, OutputSpec, is_internal, ungrouped};
-
-use crate::captures::Captures;
 
 mod derived;
 mod emit;
-mod exits;
 mod hosted;
 mod keyed;
 mod options;
@@ -26,14 +31,6 @@ mod reads;
 mod source;
 mod target;
 mod yields;
-
-use derived::{expand_derived, param_ident};
-use emit::site;
-use hosted::{LowerEmit, NoEmit, expand_fields, expand_source_host};
-use keyed::KeyArg;
-use options::{Chains, Resolved, resolve_options};
-use source::{expand_async_source, expand_source};
-use target::{Target, leaf_naming, target_of};
 
 /// The full node path of `path`, its part after `module_path!()`: joined to it by `::`, or with nothing where `path`
 /// has no item, as the fallback's `@L3C9` (spec §4.3).
@@ -98,14 +95,6 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> sy
     Ok(hygienic(expansion))
 }
 
-/// A value without the parentheses that keep it as it is, which would only draw `unused_parens`.
-fn unparenthesized(value: &Expr) -> &Expr {
-    match ungrouped(value) {
-        Expr::Paren(paren) => &paren.expr,
-        _ => value,
-    }
-}
-
 /// Gives the expansion's own names mixed-site hygiene where they stand: the user's code, which
 /// cannot write them, cannot reach them either, and every use the expansion makes still does.
 fn hygienic(tokens: TokenStream) -> TokenStream {
@@ -156,7 +145,7 @@ fn lower_emits_expr(
         return scan.0.map_or(Ok(()), Err);
     };
     if let Some(at) = yielded {
-        return Err(syn::Error::new(at, "a body with outputs emits; `yield` is for a body without them"));
+        return Err(syn::Error::new(at, diagnostics::YIELD_WITH_OUTPUTS));
     }
     if let Some(key) = key {
         return Err(syn::Error::new_spanned(
@@ -223,31 +212,4 @@ pub(crate) fn visit_captures(input: &NodeInput, captures: &mut Captures) {
             _ => captures.expr(value),
         }
     }
-}
-
-/// Adds `error` to those found so far, so every error in the input is reported at once.
-fn combine(errors: &mut Option<syn::Error>, error: syn::Error) {
-    match errors {
-        Some(errors) => errors.combine(error),
-        None => *errors = Some(error),
-    }
-}
-
-/// Where a body first yields, outside the closures, async blocks and items it holds.
-fn first_yield(body: &Expr) -> Option<Span> {
-    struct Find(Option<Span>);
-    impl<'ast> Visit<'ast> for Find {
-        fn visit_expr(&mut self, expr: &'ast Expr) {
-            match expr {
-                Expr::Yield(found) if self.0.is_none() => self.0 = Some(found.yield_token.span),
-                Expr::Closure(_) | Expr::Async(_) => {}
-                _ => syn::visit::visit_expr(self, expr),
-            }
-        }
-
-        fn visit_item(&mut self, _: &'ast syn::Item) {}
-    }
-    let mut find: Find = Find(None);
-    find.visit_expr(body);
-    find.0
 }

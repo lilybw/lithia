@@ -12,17 +12,17 @@ use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Expr, ExprClosure, Ident, Pat, Type};
 
-use lithia_parsing::{DepPath, OutputSpec, PARAM, ungrouped};
+use lithia_parsing::syntax::{YieldScan, body_stmts, combine, never_completes, scan_yields, ungroup_all};
+use lithia_parsing::{DepPath, OutputSpec, PARAM};
 
 use super::emit::{Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack};
-use super::exits::never_completes;
 use super::hosted::{declarations, never_pending, out_tokens, output_sub_graph, top_stmts, typed_value};
 use super::keyed::{KeyArg, lookup_or_create, probes};
+use super::lower_emits_expr;
 use super::options::Chains;
 use super::reads::DerefReads;
 use super::target::{Target, unit_tail};
-use super::yields::{LowerYield, YieldScan, body_stmts, scan_yields, typed_future};
-use super::{combine, first_yield, lower_emits_expr};
+use super::yields::{LowerYield, typed_future};
 use crate::captures::{Class, RewriteSelf};
 
 /// The handle a dependency path names, as the body would write it, and the span an error about it points at: `b.c`,
@@ -135,9 +135,10 @@ fn body(
 ) -> syn::Result<Body> {
     let is_async: bool = closure.asyncness.is_some();
     let moved: bool = closure.capture.is_some();
-    let generator: bool = scan_yields(|scan: &mut YieldScan| scan.visit_expr(&closure.body))?;
+    let yielded: Option<Span> = scan_yields(|scan: &mut YieldScan| scan.visit_expr(&closure.body))?;
+    let generator: bool = yielded.is_some();
     // A body in parentheses, as a struct literal must be (spec §3.7), is spliced without them.
-    let mut body: Expr = match ungrouped(&closure.body) {
+    let mut body: Expr = match ungroup_all(&closure.body) {
         Expr::Paren(paren) => (*paren.expr).clone(),
         _ => (*closure.body).clone(),
     };
@@ -147,7 +148,7 @@ fn body(
     }
     let never: HashSet<String> =
         if is_async || generator { HashSet::new() } else { never_pending(&top_stmts(&closure.body)) };
-    lower_emits_expr(&mut body, outputs, first_yield(&closure.body), key)?;
+    lower_emits_expr(&mut body, outputs, yielded, key)?;
     let Analysis { names: captured, classes, self_class }: Analysis = analyse(&closure.body);
     if self_class.is_some() && !moved {
         RewriteSelf.visit_expr_mut(&mut body);

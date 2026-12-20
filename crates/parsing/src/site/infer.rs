@@ -14,9 +14,10 @@ use syn::ext::IdentExt;
 use syn::{Expr, Lit, Type};
 
 use super::bindings::{self, Bound, BoundBy, DEPTH, Init, NodeShape, Resolution, Via};
-use super::walk::{shown, type_text};
+use super::walk::type_text;
 use super::{Binding, FileSites, Position};
-use crate::{FieldSpec, Form, Hosted, NodeInput, Role, handle_type, role_of, ungrouped};
+use crate::syntax::{spell, ungroup_all, unparen_all};
+use crate::{FieldSpec, Form, Hosted, NodeInput, Role, handle_type, role_of};
 
 /// The handle a field's node is held by in a named type, `Pos`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -267,7 +268,7 @@ impl Reader<'_> {
             (_, Says::Node(handle, Ok(ty))) => return inferred(handle, Some(ty), None),
             (_, Says::Value(Ok(ty))) => return inferred(Handle::Source, Some(ty), None),
             (Ok(Form::Derived(closure)), _) => {
-                let mut params: String = shown(&closure.inputs.to_token_stream());
+                let mut params: String = spell(closure.inputs.to_token_stream());
                 if closure.asyncness.is_some() {
                     params = format!("async |{params}|");
                 } else {
@@ -283,7 +284,7 @@ impl Reader<'_> {
                  `{{ init: 0u32 }}`, or write the node's handle in place of `{name}`, as `{handle}`"
             ),
             (Ok(Form::Source(value)), says) => {
-                let value: &Expr = unparenthesized(value);
+                let value: &Expr = unparen_all(value);
                 if let Some(number) = unsuffixed(value) {
                     let example: &str = if number.contains('.') {
                         "f64"
@@ -653,7 +654,7 @@ fn primitive(ty: &Type) -> bool {
 
 /// A field's value as a message spells it: `d`, `&d`, `d.clone()`, `node!(d)`, or `…` for anything longer.
 fn spelled(expr: &Expr) -> String {
-    match ungrouped(expr) {
+    match ungroup_all(expr) {
         expr @ Expr::Path(_) => {
             bindings::bare(expr).map_or_else(|| "…".to_owned(), |ident: &syn::Ident| ident.to_string())
         }
@@ -668,23 +669,15 @@ fn spelled(expr: &Expr) -> String {
                 .segments
                 .last()
                 .map_or_else(String::new, |last: &syn::PathSegment| last.ident.to_string());
-            format!("{name}!({})", shown(&call.mac.tokens))
+            format!("{name}!({})", spell(call.mac.tokens.clone()))
         }
         _ => "…".to_owned(),
     }
 }
 
-/// `expr` without the parentheses and invisible groups around it.
-fn unparenthesized(expr: &Expr) -> &Expr {
-    match ungrouped(expr) {
-        Expr::Paren(paren) => unparenthesized(&paren.expr),
-        other => other,
-    }
-}
-
 /// A number without a suffix as written, `5`, `2.5` or `-5`; `None` for any other value.
 fn unsuffixed(expr: &Expr) -> Option<String> {
-    match ungrouped(expr) {
+    match ungroup_all(expr) {
         Expr::Lit(syn::ExprLit { lit: Lit::Int(int), .. }) if int.suffix().is_empty() => Some(int.to_string()),
         Expr::Lit(syn::ExprLit { lit: Lit::Float(float), .. }) if float.suffix().is_empty() => Some(float.to_string()),
         Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Neg(_)) => {

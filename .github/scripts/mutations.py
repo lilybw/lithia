@@ -563,9 +563,9 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N1", "A value in parentheses passed on with them, so `unused_parens` fires in the caller's code",
-        "crates/macro/src/node/mod.rs",
-        "        Expr::Paren(paren) => &paren.expr,\n        _ => value,\n",
-        "        _ => value,\n",
+        "crates/parsing/src/syntax/mod.rs",
+        "        Expr::Paren(paren) => &paren.expr,\n        _ => expr,\n",
+        "        _ => expr,\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1052,7 +1052,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N70", "A trait's impl written in a node path by its self type alone, so two impls of one type share a path",
         "crates/parsing/src/site/walk.rs",
-        "Some((name, _)) => format!(\"<{ty} as {}>\", shown(&name.to_token_stream())),",
+        "Some((name, _)) => format!(\"<{ty} as {}>\", spell(name.to_token_stream())),",
         "Some(_) => format!(\"<{ty}>\"),",
         "parsing", "impls_spell_their_generic_arguments",
     ),
@@ -1213,7 +1213,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "E3", "A macro before an emit is taken as never leaving the body",
-        "crates/macro/src/node/exits.rs",
+        "crates/parsing/src/syntax/exits.rs",
         "        if !stays || self.leaves(mac.tokens.clone()) {",
         "        if false {",
         "edge", "an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached",
@@ -1383,18 +1383,18 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N85", "Macros in a body's last loop not read, so a `select!` arm's `break v` is forced to `()`",
-        "crates/macro/src/node/exits.rs",
+        "crates/parsing/src/syntax/exits.rs",
         "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n",
         "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n        if self.leaving != Leaving::Early {\n"
         "            return;\n        }\n",
-        "macro", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
+        "parsing", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
     ),
     Mutation(
         "N86", "A `select!` not read arm by arm, so one whose arms only `continue` is taken as leaving its loop",
-        "crates/macro/src/node/exits.rs",
+        "crates/parsing/src/syntax/exits.rs",
         "        if name == \"select\"\n",
         "        if name == \"select\" && false\n",
-        "macro", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
+        "parsing", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
     ),
     Mutation(
         "N87", "A hidden option a user writes taken as an expansion's, so code can set a node's name and node path",

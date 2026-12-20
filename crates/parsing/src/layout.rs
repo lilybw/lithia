@@ -8,7 +8,8 @@ use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::ext::IdentExt;
 use syn::{Expr, GenericArgument, Ident, PathArguments, Type, Visibility};
 
-use crate::{Form, Handle, Hosted, Inferred, NodeInput, ungrouped};
+use crate::syntax::ungroup_all;
+use crate::{Form, Handle, Hosted, Inferred, NodeInput};
 
 /// Which handle a node is held by in a named type, `Pos`, which decides what each of its views holds (spec §3.3).
 #[derive(Clone)]
@@ -172,7 +173,7 @@ pub fn role_of(form: &TokenStream) -> Role {
     }
     match input.form() {
         Ok(Form::Derived(_)) => Role::Derived,
-        Ok(Form::Source(value)) => match ungrouped(value) {
+        Ok(Form::Source(value)) => match ungroup_all(value) {
             Expr::Macro(call) if crate::is_node_macro(&call.mac.path) => role_of(&call.mac.tokens),
             Expr::MethodCall(call) if call.method == "accessor" && call.args.is_empty() => Role::Accessor,
             _ => Role::Source,

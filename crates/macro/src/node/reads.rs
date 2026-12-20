@@ -14,7 +14,8 @@ use syn::visit_mut::VisitMut;
 use syn::{Block, Expr, Ident, Pat, Stmt, Token};
 
 use lithia_parsing::macros::{Known, Matches, Select, TracingPart, known, macro_name, tracing_parts, tracing_tokens};
-use lithia_parsing::{DepPath, is_node_macro, ungrouped};
+use lithia_parsing::syntax::ungroup_all;
+use lithia_parsing::{DepPath, is_node_macro};
 
 /// Rewrites a read of a dependency, `count.get()`, as `*count.get()` where a `Ref` cannot stand: an
 /// operator's operand, a compound assignment's right side, a condition, a range's end beside a value (spec §3.1).
@@ -35,10 +36,10 @@ pub(super) struct DerefReads {
 fn path_key(expr: &Expr) -> Option<(&Ident, String)> {
     /// A handle's name, `b`, or an output's path, `b.c`.
     fn output(expr: &Expr) -> Option<(&Ident, Option<String>)> {
-        match ungrouped(expr) {
+        match ungroup_all(expr) {
             Expr::Path(path) => Some((single_name(path)?, None)),
             Expr::Field(field) => {
-                let (Expr::Path(path), syn::Member::Named(member)) = (ungrouped(&field.base), &field.member) else {
+                let (Expr::Path(path), syn::Member::Named(member)) = (ungroup_all(&field.base), &field.member) else {
                     return None;
                 };
                 Some((single_name(path)?, Some(member.to_string())))
@@ -52,7 +53,7 @@ fn path_key(expr: &Expr) -> Option<(&Ident, String)> {
             (_, None) => None,
         },
         Expr::MethodCall(call) if call.args.is_empty() && (call.method == "state" || call.method == "error") => {
-            let Expr::Field(node) = ungrouped(&call.receiver) else { return None };
+            let Expr::Field(node) = ungroup_all(&call.receiver) else { return None };
             if !matches!(&node.member, syn::Member::Named(member) if member == "node") {
                 return None;
             }
@@ -134,7 +135,7 @@ impl DerefReads {
         if call.method != "get" || !call.args.is_empty() || call.turbofish.is_some() {
             return None;
         }
-        match ungrouped(&call.receiver) {
+        match ungroup_all(&call.receiver) {
             Expr::Path(path) => {
                 let name: &Ident = single_name(path)?;
                 (self.names.contains(&name.to_string()) && !self.bound(&name.to_string())).then(|| name.span())

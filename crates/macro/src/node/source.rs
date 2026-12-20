@@ -5,22 +5,22 @@
 
 use std::collections::HashSet;
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Expr, ExprAsync, Ident};
 
-use lithia_parsing::{NodeInput, OptionArg, OutputSpec, ungrouped};
+use lithia_parsing::syntax::{YieldScan, never_completes, scan_yields, ungroup_all, unparen_one};
+use lithia_parsing::{NodeInput, OptionArg, OutputSpec};
 
 use super::emit::{Analysis, analyse_block, by_reference, capture_take, self_clone, session_begin, session_end};
-use super::exits::never_completes;
 use super::hosted::{declarations, out_tokens, output_sub_graph};
 use super::keyed::{KeyArg, lookup_or_create, probes};
+use super::lower_emits;
 use super::options::{Chains, Resolved};
 use super::target::{Target, unit_tail};
-use super::yields::{LowerYield, YieldScan, scan_yields, typed_future};
-use super::{first_yield, lower_emits, unparenthesized};
+use super::yields::{LowerYield, typed_future};
 use crate::captures::{Class, RewriteSelf};
 
 pub(super) fn expand_async_source(
@@ -33,18 +33,14 @@ pub(super) fn expand_async_source(
     target: &Target,
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
-    let generator: bool = scan_yields(|scan: &mut YieldScan| scan.visit_block(&block.block))?;
+    let yielded: Option<Span> = scan_yields(|scan: &mut YieldScan| scan.visit_block(&block.block))?;
+    let generator: bool = yielded.is_some();
     let moved: bool = block.capture.is_some();
     let mut body: syn::Block = block.block.clone();
     if generator {
         LowerYield.visit_block_mut(&mut body);
     }
-    lower_emits(
-        &mut body,
-        outputs,
-        first_yield(&Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: block.block.clone() })),
-        key,
-    )?;
+    lower_emits(&mut body, outputs, yielded, key)?;
     let Analysis { names, classes, self_class }: Analysis = analyse_block(&block.block);
     let probed: TokenStream = probes(&names, self_class.is_some());
     let self_class: Option<Class> = self_class.filter(|_: &Class| !moved);
@@ -158,7 +154,7 @@ pub(super) fn expand_source(
 ) -> TokenStream {
     let Chains { bind, create: options, same: same_options }: &Chains = chains;
     // The value's type decides between a function and a future (spec §3.1).
-    let probe: Option<TokenStream> = match ungrouped(value) {
+    let probe: Option<TokenStream> = match ungroup_all(value) {
         Expr::Paren(_) => None,
         Expr::Path(_) => Some(quote!(::lithia::__private::Named)),
         _ => Some(quote!(::lithia::__private::Valued)),
@@ -190,7 +186,7 @@ pub(super) fn expand_source(
     };
     match key {
         None if probe.is_none() => {
-            let value: &Expr = unparenthesized(value);
+            let value: &Expr = unparen_one(value);
             quote! {{
                 #site
                 ::lithia::__private::source(&__LITHIA_SITE, #value, #options)
@@ -216,7 +212,7 @@ pub(super) fn expand_source(
                     #holds
                     ::lithia::__private::KeyedSource::__lithia_keyed(#kind, __lithia_raw)
                 }),
-                None => unparenthesized(value).to_token_stream(),
+                None => unparen_one(value).to_token_stream(),
             };
             let key_value: TokenStream = key.value();
             let key_ref: TokenStream = key.lookup();

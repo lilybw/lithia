@@ -14,7 +14,8 @@ use syn::{Expr, Ident, Lit, Pat, PatIdent, PatType, ReturnType, Type, UnOp};
 
 use super::Position;
 use crate::macros::is_node_macro;
-use crate::{Form, NodeInput, OptionArg, ungrouped};
+use crate::syntax::ungroup_all;
+use crate::{Form, NodeInput, OptionArg};
 
 /// How many bindings `FileSites::follow` goes through, from `e` to `d` in `let e = d.clone()`, before it stops.
 pub const DEPTH: usize = 8;
@@ -341,7 +342,7 @@ fn literal_type(lit: &Lit) -> Option<String> {
 
 /// A bare identifier as an expression, `d`: its identifier.
 pub(super) fn bare(expr: &Expr) -> Option<&Ident> {
-    let Expr::Path(path) = ungrouped(expr) else { return None };
+    let Expr::Path(path) = ungroup_all(expr) else { return None };
     let segments: &syn::punctuated::Punctuated<syn::PathSegment, syn::Token![::]> = &path.path.segments;
     let plain: bool = path.qself.is_none() && path.path.leading_colon.is_none() && segments.len() == 1;
     (plain && segments[0].arguments.is_none()).then(|| &segments[0].ident)
@@ -357,9 +358,9 @@ fn name_of(expr: &Expr, via: Via) -> Init {
 
 /// What a binding's value, `expr`, is, as far as the resolver reads it.
 pub(super) fn init_of(expr: &Expr) -> Init {
-    match ungrouped(expr) {
+    match ungroup_all(expr) {
         Expr::Lit(lit) => Init::Literal(literal_type(&lit.lit)),
-        Expr::Unary(unary) if matches!(unary.op, UnOp::Neg(_)) && matches!(ungrouped(&unary.expr), Expr::Lit(_)) => {
+        Expr::Unary(unary) if matches!(unary.op, UnOp::Neg(_)) && matches!(ungroup_all(&unary.expr), Expr::Lit(_)) => {
             init_of(&unary.expr)
         }
         Expr::Paren(paren) => init_of(&paren.expr),
@@ -397,7 +398,7 @@ pub(super) fn shape(input: &NodeInput) -> NodeShape {
             NodeShape::Derived(written.or_else(|| init_type(input)))
         }
         Ok(Form::AsyncSource(_)) => NodeShape::Async(init_type(input)),
-        Ok(Form::Source(value)) => match ungrouped(value) {
+        Ok(Form::Source(value)) => match ungroup_all(value) {
             Expr::Paren(paren) => NodeShape::Value { value: Box::new(init_of(&paren.expr)), kept: true },
             other => NodeShape::Value { value: Box::new(init_of(other)), kept: false },
         },
