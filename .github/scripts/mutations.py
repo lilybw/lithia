@@ -149,8 +149,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W5", "A run failing after its release telling no child", "crates/lithia/src/protocol/lifecycle.rs",
-        "    let tells: bool = (failed || told.is_some()) && !first;\n",
-        "    let tells: bool = told.is_some() && !failed && !first;\n",
+        "                let tells: bool = (failed || told.is_some()) && !first;\n",
+        "                let tells: bool = told.is_some() && !failed && !first;\n",
         "edge", "a_failure_after_the_first_suspension_reaches_strict_children",
     ),
     Mutation(
@@ -247,8 +247,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W10", "A run ended in one section not queuing the run an entry waiting on it needs",
         "crates/lithia/src/protocol/lifecycle.rs",
-        "        if follow_up && !sched.queued && !header.is_ghost() {\n",
-        "        if false && follow_up && !sched.queued && !header.is_ghost() {\n",
+        "    if end == End::Finished && follow_up && !sched.queued && !header.is_ghost() {\n",
+        "    if false && follow_up && !sched.queued && !header.is_ghost() {\n",
         "edge", "a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends",
     ),
     Mutation(
@@ -410,8 +410,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P6", "A reader of a node's value reading its state and error stamps too, so a told state or error reruns it",
         "crates/lithia/src/expand/create.rs",
-        "            (None, Part::Value, None) => read.versions.all(),\n",
-        "            (None, Part::Value, None) => read.versions.all().union(SubNodeSet::STATE_AND_ERROR),\n",
+        "            (None, Part::Value, None) => versions.all(),\n",
+        "            (None, Part::Value, None) => versions.all().union(SubNodeSet::STATE_AND_ERROR),\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
@@ -422,10 +422,10 @@ MUTATIONS: list[Mutation] = [
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
-        "P8", "A suspended async run's pending not told, so a reader of the state never sees an async cell pending",
+        "P8", "A suspended async run's pending not shown, so a reader of the state never sees an async cell pending",
         "crates/lithia/src/protocol/lifecycle.rs",
-        "    let told: Stamp = header.tell(|| !matches!(outcome, Outcome::Ended | Outcome::Panicked(_)));\n",
-        "    let told: Stamp = header.tell(|| false);\n",
+        "                if matches!(outcome, Outcome::Yielded | Outcome::Suspended) {\n                    header.show_pending();\n",
+        "                if false {\n                    header.show_pending();\n",
         "edge", "a_reader_of_the_state_sees_an_async_cell_pending_then_ready",
     ),
     Mutation(
@@ -459,42 +459,40 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
     ),
     Mutation(
-        "P13", "A node without sub-nodes of its own given no state and error stamps, so a reader of its state reads it "
-        "whole (spec §7.6)",
-        "crates/lithia/src/expand/create.rs",
-        "    let versions: Option<Arc<SubNodeStamps>> = Some(versions);\n",
-        "    let versions: Option<Arc<SubNodeStamps>> = value_count.map(|_: u8| versions);\n",
-        "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
+        "P13", "A plain node's version read from a slot of its own, which a change of its value never stamps (spec §7.6)",
+        "crates/lithia/src/graph/sub_nodes.rs",
+        "        &self.stamps[if self.own { usize::from(self.count) + 2 } else { 0 }]\n",
+        "        &self.stamps[usize::from(self.count) + 2]\n",
+        "lib", "a_plain_record_keeps_its_version_in_its_values_slot",
     ),
     Mutation(
         "P14", "What a node tells stored after its stamp, so a run whose `ran_at` is past the stamp may read the state "
         "told before (spec §7.6, §11.4 step 5)",
         "crates/lithia/src/graph/sub_nodes.rs",
-        "        self.told_kind.store(now.word(), Ordering::SeqCst);\n        *told = now;\n"
+        "        let (was, ()): (Option<Arc<Failure>>, ()) = self.told_error.swap_then(error, || ());\n"
+        "        self.told_kind.store(now_word, Ordering::SeqCst);\n"
         "        let stamp: Stamp = crate::graph::ids::stamp();\n        self.set(changed, stamp);\n",
         "        let stamp: Stamp = crate::graph::ids::stamp();\n        self.set(changed, stamp);\n"
-        "        self.told_kind.store(now.word(), Ordering::SeqCst);\n        *told = now;\n",
+        "        let (was, ()): (Option<Arc<Failure>>, ()) = self.told_error.swap_then(error, || ());\n"
+        "        self.told_kind.store(now_word, Ordering::SeqCst);\n",
         "loom", "a_reader_of_an_outputs_state_is_told_its_hosts_last_state",
     ),
     Mutation(
         "P15", "A reader of a node's state reading its phase, so it sees a synchronous run's passing `Pending`, which "
         "is never told, and is not rerun when the run ends as it began (spec §3.4)",
         "crates/lithia/src/graph/header.rs",
-        "        if let Some(versions) = self.sub_node_stamps() {\n            return match versions.last_told_kind() {\n",
-        "        if let Some(versions) = None::<&crate::graph::sub_nodes::SubNodeStamps> {\n"
-        "            return match versions.last_told_kind() {\n",
+        "        match self.stamps.last_told_kind() {\n",
+        "        match self.told_kind(self.phase() | phase::SHOWN_PENDING) {\n",
         "loom", "a_reader_of_an_outputs_state_is_told_its_hosts_last_state",
     ),
     Mutation(
-        "P16", "A run that ends without an item clearing its error after its release tells, so the error's readers are "
+        "P16", "A run that ends without an item ending `Pending` but keeping its error, so the error's readers are "
         "never told it cleared (spec §3.4)",
         "crates/lithia/src/protocol/lifecycle.rs",
-        "        if header.phase() & phase::PENDING != 0 {\n            header.succeed(phase::PENDING);\n        }\n"
-        "        // As `after_poll` at a first item: each record not yet released is released with the item's\n"
-        "        // stamp, or folded into an entry opened meanwhile, and its tokens close (spec §7.3 item 2).\n"
-        "        let mut released: usize = 0;\n        let told: Stamp = header.tell(|| false);\n",
-        "        let mut released: usize = 0;\n        let told: Stamp = header.tell(|| false);\n"
-        "        if header.phase() & phase::PENDING != 0 {\n            header.succeed(phase::PENDING);\n        }\n",
+        "        End::Finished => {\n            if header.phase() & phase::PENDING != 0 {\n"
+        "                header.succeed(phase::PENDING);\n",
+        "        End::Finished => {\n            if header.phase() & phase::PENDING != 0 {\n"
+        "                header.clear_bits(phase::PENDING);\n",
         "edge", "a_run_that_ends_without_an_item_tells_the_error_it_cleared",
     ),
     Mutation(
@@ -506,12 +504,62 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_tell_under_way_is_never_found_told_already_without_the_lock",
     ),
     Mutation(
-        "P18", "A node its runtime's shutdown fails told only where a released child is left to reach, so its readers "
-        "keep the state told before (spec §3.4, §11.3)",
+        "P18", "A run its runtime's shutdown drops ended as a success, so its readers and children are told it `Ready` "
+        "and it never fails (spec §9.2, §11.3)",
         "crates/lithia/src/protocol/lifecycle.rs",
-        "    let told: Stamp = if ghost { Stamp::NONE } else { header.tell(|| false) };\n",
-        "    let told: Stamp = if ghost || served.is_empty() { Stamp::NONE } else { header.tell(|| false) };\n",
-        "edge", "ready_runs_packed_for_a_runtime_that_shuts_down_fail_like_runs",
+        "            if !header.is_ghost() {\n                header.fail(Failure::new(\"runtime shut down\", *header.site));\n"
+        "            }\n        }\n    }\n",
+        "            if header.phase() & phase::PENDING != 0 {\n                header.succeed(phase::PENDING);\n"
+        "            }\n        }\n    }\n",
+        "lib", "a_run_its_runtime_drops_is_told_failed_and_never_ready_first",
+    ),
+    Mutation(
+        "P19", "A tell waking the streams of the state and error under the scheduling lock its caller may hold "
+        "(spec §11.4 step 1)",
+        "crates/lithia/src/graph/sub_nodes.rs",
+        "        drop(told);\n        drop(was);\n        stamp\n",
+        "        drop(told);\n        drop(was);\n        self.wake();\n        stamp\n",
+        "lib", "a_tell_wakes_state_and_error_streams_with_no_scheduling_lock_held",
+    ),
+    Mutation(
+        "P20", "A node its parents keep failing failed anew at each epoch, so its error's readers rerun though its "
+        "causes are the same (spec §9.2)",
+        "crates/lithia/src/protocol/propagate.rs",
+        "    if sched.failed_by_parents && header.phase() & phase::FAILED != 0 && header.error().is_some_and(same) {\n",
+        "    if false && header.error().is_some_and(same) {\n",
+        "edge", "a_node_failed_by_a_parent_that_stays_failed_keeps_its_failure",
+    ),
+    Mutation(
+        "P21", "A disposed parent contributing a new failure at each epoch, so a node it keeps failing is failed anew "
+        "(spec §9.2)",
+        "crates/lithia/src/protocol/propagate.rs",
+        "    kept.unwrap_or_else(|| Arc::new(Failure::new(DISPOSED, *site)))\n",
+        "    kept.filter(|_: &Arc<Failure>| false).unwrap_or_else(|| Arc::new(Failure::new(DISPOSED, *site)))\n",
+        "edge", "a_node_failed_by_a_disposed_parent_keeps_its_failure",
+    ),
+    Mutation(
+        "P22", "An output's first emit leaving its host-node's state stamp, so a reader of the output's state sees it "
+        "`Pending` until something else reruns it (spec §3.7 rule 5)",
+        "crates/lithia/src/graph/node.rs",
+        "    if first {\n        header.stamps.set(",
+        "    if false {\n        header.stamps.set(",
+        "edge", "a_reader_of_an_outputs_state_reruns_at_its_first_emit",
+    ),
+    Mutation(
+        "P23", "A source output's first write released to the readers of its value alone, so a reader of its state "
+        "never sees it emitted (spec §3.7 rule 5, §7.6)",
+        "crates/lithia/src/protocol/deliver.rs",
+        "            *sub_nodes = sub_nodes.intersection(SubNodeSet::VALUES.with(SubNode::STATE));\n",
+        "            *sub_nodes = sub_nodes.intersection(SubNodeSet::VALUES);\n",
+        "edge", "a_reader_of_a_source_outputs_state_reruns_at_its_first_write",
+    ),
+    Mutation(
+        "P24", "A `Pending` an item cleared still shown, so a later synchronous run's passing `Pending` is told "
+        "(spec §7.6)",
+        "crates/lithia/src/graph/header.rs",
+        "        let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::SHOWN_PENDING } else { bits };\n",
+        "        let bits: u32 = bits;\n",
+        "lib", "what_a_node_tells_follows_its_phase_alone",
     ),
     Mutation(
         "N1", "A value in parentheses passed on with them, so `unused_parens` fires in the caller's code",
@@ -586,11 +634,11 @@ MUTATIONS: list[Mutation] = [
         "parsing", "unnamed_sites_collide_by_node_path_and_named_ones_by_name",
     ),
     Mutation(
-        "N11", "A file's sites kept whatever its content, so an edit within the clock's resolution goes unseen",
+        "N11", "A file's recent time trusted, so an edit of the same length within the clock's resolution goes unseen",
         "crates/parsing/src/site/cache.rs",
-        "        && entry.content == content\n",
-        "        && entry.sites.is_ok()\n",
-        "parsing", "the_cache_reads_a_file_once_per_change",
+        "        .is_none_or(|modified: SystemTime| modified.checked_add(RACY).is_none_or(|end: SystemTime| end > checked));\n",
+        "        .is_none_or(|_: SystemTime| false);\n",
+        "parsing", "the_cache_reads_a_file_again_only_where_its_length_or_time_changes_or_its_time_is_recent",
     ),
     Mutation(
         "N12", "A `types!()` inside an item taken for its module's", "crates/parsing/src/site/mod.rs",
@@ -635,8 +683,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N18", "The first binding of a name before its use taken, so a `let` does not shadow the one before it",
         "crates/parsing/src/site/bindings.rs",
-        "                .max_by_key(|binding: &&Binding| binding.from);",
-        "                .min_by_key(|binding: &&Binding| binding.from);",
+        "seen.checked_sub(1).map(|latest: usize| &self.bindings[bound[latest]])",
+        "(seen > 0).then(|| &self.bindings[bound[0]])",
         "parsing", "a_name_resolves_to_the_latest_binding_before_it_in_its_scopes",
     ),
     Mutation(
@@ -860,7 +908,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N50", "A field's own node given no name by its outer `node!`, so its site falls back to its position",
         "crates/macro/src/node/hosted.rs",
-        "                    Some(with_option(form, quote!(__name: (#joined, #field_path) #holds)))\n",
+        "                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds)))\n",
         "                    drop(form);\n                    None\n",
         "macro", "a_fields_sub_graph_takes_its_outers_name_and_node_path",
     ),
@@ -1094,8 +1142,8 @@ MUTATIONS: list[Mutation] = [
         "N82", "A typed field's type not given to its node, so a value of an open type, `z: String = \"z\".into()`, "
         "cannot infer it",
         "crates/macro/src/node/hosted.rs",
-        "                    Some(with_option(form, quote!(__name: (#joined, #field_path) #holds)))\n",
-        "                    Some(with_option(form, quote!(__name: (#joined, #field_path))))\n",
+        "                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds)))\n",
+        "                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path))))\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1163,8 +1211,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "E3", "A macro before an emit is taken as never leaving the body",
-        "crates/macro/src/node/hosted.rs",
-        "        if !STAYS.contains(&name.as_str()) || leaves(mac.tokens.clone()) {",
+        "crates/macro/src/node/exits.rs",
+        "        if !stays || self.leaves(mac.tokens.clone()) {",
         "        if false {",
         "edge", "an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached",
     ),
@@ -1262,6 +1310,20 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_read_computes_iterates_and_converts_as_its_value",
     ),
     Mutation(
+        "I7", "A keyed lookup ignoring what the creation reads of each parent, so a node reading one output of a "
+        "host-node is refreshed to read another and never reruns on it", "crates/lithia/src/expand/keyed.rs",
+        "            && (candidate.keyed.reads_given || same_reads(candidate, masks))\n",
+        "            && (candidate.keyed.reads_given || true)\n",
+        "edge", "a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node",
+    ),
+    Mutation(
+        "I8", "A refresh ignoring the masks a crate gives, so a keyed node told to read another sub-node keeps "
+        "reading the first", "crates/lithia/src/expand/create.rs",
+        "                if same_targets(&node.header, captured) && (!given || same_reads(&node.header, &masks)) {\n",
+        "                if same_targets(&node.header, captured) && (!given || true) {\n",
+        "edge", "a_keyed_node_a_crate_gives_other_masks_is_made_anew",
+    ),
+    Mutation(
         "T1", "`#[lithia::main]`'s body run as a plain future, so the entry task's writes are batched one by one",
         "crates/macro/src/attrs.rs",
         "        Entry::Main => quote_spanned!(span=> ::lithia::__private::entry(async move #body).await),\n",
@@ -1309,6 +1371,110 @@ MUTATIONS: list[Mutation] = [
         "            crate = \"::lithia::__private::tokio\",\n            flavor = \"multi_thread\"\n",
         "            crate = \"::lithia::__private::tokio\"\n",
         "validation", "case_ck_a_bare_test_runs_threaded",
+    ),
+    Mutation(
+        "N84", "Any macro whose path ends in `node` taken for lithia's `node!`, so `x: other::node!(…)` is laid out "
+        "as a sub-graph", "crates/parsing/src/macros.rs",
+        "    macro_of(path) == Some(\"node\")\n",
+        "    path.segments.last().is_some_and(|last: &syn::PathSegment| last.ident == \"node\")\n",
+        "parsing", "only_lithias_node_makes_a_field_a_sub_graph",
+    ),
+    Mutation(
+        "N85", "Macros in a body's last loop not read, so a `select!` arm's `break v` is forced to `()`",
+        "crates/macro/src/node/exits.rs",
+        "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n",
+        "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n        if self.leaving != Leaving::Early {\n"
+        "            return;\n        }\n",
+        "macro", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
+    ),
+    Mutation(
+        "N86", "A `select!` not read arm by arm, so one whose arms only `continue` is taken as leaving its loop",
+        "crates/macro/src/node/exits.rs",
+        "        if name == \"select\"\n",
+        "        if name == \"select\" && false\n",
+        "macro", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
+    ),
+    Mutation(
+        "N87", "A hidden option a user writes taken as an expansion's, so code can set a node's name and node path",
+        "crates/parsing/src/parse.rs",
+        "    HIDDEN_OPTIONS.contains(&name.as_str()) && ident.span().source_text().as_deref() != Some(name.as_str())\n",
+        "    HIDDEN_OPTIONS.contains(&name.as_str())\n",
+        "parsing", "hidden_options_pass_only_where_an_expansion_wrote_them",
+    ),
+    Mutation(
+        "N88", "Each `node!` reads and hashes its whole file again, so naming a file's sites costs the square of their "
+        "number", "crates/parsing/src/site/cache.rs",
+        "        && (entry.len, entry.modified, entry.racy) == (len, modified, false)\n",
+        "        && false\n",
+        "cost", "naming_each_site_reads_its_file_once_while_it_stays",
+    ),
+    Mutation(
+        "N89", "A name resolved by looking at every scope of its file, so reading a file costs the square of its names",
+        "crates/parsing/src/site/bindings.rs",
+        "        let started: usize = self.by_start.partition_point(|index: &usize| self.scopes[*index].start <= at);\n"
+        "        let mut chain: Vec<usize> = Vec::new();\n",
+        "        let mut chain: Vec<usize> = (0..self.scopes.len())\n"
+        "            .filter(|index: &usize| {\n                looked(1);\n"
+        "                self.scopes[*index].start <= at && at < self.scopes[*index].end\n            })\n"
+        "            .collect();\n"
+        "        chain.sort_by(|a: &usize, b: &usize| {\n"
+        "            let (outer, inner): (&Scope, &Scope) = (&self.scopes[*a], &self.scopes[*b]);\n"
+        "            inner.start.cmp(&outer.start).then(outer.end.cmp(&inner.end)).then(b.cmp(a))\n        });\n"
+        "        let started: usize = 0;\n",
+        "cost", "reading_a_file_resolves_each_name_in_steps_that_do_not_grow_with_the_file",
+    ),
+    Mutation(
+        "N90", "A name's bindings found among every binding of its file, so reading a file costs the square of its names",
+        "crates/parsing/src/site/bindings.rs",
+        "                .map_or(&[], Vec::as_slice);\n            looked(1);\n",
+        "                .map_or(&[], Vec::as_slice);\n"
+        "            let all: Vec<usize> = (0..self.bindings.len())\n"
+        "                .filter(|binding: &usize| {\n                    looked(1);\n"
+        "                    self.bindings[*binding].scope == index && self.bindings[*binding].name == name\n"
+        "                })\n                .collect();\n"
+        "            let bound: &[usize] = if all.len() == bound.len() { &all } else { bound };\n",
+        "cost", "reading_a_file_resolves_each_name_in_steps_that_do_not_grow_with_the_file",
+    ),
+    Mutation(
+        "N91", "A doctest wrapped in `fn main` only where its text lacks `fn main`, so `fn main_helper` leaves it unwrapped",
+        "crates/parsing/src/site/doctest.rs",
+        "        let wrapped: usize = usize::from(!super::walk::has_main(&text));\n",
+        "        let wrapped: usize = usize::from(!text.contains(\"fn main\"));\n",
+        "parsing", "a_doctest_is_wrapped_unless_it_parses_with_a_main_and_its_block_ends_at_a_fence_as_long",
+    ),
+    Mutation(
+        "N92", "An included file's includer looked for in the package's tests, examples and benches too",
+        "crates/parsing/src/site/include.rs",
+        "                || (root && OTHER_TARGETS.contains(&name.as_str()))\n",
+        "                || (root && OTHER_TARGETS.contains(&name.as_str()) && false)\n",
+        "parsing", "an_included_files_includer_is_its_packages_own_module_and_one_without_types_is_named",
+    ),
+    Mutation(
+        "N93", "A type named by a keyword spelled as the keyword, which the macro cannot write", "crates/parsing/src/layout.rs",
+        "        Err(_) => Ident::new_raw(name, span),\n",
+        "        Err(_) => Ident::new(name, span),\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N94", "syn's reason for a file it cannot read dropped, so `types!()` says only that it could not parse it",
+        "crates/parsing/src/site/walk.rs",
+        "        NotFound::Unparsed { message: error.to_string(), at: position(error.span()) }\n",
+        "        NotFound::Unparsed { message: String::new(), at: position(error.span()) }\n",
+        "parsing", "a_file_syn_cannot_read_says_what_and_where",
+    ),
+    Mutation(
+        "N95", "No node path taken for the fallback's, so code keying state by paths cannot refuse a positional one",
+        "crates/lithia/src/site.rs",
+        ".and_then(|rest: &str| rest.strip_prefix(\"@L\"))",
+        ".and_then(|rest: &str| rest.strip_prefix(\"L\"))",
+        "lib", "only_the_fallbacks_node_path_is_positional",
+    ),
+    Mutation(
+        "T8", "A test's timer thread sleeping out its whole limit, one sleeping thread kept per test that ended",
+        "crates/lithia/src/expand/entry.rs",
+        "            if ended.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {\n",
+        "            std::thread::sleep(limit);\n            if ended.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty) {\n",
+        "lib", "a_tests_timer_thread_ends_with_the_test_not_with_its_limit",
     ),
 ]
 

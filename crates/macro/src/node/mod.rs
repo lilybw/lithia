@@ -15,14 +15,16 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type, Visibility};
 
 pub(crate) use lithia_parsing::NodeInput;
 use lithia_parsing::{
-    Declaration, DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Missing, Named, Naming, OptionArg,
-    OutputSpec, PARAM, Position, Rival, Role, Sub, Taken, field_call, handle_type, is_internal, module_name,
-    nested_name, nested_shown, role_of, ungrouped, with_option, with_type,
+    Declaration, DepPath, FieldSpec, Form, HIDDEN_OPTIONS, Hosted, Inferred, Layout, Mismatch, Missing, Named, Naming,
+    OptionArg, OutputSpec, PARAM, Position, Rival, Role, Sub, Taken, field_call, handle_type, is_internal,
+    is_node_macro, module_name, nested_name, nested_shown, node_call_at, role_of, type_ident, ungrouped, with_option,
+    with_type,
 };
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
 
 mod emit;
+mod exits;
 mod hosted;
 mod keyed;
 mod options;
@@ -30,6 +32,7 @@ mod reads;
 mod yields;
 
 use emit::*;
+use exits::*;
 use hosted::*;
 use keyed::*;
 use options::*;
@@ -159,6 +162,12 @@ fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
                 "`{name}` names this {what}'s type, which `lithia::types!()` defines for the module that includes \
                  this file; add `lithia::types!();` to that module, or to this file"
             ),
+            // Each module that includes the file takes its types from its own `types!()` (spec §4.3).
+            Missing::Includers { lacking, declaring } => format!(
+                "`{name}` names this {what}'s type, and two modules include this file: the one at {declaring}, whose \
+                 `lithia::types!()` defines it, and the one at {lacking}, which calls no `lithia::types!()`; add \
+                 `lithia::types!();` to that module"
+            ),
         }),
         (true, None) if differs.is_some() => differs.clone(),
         (true, Some((taken, Rival::Item(p), _))) => Some(clash(taken, "declares", p)),
@@ -184,8 +193,8 @@ fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
     }
 }
 
-/// What the sub-graph of `input` is built as: the type its `__type` option or its site names, else a struct of its own,
-/// named by its `__name` option or its site, which `name` reads from its file, carrying `ecosystem`'s (spec §4.3).
+/// What the sub-graph of `input` is built as: the type its `__lithia_type` option or its site names, else a struct of
+/// its own, named by its `__lithia_name` option or its site, which `name` reads from its file, carrying `ecosystem`'s (spec §4.3).
 fn target(input: &NodeInput, resolved: &Resolved, name: NameOf, ecosystem: Ecosystem) -> syn::Result<Target> {
     let unit: bool = input.ty.is_none();
     let at: Span = Span::call_site();
@@ -210,7 +219,7 @@ fn target(input: &NodeInput, resolved: &Resolved, name: NameOf, ecosystem: Ecosy
     }
     // The type is built by its path in the hidden module, which no import of the module can make ambiguous.
     let module: Ident = Ident::new(TYPES_MODULE, at);
-    let ident: Ident = Ident::new(&named.name, at);
+    let ident: Ident = type_ident(&named.name, at);
     let fields: Option<Vec<Inferred>> = Some(named.fields.clone());
     Ok(Target::Named { path: syn::parse_quote!(self::#module::#ident), unit, fields, naming })
 }
@@ -344,7 +353,7 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> sy
     };
     // A node given as the value keeps its own options, so giving it options is refused (spec §3.1); the name and the
     // type a field's node is given by its outer `node!` are none of them.
-    let outer = |option: &OptionArg| -> bool { option.name == "__name" || option.name == "__holds" };
+    let outer = |option: &OptionArg| -> bool { option.name == "__lithia_name" || option.name == "__lithia_holds" };
     let given: TokenStream = if input.options.iter().all(outer) {
         quote!(::lithia::__private::NoOptions)
     } else {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #![doc = include_str!("../docs/crate.md")]
-// One `unsafe` block, in `context::with_frame`, is allowed where it stands.
+// One `unsafe` block, in `context::with_here`, is allowed where it stands.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 

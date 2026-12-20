@@ -6,11 +6,13 @@
 
   check.py [quick|full] [--only STEP,...]
 
-`quick` (the default): fmt, clippy, rustdoc, the workspace tests, the harness tools, the profiling
-suite's tests, the spec citations, the access modules' names (access.py) and the kept mutations.
+`quick` (the default): fmt, clippy, rustdoc, the workspace tests, the compile errors of lithia without its
+features, the harness tools, the profiling suite's tests, the spec citations, the access modules' names
+(access.py) and the kept mutations.
 `full`: also clippy under `--cfg lithia_loom` and the loom models with and without the fast path.
-Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, doc, test, loom, loom-slow, tools,
-profiling, spec-refs, access, mutations (each kept mutation still finds its code). `tools` adds mypy
+Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, doc, test, features-off (the compile errors
+of lithia without its features), loom, loom-slow, tools, profiling, spec-refs, access, mutations (each kept
+mutation still finds its code). `tools` adds mypy
 where it is installed, and `solid`, tsc on the Solid runner, where `npm ci --prefix crates/compare/solid`
 has installed its packages. Exits 1 if any fails.
 """
@@ -60,6 +62,9 @@ STEPS: list[Step] = [
                   "-p", "lithia-ecosystem", "--locked"],
          {"RUSTDOCFLAGS": "-D warnings"}),
     Step("test", ["cargo", "test", "--workspace", "--features", "lithia-bench/counters", "--locked"]),
+    # lithia without its features, from a workspace of its own, where lithia-test cannot turn them on (spec §4.6).
+    Step("features-off", ["cargo", "test", "--manifest-path", "crates/validation/features-off/Cargo.toml",
+                          "--locked"]),
     Step("loom", ["cargo", "test", "-p", "lithia-test", "--test", "loom", "--release", "--locked"], LOOM),
     Step("loom-slow", ["cargo", "test", "-p", "lithia-test", "--test", "loom", "--release", "--locked"],
          {**LOOM, "LITHIA_LOOM_FAST_PATH": "off"}),
@@ -69,8 +74,8 @@ STEPS: list[Step] = [
     Step("access", [sys.executable, ".github/scripts/access.py", "--check"]),
     Step("mutations", [sys.executable, ".github/scripts/mutations.py", "--check"]),
 ]
-QUICK: list[str] = ["fmt", "clippy", "clippy-scaling", "clippy-runner", "doc", "test", "tools", "profiling",
-                     "spec-refs", "access", "mutations"]
+QUICK: list[str] = ["fmt", "clippy", "clippy-scaling", "clippy-runner", "doc", "test", "features-off", "tools",
+                     "profiling", "spec-refs", "access", "mutations"]
 
 
 def summary(step: Step, output: str) -> str:

@@ -3,6 +3,8 @@
 
 # A sweep lock that scales
 
+Superseded: the current locks and their order are in [`locks.md`](locks.md).
+
 A plan for discussion, on the branch `optimizations/locking`. Since 1.0.0-rc.3 support is counted and
 there is no sweep lock (spec §10.1); the plan and its figures stay as the record of the sweep lock.
 

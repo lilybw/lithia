@@ -25,6 +25,17 @@ const CASES: &[(&str, &str)] = &[
     ("derived_move", "move |n| tx.send(*n.get())"),
     ("derived_async", "async |n| { tokio::task::yield_now().await; *n.get() }"),
     ("derived_gen", "|n| -> u64 { yield u64::from(*n.get()); }"),
+    // A loop around `select!` that its arms leave by `break`, `return` or `?` is no loop that never completes, so
+    // its output is not typed `()` (spec §4.2).
+    (
+        "derived_async_select_break",
+        "async |n| loop { tokio::select! { v = rx.recv() => break v.unwrap_or(0u32), _ = tick.tick() => {} } }",
+    ),
+    (
+        "derived_async_select_return",
+        "async |n| loop { tokio::select! { v = rx.recv() => return *n.get() + v, else => {} } }",
+    ),
+    ("derived_async_select_try", "async |n| loop { tokio::select! { v = fetch(*n.get()) => { v?; }, else => {} } }"),
     ("derived_keyed", "|n| *n.get() * factor, { key: id }"),
     ("derived_options", "|n| *n.get(), { batches: WHOLE, resilience: NONE }"),
     ("outputs_typed", "|n| (pub low: u32 { init: 0 }, high) { emit { low: *n.get() % 10, high: *n.get() / 10 } }"),

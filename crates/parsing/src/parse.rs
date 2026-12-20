@@ -275,11 +275,16 @@ impl NodeInput {
     }
 }
 
-/// Rejects the names the expansion keeps for itself, so a body cannot reach its internals.
+/// The hidden options an outer `node!` gives the `node!`s it writes for its fields: a nested sub-graph's type, a
+/// field's name and node path, and a typed field's type (spec §3.2, §4.3).
+pub const HIDDEN_OPTIONS: [&str; 3] = ["__lithia_type", "__lithia_name", "__lithia_holds"];
+
+/// Rejects the names the expansion keeps for itself, so a body cannot reach its internals; a hidden option passes
+/// only where an expansion wrote it (spec §3.2, §4.6).
 fn reserved(tokens: TokenStream) -> syn::Result<()> {
     for tree in tokens {
         match tree {
-            proc_macro2::TokenTree::Ident(ident) if is_internal(&ident) => {
+            proc_macro2::TokenTree::Ident(ident) if is_internal(&ident) && !expanded_option(&ident) => {
                 return Err(syn::Error::new(ident.span(), "names starting with `__lithia` are node!'s own"));
             }
             proc_macro2::TokenTree::Group(group) => reserved(group.stream())?,
@@ -287,6 +292,13 @@ fn reserved(tokens: TokenStream) -> syn::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Whether `ident` is a hidden option an expansion wrote, which stands at no place of the user's code that spells
+/// it: the source under its span, if any, is not the name itself, as it is wherever code or a `macro_rules!` writes it.
+fn expanded_option(ident: &Ident) -> bool {
+    let name: String = ident.to_string();
+    HIDDEN_OPTIONS.contains(&name.as_str()) && ident.span().source_text().as_deref() != Some(name.as_str())
 }
 
 /// Whether `ident` is one of the expansion's own names.

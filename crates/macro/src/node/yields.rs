@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Generator bodies: finding and lowering `yield`, and whether a body's future completes (spec §4.6).
+//! Generator bodies: finding and lowering `yield` (spec §4.6), and how a body's future is typed.
 
 use super::*;
 
@@ -45,8 +45,7 @@ impl<'ast> Visit<'ast> for YieldScan {
 
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         // A nested `node!`'s yields are its own.
-        let nested: bool = node.path.segments.last().is_some_and(|segment: &syn::PathSegment| segment.ident == "node");
-        if !nested && self.in_macro.is_none() {
+        if !is_node_macro(&node.path) && self.in_macro.is_none() {
             self.in_macro = yield_in(node.tokens.clone());
         }
     }
@@ -57,16 +56,12 @@ fn yield_in(tokens: TokenStream) -> Option<Span> {
     let trees: Vec<proc_macro2::TokenTree> = tokens.into_iter().collect();
     let mut index: usize = 0;
     while index < trees.len() {
+        if let Some(end) = node_call_at(&trees, index) {
+            index = end;
+            continue;
+        }
         match &trees[index] {
             proc_macro2::TokenTree::Ident(ident) if ident == "yield" => return Some(ident.span()),
-            proc_macro2::TokenTree::Ident(ident) if ident == "node" => {
-                let bang: bool =
-                    matches!(trees.get(index + 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '!');
-                if bang {
-                    index += 3;
-                    continue;
-                }
-            }
             proc_macro2::TokenTree::Group(group) => {
                 if let Some(span) = yield_in(group.stream()) {
                     return Some(span);
@@ -123,76 +118,6 @@ impl VisitMut for LowerYield {
     fn visit_item_mut(&mut self, _item: &mut syn::Item) {}
 }
 
-/// Finds what lets a body's future complete: `return`, `?`, or a `break` out of the loop.
-#[derive(Default)]
-pub(super) struct Exits {
-    /// Loops entered inside the loop being checked.
-    pub(super) depth: usize,
-    /// The checked loop's label.
-    pub(super) label: Option<String>,
-    pub(super) found: bool,
-}
-
-impl<'ast> Visit<'ast> for Exits {
-    fn visit_expr_break(&mut self, node: &'ast syn::ExprBreak) {
-        let targets: bool = match &node.label {
-            Some(label) => Some(label.ident.to_string()) == self.label,
-            None => self.depth == 0,
-        };
-        self.found |= targets;
-        syn::visit::visit_expr_break(self, node);
-    }
-
-    fn visit_expr_return(&mut self, node: &'ast syn::ExprReturn) {
-        self.found = true;
-        syn::visit::visit_expr_return(self, node);
-    }
-
-    fn visit_expr_try(&mut self, node: &'ast syn::ExprTry) {
-        self.found = true;
-        syn::visit::visit_expr_try(self, node);
-    }
-
-    fn visit_expr_loop(&mut self, node: &'ast syn::ExprLoop) {
-        self.depth += 1;
-        syn::visit::visit_expr_loop(self, node);
-        self.depth -= 1;
-    }
-
-    fn visit_expr_while(&mut self, node: &'ast syn::ExprWhile) {
-        self.depth += 1;
-        syn::visit::visit_expr_while(self, node);
-        self.depth -= 1;
-    }
-
-    fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
-        self.depth += 1;
-        syn::visit::visit_expr_for_loop(self, node);
-        self.depth -= 1;
-    }
-
-    fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}
-
-    fn visit_expr_async(&mut self, _: &'ast ExprAsync) {}
-
-    fn visit_item(&mut self, _: &'ast syn::Item) {}
-}
-
-/// Whether a body ends in a `loop` it can never leave, so its future never completes; its
-/// output is then typed `()` rather than left to the never-type fallback.
-pub(super) fn never_completes(stmts: &[syn::Stmt]) -> bool {
-    let Some(syn::Stmt::Expr(Expr::Loop(tail), None)) = stmts.last() else {
-        return false;
-    };
-    let mut exits: Exits =
-        Exits { label: tail.label.as_ref().map(|l: &syn::Label| l.name.ident.to_string()), ..Exits::default() };
-    exits.visit_block(&tail.body);
-    for stmt in &stmts[..stmts.len() - 1] {
-        exits.visit_stmt(stmt);
-    }
-    !exits.found
-}
-
 /// The statements of a body: a block's own, or the expression alone.
 pub(super) fn body_stmts(body: &Expr) -> Vec<syn::Stmt> {
     match body {
@@ -206,5 +131,45 @@ pub(super) fn typed_future(ty: Option<TokenStream>, future: TokenStream) -> Toke
     match ty {
         Some(ty) => quote!(::lithia::__private::output::<#ty, _>(#future)),
         None => future,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bodies, and what the yield scan says of each: `Some(direct)`, or `None` where it refuses one (spec §4.6).
+    const YIELDS: &[(&str, &str, Option<bool>)] = &[
+        ("direct", "{ yield 1; }", Some(true)),
+        ("none", "{ println!(\"{}\", 1); }", Some(false)),
+        ("after format!", "{ let s = format!(\"{}\", x); yield 2; }", Some(true)),
+        ("in a labelled loop", "{ 'a: loop { yield 1; break 'a; } }", Some(true)),
+        ("in matches!'s branch", "{ if matches!(x, Some(_)) { yield 1; } }", Some(true)),
+        ("in a closure", "{ let f = || { yield 1; }; }", None),
+        ("in an async block", "{ let g = async { yield 1 }; }", None),
+        ("in select!", "{ tokio::select! { v = rx.recv() => yield v } }", None),
+        ("in matches!", "{ matches!(yield 1, ()); }", None),
+        ("in a nested node!", "{ let n = node!(|a| -> u32 { yield *a.get(); }); }", Some(false)),
+        ("in lithia::node!", "{ let n = ::lithia::node!(|a| -> u32 { yield *a.get(); }); }", Some(false)),
+        (
+            "in a node! inside select!",
+            "{ tokio::select! { _ = t => { node!(|a| -> u8 { yield 1; }); } } }",
+            Some(false),
+        ),
+        ("in another crate's node!", "{ let n = other::node!(yield 1); }", None),
+        ("in another crate's node! inside select!", "{ tokio::select! { _ = t => { other::node!(yield 1); } } }", None),
+    ];
+
+    #[test]
+    fn yields_are_found_directly_and_refused_elsewhere() {
+        let failed: Vec<String> = YIELDS
+            .iter()
+            .filter_map(|(name, body, expected): &(&str, &str, Option<bool>)| {
+                let body: Expr = syn::parse_str(body).expect("the body parses");
+                let got: Option<bool> = scan_yields(|scan: &mut YieldScan| scan.visit_expr(&body)).ok();
+                (got != *expected).then(|| format!("{name}: got {got:?}, expected {expected:?}"))
+            })
+            .collect();
+        assert!(failed.is_empty(), "the yield scan is wrong for:\n{}", failed.join("\n"));
     }
 }

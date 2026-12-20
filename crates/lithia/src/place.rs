@@ -178,6 +178,9 @@ fn write_output<K: NodeValue>(
         return if header.is_ghost() { Err(Ghosted) } else { Ok(()) };
     }
     let _creations: ClosureCreations = ClosureCreations::new();
+    let sub_node: crate::access::sub_nodes::SubNodeSet = crate::graph::outputs::sub_node_of(cell.index);
+    // Its first change ends the output's own `Pending`, which moves its host-node's state stamp (spec §3.7 rule 5).
+    let first: bool;
     let (stamp, displaced): (Option<Stamp>, Option<Arc<K>>) = {
         let _write: MutexGuard<'_, ()> = header.write.lock();
         if header.is_ghost() {
@@ -194,15 +197,21 @@ fn write_output<K: NodeValue>(
         };
         drop(current);
         // Stamped before any reader can see the value, as a node's own write is (spec §11.4 step 5).
-        let sub_node: crate::access::sub_nodes::SubNodeSet = crate::graph::outputs::sub_node_of(cell.index);
-        cell.land(next, || -> Stamp { crate::graph::node::stamp_version(header, sub_node) })
+        first = !cell.emitted();
+        cell.land(next, || -> Stamp { crate::graph::node::stamp_output(header, sub_node, first) })
     };
     if let Some(displaced) = displaced {
         crate::lifetime::drops::drop_value(displaced, header.runtime.as_ref());
     }
     if let Some(stamp) = stamp {
         cell.notify();
-        context::record_write(host, stamp, crate::graph::outputs::sub_node_of(cell.index));
+        let changed: crate::access::sub_nodes::SubNodeSet = if first {
+            header.stamps.wake();
+            sub_node.with(crate::access::sub_nodes::SubNode::STATE)
+        } else {
+            sub_node
+        };
+        context::record_write(host, stamp, changed);
     }
     Ok(())
 }

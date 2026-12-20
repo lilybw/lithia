@@ -10,6 +10,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 | --- | --- | --- |
 | Validation cases A–CL (spec §13): one file per case, named for its letter and subject, but CI, whose programs compile or fail to compile, and CJ, whose named types span real modules and a library | `crates/validation/tests/validation_cases`; `crates/validation/tests/compiles`, `compile_errors` and `named_types` | `ci.yml`, on every platform |
 | Compile errors (spec §4.6), one case per row, grouped by what the error is about; `node!`'s expansions, one snapshot per body form | `crates/validation/tests/compile_errors`; `crates/macro/snapshots` | `ci.yml` |
+| Compile errors of lithia without its features (spec §4.6), from a workspace of their own, where no other crate turns them on | `crates/validation/features-off` | `ci.yml` on Linux, `check.py` |
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
 | Loom models of the real engine, one module per area | `crates/test/tests/loom` | `ci.yml` at bound 3, `extended.yml` at bound 4 |
 | TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`: the quick tier on every push, the larger models to a depth bound; every model whole on pull requests but the largest, `MCCutKeyed`, which runs in `extended.yml` |
@@ -179,10 +180,12 @@ the test named for it, which must fail; `--list` names them.
   fences, trials that meet, a rise's walk and the cascade marks that bound it.
 - K1–K3, the wakes that end a stopped, retired or freed run; Q1–Q3, the comparator a node takes by
   default; D1–D2, where drops run and the runtime they run in.
-- P1–P18, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
+- P1–P24, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
-  reads no value, plain nodes' stamps, readers that read what was told, and a tell's busy mark, its store
-  before its stamp and the successes and shutdowns it tells.
+  reads no value, plain nodes' stamps, readers that read what was told, a tell's busy mark, its store
+  before its stamp, the successes and shutdowns it tells and the streams it wakes after the scheduling
+  lock, a failure through the parents kept while its causes are the same, an output's first emit told to
+  the readers of its state, and the `Pending` a phase shows.
 - N1–N83, `node!` and named types:
   - N1–N2, what `node!` keeps of a value and its field paths; N3–N5, the reads it leaves undereferenced;
     N6, a field's value;

@@ -87,6 +87,8 @@ pub(crate) struct Work {
     pub(super) resumes: Vec<crate::graph::node::WeakNodeRef>,
     /// Writers cut in an epoch, to rerun once it has settled.
     pub(super) cut_reruns: Vec<CutRerun>,
+    /// Stamp records whose state or error a tell changed, to wake their streams (spec §11.4, step 1).
+    pub(super) told: Vec<Arc<crate::graph::sub_nodes::SubNodeStamps>>,
 }
 
 crate::sync::thread_local! {
@@ -120,6 +122,7 @@ impl Default for Work {
             released: Vec::new(),
             resumes: Vec::new(),
             cut_reruns: Vec::new(),
+            told: Vec::new(),
         }
     }
 }
@@ -133,6 +136,14 @@ impl Work {
         self.releases.push(release);
     }
 
+    /// Wakes the streams of `header`'s node's state and error once the step's locks are released, if `told`, its
+    /// tell's stamp, says it changed them.
+    pub(super) fn told(&mut self, header: &Header, told: Stamp) {
+        if told.is_some() {
+            self.told.push(header.stamps.clone());
+        }
+    }
+
     /// Holds `node` until the step's other references go, unless dropping it frees nothing.
     pub(super) fn keep(&mut self, node: NodeRef) {
         if Arc::strong_count(&node) == 1 {
@@ -143,7 +154,7 @@ impl Work {
     /// Whether no part holds anything or has a buffer, so that forgetting it frees nothing.
     fn allocates_nothing(&self) -> bool {
         // Every part is named, so a part added later does not compile until it is weighed here.
-        let Work { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns }: &Work = self;
+        let Work { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns, told }: &Work = self;
         releases.capacity() == 0
             // Held inline, a run readied would be forgotten with it, as tokens would.
             && spawns.is_empty()
@@ -155,10 +166,11 @@ impl Work {
             && released.capacity() == 0
             && resumes.capacity() == 0
             && cut_reruns.capacity() == 0
+            && told.capacity() == 0
     }
 
     fn is_drained(&self) -> bool {
-        let Work { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns }: &Work = self;
+        let Work { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns, told }: &Work = self;
         releases.is_empty()
             && spawns.is_empty()
             && wakes.is_empty()
@@ -168,6 +180,7 @@ impl Work {
             && released.is_empty()
             && resumes.is_empty()
             && cut_reruns.is_empty()
+            && told.is_empty()
     }
 }
 
@@ -243,6 +256,11 @@ pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
         }
         if !spawns.is_empty() {
             crate::exec::fast_path::dispatch(spawns);
+        }
+    }
+    if !work.told.is_empty() {
+        for stamps in std::mem::take(&mut work.told) {
+            stamps.wake();
         }
     }
     if !work.wakes.is_empty() {
@@ -428,7 +446,7 @@ mod tests {
         work.spawns.clear();
         drop(work);
         // A part that has held something keeps its buffer, which forgetting the step would leak.
-        let parts: [fn(&mut Work, &Counted); 8] = [
+        let parts: [fn(&mut Work, &Counted); 9] = [
             |work: &mut Work, counted: &Counted| work.release(counted.release()),
             |work: &mut Work, counted: &Counted| work.spawns.extend([counted.node(), counted.node()]),
             |work: &mut Work, counted: &Counted| work.wakes.push(counted.controls[0].clone()),
@@ -441,6 +459,7 @@ mod tests {
                     (Arc::downgrade(&counted.node()), Arc::downgrade(&counted.epochs[0]));
                 work.cut_reruns.push(CutRerun { node, epoch, writers: WriterSet::default() });
             },
+            |work: &mut Work, counted: &Counted| work.told.push(counted.node().header().stamps.clone()),
         ];
         for part in parts {
             let mut work: Work = Work::default();
@@ -454,6 +473,7 @@ mod tests {
             work.released.clear();
             work.resumes.clear();
             work.cut_reruns.clear();
+            work.told.clear();
             assert!(!work.allocates_nothing(), "an emptied part keeps its buffer");
         }
         counted.returned();

@@ -22,8 +22,8 @@ mod walk;
 use std::collections::HashMap;
 use std::fmt;
 
-pub use bindings::{Bound, BoundBy, DEPTH, Hop, Init, NodeShape, Resolution, Via};
-pub use cache::file_sites;
+pub use bindings::{Bound, BoundBy, DEPTH, Hop, Init, NodeShape, Resolution, Via, looked_at};
+pub use cache::{bytes_read, file_sites};
 pub use doctest::{Call as Looked, sites_of};
 pub use include::{Includer, generated, included, includer};
 pub use infer::{Handle, Inferred};
@@ -151,23 +151,30 @@ pub struct Collision {
 }
 
 /// Why no call was found: the frontend reports this rather than guess.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotFound {
     /// The file could not be read.
     Unread,
-    /// The file does not parse as Rust.
-    Unparsed,
+    /// The file does not parse as Rust, as syn reads it: syn's reason, and where in the file it stands (spec §4.3).
+    Unparsed {
+        /// What syn says, as `expected `;``.
+        message: String,
+        /// Where syn's error starts.
+        at: Position,
+    },
     /// No call of the macro sought starts at the position.
     NoCall,
 }
 
 impl fmt::Display for NotFound {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            NotFound::Unread => "the file could not be read",
-            NotFound::Unparsed => "the file does not parse",
-            NotFound::NoCall => "no call of the macro starts at the position",
-        })
+        match self {
+            NotFound::Unread => f.write_str("the file could not be read"),
+            NotFound::Unparsed { message, at } => {
+                write!(f, "the file does not parse at line {}, column {}: {message}", at.line, at.column)
+            }
+            NotFound::NoCall => f.write_str("no call of the macro starts at the position"),
+        }
     }
 }
 
@@ -218,6 +225,8 @@ struct InMacro {
 #[derive(Debug)]
 pub struct FileSites {
     sites: Vec<Site>,
+    /// Each site's index in `sites`, by where its call starts.
+    by_position: HashMap<Position, usize>,
     calls: Vec<Call>,
     declared: Vec<Declared>,
     scopes: bindings::Scopes,
@@ -267,8 +276,12 @@ impl FileSites {
 
     /// The site whose `node!` path starts at `line` and `column`.
     pub fn locate(&self, line: usize, column: usize) -> Result<Site, NotFound> {
-        let at: Position = Position { line, column };
-        self.sites.iter().find(|site: &&Site| site.position == at).cloned().ok_or(NotFound::NoCall)
+        self.site_at(Position { line, column }).cloned().ok_or(NotFound::NoCall)
+    }
+
+    /// The site whose call starts at `at`, found by its position in one step however many sites the file has.
+    fn site_at(&self, at: Position) -> Option<&Site> {
+        self.by_position.get(&at).map(|index: &usize| &self.sites[*index])
     }
 
     /// The sites in the module of the `types!()` call at `line` and `column`, not those of modules inside it.
@@ -325,7 +338,7 @@ impl FileSites {
     /// Where the named `let` the site `site` shares with an earlier site makes another type than that one's: the
     /// first difference, naming both sites; `None` where they agree or `site` shares no `let` (spec §4.3).
     pub fn differs(&self, site: &Site) -> Option<String> {
-        let head: &Site = self.sites.iter().find(|other: &&Site| Some(other.position) == site.shared)?;
+        let head: &Site = self.site_at(site.shared?)?;
         alike::difference(head, site)
     }
 
@@ -396,7 +409,7 @@ impl FileSites {
             .find(|collision: &&Collision| collision.site == position)
             .cloned()?;
         let rival: Option<&Site> = match collision.rival {
-            Rival::Site(earlier) => self.sites.iter().find(|other: &&Site| other.position == earlier),
+            Rival::Site(earlier) => self.site_at(earlier),
             _ => None,
         };
         let by: Option<String> = rival.and_then(|rival: &Site| rival.named.clone());
@@ -414,7 +427,7 @@ impl FileSites {
 
     /// The type the `let` of the site at `at` names, if a site stands there and its `let` names one.
     pub fn named_at(&self, at: Position) -> Option<&str> {
-        self.sites.iter().find(|site: &&Site| site.position == at).and_then(|site: &Site| site.named.as_deref())
+        self.site_at(at).and_then(|site: &Site| site.named.as_deref())
     }
 
     /// What the item or import whose name stands at `at` declares, if one of the file's does.
@@ -425,7 +438,7 @@ impl FileSites {
 
     /// What names the type of the site at `at`, as `Site::namer` says it: "`let`" where no site stands there.
     pub fn namer_at(&self, at: Position) -> &'static str {
-        self.sites.iter().find(|site: &&Site| site.position == at).map_or(LET, Site::namer)
+        self.site_at(at).map_or(LET, Site::namer)
     }
 
     /// The sites of `module` that take a node path or a name: each sub-graph, and each named leaf; a site that shares

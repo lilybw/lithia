@@ -145,11 +145,6 @@ impl<K: 'static> Equals<K> {
         }
     }
 
-    /// Takes the comparator out of `slot`, leaving one that compares nothing.
-    pub(crate) fn take(slot: &mut Equals<K>) -> Equals<K> {
-        std::mem::replace(slot, Equals::plain(|_: &K, _: &K| -> bool { false }))
-    }
-
     /// Whether dropping the comparator may run user code, so it drops off the protocol.
     pub(crate) fn owns_data(&self) -> bool {
         matches!(self.0, Compare::Shared(_, true))

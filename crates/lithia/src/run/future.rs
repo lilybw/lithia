@@ -4,12 +4,15 @@
 //! The run future: starts a run, polls its body under its frame, publishes items and ends it (spec §8).
 
 use super::*;
+use crate::options::Equals;
 
 /// A panic's payload, as `catch_unwind` returns it.
 pub(crate) type PanicPayload = Box<dyn Any + Send>;
 
 /// One poll of a body: an item, the end of a generator, or not yet.
 pub(super) type Polled<K> = Poll<Option<K>>;
+/// The body a plain call takes: a synchronous one, one of another kind, or none once disposed.
+type PlainBody<K> = Option<Result<SyncFn<K>, ()>>;
 
 /// Extracts the message of a caught panic.
 pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
@@ -45,6 +48,8 @@ pub(crate) struct RunFuture<K: NodeValue> {
     /// once the run has ended and left its control to the next run.
     pub(super) frame: Option<Frame>,
     pub(super) state: RunState<K>,
+    /// The comparator the node had when the run started, which its items are compared with (spec §10.1).
+    pub(super) equals: Option<Equals<K>>,
     pub(super) polls: u32,
 }
 
@@ -75,30 +80,34 @@ fn stop<K: NodeValue>(state: &mut RunState<K>) {
     drop(ended);
 }
 
-/// Builds the run's state from the node's body.
-fn prepare<K: NodeValue>(node: &Node<K>, shared: &Arc<RunControl>) -> RunState<K> {
-    let mut body: MutexGuard<'_, BodySlot<K>> = node.body.lock();
-    let yielder = || Yielder { shared: shared.clone(), item: std::marker::PhantomData };
-    match body.as_ref() {
+/// Builds the run's state from the node's body, and takes its comparator, both under one lock; a keyed refresh
+/// replacing them afterwards reaches the next run (spec §10.1, Keyed nodes).
+fn prepare<K: NodeValue>(node: &Node<K>, shared: &Arc<RunControl>, equals: &mut Option<Equals<K>>) -> RunState<K> {
+    let mut code: MutexGuard<'_, Code<K>> = node.code.lock();
+    equals.clone_from(&code.equals);
+    let yielder = |equals: &Option<Equals<K>>| -> Yielder<K> {
+        Yielder { shared: shared.clone(), equals: equals.clone(), item: std::marker::PhantomData }
+    };
+    match code.body.as_ref() {
         Some(Body::Sync(f)) => return RunState::Sync(f.clone()),
         // The bodies' futures are boxed already; their output is mapped as they are polled.
         Some(Body::Async(f)) => {
             let f: AsyncFn<K> = f.clone();
-            drop(body);
+            drop(code);
             return RunState::Item(f());
         }
         Some(Body::Gen(f)) => {
             let f: GenFn<K> = f.clone();
-            drop(body);
-            return RunState::Items(f(yielder()));
+            drop(code);
+            return RunState::Items(f(yielder(equals)));
         }
         _ => {}
     }
-    match body.take() {
+    match code.body.take() {
         Some(Body::Once(future)) => RunState::Item(future),
         Some(Body::OnceGen(start)) => {
-            drop(body);
-            RunState::Items(start(yielder()))
+            drop(code);
+            RunState::Items(start(yielder(equals)))
         }
         _ => RunState::Done,
     }
@@ -118,6 +127,7 @@ impl<K: NodeValue> RunFuture<K> {
             runtime: crate::exec::fast_path::runtime_key(header),
             frame: Some(Frame::new(Target::Run(shared))),
             state: RunState::Init,
+            equals: None,
             polls: 0,
         }
     }
@@ -167,7 +177,7 @@ impl<K: NodeValue> Future for RunFuture<K> {
 
 impl<K: NodeValue> RunFuture<K> {
     fn poll_run(&mut self, cx: &mut Context<'_>, held: Option<&NodeRef>) -> (Poll<()>, Tokens) {
-        let RunFuture { frame, state, polls, .. } = self;
+        let RunFuture { frame, state, equals, polls, .. } = self;
         // A run that left its control to the next one has ended too.
         let (false, Some(frame)) = (matches!(state, RunState::Done), frame.as_ref()) else {
             return (Poll::Ready(()), Tokens::new());
@@ -195,7 +205,7 @@ impl<K: NodeValue> RunFuture<K> {
                 }
             }
             let prepared: Result<RunState<K>, PanicPayload> =
-                context::entered(frame, || catch_unwind(AssertUnwindSafe(|| prepare(typed, shared))));
+                context::entered(frame, || catch_unwind(AssertUnwindSafe(|| prepare(typed, shared, equals))));
             match prepared {
                 Ok(prepared) => *state = prepared,
                 Err(panic) => {
@@ -223,7 +233,7 @@ impl<K: NodeValue> RunFuture<K> {
         }
 
         shared.begin_poll();
-        let outcome: Outcome = poll_body(frame, node, typed, shared, || match &mut *state {
+        let outcome: Outcome = poll_body(frame, node, typed, shared, equals.as_ref(), || match &mut *state {
             RunState::Sync(f) => Poll::Ready(Some(f())),
             RunState::Item(future) => future.as_mut().poll(cx).map(Some),
             RunState::Items(future) => future.as_mut().poll(cx).map(|()| None),
@@ -273,13 +283,14 @@ fn end_poll(
     protocol::after_poll(node, shared, batch.take().unwrap_or_default(), outcome, stamp)
 }
 
-/// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes
-/// what the poll produced; returns how the poll ended (spec §3.7 rule 2, §9.1, §11.4 step 4).
+/// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes what the poll
+/// produced, compared with `equals`; returns how the poll ended (spec §3.7 rule 2, §9.1, §11.4 step 4).
 fn poll_body<K: NodeValue>(
     frame: &Frame,
     node: &NodeRef,
     typed: &Node<K>,
     shared: &RunControl,
+    equals: Option<&Equals<K>>,
     poll: impl FnOnce() -> Polled<K>,
 ) -> Outcome {
     let host: bool = !typed.header.outputs().is_empty();
@@ -302,9 +313,9 @@ fn poll_body<K: NodeValue>(
         let published = |own: Option<K>, emits: crate::graph::outputs::Emits| -> Result<(), PanicPayload> {
             catch_unwind(AssertUnwindSafe(|| {
                 if host {
-                    typed.publish_host(shared, own, emits)
+                    typed.publish_host(shared, own, emits, equals)
                 } else if let Some(own) = own {
-                    typed.publish(shared, own)
+                    typed.publish(shared, own, equals)
                 }
             }))
         };
@@ -356,16 +367,23 @@ impl<K: NodeValue> Node<K> {
         let shared: &Arc<RunControl> = control(&frame);
         let (started, mut closes): (bool, Tokens) = protocol::start_run(node, shared);
         if started {
-            // Taken after the start, so a run a keyed reclaim gated until now calls the new body.
-            let body: Option<Result<SyncFn<K>, ()>> = match self.body.lock().as_ref() {
-                Some(Body::Sync(f)) => Some(Ok(f.clone())),
-                Some(_) => Some(Err(())),
-                None => None,
+            // Taken after the start, so a run a keyed reclaim gated until now calls the new body; its comparator
+            // comes with it.
+            let (body, equals): (PlainBody<K>, Option<Equals<K>>) = {
+                let code: MutexGuard<'_, Code<K>> = self.code.lock();
+                let body: PlainBody<K> = match code.body.as_ref() {
+                    Some(Body::Sync(f)) => Some(Ok(f.clone())),
+                    Some(_) => Some(Err(())),
+                    None => None,
+                };
+                let equals: Option<Equals<K>> = if matches!(body, Some(Ok(_))) { code.equals.clone() } else { None };
+                (body, equals)
             };
             match body {
                 Some(Ok(f)) => {
                     shared.begin_poll();
-                    let outcome: Outcome = poll_body(&frame, node, self, shared, || Poll::Ready(Some(f())));
+                    let outcome: Outcome =
+                        poll_body(&frame, node, self, shared, equals.as_ref(), || Poll::Ready(Some(f())));
                     let mut batch: Option<Batch> = frame.take_recorded();
                     header.diag.under_way.store(true, Ordering::Release);
                     drop(f);
@@ -382,6 +400,7 @@ impl<K: NodeValue> Node<K> {
                         runtime: crate::exec::fast_path::runtime_key(header),
                         frame: Some(frame),
                         state: RunState::Started,
+                        equals: None,
                         polls: 0,
                     };
                     return match future.poll_with(cx, Some(node)) {
@@ -420,9 +439,15 @@ impl<K: NodeValue> Drop for RunFuture<K> {
 }
 
 impl<K: NodeValue> Node<K> {
-    /// Publishes an item of a host-node's `run`, its own value if it has one and the outputs it
-    /// emitted, unless the run was superseded, whose emits are discarded (spec §3.7 rule 2).
-    pub(crate) fn publish_host(&self, run: &RunControl, own: Option<K>, emits: crate::graph::outputs::Emits) {
+    /// Publishes an item of a host-node's `run`, its own value if it has one, compared with `equals`, and the outputs
+    /// it emitted, unless the run was superseded, whose emits are discarded (spec §3.7 rule 2).
+    pub(crate) fn publish_host(
+        &self,
+        run: &RunControl,
+        own: Option<K>,
+        emits: crate::graph::outputs::Emits,
+        equals: Option<&Equals<K>>,
+    ) {
         let header: &Header = &self.header;
         let mut displaced: Displaced<K> = Displaced::default();
         let mut left: crate::graph::outputs::Displaced = Vec::new();
@@ -430,7 +455,7 @@ impl<K: NodeValue> Node<K> {
         {
             let _write: MutexGuard<'_, ()> = header.write.lock();
             if !run.is_cancelled() && header.runs.load(Ordering::SeqCst) == run.id() && !header.is_ghost() {
-                let _ = self.land_item(own, emits, Commit::Item(run), &mut displaced, &mut left);
+                let _ = self.land_item(own, emits, Commit::Item(run), equals, &mut displaced, &mut left);
             } else {
                 displaced.discarded = own;
                 superseded = Some(emits);
@@ -443,15 +468,15 @@ impl<K: NodeValue> Node<K> {
         crate::graph::outputs::release(header.outputs(), left, header.runtime.as_ref());
     }
 
-    /// Publishes an item of `run`, unless the run was superseded (spec §6.4, §7.3 item 4).
-    pub(crate) fn publish(&self, run: &RunControl, value: K) {
+    /// Publishes an item of `run`, compared with `equals`, unless the run was superseded (spec §6.4, §7.3 item 4).
+    pub(crate) fn publish(&self, run: &RunControl, value: K, equals: Option<&Equals<K>>) {
         let header: &Header = &self.header;
         let mut displaced: Displaced<K> = Displaced::default();
         {
             let _write: MutexGuard<'_, ()> = header.write.lock();
             // A node with no value is a ghost, which the check below finds first (spec §10.5).
             if !run.is_cancelled() && header.runs.load(Ordering::SeqCst) == run.id() && !header.is_ghost() {
-                let _ = self.commit(None, value, Commit::Item(run), &mut displaced);
+                let _ = self.commit(None, value, Commit::Item(run), equals, &mut displaced);
             } else {
                 displaced.discarded = Some(value);
             }
@@ -516,7 +541,7 @@ mod tests {
                     7
                 })
             });
-            *node.body.lock() = Some(Body::Async(body));
+            node.code.lock().body = Some(Body::Async(body));
             input.set(1);
             // A suspended run's item comes after `flush` returns; this waits for the run to end.
             crate::testing::settled::settled(&second).await;
