@@ -3,11 +3,10 @@
 
 # Optimization protocol
 
-**Distributed targeted improvements against a continuous goal variable.** A procedure for improving a
-target along one measurable quantity: many small experiments, each against the same frozen base, run in
-parallel and independently, with only what the measurements and the maintainer accept carried onto the
-target. lithia's research rounds follow it. [The last section](#in-lithia) maps each step onto lithia's
-tools.
+A procedure for distributed, targeted improvements against a continuous goal variable. Many small
+experiments, each against the same frozen base, run in parallel and independently, and only what the
+measurements and the maintainer accept is carried onto the target. lithia's research rounds follow it, and
+[the last section](#in-lithia) maps each step onto lithia's tools.
 
 ## Terms
 
@@ -29,12 +28,11 @@ tools.
 
 ## Roles
 
-- **The maintainer** sets the goal variable, the project boundaries and the guard variables, approves the
-  cull (step 4) and decides adoption
-  (step 8). Nothing is adopted on a worker's verdict alone.
-- **The coordinator** keeps the hub: writes the hypotheses and the bundles, starts the workers, takes their
+- The maintainer sets the goal variable, the project boundaries and the guard variables, approves the
+  cull (step 4) and decides adoption (step 8). Nothing is adopted on a worker's verdict alone.
+- The coordinator keeps the hub: writes the hypotheses and the bundles, starts the workers, takes their
   folders onto the hub, keeps the index and backs up the branches.
-- **A worker** owns one experiment's branch and folder, and nothing else.
+- A worker owns one experiment's branch and folder, and nothing else.
 
 ## Steps
 
@@ -55,13 +53,12 @@ tools.
   moving the same way). Measure the base against itself to learn the noise floor: an effect below it
   can't be seen, so a hypothesis that expects less is not worth running.
 - Record the base. Create the hub with a README (the question, the goal variable, the boundaries and guard
-  variables), a protocol
-  (this procedure as the round applies it: the instrument, the decision rule, the shared resources), the
-  hypotheses and the adoption record.
+  variables), a protocol (this procedure as the round applies it: the instrument, the decision rule, the
+  shared resources), the hypotheses and the adoption record.
 - Freeze the instrument on the hub. Experiments never change it. A new measure is added on the hub, for the
   base and every experiment alike, before anything is judged by it.
 - Profile the base along the goal variable: where it goes by phase, function, allocation, lock and kernel
-  time. This survey is where hypotheses come from.
+  time. Hypotheses come from this survey.
 
 ### 2. Put what was seen in perspective
 
@@ -108,17 +105,17 @@ Each in the same shape, numbered, and cited by number from then on:
 
 One worker per experiment, in parallel, each on its own branch and in its own working copy. Each worker:
 
-1. **Pre-registers:** commits the folder's README (hypothesis, design, guarantees) before changing the
+1. Pre-registers: commits the folder's README (hypothesis, design, guarantees) before changing the
    target, so the hypothesis can't be fitted to its result.
-2. **Changes the target only**, never the instrument.
-3. **Stays within the project boundaries,** by the checks its bundle names: the quick ones, on one
+2. Changes the target only, never the instrument.
+3. Stays within the project boundaries, by the checks its bundle names: the quick ones, on one
    platform. An experiment that has to cross a boundary to measure what it costs says so and is marked
    *unsound, measurement only*; it can't be adopted as it is.
-4. **Measures against the base** with the frozen instrument, taking turns on a shared machine (one lock,
+4. Measures against the base with the frozen instrument, taking turns on a shared machine (one lock,
    held only for the measurement).
-5. **Writes up:** the diff against the base (how the target must change), the results with the result
+5. Writes up the diff against the base (how the target must change), the results with the result
    files quoted, and a conclusion with a verdict.
-6. **Commits at every step that stands.** The coordinator backs the branches up off the machine
+6. Commits at every step that stands. The coordinator backs the branches up off the machine
    regularly, so a lost machine costs minutes, not days.
 
 A worker stops and reports when its hypothesis is disproved early, or when the change proves unsound in a
@@ -176,12 +173,12 @@ its report, not into its branch.
 
 ## Throughout
 
-- **One base per round.** When the target changes underneath in ways that matter, start a new round rather
+- One base per round. When the target changes underneath in ways that matter, start a new round rather
   than move experiments onto the new commit.
-- **Fair measurement.** Builds of the base and the experiment interleave and repeat on the same machine,
-  with one allocator; results name the machine, compiler, allocator and commit.
-- **Separate files.** No experiment edits another's files; a folder goes onto the hub alone.
-- **Decisions are the maintainer's.** Workers and the coordinator recommend.
+- Builds of the base and the experiment interleave and repeat on the same machine, with one allocator;
+  results name the machine, compiler, allocator and commit.
+- No experiment edits another's files, and a folder goes onto the hub alone.
+- The maintainer decides; workers and the coordinator recommend.
 
 ## In lithia
 
@@ -193,7 +190,7 @@ as every merge into `research-and-development` does: CI on every platform and `e
 
 | boundary | checked by | in an experiment | upon adoption |
 |---|---|---|---|
-| stated behaviour holds (spec) | validation cases A–CH (§13), edge tests, the random differential test | `check.py` | CI, stress runs |
+| stated behaviour holds (spec) | validation cases A–CL (§13), edge tests, the random differential test | `check.py` | CI, stress runs |
 | each misuse §4.6 lists fails to compile | the compile-error tests and the expansion snapshots | `check.py` | CI |
 | the access module's surface is unchanged | `access.py --check` | `check.py` | CI |
 | nothing leaks | `live_nodes` in the validation cases | `check.py` | CI |
@@ -205,16 +202,16 @@ as every merge into `research-and-development` does: CI on every platform and `e
 | stable Rust only: the pinned toolchain, and no older than the minimum version | `rust-toolchain.toml`, `rust-version` | the build | CI |
 | clean lints, formatting and docs | clippy with warnings denied, rustfmt, rustdoc | `check.py` | CI |
 
-Enforced by review, the maintainer's decisions:
+Enforced by review, as the maintainer's decisions:
 
-- **The public API is unchanged.** A change to what users write or call is a design change, not an
+- The public API is unchanged. A change to what users write or call is a design change, not an
   optimization.
-- **No constraints on `node!`.** What only restricted bodies would allow belongs in a layer above lithia,
+- No constraints on `node!`. What only restricted bodies would allow belongs in a layer above lithia,
   such as lita's `process!` (spec §1, Usage Limitations).
-- **No assumed order.** The graph may be any graph: no topological order is assumed or imposed, cycles
+- No assumed order. The graph may be any graph: no topological order is assumed or imposed, cycles
   are allowed, and every cycle lithia can attribute terminates (spec §1, Goals).
-- **No new global state.** Process-wide locks, modes and registries may go; none may come.
-- **The same rule everywhere.** A fast path may take a shortcut inside, never a different rule outside
+- No new global state. Process-wide locks, modes and registries may go; none may come.
+- The same rule everywhere. A fast path may take a shortcut inside, never a different rule outside
   (spec §1, Behavioural Consistency).
 
 ### Guard variables
