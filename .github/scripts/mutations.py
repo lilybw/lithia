@@ -150,7 +150,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W5", "A run failing after its release telling no child", "crates/lithia/src/protocol/lifecycle.rs",
         "    let tells: bool = (failed || told.is_some()) && !first;\n",
-        "    let tells: bool = told.is_some() && !first;\n",
+        "    let tells: bool = told.is_some() && !failed && !first;\n",
         "edge", "a_failure_after_the_first_suspension_reaches_strict_children",
     ),
     Mutation(
