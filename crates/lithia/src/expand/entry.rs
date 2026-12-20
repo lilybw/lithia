@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use tokio::sync::oneshot;
 
-use crate::run::TaskFuture;
+use crate::engine::run::TaskFuture;
 
 /// Reads the test timeout the workspace harness sets, if any.
 fn test_timeout() -> Option<Duration> {
@@ -25,16 +25,16 @@ fn test_timeout() -> Option<Duration> {
 /// Runs an entry's body as a lithia task, so each of its polls is a batch; used by `#[lithia::main]`.
 #[doc(hidden)]
 pub fn entry<F: Future>(future: F) -> TaskFuture<F> {
-    crate::run::scoped(future)
+    crate::engine::run::scoped(future)
 }
 
 /// Runs a test body as a lithia task, under the harness timeout if set; used by `#[lithia::test]`.
 #[doc(hidden)]
 pub async fn entry_test<F: Future>(name: &str, future: F) -> F::Output {
     let Some(limit) = test_timeout() else {
-        return crate::run::scoped(future).await;
+        return crate::engine::run::scoped(future).await;
     };
-    let mut test: Pin<&mut TaskFuture<F>> = std::pin::pin!(crate::run::scoped(future));
+    let mut test: Pin<&mut TaskFuture<F>> = std::pin::pin!(crate::engine::run::scoped(future));
     // Dropped with this future, which ends the timer's thread however the test ends.
     let timer: WallClock = wall_clock(limit);
     let mut deadline: Option<oneshot::Receiver<()>> = Some(timer.fired);

@@ -9,9 +9,9 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::graph::ids::NodeId;
-use crate::graph::node::NodeRef;
-use crate::sync::{Mutex, MutexGuard};
+use crate::engine::graph::ids::NodeId;
+use crate::engine::graph::node::NodeRef;
+use crate::engine::sync::{Mutex, MutexGuard};
 
 /// A lease shared by the handles one `move` block took over.
 pub(crate) type SharedLease = Arc<Lease>;
@@ -27,7 +27,7 @@ struct CaptureState {
     lease: RefCell<Option<SharedLease>>,
 }
 
-crate::sync::thread_local! {
+crate::engine::sync::thread_local! {
     static CAPTURE: CaptureState = const {
         CaptureState {
             recording: RefCell::new(None),
@@ -95,25 +95,25 @@ impl Lease {
 
     /// Ends the lease: each handle still alive starts counting as an outside handle.
     pub(crate) fn end(&self) {
-        let _op: crate::lifetime::op::Operation = crate::lifetime::op::enter();
+        let _op: crate::engine::lifetime::op::Operation = crate::engine::lifetime::op::enter();
         let held: Vec<(NodeRef, bool, usize)> = {
             let mut guard: MutexGuard<'_, LeaseState> = self.0.lock();
             // Counted before the lease ends, so a leased handle another thread drops as an outside
             // handle afterwards takes off an anchor that is there.
             for (node, anchoring, count) in &guard.held {
                 if *anchoring {
-                    crate::lifetime::support::add_lease_anchors(node.header(), *count, || node.clone());
+                    crate::engine::lifetime::support::add_lease_anchors(node.header(), *count, || node.clone());
                 }
             }
             guard.ended = true;
             std::mem::take(&mut guard.held)
         };
         for (node, _, count) in held {
-            let header: &crate::graph::node::Header = node.header();
+            let header: &crate::engine::graph::node::Header = node.header();
             let before: usize = header.lifetime.captured.fetch_sub(count, Ordering::SeqCst);
             debug_assert!(before >= count, "lithia: a lease uncounted {count} of {before} captures");
             if before == count {
-                crate::lifetime::support::check_unread(header);
+                crate::engine::lifetime::support::check_unread(header);
             }
         }
     }
@@ -182,13 +182,13 @@ pub struct Captured(pub(crate) Recorded, Vec<NodeRef>, pub(crate) Option<SharedL
 impl Drop for Captured {
     fn drop(&mut self) {
         // Handles moved into the body stop counting only now, after creation registered its edges.
-        let _op: crate::lifetime::op::Operation = crate::lifetime::op::enter();
+        let _op: crate::engine::lifetime::op::Operation = crate::engine::lifetime::op::enter();
         for node in std::mem::take(&mut self.1) {
             let before: usize = node.header().lifetime.anchors.fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
-                & !crate::lifetime::support::RISING;
+                & !crate::engine::lifetime::support::RISING;
             debug_assert!(before > 0, "lithia: a moved handle dropped an anchor it did not hold");
             if before == 1 {
-                crate::lifetime::support::raise_fallen(node);
+                crate::engine::lifetime::support::raise_fallen(node);
             }
         }
     }

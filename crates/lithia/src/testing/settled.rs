@@ -11,17 +11,17 @@ use std::time::Duration;
 use tokio::sync::futures::Notified;
 
 use crate::Readable;
-use crate::context;
-use crate::graph::epoch::Scope;
-use crate::graph::ids::NodeId;
-use crate::graph::node::{Header, NodeRef, WeakNodeRef};
+use crate::engine::context;
+use crate::engine::graph::epoch::Scope;
+use crate::engine::graph::ids::NodeId;
+use crate::engine::graph::node::{Header, NodeRef, WeakNodeRef};
 use crate::testing::progress::{self, SettleSeq};
 
 /// Delivers the pending batch, then waits until no write is on its way to the node's subtree and every
 /// run in it, following creations and writes, has ended. Unstable. `lithia::test::settled(&user).await;`
 pub async fn settled<N: Readable>(node: &N) {
-    if let Some((batch, target)) = crate::protocol::take_pending() {
-        crate::protocol::deliver(&target, batch);
+    if let Some((batch, target)) = crate::engine::protocol::take_pending() {
+        crate::engine::protocol::deliver(&target, batch);
     }
     let root: NodeRef = node.__lithia_node().0;
     let waiter: progress::Waiter = progress::Waiter::new();
@@ -51,7 +51,7 @@ pub async fn live_nodes() -> usize {
     let scope: Arc<Scope> = context::current_scope();
     let mut quiet: u32 = 0;
     for _ in 0..10_000 {
-        if crate::lifetime::drops::queued() == 0 {
+        if crate::engine::lifetime::drops::queued() == 0 {
             quiet += 1;
             if quiet >= 3 {
                 break;
@@ -81,6 +81,6 @@ fn subtree_quiet(root: &NodeRef) -> bool {
         closure.insert(header.id, node);
     }
     // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.
-    !closure.values().any(crate::graph::header::wave_under_way)
+    !closure.values().any(crate::engine::graph::header::wave_under_way)
         && closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
 }

@@ -7,7 +7,7 @@ error[E0277]: `Vec<u32>` doesn't implement `std::fmt::Display`
   = help: the trait `std::fmt::Display` is not implemented for `Vec<u32>`
   = note: in format strings you may be able to use `{:?}` (or {:#?} for pretty-print) instead
 help: the trait `std::fmt::Display` is implemented for `SourceNode<K>`
- --> $WORKSPACE/crates/lithia/src/handles.rs
+ --> $WORKSPACE/crates/lithia/src/api/handle/mod.rs
   |
   |         impl<K: NodeValue + fmt::Display> fmt::Display for $ty<K> {
   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

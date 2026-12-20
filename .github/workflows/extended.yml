@@ -22,7 +22,7 @@ on:
         description: "Only these TLC models, space-separated (MCCreate MCBlock); empty runs every job"
         default: ""
       mutants:
-        description: "Only cargo-mutants on these files, space-separated (crates/lithia/src/api.rs); empty runs every job"
+        description: "Only cargo-mutants on these files, space-separated (crates/lithia/src/api/free.rs); empty runs every job"
         default: ""
       mutants_re:
         description: "With mutants: only the mutants matching this regex"

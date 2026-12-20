@@ -6,13 +6,15 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
+use crate::api::options::{Options, PickEquals};
+use crate::engine::graph::node::{Body, BoxFut, Kind, NodeRef};
+use crate::engine::graph::outputs::{
+    Displaced, Emits, Out, OutputCell, OutputDecl, Outputs, Sink, outputs_of, typed_cell,
+};
+use crate::engine::protocol::write::Place;
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived_node, source_node};
-use crate::graph::node::{Body, BoxFut, Kind, NodeRef};
-use crate::graph::outputs::{Displaced, Emits, Out, OutputCell, OutputDecl, Outputs, Sink, outputs_of, typed_cell};
-use crate::handles::{DerivedNode, NodeHandle, SourceNode};
-use crate::options::{Options, PickEquals};
-use crate::place::Place;
 use crate::{NodeValue, Site};
 
 /// Creates a derived host-node with a synchronous body, whose emits feed `outputs` (spec §3.7).
@@ -103,10 +105,10 @@ fn source_host_node<K: NodeValue>(
     for emit in emits {
         if let Some(cell) = outputs.get(emit.index as usize) {
             // Before the node exists, so no reader can see it yet and no stamp is due.
-            cell.land_any(emit.value, &mut displaced, &|| crate::graph::ids::Stamp::NONE);
+            cell.land_any(emit.value, &mut displaced, &|| crate::engine::graph::ids::Stamp::NONE);
         }
     }
-    crate::graph::outputs::release(&outputs, displaced, None);
+    crate::engine::graph::outputs::release(&outputs, displaced, None);
     for cell in outputs.iter() {
         cell.settle_first();
     }

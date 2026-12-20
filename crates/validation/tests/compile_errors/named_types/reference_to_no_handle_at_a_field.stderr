@@ -7,7 +7,7 @@ error[E0277]: a named sub-graph's field holds a node's handle, and `&dyn Readabl
    = help: the trait `lithia::__private::OwnedHandle` is not implemented for `&dyn Readable<Value = u32>`
    = note: a field takes a `SourceNode`, a `DerivedNode`, an `Accessor` or a sub-graph, or a reference to one, which it clones
 note: required by a bound in `lithia::__private::owned`
-  --> $WORKSPACE/crates/lithia/src/sub_graph.rs
+  --> $WORKSPACE/crates/lithia/src/api/sub_graph/mod.rs
    |
    | pub fn owned<H: OwnedHandle>(value: H) -> H::Handle {
    |                 ^^^^^^^^^^^ required by this bound in `owned`

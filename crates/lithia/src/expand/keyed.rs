@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use crate::context;
+use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
+use crate::engine::context;
+use crate::engine::graph::ids::NodeId;
 use crate::expand::create::{ReadMasks, parent_ids, read_masks, same_reads};
-use crate::graph::ids::NodeId;
-use crate::handles::{DerivedNode, NodeHandle, SourceNode};
 
 /// A key's hash, mixed with its site's address; equal keys at one site hash alike.
 pub(crate) type KeyHash = u64;
@@ -19,9 +19,9 @@ pub(crate) type KeyHash = u64;
 type Bucket = Vec<NodeRef>;
 /// A captured input kept for comparison with the next creation's, type-erased.
 type StoredInput = Box<dyn Any + Send + Sync>;
-use crate::graph::node::{Header, Kind, Node, NodeRef, TypedNodeRef};
-use crate::options::{Options, PickEquals, Shape};
-use crate::run::RunControl;
+use crate::api::options::{Options, PickEquals, Shape};
+use crate::engine::graph::node::{Header, Kind, Node, NodeRef, TypedNodeRef};
+use crate::engine::run::RunControl;
 use crate::{NodeValue, Site};
 
 /// A value `node!`'s `key` option accepts.
@@ -95,7 +95,7 @@ impl SharedKey {
 impl Drop for SharedKey {
     fn drop(&mut self) {
         if let Some(value) = self.0.take() {
-            crate::lifetime::drops::drop_later(value, None);
+            crate::engine::lifetime::drops::drop_later(value, None);
         }
     }
 }
@@ -276,7 +276,7 @@ impl Inputs {
     /// Drops the kept copies off the protocol; with nothing kept, no user code can run and it drops here.
     pub(crate) fn release(self, runtime: Option<&tokio::runtime::Handle>) {
         if !self.0.is_empty() {
-            crate::lifetime::drops::drop_later(self, runtime);
+            crate::engine::lifetime::drops::drop_later(self, runtime);
         }
     }
 
@@ -297,13 +297,13 @@ impl<K: NodeValue> Reclaimed<K> {
     /// A new outside handle to the reclaimed derived node, which takes the creation's comparator.
     pub fn derived(self, options: Options<K>, implicit: PickEquals<K>) -> DerivedNode<K> {
         self.adopt(options.or_implicit(implicit));
-        DerivedNode::outside(&crate::place::Place::Node(self.0.clone()))
+        DerivedNode::outside(&crate::engine::protocol::write::Place::Node(self.0.clone()))
     }
 
     /// A new outside handle to the reclaimed source node, which takes the creation's comparator.
     pub fn source(self, options: Options<K>, implicit: PickEquals<K>) -> SourceNode<K> {
         self.adopt(options.or_implicit(implicit));
-        SourceNode::outside(&crate::place::Place::Node(self.0.clone()))
+        SourceNode::outside(&crate::engine::protocol::write::Place::Node(self.0.clone()))
     }
 
     fn adopt(&self, options: Options<K>) {
@@ -318,7 +318,7 @@ impl<K: NodeValue> Reclaimed<K> {
 pub(crate) fn decided<K: NodeValue>(node: &TypedNodeRef<K>) {
     node.header.keyed.undecided.store(false, std::sync::atomic::Ordering::SeqCst);
     let erased: NodeRef = node.clone();
-    crate::protocol::resume(&erased);
+    crate::engine::protocol::resume(&erased);
 }
 
 /// What a keyed creation found in its creator's holdover.
@@ -464,7 +464,7 @@ fn reclaim(
     };
     loop {
         let (candidates, created): (Vec<NodeRef>, Vec<NodeRef>) = {
-            let guard: crate::graph::node::SchedGuard<'_> = header.lock_sched();
+            let guard: crate::engine::graph::node::SchedGuard<'_> = header.lock_sched();
             if guard.closed {
                 return None;
             }
@@ -476,7 +476,7 @@ fn reclaim(
         let found: Option<NodeRef> = match chosen {
             None => None,
             Some(node) => {
-                let mut guard: crate::graph::node::SchedGuard<'_> = header.lock_sched();
+                let mut guard: crate::engine::graph::node::SchedGuard<'_> = header.lock_sched();
                 if guard.closed {
                     return None;
                 }
@@ -488,7 +488,7 @@ fn reclaim(
             }
         };
         if duplicate {
-            crate::diag::duplicate_key(site);
+            crate::engine::diag::duplicate_key(site);
         }
         return found;
     }
@@ -498,22 +498,22 @@ fn reclaim(
 pub(crate) fn unclaim(node: &NodeRef) {
     let creator: Option<NodeRef> = creator();
     let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
-        let mut guard: crate::graph::node::SchedGuard<'_> = creator.header().lock_sched();
+        let mut guard: crate::engine::graph::node::SchedGuard<'_> = creator.header().lock_sched();
         guard.lose_creations();
         let removed: Option<NodeRef> = guard.keyed.remove(node.header().id);
         if let Some(removed) = removed.as_ref() {
-            crate::lifetime::support::creation_lost(removed.header());
+            crate::engine::lifetime::support::creation_lost(removed.header());
         }
         removed
     });
     if let Some(released) = released {
-        crate::lifetime::support::release_generation(vec![released]);
+        crate::engine::lifetime::support::release_generation(vec![released]);
     }
 }
 
 /// Adds a fresh keyed node to its creator's set; returns the nodes there already whose key hashes
 /// alike, for [`is_duplicate`] once the lock is released.
-pub(crate) fn note_fresh(creator: &mut crate::graph::node::Sched, node: &NodeRef) -> Vec<NodeRef> {
+pub(crate) fn note_fresh(creator: &mut crate::engine::graph::node::Sched, node: &NodeRef) -> Vec<NodeRef> {
     let hash: KeyHash = node.header().keyed.key.as_ref().map_or(0, |key: &Key| key.hash);
     let alike: Vec<NodeRef> = creator.keyed.bucket(hash, |_: &Header| true);
     creator.keyed.insert(node.clone());

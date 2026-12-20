@@ -4,14 +4,14 @@ error[E0599]: no method named `get` found for struct `SubGraph<SourceNode<()>, _
 10 |     let _ = rect.get();
    |                  ^^^
    |
-  ::: $WORKSPACE/crates/lithia/src/handles.rs
+  ::: $WORKSPACE/crates/lithia/src/api/handle/mod.rs
    |
    |     fn get(&self) -> Ref<Self::Value>;
    |        --- the method is available for `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` here
    |
    = help: items from traits can only be used if the trait is in scope
 help: there is a method `set` with a similar name, but with different arguments
-  --> $WORKSPACE/crates/lithia/src/handles.rs
+  --> $WORKSPACE/crates/lithia/src/api/handle/mod.rs
    |
    |     fn set(&self, value: Self::Value);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -36,14 +36,14 @@ error[E0599]: no method named `set` found for struct `SubGraph<SourceNode<()>, _
 11 |     rect.set(());
    |          ^^^
    |
-  ::: $WORKSPACE/crates/lithia/src/handles.rs
+  ::: $WORKSPACE/crates/lithia/src/api/handle/mod.rs
    |
    |     fn set(&self, value: Self::Value);
    |        --- the method is available for `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` here
    |
    = help: items from traits can only be used if the trait is in scope
 help: there is a method `get` with a similar name, but with different arguments
-  --> $WORKSPACE/crates/lithia/src/handles.rs
+  --> $WORKSPACE/crates/lithia/src/api/handle/mod.rs
    |
    |     fn get(&self) -> Ref<Self::Value>;
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

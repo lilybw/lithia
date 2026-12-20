@@ -8,11 +8,11 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
 
+use crate::api::handle::{Readable, SourceNode};
+use crate::api::options::{Options, PickEquals};
 use crate::expand::capture::Captured;
 use crate::expand::create::{source, source_async};
 use crate::expand::traits::InitDefault;
-use crate::handles::{Readable, SourceNode};
-use crate::options::{Options, PickEquals};
 use crate::{NodeValue, Site};
 
 /// A source node's first value: ready now, or the output of a future, pending with an initial value.

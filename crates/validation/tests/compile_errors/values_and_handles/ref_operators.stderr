@@ -7,7 +7,7 @@ error[E0369]: cannot add `{integer}` to `lithia::Ref<String>`
    |             lithia::Ref<String>
    |
 note: `lithia::Ref<String>` does not implement `Add<{integer}>`
-  --> $WORKSPACE/crates/lithia/src/reference.rs
+  --> $WORKSPACE/crates/lithia/src/api/handle/reference.rs
    |
    | pub struct Ref<K> {
    | ^^^^^^^^^^^^^^^^^ `lithia::Ref<String>` is defined in another crate

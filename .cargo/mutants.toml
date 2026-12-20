@@ -4,7 +4,7 @@
 # pattern that stops matching after an edit lets its mutant be tested, and reported, again.
 
 # Compiled only with `--cfg lithia_loom`, which the loom models run and cargo-mutants does not.
-exclude_globs = ["crates/lithia/src/exec/model.rs"]
+exclude_globs = ["crates/lithia/src/engine/exec/model.rs"]
 
 exclude_re = [
     # Loom builds only (`#[cfg(lithia_loom)]`): sync.rs's loom mutex and the fast path's loom configuration.
@@ -122,16 +122,16 @@ exclude_re = [
     # Internal ids print only in debug assertions and internal Debug output.
     "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ EpochId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ ScopeId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
-    "handles\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Debug\\ for\\ NodeHandle>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
+    "handle/mod\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Debug\\ for\\ NodeHandle>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "run/task\\.rs:\\d+:\\d+: replace\\ <impl\\ std::fmt::Debug\\ for\\ TaskFuture<F>>::fmt\\ \\->\\ std::fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     # The same value either way: lineage numbers never set the top bit, and `T::default()` is `Default::default()`.
     "expand/traits\\.rs:\\d+:\\d+: replace\\ <impl\\ InitDefault\\ for\\ T>::__lithia_init\\ \\->\\ Self\\ with\\ Default::default\\(\\)$",
     "graph/ids\\.rs:\\d+:\\d+: replace\\ \\|\\ with\\ \\^\\ in\\ WriterId::lineage$",
     # A `Setter` always writes, so a body moving it or reaching it by a field path records the same edge, and its
     # anchor and the body's writer edge hold the same nodes for as long as the body lives.
-    "handles\\.rs:\\d+:\\d+: replace\\ Setter<K>::__lithia_move\\ with\\ \\(\\)$",
-    "handles\\.rs:\\d+:\\d+: replace\\ Setter<K>::__lithia_move_ro\\ with\\ \\(\\)$",
-    "handles\\.rs:\\d+:\\d+: replace\\ Setter<K>::__lithia_is_handle\\ \\->\\ bool\\ with\\ false$",
+    "handle/mod\\.rs:\\d+:\\d+: replace\\ Setter<K>::__lithia_move\\ with\\ \\(\\)$",
+    "handle/mod\\.rs:\\d+:\\d+: replace\\ Setter<K>::__lithia_move_ro\\ with\\ \\(\\)$",
+    "handle/mod\\.rs:\\d+:\\d+: replace\\ Setter<K>::__lithia_is_handle\\ \\->\\ bool\\ with\\ false$",
     # `settled`'s trace prunes dead weak references; when it prunes, keeping them all, or noting a write that has an
     # edge as well, changes what it follows by nothing.
     "context\\.rs:\\d+:\\d+: replace\\ \\|\\|\\ with\\ \\&\\&\\ in\\ note_written$",

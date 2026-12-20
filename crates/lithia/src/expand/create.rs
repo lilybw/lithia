@@ -7,28 +7,28 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex, MutexGuard};
+use crate::engine::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex, MutexGuard};
 use tokio::runtime::Handle;
 
 use crate::access::sub_nodes::{SubNode, SubNodeSet};
-use crate::context;
-use crate::diag::DiagState;
-use crate::expand::capture::{Captured, SharedLease};
-use crate::expand::keyed::{self, Inputs, Key, Keyed};
-use crate::graph::epoch::Scope;
-use crate::graph::ids::{self, Atomic, NodeId, RunId, Stamp, WriterId};
-use crate::graph::lineage::Lineage;
-use crate::graph::node::{
+use crate::api::handle::{DerivedNode, NodeHandle, Part, SourceNode};
+use crate::api::options::{Equals, Options, PickEquals};
+use crate::api::site::SiteKey;
+use crate::engine::context;
+use crate::engine::diag::DiagState;
+use crate::engine::graph::epoch::Scope;
+use crate::engine::graph::ids::{self, Atomic, NodeId, RunId, Stamp, WriterId};
+use crate::engine::graph::lineage::Lineage;
+use crate::engine::graph::node::{
     Body, BodySlot, BoxFut, ChainRoot, Code, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched,
     SchedGuard, TypedNodeRef, WeakNodeRef, phase,
 };
-use crate::graph::outputs::Outputs;
-use crate::graph::sub_nodes::{Read, Reads, SubNodeStamps, SubNodes};
-use crate::handles::{DerivedNode, NodeHandle, Part, SourceNode};
-use crate::options::{Equals, Options, PickEquals};
-use crate::run::{RunControl, Yielder};
-use crate::site::SiteKey;
-use crate::{NodeValue, Readable, Site, protocol, testing::progress};
+use crate::engine::graph::outputs::Outputs;
+use crate::engine::graph::sub_nodes::{Read, Reads, SubNodeStamps, SubNodes};
+use crate::engine::run::{RunControl, Yielder};
+use crate::expand::capture::{Captured, SharedLease};
+use crate::expand::keyed::{self, Inputs, Key, Keyed};
+use crate::{NodeValue, Readable, Site, engine::protocol, testing::progress};
 
 /// Type-erased dependency of a derived node; requires `Readable`.
 /// `let deps: [NodeHandle; 1] = [node_ref(&count)];`
@@ -103,8 +103,8 @@ pub(crate) fn read_masks<'a>(
             (Some(masks), _, _) => masks[at],
             (None, Part::State, _) => SubNode::STATE.into(),
             (None, Part::Error, _) => SubNode::ERROR.into(),
-            (None, Part::Value, Some(output)) => crate::graph::outputs::sub_node_of(output),
-            (None, Part::Value, None) if !header.outputs().is_empty() => crate::graph::outputs::own_value(),
+            (None, Part::Value, Some(output)) => crate::engine::graph::outputs::sub_node_of(output),
+            (None, Part::Value, None) if !header.outputs().is_empty() => crate::engine::graph::outputs::own_value(),
             (None, Part::Value, None) => versions.all(),
         };
         let mask: SubNodeSet = if !versions.own() && !mask.intersection(SubNodeSet::VALUES).is_empty() {
@@ -118,7 +118,7 @@ pub(crate) fn read_masks<'a>(
     // Every sub-node and neither the state nor the error stamp: a whole read, which tests the version alone.
     for (mask, versions) in reads.iter_mut().flatten() {
         if *mask == versions.all() {
-            *mask = crate::graph::sub_nodes::WHOLE;
+            *mask = crate::engine::graph::sub_nodes::WHOLE;
         }
     }
     reads
@@ -157,7 +157,7 @@ fn refresh<K: NodeValue>(
     lease: Option<SharedLease>,
 ) {
     let header: &Header = &node.header;
-    crate::lifetime::support::add_anchors(header, 1, || node.clone());
+    crate::engine::lifetime::support::add_anchors(header, 1, || node.clone());
     let runtime: Option<&Handle> = header.runtime.as_ref();
     if let Some(old) = node.adopt_equals(equals) {
         old.release(runtime);
@@ -193,13 +193,13 @@ fn refresh<K: NodeValue>(
         context::record_refresh(&erased);
     }
     if let Some(old) = old {
-        crate::lifetime::drops::drop_later(old, runtime);
+        crate::engine::lifetime::drops::drop_later(old, runtime);
     }
     if let Some(old) = old_inputs {
         old.release(runtime);
     }
     // The unused initial value; one whose drop can run user code drops once this thread holds no lithia lock.
-    crate::lifetime::drops::drop_owned(value, runtime);
+    crate::engine::lifetime::drops::drop_owned(value, runtime);
 }
 
 /// A reclaimed node keeps its lineage, which the creator's next run then finds too.
@@ -219,7 +219,7 @@ pub(super) fn new_node<K: NodeValue>(
     value: K,
     body: BodySlot<K>,
     mut options: Options<K>,
-    outputs: crate::graph::outputs::Outputs,
+    outputs: crate::engine::graph::outputs::Outputs,
 ) -> TypedNodeRef<K> {
     // Sorted and distinct, borrowed from `deps`, which hold them for the whole call; the header clones them once.
     let mut parents: smallvec::SmallVec<[&NodeRef; 4]> = deps.iter().map(|dep: &NodeHandle| &dep.0).collect();
@@ -241,7 +241,7 @@ pub(super) fn new_node<K: NodeValue>(
                     keep_lineage(&node.header);
                     keyed::decided(&node);
                     // The node keeps the key it was created with; this copy may carry user drop glue.
-                    crate::lifetime::drops::drop_later(key, node.header.runtime.as_ref());
+                    crate::engine::lifetime::drops::drop_later(key, node.header.runtime.as_ref());
                     return node;
                 }
                 // Its body would write other nodes now, or read other sub-nodes of a parent: a new node takes the key.
@@ -257,7 +257,7 @@ pub(super) fn new_node<K: NodeValue>(
     let needs_runtime: bool = kind != Kind::Source
         || !outputs.is_empty()
         || key.is_some()
-        || !crate::lifetime::drops::drops_inline::<K>()
+        || !crate::engine::lifetime::drops::drops_inline::<K>()
         || options.equals.as_ref().is_some_and(Equals::owns_data);
     let runtime: Option<Handle> = if needs_runtime { runtime_for(kind, site) } else { None };
     let sync_body: bool = matches!(body, Some(Body::Sync(_)));
@@ -269,8 +269,11 @@ pub(super) fn new_node<K: NodeValue>(
         .collect();
     // A host-node has a change stamp for its own value and one per output, any other node one for its value, and
     // every node its state and error stamps (spec §7.6).
-    let value_count: Option<u8> =
-        if outputs.is_empty() { options.sub_nodes } else { Some(crate::graph::outputs::value_count(outputs.len())) };
+    let value_count: Option<u8> = if outputs.is_empty() {
+        options.sub_nodes
+    } else {
+        Some(crate::engine::graph::outputs::value_count(outputs.len()))
+    };
     let starts_pending: bool = kind != Kind::Source;
     let stamps: Arc<SubNodeStamps> = match value_count {
         Some(count) => SubNodeStamps::new(count, starts_pending),
@@ -348,7 +351,7 @@ pub(super) fn new_node<K: NodeValue>(
                 edges: AtomicU64::new(0),
                 blocked: AtomicU64::new(0),
                 // Its handle anchors it until `node!` returns.
-                flags: AtomicU32::new(crate::lifetime::support::flags::LIVE),
+                flags: AtomicU32::new(crate::engine::lifetime::support::flags::LIVE),
                 trial: Mutex::new(None),
                 scoped: AtomicBool::new(false),
                 supportable,
@@ -365,7 +368,7 @@ pub(super) fn new_node<K: NodeValue>(
             diag: DiagState::new(warn_first_run),
             chain_root,
         },
-        value: crate::word::ValueCell::new(Some(value)),
+        value: crate::engine::word::ValueCell::new(Some(value)),
         code: Mutex::new(Code { body, equals: options.equals }),
     });
     let erased: NodeRef = node.clone();
@@ -374,18 +377,18 @@ pub(super) fn new_node<K: NodeValue>(
     let orphan: bool = !parents.is_empty() && protocol::link(&erased, &parents);
     let keyed: bool = erased.header().keyed.key.is_some();
     if keyed && top_level {
-        crate::diag::key_outside_run(site);
+        crate::engine::diag::key_outside_run(site);
     }
     if let Some(creator) = creator_node.as_ref() {
         let mut guard: SchedGuard<'_> = creator.header().lock_sched();
         if !guard.closed {
             *erased.header().lifetime.held_by.lock() = Some(Arc::downgrade(creator));
-            crate::lifetime::support::joined(erased.header(), creator.header());
+            crate::engine::lifetime::support::joined(erased.header(), creator.header());
         }
         let alike: Vec<NodeRef> = guard.note_created(&erased, keyed);
         drop(guard);
         if keyed::is_duplicate(&erased, &alike) {
-            crate::diag::duplicate_key(site);
+            crate::engine::diag::duplicate_key(site);
         }
         drop(alike);
         progress::bump();
@@ -401,19 +404,19 @@ pub(super) fn new_node<K: NodeValue>(
         }
         drop(slot);
         if held {
-            crate::diag::support_held(site);
+            crate::engine::diag::support_held(site);
         }
     }
     // Once the node is held, so that its writer edges find it supported.
     if !targets.is_empty() {
-        crate::lifetime::support::add_writer(&erased, &targets);
+        crate::engine::lifetime::support::add_writer(&erased, &targets);
     }
     drop(targets);
     if kind != Kind::Source {
         context::record_creation(&erased);
     }
     if orphan {
-        crate::lifetime::dispose::dispose_unchecked(&erased);
+        crate::engine::lifetime::dispose::dispose_unchecked(&erased);
     }
     node
 }
@@ -466,7 +469,7 @@ pub(super) fn source_node<K: NodeValue>(
     implicit: PickEquals<K>,
     outputs: Outputs,
 ) -> SourceNode<K> {
-    let place: crate::place::Place<K> = crate::place::Place::Node(new_node(
+    let place: crate::engine::protocol::write::Place<K> = crate::engine::protocol::write::Place::Node(new_node(
         site,
         kind,
         &[],
@@ -477,8 +480,8 @@ pub(super) fn source_node<K: NodeValue>(
         outputs,
     ));
     SourceNode {
-        node: crate::node_of::NodeOf {
-            inner: crate::node_of::Leaf::new(place, crate::handles::HandleCount::new(false)),
+        node: crate::api::handle::node_of::NodeOf {
+            inner: crate::api::handle::node_of::Leaf::new(place, crate::api::handle::HandleCount::new(false)),
         },
     }
 }
@@ -496,7 +499,7 @@ pub(super) fn derived_node<K: NodeValue>(
     implicit: PickEquals<K>,
     outputs: Outputs,
 ) -> DerivedNode<K> {
-    let place: crate::place::Place<K> = crate::place::Place::Node(new_node(
+    let place: crate::engine::protocol::write::Place<K> = crate::engine::protocol::write::Place::Node(new_node(
         site,
         Kind::Derived,
         deps,
@@ -507,8 +510,8 @@ pub(super) fn derived_node<K: NodeValue>(
         outputs,
     ));
     DerivedNode {
-        node: crate::node_of::NodeOf {
-            inner: crate::node_of::Leaf::new(place, crate::handles::HandleCount::new(false)),
+        node: crate::api::handle::node_of::NodeOf {
+            inner: crate::api::handle::node_of::Leaf::new(place, crate::api::handle::HandleCount::new(false)),
         },
     }
 }
@@ -535,7 +538,7 @@ pub(crate) fn source_writing(site: &'static Site, targets: &[NodeRef]) -> Source
         &captured,
         0,
         None,
-        Options::new(crate::options::Shape::new()),
+        Options::new(crate::api::options::Shape::new()),
         |_| None,
         Box::new([]),
     )

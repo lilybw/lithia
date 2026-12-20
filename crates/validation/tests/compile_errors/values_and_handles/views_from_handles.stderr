@@ -5,7 +5,7 @@ error[E0277]: the trait bound `Setter<_>: From<&DerivedNode<u32>>` is not satisf
    |                                ^^^^^^ the trait `From<&DerivedNode<u32>>` is not implemented for `Setter<_>`
    |
 help: `Setter<K>` implements trait `From<T>`
-  --> $WORKSPACE/crates/lithia/src/handles.rs
+  --> $WORKSPACE/crates/lithia/src/api/handle/mod.rs
    |
    | impl<K: NodeValue> From<SourceNode<K>> for Setter<K> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `From<SourceNode<K>>`
