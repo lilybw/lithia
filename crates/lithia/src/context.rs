@@ -119,9 +119,33 @@ struct TaskScopes {
 /// The scope this thread's writes go to outside any task.
 type ThreadScope = Option<Arc<Scope>>;
 
+/// Where this thread stands: the frame current on it, and how many closures that may not write it is inside. Neither
+/// drops, so both outlive every other thread-local; a write or a creation reads them in one lookup (spec §6.1, §6.2).
+struct ThreadState {
+    frame: Cell<*const Frame>,
+    closure_depth: Cell<u32>,
+}
+
+/// A copy of where this thread stands, borrowed for one call.
+#[derive(Clone, Copy)]
+pub(crate) struct Here<'a> {
+    pub(crate) frame: Option<&'a Frame>,
+    pub(crate) closure_depth: u32,
+}
+
+impl Here<'_> {
+    /// The run this frame belongs to, if it is a run's.
+    fn run(&self) -> Option<&Arc<RunControl>> {
+        match self.frame.map(|frame: &Frame| &frame.target) {
+            Some(Target::Run(run)) => Some(run),
+            _ => None,
+        }
+    }
+}
+
 crate::sync::thread_local! {
-    static CURRENT: Cell<*const Frame> = const { Cell::new(std::ptr::null()) };
-    static CLOSURE_DEPTH: Cell<u32> = const { Cell::new(0) };
+    static THREAD: ThreadState =
+        const { ThreadState { frame: Cell::new(std::ptr::null()), closure_depth: Cell::new(0) } };
     static CLOSURE_CREATIONS: RefCell<Vec<WeakNodeRef>> = const { RefCell::new(Vec::new()) };
     static THREAD_SCOPE: RefCell<ThreadScope> = const { RefCell::new(None) };
     /// The task whose scope this thread looked up last, so its repeated writes skip `TASK_SCOPES`.
@@ -148,33 +172,45 @@ fn enter<R>(frame: *const Frame, f: impl FnOnce() -> R) -> R {
     }
     impl Drop for Restore {
         fn drop(&mut self) {
-            let _ = CURRENT.try_with(|current: &Cell<*const Frame>| {
-                debug_assert!(std::ptr::eq(current.get(), self.entered), "lithia: frames left out of order");
-                current.set(self.previous);
+            let _ = THREAD.try_with(|state: &ThreadState| {
+                debug_assert!(std::ptr::eq(state.frame.get(), self.entered), "lithia: frames left out of order");
+                state.frame.set(self.previous);
             });
         }
     }
-    let previous: *const Frame = CURRENT.with(|current: &Cell<*const Frame>| current.replace(frame));
+    let previous: *const Frame = THREAD.with(|state: &ThreadState| state.frame.replace(frame));
     let _restore: Restore = Restore { previous, entered: frame };
     f()
 }
 
 /// Calls `f` with the current frame, if any.
-#[allow(unsafe_code)]
 pub(crate) fn with_frame<R>(f: impl FnOnce(Option<&Frame>) -> R) -> R {
-    let pointer: *const Frame = CURRENT.try_with(Cell::get).unwrap_or(std::ptr::null());
+    with_here(|here: Here<'_>| f(here.frame))
+}
+
+/// Calls `f` with where this thread stands, read in one lookup.
+#[allow(unsafe_code)]
+pub(crate) fn with_here<R>(f: impl FnOnce(Here<'_>) -> R) -> R {
+    let (pointer, closure_depth): (*const Frame, u32) = THREAD
+        .try_with(|state: &ThreadState| (state.frame.get(), state.closure_depth.get()))
+        .unwrap_or((std::ptr::null(), 0));
     // SAFETY: a non-null pointer was set by `entered`, which outlives its borrow of the frame and
     // restores the previous pointer on return or unwind; its guard is private to it, so it can be
     // neither leaked nor dropped out of order, and the pointer belongs to this thread alone.
     let frame: Option<&Frame> = unsafe { pointer.as_ref() };
-    f(frame)
+    f(Here { frame, closure_depth })
 }
 
 /// The run that creates here: the one being polled, or the one whose blocking work this is.
 pub(crate) fn creating_run() -> Option<Arc<RunControl>> {
-    with_frame(|frame: Option<&Frame>| match frame.map(|f: &Frame| &f.target) {
-        Some(Target::Run(run)) => Some(run.clone()),
-        _ => None,
+    with_here(|here: Here<'_>| here.run().cloned())
+}
+
+/// The run that creates here, if any, and the scope a creation joins, read in one lookup (spec §11.3).
+pub(crate) fn creation() -> (Option<Arc<RunControl>>, Arc<Scope>) {
+    with_here(|here: Here<'_>| match here.frame {
+        Some(frame) => (here.run().cloned(), frame.scope()),
+        None => (None, detached_scope()),
     })
 }
 
@@ -245,32 +281,52 @@ pub(crate) struct ClosureGuard(PhantomData<*const ()>);
 
 impl ClosureGuard {
     pub(crate) fn enter() -> ClosureGuard {
-        CLOSURE_DEPTH.with(|depth: &Cell<u32>| depth.set(depth.get() + 1));
+        THREAD.with(|state: &ThreadState| state.closure_depth.set(state.closure_depth.get() + 1));
         ClosureGuard(PhantomData)
     }
 }
 
 impl Drop for ClosureGuard {
     fn drop(&mut self) {
-        CLOSURE_DEPTH.with(|depth: &Cell<u32>| depth.set(depth.get() - 1));
+        THREAD.with(|state: &ThreadState| state.closure_depth.set(state.closure_depth.get() - 1));
     }
+}
+
+fn closure_depth() -> u32 {
+    THREAD.try_with(|state: &ThreadState| state.closure_depth.get()).unwrap_or(0)
 }
 
 /// Whether this thread is running an `update`, `modify`, `equals` or read closure.
 pub(crate) fn in_closure() -> bool {
-    CLOSURE_DEPTH.try_with(Cell::get).unwrap_or(0) > 0
+    closure_depth() > 0
 }
 
 /// Panics if called inside an `update`, `modify` or `equals` closure.
 #[track_caller]
 pub(crate) fn assert_not_in_closure(operation: &str) {
-    let depth: u32 = CLOSURE_DEPTH.try_with(Cell::get).unwrap_or(0);
+    refuse_in_closure(closure_depth(), operation);
+}
+
+#[track_caller]
+fn refuse_in_closure(depth: u32, operation: &str) {
     if depth > 0 {
         panic!(
             "lithia: {operation} inside an update, modify or equals closure is not allowed; \
              it could deadlock against another thread's write lock"
         );
     }
+}
+
+/// Starts a write to `node` here: panics inside an `update`, `modify` or `equals` closure, and returns whether the
+/// running body's writes to it are left alone, a cut writer's rerun (spec §6.1, §7.4); one lookup for both.
+#[track_caller]
+pub(crate) fn begin_write(node: NodeId, operation: &str) -> bool {
+    // The panic is raised out here, where it is reported at the caller's call site.
+    let (depth, suppressed): (u32, bool) = with_here(|here: Here<'_>| {
+        (here.closure_depth, here.run().is_some_and(|run: &Arc<RunControl>| run.suppresses(node)))
+    });
+    refuse_in_closure(depth, operation);
+    suppressed
 }
 
 /// Delivers node creations made inside a closure, and runs the drops it gathered, once the write lock is released.
@@ -284,7 +340,7 @@ impl ClosureCreations {
 
 impl Drop for ClosureCreations {
     fn drop(&mut self) {
-        if CLOSURE_DEPTH.try_with(Cell::get).unwrap_or(0) != 0 {
+        if closure_depth() != 0 {
             return;
         }
         // The drops the closure gathered (spec §10.3).
@@ -301,18 +357,18 @@ impl Drop for ClosureCreations {
 
 /// Records a change to a source node, and the sub-nodes it changed, in the current batch, or delivers it at once.
 pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodeSet) {
-    note_written(node);
-    record(|batch: &mut Batch| batch.writes.push((Arc::downgrade(node), node.header().id, stamp, sub_nodes)));
+    let write: (WeakNodeRef, NodeId, Stamp, SubNodeSet) = (Arc::downgrade(node), node.header().id, stamp, sub_nodes);
+    let detached: Option<Batch> = with_here(|here: Here<'_>| {
+        note_written(here, node);
+        record_in(here.frame, |batch: &mut Batch| batch.writes.push(write))
+    });
+    deliver_detached(detached);
 }
 
 /// Notes, on the running node, a node it writes without an edge, so `lithia::test::settled`
 /// follows the write (spec §11.3).
-fn note_written(node: &NodeRef) {
-    let writer: Option<NodeRef> = with_frame(|frame: Option<&Frame>| match frame.map(|f: &Frame| &f.target) {
-        Some(Target::Run(run)) => run.node.upgrade(),
-        _ => None,
-    });
-    let Some(writer) = writer else {
+fn note_written(here: Here<'_>, node: &NodeRef) {
+    let Some(writer) = here.run().and_then(|run: &Arc<RunControl>| run.node.upgrade()) else {
         return;
     };
     let header: &crate::graph::node::Header = writer.header();
@@ -327,10 +383,7 @@ fn note_written(node: &NodeRef) {
 
 /// Whether the running body's writes to `node` are left alone: a cut writer's rerun (spec §7.4).
 pub(crate) fn suppressed(node: NodeId) -> bool {
-    with_frame(|frame: Option<&Frame>| match frame.map(|f: &Frame| &f.target) {
-        Some(Target::Run(run)) => run.suppresses(node),
-        _ => false,
-    })
+    with_here(|here: Here<'_>| here.run().is_some_and(|run: &Arc<RunControl>| run.suppresses(node)))
 }
 
 /// Records a reclaimed keyed node that reruns on new captures (spec §10.1, Keyed nodes).
@@ -341,20 +394,24 @@ pub(crate) fn record_refresh(node: &NodeRef) {
 
 /// Records a reflow in the current batch, or delivers it at once.
 pub(crate) fn record_reflow(node: &NodeRef, stamp: Stamp) {
-    note_written(node);
-    record(|batch: &mut Batch| batch.reflows.push((Arc::downgrade(node), node.header().id, stamp)));
+    let detached: Option<Batch> = with_here(|here: Here<'_>| {
+        note_written(here, node);
+        record_in(here.frame, |batch: &mut Batch| batch.reflows.push((Arc::downgrade(node), node.header().id, stamp)))
+    });
+    deliver_detached(detached);
 }
 
 /// Records a new derived or async source node, which gets its first run at delivery.
 pub(crate) fn record_creation(node: &NodeRef) {
     let weak: WeakNodeRef = Arc::downgrade(node);
-    let has_frame: bool = with_frame(|frame: Option<&Frame>| frame.is_some());
-    let depth: u32 = CLOSURE_DEPTH.try_with(Cell::get).unwrap_or(0);
-    if !has_frame && depth > 0 {
-        CLOSURE_CREATIONS.with(|list: &RefCell<Vec<WeakNodeRef>>| list.borrow_mut().push(weak));
-        return;
-    }
-    record(move |batch: &mut Batch| batch.creations.push(weak));
+    let detached: Option<Batch> = with_here(move |here: Here<'_>| {
+        if here.frame.is_none() && here.closure_depth > 0 {
+            CLOSURE_CREATIONS.with(|list: &RefCell<Vec<WeakNodeRef>>| list.borrow_mut().push(weak));
+            return None;
+        }
+        record_in(here.frame, move |batch: &mut Batch| batch.creations.push(weak))
+    });
+    deliver_detached(detached);
 }
 
 /// Records surviving children of a disposed node, which rerun.
@@ -384,7 +441,13 @@ pub(crate) fn record_defer(deferred: Deferred) {
 }
 
 fn record(push: impl FnOnce(&mut Batch)) {
-    let detached: Option<Batch> = with_frame(move |frame: Option<&Frame>| match frame {
+    let detached: Option<Batch> = with_frame(move |frame: Option<&Frame>| record_in(frame, push));
+    deliver_detached(detached);
+}
+
+/// Pushes into `frame`'s batch, or into a batch of its own, returned for delivery, when there is no frame.
+fn record_in(frame: Option<&Frame>, push: impl FnOnce(&mut Batch)) -> Option<Batch> {
+    match frame {
         Some(frame) => {
             push(&mut frame.batch_mut());
             None
@@ -394,7 +457,11 @@ fn record(push: impl FnOnce(&mut Batch)) {
             push(&mut batch);
             Some(batch)
         }
-    });
+    }
+}
+
+/// Delivers a batch recorded with no frame, as an outside batch of this task's or thread's scope.
+fn deliver_detached(detached: Option<Batch>) {
     if let Some(batch) = detached {
         crate::protocol::deliver_outside(batch, &detached_scope());
     }

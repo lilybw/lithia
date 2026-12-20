@@ -163,9 +163,8 @@ impl<K: NodeValue> Node<K> {
     /// Applies a write to a source node: a run whose only item is the new value (spec §6.1).
     #[track_caller]
     pub(crate) fn write(self: &Arc<Self>, guarded: bool, compute: impl FnOnce(&K) -> K) -> Result<(), Ghosted> {
-        context::assert_not_in_closure("a lithia write");
         let header: &Header = &self.header;
-        if context::suppressed(header.id) {
+        if context::begin_write(header.id, "a lithia write") {
             // A cut writer's rerun: it wrote this node already in the epoch it was cut in.
             return if header.is_ghost() { Err(Ghosted) } else { Ok(()) };
         }
@@ -450,9 +449,8 @@ impl Held for NodeHandle {
 
 /// Records a new handle: internal in capture mode, otherwise an outside handle.
 pub(crate) fn new_ref<P: Held>(node: &P, writes: bool) -> bool {
-    if crate::expand::capture::active() {
+    if crate::expand::capture::capture(writes, || node.erased()) {
         node.header().lifetime.captured.fetch_add(1, Ordering::SeqCst);
-        crate::expand::capture::record_with(writes, || node.erased());
         return true;
     }
     anchor_outside(node, writes)
@@ -468,18 +466,15 @@ fn anchor_outside<P: Held>(node: &P, writes: bool) -> bool {
 
 /// Records a node a body reaches by a field path, without a handle of its own.
 pub(crate) fn record_field<P: Held>(node: &P, writes: bool) {
-    if crate::expand::capture::active() {
-        crate::expand::capture::record_with(writes, || node.erased());
-    }
+    let _ = crate::expand::capture::capture(writes, || node.erased());
 }
 
 /// Flags a handle a `move` body takes as internal, under the expansion's lease; its anchoring
 /// count drops after creation.
 pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleCount, writes: bool, anchoring: bool) {
-    if !crate::expand::capture::active() {
+    if !crate::expand::capture::capture(writes, || node.erased()) {
         return;
     }
-    crate::expand::capture::record_with(writes, || node.erased());
     if count.internal.swap(true, Ordering::Relaxed) {
         return;
     }

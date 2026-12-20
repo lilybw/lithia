@@ -284,8 +284,7 @@ pub(super) fn new_node<K: NodeValue>(
     let sub_nodes: Option<Box<SubNodes>> = SubNodes::boxed(versions, reads, outputs);
     let owned: Parents = parents.iter().map(|p: &&NodeRef| (*p).clone()).collect();
     let chain_root: ChainRoot = ChainRoot::of(&owned, options.shape.whole_batches());
-    let run: Option<Arc<RunControl>> = context::creating_run();
-    let scope: Arc<Scope> = context::current_scope();
+    let (run, scope): (Option<Arc<RunControl>>, Arc<Scope>) = context::creation();
     let creator: Option<NodeId> = run.as_ref().and_then(|r: &Arc<RunControl>| r.node_id);
     let pending: bool = kind != Kind::Source;
     let mut targets: Vec<NodeRef> = Vec::new();
