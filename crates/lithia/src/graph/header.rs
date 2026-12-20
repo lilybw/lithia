@@ -31,6 +31,9 @@ pub(crate) mod phase {
     pub(crate) const GHOST: u32 = 4;
     /// The node holds an error: its latest failure, until its next success (spec §3.4).
     pub(crate) const ERRORED: u32 = 8;
+    /// Beside `PENDING`, and cleared with it: the node is told `Pending`, as it is from its creation until its first
+    /// item and once a poll leaves a run suspended; a synchronous run's passing `Pending` is never shown (spec §7.6).
+    pub(crate) const SHOWN_PENDING: u32 = 16;
 }
 
 /// What created the node.
@@ -241,9 +244,17 @@ impl Header {
         self.transition(phase::PENDING, phase::FAILED);
     }
 
+    /// Shows the `Pending` of a run whose poll left it suspended or between items, if it is still pending (spec §7.6).
+    pub(crate) fn show_pending(&self) {
+        let show = |bits: u32| (bits & phase::PENDING != 0).then_some(bits | phase::SHOWN_PENDING);
+        let _ = self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, show);
+    }
+
     /// Clears `bits` for a success, an item, a run's end or a write, and the error with them unless the node
     /// stays failed (spec §3.4).
     pub(crate) fn succeed(&self, bits: u32) {
+        // A `Pending` cleared is no longer shown.
+        let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::SHOWN_PENDING } else { bits };
         let was: u32 = self.phase();
         // No error to clear, and a failure, which comes with one, is not cleared here: the bits alone.
         if was & phase::ERRORED == 0 && bits & phase::FAILED == 0 {
@@ -286,7 +297,7 @@ impl Header {
         let failure: Arc<Failure> = Arc::new(failure);
         // The record and its bit change together, under the record's lock (spec §3.4).
         let previous: Option<Arc<Failure>> = self.error.update(|record: &mut Option<Arc<Failure>>| {
-            self.transition(phase::FAILED | phase::ERRORED, phase::PENDING);
+            self.transition(phase::FAILED | phase::ERRORED, phase::PENDING | phase::SHOWN_PENDING);
             record.replace(failure)
         });
         drop(previous);
@@ -308,31 +319,30 @@ impl Header {
     }
 
     /// For a node about to release its children: moves the state stamp or the error stamp where its state or error
-    /// changed since it last told them; the stamp to raise the release's carry to, or none (spec §7.6).
+    /// changed since it last told them; the stamp to raise the release's carry to, or none (spec §7.6). The caller
+    /// wakes their streams, once it holds no scheduling lock (spec §11.4 step 1).
     #[inline(always)]
-    pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
-        let pending: bool = pending();
+    pub(crate) fn tell(&self) -> Stamp {
         let bits: u32 = self.phase();
         // A state of the kind last told, with no error now or then, is tested without the lock.
-        if self.stamps.told_already(self.told_kind(bits, pending), bits & phase::ERRORED != 0) {
+        if self.stamps.told_already(self.told_kind(bits), bits & phase::ERRORED != 0) {
             Stamp::NONE
         } else {
-            self.tell_state(&self.stamps, pending)
+            self.tell_state()
         }
     }
 
     /// Tells the state and error read under the told lock: one read before another tell's change and recorded
     /// after it would leave the children told what the node no longer holds (spec §11.4 step 1).
     #[inline(never)]
-    fn tell_state(&self, versions: &crate::graph::sub_nodes::SubNodeStamps, pending: bool) -> Stamp {
+    fn tell_state(&self) -> Stamp {
         use crate::graph::sub_nodes::Told;
-        versions.tell(|| Told { kind: self.told_kind(self.phase(), pending), error: self.error() })
+        self.stamps.tell(|| Told { kind: self.told_kind(self.phase()), error: self.error() })
     }
 
-    /// The kind of state its children are told, from the phase `bits`; `pending` if a `PENDING` bit is not a run's
-    /// passing one.
+    /// The kind of state its children are told, from the phase `bits` alone, so every tell decides it alike.
     #[inline(always)]
-    fn told_kind(&self, bits: u32, pending: bool) -> u8 {
+    fn told_kind(&self, bits: u32) -> u8 {
         use crate::graph::sub_nodes::Told;
         if bits & phase::GHOST != 0 {
             match self.shape.disposed.0 {
@@ -342,7 +352,7 @@ impl Header {
             }
         } else if bits & phase::FAILED != 0 {
             Told::FAILED
-        } else if pending && bits & phase::PENDING != 0 {
+        } else if bits & (phase::PENDING | phase::SHOWN_PENDING) == phase::PENDING | phase::SHOWN_PENDING {
             Told::PENDING
         } else {
             Told::READY

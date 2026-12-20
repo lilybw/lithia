@@ -119,7 +119,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
 pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList, work: &mut Work) {
     let mut released: usize = 0;
     // A node tells a changed state or error through the releases (spec §7.6, State and error stamps).
-    let told: Stamp = node.header().tell(|| false);
+    let told: Stamp = node.header().tell();
     work.told(node.header(), told);
     for mut record in served {
         if !record.released {
@@ -190,27 +190,30 @@ pub(crate) fn after_poll(
         }
     }
     let first: bool = !shared.first_done();
-    // A node tells a changed state or error with its release, or through child epochs after its first poll;
-    // a run's passing `Pending` is no state unless the poll leaves the run suspended.
-    let told: Stamp = header.tell(|| !matches!(outcome, Outcome::Ended | Outcome::Panicked(_)));
-    if told.is_some() {
-        header.stamps.wake();
-    }
-    // A run that fails after releasing its epochs tells its children through child epochs (spec §9.2).
-    let tells: bool = (failed || told.is_some()) && !first;
-    // The served epochs are copied only when there is something to deliver into them.
-    let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || tells));
+    let mut told: Stamp = Stamp::NONE;
+    let mut tells: bool = false;
     let snapshot: Option<(ServedEpochs, ServedEpochs, bool)> = {
         let guard: SchedGuard<'_> = header.lock_sched();
         match &guard.run {
-            Some(slot) if slot.id == shared.id() => Some((
-                if delivers {
+            Some(slot) if slot.id == shared.id() => {
+                // A run's passing `Pending` is no state unless the poll leaves the run suspended or between items,
+                // which only the current run shows (spec §7.6).
+                if matches!(outcome, Outcome::Yielded | Outcome::Suspended) {
+                    header.show_pending();
+                }
+                // A node tells a changed state or error with its release, or through child epochs after its first
+                // poll; a run that fails after releasing its epochs tells its children through child epochs (spec §9.2).
+                told = header.tell();
+                tells = (failed || told.is_some()) && !first;
+                // The served epochs are copied only when there is something to deliver into them.
+                let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || tells));
+                let served: ServedEpochs = if delivers {
                     slot.served.iter().map(|s: &Served| (s.epoch.clone(), s.writers.clone())).collect()
                 } else {
                     Vec::new()
-                },
+                };
                 // A first item's epochs an earlier run released already; usually none.
-                if first && own_stamp.is_some() {
+                let released: ServedEpochs = if first && own_stamp.is_some() {
                     slot.served
                         .iter()
                         .filter(|s: &&Served| s.released)
@@ -218,16 +221,22 @@ pub(crate) fn after_poll(
                         .collect()
                 } else {
                     Vec::new()
-                },
-                slot.restart || shared.is_cancelled(),
-            )),
+                };
+                Some((served, released, slot.restart || shared.is_cancelled()))
+            }
             _ => None,
         }
     };
     let Some((served, released, cancelled)) = snapshot else {
-        // The run was torn down meanwhile; its writes are applied and still propagate.
+        // The run was torn down meanwhile; its writes are applied and still propagate, and what it changed is told.
+        if header.tell().is_some() {
+            header.stamps.wake();
+        }
         return deliver_outside_deferred(batch, &shared.scope());
     };
+    if told.is_some() {
+        header.stamps.wake();
+    }
     let mut pending: Tokens = Tokens::new();
     if first {
         shared.set_first_done();
@@ -323,7 +332,7 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         // As `after_poll` at a first item: each record not yet released is released with the item's
         // stamp, or folded into an entry opened meanwhile, and its tokens close (spec §7.3 item 2).
         let mut released: usize = 0;
-        let told: Stamp = header.tell(|| false);
+        let told: Stamp = header.tell();
         work.told(header, told);
         for mut record in slot.served {
             if !record.released {
@@ -446,7 +455,7 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
                 header.succeed(phase::PENDING);
             }
             let mut released: usize = 0;
-            let told: Stamp = header.tell(|| false);
+            let told: Stamp = header.tell();
             work.told(header, told);
             for mut record in slot.served {
                 if !record.released {
@@ -519,7 +528,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     }
     pending.append(drain_deferred(work));
     // Told whether or not a child is left to reach, so its readers see the failure (spec §3.4).
-    let told: Stamp = if ghost { Stamp::NONE } else { header.tell(|| false) };
+    let told: Stamp = if ghost { Stamp::NONE } else { header.tell() };
     if told.is_some() {
         header.stamps.wake();
     }
@@ -626,6 +635,43 @@ mod tests {
             let mut cx: Context<'_> = Context::from_waker(&waker);
             while let Poll::Ready(Some(_)) = Pin::new(&mut *stream).poll_next(&mut cx) {}
         }
+    }
+
+    #[test]
+    fn what_a_node_tells_follows_its_phase_alone() {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        runtime.block_on(async {
+            let input: SourceNode<u32> = source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None);
+            let node: DerivedNode<u32> = derived(
+                &SITE,
+                &[node_ref(&input)],
+                &Captured::default(),
+                0,
+                || 0,
+                Options::new(Shape::new()),
+                |_: Implicit<u32>| None,
+            );
+            // Not run yet, on a runtime of one thread this task holds: `Pending` from its creation, which its first
+            // run's passage leaves as told.
+            let erased: NodeRef = node.node.erased();
+            let header: &Header = erased.header();
+            assert_eq!(header.state(), State::Pending);
+            header.begin_run();
+            assert_eq!(header.tell(), Stamp::NONE);
+            header.succeed(phase::PENDING);
+            assert!(header.tell().is_some() && header.state() == State::Ready);
+            // A later run's `Pending` is told only once a poll shows it, and no longer once an item clears it.
+            header.begin_run();
+            assert_eq!(header.tell(), Stamp::NONE, "a synchronous run's passing `Pending` is never told");
+            header.show_pending();
+            assert!(header.tell().is_some() && header.state() == State::Pending);
+            header.succeed(phase::PENDING);
+            assert!(header.tell().is_some() && header.state() == State::Ready);
+            // A node no longer pending shows no `Pending`.
+            header.show_pending();
+            assert_eq!(header.tell(), Stamp::NONE);
+        });
     }
 
     #[test]

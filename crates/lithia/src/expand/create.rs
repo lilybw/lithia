@@ -294,7 +294,7 @@ pub(super) fn new_node<K: NodeValue>(
             version: Atomic::new(Stamp::NONE),
             stamps,
             sub_nodes,
-            phase: AtomicU32::new(if pending { phase::PENDING } else { 0 }),
+            phase: AtomicU32::new(if pending { phase::PENDING | phase::SHOWN_PENDING } else { 0 }),
             error: ArcCell::new(None),
             runs: Atomic::new(if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE }),
             block_run: Atomic::new(if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE }),

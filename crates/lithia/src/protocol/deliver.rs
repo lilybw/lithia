@@ -136,7 +136,7 @@ fn deliver_framed(
     for (node, stamp, sub_nodes) in writes.iter_mut() {
         let header: &Header = node.header();
         if header.kind != Kind::Source {
-            let told: Stamp = header.tell(|| true);
+            let told: Stamp = header.tell();
             if told.is_some() {
                 header.stamps.wake();
             }

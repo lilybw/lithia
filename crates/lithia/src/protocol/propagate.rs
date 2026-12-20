@@ -394,10 +394,8 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             served.framed |= entry.framed;
         }
         None => {
-            // A node tells a changed state or error with the release; a run in its first poll is passing
-            // through `Pending` (spec §7.6, State and error stamps).
-            let told: Stamp =
-                node.header().tell(|| sched.run.as_ref().is_none_or(|slot: &RunSlot| slot.shared.first_done()));
+            // A node tells a changed state or error with the release (spec §7.6, State and error stamps).
+            let told: Stamp = node.header().tell();
             work.told(node.header(), told);
             work.release(Release {
                 from: node.header().id,
