@@ -9,9 +9,10 @@ use std::marker::PhantomData;
 use std::pin::Pin;
 
 use crate::api::handle::{Readable, SourceNode};
-use crate::api::options::{Options, PickEquals};
+use crate::api::options::Options;
 use crate::expand::capture::Captured;
 use crate::expand::create::{source, source_async};
+use crate::expand::options::PickEquals;
 use crate::expand::traits::InitDefault;
 use crate::{NodeValue, Site};
 

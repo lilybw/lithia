@@ -7,7 +7,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
-use crate::api::options::{Options, PickEquals};
+use crate::api::options::Options;
 use crate::engine::graph::header::Kind;
 use crate::engine::graph::node::{Body, BoxFut, NodeRef};
 use crate::engine::graph::outputs::{DisplacedOutputs, Emits, OutputCell, Outputs, typed_cell};
@@ -15,6 +15,7 @@ use crate::engine::graph::place::Place;
 use crate::engine::run::emit::Sink;
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived_node, source_node};
+use crate::expand::options::PickEquals;
 use crate::expand::outputs::{Out, OutputDecl, outputs_of};
 use crate::{NodeValue, Site};
 

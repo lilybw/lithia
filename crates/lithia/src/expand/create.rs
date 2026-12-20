@@ -11,7 +11,7 @@ use tokio::runtime::Handle;
 
 use crate::access::sub_nodes::SubNodeSet;
 use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
-use crate::api::options::{Equals, Options, PickEquals};
+use crate::api::options::{Equals, Options};
 use crate::api::site::SiteKey;
 use crate::engine::context;
 use crate::engine::graph::header::{ChainRoot, Header, HeaderInit, Kind};
@@ -34,6 +34,7 @@ use crate::engine::run::yielder::Yielder;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::expand::capture::Captured;
 use crate::expand::keyed::{self, Keyed};
+use crate::expand::options::PickEquals;
 use crate::{NodeValue, Readable, Site, engine::protocol, testing::progress};
 
 /// Type-erased dependency of a derived node; requires `Readable`.

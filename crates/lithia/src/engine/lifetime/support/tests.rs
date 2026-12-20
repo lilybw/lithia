@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::api::handle::SourceNode;
-use crate::api::options::{Implicit, Options, Shape};
+use crate::api::options::{Options, Shape};
 use crate::api::site::SiteCounter;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
@@ -26,6 +26,7 @@ use crate::engine::lifetime::support::rise::{
 };
 use crate::engine::lifetime::support::trial::{Claim, Member, Trial, claim, keep_reached, needs_trial, trials};
 use crate::engine::lifetime::support::{OWED_FALL, OWED_SETTLE, RISING};
+use crate::expand::options::Implicit;
 
 fn here() -> &'static str {
     "tests"

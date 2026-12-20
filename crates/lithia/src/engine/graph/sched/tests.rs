@@ -162,7 +162,8 @@ static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), her
 
 /// A source node, which needs no runtime.
 fn source() -> crate::api::handle::SourceNode<u32> {
-    use crate::api::options::{Implicit, Options, Shape};
+    use crate::api::options::{Options, Shape};
+    use crate::expand::options::Implicit;
     crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None)
 }
 

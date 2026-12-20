@@ -511,12 +511,13 @@ mod tests {
     use super::*;
     use crate::Readable;
     use crate::api::handle::{DerivedNode, SourceNode};
-    use crate::api::options::{Implicit, Options, Shape};
+    use crate::api::options::{Options, Shape};
     use crate::api::site::{Site, SiteCounter};
     use crate::engine::graph::node::TypedNodeRef;
     use crate::engine::sync::Mutex;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_ref, source};
+    use crate::expand::options::Implicit;
 
     fn here() -> &'static str {
         "tests"

@@ -8,7 +8,7 @@ use std::hash::Hash;
 use std::sync::Arc;
 
 use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
-use crate::api::options::{Options, PickEquals, Shape};
+use crate::api::options::{Options, Shape};
 use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::keyed::{
@@ -17,6 +17,7 @@ use crate::engine::graph::keyed::{
 use crate::engine::graph::node::{Node, NodeRef, TypedNodeRef};
 use crate::engine::graph::place::Place;
 use crate::engine::protocol::reclaim::{decided, reclaim};
+use crate::expand::options::PickEquals;
 use crate::{NodeValue, Site};
 
 /// A value `node!`'s `key` option accepts.

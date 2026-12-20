@@ -4,13 +4,13 @@
 //! Option values for `node!`: each option's constants live in a module of its name (spec §3.2).
 
 use crate::access::sub_nodes::SubNodeSet;
-use std::any::TypeId;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::NodeValue;
 use crate::engine::graph::keyed::Inputs;
 use crate::expand::keyed::{Keyed, NodeKey, Reclaim};
+use crate::expand::options::{Implicit, PickEquals};
 
 /// Defines an option's module: its opaque policy type, the constants that are its only values, and
 /// a `Debug` that prints the constant's path.
@@ -266,65 +266,10 @@ impl<K> Options<K> {
     }
 }
 
-/// Applies a layer's settings to a creation's options (spec §7.6; the `__layer` option).
-#[doc(hidden)]
-pub fn layer<K>(options: Options<K>, apply: impl FnOnce(Options<K>) -> Options<K>) -> Options<K> {
-    apply(options)
-}
-
-/// What `node!` probes, once the value type is known, for the comparator a node takes by default (spec §6.4).
-#[doc(hidden)]
-pub struct Implicit<K>(PhantomData<fn() -> K>);
-
-/// Chooses a node's default comparator once its value type is known; a pointer, so creation is not
-/// compiled again per `node!` (spec §6.4).
-pub(crate) type PickEquals<K> = fn(Implicit<K>) -> Option<Equals<K>>;
-
-/// A value type `node!` compares with `PartialEq` unless told otherwise (spec §6.4).
-#[doc(hidden)]
-pub trait EqualsByDefault: PartialEq + NodeValue {}
-
-impl<T: PartialEq + NodeValue> EqualsByDefault for T {}
-
-/// The default comparator of a type with `PartialEq`: `PartialEq`, except for `()` (spec §6.4).
-#[doc(hidden)]
-pub trait ImplicitViaEq<K> {
-    /// The comparator, if any.
-    fn __lithia_implicit(&self) -> Option<Equals<K>>;
-}
-
-impl<K: EqualsByDefault> ImplicitViaEq<K> for &Implicit<K> {
-    fn __lithia_implicit(&self) -> Option<Equals<K>> {
-        // An effect's `()` is always equal to the last one, yet each run of it is a change.
-        if TypeId::of::<K>() == TypeId::of::<()>() {
-            return None;
-        }
-        Some(Equals::plain(|old: &K, new: &K| -> bool { old == new }))
-    }
-}
-
-/// The default comparator of any other type: none, so every value propagates (spec §6.4).
-#[doc(hidden)]
-pub trait ImplicitViaNone<K> {
-    /// No comparator.
-    fn __lithia_implicit(&self) -> Option<Equals<K>>;
-}
-
-impl<K> ImplicitViaNone<K> for Implicit<K> {
-    fn __lithia_implicit(&self) -> Option<Equals<K>> {
-        None
-    }
-}
-
-/// No comparator by default: what `no_equals`, or an explicit `equals`, expands to (spec §6.4).
-#[doc(hidden)]
-pub fn no_implicit<K>(_: Implicit<K>) -> Option<Equals<K>> {
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::expand::options::ImplicitViaEq;
 
     #[test]
     fn the_default_comparator_is_a_plain_function() {

@@ -1,13 +1,18 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! What `node!` expands to: node creation, keyed reclaim and capture recording (spec §4).
+//! What `node!` expansions call: node creation, keyed lookups, captures and the hidden traits (spec §4).
 
 pub(crate) mod capture;
 pub(crate) mod create;
 pub(crate) mod entry;
+pub mod exports;
 pub(crate) mod hosts;
 pub(crate) mod keyed;
 pub(crate) mod made;
+pub(crate) mod named;
+pub(crate) mod options;
 pub(crate) mod outputs;
+pub(crate) mod site;
+pub(crate) mod sub_graph;
 pub(crate) mod traits;

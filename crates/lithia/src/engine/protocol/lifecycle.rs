@@ -617,11 +617,12 @@ pub(crate) fn retire(node: &NodeRef) {
 mod tests {
     use super::*;
     use crate::api::handle::{DerivedNode, SourceNode};
-    use crate::api::options::{Implicit, Options, Shape};
+    use crate::api::options::{Options, Shape};
     use crate::api::site::{Site, SiteCounter};
     use crate::engine::sync::AtomicUsize;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_ref, source};
+    use crate::expand::options::Implicit;
     use crate::{ErrorReader, State, StateReader};
     use futures_core::Stream;
     use std::pin::Pin;

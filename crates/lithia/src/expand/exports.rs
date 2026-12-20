@@ -1,0 +1,48 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! What `node!`, `types!`, `#[lithia::main]` and `#[lithia::test]` expansions name, as `::lithia::__private`; not
+//! part of the public API.
+
+pub use crate::api::handle::NodeHandle;
+pub use crate::api::handle::node_of::{HasNode, Leaf};
+pub use crate::api::handle::sealed::Sealed;
+pub use crate::api::options::{Options, Shape};
+pub use crate::api::site::SiteCounter;
+pub use crate::api::sub_graph::subtles::{SubtleHandle, SubtleRole, SubtleVisitor, Subtles};
+pub use crate::api::sub_graph::{SubNodes, SubViews, View};
+pub use crate::api::task::TaskFuture;
+pub use crate::engine::graph::NODE_ALLOCATIONS;
+pub use crate::engine::graph::ids::NodeId;
+pub use crate::engine::graph::keyed::{Inputs, Probe};
+pub use crate::engine::run::yielder::{YieldItem, Yielder};
+pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
+pub use crate::expand::create::{
+    derived, derived_async, derived_gen, move_dep, node_ref, output, source, source_async, source_gen,
+};
+pub use crate::expand::entry::{StartPaused, TestUtil, entry, entry_test};
+pub use crate::expand::hosts::{
+    derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,
+};
+pub use crate::expand::keyed::{
+    HandleId, KeyRef, KeyValue, NodeKey, ProbeViaArc, ProbeViaEq, ProbeViaHandle, ProbeViaOpaque, Probed, Reclaim,
+    Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
+};
+pub use crate::expand::made::{
+    AsNode, Await, Call, CallAwait, GivenInit, GivenOptions, Holds, HoldsViaOther, HoldsViaSame, InitFor, KeyedSource,
+    Made, Named, NoInit, NoInitGiven, NoNodeOptions, NoOptions, NodeMade, SourceViaAwait, SourceViaCall,
+    SourceViaCallAwait, SourceViaNode, SourceViaValue, Value, Valued, source_made,
+};
+pub use crate::expand::named::{UnitHost, Untyped, read_only_clone, unit_host};
+pub use crate::expand::options::{EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, layer, no_implicit};
+pub use crate::expand::outputs::{Out, OutputDecl, emit, output_decl};
+pub use crate::expand::site::fn_path;
+pub use crate::expand::sub_graph::{OwnedHandle, field_of, owned, sub_graph, typed_field};
+pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny, OutputDefault};
+pub use tokio;
+
+/// Executor and harness for loom models; only under `--cfg lithia_loom`.
+#[cfg(lithia_loom)]
+pub mod model {
+    pub use crate::engine::exec::model::{ModelScope, WordModel, quiet, reset, run_one, work_until};
+}

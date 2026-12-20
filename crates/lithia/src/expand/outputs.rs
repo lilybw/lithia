@@ -7,8 +7,9 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::NodeValue;
-use crate::api::options::{Options, PickEquals};
+use crate::api::options::Options;
 use crate::engine::graph::outputs::{AnyOutput, OutputCell, Outputs};
+use crate::expand::options::PickEquals;
 
 /// One output of a host-node, by its index among the outputs; `T` is the output's value type.
 /// `let out: Out<u32> = Out::new(0);`

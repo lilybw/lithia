@@ -337,11 +337,12 @@ pub(super) fn wake_gated(sched: &mut Sched, work: &mut Work) {
 mod tests {
     use super::*;
     use crate::api::handle::SourceNode;
-    use crate::api::options::{Implicit, Options, Shape};
+    use crate::api::options::{Options, Shape};
     use crate::api::site::SiteCounter;
     use crate::engine::graph::ids::RunId;
     use crate::engine::graph::node::{Node, WeakNodeRef};
     use crate::engine::graph::scope::Scope;
+    use crate::expand::options::Implicit;
     use std::panic::AssertUnwindSafe;
 
     fn here() -> &'static str {

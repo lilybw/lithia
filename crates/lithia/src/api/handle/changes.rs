@@ -216,9 +216,10 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use crate::SourceNode;
-    use crate::api::options::{Options, Shape, no_implicit};
+    use crate::api::options::{Options, Shape};
     use crate::api::site::{Site, SiteCounter};
     use crate::expand::hosts::{source_host, source_out};
+    use crate::expand::options::no_implicit;
     use crate::expand::outputs::{Out, OutputDecl, output_decl};
 
     fn here() -> &'static str {
