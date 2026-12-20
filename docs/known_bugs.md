@@ -5,19 +5,20 @@
 
 Everything known to be wrong or missing in lithia, most frequent first. A frequency is what has been
 seen, or what follows from the design where nothing has been seen. Fixed bugs are in
-[`CHANGELOG.md`](../CHANGELOG.md). What the design chooses is stated in the spec instead: the
-64-epoch bound on a `batches: WHOLE` node's wait (§7.2), and the nodes that self-support, a value
-cycle or overlapping generations keep alive until they are scoped, disposed or dropped (§10.1, §10.2).
+[`CHANGELOG.md`](../CHANGELOG.md). What the design chooses is in the spec instead: the 64-epoch bound
+on a `batches: WHOLE` node's wait (§7.2), and the nodes that self-support, a value cycle or overlapping
+generations keep alive until they are scoped, disposed or dropped (§10.1, §10.2).
 
 ## Reproduced, not yet fixed
 
-- clippy's `zero_prefixed_literal` warns at a field given the literal `0` under a written type,
-  `node!(w: u32 = 0)`, "this is a decimal constant", where the field's value is `0` alone; under
-  `#![deny(warnings)]` it fails the build. Its value written `0u32` or another number is passed by.
+- clippy's `zero_prefixed_literal` warns "this is a decimal constant" at a field given the literal `0`
+  under a written type, `node!(w: u32 = 0)`, where the field's value is `0` alone. Under
+  `#![deny(warnings)]` that fails the build. Written `0u32`, or as any other number, the value passes.
 - A keyed node whose dependency is one output of a host-node in one run and another output of it in
-  the next is refreshed in place (spec §4.7), and its body reads the second, but a change of the
-  second does not rerun it: its parents are compared by host-node, and a refresh keeps the sub-nodes
-  the node read when it was created. A capture is compared by the output's own id and is not affected.
+  the next is refreshed in place (spec §4.7). Its body then reads the second output, but a change of
+  the second does not rerun it, because its parents are compared by host-node and a refresh keeps the
+  sub-nodes the node read when it was created. A capture is compared by the output's own id and is not
+  affected.
 
 ## Seen in testing
 
@@ -29,11 +30,12 @@ None.
 
 ## Performance
 
-- Creating children on one hub that many threads share grows 40 times by 32 threads (a 16-core desktop,
-  2026-11-28, not measured since): each takes the hub's scheduling lock to subscribe.
+- Creating children of one hub that many threads share takes 40 times as long at 32 threads as at one
+  (a 16-core desktop, 2026-11-28, not measured since), because each creation takes the hub's scheduling
+  lock to subscribe.
 - A creation costs seven to ten times as much on each of 32 threads as on one (3.3 µs against 0.47 µs
   with the system allocator, 4.5 against 0.45 with mimalloc, on a 16-core desktop), though it takes no
-  lithia lock; not profiled yet (`docs/BENCHMARKS.md`).
+  lithia lock. It is not profiled yet (`docs/BENCHMARKS.md`).
 - A node's record is 1 048 bytes with its `Arc` counts on a 64-bit target, past the 1 000 that glibc's
   allocator serves as a small request. The test that holds it to that
   (`a_node_record_stays_below_the_allocators_large_requests`, in `graph/node.rs`) is ignored.
@@ -47,10 +49,11 @@ None.
   compiled only for loom or cannot change what lithia does (`VERIFICATION.md` names the groups). Of
   the rest, 160 survived the tests at the review of 2026-11-27, and the rc.3 reviews below list what
   they left. Most were protocol and lifetime paths that only particular interleavings reach:
-  supersession with handovers, cut reruns, creator gating and its two resume paths, children linked while a parent runs or is disposed, settling deferred to an
-  operation's end, `settled`'s quiet checks between steps. The TLA+ and loom models check those paths;
-  cargo-mutants runs neither. Of 11 such mutants run against the loom models at two preemptions, 5
-  fail a model. The others no test tells apart: `LITHIA_RERUN_RATE` and
+  supersession with handovers, cut reruns, creator gating and its two resume paths, children linked
+  while a parent runs or is disposed, settling deferred to an operation's end, and `settled`'s quiet
+  checks between steps. The TLA+ and loom models check those paths; cargo-mutants runs neither. Of 11
+  such mutants run against the loom models at two preemptions, 5 fail a model. No test tells the others
+  apart: `LITHIA_RERUN_RATE` and
   `LITHIA_TEST_TIMEOUT_MS` set to 0, a lineage's copy of a key or a keyed node's kept inputs dropped
   inline, place counts of unkeyed creations at one site, drops grouped by runtime, and parents released
   without the worklist (the 20 002-node chain frees without recursion either way).
@@ -93,5 +96,5 @@ None.
   trial has claimed that lags its counts, which exists only while another thread's trial runs.
 - `lifetime/support.rs`, `settle_later`: `delete !` in `if !candidates.is_empty()` (line 364) survives. The branch is the
   one for a thread whose operation state has already been destroyed (a thread shutting down), where the settling runs
-  inline instead of in the operation; with the `!` gone it asks `trials` for nothing and leaves the candidates of a
-  fall untried. The tests run no code at that point of a thread's teardown, so nothing exercises it.
+  inline instead of in the operation. With the `!` gone, it asks `trials` for nothing and leaves the candidates of a
+  fall untried. No test runs code at that point of a thread's teardown.
