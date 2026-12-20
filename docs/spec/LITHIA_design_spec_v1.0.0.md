@@ -615,7 +615,7 @@ Arguments written as lithia's own, `#[lithia::test(flavor = "current_thread")]`,
 
 ### 3.6 Items: yield and changes()
 
-Every node is a stream of items, and its value is its latest item. A body publishes items with `yield`, exactly as in Rust's `gen` blocks; ordinary async code observes a node with `changes()`.
+Every node is a stream of items, and its value is its latest item. A body publishes items with `yield`, as in Rust's `gen` blocks; ordinary async code observes a node with `changes()`.
 
 ```rust
 let page: DerivedNode<Fetch> = node!(async |url| {
@@ -633,7 +633,7 @@ while let Some(f) = updates.next().await { render(&f); } // may skip values; nev
 ```
 
 - A body that contains `yield` is a generator. Each `yield` writes the node's own value, visible immediately, and then ends the run's current poll, so an item may get its own propagation; items arriving mid-propagation coalesce (7.2).
-- A generator body returns `()`, like a `gen` block. A body without `yield` behaves exactly as before: its return value is its only item.
+- A generator body returns `()`, like a `gen` block. A body without `yield` behaves as 3.1 says: its return value is its only item.
 - A run that ends without yielding leaves the latest item in place, so a node that has a value always keeps one (Case O).
 - `yield` works only directly in the body. Inside a nested closure, async block or item it is a compile error (4.6), as in Rust's own generators.
 - An existing `Stream` becomes a node with a short loop in an async source block, written with `move` so the stream is moved in rather than cloned (4.2): `node!(async move { while let Some(x) = s.next().await { yield x; } })`.
@@ -1212,7 +1212,7 @@ A host-node's outputs (3.7) are its sub-nodes, kept in the host-node. The host-n
 
 ## 8. Pending, async and generators
 
-Every run is asynchronous in principle; a synchronous body is one that resolves at once. A pending node never blocks the graph: it keeps its latest item, its children run on that item, and its next item starts a child epoch (7.1).
+Every run is asynchronous; a synchronous body is one that resolves at once. A pending node never blocks the graph: it keeps its latest item, its children run on that item, and its next item starts a child epoch (7.1).
 
 - A node is `Pending` from the start of a run until the run produces an item or ends. Readers and children keep using the latest item meanwhile.
 - A run releases its children at its first `yield` or suspension, so they run optimistically on the latest item (7.1, 7.3).
