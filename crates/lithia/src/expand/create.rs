@@ -16,7 +16,6 @@ use crate::api::options::{Equals, Options, PickEquals};
 use crate::api::site::SiteKey;
 use crate::engine::context;
 use crate::engine::diag::DiagState;
-use crate::engine::graph::epoch::Scope;
 use crate::engine::graph::ids::{self, Atomic, NodeId, RunId, Stamp, WriterId};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{
@@ -24,7 +23,9 @@ use crate::engine::graph::node::{
     SchedGuard, TypedNodeRef, WeakNodeRef, phase,
 };
 use crate::engine::graph::outputs::Outputs;
+use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::{Read, Reads, SubNodeStamps, SubNodes};
+use crate::engine::protocol::batch;
 use crate::engine::run::{RunControl, Yielder};
 use crate::expand::capture::{Captured, SharedLease};
 use crate::expand::keyed::{self, Inputs, Key, Keyed};
@@ -190,7 +191,7 @@ fn refresh<K: NodeValue>(
     // A run the node owes already, gated until now, runs the new body: no rerun is needed for it.
     let owed: bool = header.kind == Kind::Derived && header.lock_sched().owes_a_run();
     if !owed {
-        context::record_refresh(&erased);
+        batch::record_refresh(&erased);
     }
     if let Some(old) = old {
         crate::engine::lifetime::drops::drop_later(old, runtime);
@@ -413,7 +414,7 @@ pub(super) fn new_node<K: NodeValue>(
     }
     drop(targets);
     if kind != Kind::Source {
-        context::record_creation(&erased);
+        batch::record_creation(&erased);
     }
     if orphan {
         crate::engine::lifetime::dispose::dispose_unchecked(&erased);

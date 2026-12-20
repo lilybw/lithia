@@ -15,9 +15,10 @@ use std::sync::atomic::Ordering;
 use crate::access::sub_nodes::SubNodeSet;
 use crate::api::handle::changes::Changes;
 use crate::api::handle::node_of::{HasNode, Leaf, NodeOf};
-use crate::engine::context::{self, ClosureCreations, ClosureGuard};
+use crate::engine::context::{self, ClosureGuard};
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{Commit, Displaced, Header, Kind, Node, NodeRef};
+use crate::engine::protocol::batch::{self, ClosureCreations};
 use crate::engine::protocol::write::Place;
 use crate::engine::sync::MutexGuard;
 use crate::expand::capture::SharedLease;
@@ -201,7 +202,7 @@ impl<K: NodeValue> Node<K> {
             if header.kind != Kind::Source && header.outputs().is_empty() {
                 protocol::kill_run(&erased);
             }
-            context::record_write(&erased, stamp, sub_nodes);
+            batch::record_write(&erased, stamp, sub_nodes);
         }
         Ok(())
     }

@@ -772,7 +772,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::engine::graph::epoch::Scope;
+    use crate::engine::graph::scope::Scope;
 
     std::thread_local! {
         /// Checks of a wave's epoch on this thread.

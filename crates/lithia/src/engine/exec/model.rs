@@ -11,9 +11,9 @@ use std::sync::Arc;
 use std::task::{Context, Wake, Waker};
 
 use crate::engine::context::{self, Frame, Target};
-use crate::engine::graph::epoch::Scope;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
+use crate::engine::graph::scope::Scope;
 use crate::{Readable, engine::protocol};
 
 type Task = Pin<Box<dyn Future<Output = ()> + Send>>;

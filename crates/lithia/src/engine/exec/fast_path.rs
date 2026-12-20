@@ -11,10 +11,11 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use crate::engine::context::Batch;
-use crate::engine::graph::epoch::{Scope, Tokens};
+use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::scope::Scope;
 use crate::engine::protocol::Spawns;
+use crate::engine::protocol::batch::Batch;
 use crate::engine::run::RunControl;
 
 /// Ready synchronous runs grouped by runtime, to pack into runner tasks.

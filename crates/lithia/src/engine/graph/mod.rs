@@ -24,5 +24,6 @@ pub(crate) mod lineage;
 pub(crate) mod node;
 pub(crate) mod outputs;
 pub(crate) mod sched;
+pub(crate) mod scope;
 pub(crate) mod sets;
 pub(crate) mod sub_nodes;

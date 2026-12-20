@@ -8,10 +8,11 @@ use std::sync::Arc;
 use crate::Ref;
 use crate::api::handle::changes::Changes;
 use crate::api::handle::{NodeHandle, Part};
-use crate::engine::context::{self, ClosureCreations, ClosureGuard};
+use crate::engine::context::{self, ClosureGuard};
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{Header, NodeRef, TypedNodeRef};
 use crate::engine::graph::outputs::OutputCell;
+use crate::engine::protocol::batch::{self, ClosureCreations};
 use crate::engine::sync::MutexGuard;
 use crate::{Ghosted, NodeValue, engine::diag};
 
@@ -211,7 +212,7 @@ fn write_output<K: NodeValue>(
         } else {
             sub_node
         };
-        context::record_write(host, stamp, changed);
+        batch::record_write(host, stamp, changed);
     }
     Ok(())
 }

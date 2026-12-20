@@ -11,10 +11,13 @@ use std::sync::atomic::Ordering;
 use tokio::runtime::Handle;
 
 use crate::api::handle::NodeHandle;
-use crate::engine::context::{self, Batch, Deferred, Frame, Target};
-use crate::engine::graph::epoch::{Epochs, Scope, ScopeToken};
+use crate::engine::context::{self, Frame, Target};
+use crate::engine::graph::epoch::Epochs;
 use crate::engine::graph::ids::{self, Stamp};
 use crate::engine::graph::node::Header;
+use crate::engine::graph::scope;
+use crate::engine::graph::scope::{Scope, ScopeToken};
+use crate::engine::protocol::batch::{self, Batch, Deferred};
 use crate::engine::run::{self};
 use crate::engine::sync::MutexGuard;
 use crate::{Dispose, Ghosted, JoinHandle, Reflow, engine::lifetime::dispose as disposal, engine::protocol};
@@ -24,7 +27,7 @@ use crate::{Dispose, Ghosted, JoinHandle, Reflow, engine::lifetime::dispose as d
 pub async fn flush() {
     let pending: Option<(Batch, Target)> = protocol::take_pending();
     let (scope, epochs): (Option<Arc<Scope>>, Epochs) = match pending {
-        None => (Some(context::detached_scope()), Epochs::new()),
+        None => (Some(scope::detached()), Epochs::new()),
         Some((batch, Target::Scope(scope))) => {
             // The writer runs what its write readies while it waits (spec §11.4, step 4).
             crate::engine::exec::fast_path::Writer::new(batch, scope.clone()).await;
@@ -73,7 +76,7 @@ pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), Ghosted> {
         header.version.store(stamp, Ordering::Release);
         stamp
     };
-    context::record_reflow(&handle.0, stamp);
+    batch::record_reflow(&handle.0, stamp);
     Ok(())
 }
 
@@ -90,7 +93,7 @@ pub fn dispose<N: Dispose>(node: &N) {
 pub fn defer(f: impl FnOnce() + Send + 'static) {
     let token: ScopeToken = ScopeToken::take(context::current_scope());
     let runtime: Option<Handle> = Handle::try_current().ok();
-    context::record_defer(Deferred { f: Box::new(f), token, runtime });
+    batch::record_defer(Deferred { f: Box::new(f), token, runtime });
 }
 
 /// Comparator for the `equals` option, using `PartialEq`.
@@ -109,7 +112,7 @@ pub fn spawn<F: Future<Output = ()> + Send + 'static>(fut: F) -> JoinHandle<()> 
 /// `lithia::spawn_blocking(move || count.set(heavy())).await?;`
 pub fn spawn_blocking<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> JoinHandle<R> {
     let target: Target = context::with_frame(|frame: Option<&Frame>| {
-        frame.map_or_else(|| Target::Scope(context::detached_scope()), |frame: &Frame| frame.target.clone())
+        frame.map_or_else(|| Target::Scope(scope::detached()), |frame: &Frame| frame.target.clone())
     });
     JoinHandle::new(tokio::task::spawn_blocking(move || {
         let frame: Frame = Frame::new(target.clone());

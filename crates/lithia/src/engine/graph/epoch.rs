@@ -1,98 +1,17 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Scopes and the epoch tree with its progress accounting (spec §7.1, §11.3, §11.4 step 6).
+//! The epoch tree and its progress accounting (spec §7.1, §11.4 step 6).
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Weak};
 
 use crate::engine::sync::{AtomicUsize, Mutex, MutexGuard};
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
 
-use crate::engine::graph::ids::{EpochId, NodeId, ScopeId, WriterId, next_epoch_id, next_scope_id};
-
-/// Root of a subtree of epochs: a lithia task, or any other task or thread.
-pub(crate) struct Scope {
-    pub(crate) id: ScopeId,
-    /// Root epochs with open work, plus deferred functions not yet delivered.
-    open: AtomicUsize,
-    notify: Notify,
-    /// Live nodes created in this scope.
-    pub(crate) live: AtomicUsize,
-    /// Most recent root epoch, which `defer` attaches to outside lithia tasks.
-    last: Mutex<Weak<Epoch>>,
-}
-
-impl Scope {
-    pub(crate) fn new() -> Arc<Scope> {
-        Arc::new(Scope {
-            id: next_scope_id(),
-            open: AtomicUsize::new(0),
-            notify: Notify::new(),
-            live: AtomicUsize::new(0),
-            last: Mutex::new(Weak::new()),
-        })
-    }
-
-    pub(crate) fn inc(&self) {
-        self.open.fetch_add(1, Ordering::SeqCst);
-    }
-
-    pub(crate) fn dec(&self) {
-        let before: usize = self.open.fetch_sub(1, Ordering::SeqCst);
-        debug_assert!(before > 0, "lithia: scope {} returned a token it did not hold", self.id);
-        if before == 1 {
-            self.notify.notify_waiters();
-        }
-    }
-
-    pub(crate) fn is_settled(&self) -> bool {
-        self.open.load(Ordering::SeqCst) == 0
-    }
-
-    /// Waits until no epoch of this scope has open work.
-    pub(crate) async fn wait_settled(&self) {
-        loop {
-            let notified: Notified<'_> = self.notify.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if self.is_settled() {
-                return;
-            }
-            notified.await;
-        }
-    }
-
-    pub(crate) fn set_last(&self, epoch: &Arc<Epoch>) {
-        *self.last.lock() = Arc::downgrade(epoch);
-    }
-
-    pub(crate) fn last(&self) -> Option<Arc<Epoch>> {
-        self.last.lock().upgrade()
-    }
-}
-
-/// An open-work token of a scope, returned when dropped; a panic cannot keep the scope from settling.
-pub(crate) struct ScopeToken(Arc<Scope>);
-
-impl ScopeToken {
-    /// Takes a token from `scope`.
-    pub(crate) fn take(scope: Arc<Scope>) -> ScopeToken {
-        scope.inc();
-        ScopeToken(scope)
-    }
-
-    pub(crate) fn scope(&self) -> &Arc<Scope> {
-        &self.0
-    }
-}
-
-impl Drop for ScopeToken {
-    fn drop(&mut self) {
-        self.0.dec();
-    }
-}
+use crate::engine::graph::ids::{EpochId, NodeId, WriterId, next_epoch_id};
+use crate::engine::graph::scope::Scope;
 
 /// A function waiting for an epoch to settle.
 pub(crate) type SettleHook = Box<dyn FnOnce() + Send>;

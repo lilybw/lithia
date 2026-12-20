@@ -11,6 +11,7 @@ use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{ChangeSender, Header, NodeRef, Parents, WeakNodeRef, phase};
 use crate::engine::lifetime::teardown::detach;
 use crate::engine::protocol;
+use crate::engine::protocol::batch;
 use crate::engine::sync::MutexGuard;
 
 /// Frees `root` and every descendant with no live parent outside the freed branch.
@@ -91,7 +92,7 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
         .collect();
     drop(closure);
     drop(survivors);
-    context::record_reruns(reruns);
+    batch::record_reruns(reruns);
     drop(freed);
     for orphan in orphans {
         dispose_unchecked(&orphan);

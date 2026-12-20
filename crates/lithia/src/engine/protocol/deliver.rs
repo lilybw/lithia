@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::access::sub_nodes::{SubNode, SubNodeSet};
+use crate::engine::protocol::batch::Changed;
 
 /// Epochs a run serves, each with the writer set its entry carried.
 pub(crate) type ServedEpochs = Vec<(Arc<Epoch>, WriterSet)>;
@@ -42,7 +43,7 @@ pub(super) fn upgrade_sorted(mut list: Vec<(crate::engine::graph::node::WeakNode
 }
 
 /// Live written nodes of `list` by id, once each, with the newest stamp and every sub-node their writes changed.
-fn upgrade_writes(mut list: context::Changed) -> Written {
+fn upgrade_writes(mut list: Changed) -> Written {
     list.sort_by_key(|(_, id, _, _): &(crate::engine::graph::node::WeakNodeRef, NodeId, Stamp, SubNodeSet)| *id);
     let mut out: Written = Written::with_capacity(list.len());
     for (weak, id, stamp, sub_nodes) in list {
