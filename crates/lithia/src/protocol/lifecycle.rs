@@ -190,9 +190,7 @@ pub(crate) fn after_poll(
         }
     }
     let first: bool = !shared.first_done();
-    let mut told: Stamp = Stamp::NONE;
-    let mut tells: bool = false;
-    let snapshot: Option<(ServedEpochs, ServedEpochs, bool)> = {
+    let snapshot: Option<(ServedEpochs, ServedEpochs, bool, Stamp, bool)> = {
         let guard: SchedGuard<'_> = header.lock_sched();
         match &guard.run {
             Some(slot) if slot.id == shared.id() => {
@@ -203,8 +201,8 @@ pub(crate) fn after_poll(
                 }
                 // A node tells a changed state or error with its release, or through child epochs after its first
                 // poll; a run that fails after releasing its epochs tells its children through child epochs (spec §9.2).
-                told = header.tell();
-                tells = (failed || told.is_some()) && !first;
+                let told: Stamp = header.tell();
+                let tells: bool = (failed || told.is_some()) && !first;
                 // The served epochs are copied only when there is something to deliver into them.
                 let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || tells));
                 let served: ServedEpochs = if delivers {
@@ -222,12 +220,12 @@ pub(crate) fn after_poll(
                 } else {
                     Vec::new()
                 };
-                Some((served, released, slot.restart || shared.is_cancelled()))
+                Some((served, released, slot.restart || shared.is_cancelled(), told, tells))
             }
             _ => None,
         }
     };
-    let Some((served, released, cancelled)) = snapshot else {
+    let Some((served, released, cancelled, told, tells)) = snapshot else {
         // The run was torn down meanwhile; its writes are applied and still propagate, and what it changed is told.
         if header.tell().is_some() {
             header.stamps.wake();
@@ -331,9 +329,8 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
     Some(drain_end(header, work, let_go))
 }
 
-/// Ends, under its node's lock `sched`, a run with no successor (spec §7.3, §7.4). A finished run's end is a success,
-/// a shutdown a failure; either is told with the releases of the records `served` not yet released, raised to
-/// `own_stamp`. Returns the creations' places it let go of, to drop once the lock is released.
+/// Ends, under its node's lock `sched`, a run with no successor: a success, or a failure for a shutdown, told with the
+/// releases of `served` raised to `own_stamp`; the places it let go of, to drop unlocked (spec §7.3, §7.4).
 fn end_unsuperseded(
     node: &NodeRef,
     sched: &mut Sched,
@@ -660,7 +657,7 @@ mod tests {
                 &[node_ref(&input)],
                 &Captured::default(),
                 0,
-                || std::future::pending::<u32>(),
+                std::future::pending::<u32>,
                 Options::new(Shape::new()),
                 |_: Implicit<u32>| None,
             );
@@ -735,7 +732,7 @@ mod tests {
                 0,
                 move || -> u32 {
                     let value: u32 = *read.get();
-                    assert!(value % 2 == 0, "an odd input");
+                    assert!(value.is_multiple_of(2), "an odd input");
                     value
                 },
                 Options::new(Shape::new()),

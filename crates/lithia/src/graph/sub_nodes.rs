@@ -88,8 +88,7 @@ impl SubNodes {
 }
 
 /// A node's stamp record, sized by `S`: its sub-node count and whether they are its own, the state and error told,
-/// each sub-node's change stamp, the state and error stamps, the version and the newest told stamp (spec §7.6). A
-/// node whose value is its one sub-node keeps its version in that sub-node's slot.
+/// each sub-node's change stamp, the state and error stamps, the version (unless shared) and the newest told stamp.
 pub(crate) struct Slots<S: ?Sized> {
     count: u8,
     /// Whether the node has sub-nodes of its own, outputs or a crate's, rather than its value alone.
