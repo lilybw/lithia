@@ -120,7 +120,7 @@ fn mark_ghost(node: &NodeRef) {
 /// Tears a ghost down; returns the children linked when it closed.
 fn teardown(node: &NodeRef) -> Vec<NodeRef> {
     let header: &Header = node.header();
-    protocol::retire(node);
+    protocol::lifecycle::retire(node);
     // The children linked by the time it closes, under the lock `link` takes: a child linked later
     // finds the node closed.
     let mut generation: Vec<NodeRef> = Vec::new();

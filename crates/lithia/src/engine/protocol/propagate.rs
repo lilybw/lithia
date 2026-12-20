@@ -3,9 +3,23 @@
 
 //! Framing, releases and deciding an entry: run, settle, join a run, or cut (spec §7.1–§7.4).
 
-use super::*;
-use crate::State;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use crate::api::options::resilience::{Fails, Resilience};
+use crate::engine::diag::Diag;
+use crate::engine::graph::epoch::Epoch;
+use crate::engine::graph::header::{Header, phase};
+use crate::engine::graph::ids::{EpochId, NodeId, Stamp};
+use crate::engine::graph::node::{Children, NodeRef, Parents};
+use crate::engine::graph::sched::entries::{Due, Entry};
+use crate::engine::graph::sched::run_slot::{Served, ServedList, merge_served};
+use crate::engine::graph::sched::{Sched, SchedGuard};
+use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::SubNodeRecord;
+use crate::engine::protocol::work::{Release, Work, drain, wake_gated};
+use crate::engine::sync::MutexGuard;
+use crate::{Failure, Site, State};
 
 /// Failures of a node's parents that fail it in turn.
 pub(super) type Causes = Vec<Arc<Failure>>;

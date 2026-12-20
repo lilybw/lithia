@@ -25,7 +25,7 @@ use crate::{Dispose, Ghosted, JoinHandle, Reflow, engine::lifetime::dispose as d
 /// Delivers the pending batch, then waits until every run in the caller's scope has ended or suspended.
 /// `lithia::flush().await;` never waits for async results; tests use `lithia::test::settled`.
 pub async fn flush() {
-    let pending: Option<(Batch, Target)> = protocol::take_pending();
+    let pending: Option<(Batch, Target)> = protocol::deliver::take_pending();
     let (scope, epochs): (Option<Arc<Scope>>, Epochs) = match pending {
         None => (Some(scope::detached()), Epochs::new()),
         Some((batch, Target::Scope(scope))) => {
@@ -33,7 +33,7 @@ pub async fn flush() {
             crate::engine::exec::fast_path::Writer::new(batch, scope.clone()).await;
             (Some(scope), Epochs::new())
         }
-        Some((batch, target)) => (None, protocol::deliver(&target, batch)),
+        Some((batch, target)) => (None, protocol::deliver::deliver(&target, batch)),
     };
     if let Some(scope) = scope {
         scope.wait_settled().await;
@@ -119,7 +119,7 @@ pub fn spawn_blocking<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static)
         let result: std::thread::Result<R> = context::entered(&frame, || catch_unwind(AssertUnwindSafe(f)));
         let batch: Batch = frame.take_batch();
         drop(frame);
-        protocol::deliver(&target, batch);
+        protocol::deliver::deliver(&target, batch);
         match result {
             Ok(value) => value,
             Err(panic) => resume_unwind(panic),

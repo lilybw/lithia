@@ -14,7 +14,7 @@ use std::task::{Context, Poll};
 use crate::engine::context::{self, Frame, Target};
 use crate::engine::graph::scope::Scope;
 use crate::engine::protocol::batch::Batch;
-use crate::engine::protocol::deliver;
+use crate::engine::protocol::deliver::deliver_outside;
 
 /// A task `lithia::spawn` or `lithia::spawn_blocking` started; awaiting it gives the task's output.
 /// Dropping it lets the task run on. `let total: u64 = lithia::spawn_blocking(move || sum(&rows)).await?;`
@@ -111,7 +111,7 @@ impl<F: Future> Future for TaskFuture<F> {
         impl Drop for Deliver<'_> {
             fn drop(&mut self) {
                 let batch: Batch = self.frame.take_batch();
-                deliver::deliver_outside(batch, self.scope);
+                deliver_outside(batch, self.scope);
             }
         }
         let deliver: Deliver<'_> = Deliver { frame: &frame, scope: &this.scope };

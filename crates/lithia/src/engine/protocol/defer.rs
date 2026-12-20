@@ -3,7 +3,16 @@
 
 //! Deferred functions: attached to the epochs they wait for, fired once the last settles (spec §6.3).
 
-use super::*;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use crate::api::task::TaskFuture;
+use crate::engine::diag;
+use crate::engine::graph::epoch::Epochs;
+use crate::engine::graph::scope::{Scope, ScopeToken};
+use crate::engine::protocol::batch::Deferred;
+use crate::engine::sync::{AtomicUsize, Mutex};
 
 /// Deferred functions shared by the epochs they wait for; the last epoch to settle fires them.
 pub(super) type SharedDefers = Arc<Mutex<Option<Vec<Deferred>>>>;
@@ -49,6 +58,6 @@ pub(crate) fn fire_deferred(deferred: Deferred) {
 /// Runs a deferred function; a panic is reported and its writes up to the panic still land.
 pub(super) fn run_deferred(f: Box<dyn FnOnce() + Send>) {
     if let Err(panic) = catch_unwind(AssertUnwindSafe(f)) {
-        diag::defer_panicked(&crate::engine::run::panic_message(&*panic));
+        diag::defer_panicked(&crate::engine::run::future::panic_message(&*panic));
     }
 }

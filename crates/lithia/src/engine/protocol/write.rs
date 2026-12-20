@@ -136,7 +136,7 @@ impl<K: NodeValue> Place<K> {
                 // A plain source node is never framed or seeded, so it never has a run to stop; a
                 // host-node's body is never stopped by a write (spec §3.7 rule 4).
                 if node.header.kind != Kind::Source && node.header.outputs().is_empty() {
-                    protocol::kill_run(&erased);
+                    protocol::lifecycle::kill_run(&erased);
                 }
                 batch::record_write(&erased, stamp, changed);
             }

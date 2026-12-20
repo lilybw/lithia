@@ -14,9 +14,9 @@ use std::task::{Context, Poll};
 use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::scope::Scope;
-use crate::engine::protocol::Spawns;
 use crate::engine::protocol::batch::Batch;
-use crate::engine::run::RunControl;
+use crate::engine::protocol::work::Spawns;
+use crate::engine::run::control::RunControl;
 
 /// Ready synchronous runs grouped by runtime, to pack into runner tasks.
 type Packs = Vec<(RuntimeKey, Vec<NodeRef>)>;
@@ -441,7 +441,7 @@ impl Future for Writer {
             Some(batch) => {
                 let open: Option<Open> = if batch.is_empty() { None } else { here.and_then(open) };
                 this.runtime = here;
-                crate::engine::protocol::deliver_outside(batch, &this.scope);
+                crate::engine::protocol::deliver::deliver_outside(batch, &this.scope);
                 open
             }
             None if this.held.is_empty() => return Poll::Ready(()),

@@ -22,7 +22,7 @@ use crate::engine::graph::sched::SchedGuard;
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::{drops, support};
 use crate::engine::protocol::{batch, lifecycle, work};
-use crate::engine::run::RunControl;
+use crate::engine::run::control::RunControl;
 
 /// The creator of keyed creations made here: the node whose run is being polled, unless disposed.
 pub(crate) fn creator() -> Option<NodeRef> {

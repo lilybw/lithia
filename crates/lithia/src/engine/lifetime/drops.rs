@@ -11,7 +11,7 @@ use std::sync::Arc;
 use tokio::runtime::Handle;
 
 use crate::engine::graph::node::{NodeRef, Parents};
-use crate::engine::run::PanicPayload;
+use crate::engine::run::future::PanicPayload;
 
 crate::engine::sync::thread_local! {
     static RELEASING: Cell<bool> = const { Cell::new(false) };
@@ -213,7 +213,7 @@ impl Parcel {
 fn run_drop(payload: Option<Payload>) {
     let outcome: Result<(), PanicPayload> = catch_unwind(AssertUnwindSafe(move || drop(payload)));
     if let Err(panic) = outcome {
-        crate::engine::diag::drop_panicked(&crate::engine::run::panic_message(&*panic));
+        crate::engine::diag::drop_panicked(&crate::engine::run::future::panic_message(&*panic));
     }
 }
 

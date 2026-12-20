@@ -3,7 +3,16 @@
 
 //! The yielder a generator body publishes items through (spec §3.6, §8).
 
-use super::*;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::task::{Context, Poll};
+
+use crate::NodeValue;
+use crate::engine::graph::node::NodeRef;
+use crate::engine::run::control::RunControl;
+use crate::engine::run::future::typed;
 
 /// Publishes a generator body's items; `yield x` lowers to `yielder.item(x).await` (spec §16).
 #[doc(hidden)]

@@ -214,7 +214,7 @@ fn whole_epochs_bound(site: &'static Site) {
         emit(|| {
             tracing::warn!(
                 site = %site,
-                bound = crate::engine::protocol::WHOLE_EPOCHS_BOUND,
+                bound = crate::engine::protocol::propagate::WHOLE_EPOCHS_BOUND,
                 "lithia: a `batches: WHOLE` node ran before every batch reached it whole; input never paused"
             )
         });

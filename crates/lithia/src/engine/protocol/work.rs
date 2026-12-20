@@ -3,8 +3,21 @@
 
 //! A step's gathered work, carried out once its locks are released (spec §11.4, step 1).
 
-use super::*;
-use crate::engine::graph::sched::LetGo;
+use std::sync::Arc;
+
+use crate::Site;
+use crate::engine::diag::Diag;
+use crate::engine::graph::epoch::{Epoch, Tokens};
+use crate::engine::graph::header::Header;
+use crate::engine::graph::ids::{EpochId, NodeId, Stamp};
+use crate::engine::graph::node::{Children, NodeRef};
+use crate::engine::graph::sched::entries::{Entries, Entry};
+use crate::engine::graph::sched::run_slot::{RunSlot, Served};
+use crate::engine::graph::sched::{LetGo, Sched, SchedGuard};
+use crate::engine::graph::sets::WriterSet;
+use crate::engine::protocol::propagate::{Carry, CutRerun, release_children, rerun_cut};
+use crate::engine::run::control::RunControl;
+use crate::testing::progress;
 
 /// Runs to wake once a step's locks are released.
 pub(super) type Wakes = Vec<Arc<RunControl>>;
@@ -326,7 +339,10 @@ mod tests {
     use crate::api::handle::SourceNode;
     use crate::api::options::{Implicit, Options, Shape};
     use crate::api::site::SiteCounter;
+    use crate::engine::graph::ids::RunId;
     use crate::engine::graph::node::{Node, WeakNodeRef};
+    use crate::engine::graph::scope::Scope;
+    use std::panic::AssertUnwindSafe;
 
     fn here() -> &'static str {
         "tests"

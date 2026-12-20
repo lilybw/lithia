@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::scope::{self, Scope};
 use crate::engine::protocol::batch::Batch;
-use crate::engine::run::RunControl;
+use crate::engine::run::control::RunControl;
 
 /// Whom a frame's batch is delivered for.
 #[derive(Clone)]

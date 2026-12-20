@@ -13,7 +13,7 @@ use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::scope::{self, ScopeToken};
-use crate::engine::run::RunControl;
+use crate::engine::run::control::RunControl;
 
 /// A function deferred until an epoch settles.
 pub(crate) struct Deferred {
@@ -79,7 +79,7 @@ impl Drop for ClosureCreations {
             .unwrap_or_default();
         if !creations.is_empty() {
             let batch: Batch = Batch { creations, ..Batch::default() };
-            crate::engine::protocol::deliver_outside(batch, &scope::detached());
+            crate::engine::protocol::deliver::deliver_outside(batch, &scope::detached());
         }
     }
 }
@@ -158,8 +158,8 @@ pub(crate) fn record_defer(deferred: Deferred) {
     if let Some(deferred) = pending {
         let epoch: Option<Arc<Epoch>> = deferred.token.scope().last();
         match epoch {
-            Some(epoch) => crate::engine::protocol::attach_defers(vec![epoch], vec![deferred]),
-            None => crate::engine::protocol::fire_deferred(deferred),
+            Some(epoch) => crate::engine::protocol::defer::attach_defers(vec![epoch], vec![deferred]),
+            None => crate::engine::protocol::defer::fire_deferred(deferred),
         }
     }
 }
@@ -187,6 +187,6 @@ fn record_in(frame: Option<&Frame>, push: impl FnOnce(&mut Batch)) -> Option<Bat
 /// Delivers a batch recorded with no frame, as an outside batch of this task's or thread's scope.
 fn deliver_detached(detached: Option<Batch>) {
     if let Some(batch) = detached {
-        crate::engine::protocol::deliver_outside(batch, &scope::detached());
+        crate::engine::protocol::deliver::deliver_outside(batch, &scope::detached());
     }
 }

@@ -164,7 +164,7 @@ impl ModelScope {
         busy();
         let frame: Frame = Frame::new(Target::Scope(self.0.clone()));
         let result: R = context::entered(&frame, f);
-        protocol::deliver_outside(frame.take_batch(), &self.0);
+        protocol::deliver::deliver_outside(frame.take_batch(), &self.0);
         idle();
         result
     }

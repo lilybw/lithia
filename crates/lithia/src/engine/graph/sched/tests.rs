@@ -19,7 +19,7 @@ use crate::engine::graph::sched::waves::Wave;
 use crate::engine::graph::sched::{LetGo, Sched};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sets::WriterSet;
-use crate::engine::run::RunControl;
+use crate::engine::run::control::RunControl;
 
 std::thread_local! {
     /// Checks of a wave's epoch on this thread.

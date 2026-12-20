@@ -21,8 +21,8 @@ use crate::testing::progress::{self, SettleSeq};
 /// Delivers the pending batch, then waits until no write is on its way to the node's subtree and every
 /// run in it, following creations and writes, has ended. Unstable. `lithia::test::settled(&user).await;`
 pub async fn settled<N: Readable>(node: &N) {
-    if let Some((batch, target)) = crate::engine::protocol::take_pending() {
-        crate::engine::protocol::deliver(&target, batch);
+    if let Some((batch, target)) = crate::engine::protocol::deliver::take_pending() {
+        crate::engine::protocol::deliver::deliver(&target, batch);
     }
     let root: NodeRef = node.__lithia_node().0;
     let waiter: progress::Waiter = progress::Waiter::new();

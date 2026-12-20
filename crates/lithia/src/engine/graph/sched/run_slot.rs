@@ -9,7 +9,7 @@ use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::ids::{EpochId, RunId, Stamp};
 use crate::engine::graph::sched::Sched;
 use crate::engine::graph::sets::WriterSet;
-use crate::engine::run::RunControl;
+use crate::engine::run::control::RunControl;
 
 /// One epoch a run serves.
 pub(crate) struct Served {

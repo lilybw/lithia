@@ -3,8 +3,22 @@
 
 //! Linking a new node to its parents and opening the entries they owe it (spec §7.1, §10.1).
 
-use super::*;
+use std::sync::Arc;
+
+use crate::Site;
 use crate::access::sub_nodes::SubNodeSet;
+use crate::engine::graph::epoch::{Epoch, Epochs};
+use crate::engine::graph::header::{Header, chain_root};
+use crate::engine::graph::ids::{NodeId, Stamp};
+use crate::engine::graph::node::{Children, NodeRef};
+use crate::engine::graph::sched::entries::Entry;
+use crate::engine::graph::sched::run_slot::Served;
+use crate::engine::graph::sched::waves::Wave;
+use crate::engine::graph::sched::{Sched, SchedGuard};
+use crate::engine::graph::sets::WriterSet;
+use crate::engine::protocol::propagate::{Carry, frame, release_children};
+use crate::engine::protocol::work::{Work, drain};
+use crate::testing::progress;
 
 /// Links a new node to its parents and frames again the unframed writes under way at their chain
 /// roots (spec §7.2, §11.4 step 7). Returns whether every parent had been torn down as a ghost.

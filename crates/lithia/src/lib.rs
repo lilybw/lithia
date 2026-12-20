@@ -65,7 +65,7 @@ pub mod __private {
     pub use crate::engine::graph::NODE_ALLOCATIONS;
     pub use crate::engine::graph::ids::NodeId;
     pub use crate::engine::graph::keyed::{Inputs, Probe};
-    pub use crate::engine::run::{YieldItem, Yielder};
+    pub use crate::engine::run::yielder::{YieldItem, Yielder};
     pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
     pub use crate::expand::create::{
         derived, derived_async, derived_gen, move_dep, node_ref, output, source, source_async, source_gen,

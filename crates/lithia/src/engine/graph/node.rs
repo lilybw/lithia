@@ -20,7 +20,7 @@ use crate::engine::context::ClosureGuard;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::outputs::{AnyOutput, Emits};
-use crate::engine::run::Yielder;
+use crate::engine::run::yielder::Yielder;
 use crate::{NodeValue, Ref};
 
 /// Strong, type-erased reference to a node.
@@ -117,7 +117,7 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
         node: &NodeRef,
         weak: WeakNodeRef,
         cx: &mut std::task::Context<'_>,
-        kept: &mut Option<Arc<crate::engine::run::RunControl>>,
+        kept: &mut Option<Arc<crate::engine::run::control::RunControl>>,
     ) -> Option<crate::engine::exec::fast_path::RunTask>;
     /// The node as `Any`, borrowed, to reach its value type.
     fn as_any(&self) -> &(dyn std::any::Any + Send + Sync);
@@ -144,7 +144,8 @@ impl<K: NodeValue> AnyNode for Node<K> {
         let runtime: Option<Handle> = self.header.runtime.clone();
         let typed: WeakTypedNodeRef<K> = Arc::downgrade(&self);
         let weak: WeakNodeRef = typed;
-        let future: crate::engine::run::RunFuture<K> = crate::engine::run::RunFuture::new(weak, &self.header, None);
+        let future: crate::engine::run::future::RunFuture<K> =
+            crate::engine::run::future::RunFuture::new(weak, &self.header, None);
         drop(self);
         crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::Orphan::Drop);
     }
@@ -154,14 +155,14 @@ impl<K: NodeValue> AnyNode for Node<K> {
         node: &NodeRef,
         weak: WeakNodeRef,
         cx: &mut std::task::Context<'_>,
-        kept: &mut Option<Arc<crate::engine::run::RunControl>>,
+        kept: &mut Option<Arc<crate::engine::run::control::RunControl>>,
     ) -> Option<crate::engine::exec::fast_path::RunTask> {
         // A synchronous body runs as a plain call; only other bodies are polled as futures (spec §11.4, step 4).
         if self.header.sync_body {
             return self.run_plain(node, weak, cx, kept);
         }
-        let mut future: crate::engine::run::RunFuture<K> =
-            crate::engine::run::RunFuture::new(weak, &self.header, kept.take());
+        let mut future: crate::engine::run::future::RunFuture<K> =
+            crate::engine::run::future::RunFuture::new(weak, &self.header, kept.take());
         // `RunFuture` is `Unpin`, so it may move into a box after this poll.
         match future.poll_with(cx, Some(node)) {
             std::task::Poll::Ready(()) => {
@@ -191,7 +192,7 @@ impl<K: NodeValue> AnyNode for Node<K> {
 /// Whose value a commit lands: a source write, which is a run of its own, or an item of a run.
 pub(crate) enum Commit<'a> {
     Write,
-    Item(&'a crate::engine::run::RunControl),
+    Item(&'a crate::engine::run::control::RunControl),
 }
 
 /// Values a commit displaced, dropped once the write lock is released.

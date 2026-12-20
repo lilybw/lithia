@@ -3,8 +3,29 @@
 
 //! The run future: starts a run, polls its body under its frame, publishes items and ends it (spec §8).
 
-use super::*;
+use std::any::Any;
+use std::future::Future;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::task::{Context, Poll};
+
+use crate::NodeValue;
 use crate::api::options::Equals;
+use crate::engine::context::{Frame, Target};
+use crate::engine::graph::epoch::Tokens;
+use crate::engine::graph::header::Header;
+use crate::engine::graph::ids::{RunId, Stamp};
+use crate::engine::graph::node::{
+    AsyncFn, Body, BoxFut, Code, Commit, Displaced, GenFn, Node, NodeRef, SyncFn, WeakNodeRef,
+};
+use crate::engine::protocol::batch::Batch;
+use crate::engine::protocol::lifecycle::{End, Outcome};
+use crate::engine::run::control::RunControl;
+use crate::engine::run::yielder::Yielder;
+use crate::engine::sync::MutexGuard;
+use crate::engine::{context, protocol};
 
 /// A panic's payload, as `catch_unwind` returns it.
 pub(crate) type PanicPayload = Box<dyn Any + Send>;
@@ -197,7 +218,7 @@ impl<K: NodeValue> RunFuture<K> {
         let mut closes: Tokens = Tokens::new();
         if matches!(state, RunState::Init | RunState::Started) {
             if matches!(state, RunState::Init) {
-                let (started, pending): (bool, Tokens) = protocol::start_run(node, shared);
+                let (started, pending): (bool, Tokens) = protocol::lifecycle::start_run(node, shared);
                 closes.append(pending);
                 if !started {
                     stop(state);
@@ -212,7 +233,7 @@ impl<K: NodeValue> RunFuture<K> {
                     let batch: Batch = frame.take_batch();
                     let outcome: Outcome = Outcome::Panicked(panic_message(&*panic));
                     stop(state);
-                    closes.append(protocol::after_poll(node, shared, batch, &outcome, Stamp::NONE));
+                    closes.append(protocol::lifecycle::after_poll(node, shared, batch, &outcome, Stamp::NONE));
                     return (Poll::Ready(()), closes);
                 }
             }
@@ -228,7 +249,7 @@ impl<K: NodeValue> RunFuture<K> {
             }
         } else if shared.is_cancelled() {
             stop(state);
-            closes.append(protocol::finalize(node, shared, End::Finished));
+            closes.append(protocol::lifecycle::finalize(node, shared, End::Finished));
             return (Poll::Ready(()), closes);
         }
 
@@ -257,7 +278,7 @@ impl<K: NodeValue> RunFuture<K> {
         }
         if shared.is_cancelled() {
             stop(state);
-            closes.append(protocol::finalize(node, shared, End::Finished));
+            closes.append(protocol::lifecycle::finalize(node, shared, End::Finished));
             return (Poll::Ready(()), closes);
         }
         (Poll::Pending, closes)
@@ -277,10 +298,10 @@ fn end_poll(
     // Borrowed, so a poll that recorded nothing moves no batch.
     let at_once: bool =
         matches!(outcome, Outcome::Ended) && !shared.first_done() && batch.as_ref().is_none_or(Batch::is_empty);
-    if at_once && let Some(closes) = protocol::end_first_poll(node, shared, stamp) {
+    if at_once && let Some(closes) = protocol::lifecycle::end_first_poll(node, shared, stamp) {
         return closes;
     }
-    protocol::after_poll(node, shared, batch.take().unwrap_or_default(), outcome, stamp)
+    protocol::lifecycle::after_poll(node, shared, batch.take().unwrap_or_default(), outcome, stamp)
 }
 
 /// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes what the poll
@@ -365,7 +386,7 @@ impl<K: NodeValue> Node<K> {
         );
         let frame: Frame = Frame::new(Target::Run(RunControl::for_run(kept.take(), weak, header, RunId::NONE)));
         let shared: &Arc<RunControl> = control(&frame);
-        let (started, mut closes): (bool, Tokens) = protocol::start_run(node, shared);
+        let (started, mut closes): (bool, Tokens) = protocol::lifecycle::start_run(node, shared);
         if started {
             // Taken after the start, so a run a keyed reclaim gated until now calls the new body; its comparator
             // comes with it.
@@ -430,7 +451,7 @@ impl<K: NodeValue> Drop for RunFuture<K> {
         // A run not done still holds its frame: only an ended run leaves it.
         let shared: Option<&Arc<RunControl>> = self.frame.as_ref().map(control);
         let closes: Tokens = match shared.and_then(|shared: &Arc<RunControl>| Some((shared.node.upgrade()?, shared))) {
-            Some((node, shared)) => protocol::abandon(&node, shared),
+            Some((node, shared)) => protocol::lifecycle::abandon(&node, shared),
             None => Tokens::new(),
         };
         crate::engine::lifetime::drops::drop_later(state, None);
@@ -493,6 +514,7 @@ mod tests {
     use crate::api::options::{Implicit, Options, Shape};
     use crate::api::site::{Site, SiteCounter};
     use crate::engine::graph::node::TypedNodeRef;
+    use crate::engine::sync::Mutex;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_ref, source};
 

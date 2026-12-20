@@ -29,7 +29,8 @@ use crate::engine::lifetime::handles::{HandleCount, SharedLease};
 use crate::engine::lifetime::support;
 use crate::engine::protocol::batch;
 use crate::engine::protocol::reclaim::{decided, keep_lineage, refresh, unclaim};
-use crate::engine::run::{RunControl, Yielder};
+use crate::engine::run::control::RunControl;
+use crate::engine::run::yielder::Yielder;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::expand::capture::Captured;
 use crate::expand::keyed::{self, Keyed};
@@ -161,7 +162,7 @@ pub(super) fn new_node<K: NodeValue>(
     let erased: NodeRef = node.clone();
     // A new child of ghosts is linked as disposal leaves a surviving one; with only ghosts for
     // parents, it is disposed as disposal would have (spec §10.5).
-    let orphan: bool = !parents.is_empty() && protocol::link(&erased, &parents);
+    let orphan: bool = !parents.is_empty() && protocol::link::link(&erased, &parents);
     let keyed: bool = erased.header().keyed.key.is_some();
     if keyed && top_level {
         crate::engine::diag::key_outside_run(site);
