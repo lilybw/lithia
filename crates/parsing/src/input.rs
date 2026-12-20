@@ -9,6 +9,7 @@ use syn::parse::{Parse, ParseBuffer, ParseStream, discouraged::Speculative};
 use syn::punctuated::Punctuated;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type};
 
+use crate::diagnostics;
 use crate::hosted::{
     DepPath, Derived, FieldSpec, Hosted, OutputSpec, closure_ahead, fields_ahead, no_visibility, parse_derived,
     parse_fields, parse_source_host, source_host_ahead,
@@ -66,12 +67,6 @@ fn spelling(name: &Ident, value: Option<&Expr>) -> String {
     }
 }
 
-/// The message for a second group of options, or anything after the group.
-const NOT_LAST: &str = "options come last, in one group in braces";
-
-/// The message for what is neither a group of options nor an option outside braces.
-const EXPECTED: &str = "expected options in braces, `{ name: value, … }`; wrap tuple values in parentheses";
-
 /// The options after the value: one group in braces, `{ name: value, … }`, after a comma and last;
 /// options outside braces, `name = value` or a bare flag, are refused with their spelling in braces.
 fn parse_options(input: ParseStream<'_>) -> syn::Result<Vec<OptionArg>> {
@@ -88,7 +83,7 @@ fn parse_options(input: ParseStream<'_>) -> syn::Result<Vec<OptionArg>> {
             let braces: syn::token::Brace = syn::braced!(content in input);
             let parsed: Punctuated<OptionArg, Token![,]> = Punctuated::parse_terminated(&content)?;
             if options.is_some() {
-                combine(&mut errors, syn::Error::new(braces.span.join(), NOT_LAST));
+                combine(&mut errors, syn::Error::new(braces.span.join(), diagnostics::NOT_LAST));
                 continue;
             }
             options = Some(parsed.into_iter().collect());
@@ -98,7 +93,10 @@ fn parse_options(input: ParseStream<'_>) -> syn::Result<Vec<OptionArg>> {
         let name: Option<Ident> = ahead.parse().ok();
         let old_form: bool = name.is_some() && (assign_ahead(&ahead) || ahead.is_empty() || ahead.peek(Token![,]));
         let Some(name): Option<Ident> = name.filter(|_: &Ident| old_form) else {
-            combine(&mut errors, input.error(if options.is_some() { NOT_LAST } else { EXPECTED }));
+            combine(
+                &mut errors,
+                input.error(if options.is_some() { diagnostics::NOT_LAST } else { diagnostics::EXPECTED }),
+            );
             break;
         };
         input.advance_to(&ahead);
@@ -165,10 +163,6 @@ impl Parse for NodeInput {
     }
 }
 
-/// Attributes on a body's closure or block, which the expansion does not carry over.
-const DROPPED_ATTRIBUTE: &str =
-    "node! does not carry attributes on its closure or block over; put them on the enclosing statement";
-
 /// What `node!` creates.
 pub enum Form<'a> {
     /// A source node of a value.
@@ -199,7 +193,7 @@ impl NodeInput {
             )),
             Expr::Closure(closure) => {
                 if let Some(attr) = closure.attrs.first() {
-                    return Err(syn::Error::new_spanned(attr, DROPPED_ATTRIBUTE));
+                    return Err(syn::Error::new_spanned(attr, diagnostics::DROPPED_ATTRIBUTE));
                 }
                 if closure.asyncness.is_none()
                     && let Expr::Async(block) = ungroup_all(&closure.body)
@@ -213,7 +207,7 @@ impl NodeInput {
                 Ok(Form::Derived(closure))
             }
             Expr::Async(block) => match block.attrs.first() {
-                Some(attr) => Err(syn::Error::new_spanned(attr, DROPPED_ATTRIBUTE)),
+                Some(attr) => Err(syn::Error::new_spanned(attr, diagnostics::DROPPED_ATTRIBUTE)),
                 None => Ok(Form::AsyncSource(block)),
             },
             Expr::Assign(assign) => {

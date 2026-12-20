@@ -8,11 +8,12 @@ use quote::ToTokens;
 use syn::ext::IdentExt;
 
 use super::{Binding, Inferred, Site};
+use crate::diagnostics::place;
 use crate::{Handle, Layout, NodeInput, Role, Sub};
 
 /// The first way `site` makes another type than `head`, the earlier site of its `let`, naming both; `None` where
 /// they make one.
-pub(super) fn difference(head: &Site, site: &Site) -> Option<String> {
+pub(super) fn difference(file: &str, head: &Site, site: &Site) -> Option<String> {
     let name: &str = site.named.as_deref().unwrap_or("this type");
     let why: String = if head.sub_graph != site.sub_graph {
         let made = |site: &Site| -> &str { if site.sub_graph { "a sub-graph" } else { "a node" } };
@@ -30,9 +31,9 @@ pub(super) fn difference(head: &Site, site: &Site) -> Option<String> {
         _ => ("the values one `let` may take", "make them alike, or bind them by `let`s that name two types"),
     };
     Some(format!(
-        "`{name}` names the `node!`s at line {}, column {} and at line {}, column {}, {values}, which make one type, \
-         but they differ: {why}; {fix}",
-        h.line, h.column, s.line, s.column
+        "`{name}` names the `node!`s at {} and at {}, {values}, which make one type, but they differ: {why}; {fix}",
+        place(file, h),
+        place(file, s)
     ))
 }
 

@@ -9,11 +9,60 @@ use syn::visit::{self, Visit};
 use syn::{Ident, Visibility};
 
 use lithia_ecosystem::View;
+use lithia_parsing::diagnostics::{self, Speaker};
 use lithia_parsing::names::{VIEWS, module_name, nested_name, trait_name, view_name};
-use lithia_parsing::{Layout, Local, LocalKind, Site, Sub, built_together};
+use lithia_parsing::{
+    Collision, Declaration, FileSites, Layout, Local, LocalKind, Named, Naming, Position, Rival, Site, Sub,
+    built_together,
+};
 
 use super::Defined;
 use super::define::{has_graphs, view_what};
+
+/// Why `types!()` refuses a name or node path a named site of `owner`'s file takes that something took before it:
+/// an earlier site, or an item or import of the module (spec §4.3, §4.6).
+pub(super) fn collision_refusal(collision: &Collision, owner: &FileSites) -> String {
+    let Collision { name, site, rival }: &Collision = collision;
+    let at: String = owner.place(*site);
+    let speaker: Speaker<'_> = Speaker::Types(&at);
+    // What names the type at a site, `Pos` or the view or trait taken itself.
+    let by = |position: Position| -> &str { owner.named_at(position).unwrap_or(name) };
+    let alike = |position: Position| -> bool { owner.named_at(position) == Some(name.as_str()) };
+    match rival {
+        Rival::Site(earlier) if alike(*earlier) && alike(*site) => {
+            diagnostics::named_twice(speaker, name, &owner.place(*earlier))
+        }
+        Rival::Site(earlier) => diagnostics::generated_twice(
+            speaker,
+            name,
+            owner.namer_at(*site),
+            by(*site),
+            &owner.place(*earlier),
+            owner.namer_at(*earlier),
+            by(*earlier),
+        ),
+        Rival::Item(item) | Rival::Import(item) => {
+            // The module's own alias or import of the site's name says what it is and how to mend it (spec §4.6).
+            let named: Option<Named> =
+                owner.locate(site.line, site.column).ok().and_then(|found: Site| Naming::of(owner, &found).named);
+            if let Some(message) = named.as_ref().and_then(|named: &Named| diagnostics::declared_here(named, speaker)) {
+                return message;
+            }
+            let verb: &str = if matches!(rival, Rival::Item(_)) { "declares" } else { "imports" };
+            let declaration: Option<Declaration> = owner.declaration_at(*item);
+            diagnostics::generated_beside(
+                speaker,
+                name,
+                owner.namer_at(*site),
+                by(*site),
+                verb,
+                declaration.as_ref(),
+                &owner.place(*item),
+            )
+        }
+        Rival::Path(earlier) => diagnostics::path_twice(speaker, name, &owner.place(*earlier)),
+    }
+}
 
 /// Each of `names`, which one site defines, that coincides with another of them or one `defined` before.
 pub(super) fn coinciding(names: &[Defined], defined: &[Defined]) -> Vec<String> {

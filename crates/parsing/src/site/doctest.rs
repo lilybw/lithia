@@ -46,7 +46,8 @@ pub(crate) fn in_doctest(
     // rustdoc's lines count from its own text; the file's line is near the offset it gives plus that line.
     let near: usize = offset.saturating_add_unsigned(line).max(1).unsigned_abs();
     let code: Code = Code::around(&source, near).ok_or(NotFound::NoCall)?;
-    let sites: FileSites = FileSites::parse(&code.text).map_err(|why: NotFound| match why {
+    let shown: String = crate::diagnostics::shown_file(file);
+    let sites: FileSites = FileSites::parse_file(&code.text, &shown).map_err(|why: NotFound| match why {
         NotFound::Unparsed { message, at } => NotFound::Unparsed { message, at: code.in_file(&source, at) },
         other => other,
     })?;

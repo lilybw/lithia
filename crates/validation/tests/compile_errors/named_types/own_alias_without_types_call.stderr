@@ -1,4 +1,4 @@
-error: `Counter` is this module's own type alias of `DerivedNode<u64>`, at line 15, column 6, and the return type of the function whose value is this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Counter`, as `-> DerivedNode<u64>`, or remove the alias and add `lithia::types!();` among this module's items, which defines `Counter`
+error: `Counter` is this module's own type alias of `DerivedNode<u64>`, at $DIR/tests/compile_errors/named_types/own_alias_without_types_call.rs:15:6, and the return type of the function whose value is this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Counter`, as `-> DerivedNode<u64>`, or remove the alias and add `lithia::types!();` among this module's items, which defines `Counter`
   --> tests/compile_errors/named_types/own_alias_without_types_call.rs:18:5
    |
 18 |     node!(|n| -> u64 { *n.get() * 2 })
@@ -6,7 +6,7 @@ error: `Counter` is this module's own type alias of `DerivedNode<u64>`, at line 
    |
    = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error: `Shared` is a name this module imports, `aliases::Shared`, at line 13, column 14, and the return type of the function whose value is this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Shared`, as `-> DerivedNode<u64>`, or give the `node!` a name of its own and add `lithia::types!();` among this module's items, which defines its type
+error: `Shared` is a name this module imports, `aliases::Shared`, at $DIR/tests/compile_errors/named_types/own_alias_without_types_call.rs:13:14, and the return type of the function whose value is this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Shared`, as `-> DerivedNode<u64>`, or give the `node!` a name of its own and add `lithia::types!();` among this module's items, which defines its type
   --> tests/compile_errors/named_types/own_alias_without_types_call.rs:22:5
    |
 22 |     node!(|n| -> u64 { *n.get() + 1 })

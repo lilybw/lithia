@@ -11,7 +11,9 @@ use syn::{Ident, Type, Visibility};
 use lithia_parsing::FileSites;
 
 use super::define::{rebased, rebased_vis};
-use super::{IN_ITEM, NO_FILE, expand, of_sites};
+use lithia_parsing::diagnostics::{IN_ITEM, NO_FILE};
+
+use super::{expand, of_sites};
 use crate::carried::{self, Carried};
 
 /// The messages of the `compile_error!`s in `tokens`, in order.
@@ -37,7 +39,7 @@ fn errors_of(source: &str) -> Vec<String> {
 
 /// What the `nth` `lithia::types!` call of `source` defines, as if its file were `src/a.rs`.
 fn expanded_at(source: &str, nth: usize) -> TokenStream {
-    let sites: FileSites = FileSites::parse(source).expect("the file parses");
+    let sites: FileSites = FileSites::parse_file(source, "src/a.rs").expect("the file parses");
     let (line, column): (usize, usize) = source
         .lines()
         .enumerate()
@@ -46,12 +48,12 @@ fn expanded_at(source: &str, nth: usize) -> TokenStream {
         })
         .nth(nth)
         .expect("a call");
-    of_sites(&sites, &[], "src/a.rs", line, column, &Carried::default())
+    of_sites(&sites, &[], line, column, &Carried::default())
 }
 
 #[test]
 fn without_a_file_types_defines_nothing_and_says_how_rust_analyzer_gives_one() {
-    let expanded: TokenStream = expand(TokenStream::new(), None, "src/lib.rs", 1, 1, &Carried::default());
+    let expanded: TokenStream = expand(TokenStream::new(), None, 1, 1, &Carried::default());
     assert_eq!(errors(expanded.clone()), [NO_FILE]);
     assert!(!expanded.to_string().contains("struct"));
     assert!(NO_FILE.contains("RUST_ANALYZER_USE_POSTCARD=1") && !NO_FILE.contains("toolchain"));
@@ -61,19 +63,14 @@ fn without_a_file_types_defines_nothing_and_says_how_rust_analyzer_gives_one() {
 fn a_file_not_read_or_a_call_not_found_is_an_error_and_input_is_refused() {
     let absent: std::path::PathBuf =
         std::env::temp_dir().join(format!("lithia-types-absent-{}.rs", std::process::id()));
-    assert_eq!(
-        errors(expand(TokenStream::new(), Some(&absent), "src/x.rs", 1, 1, &Carried::default())),
-        ["lithia::types!() could not read its file, src/x.rs"]
-    );
-    let sites: FileSites = FileSites::parse("fn main() {}\n").expect("the file parses");
+    let unread: String = format!("lithia::types!() could not read its file, {}", absent.display());
+    assert_eq!(errors(expand(TokenStream::new(), Some(&absent), 1, 1, &Carried::default())), [unread.as_str()]);
+    let sites: FileSites = FileSites::parse_file("fn main() {}\n", "src/x.rs").expect("the file parses");
     let none: Carried = Carried::default();
-    assert!(errors(of_sites(&sites, &[], "src/x.rs", 1, 1, &none))[0].contains("is not where its file has it"));
+    assert!(errors(of_sites(&sites, &[], 1, 1, &none))[0].contains("is not where its file has it"));
     // Input that is no attributes is refused, and the file is still read.
     let input: TokenStream = quote!(Pos);
-    assert_eq!(
-        errors(expand(input, Some(&absent), "src/x.rs", 1, 1, &none)),
-        [carried::NOT_ATTRIBUTES, "lithia::types!() could not read its file, src/x.rs"]
-    );
+    assert_eq!(errors(expand(input, Some(&absent), 1, 1, &none)), [carried::NOT_ATTRIBUTES, unread.as_str()]);
 }
 
 #[test]
@@ -83,13 +80,15 @@ fn a_file_syn_cannot_read_is_reported_with_syns_reason_and_its_place() {
         std::env::temp_dir().join(format!("lithia-types-unread-{}.rs", std::process::id()));
     std::fs::write(&unread, "lithia::types!();\n\nfn f(x: u8) {\n    match x { (y if y > 0) | 0 => {} }\n}\n")
         .expect("written");
-    let reported: Vec<String> =
-        errors(expand(TokenStream::new(), Some(&unread), "src/x.rs", 1, 1, &Carried::default()));
+    let reported: Vec<String> = errors(expand(TokenStream::new(), Some(&unread), 1, 1, &Carried::default()));
     let _: std::io::Result<()> = std::fs::remove_file(&unread);
+    let shown: String = unread.display().to_string();
     assert_eq!(
         reported,
-        ["lithia::types!() could not parse its file, src/x.rs, to find the sub-graphs it names: at src/x.rs:4:18, \
-          expected `,`"]
+        [format!(
+            "lithia::types!() could not parse its file, {shown}, to find the sub-graphs it names: at {shown}:4:18, \
+             expected `,`"
+        )]
     );
 }
 
@@ -492,7 +491,7 @@ fn attributes_go_on_the_views_they_name_and_the_ecosystems_on_its_view_and_no_al
     let given: TokenStream = quote! {
         #[derive(Debug)] #[non_exhaustive], Dto: #[derive(PartialEq, Default)], Setter: #[doc(hidden)]
     };
-    let expanded: TokenStream = expand(given, Some(&file), "src/a.rs", 1, 1, &carried::ecosystem(&found));
+    let expanded: TokenStream = expand(given, Some(&file), 1, 1, &carried::ecosystem(&found));
     let _ = std::fs::remove_file(&file);
     let defined: String = expanded.to_string().replace(' ', "");
     // Each view's structs, nested ones too, carry its attributes after their own, in the order given.

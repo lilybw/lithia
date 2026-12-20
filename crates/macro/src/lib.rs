@@ -50,7 +50,7 @@ fn call_naming(tokens: &str, leaf: bool) -> Result<lithia_parsing::Naming, lithi
 pub fn types(input: TokenStream) -> TokenStream {
     let call: proc_macro::Span = proc_macro::Span::call_site();
     let file: Option<std::path::PathBuf> = call.local_file();
-    types::expand(input.into(), file.as_deref(), &call.file(), call.line(), call.column(), &carried::compiled()).into()
+    types::expand(input.into(), file.as_deref(), call.line(), call.column(), &carried::compiled()).into()
 }
 
 /// Runs `async fn main` under tokio's attribute, given or `tokio::main`, as a lithia task whose polls form batches.

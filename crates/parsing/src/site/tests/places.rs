@@ -8,6 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::diagnostics::{self, Speaker};
 use crate::site::doctest::{Call, in_doctest};
 use crate::site::include::includer_in;
 use crate::site::{Binding, FileSites, LocalKind, Mismatch, Naming, NotFound, Position, Site, included, locate};
@@ -125,7 +126,7 @@ fn the_calls_of_one_named_let_that_differ_name_both_and_the_first_difference() {
         let message: String = file.differs(later).expect("they differ");
         let head: Position = later.shared.expect("shared");
         let both: String = format!(
-            "`P` names the `node!`s at line 3, column {} and at line 3, column {}, the values one `let` may take, \
+            "`P` names the `node!`s at 3:{} and at 3:{}, the values one `let` may take, \
              which make one type, but they differ: ",
             head.column, later.position.column
         );
@@ -253,7 +254,7 @@ fn a_functions_values_that_differ_or_share_a_name_with_a_let_are_refused() {
     let later: Site = file.locate(at[1].line, at[1].column).expect("a site");
     let message: Option<String> = file.differs(&later);
     let expected: String = format!(
-        "`P` names the `node!`s at line 3, column {} and at line 4, column 5, the values one function may return, \
+        "`P` names the `node!`s at 3:{} and at 4:5, the values one function may return, \
          which make one type, but they differ: the field `w` holds `u32` in one and `u64` in the other; make them \
          alike",
         at[0].column
@@ -286,19 +287,18 @@ fn a_name_its_module_declares_or_imports_says_what_it_is_and_how_to_mend_it() {
                       node!(|n| -> u64 { 1 }) }\nfn bar() { let bar: Bar = node!(5u32); }\nfn spot() -> Spot { \
                       node!(a: 1u8) }\n";
     let told = |source: &str| -> Vec<Option<String>> {
-        let file: FileSites = FileSites::parse(source).expect("parses");
-        let place = |p: Position| -> String { format!("line {}, column {}", p.line, p.column) };
+        let file: FileSites = FileSites::parse_file(source, "src/a.rs").expect("parses");
         file.sites()
             .iter()
             .filter(|site: &&Site| site.named.is_some())
             .map(|site: &Site| {
                 Naming::of(&file, site)
                     .named
-                    .and_then(|named: crate::site::Named| named.declared_here("this `node!`", &place))
+                    .and_then(|named: crate::site::Named| diagnostics::declared_here(&named, Speaker::Node))
             })
             .collect()
     };
-    let alias: &str = "`Counter` is this module's own type alias of `DerivedNode<u64>`, at line 2, column 6, and the \
+    let alias: &str = "`Counter` is this module's own type alias of `DerivedNode<u64>`, at src/a.rs:2:6, and the \
                        return type of the function whose value is this `node!` names it: lithia defines the types of \
                        nodes itself, so write the handle in place of `Counter`, as `-> DerivedNode<u64>`, or remove \
                        the alias";
@@ -307,20 +307,20 @@ fn a_name_its_module_declares_or_imports_says_what_it_is_and_how_to_mend_it() {
         found[0].as_deref(),
         Some(&*format!("{alias} and add `lithia::types!();` among this module's items, which defines `Counter`"))
     );
-    let bar: &str = "`Bar` is a name this module imports, `other::Bar`, at line 1, column 13, and the `let` of this \
+    let bar: &str = "`Bar` is a name this module imports, `other::Bar`, at src/a.rs:1:13, and the `let` of this \
                      `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Bar`, \
                      as `let bar: SourceNode<u32> = …`, or give the `node!` a name of its own";
     assert_eq!(
         found[1].as_deref().and_then(|told: &str| told.strip_prefix(bar)),
         Some(" and add `lithia::types!();` among this module's items, which defines its type")
     );
-    let spot: &str = "`Spot` is a name this module imports, `other::Point as Spot`, at line 1, column 27, and the return \
+    let spot: &str = "`Spot` is a name this module imports, `other::Point as Spot`, at src/a.rs:1:27, and the return \
                       type of the function whose value is this `node!` names it: lithia defines a sub-graph's type only \
                       where its `node!` names it, so make `Spot` by the `node!` that names it and call that";
     assert!(found[2].as_deref().is_some_and(|told: &str| told.starts_with(spot)), "{found:?}");
     // With `types!()` in the module, removing the alias is enough.
     let found: Vec<Option<String>> = told(&format!("lithia::types!();\n{body}"));
-    let alias: String = alias.replace("line 2", "line 3");
+    let alias: String = alias.replace("src/a.rs:2:6", "src/a.rs:3:6");
     assert_eq!(found[0].as_deref(), Some(&*format!("{alias}, and `lithia::types!()` defines `Counter`")));
     // A name no item or import of the module takes says nothing here.
     assert_eq!(told("fn f() -> Free { node!(1u8) }\n"), [None]);

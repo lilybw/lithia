@@ -92,7 +92,7 @@ pub struct Includer {
 impl Includer {
     /// Where its `include!` stands, as a message shows it: `file:line:column`.
     pub fn place(&self) -> String {
-        format!("{}:{}:{}", self.file.display(), self.position.line, self.position.column)
+        crate::diagnostics::place(&self.file.display().to_string(), self.position)
     }
 }
 

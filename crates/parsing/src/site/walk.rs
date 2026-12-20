@@ -55,9 +55,9 @@ impl Drop for Fallback {
 }
 
 /// Reads the sites of `source`; every token is dropped before the fallback is released.
-pub(super) fn read(source: &str) -> Result<FileSites, NotFound> {
+pub(super) fn read(source: &str, file: &str) -> Result<FileSites, NotFound> {
     let _fallback: Fallback = Fallback::force();
-    let sites: Result<FileSites, NotFound> = walk(source);
+    let sites: Result<FileSites, NotFound> = walk(source, file);
     // The sites are owned data, so the lexer's record of this thread's text can go: a long-lived
     // process, rust-analyzer's macro server, would otherwise keep every file it ever read. Forced
     // onto the fallback, proc-macro2 does not take this for a procedural macro's thread.
@@ -84,7 +84,7 @@ pub(super) fn has_main(text: &str) -> bool {
     found
 }
 
-fn walk(source: &str) -> Result<FileSites, NotFound> {
+fn walk(source: &str, file_name: &str) -> Result<FileSites, NotFound> {
     // syn's reason is kept, which `types!()` shows: a file rustc reads and syn does not names every call by its
     // position (spec §4.3).
     let unparsed = |error: syn::Error| -> NotFound {
@@ -107,6 +107,7 @@ fn walk(source: &str) -> Result<FileSites, NotFound> {
     let mut regions: Scopes = regions;
     regions.index();
     let mut sites: FileSites = FileSites {
+        file: file_name.to_owned(),
         sites,
         by_position,
         calls,

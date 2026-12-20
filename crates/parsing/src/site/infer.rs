@@ -16,6 +16,7 @@ use syn::{Expr, Lit, Type};
 use super::bindings::{self, Bound, BoundBy, DEPTH, Init, NodeShape, Resolution, Via};
 use super::walk::type_text;
 use super::{Binding, FileSites, Position};
+use crate::diagnostics::place;
 use crate::syntax::{spell, ungroup_all, unparen_all};
 use crate::{FieldSpec, Form, Hosted, NodeInput, Role, handle_type, role_of};
 
@@ -82,15 +83,16 @@ enum Fix {
     Whole(String),
 }
 
-/// A binding as a reason names it: "`d`, at line 4, column 9,".
+/// A binding as a reason names it, in the file `file`: "`d`, at src/lib.rs:4:9,".
 struct Subject<'a> {
     name: &'a str,
     position: Position,
+    file: &'a str,
 }
 
 impl fmt::Display for Subject<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "`{}`, at line {}, column {},", self.name, self.position.line, self.position.column)
+        write!(f, "`{}`, at {},", self.name, place(self.file, self.position))
     }
 }
 
@@ -183,8 +185,11 @@ impl Reader<'_> {
         };
         // A named type written at the field, `m: Size = …` or `m: other::Size = …`, is what it holds (spec §4.3).
         if let Some(written) = &field.ty
-            && let Some(named) =
-                self.named_type(written, &Subject { name: &name, position: bindings::start(field.name.span()) }, 0)
+            && let Some(named) = self.named_type(
+                written,
+                &Subject { name: &name, position: bindings::start(field.name.span()), file: self.sites.file() },
+                0,
+            )
         {
             let found: Option<Inferred> = match named {
                 Says::Node(handle, Ok(ty)) => Some(inferred(handle, Some(ty), None)),
@@ -213,9 +218,9 @@ impl Reader<'_> {
         match (written, says) {
             (written, Says::Unnamed(bound, at)) => {
                 let message: String = format!(
-                    "the field `{name}` holds `{value}`, the sub-graph at line {}, column {}, whose type has no \
-                     name; name it by its `let`, as `let {bound}: Name = node!(…)`",
-                    at.line, at.column
+                    "the field `{name}` holds `{value}`, the sub-graph at {}, whose type has no name; name it by its \
+                     `let`, as `let {bound}: Name = node!(…)`",
+                    self.sites.place(at)
                 );
                 inferred(Handle::Source, written, Some(message))
             }
@@ -304,9 +309,9 @@ impl Reader<'_> {
                     };
                     match says {
                         Says::Unnamed(bound, at) => format!(
-                            "{spelled} is the sub-graph at line {}, column {}, whose type has no name for `{name}` \
-                             to name; name it by its `let`, as `let {bound}: Name = node!(…)`",
-                            at.line, at.column
+                            "{spelled} is the sub-graph at {}, whose type has no name for `{name}` to name; name it \
+                             by its `let`, as `let {bound}: Name = node!(…)`",
+                            self.sites.place(at)
                         ),
                         Says::Node(_, Err(Some(why)))
                         | Says::Value(Err(Some(why)))
@@ -410,7 +415,9 @@ impl Reader<'_> {
             Resolution::Unbound => {
                 Says::Unsaid(format!("no `let`, parameter or field before it binds `{name}` in its item"), Fix::Handle)
             }
-            Resolution::Bound(bound) => self.bound(&Subject { name, position: bound.position }, &bound, depth),
+            Resolution::Bound(bound) => {
+                self.bound(&Subject { name, position: bound.position, file: self.sites.file() }, &bound, depth)
+            }
         }
     }
 
@@ -506,7 +513,7 @@ impl Reader<'_> {
         })?;
         let input: NodeInput =
             self.streams.get(&site.position).and_then(|s: &TokenStream| syn::parse2(s.clone()).ok())?;
-        let leaf: Subject<'_> = Subject { name, position: site.position };
+        let leaf: Subject<'_> = Subject { name, position: site.position, file: self.sites.file() };
         Some(match self.shape(&bindings::shape(&input), Some(&leaf), depth + 1, true) {
             Says::Node(handle, found) => Says::Node(handle, found),
             Says::Value(found) => Says::Node(Handle::Source, found),

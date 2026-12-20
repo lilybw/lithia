@@ -164,7 +164,7 @@ impl fmt::Display for NotFound {
         match self {
             NotFound::Unread => f.write_str("the file could not be read"),
             NotFound::Unparsed { message, at } => {
-                write!(f, "the file does not parse at line {}, column {}: {message}", at.line, at.column)
+                write!(f, "the file does not parse at {}: {message}", crate::diagnostics::place("", *at))
             }
             NotFound::NoCall => f.write_str("no call of the macro starts at the position"),
         }
@@ -217,6 +217,8 @@ struct InMacro {
 /// The sites of one file and its `types!()` calls, as owned data.
 #[derive(Debug)]
 pub struct FileSites {
+    /// The file as messages show it, `src/lib.rs`; empty for a source read without one.
+    file: String,
     sites: Vec<Site>,
     /// Each site's index in `sites`, by where its call starts.
     by_position: HashMap<Position, usize>,
@@ -235,7 +237,22 @@ impl FileSites {
     /// Reads the sites of `source`, the text of a whole file. Spans proc-macro2's fallback made on
     /// this thread before the call are invalid after it, as its lexer's data is released.
     pub fn parse(source: &str) -> Result<FileSites, NotFound> {
-        walk::read(source)
+        walk::read(source, "")
+    }
+
+    /// `parse` of the text of `file`, as messages show it, which places in its messages name (spec §4.6).
+    pub fn parse_file(source: &str, file: &str) -> Result<FileSites, NotFound> {
+        walk::read(source, file)
+    }
+
+    /// The file as messages show it, `src/lib.rs`; empty for a source read without one.
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+
+    /// A place in the file, as messages show it: `file:line:column` (spec §4.6).
+    pub fn place(&self, at: Position) -> String {
+        crate::diagnostics::place(&self.file, at)
     }
 
     /// Every site of the file, in the order they are written.
@@ -332,7 +349,7 @@ impl FileSites {
     /// first difference, naming both sites; `None` where they agree or `site` shares no `let` (spec §4.3).
     pub fn differs(&self, site: &Site) -> Option<String> {
         let head: &Site = self.site_at(site.shared?)?;
-        alike::difference(head, site)
+        alike::difference(&self.file, head, site)
     }
 
     /// The type a `macro_rules!` body names at `line` and `column`, where it writes a `node!` under a `let` that

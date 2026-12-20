@@ -13,33 +13,14 @@ use syn::parse::{Parse, ParseBuffer, ParseStream, discouraged::Speculative};
 use syn::punctuated::Punctuated;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type, Visibility};
 
+use crate::diagnostics;
 use crate::input::assign_ahead;
 use crate::syntax::combine;
 
-/// The message for a parameter that is neither a plain identifier nor an output's path, nor a node's state or error.
-pub const PARAM: &str = "dependencies are named by plain identifiers, outputs' paths, and a node's \
-                         `.node.state()` or `.node.error()`, each once";
-
-/// The message for a dependency on a handle's `node` itself, `|b.node|`.
-const NODE_ITSELF: &str = "a handle's `node` is the node itself: depend on the handle for its value, or on \
-                           `.node.state()` or `.node.error()` after it for its state or its error";
-
-/// The message for a visibility on what is no field or output: a dependency or an option.
-pub const NO_VISIBILITY: &str = "only fields and outputs take a visibility";
-
-/// The message for a field or an output named `node`, which every handle reserves for its node (spec §3.3, §4.6);
-/// `what` is `"field"` or `"output"`. `reserved_name("field")` ends "rename this field".
-pub fn reserved_name(what: &str) -> String {
-    format!("lithia reserves `node` for access to a node's state, error and value: rename this {what}")
-}
-
 /// An error at `name` if it is `node` or `r#node`, which `what`, a field or an output, may not be named.
 fn refuse_reserved(name: &Ident, what: &str) -> Option<syn::Error> {
-    (name.unraw() == "node").then(|| syn::Error::new_spanned(name, reserved_name(what)))
+    (name.unraw() == "node").then(|| syn::Error::new_spanned(name, diagnostics::reserved_name(what)))
 }
-
-/// The message for a type on a dependency on an output, `|b.c: T|`.
-const TYPED_PATH: &str = "a dependency on an output takes no type; it has the output's";
 
 /// What a dependency path reads of the node it names, after `.node`: its state or its error (spec §3.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,7 +209,7 @@ fn output_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
 pub(crate) fn no_visibility(input: ParseStream<'_>) -> syn::Result<()> {
     match input.parse::<Visibility>()? {
         Visibility::Inherited => Ok(()),
-        vis => Err(syn::Error::new_spanned(vis, NO_VISIBILITY)),
+        vis => Err(syn::Error::new_spanned(vis, diagnostics::NO_VISIBILITY)),
     }
 }
 
@@ -271,7 +252,7 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
         }
         let start: Span = input.span();
         let ahead: ParseBuffer<'_> = input.fork();
-        let mut message: &str = PARAM;
+        let mut message: &str = diagnostics::PARAM;
         let parsed: Option<()> = (|| -> Option<()> {
             let input: &ParseBuffer<'_> = &ahead;
             if !input.peek(Ident) {
@@ -286,7 +267,7 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
                     let named: Ident = input.parse().ok()?;
                     part = node_part(input);
                     if named == "node" && part.is_none() {
-                        message = NODE_ITSELF;
+                        message = diagnostics::NODE_ITSELF;
                         return None;
                     }
                     field = Some(named);
@@ -301,7 +282,7 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
                     None
                 };
                 if input.peek(Token![:]) && !input.peek(Token![::]) {
-                    message = TYPED_PATH;
+                    message = diagnostics::TYPED_PATH;
                     return None;
                 }
                 let path: DepPath = DepPath { base, field, part, rename };
@@ -367,7 +348,7 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
         let content: ParseBuffer<'_>;
         syn::braced!(content in ahead);
         if struct_like(&content) {
-            return Err(syn::Error::new_spanned(&name, struct_literal(host.is_some())));
+            return Err(syn::Error::new_spanned(&name, diagnostics::struct_literal(host.is_some())));
         }
         let name: Ident = input.parse()?;
         if let Some(error) = refuse_reserved(&name, "output") {
@@ -389,13 +370,13 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
         // After the node's own type a block comes, as after `-> T`: an expression there may read
         // as more of the type, `T <a as B>::c()`, so it is refused rather than guessed.
         if !input.peek(syn::token::Brace) {
-            return Err(input.error(HOST_BODY));
+            return Err(input.error(diagnostics::HOST_BODY));
         }
         let ahead: ParseBuffer<'_> = input.fork();
         let content: ParseBuffer<'_>;
         syn::braced!(content in ahead);
         if struct_like(&content) {
-            return Err(input.error(struct_literal(true)));
+            return Err(input.error(diagnostics::struct_literal(true)));
         }
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
     } else {
@@ -419,19 +400,6 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
     let closure: ExprClosure = syn::parse2(quote!(#asyncness #capture #open #(#bindings),* #close #output #body))?;
     let plain: Vec<String> = plain.iter().map(|(ident, _): &(Ident, Option<Type>)| ident.to_string()).collect();
     Ok(Derived { closure, paths, plain, outputs, host })
-}
-
-/// The message for what follows the node's own type and is neither outputs and a block nor a block.
-const HOST_BODY: &str =
-    "after the node's own type come its outputs and a block, or a block: `|x|: T (a, b) { … }`, `|x|: T { … }`";
-
-/// The message for a struct literal written as a body; `typed` after the node's own type.
-fn struct_literal(typed: bool) -> &'static str {
-    if typed {
-        "a struct literal returned from a body is written in its block: `|x|: T { Name { … } }`"
-    } else {
-        "a struct literal returned from a body is written in parentheses: `|x| (name { … })`"
-    }
 }
 
 /// The node's own type after its parameters, `|x|: T`, if one is written (spec §3.7); `|x| ::f()` is a body.

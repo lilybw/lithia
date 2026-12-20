@@ -40,6 +40,7 @@ pub(crate) fn schema_attributes() -> Vec<lithia_ecosystem::Attribute> {
 pub(crate) fn named_naming(_: &str, _: bool) -> Result<Naming, Mismatch> {
     let named: Named = Named {
         name: "Pos".to_owned(),
+        file: "src/a.rs".to_owned(),
         declared: true,
         missing: Missing::Module,
         taken: None,

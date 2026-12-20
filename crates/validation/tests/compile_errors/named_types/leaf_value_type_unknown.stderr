@@ -22,7 +22,7 @@ error: this async block does not say the type of `Fetched`'s value; give it an `
 20 |     let fetched: Fetched = node!(async { 7u8 });
    |                                  ^^^^^
 
-error: `made` does not say the type of `Bound`'s value: `made`, at line 21, column 9, is bound to a value lithia does not read; write its type where `made` is bound, as `let made: u32 = …` for a value or `let made: DerivedNode<u32> = …` for a node
+error: `made` does not say the type of `Bound`'s value: `made`, at $DIR/tests/compile_errors/named_types/leaf_value_type_unknown.rs:21:9, is bound to a value lithia does not read; write its type where `made` is bound, as `let made: u32 = …` for a value or `let made: DerivedNode<u32> = …` for a node
   --> tests/compile_errors/named_types/leaf_value_type_unknown.rs:22:30
    |
 22 |     let bound: Bound = node!(made);

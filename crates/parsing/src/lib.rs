@@ -15,7 +15,7 @@ pub mod names;
 mod site;
 pub mod syntax;
 
-pub use hosted::{DepPart, DepPath, FieldSpec, Hosted, NO_VISIBILITY, OutputSpec, PARAM, reserved_name};
+pub use hosted::{DepPart, DepPath, FieldSpec, Hosted, OutputSpec};
 pub use input::{Form, HIDDEN_OPTIONS, NodeInput, OptionArg, is_internal};
 pub use layout::{Layout, Role, Sub, handle_type, role_of, with_option, with_type};
 pub use macros::{is_node_macro, node_call_at};

@@ -81,9 +81,9 @@ const ERRORS: &[(&str, &str, &str)] = &[
         "|b.c, b.c| *b.c.get()",
         "dependencies are named by plain identifiers, outputs' paths, and a node's ",
     ),
-    ("a visibility on a dependency", "|pub n| *n.get()", lithia_parsing::NO_VISIBILITY),
-    ("a visibility on an option", "0, { pub no_equals }", lithia_parsing::NO_VISIBILITY),
-    ("a visibility on an output's option", "(a { pub init: 0 }) { }", lithia_parsing::NO_VISIBILITY),
+    ("a visibility on a dependency", "|pub n| *n.get()", lithia_parsing::diagnostics::NO_VISIBILITY),
+    ("a visibility on an option", "0, { pub no_equals }", lithia_parsing::diagnostics::NO_VISIBILITY),
+    ("a visibility on an output's option", "(a { pub init: 0 }) { }", lithia_parsing::diagnostics::NO_VISIBILITY),
     ("a type on an output dependency", "|b.c: u32| *b.c.get()", "a dependency on an output takes no type"),
     ("an output's type missing", "|n| (low: 2) { emit { low: 1 } }", "expected the output's type after `:`"),
     ("an expression after the own type", "|n|: u32 *n.get()", "after the node's own type come its outputs and a block"),
@@ -231,6 +231,7 @@ fn a_named_site_says_whether_its_let_or_its_functions_return_type_names_it() {
         };
         let named: lithia_parsing::Named = lithia_parsing::Named {
             name: "PosDto".to_owned(),
+            file: "src/a.rs".to_owned(),
             declared: true,
             missing: lithia_parsing::Missing::Module,
             taken: Some(taken),
@@ -244,6 +245,6 @@ fn a_named_site_says_whether_its_let_or_its_functions_return_type_names_it() {
     }
     let refused: String = expanded("x: u32 = 1", returned).expect_err("refused");
     let message: &str = "lithia generates the type `PosDto` for this `node!`, whose function's return type names it, \
-                         and for the `node!` at line 4, column 9 of this file, whose `let` names `Pos`";
+                         and for the `node!` at src/a.rs:4:9, whose `let` names `Pos`";
     assert!(refused.contains(message), "{refused}");
 }

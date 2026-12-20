@@ -9,11 +9,10 @@ use quote::{ToTokens, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Expr, ExprAsync, Ident, Pat, Token};
 
+use lithia_parsing::diagnostics::{self, Speaker};
 use lithia_parsing::names::{TYPES_MODULE, type_ident};
 use lithia_parsing::syntax::combine;
-use lithia_parsing::{
-    Declaration, Form, Inferred, Layout, Mismatch, Missing, Named, Naming, NodeInput, Position, Rival, Role, Sub, Taken,
-};
+use lithia_parsing::{Form, Inferred, Layout, Mismatch, Named, Naming, NodeInput, Position, Rival, Role, Sub, Taken};
 
 use super::options::Resolved;
 use super::{Ecosystem, NameOf};
@@ -72,100 +71,57 @@ impl Target {
     }
 }
 
-/// The message for a named site whose module does not call `types!()`, after the name and what it names.
-const NO_TYPES: &str =
-    "type, which `lithia::types!()` defines for its module; add `lithia::types!();` among this module's items";
-
-/// Why a named site's tokens are not its file's: a macro rewrote them, or a `macro_rules!` body writes the call.
-fn mismatch(Mismatch { name, in_macro, returned }: Mismatch, what: &str) -> String {
-    match in_macro {
-        Some(rules) => format!(
-            "`{name}` cannot name this {what}: it stands in the body of `macro_rules! {rules}`, which \
-             `lithia::types!()` does not read; write the `let` that names the type, and its `node!`, where the macro \
-             is called, among its input, or leave the `let` unannotated"
-        ),
-        // A function's value has no `let` to leave unannotated.
-        None => format!(
-            "`{name}` cannot name this {what}: its tokens are not those its file has here, as where a macro around \
-             the call rewrites them, so `lithia::types!()` cannot define its type; write the call where no macro \
-             rewrites it{}",
-            if returned { "" } else { ", or leave its `let` unannotated" }
-        ),
-    }
-}
-
 /// Why `node!` refuses a named site, from what its file says: no `types!()`, or what takes its name or node path
 /// before it (spec §4.3, §4.6); `what` is "sub-graph" or "node".
 fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
-    let Named { name, declared, taken, missing, differs, namer, handle, .. }: &Named = named;
+    let Named { name, file, declared, taken, differs, namer, handle, .. }: &Named = named;
     // The module's own alias or import of the name says what it is and how to mend it (spec §4.6).
-    let place = |p: Position| -> String { format!("line {}, column {}", p.line, p.column) };
-    if let Some(message) = named.declared_here("this `node!`", &place) {
+    if let Some(message) = diagnostics::declared_here(named, Speaker::Node) {
         return Some(message);
     }
-    // How a `let` or a return type names the type taken, `Pos` or one of its views' or trait's, for a message.
-    let names = |taken: &str, by: &str| -> String { if taken == by { "it".to_owned() } else { format!("`{by}`") } };
-    // An item is said with what it is, "the struct `Pos`"; an import as its name.
-    let kind: String = match taken.as_ref().and_then(|taken: &Taken| taken.declaration.as_ref()) {
-        Some(declaration @ (Declaration::Alias(_) | Declaration::Item(_))) => format!("{} ", declaration.what()),
-        _ => String::new(),
-    };
-    let clash = |taken: &str, verb: &str, p: &Position| -> String {
-        format!(
-            "lithia generates the type `{taken}` for this `node!`, whose {namer} names {}, and this module {verb} \
-             {kind}`{taken}` at {}; rename one of the two",
-            names(taken, name),
-            place(*p)
-        )
-    };
-    // A leaf's handle may be written in place of the name, where `types!()` is missing.
-    let or_handle: String = handle.as_ref().map_or_else(String::new, |handle: &String| {
-        format!(", or write the handle in place of `{name}`, as {}", named.in_place(handle))
-    });
-    let rival_namer: &str = taken.as_ref().map_or("", |taken: &Taken| taken.namer);
-    let taken: Option<(&str, &Rival, Option<&str>)> =
-        taken.as_ref().map(|taken: &Taken| (taken.name.as_str(), &taken.rival, taken.by.as_deref()));
-    match (declared, taken) {
-        (false, _) => Some(match missing {
-            Missing::Module => format!("`{name}` names this {what}'s {NO_TYPES}{or_handle}"),
-            // A file `include!`d into a module takes that module's types (spec §4.3).
-            Missing::Includer(place) => format!(
-                "`{name}` names this {what}'s type, which `lithia::types!()` defines for the module that includes \
-                 this file, at {place}; add `lithia::types!();` to that module"
-            ),
-            Missing::Generated => format!(
-                "`{name}` names this {what}'s type, which `lithia::types!()` defines for the module that includes \
-                 this file; add `lithia::types!();` to that module, or to this file"
-            ),
-            // Each module that includes the file takes its types from its own `types!()` (spec §4.3).
-            Missing::Includers { lacking, declaring } => format!(
-                "`{name}` names this {what}'s type, and two modules include this file: the one at {declaring}, whose \
-                 `lithia::types!()` defines it, and the one at {lacking}, which calls no `lithia::types!()`; add \
-                 `lithia::types!();` to that module"
-            ),
-        }),
-        (true, None) if differs.is_some() => differs.clone(),
-        (true, Some((taken, Rival::Item(p), _))) => Some(clash(taken, "declares", p)),
-        (true, Some((taken, Rival::Import(p), _))) => Some(clash(taken, "imports", p)),
-        (true, Some((taken, Rival::Site(p), by))) if taken == name && by == Some(taken) => Some(format!(
-            "`{name}` already names the `node!` at line {}, column {} of this file; name this one apart",
-            p.line, p.column
-        )),
-        (true, Some((taken, Rival::Site(p), by))) => Some(format!(
-            "lithia generates the type `{taken}` for this `node!`, whose {namer} names {}, and for the `node!` at line \
-             {}, column {} of this file, whose {rival_namer} names {}; name one of the two apart",
-            names(taken, name),
-            p.line,
-            p.column,
-            names(taken, by.unwrap_or(taken))
-        )),
-        (true, Some((_, Rival::Path(p), _))) => Some(format!(
-            "the sub-graph at line {}, column {} of this file takes this one's node path, `{path}`; bind one by \
-             another name",
-            p.line, p.column
-        )),
-        (true, None) => None,
+    if !declared {
+        // A leaf's handle may be written in place of the name, where `types!()` is missing.
+        let or_handle: String = handle.as_ref().map_or_else(String::new, |handle: &String| {
+            format!(", or write the handle in place of `{name}`, as {}", named.in_place(handle))
+        });
+        return Some(diagnostics::no_types(named, what, &or_handle));
     }
+    let Some(taken) = taken else { return differs.clone() };
+    let at = |p: Position| -> String { diagnostics::place(file, p) };
+    let Taken { name: taken_name, rival, by, namer: rival_namer, declaration }: &Taken = taken;
+    Some(match rival {
+        Rival::Item(p) => diagnostics::generated_beside(
+            Speaker::Node,
+            taken_name,
+            namer,
+            name,
+            "declares",
+            declaration.as_ref(),
+            &at(*p),
+        ),
+        Rival::Import(p) => diagnostics::generated_beside(
+            Speaker::Node,
+            taken_name,
+            namer,
+            name,
+            "imports",
+            declaration.as_ref(),
+            &at(*p),
+        ),
+        Rival::Site(p) if taken_name == name && by.as_deref() == Some(taken_name.as_str()) => {
+            diagnostics::named_twice(Speaker::Node, name, &at(*p))
+        }
+        Rival::Site(p) => diagnostics::generated_twice(
+            Speaker::Node,
+            taken_name,
+            namer,
+            name,
+            &at(*p),
+            rival_namer,
+            by.as_deref().unwrap_or(taken_name),
+        ),
+        Rival::Path(p) => diagnostics::path_twice(Speaker::Node, path, &at(*p)),
+    })
 }
 
 /// What the sub-graph of `input` is built as: the type its `__lithia_type` option or its site names, else a struct of
@@ -179,7 +135,7 @@ pub(super) fn target_of(
     let unit: bool = input.ty.is_none();
     let at: Span = Span::call_site();
     let read = || -> syn::Result<Naming> {
-        name(&input.tokens, false).map_err(|why: Mismatch| syn::Error::new(at, mismatch(why, "sub-graph")))
+        name(&input.tokens, false).map_err(|why: Mismatch| syn::Error::new(at, diagnostics::mismatch(why, "sub-graph")))
     };
     if let Some(path) = &resolved.named {
         // Its outer `node!` gives its name and node path with its type.
@@ -217,7 +173,7 @@ pub(super) fn leaf_naming(
     }
     let naming: Naming = match name(&input.tokens, true) {
         Ok(naming) => naming,
-        Err(why) => return Err(syn::Error::new(Span::call_site(), mismatch(why, "node"))),
+        Err(why) => return Err(syn::Error::new(Span::call_site(), diagnostics::mismatch(why, "node"))),
     };
     let Some(named) = &naming.named else { return Ok(naming) };
     // Its module defines the type, nothing else takes its name, and its value says its type.

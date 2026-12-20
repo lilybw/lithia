@@ -184,7 +184,8 @@ pub fn role_of(form: &TokenStream) -> Role {
 
 /// Whether `error` refuses a field or an output named `node`.
 fn names_node(error: &syn::Error) -> bool {
-    let refused: [String; 2] = [crate::reserved_name("field"), crate::reserved_name("output")];
+    let refused: [String; 2] =
+        [crate::diagnostics::reserved_name("field"), crate::diagnostics::reserved_name("output")];
     error.clone().into_iter().any(|one: syn::Error| refused.contains(&one.to_string()))
 }
 

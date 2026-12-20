@@ -1073,8 +1073,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N73", "A raw `r#node` compared as written, so a field or an output of that name hides every handle's `node`",
         "crates/parsing/src/hosted.rs",
-        '    (name.unraw() == "node").then(|| syn::Error::new_spanned(name, reserved_name(what)))\n',
-        '    (*name == "node").then(|| syn::Error::new_spanned(name, reserved_name(what)))\n',
+        '    (name.unraw() == "node").then(|| syn::Error::new_spanned(name, diagnostics::reserved_name(what)))\n',
+        '    (*name == "node").then(|| syn::Error::new_spanned(name, diagnostics::reserved_name(what)))\n',
         "forms", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
     ),
     Mutation(

@@ -125,8 +125,8 @@ fn outputs_fields_and_options_keep_what_was_written() {
 fn parsing_refuses_what_no_form_can_hold() {
     let cases: &[(&str, &str)] = &[
         ("|__lithia_deps| 0", "names starting with `__lithia` are node!'s own"),
-        ("|count, count| 0", lithia_parsing::PARAM),
-        ("|a.b.c| 0", lithia_parsing::PARAM),
+        ("|count, count| 0", lithia_parsing::diagnostics::PARAM),
+        ("|a.b.c| 0", lithia_parsing::diagnostics::PARAM),
         ("(a, a) { }", "output `a` is named twice"),
         ("(a { init: 0, init: 1 }) { }", "`init` is not an output's option here"),
         ("x: 0, x: 1", "field `x` is named twice"),
@@ -148,7 +148,7 @@ fn parsing_refuses_what_no_form_can_hold() {
 #[test]
 fn a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one() {
     let (field, output): (String, String) =
-        (lithia_parsing::reserved_name("field"), lithia_parsing::reserved_name("output"));
+        (lithia_parsing::diagnostics::reserved_name("field"), lithia_parsing::diagnostics::reserved_name("output"));
     let cases: &[(&str, &String)] = &[
         ("node: 1, w: 2", &field),
         ("w: 2, r#node: 3", &field),
@@ -329,10 +329,10 @@ fn a_field_is_typed_where_a_type_parses_before_a_top_level_assignment() {
 #[test]
 fn visibilities_and_types_are_refused_where_none_is_taken() {
     let cases: &[(&str, &str)] = &[
-        ("|pub n| *n.get()", lithia_parsing::NO_VISIBILITY),
-        ("|n, pub(crate) m| *n.get()", lithia_parsing::NO_VISIBILITY),
-        ("0, { pub equals: f }", lithia_parsing::NO_VISIBILITY),
-        ("(low { pub init: 0 }) { }", lithia_parsing::NO_VISIBILITY),
+        ("|pub n| *n.get()", lithia_parsing::diagnostics::NO_VISIBILITY),
+        ("|n, pub(crate) m| *n.get()", lithia_parsing::diagnostics::NO_VISIBILITY),
+        ("0, { pub equals: f }", lithia_parsing::diagnostics::NO_VISIBILITY),
+        ("(low { pub init: 0 }) { }", lithia_parsing::diagnostics::NO_VISIBILITY),
         ("|b.c: u32| 0", "a dependency on an output takes no type"),
         ("|b.c as d: u32| 0", "a dependency on an output takes no type"),
         ("|n| (x: 2) { }", "expected the output's type after `:`"),

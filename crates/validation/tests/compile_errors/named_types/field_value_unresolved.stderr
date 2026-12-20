@@ -1,4 +1,4 @@
-error: `made` does not say which node the field `y` holds: `made`, at line 17, column 9, is bound to a value lithia does not read; write its handle's type, as `y: DerivedNode<T> = made`, or for a source node its value's, `y: T = made`
+error: `made` does not say which node the field `y` holds: `made`, at $DIR/tests/compile_errors/named_types/field_value_unresolved.rs:17:9, is bound to a value lithia does not read; write its handle's type, as `y: DerivedNode<T> = made`, or for a source node its value's, `y: T = made`
   --> tests/compile_errors/named_types/field_value_unresolved.rs:18:35
    |
 18 |     let pos: Pos = node!(x: 1u32, y: made, z: nowhere);

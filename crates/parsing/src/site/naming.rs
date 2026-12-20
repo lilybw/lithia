@@ -468,6 +468,8 @@ pub struct Naming {
 pub struct Named {
     /// The type's name, `Pos`.
     pub name: String,
+    /// The site's file, as messages show it.
+    pub file: String,
     /// Whether a `types!()` defines the type: its module's, or that of the module that `include!`s its file.
     pub declared: bool,
     /// Where `types!()` is missing, where it is.
@@ -561,50 +563,6 @@ impl Named {
             None => format!("the return type of the function whose value is {subject}"),
         }
     }
-
-    /// Why the module's own alias or import of the type's name takes it, where one does: what it is, at the place
-    /// `at` gives, what names it for `subject`, "this `node!`", and the fix (spec §4.3, §4.6).
-    pub fn declared_here(&self, subject: &str, at: &dyn Fn(Position) -> String) -> Option<String> {
-        let taken: &Taken = self.taken.as_ref().filter(|taken: &&Taken| taken.name == self.name)?;
-        let name: &str = &self.name;
-        let naming: String = self.naming(subject);
-        // Without `types!()` in the module, the fix adds it too.
-        let defines = |what: &str| -> String {
-            match self.declared {
-                true => format!(", and `lithia::types!()` defines {what}"),
-                false => format!(" and add `lithia::types!();` among this module's items, which defines {what}"),
-            }
-        };
-        match (&taken.declaration, taken.rival) {
-            (Some(Declaration::Alias(target)), Rival::Item(place)) => Some(format!(
-                "`{name}` is this module's own type alias of `{target}`, at {}, and {naming} names it: lithia defines \
-                 the types of nodes itself, so write the handle in place of `{name}`, as {}, or remove the alias{}",
-                at(place),
-                self.in_place(target),
-                defines(&format!("`{name}`"))
-            )),
-            (Some(Declaration::Import(path)), Rival::Import(place)) => {
-                // A leaf's handle can stand in its place; a sub-graph's type is built only where its `node!` names it.
-                let (why, fix): (&str, String) = match &self.handle {
-                    Some(handle) => (
-                        "lithia defines the types of nodes itself",
-                        format!("write the handle in place of `{name}`, as {}", self.in_place(handle)),
-                    ),
-                    None => (
-                        "lithia defines a sub-graph's type only where its `node!` names it",
-                        format!("make `{name}` by the `node!` that names it and call that"),
-                    ),
-                };
-                Some(format!(
-                    "`{name}` is a name this module imports, `{path}`, at {}, and {naming} names it: {why}, so {fix}, \
-                     or give the `node!` a name of its own{}",
-                    at(place),
-                    defines("its type")
-                ))
-            }
-            _ => None,
-        }
-    }
 }
 
 impl Naming {
@@ -637,6 +595,7 @@ impl Naming {
             }
             Named {
                 name: name.clone(),
+                file: sites.file().to_owned(),
                 declared,
                 missing,
                 taken: sites.taken(site),

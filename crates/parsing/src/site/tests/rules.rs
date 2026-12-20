@@ -396,7 +396,7 @@ fn a_file_syn_cannot_read_says_what_and_where() {
     let at: Position = Position { line: 3, column: 18 };
     assert_eq!(found, Err(NotFound::Unparsed { message: "expected `,`".to_owned(), at }));
     let shown: String = found.map(|site: Site| site.name()).unwrap_err().to_string();
-    assert_eq!(shown, "the file does not parse at line 3, column 18: expected `,`");
+    assert_eq!(shown, "the file does not parse at 3:18: expected `,`");
 }
 
 #[test]
@@ -852,6 +852,7 @@ mod bare {
         });
         Some(Named {
             name: name.to_owned(),
+            file: crate::diagnostics::shown_file(&path),
             declared,
             missing: Missing::Module,
             taken,
