@@ -207,8 +207,18 @@ impl Header {
         self.phase.fetch_and(!bits, Ordering::SeqCst);
     }
 
-    /// The node's state as readers see it; a ghost shows what its `disposed` option names (spec §5.3).
+    /// The node's state as its children were last told it, which its readers see: never one it passes through
+    /// untold, such as a synchronous run's `Pending`; a ghost shows what its `disposed` option names (spec §3.4, §5.3).
     pub(crate) fn state(&self) -> State {
+        use crate::graph::sub_nodes::Told;
+        if let Some(versions) = self.sub_node_stamps() {
+            return match versions.last_told_kind() {
+                Told::PENDING => State::Pending,
+                Told::FAILED => State::Failed,
+                Told::GHOST => State::Ghost,
+                _ => State::Ready,
+            };
+        }
         let bits: u32 = self.phase();
         if bits & phase::GHOST != 0 {
             match self.shape.disposed.0 {
@@ -222,6 +232,14 @@ impl Header {
             State::Pending
         } else {
             State::Ready
+        }
+    }
+
+    /// The error its children were last told, which its readers see (spec §3.4, §7.6).
+    pub(crate) fn told_error(&self) -> Option<Arc<Failure>> {
+        match self.sub_node_stamps() {
+            Some(versions) => versions.last_told_error(),
+            None => self.error(),
         }
     }
 
@@ -321,20 +339,25 @@ impl Header {
     pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
         match self.sub_node_stamps() {
             Some(versions) => {
+                let pending: bool = pending();
                 let bits: u32 = self.phase();
-                let kind: u8 = self.told_kind(bits, pending());
-                let errored: bool = bits & phase::ERRORED != 0;
                 // A state of the kind last told, with no error now or then, is tested without the lock.
-                if versions.told_already(kind, errored) { Stamp::NONE } else { self.tell_state(versions, kind) }
+                if versions.told_already(self.told_kind(bits, pending), bits & phase::ERRORED != 0) {
+                    Stamp::NONE
+                } else {
+                    self.tell_state(versions, pending)
+                }
             }
             None => Stamp::NONE,
         }
     }
 
+    /// Tells the state and error read under the told lock: one read before another tell's change and recorded
+    /// after it would leave the children told what the node no longer holds (spec §11.4 step 1).
     #[inline(never)]
-    fn tell_state(&self, versions: &crate::graph::sub_nodes::SubNodeStamps, kind: u8) -> Stamp {
+    fn tell_state(&self, versions: &crate::graph::sub_nodes::SubNodeStamps, pending: bool) -> Stamp {
         use crate::graph::sub_nodes::Told;
-        versions.tell(Told { kind, error: self.error() })
+        versions.tell(|| Told { kind: self.told_kind(self.phase(), pending), error: self.error() })
     }
 
     /// The kind of state its children are told, from the phase `bits`; `pending` if a `PENDING` bit is not a run's

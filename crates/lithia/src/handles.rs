@@ -796,7 +796,8 @@ capability!(Reflow, __lithia_reflow_node, SourceNode, DerivedNode, Setter);
 capability!(Dispose, __lithia_dispose_node, SourceNode, DerivedNode);
 
 impl NodeHandle {
-    /// The node's state; an output's is its host-node's, and `Pending` until it is first emitted (spec §3.7 rule 5).
+    /// The node's state as last told; an output's is its host-node's, and `Pending` until it is first emitted (spec
+    /// §3.4, §3.7 rule 5).
     pub(crate) fn state(&self) -> State {
         let state: State = self.0.header().state();
         match (self.1, state) {
@@ -814,8 +815,8 @@ impl NodeHandle {
         }
     }
 
-    /// The node's error, an output's its host-node's (spec §3.4, §3.7 rule 5).
+    /// The node's error as last told, an output's its host-node's (spec §3.4, §3.7 rule 5).
     pub(crate) fn error(&self) -> Option<Arc<crate::Failure>> {
-        self.0.header().error()
+        self.0.header().told_error()
     }
 }

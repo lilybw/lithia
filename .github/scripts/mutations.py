@@ -403,8 +403,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P5", "A node never moving its state and error stamps, so no state or error reaches their readers",
         "crates/lithia/src/graph/sub_nodes.rs",
-        "        if changed.is_empty() {\n            return Stamp::NONE;\n        }\n",
-        "        if changed.is_empty() || !changed.is_empty() {\n            return Stamp::NONE;\n        }\n",
+        "        if changed.is_empty() {\n            self.told_kind.store(word, Ordering::SeqCst);\n",
+        "        if changed.is_empty() || !changed.is_empty() {\n            self.told_kind.store(word, Ordering::SeqCst);\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
@@ -465,6 +465,53 @@ MUTATIONS: list[Mutation] = [
         "    let versions: Option<Arc<SubNodeStamps>> = Some(versions);\n",
         "    let versions: Option<Arc<SubNodeStamps>> = value_count.map(|_: u8| versions);\n",
         "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
+    ),
+    Mutation(
+        "P14", "What a node tells stored after its stamp, so a run whose `ran_at` is past the stamp may read the state "
+        "told before (spec §7.6, §11.4 step 5)",
+        "crates/lithia/src/graph/sub_nodes.rs",
+        "        self.told_kind.store(now.word(), Ordering::SeqCst);\n        *told = now;\n"
+        "        let stamp: Stamp = crate::graph::ids::stamp();\n        self.set(changed, stamp);\n",
+        "        let stamp: Stamp = crate::graph::ids::stamp();\n        self.set(changed, stamp);\n"
+        "        self.told_kind.store(now.word(), Ordering::SeqCst);\n        *told = now;\n",
+        "loom", "a_reader_of_an_outputs_state_is_told_its_hosts_last_state",
+    ),
+    Mutation(
+        "P15", "A reader of a node's state reading its phase, so it sees a synchronous run's passing `Pending`, which "
+        "is never told, and is not rerun when the run ends as it began (spec §3.4)",
+        "crates/lithia/src/graph/header.rs",
+        "        if let Some(versions) = self.sub_node_stamps() {\n            return match versions.last_told_kind() {\n",
+        "        if let Some(versions) = None::<&crate::graph::sub_nodes::SubNodeStamps> {\n"
+        "            return match versions.last_told_kind() {\n",
+        "loom", "a_reader_of_an_outputs_state_is_told_its_hosts_last_state",
+    ),
+    Mutation(
+        "P16", "A run that ends without an item clearing its error after its release tells, so the error's readers are "
+        "never told it cleared (spec §3.4)",
+        "crates/lithia/src/protocol/lifecycle.rs",
+        "        if header.phase() & phase::PENDING != 0 {\n            header.succeed(phase::PENDING);\n        }\n"
+        "        // As `after_poll` at a first item: each record not yet released is released with the item's\n"
+        "        // stamp, or folded into an entry opened meanwhile, and its tokens close (spec §7.3 item 2).\n"
+        "        let mut released: usize = 0;\n        let told: Stamp = header.tell(|| false);\n",
+        "        let mut released: usize = 0;\n        let told: Stamp = header.tell(|| false);\n"
+        "        if header.phase() & phase::PENDING != 0 {\n            header.succeed(phase::PENDING);\n        }\n",
+        "edge", "a_run_that_ends_without_an_item_tells_the_error_it_cleared",
+    ),
+    Mutation(
+        "P17", "A tell holding the lock not marked busy, so another's change it missed is found told already without "
+        "the lock and goes untold (spec §11.4 step 1)",
+        "crates/lithia/src/graph/sub_nodes.rs",
+        "        let word: u32 = self.told_kind.fetch_or(Told::BUSY, Ordering::SeqCst);\n",
+        "        let word: u32 = self.told_kind.load(Ordering::SeqCst);\n",
+        "lib", "a_tell_under_way_is_never_found_told_already_without_the_lock",
+    ),
+    Mutation(
+        "P18", "A node its runtime's shutdown fails told only where a released child is left to reach, so its readers "
+        "keep the state told before (spec §3.4, §11.3)",
+        "crates/lithia/src/protocol/lifecycle.rs",
+        "    let told: Stamp = if ghost { Stamp::NONE } else { header.tell(|| false) };\n",
+        "    let told: Stamp = if ghost || served.is_empty() { Stamp::NONE } else { header.tell(|| false) };\n",
+        "edge", "ready_runs_packed_for_a_runtime_that_shuts_down_fail_like_runs",
     ),
     Mutation(
         "N1", "A value in parentheses passed on with them, so `unused_parens` fires in the caller's code",

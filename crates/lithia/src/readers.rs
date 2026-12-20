@@ -98,7 +98,8 @@ macro_rules! reader {
                 $ty { watch: Watch::new(handle, $part), stream: None }
             }
 
-            /// The node's current one; an output's is its host-node's (spec §3.7 rule 5).
+            /// The one its children were last told, current once they are released; an output's is its host-node's
+            /// (spec §3.4, §3.7 rule 5).
             pub fn get(&self) -> Ref<$value> {
                 $read(&self.watch.handle)
             }

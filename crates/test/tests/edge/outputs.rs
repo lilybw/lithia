@@ -141,7 +141,7 @@ async fn an_output_keeps_its_node_alive() {
 }
 
 #[lithia::test]
-async fn outputs_share_their_nodes_status() {
+async fn outputs_share_their_nodes_state() {
     let n: SourceNode<u32> = node!(1);
     let b = node!(|n| (a, c) {
         assert!(*n.get() != 0, "zero");

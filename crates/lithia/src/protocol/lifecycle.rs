@@ -311,6 +311,11 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
             }
         };
         shared.set_first_done();
+        // As in `finalize`: `commit` cleared it already unless the run published nothing, and only a run start, under
+        // this lock, sets it; a run's end is a success, which clears the error, told with the release (spec §3.4, §7.3).
+        if header.phase() & phase::PENDING != 0 {
+            header.succeed(phase::PENDING);
+        }
         // As `after_poll` at a first item: each record not yet released is released with the item's
         // stamp, or folded into an entry opened meanwhile, and its tokens close (spec §7.3 item 2).
         let mut released: usize = 0;
@@ -328,11 +333,6 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         let_go = header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
         if !work.released.is_empty() {
             sched.releasing = true;
-        }
-        // As in `finalize`: `commit` cleared it already unless the run published nothing, and only a
-        // run start, under this lock, sets it; a run's end is a success, which clears the error (spec §3.4, §7.3).
-        if header.phase() & phase::PENDING != 0 {
-            header.succeed(phase::PENDING);
         }
         let follow_up: bool =
             !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
@@ -434,6 +434,12 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
                 work.spawns.push(node.clone());
             }
         } else {
+            // `commit` cleared it already unless the run published nothing; only a run start, under this lock, sets
+            // it, so it is tested first. A run's end is a success, which clears the error before the release tells
+            // it (spec §3.4, §7.3).
+            if header.phase() & phase::PENDING != 0 {
+                header.succeed(phase::PENDING);
+            }
             let mut released: usize = 0;
             let told: Stamp = header.tell(|| false);
             for mut record in slot.served {
@@ -447,11 +453,6 @@ pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> To
                 }
             }
             address_releases(sched, &mut work, released);
-            // `commit` cleared it already unless the run published nothing; only a run start, under
-            // this lock, sets it, so it is tested first. A run's end is a success, which clears the error (spec §3.4, §7.3).
-            if header.phase() & phase::PENDING != 0 {
-                header.succeed(phase::PENDING);
-            }
             let follow_up: bool =
                 !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
             if end == End::Finished && follow_up && !sched.queued && !header.is_ghost() {
@@ -511,9 +512,11 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
         header.fail(Failure::new("runtime shut down", *header.site));
     }
     pending.append(drain_deferred(work));
+    // Told whether or not a child is left to reach, so its readers see the failure (spec §3.4).
+    let told: Stamp = if ghost { Stamp::NONE } else { header.tell(|| false) };
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
-        pending.append(deliver_children(node, &served, Batch::default(), header.tell(|| false), true));
+        pending.append(deliver_children(node, &served, Batch::default(), told, true));
     }
     pending
 }

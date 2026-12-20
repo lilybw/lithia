@@ -328,8 +328,11 @@ async fn state_follows_runs_failures_and_writes() {
         None => panic!("a failed node holds its failure"),
     }
     broken.set(4); // a write is a new run, which clears the failure
-    assert!(broken.node.state().get() == State::Ready);
     assert_eq!(*broken.get(), 4);
+    // Its state is what its children were told, which its delivery tells them.
+    assert!(broken.node.state().get() == State::Failed);
+    lithia::flush().await;
+    assert!(broken.node.state().get() == State::Ready);
 }
 
 #[lithia::test]

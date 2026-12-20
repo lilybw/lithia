@@ -192,7 +192,30 @@ async fn an_equal_item_and_a_write_are_successes_that_clear_the_error() {
     lithia::test::settled(&fed).await;
     assert_eq!((*fed.node.state().get(), fed.node.error().get().is_some()), (State::Failed, true));
     fed.set(4);
+    lithia::flush().await;
     assert_eq!((*fed.node.state().get(), fed.node.error().get().is_none()), (State::Ready, true));
+}
+
+#[lithia::test]
+async fn a_run_that_ends_without_an_item_tells_the_error_it_cleared() {
+    let n: SourceNode<u32> = node!(2);
+    // Fails at one, and yields nothing at zero: a run that ends without an item, a success all the same.
+    let cell: DerivedNode<u32> = node!(|n| {
+        let input: u32 = *n.get();
+        assert!(input != 1, "one");
+        if input > 1 {
+            yield input;
+        }
+    });
+    let failed: DerivedNode<bool> = node!(|cell.node.error() as error| error.get().is_some());
+    lithia::flush().await;
+    n.set(1);
+    lithia::flush().await;
+    assert!(*failed.get());
+    n.set(0);
+    lithia::flush().await;
+    assert!(cell.node.error().get().is_none());
+    assert!(!*failed.get(), "the error's reader was told it cleared");
 }
 
 #[lithia::test]

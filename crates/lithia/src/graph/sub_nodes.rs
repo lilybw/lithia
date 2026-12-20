@@ -41,6 +41,10 @@ impl Told {
     pub(crate) const GHOST: u8 = 3;
     /// Beside a told kind, in the copy read without the lock: the error told was some.
     const ERRORED: u32 = 4;
+    /// The told kind's bits in that copy.
+    const KIND: u32 = 3;
+    /// Beside them while a tell holds the lock, so no compare without it finds the state told already.
+    const BUSY: u32 = 8;
 
     /// The stamps in which `now` differs from this: the state stamp for its kind, the error stamp for its error,
     /// compared as `Arc`s.
@@ -232,22 +236,39 @@ impl SubNodeStamps {
     pub(crate) fn told_already(&self, kind: u8, errored: bool) -> bool {
         // An error may change while the kind stays, `Failed` or `Pending` after a failure, so only the lock's
         // compare can tell; a kind told with no error is told again if an error was told with it.
-        !errored && self.told_kind.load(Ordering::Acquire) == u32::from(kind)
+        !errored && self.told_kind.load(Ordering::SeqCst) == u32::from(kind)
     }
 
-    /// Records `now` as what the children are told; moves the state and error stamps it changes and returns
-    /// the stamp, or none if nothing changed.
-    pub(crate) fn tell(&self, now: Told) -> Stamp {
+    /// The kind of state the children were last told, read without the lock.
+    pub(crate) fn last_told_kind(&self) -> u8 {
+        u8::try_from(self.told_kind.load(Ordering::SeqCst) & Told::KIND).unwrap_or(Told::READY)
+    }
+
+    /// The error the children were last told.
+    pub(crate) fn last_told_error(&self) -> Option<Arc<Failure>> {
+        self.told.lock().error.clone()
+    }
+
+    /// Records what `now` reads under the lock as what the children are told; moves the state and error stamps it
+    /// changes and returns the stamp, or none if nothing changed.
+    pub(crate) fn tell(&self, now: impl FnOnce() -> Told) -> Stamp {
         let mut told: crate::sync::MutexGuard<'_, Told> = self.told.lock();
+        // Busy before the state is read: a tell whose change this read misses finds it busy, takes the lock after this
+        // one and tells its change, where finding it told already it would leave this one's record (spec §11.4 step 1).
+        let word: u32 = self.told_kind.fetch_or(Told::BUSY, Ordering::SeqCst);
+        let now: Told = now();
         let changed: SubNodeSet = told.changed(&now);
         if changed.is_empty() {
+            self.told_kind.store(word, Ordering::SeqCst);
             return Stamp::NONE;
         }
+        // What is told first, its stamp after, as a value before its version: a run whose `ran_at` is at or above
+        // the stamp reads it (spec §11.4 step 5). Under the lock, so the copy changes only where a locked compare would
+        // see the change.
+        self.told_kind.store(now.word(), Ordering::SeqCst);
+        *told = now;
         let stamp: Stamp = crate::graph::ids::stamp();
         self.set(changed, stamp);
-        // Under the lock, so the copy changes only where a locked compare would see the change.
-        self.told_kind.store(now.word(), Ordering::Release);
-        *told = now;
         drop(told);
         // After the stamps, which a stream compares to tell a change of what it watches from another's.
         if let Some(sender) = self.watchers.lock().as_ref() {
@@ -260,6 +281,21 @@ impl SubNodeStamps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tell_under_way_is_never_found_told_already_without_the_lock() {
+        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
+        assert!(versions.told_already(Told::READY, false));
+        let told: Stamp = versions.tell(|| {
+            // Another tell's change lands while this one reads: its compare without the lock must take the lock.
+            assert!(!versions.told_already(Told::READY, false), "a tell under way is busy");
+            assert_eq!(versions.last_told_kind(), Told::READY, "and readers still see what was told");
+            Told { kind: Told::PENDING, error: None }
+        });
+        assert!(told.is_some() && versions.told_already(Told::PENDING, false));
+        assert_eq!(versions.tell(|| Told { kind: Told::PENDING, error: None }), Stamp::NONE);
+        assert!(versions.told_already(Told::PENDING, false), "an unchanged tell leaves it as it was");
+    }
 
     #[test]
     fn a_node_without_sub_nodes_pays_one_pointer() {
@@ -348,15 +384,15 @@ mod tests {
         let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
         assert!(versions.told_already(Told::READY, false));
         assert!(!versions.told_already(Told::PENDING, false));
-        versions.tell(Told { kind: Told::GHOST, error: None });
+        versions.tell(|| Told { kind: Told::GHOST, error: None });
         assert!(versions.told_already(Told::GHOST, false) && !versions.told_already(Told::READY, false));
-        versions.tell(Told { kind: Told::FAILED, error: Some(failure()) });
+        versions.tell(|| Told { kind: Told::FAILED, error: Some(failure()) });
         assert!(!versions.told_already(Told::FAILED, true), "an error may change while the kind stays");
         // Pending with the error kept: the kind told, but an error now, or one told then, takes the lock's compare.
-        versions.tell(Told { kind: Told::PENDING, error: Some(failure()) });
+        versions.tell(|| Told { kind: Told::PENDING, error: Some(failure()) });
         assert!(!versions.told_already(Told::PENDING, true));
         assert!(!versions.told_already(Told::PENDING, false), "the error told is cleared by telling none");
-        versions.tell(Told { kind: Told::PENDING, error: None });
+        versions.tell(|| Told { kind: Told::PENDING, error: None });
         assert!(versions.told_already(Told::PENDING, false));
     }
 
@@ -364,14 +400,14 @@ mod tests {
     fn the_state_and_error_stamps_move_apart() {
         let versions: Arc<SubNodeStamps> = SubNodeStamps::plain(false);
         let error: Arc<Failure> = failure();
-        let failed: Stamp = versions.tell(Told { kind: Told::FAILED, error: Some(error.clone()) });
+        let failed: Stamp = versions.tell(|| Told { kind: Told::FAILED, error: Some(error.clone()) });
         assert_eq!((versions.newest(SubNode::STATE.into()), versions.newest(SubNode::ERROR.into())), (failed, failed));
         // A rerun keeps the error: the state alone moves.
-        let pending: Stamp = versions.tell(Told { kind: Told::PENDING, error: Some(error.clone()) });
+        let pending: Stamp = versions.tell(|| Told { kind: Told::PENDING, error: Some(error.clone()) });
         assert_eq!((versions.newest(SubNode::STATE.into()), versions.newest(SubNode::ERROR.into())), (pending, failed));
         // Failing anew from `Failed`, with no `Pending` told between: the error alone moves.
-        versions.tell(Told { kind: Told::FAILED, error: Some(error) });
-        let anew: Stamp = versions.tell(Told { kind: Told::FAILED, error: Some(failure()) });
+        versions.tell(|| Told { kind: Told::FAILED, error: Some(error) });
+        let anew: Stamp = versions.tell(|| Told { kind: Told::FAILED, error: Some(failure()) });
         assert!(versions.newest(SubNode::STATE.into()) < anew);
         assert_eq!(versions.newest(SubNode::ERROR.into()), anew);
         // Neither stamp moves the version, which a reader of the value tests.
