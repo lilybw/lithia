@@ -55,7 +55,8 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__Size_InnerSetter {
-        pub(super) __lithia_host: ::lithia::Setter<()>,
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
+        pub node: ::lithia::NodeOf<__lithia_Pos__Size_InnerSetter>,
         ///The sub-node `d`.
         pub(super) d: ::lithia::Setter<u8>,
     }
@@ -104,7 +105,8 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__SizeSetter {
-        pub(super) __lithia_host: ::lithia::Setter<()>,
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
+        pub node: ::lithia::NodeOf<__lithia_Pos__SizeSetter>,
         ///The sub-node `w`.
         pub w: ::lithia::Setter<u32>,
         ///The sub-graph `inner`.
@@ -159,7 +161,8 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__LabelSetter {
-        pub(super) __lithia_host: ::lithia::Unsettable<Label>,
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
+        pub node: ::lithia::NodeOf<__lithia_Pos__LabelSetter>,
         ///The sub-node `upper`.
         pub(super) upper: ::lithia::Unsettable<String>,
     }
@@ -210,7 +213,8 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct PosSetter {
-        pub(super) __lithia_host: ::lithia::Setter<()>,
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
+        pub node: ::lithia::NodeOf<PosSetter>,
         ///The sub-node `x`.
         pub x: ::lithia::Setter<u32>,
         ///The sub-node `y`.
@@ -295,7 +299,8 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct TillSetter {
-        pub(super) __lithia_host: ::lithia::Unsettable<u64>,
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
+        pub node: ::lithia::NodeOf<TillSetter>,
         ///The sub-node `coins`.
         pub coins: ::lithia::Unsettable<u32>,
     }
@@ -431,8 +436,10 @@ impl self::lithia_types::__lithia_Pos__Size_Inner {
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
     pub fn setter(&self) -> self::lithia_types::__lithia_Pos__Size_InnerSetter {
         self::lithia_types::__lithia_Pos__Size_InnerSetter {
-            __lithia_host: ::lithia::__private::View::setter_view(
-                ::lithia::NodeOf::__lithia_inner(&self.node),
+            node: ::lithia::NodeOf::__lithia_new(
+                ::lithia::__private::View::setter_view(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
             ),
             d: ::lithia::__private::View::setter_view(&self.d),
         }
@@ -653,7 +660,9 @@ for self::lithia_types::__lithia_Pos__Size_InnerSetter {}
 impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     fn clone(&self) -> Self {
         Self {
-            __lithia_host: ::core::clone::Clone::clone((&self.__lithia_host)),
+            node: ::lithia::NodeOf::__lithia_new(
+                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
+            ),
             d: ::core::clone::Clone::clone(&self.d),
         }
     }
@@ -661,28 +670,8 @@ impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size_InnerSetter
 impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::size::Inner")
-            .field("host", (&self.__lithia_host))
+            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
             .finish_non_exhaustive()
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
-    }
-    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
-    #[track_caller]
-    pub fn set(&self, value: ()) {
-        ::lithia::Writable::set((&self.__lithia_host), value);
-    }
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-    #[track_caller]
-    pub fn try_set(
-        &self,
-        value: (),
-    ) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set((&self.__lithia_host), value)
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__Size_InnerSetter {}
@@ -694,26 +683,34 @@ for self::lithia_types::__lithia_Pos__Size_InnerSetter {
         self
     }
 }
+impl ::lithia::__private::HasNode
+for self::lithia_types::__lithia_Pos__Size_InnerSetter {
+    type Inner = ::lithia::Setter<()>;
+}
 impl ::lithia::Writable for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     type Value = ();
     #[track_caller]
     fn set(&self, value: ()) {
-        ::lithia::Writable::set((&self.__lithia_host), value);
+        ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
     }
     #[track_caller]
     fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set((&self.__lithia_host), value)
+        ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
     }
 }
 impl ::lithia::Reflow for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node((&self.__lithia_host))
+        ::lithia::Reflow::__lithia_reflow_node(
+            ::lithia::NodeOf::__lithia_inner(&self.node),
+        )
     }
 }
 impl ::lithia::__private::HandleId
 for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
+        ::lithia::__private::HandleId::__lithia_node_id(
+            ::lithia::NodeOf::__lithia_inner(&self.node),
+        )
     }
 }
 impl ::lithia::__private::Subtles
@@ -823,8 +820,10 @@ impl self::lithia_types::__lithia_Pos__Size {
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
     pub fn setter(&self) -> self::lithia_types::__lithia_Pos__SizeSetter {
         self::lithia_types::__lithia_Pos__SizeSetter {
-            __lithia_host: ::lithia::__private::View::setter_view(
-                ::lithia::NodeOf::__lithia_inner(&self.node),
+            node: ::lithia::NodeOf::__lithia_new(
+                ::lithia::__private::View::setter_view(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
             ),
             w: ::lithia::__private::View::setter_view(&self.w),
             inner: ::lithia::__private::View::setter_view(&self.inner),
@@ -1074,7 +1073,9 @@ for self::lithia_types::__lithia_Pos__SizeSetter {
 impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__SizeSetter {
     fn clone(&self) -> Self {
         Self {
-            __lithia_host: ::core::clone::Clone::clone((&self.__lithia_host)),
+            node: ::lithia::NodeOf::__lithia_new(
+                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
+            ),
             w: ::core::clone::Clone::clone(&self.w),
             inner: ::core::clone::Clone::clone(&self.inner),
         }
@@ -1083,28 +1084,8 @@ impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__SizeSetter {
 impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__SizeSetter {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::Size")
-            .field("host", (&self.__lithia_host))
+            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
             .finish_non_exhaustive()
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__SizeSetter {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
-    }
-    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
-    #[track_caller]
-    pub fn set(&self, value: ()) {
-        ::lithia::Writable::set((&self.__lithia_host), value);
-    }
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-    #[track_caller]
-    pub fn try_set(
-        &self,
-        value: (),
-    ) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set((&self.__lithia_host), value)
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__SizeSetter {}
@@ -1115,25 +1096,32 @@ impl ::lithia::__private::OwnedHandle for self::lithia_types::__lithia_Pos__Size
         self
     }
 }
+impl ::lithia::__private::HasNode for self::lithia_types::__lithia_Pos__SizeSetter {
+    type Inner = ::lithia::Setter<()>;
+}
 impl ::lithia::Writable for self::lithia_types::__lithia_Pos__SizeSetter {
     type Value = ();
     #[track_caller]
     fn set(&self, value: ()) {
-        ::lithia::Writable::set((&self.__lithia_host), value);
+        ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
     }
     #[track_caller]
     fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set((&self.__lithia_host), value)
+        ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
     }
 }
 impl ::lithia::Reflow for self::lithia_types::__lithia_Pos__SizeSetter {
     fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node((&self.__lithia_host))
+        ::lithia::Reflow::__lithia_reflow_node(
+            ::lithia::NodeOf::__lithia_inner(&self.node),
+        )
     }
 }
 impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__SizeSetter {
     fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
+        ::lithia::__private::HandleId::__lithia_node_id(
+            ::lithia::NodeOf::__lithia_inner(&self.node),
+        )
     }
 }
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__SizeSetter {
@@ -1257,8 +1245,10 @@ impl self::lithia_types::__lithia_Pos__Label {
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
     pub fn setter(&self) -> self::lithia_types::__lithia_Pos__LabelSetter {
         self::lithia_types::__lithia_Pos__LabelSetter {
-            __lithia_host: ::lithia::__private::View::setter_view(
-                ::lithia::NodeOf::__lithia_inner(&self.node),
+            node: ::lithia::NodeOf::__lithia_new(
+                ::lithia::__private::View::setter_view(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
             ),
             upper: ::lithia::__private::View::setter_view(&self.upper),
         }
@@ -1491,7 +1481,9 @@ for self::lithia_types::__lithia_Pos__LabelSetter {}
 impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__LabelSetter {
     fn clone(&self) -> Self {
         Self {
-            __lithia_host: ::core::clone::Clone::clone((&self.__lithia_host)),
+            node: ::lithia::NodeOf::__lithia_new(
+                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
+            ),
             upper: ::core::clone::Clone::clone(&self.upper),
         }
     }
@@ -1499,15 +1491,8 @@ impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__LabelSetter {
 impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__LabelSetter {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::Label")
-            .field("host", (&self.__lithia_host))
+            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
             .finish_non_exhaustive()
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__LabelSetter {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__LabelSetter {}
@@ -1518,9 +1503,14 @@ impl ::lithia::__private::OwnedHandle for self::lithia_types::__lithia_Pos__Labe
         self
     }
 }
+impl ::lithia::__private::HasNode for self::lithia_types::__lithia_Pos__LabelSetter {
+    type Inner = ::lithia::Unsettable<Label>;
+}
 impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__LabelSetter {
     fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
+        ::lithia::__private::HandleId::__lithia_node_id(
+            ::lithia::NodeOf::__lithia_inner(&self.node),
+        )
     }
 }
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__LabelSetter {
@@ -1632,8 +1622,10 @@ impl self::lithia_types::Pos {
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
     pub fn setter(&self) -> self::lithia_types::PosSetter {
         self::lithia_types::PosSetter {
-            __lithia_host: ::lithia::__private::View::setter_view(
-                ::lithia::NodeOf::__lithia_inner(&self.node),
+            node: ::lithia::NodeOf::__lithia_new(
+                ::lithia::__private::View::setter_view(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
             ),
             x: ::lithia::__private::View::setter_view(&self.x),
             y: ::lithia::__private::View::setter_view(&self.y),
@@ -1886,7 +1878,9 @@ impl self::lithia_types::PosView for self::lithia_types::PosSetter {
 impl ::core::clone::Clone for self::lithia_types::PosSetter {
     fn clone(&self) -> Self {
         Self {
-            __lithia_host: ::core::clone::Clone::clone((&self.__lithia_host)),
+            node: ::lithia::NodeOf::__lithia_new(
+                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
+            ),
             x: ::core::clone::Clone::clone(&self.x),
             y: ::core::clone::Clone::clone(&self.y),
             size: ::core::clone::Clone::clone(&self.size),
@@ -1897,28 +1891,8 @@ impl ::core::clone::Clone for self::lithia_types::PosSetter {
 impl ::core::fmt::Debug for self::lithia_types::PosSetter {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Pos")
-            .field("host", (&self.__lithia_host))
+            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
             .finish_non_exhaustive()
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::PosSetter {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
-    }
-    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
-    #[track_caller]
-    pub fn set(&self, value: ()) {
-        ::lithia::Writable::set((&self.__lithia_host), value);
-    }
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-    #[track_caller]
-    pub fn try_set(
-        &self,
-        value: (),
-    ) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set((&self.__lithia_host), value)
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::PosSetter {}
@@ -1929,25 +1903,32 @@ impl ::lithia::__private::OwnedHandle for self::lithia_types::PosSetter {
         self
     }
 }
+impl ::lithia::__private::HasNode for self::lithia_types::PosSetter {
+    type Inner = ::lithia::Setter<()>;
+}
 impl ::lithia::Writable for self::lithia_types::PosSetter {
     type Value = ();
     #[track_caller]
     fn set(&self, value: ()) {
-        ::lithia::Writable::set((&self.__lithia_host), value);
+        ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
     }
     #[track_caller]
     fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set((&self.__lithia_host), value)
+        ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
     }
 }
 impl ::lithia::Reflow for self::lithia_types::PosSetter {
     fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node((&self.__lithia_host))
+        ::lithia::Reflow::__lithia_reflow_node(
+            ::lithia::NodeOf::__lithia_inner(&self.node),
+        )
     }
 }
 impl ::lithia::__private::HandleId for self::lithia_types::PosSetter {
     fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
+        ::lithia::__private::HandleId::__lithia_node_id(
+            ::lithia::NodeOf::__lithia_inner(&self.node),
+        )
     }
 }
 impl ::lithia::__private::Subtles for self::lithia_types::PosSetter {
@@ -2072,8 +2053,10 @@ impl self::lithia_types::Till {
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
     pub fn setter(&self) -> self::lithia_types::TillSetter {
         self::lithia_types::TillSetter {
-            __lithia_host: ::lithia::__private::View::setter_view(
-                ::lithia::NodeOf::__lithia_inner(&self.node),
+            node: ::lithia::NodeOf::__lithia_new(
+                ::lithia::__private::View::setter_view(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
             ),
             coins: ::lithia::__private::View::setter_view(&self.coins),
         }
@@ -2327,7 +2310,9 @@ impl self::lithia_types::TillView for self::lithia_types::TillSetter {
 impl ::core::clone::Clone for self::lithia_types::TillSetter {
     fn clone(&self) -> Self {
         Self {
-            __lithia_host: ::core::clone::Clone::clone((&self.__lithia_host)),
+            node: ::lithia::NodeOf::__lithia_new(
+                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
+            ),
             coins: ::core::clone::Clone::clone(&self.coins),
         }
     }
@@ -2335,15 +2320,8 @@ impl ::core::clone::Clone for self::lithia_types::TillSetter {
 impl ::core::fmt::Debug for self::lithia_types::TillSetter {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Till")
-            .field("host", (&self.__lithia_host))
+            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
             .finish_non_exhaustive()
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::TillSetter {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::TillSetter {}
@@ -2354,9 +2332,14 @@ impl ::lithia::__private::OwnedHandle for self::lithia_types::TillSetter {
         self
     }
 }
+impl ::lithia::__private::HasNode for self::lithia_types::TillSetter {
+    type Inner = ::lithia::Unsettable<u64>;
+}
 impl ::lithia::__private::HandleId for self::lithia_types::TillSetter {
     fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
+        ::lithia::__private::HandleId::__lithia_node_id(
+            ::lithia::NodeOf::__lithia_inner(&self.node),
+        )
     }
 }
 impl ::lithia::__private::Subtles for self::lithia_types::TillSetter {

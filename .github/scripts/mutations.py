@@ -1059,10 +1059,12 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_sub_graphs_node_has_everything_about_its_host_node",
     ),
     Mutation(
-        "N78", "A named type's own view given `set` beside its `node`, so a getter `set` of its trait is hidden",
+        "N78", "A named type's set-only view given its own `set` beside its `node`, so a getter `set` of its trait is hidden",
         "crates/macro/src/types.rs",
-        "    let sets: TokenStream = if host.writes() && !named_node {\n",
-        "    let sets: TokenStream = if host.writes() {\n",
+        "    let views: TokenStream = if view == View::Own {\n",
+        "    let views: TokenStream = if view == View::Setter && host.writes() {\n"
+        "        quote!(pub fn set(&self, value: #value) { ::lithia::Writable::set(#host_ref, value); })\n"
+        "    } else if view == View::Own {\n",
         "compile", "compile_errors",
     ),
     Mutation(
