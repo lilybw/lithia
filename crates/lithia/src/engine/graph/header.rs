@@ -15,10 +15,10 @@ use super::node::*;
 use crate::api::options::Shape;
 use crate::api::options::disposed::Ghost;
 use crate::engine::graph::ids::{Atomic, NodeId, RunId, Stamp, WriterId};
+use crate::engine::graph::keyed::{Inputs, Key};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::scope::Scope;
 use crate::engine::lifetime::handles::SharedLease;
-use crate::expand::keyed::{Inputs, Key};
 use crate::{Failure, Site, State};
 
 /// Bits of a node's phase word; its `State` derives from it, and whether it holds an error (spec §5.3).

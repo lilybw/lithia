@@ -20,6 +20,7 @@ pub const NODE_ALLOCATIONS: &[usize] = {
 pub(crate) mod epoch;
 pub(crate) mod header;
 pub(crate) mod ids;
+pub(crate) mod keyed;
 pub(crate) mod lineage;
 pub(crate) mod node;
 pub(crate) mod outputs;

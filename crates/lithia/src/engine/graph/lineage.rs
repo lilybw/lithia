@@ -12,8 +12,8 @@ use smallvec::SmallVec;
 
 use crate::api::site::SiteKey;
 use crate::engine::graph::ids::{self, WriterId};
+use crate::engine::graph::keyed::{Key, KeyHash, SharedKey};
 use crate::engine::sync::{Mutex, MutexGuard};
-use crate::expand::keyed::{Key, KeyHash, SharedKey};
 
 /// The identity nodes created in runs write under, and the lineages of what they create in turn.
 pub(crate) struct Lineage {

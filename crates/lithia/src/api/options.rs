@@ -9,7 +9,8 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::NodeValue;
-use crate::expand::keyed::{Inputs, Keyed, NodeKey, Reclaim};
+use crate::engine::graph::keyed::Inputs;
+use crate::expand::keyed::{Keyed, NodeKey, Reclaim};
 
 /// Defines an option's module: its opaque policy type, the constants that are its only values, and
 /// a `Debug` that prints the constant's path.

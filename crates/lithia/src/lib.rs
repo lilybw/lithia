@@ -63,6 +63,7 @@ pub mod __private {
     pub use crate::api::sub_graph::{OwnedHandle, SubNodes, SubViews, View, field_of, owned, sub_graph, typed_field};
     pub use crate::engine::graph::NODE_ALLOCATIONS;
     pub use crate::engine::graph::ids::NodeId;
+    pub use crate::engine::graph::keyed::{Inputs, Probe};
     pub use crate::engine::run::{TaskFuture, YieldItem, Yielder};
     pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
     pub use crate::expand::create::{
@@ -73,8 +74,8 @@ pub mod __private {
         derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,
     };
     pub use crate::expand::keyed::{
-        HandleId, Inputs, KeyRef, KeyValue, NodeKey, Probe, ProbeViaArc, ProbeViaEq, ProbeViaHandle, ProbeViaOpaque,
-        Probed, Reclaim, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
+        HandleId, KeyRef, KeyValue, NodeKey, ProbeViaArc, ProbeViaEq, ProbeViaHandle, ProbeViaOpaque, Probed, Reclaim,
+        Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
     };
     pub use crate::expand::made::{
         AsNode, Await, Call, CallAwait, GivenInit, GivenOptions, Holds, HoldsViaOther, HoldsViaSame, InitFor,

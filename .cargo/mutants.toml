@@ -48,8 +48,8 @@ exclude_re = [
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ open\\ \\->\\ Option<Open>\\ with\\ None$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ Open::run\\ with\\ \\(\\)$",
     # Hash quality only: maps compare their keys, and reclaiming compares site, type and value itself.
-    "expand/keyed\\.rs:\\d+:\\d+: replace\\ <impl\\ DynKey\\ for\\ T>::hash_at\\ \\->\\ KeyHash\\ with\\ Default::default\\(\\)$",
-    "expand/keyed\\.rs:\\d+:\\d+: replace\\ key_hash\\ \\->\\ KeyHash\\ with\\ Default::default\\(\\)$",
+    "graph/keyed\\.rs:\\d+:\\d+: replace\\ <impl\\ DynKey\\ for\\ T>::hash_at\\ \\->\\ KeyHash\\ with\\ Default::default\\(\\)$",
+    "graph/keyed\\.rs:\\d+:\\d+: replace\\ key_hash\\ \\->\\ KeyHash\\ with\\ Default::default\\(\\)$",
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ <impl\\ Hasher\\ for\\ Mix>::finish\\ \\->\\ u64\\ with\\ 0$",
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ <impl\\ Hasher\\ for\\ Mix>::finish\\ \\->\\ u64\\ with\\ 1$",
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ <impl\\ Hasher\\ for\\ Mix>::write\\ with\\ \\(\\)$",

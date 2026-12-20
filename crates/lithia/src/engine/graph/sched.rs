@@ -14,10 +14,10 @@ use crate::Site;
 use crate::access::sub_nodes::SubNodeSet;
 use crate::engine::graph::epoch::{Epoch, Epochs};
 use crate::engine::graph::ids::{EpochId, NodeId, RunId, Stamp};
+use crate::engine::graph::keyed::{self, KeyedSet};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::sets::{ParentMask, WriterSet};
 use crate::engine::run::RunControl;
-use crate::expand::keyed::KeyedSet;
 
 /// Scheduler state of one node, guarded by its scheduling lock.
 pub(crate) struct Sched {
@@ -424,7 +424,7 @@ impl Sched {
             return Vec::new();
         }
         if keyed {
-            crate::expand::keyed::note_fresh(self, node)
+            keyed::note_fresh(self, node)
         } else {
             self.generation.push(node.clone());
             Vec::new()

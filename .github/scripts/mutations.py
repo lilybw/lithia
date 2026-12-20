@@ -409,7 +409,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "P6", "A reader of a node's value reading its state and error stamps too, so a told state or error reruns it",
-        "crates/lithia/src/expand/create.rs",
+        "crates/lithia/src/engine/graph/keyed.rs",
         "            (None, Part::Value, None) => versions.all(),\n",
         "            (None, Part::Value, None) => versions.all().union(SubNodeSet::STATE_AND_ERROR),\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
@@ -453,7 +453,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P12", "A dependency on a node's state reading its value, so its reader reruns for each change of the value "
         "(spec §7.6)",
-        "crates/lithia/src/expand/create.rs",
+        "crates/lithia/src/engine/graph/keyed.rs",
         "            (None, Part::State, _) => SubNode::STATE.into(),\n",
         "            (None, Part::State, _) => read.versions.all(),\n",
         "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
@@ -1311,7 +1311,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "I7", "A keyed lookup ignoring what the creation reads of each parent, so a node reading one output of a "
-        "host-node is refreshed to read another and never reruns on it", "crates/lithia/src/expand/keyed.rs",
+        "host-node is refreshed to read another and never reruns on it", "crates/lithia/src/engine/protocol/reclaim.rs",
         "            && (candidate.keyed.reads_given || same_reads(candidate, masks))\n",
         "            && (candidate.keyed.reads_given || true)\n",
         "edge", "a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node",
@@ -1319,8 +1319,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "I8", "A refresh ignoring the masks a crate gives, so a keyed node told to read another sub-node keeps "
         "reading the first", "crates/lithia/src/expand/create.rs",
-        "                if same_targets(&node.header, captured) && (!given || same_reads(&node.header, &masks)) {\n",
-        "                if same_targets(&node.header, captured) && (!given || true) {\n",
+        "                if same_targets(&node.header, &captured.0) && (!given || same_reads(&node.header, &masks)) {\n",
+        "                if same_targets(&node.header, &captured.0) && (!given || true) {\n",
         "edge", "a_keyed_node_a_crate_gives_other_masks_is_made_anew",
     ),
     Mutation(

@@ -10,27 +10,28 @@ use std::sync::atomic::Ordering;
 use crate::engine::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex, MutexGuard};
 use tokio::runtime::Handle;
 
-use crate::access::sub_nodes::{SubNode, SubNodeSet};
-use crate::api::handle::{DerivedNode, NodeHandle, Part, SourceNode};
+use crate::access::sub_nodes::SubNodeSet;
+use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
 use crate::api::options::{Equals, Options, PickEquals};
 use crate::api::site::SiteKey;
 use crate::engine::context;
 use crate::engine::diag::DiagState;
 use crate::engine::graph::ids::{self, Atomic, NodeId, RunId, Stamp, WriterId};
+use crate::engine::graph::keyed::{Inputs, Key, ParentRead, ReadMasks, read_masks, same_reads, same_targets};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{
     Body, BodySlot, BoxFut, ChainRoot, Code, Header, KeyedState, Kind, Lifetime, Node, NodeRef, Parents, Sched,
-    SchedGuard, TypedNodeRef, WeakNodeRef, phase,
+    SchedGuard, TypedNodeRef, phase,
 };
 use crate::engine::graph::outputs::Outputs;
-use crate::engine::graph::place::Place;
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::{Read, Reads, SubNodeStamps, SubNodes};
 use crate::engine::lifetime::handles::{HandleCount, SharedLease};
 use crate::engine::protocol::batch;
+use crate::engine::protocol::reclaim::{decided, keep_lineage, refresh, unclaim};
 use crate::engine::run::{RunControl, Yielder};
 use crate::expand::capture::Captured;
-use crate::expand::keyed::{self, Inputs, Key, Keyed};
+use crate::expand::keyed::{self, Keyed};
 use crate::{NodeValue, Readable, Site, engine::protocol, testing::progress};
 
 /// Type-erased dependency of a derived node; requires `Readable`.
@@ -68,151 +69,6 @@ fn runtime_for(kind: Kind, site: &Site) -> Option<Handle> {
     }
 }
 
-/// One parent's read: the sub-nodes a creation reads of it, and that parent's stamps.
-pub(crate) type ParentRead<'a> = Option<(SubNodeSet, &'a Arc<SubNodeStamps>)>;
-/// What a creation reads of each parent, by parent index; four parents inline.
-pub(crate) type ReadMasks<'a> = smallvec::SmallVec<[ParentRead<'a>; 4]>;
-
-/// The ids of the nodes `deps` depend on, sorted and distinct: a new node's parents, by index.
-pub(crate) fn parent_ids(deps: &[NodeHandle]) -> smallvec::SmallVec<[NodeId; 4]> {
-    let mut ids: smallvec::SmallVec<[NodeId; 4]> = deps.iter().map(|dep: &NodeHandle| dep.0.header().id).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
-}
-
-/// The sub-nodes `deps` read of each parent in `parent_ids`, or those `given` names, one mask per dependency
-/// (spec §7.6); node creation and a keyed lookup both use it (spec §10.1, Keyed nodes).
-pub(crate) fn read_masks<'a>(
-    parent_ids: &[NodeId],
-    deps: &'a [NodeHandle],
-    given: Option<&[SubNodeSet]>,
-) -> ReadMasks<'a> {
-    // Dependencies on one parent merge into its read. Every node has stamps, so a child keeps those of each parent and
-    // filters each release on its own side. A dependency reads its parent's value, an output's if it names one, unless
-    // it reads the parent's state or error: a state or error told with a raised carry is no change to a reader of
-    // values, and a change of value none to a reader of the state or the error (spec §3.4, §7.6, State and error
-    // stamps). A crate's masks name what each dependency reads; any value they name of a parent without sub-nodes of
-    // its own is its value.
-    if let Some(masks) = given {
-        assert_eq!(masks.len(), deps.len(), "lithia: one sub-node mask per dependency");
-    }
-    let mut reads: ReadMasks<'a> = smallvec::smallvec![None; parent_ids.len()];
-    for (at, dep) in deps.iter().enumerate() {
-        let header: &'a Header = dep.0.header();
-        let Ok(index) = parent_ids.binary_search(&header.id) else { continue };
-        let versions: &'a Arc<SubNodeStamps> = &header.stamps;
-        let mask: SubNodeSet = match (given, dep.2, dep.1) {
-            (Some(masks), _, _) => masks[at],
-            (None, Part::State, _) => SubNode::STATE.into(),
-            (None, Part::Error, _) => SubNode::ERROR.into(),
-            (None, Part::Value, Some(output)) => crate::engine::graph::outputs::sub_node_of(output),
-            (None, Part::Value, None) if !header.outputs().is_empty() => crate::engine::graph::outputs::own_value(),
-            (None, Part::Value, None) => versions.all(),
-        };
-        let mask: SubNodeSet = if !versions.own() && !mask.intersection(SubNodeSet::VALUES).is_empty() {
-            mask.union(versions.all())
-        } else {
-            mask
-        };
-        let read: &mut (SubNodeSet, &'a Arc<SubNodeStamps>) = reads[index].get_or_insert((SubNodeSet::EMPTY, versions));
-        read.0 = read.0.union(mask.intersection(versions.all().union(SubNodeSet::STATE_AND_ERROR)));
-    }
-    // Every sub-node and neither the state nor the error stamp: a whole read, which tests the version alone.
-    for (mask, versions) in reads.iter_mut().flatten() {
-        if *mask == versions.all() {
-            *mask = crate::engine::graph::sub_nodes::WHOLE;
-        }
-    }
-    reads
-}
-
-/// Whether `header` reads of each of its parents what `masks` name: a node that would read other sub-nodes of one
-/// is never reclaimed, as its parents' subscriber entries hold what it reads (spec §10.1, Keyed nodes).
-pub(crate) fn same_reads(header: &Header, masks: &ReadMasks<'_>) -> bool {
-    let reads: &[Option<Read>] = header.sub_nodes.as_deref().map_or(&[], |sub_nodes: &SubNodes| &sub_nodes.reads);
-    reads.len() == masks.len()
-        && reads.iter().zip(masks).all(|(read, mask): (&Option<Read>, &ParentRead<'_>)| {
-            read.as_ref().map(|read: &Read| read.mask) == mask.map(|(mask, _): (SubNodeSet, &Arc<SubNodeStamps>)| mask)
-        })
-}
-
-/// Whether a reclaimed node's body may write the same nodes the new captures would.
-fn same_targets(header: &Header, captured: &Captured) -> bool {
-    let mut wanted: Vec<NodeId> = captured.0.iter().map(|node: &NodeRef| node.header().id).collect();
-    wanted.sort_unstable();
-    wanted.dedup();
-    let mut held: Vec<NodeId> =
-        header.targets.iter().filter_map(WeakNodeRef::upgrade).map(|node: NodeRef| node.header().id).collect();
-    held.sort_unstable();
-    held.dedup();
-    wanted == held
-}
-
-/// Hands a reclaimed node what the new creation brought: its comparator, a source node its value,
-/// a body its captures, then a rerun (spec §10.1, Keyed nodes). Counts the returned handle as an anchor.
-fn refresh<K: NodeValue>(
-    node: &TypedNodeRef<K>,
-    value: K,
-    body: BodySlot<K>,
-    inputs: Inputs,
-    equals: Option<Equals<K>>,
-    lease: Option<SharedLease>,
-) {
-    let header: &Header = &node.header;
-    crate::engine::lifetime::support::add_anchors(header, 1, || node.clone());
-    let runtime: Option<&Handle> = header.runtime.as_ref();
-    if let Some(old) = node.adopt_equals(equals) {
-        old.release(runtime);
-    }
-    match header.kind {
-        Kind::Source => {
-            // A write the node's `equals` may still find equal; a ghost is left alone.
-            let _ = Place::Node(node.clone()).write(false, move |_: &K| value);
-            inputs.release(runtime);
-            return;
-        }
-        Kind::Derived => {}
-        Kind::AsyncSource => {
-            // The running block stops, and the new one runs under the next run id.
-            let next: RunId = header.runs.advance(Ordering::SeqCst);
-            header.block_run.store(next, Ordering::SeqCst);
-        }
-    }
-    let old: BodySlot<K> = std::mem::replace(&mut node.code.lock().body, body);
-    let old_inputs: Option<Inputs> = header.keyed.inputs.lock().replace(inputs);
-    let erased: NodeRef = node.clone();
-    if header.kind == Kind::AsyncSource {
-        protocol::kill_run(&erased);
-        // The old block stops: what it moved out counts from now on.
-        let old: Option<SharedLease> = std::mem::replace(&mut *header.lifetime.lease.lock(), lease);
-        if let Some(old) = old {
-            old.end();
-        }
-    }
-    // A run the node owes already, gated until now, runs the new body: no rerun is needed for it.
-    let owed: bool = header.kind == Kind::Derived && header.lock_sched().owes_a_run();
-    if !owed {
-        batch::record_refresh(&erased);
-    }
-    if let Some(old) = old {
-        crate::engine::lifetime::drops::drop_later(old, runtime);
-    }
-    if let Some(old) = old_inputs {
-        old.release(runtime);
-    }
-    // The unused initial value; one whose drop can run user code drops once this thread holds no lithia lock.
-    crate::engine::lifetime::drops::drop_owned(value, runtime);
-}
-
-/// A reclaimed node keeps its lineage, which the creator's next run then finds too.
-fn keep_lineage(header: &Header) {
-    let creator: Option<NodeRef> = context::creating_run().and_then(|run: Arc<RunControl>| run.node.upgrade());
-    if let (Some(creator), Some(lineage), Some(key)) = (creator, &header.lineage, &header.keyed.key) {
-        creator.header().lineage_root().keep_keyed(std::ptr::from_ref(header.site).addr(), key.hash, lineage);
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn new_node<K: NodeValue>(
     site: &'static Site,
@@ -238,18 +94,18 @@ pub(super) fn new_node<K: NodeValue>(
                 // The lookup compared what the dependencies read; masks a crate gave either node are compared here
                 // (spec §7.6, Access).
                 let given: bool = node.header.keyed.reads_given || options.reads.is_some();
-                if same_targets(&node.header, captured) && (!given || same_reads(&node.header, &masks)) {
+                if same_targets(&node.header, &captured.0) && (!given || same_reads(&node.header, &masks)) {
                     let (key, inputs): (Key, Inputs) = keyed.key(site);
                     refresh(&node, value, body, inputs, options.equals, captured.2.clone());
                     keep_lineage(&node.header);
-                    keyed::decided(&node);
+                    decided(&node);
                     // The node keeps the key it was created with; this copy may carry user drop glue.
                     crate::engine::lifetime::drops::drop_later(key, node.header.runtime.as_ref());
                     return node;
                 }
                 // Its body would write other nodes now, or read other sub-nodes of a parent: a new node takes the key.
                 let erased: NodeRef = node;
-                keyed::unclaim(&erased);
+                unclaim(&erased);
             }
             let (key, inputs): (Key, Inputs) = Keyed::key(keyed, site);
             (Some(key), Some(inputs))
@@ -390,7 +246,7 @@ pub(super) fn new_node<K: NodeValue>(
         }
         let alike: Vec<NodeRef> = guard.note_created(&erased, keyed);
         drop(guard);
-        if keyed::is_duplicate(&erased, &alike) {
+        if crate::engine::graph::keyed::is_duplicate(&erased, &alike) {
             crate::engine::diag::duplicate_key(site);
         }
         drop(alike);
