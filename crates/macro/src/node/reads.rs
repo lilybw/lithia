@@ -173,11 +173,11 @@ impl DerefReads {
     /// Rewrites the reads in a macro's arguments where they parse as the capture analysis reads
     /// them (spec §4.2); a nested `node!` dereferences its own. `statement` for a statement macro.
     fn mac(&mut self, mac: &mut syn::Macro, statement: bool) {
-        let name: String =
-            mac.path.segments.last().map(|segment: &syn::PathSegment| segment.ident.to_string()).unwrap_or_default();
-        if name == "node" {
+        if is_node_macro(&mac.path) {
             return;
         }
+        let name: String =
+            mac.path.segments.last().map(|segment: &syn::PathSegment| segment.ident.to_string()).unwrap_or_default();
         let before: usize = self.rewritten;
         let parsed: Option<TokenStream> = match name.as_str() {
             "matches" => syn::parse2::<Matches>(mac.tokens.clone()).ok().map(|mut matches: Matches| {
@@ -525,6 +525,8 @@ mod tests {
             "tracing::info!(target: \"t\", value = *count.get() + 1, ?count.get(), \"seen {}\", count.get())",
         ),
         ("a macro that does not parse", "|count| html!(<p>{count.get() + 1}</p>)", "html!(<p>{count.get() + 1}</p>)"),
+        ("a nested node!", "|count| lithia::node!(count.get() + 1)", "lithia::node!(count.get() + 1)"),
+        ("another crate's node!", "|count| other::node!(count.get() + 1)", "other::node!(*count.get() + 1)"),
     ];
 
     /// The body of a derived node's input after its reads are dereferenced.

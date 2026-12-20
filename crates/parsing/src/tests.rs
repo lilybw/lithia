@@ -409,6 +409,13 @@ fn a_named_types_fields_take_the_handle_their_form_makes() {
 }
 
 #[test]
+fn only_lithias_node_makes_a_field_a_sub_graph() {
+    // Another crate's `node!` is a value of a macro, which makes a source node (spec §4.3).
+    assert_eq!(roles("a: node!(pub w: u32 = 1), b: ::lithia::node!(w: 1), c: other::node!(pub w: u32 = 1)"), "GGS");
+    assert_eq!(roles("a: node!(|x| (o) { emit { o: 1 } }), b: other::node!(|x| (o) { emit { o: 1 } })"), "GS");
+}
+
+#[test]
 fn nested_types_are_named_by_their_field_and_module() {
     let module = |name: &str| -> String { crate::module_name(name).to_string() };
     assert_eq!(

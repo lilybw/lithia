@@ -173,11 +173,7 @@ pub fn role_of(form: &TokenStream) -> Role {
     match input.form() {
         Ok(Form::Derived(_)) => Role::Derived,
         Ok(Form::Source(value)) => match ungrouped(value) {
-            Expr::Macro(call)
-                if call.mac.path.segments.last().is_some_and(|last: &syn::PathSegment| last.ident == "node") =>
-            {
-                role_of(&call.mac.tokens)
-            }
+            Expr::Macro(call) if crate::is_node_macro(&call.mac.path) => role_of(&call.mac.tokens),
             Expr::MethodCall(call) if call.method == "accessor" && call.args.is_empty() => Role::Accessor,
             _ => Role::Source,
         },

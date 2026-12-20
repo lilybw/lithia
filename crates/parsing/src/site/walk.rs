@@ -24,6 +24,7 @@ use super::bindings::{self, Bound, BoundBy, Init, NodeShape, Region, Scopes, end
 use super::include::{Include, Target};
 use super::naming::{self, Found};
 use super::{Call, Declaration, Declared, FileSites, InMacro, Local, LocalKind, NotFound, Position, infer};
+use crate::macros::{is_node_macro, lithia_macro};
 use crate::{Hosted, NodeInput, ungrouped};
 
 /// Held while proc-macro2 is forced onto its fallback, which is global to the process.
@@ -229,7 +230,7 @@ struct Pending {
 /// blocks end with, `if c { node!(…) } else { node!(…) }`.
 fn tails(expr: &Expr) -> Vec<Position> {
     match ungrouped(expr) {
-        Expr::Macro(call) if naming::macro_of(&call.mac.path) == Some("node") => vec![path_start(&call.mac.path)],
+        Expr::Macro(call) if is_node_macro(&call.mac.path) => vec![path_start(&call.mac.path)],
         Expr::Paren(paren) => tails(&paren.expr),
         Expr::Block(block) => block_tails(&block.block),
         Expr::Unsafe(block) => block_tails(&block.block),
@@ -249,7 +250,7 @@ fn tails(expr: &Expr) -> Vec<Position> {
 fn block_tails(block: &Block) -> Vec<Position> {
     match block.stmts.last() {
         Some(Stmt::Expr(expr, None)) => tails(expr),
-        Some(Stmt::Macro(call)) if call.semi_token.is_none() && naming::macro_of(&call.mac.path) == Some("node") => {
+        Some(Stmt::Macro(call)) if call.semi_token.is_none() && is_node_macro(&call.mac.path) => {
             vec![path_start(&call.mac.path)]
         }
         _ => Vec::new(),
@@ -308,7 +309,7 @@ fn named_in_body(tokens: &TokenStream, found: &mut Vec<(Position, String)>) {
             continue;
         }
         if let Some(call) = raw_call(&trees, next + 1)
-            && naming::lithia_macro(call.leading, &call.path) == Some("node")
+            && lithia_macro(call.leading, &call.path) == Some("node")
         {
             found.push((call.position, named));
         }
@@ -584,7 +585,7 @@ impl Walker {
             return;
         }
         let (begin, after): (Position, Position) = (position(span), end(span));
-        match naming::lithia_macro(leading, path) {
+        match lithia_macro(leading, path) {
             Some("node") => self.scoped(begin, after, Region::Open, |walker: &mut Walker| {
                 let scope: usize = *walker.open.last().expect("the call's scope");
                 walker.node_bindings(scope, at, tokens);
@@ -963,7 +964,7 @@ impl<'ast> Visit<'ast> for Walker {
         {
             let named: Option<String> = ty.and_then(naming::named_type);
             let positions: Vec<Position> = match &*init.expr {
-                Expr::Macro(call) if naming::macro_of(&call.mac.path) == Some("node") => {
+                Expr::Macro(call) if is_node_macro(&call.mac.path) => {
                     vec![path_start(&call.mac.path)]
                 }
                 // A `let` that names a type names each `node!` its value may end with (spec §4.3).

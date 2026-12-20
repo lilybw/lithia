@@ -10,7 +10,7 @@ use syn::visit::{self, Visit};
 use syn::{Expr, Ident, Lit, Pat, PatIdent, PatType, ReturnType, Type, UnOp};
 
 use super::Position;
-use super::naming;
+use crate::macros::is_node_macro;
 use crate::{Form, NodeInput, OptionArg, ungrouped};
 
 /// How many bindings `FileSites::follow` goes through, from `e` to `d` in `let e = d.clone()`, before it stops.
@@ -301,12 +301,10 @@ pub(super) fn init_of(expr: &Expr) -> Init {
                 _ => Init::Unread,
             }
         }
-        Expr::Macro(call) if naming::macro_of(&call.mac.path) == Some("node") => {
-            match syn::parse2::<NodeInput>(call.mac.tokens.clone()) {
-                Ok(input) => Init::Node(shape(&input)),
-                Err(_) => Init::Unread,
-            }
-        }
+        Expr::Macro(call) if is_node_macro(&call.mac.path) => match syn::parse2::<NodeInput>(call.mac.tokens.clone()) {
+            Ok(input) => Init::Node(shape(&input)),
+            Err(_) => Init::Unread,
+        },
         _ => Init::Unread,
     }
 }

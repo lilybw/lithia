@@ -1163,8 +1163,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "E3", "A macro before an emit is taken as never leaving the body",
-        "crates/macro/src/node/hosted.rs",
-        "        if !STAYS.contains(&name.as_str()) || leaves(mac.tokens.clone()) {",
+        "crates/macro/src/node/exits.rs",
+        "        if !stays || self.leaves(mac.tokens.clone()) {",
         "        if false {",
         "edge", "an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached",
     ),
@@ -1309,6 +1309,28 @@ MUTATIONS: list[Mutation] = [
         "            crate = \"::lithia::__private::tokio\",\n            flavor = \"multi_thread\"\n",
         "            crate = \"::lithia::__private::tokio\"\n",
         "validation", "case_ck_a_bare_test_runs_threaded",
+    ),
+    Mutation(
+        "N84", "Any macro whose path ends in `node` taken for lithia's `node!`, so `x: other::node!(…)` is laid out "
+        "as a sub-graph", "crates/parsing/src/macros.rs",
+        "    macro_of(path) == Some(\"node\")\n",
+        "    path.segments.last().is_some_and(|last: &syn::PathSegment| last.ident == \"node\")\n",
+        "parsing", "only_lithias_node_makes_a_field_a_sub_graph",
+    ),
+    Mutation(
+        "N85", "Macros in a body's last loop not read, so a `select!` arm's `break v` is forced to `()`",
+        "crates/macro/src/node/exits.rs",
+        "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n",
+        "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n        if self.leaving != Leaving::Early {\n"
+        "            return;\n        }\n",
+        "macro", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
+    ),
+    Mutation(
+        "N86", "A `select!` not read arm by arm, so one whose arms only `continue` is taken as leaving its loop",
+        "crates/macro/src/node/exits.rs",
+        "        if name == \"select\"\n",
+        "        if name == \"select\" && false\n",
+        "macro", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
     ),
 ]
 

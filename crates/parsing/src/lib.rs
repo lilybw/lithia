@@ -8,6 +8,7 @@
 
 mod hosted;
 mod layout;
+mod macros;
 mod parse;
 mod site;
 #[cfg(test)]
@@ -17,6 +18,7 @@ pub use hosted::{DepPart, DepPath, FieldSpec, Hosted, NO_VISIBILITY, OutputSpec,
 pub use layout::{
     Layout, Role, Sub, handle_type, module_name, nested_name, nested_shown, role_of, with_option, with_type,
 };
+pub use macros::{is_node_macro, node_call_at};
 pub use parse::{Form, NodeInput, OptionArg, is_internal, ungrouped};
 pub use site::{
     Binding, Bound, BoundBy, Collision, DEPTH, Declaration, FileSites, Handle, Hop, Includer, Inferred, Init, Local,

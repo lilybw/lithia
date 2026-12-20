@@ -16,13 +16,14 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Pat, Token, Type, Visibility};
 pub(crate) use lithia_parsing::NodeInput;
 use lithia_parsing::{
     Declaration, DepPath, FieldSpec, Form, Hosted, Inferred, Layout, Mismatch, Missing, Named, Naming, OptionArg,
-    OutputSpec, PARAM, Position, Rival, Role, Sub, Taken, field_call, handle_type, is_internal, module_name,
-    nested_name, nested_shown, role_of, ungrouped, with_option, with_type,
+    OutputSpec, PARAM, Position, Rival, Role, Sub, Taken, field_call, handle_type, is_internal, is_node_macro,
+    module_name, nested_name, nested_shown, node_call_at, role_of, ungrouped, with_option, with_type,
 };
 
 use crate::captures::{Captures, Class, FieldPath, RewriteSelf};
 
 mod emit;
+mod exits;
 mod hosted;
 mod keyed;
 mod options;
@@ -30,6 +31,7 @@ mod reads;
 mod yields;
 
 use emit::*;
+use exits::*;
 use hosted::*;
 use keyed::*;
 use options::*;

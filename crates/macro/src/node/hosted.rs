@@ -51,7 +51,7 @@ pub(super) fn as_emit(expr: &Expr) -> Option<&syn::ExprStruct> {
 
 impl VisitMut for LowerEmit<'_> {
     fn visit_macro_mut(&mut self, mac: &mut syn::Macro) {
-        if is_node_macro(mac) {
+        if is_node_macro(&mac.path) {
             return;
         }
         mac.tokens = emits_in_tokens(mac.tokens.clone(), &mut |mut expr: Expr| -> Expr {
@@ -108,7 +108,7 @@ pub(super) struct NoEmit(pub(super) Option<syn::Error>);
 
 impl<'ast> Visit<'ast> for NoEmit {
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        if is_node_macro(mac) {
+        if is_node_macro(&mac.path) {
             return;
         }
         emits_in_tokens(mac.tokens.clone(), &mut |expr: Expr| -> Expr {
@@ -131,95 +131,6 @@ impl<'ast> Visit<'ast> for NoEmit {
     }
 }
 
-/// Whether a statement may leave the body early: `return`, `?`, `break` or `continue`, outside
-/// the closures, async blocks and items it holds.
-struct Exits(bool);
-
-impl<'ast> Visit<'ast> for Exits {
-    fn visit_expr(&mut self, expr: &'ast Expr) {
-        match expr {
-            Expr::Return(_) | Expr::Try(_) | Expr::Break(_) | Expr::Continue(_) => self.0 = true,
-            Expr::Closure(_) | Expr::Async(_) => {}
-            _ => syn::visit::visit_expr(self, expr),
-        }
-    }
-
-    fn visit_item(&mut self, _: &'ast syn::Item) {}
-
-    /// A macro may leave early: one of the standard library's or `tracing`'s that do not, unless
-    /// its tokens hold `?`, `return`, `break` or `continue`; any other always.
-    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        let name: String =
-            mac.path.segments.last().map(|segment: &syn::PathSegment| segment.ident.to_string()).unwrap_or_default();
-        if !STAYS.contains(&name.as_str()) || leaves(mac.tokens.clone()) {
-            self.0 = true;
-        }
-    }
-}
-
-/// Macros that never leave the body they are in, though their arguments may.
-const STAYS: &[&str] = &[
-    "println",
-    "print",
-    "eprintln",
-    "eprint",
-    "format",
-    "format_args",
-    "write",
-    "writeln",
-    "assert",
-    "assert_eq",
-    "assert_ne",
-    "debug_assert",
-    "debug_assert_eq",
-    "debug_assert_ne",
-    "dbg",
-    "vec",
-    "panic",
-    "unreachable",
-    "todo",
-    "unimplemented",
-    "matches",
-    "concat",
-    "stringify",
-    "line",
-    "column",
-    "file",
-    "module_path",
-    "cfg",
-    "env",
-    "option_env",
-    "include_str",
-    "include_bytes",
-    "trace",
-    "debug",
-    "info",
-    "warn",
-    "error",
-    "event",
-    "span",
-    "trace_span",
-    "debug_span",
-    "info_span",
-    "warn_span",
-    "error_span",
-];
-
-/// Whether tokens hold `?`, `return`, `break` or `continue`, outside closures' bodies or not.
-fn leaves(tokens: TokenStream) -> bool {
-    tokens.into_iter().any(|tree: proc_macro2::TokenTree| match tree {
-        proc_macro2::TokenTree::Punct(punct) => punct.as_char() == '?',
-        proc_macro2::TokenTree::Ident(ident) => ident == "return" || ident == "break" || ident == "continue",
-        proc_macro2::TokenTree::Group(group) => leaves(group.stream()),
-        proc_macro2::TokenTree::Literal(_) => false,
-    })
-}
-
-/// Whether `mac` is a `node!`, whose emits are its own.
-fn is_node_macro(mac: &syn::Macro) -> bool {
-    mac.path.segments.last().is_some_and(|segment: &syn::PathSegment| segment.ident == "node")
-}
-
 /// Finds or rewrites each `emit { … }` in a macro's tokens, as `select!`'s arms hold them, past any
 /// nested `node!`; `f` gets each as an expression and returns its replacement.
 fn emits_in_tokens(tokens: TokenStream, f: &mut dyn FnMut(Expr) -> Expr) -> TokenStream {
@@ -227,20 +138,19 @@ fn emits_in_tokens(tokens: TokenStream, f: &mut dyn FnMut(Expr) -> Expr) -> Toke
     let mut out: TokenStream = TokenStream::new();
     let mut i: usize = 0;
     while i < trees.len() {
-        let bang: bool = matches!(trees.get(i + 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '!');
         let brace: Option<&proc_macro2::Group> = match trees.get(i + 1) {
             Some(proc_macro2::TokenTree::Group(group)) if group.delimiter() == proc_macro2::Delimiter::Brace => {
                 Some(group)
             }
             _ => None,
         };
+        // A nested `node!`'s emits are its own.
+        if let Some(end) = node_call_at(&trees, i) {
+            out.extend(trees[i..end].iter().cloned());
+            i = end;
+            continue;
+        }
         match &trees[i] {
-            proc_macro2::TokenTree::Ident(ident) if ident == "node" && bang => {
-                let end: usize = (i + 3).min(trees.len());
-                out.extend(trees[i..end].iter().cloned());
-                i = end;
-                continue;
-            }
             proc_macro2::TokenTree::Ident(ident) if ident == "emit" && brace.is_some() => {
                 let tokens: TokenStream = quote!(#ident #brace);
                 match syn::parse2::<Expr>(tokens.clone()) {
@@ -273,11 +183,11 @@ pub(super) fn never_pending(stmts: &[syn::Stmt]) -> HashSet<String> {
             _ => None,
         };
         if let Some(lit) = expr.and_then(as_emit) {
-            let mut exits: Exits = Exits(false);
+            let mut exits: Exits = Exits::statement();
             for field in &lit.fields {
                 exits.visit_expr(&field.expr);
             }
-            if exits.0 {
+            if exits.found {
                 break;
             }
             for field in &lit.fields {
@@ -287,9 +197,9 @@ pub(super) fn never_pending(stmts: &[syn::Stmt]) -> HashSet<String> {
             }
             continue;
         }
-        let mut exits: Exits = Exits(false);
+        let mut exits: Exits = Exits::statement();
         exits.visit_stmt(stmt);
-        if exits.0 {
+        if exits.found {
             break;
         }
     }
@@ -632,4 +542,22 @@ pub(super) fn nested_path(outer: &syn::Path, field: &Ident) -> Result<TokenStrea
     let module: Option<Ident> = last.map(|last: &Ident| module_name(&last.unraw().to_string()));
     let nested: Ident = nested_name(field)?;
     Ok(quote!(#(#segments::)* #module::#nested))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emits_inside_lithias_node_are_its_own_and_inside_another_macro_the_bodys() {
+        let refused = |body: &str| -> bool {
+            let mut no_emit: NoEmit = NoEmit(None);
+            no_emit.visit_expr(&syn::parse_str::<Expr>(body).expect("the body parses"));
+            no_emit.0.is_some()
+        };
+        assert!(!refused("{ node!(|x| (a) { emit { a: 1 } }); }"));
+        assert!(!refused("{ tokio::select! { _ = t => { ::lithia::node!((a) { emit { a: 1 } }); } } }"));
+        assert!(refused("{ other::node!(|x| (a) { emit { a: 1 } }); }"));
+        assert!(refused("{ tokio::select! { _ = t => { other::node!(emit { a: 1 }); } } }"));
+    }
 }
