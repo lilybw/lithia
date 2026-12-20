@@ -17,7 +17,7 @@ pub fn sub_nodes<K: 'static>(options: Options<K>, count: u8, diff: Diff<K>) -> O
     options.sub_nodes(count, diff)
 }
 
-/// Reads only `reads[i]` of the `i`-th dependency, ignored for one without sub-nodes; status stamps read its status.
+/// Reads only `reads[i]` of the `i`-th dependency, the value whole of one without sub-nodes, and the stamps it names.
 /// `node!(|pair| pair.get().0, { __layer: |o: Options<u32>| lithia_access::reads(o, &[SubNode::value(0).into()]) })`
 #[inline]
 pub fn reads<K>(options: Options<K>, reads: &[SubNodeSet]) -> Options<K> {

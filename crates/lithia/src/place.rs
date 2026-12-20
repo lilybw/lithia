@@ -11,7 +11,7 @@ use crate::context::{self, ClosureCreations, ClosureGuard};
 use crate::graph::ids::{NodeId, Stamp};
 use crate::graph::node::{Header, NodeRef, TypedNodeRef};
 use crate::graph::outputs::OutputCell;
-use crate::handles::NodeHandle;
+use crate::handles::{NodeHandle, Part};
 use crate::sync::MutexGuard;
 use crate::{Ghosted, NodeValue, diag};
 
@@ -67,8 +67,8 @@ impl<K: NodeValue> Place<K> {
     /// The handle `node!` takes as a dependency: an output's names its sub-node (spec §3.7 rule 7).
     pub(crate) fn handle(&self) -> NodeHandle {
         match self {
-            Place::Node(node) => NodeHandle(node.clone(), None),
-            Place::Output(host, cell) => NodeHandle(host.clone(), Some(cell.index)),
+            Place::Node(node) => NodeHandle(node.clone(), None, Part::Value),
+            Place::Output(host, cell) => NodeHandle(host.clone(), Some(cell.index), Part::Value),
         }
     }
 

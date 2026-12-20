@@ -3,7 +3,7 @@
 
 //! Case BM: an option's value may be any expression of its type (spec §3.2).
 
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 
 #[lithia::test]
 async fn case_bm_computed_option_values() {
@@ -16,6 +16,6 @@ async fn case_bm_computed_option_values() {
     lithia::flush().await;
     n.set(0); // `inv` fails
     lithia::flush().await;
-    assert!(matches!(lithia::status(&strict), Status::Failed(_)));
-    assert!(matches!(lithia::status(&lenient), Status::Ready));
+    assert!(strict.node.state().get() == State::Failed);
+    assert!(lenient.node.state().get() == State::Ready);
 }

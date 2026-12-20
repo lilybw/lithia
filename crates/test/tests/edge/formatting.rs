@@ -121,7 +121,7 @@ async fn debug_still_prints_the_node_not_its_value() {
         assert!(!debug.contains("value-probe-5521"), "Debug prints no value: {debug}");
     }
     for (debug, _) in &handles[..3] {
-        assert!(debug.contains("creator: ") && debug.contains("status: Ready"), "{debug}");
+        assert!(debug.contains("creator: ") && debug.contains("state: Ready"), "{debug}");
     }
     assert_ne!(format!("{name:?}"), name.to_string());
 }

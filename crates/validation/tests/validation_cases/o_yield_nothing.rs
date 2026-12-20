@@ -3,7 +3,7 @@
 
 //! Case O: a run that yields nothing keeps the latest item (spec §3.6).
 
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 
 #[lithia::test]
 async fn case_o_yield_nothing() {
@@ -22,5 +22,5 @@ async fn case_o_yield_nothing() {
     on.set(false); // this run yields nothing
     lithia::test::settled(&last).await;
     assert_eq!(*last.get(), 7); // the latest item stays
-    assert!(matches!(lithia::status(&last), Status::Ready));
+    assert!(last.node.state().get() == State::Ready);
 }

@@ -1,22 +1,22 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Sub-nodes as crates built on lithia name them: one sub-node or status stamp, and a set (spec §7.6).
+//! Sub-nodes as crates built on lithia name them: one sub-node, state or error stamp, and a set (spec §7.6).
 //! Part of each access module's surface: a change here renames every one that uses it.
 
-/// One sub-node of a node, by its index, or one of the node's two status stamps.
+/// One sub-node of a node, by its index, or the node's state stamp or error stamp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SubNode(u8);
 
 impl SubNode {
-    /// How many sub-nodes a node may have at most; the indices above them are its status stamps.
+    /// How many sub-nodes a node may have at most; the indices above them are its state and error stamps.
     pub const VALUES: u8 = 62;
 
-    /// The status a node's children were last told: ready, pending, failed or ghost.
-    pub const STATUS: SubNode = SubNode(62);
+    /// The state a node's children were last told: ready, pending, failed or ghost.
+    pub const STATE: SubNode = SubNode(62);
 
-    /// The failure a node's children were last told: on failing, on failing anew, on recovering.
-    pub const FAILURE: SubNode = SubNode(63);
+    /// The error a node's children were last told: on failing, on failing anew, on its next success.
+    pub const ERROR: SubNode = SubNode(63);
 
     /// The sub-node at `index`, which must be below `VALUES`.
     /// `const SUM: SubNode = SubNode::value(0);`
@@ -25,13 +25,13 @@ impl SubNode {
         SubNode(index)
     }
 
-    /// Its index: a sub-node's own, or the status stamps' 62 and 63.
+    /// Its index: a sub-node's own, or the state and error stamps' 62 and 63.
     pub const fn index(self) -> u8 {
         self.0
     }
 
-    /// Whether it is one of the status stamps.
-    pub const fn is_status_stamp(self) -> bool {
+    /// Whether it is the state stamp or the error stamp.
+    pub const fn is_state_or_error(self) -> bool {
         self.0 >= SubNode::VALUES
     }
 }
@@ -47,8 +47,8 @@ impl SubNodeSet {
     /// Every sub-node, of a node with any number of them: what a dependency reads unless told otherwise.
     pub const VALUES: SubNodeSet = SubNodeSet::values(SubNode::VALUES);
 
-    /// Both status stamps.
-    pub const STATUS_STAMPS: SubNodeSet = SubNodeSet::EMPTY.with(SubNode::STATUS).with(SubNode::FAILURE);
+    /// The state stamp and the error stamp.
+    pub const STATE_AND_ERROR: SubNodeSet = SubNodeSet::EMPTY.with(SubNode::STATE).with(SubNode::ERROR);
 
     /// The sub-nodes `0..count`, every sub-node of a node with `count` of them.
     /// `const ALL: SubNodeSet = SubNodeSet::values(3);`
@@ -58,7 +58,7 @@ impl SubNodeSet {
     }
 
     /// This set with `sub_node` too.
-    /// `const SUM_AND_STATUS: SubNodeSet = SubNodeSet::EMPTY.with(SubNode::value(0)).with(SubNode::STATUS);`
+    /// `const SUM_AND_STATE: SubNodeSet = SubNodeSet::EMPTY.with(SubNode::value(0)).with(SubNode::STATE);`
     pub const fn with(self, sub_node: SubNode) -> SubNodeSet {
         SubNodeSet(self.0 | 1 << sub_node.0)
     }
@@ -86,7 +86,7 @@ impl From<SubNode> for SubNodeSet {
 }
 
 impl SubNodeSet {
-    /// Every sub-node and status stamp: what a comparator without sub-nodes reports for a changed value.
+    /// Every sub-node, and the state and error stamps: what a comparator without sub-nodes reports for a changed value.
     pub(crate) const ALL: SubNodeSet = SubNodeSet(u64::MAX);
 
     /// The sub-nodes in both sets.
@@ -113,11 +113,11 @@ mod tests {
 
     #[test]
     fn a_set_holds_the_sub_nodes_added_to_it_and_no_other() {
-        let set: SubNodeSet = SubNodeSet::EMPTY.with(SubNode::value(3)).with(SubNode::value(40)).with(SubNode::STATUS);
+        let set: SubNodeSet = SubNodeSet::EMPTY.with(SubNode::value(3)).with(SubNode::value(40)).with(SubNode::STATE);
         for index in 0..SubNode::VALUES {
             assert_eq!(set.contains(SubNode::value(index)), index == 3 || index == 40, "sub-node {index}");
         }
-        assert!(set.contains(SubNode::STATUS) && !set.contains(SubNode::FAILURE));
+        assert!(set.contains(SubNode::STATE) && !set.contains(SubNode::ERROR));
         // Adding one the set holds changes nothing.
         assert_eq!(set.with(SubNode::value(3)), set);
         assert!(set.with(SubNode::value(3)).contains(SubNode::value(3)));

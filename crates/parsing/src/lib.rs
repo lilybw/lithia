@@ -13,7 +13,7 @@ mod site;
 #[cfg(test)]
 mod tests;
 
-pub use hosted::{DepPath, FieldSpec, Hosted, NO_VISIBILITY, OutputSpec, PARAM};
+pub use hosted::{DepPart, DepPath, FieldSpec, Hosted, NO_VISIBILITY, OutputSpec, PARAM, RESERVED};
 pub use layout::{
     Layout, Role, Sub, handle_type, module_name, nested_name, nested_shown, role_of, with_option, with_type,
 };

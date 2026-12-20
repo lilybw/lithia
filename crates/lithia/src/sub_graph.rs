@@ -10,13 +10,20 @@ use std::ops::Deref;
 use crate::changes::Changes;
 use crate::graph::ids::NodeId;
 use crate::handles::{Accessor, DerivedNode, Dispose, NodeHandle, Readable, Reflow, Setter, SourceNode, Writable};
+use crate::node_of::{HasNode, NodeOf};
 use crate::{Ghosted, NodeValue, Ref, Rejected};
 
 /// A host-node's handle `N` and its sub-nodes `F`, a struct `node!` defines; reads, writes and dependencies go to `N`,
 /// fields through `Deref`. `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); let w: &SourceNode<u32> = &rect.w;`
 pub struct SubGraph<N, F> {
-    host: N,
+    /// The host-node, the sub-graph's reserved sub-node: its site and its own value (spec §3.3, §3.7).
+    pub node: NodeOf<SubGraph<N, F>>,
     subs: F,
+}
+
+/// A sub-graph's `node` holds its host-node's handle.
+impl<N, F> HasNode for SubGraph<N, F> {
+    type Inner = N;
 }
 
 /// The sub-nodes of a sub-graph, as `node!` declares them; hidden, implemented by its expansion.
@@ -162,7 +169,7 @@ impl<N, F: Generated> Generated for SubGraph<N, F> {
 /// Makes the sub-graph of `host` and its sub-nodes `subs`.
 #[doc(hidden)]
 pub fn sub_graph<N, F: SubNodes>(host: N, subs: F) -> SubGraph<N, F> {
-    SubGraph { host, subs }
+    SubGraph { node: NodeOf { inner: host }, subs }
 }
 
 /// A typed field's node, checked to hold `T`, whatever node its form makes (spec §3.7).
@@ -237,19 +244,19 @@ impl<N: crate::expand::keyed::HandleId, F> SubGraph<N, F> {
     /// The host-node's identity, as its handle's `id()` gives it (spec §5.1).
     /// `assert_eq!(rect.id(), rect.host().id());`
     pub fn id(&self) -> NodeId {
-        self.host.__lithia_node_id()
+        self.node.inner.__lithia_node_id()
     }
 }
 
 impl<N, F> SubGraph<N, F> {
     /// The host-node's handle.
     pub fn host(&self) -> &N {
-        &self.host
+        &self.node.inner
     }
 
     /// The host-node's handle and the sub-nodes, apart.
     pub fn into_parts(self) -> (N, F) {
-        (self.host, self.subs)
+        (self.node.inner, self.subs)
     }
 }
 
@@ -281,14 +288,14 @@ impl<N: View, F: SubViews> SubGraph<N, F> {
     /// `let view = node!(w: 2u32, h: 3u32).accessor(); let w: &Accessor<u32> = &view.w;`
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> SubGraph<N::Accessor, F::Accessors> {
-        SubGraph { host: self.host.accessor_view(), subs: self.subs.accessors() }
+        SubGraph { node: NodeOf { inner: self.node.inner.accessor_view() }, subs: self.subs.accessors() }
     }
 
     /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable` (spec §3.7).
     /// `let set = node!(w: 2u32, h: 3u32).setter(); set.w.set(4);`
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
     pub fn setter(&self) -> SubGraph<N::Setter, F::Setters> {
-        SubGraph { host: self.host.setter_view(), subs: self.subs.setters() }
+        SubGraph { node: NodeOf { inner: self.node.inner.setter_view() }, subs: self.subs.setters() }
     }
 }
 
@@ -302,13 +309,13 @@ impl<N, F> Deref for SubGraph<N, F> {
 
 impl<N: Clone, F: Clone> Clone for SubGraph<N, F> {
     fn clone(&self) -> Self {
-        SubGraph { host: self.host.clone(), subs: self.subs.clone() }
+        SubGraph { node: NodeOf { inner: self.node.inner.clone() }, subs: self.subs.clone() }
     }
 }
 
 impl<N: fmt::Debug, F> fmt::Debug for SubGraph<N, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SubGraph").field("host", &self.host).finish_non_exhaustive()
+        f.debug_struct("SubGraph").field("node", &self.node.inner).finish_non_exhaustive()
     }
 }
 
@@ -316,7 +323,7 @@ impl<N: fmt::Debug, F> fmt::Debug for SubGraph<N, F> {
 impl<N: fmt::Display, F> fmt::Display for SubGraph<N, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // A sub-graph reads as its host-node (spec §3.3, §3.7).
-        fmt::Display::fmt(&self.host, f)
+        fmt::Display::fmt(&self.node.inner, f)
     }
 }
 
@@ -327,23 +334,23 @@ impl<N: Readable, F: SubNodes> Readable for SubGraph<N, F> {
 
     #[track_caller]
     fn get(&self) -> Ref<N::Value> {
-        self.host.get()
+        self.node.inner.get()
     }
 
     fn try_get(&self) -> Result<Ref<N::Value>, Ghosted> {
-        self.host.try_get()
+        self.node.inner.try_get()
     }
 
     fn changes(&self) -> Changes<N::Value> {
-        self.host.changes()
+        self.node.inner.changes()
     }
 
     fn __lithia_node(&self) -> NodeHandle {
-        self.host.__lithia_node()
+        self.node.inner.__lithia_node()
     }
 
     fn __lithia_move_dep(&self, read_only: bool) {
-        self.host.__lithia_move_dep(read_only);
+        self.node.inner.__lithia_move_dep(read_only);
         self.subs.__lithia_move_dep(read_only);
     }
 }
@@ -352,19 +359,19 @@ impl<N: Readable, F: SubNodes> SubGraph<N, F> {
     /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
     #[track_caller]
     pub fn get(&self) -> Ref<N::Value> {
-        self.host.get()
+        self.node.inner.get()
     }
 
     /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
     #[must_use = "a read has no effect; use the value or drop the call"]
     pub fn try_get(&self) -> Result<Ref<N::Value>, Ghosted> {
-        self.host.try_get()
+        self.node.inner.try_get()
     }
 
     /// Stream of the host-node's own values from now on.
     #[must_use = "a stream does nothing unless polled"]
     pub fn changes(&self) -> Changes<N::Value> {
-        self.host.changes()
+        self.node.inner.changes()
     }
 
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
@@ -398,7 +405,7 @@ impl<N: Readable, F: SubNodes> SubGraph<N, F> {
     #[doc(hidden)]
     pub fn __lithia_field(&self) {
         if crate::expand::capture::active() {
-            crate::expand::capture::record(self.host.__lithia_node().0, true);
+            crate::expand::capture::record(self.node.inner.__lithia_node().0, true);
         }
         self.subs.__lithia_field();
     }
@@ -409,12 +416,12 @@ impl<K: NodeValue, F: SubNodes> Writable for SubGraph<SourceNode<K>, F> {
 
     #[track_caller]
     fn set(&self, value: K) {
-        self.host.set(value);
+        self.node.inner.set(value);
     }
 
     #[track_caller]
     fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
-        self.host.try_set(value)
+        self.node.inner.try_set(value)
     }
 }
 
@@ -422,25 +429,25 @@ impl<K: NodeValue, F: SubNodes> SubGraph<SourceNode<K>, F> {
     /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
     #[track_caller]
     pub fn set(&self, value: K) {
-        self.host.set(value);
+        self.node.inner.set(value);
     }
 
     /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
     #[track_caller]
     pub fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
-        self.host.try_set(value)
+        self.node.inner.try_set(value)
     }
 
     /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
     #[track_caller]
     pub fn update(&self, f: impl FnOnce(&K) -> K) {
-        self.host.update(f);
+        self.node.inner.update(f);
     }
 
     /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
     #[track_caller]
     pub fn try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), Ghosted> {
-        self.host.try_update(f)
+        self.node.inner.try_update(f)
     }
 
     /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
@@ -449,7 +456,7 @@ impl<K: NodeValue, F: SubNodes> SubGraph<SourceNode<K>, F> {
     where
         K: Clone,
     {
-        self.host.modify(f);
+        self.node.inner.modify(f);
     }
 
     /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
@@ -458,13 +465,13 @@ impl<K: NodeValue, F: SubNodes> SubGraph<SourceNode<K>, F> {
     where
         K: Clone,
     {
-        self.host.try_modify(f)
+        self.node.inner.try_modify(f)
     }
 
     /// Lets the host-node live by its handles alone, its sub-nodes' included (spec §10.2).
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
-        SubGraph { host: self.host.scoped(), subs: self.subs }
+        SubGraph { node: NodeOf { inner: self.node.inner.scoped() }, subs: self.subs }
     }
 }
 
@@ -476,18 +483,18 @@ impl<K: NodeValue, F: Send + Sync> Writable for SubGraph<Setter<K>, F> {
 
     #[track_caller]
     fn set(&self, value: K) {
-        self.host.set(value);
+        self.node.inner.set(value);
     }
 
     #[track_caller]
     fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
-        self.host.try_set(value)
+        self.node.inner.try_set(value)
     }
 }
 
 impl<K: NodeValue, F: Send + Sync> Reflow for SubGraph<Setter<K>, F> {
     fn __lithia_reflow_node(&self) -> NodeHandle {
-        self.host.__lithia_reflow_node()
+        self.node.inner.__lithia_reflow_node()
     }
 }
 
@@ -495,13 +502,13 @@ impl<K: NodeValue, F: Send + Sync> SubGraph<Setter<K>, F> {
     /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
     #[track_caller]
     pub fn set(&self, value: K) {
-        self.host.set(value);
+        self.node.inner.set(value);
     }
 
     /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
     #[track_caller]
     pub fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
-        self.host.try_set(value)
+        self.node.inner.try_set(value)
     }
 }
 
@@ -509,24 +516,24 @@ impl<K: NodeValue, F: SubNodes> SubGraph<DerivedNode<K>, F> {
     /// Lets the host-node live by its handles alone, its sub-nodes' included (spec §10.2).
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
-        SubGraph { host: self.host.scoped(), subs: self.subs }
+        SubGraph { node: NodeOf { inner: self.node.inner.scoped() }, subs: self.subs }
     }
 }
 
 impl<N: Readable + Reflow, F: SubNodes> Reflow for SubGraph<N, F> {
     fn __lithia_reflow_node(&self) -> NodeHandle {
-        self.host.__lithia_reflow_node()
+        self.node.inner.__lithia_reflow_node()
     }
 }
 
 impl<N: Readable + Dispose, F: SubNodes> Dispose for SubGraph<N, F> {
     fn __lithia_dispose_node(&self) -> NodeHandle {
-        self.host.__lithia_dispose_node()
+        self.node.inner.__lithia_dispose_node()
     }
 }
 
 impl<N: crate::expand::keyed::HandleId, F> crate::expand::keyed::HandleId for SubGraph<N, F> {
     fn __lithia_node_id(&self) -> crate::graph::ids::NodeId {
-        self.host.__lithia_node_id()
+        self.node.inner.__lithia_node_id()
     }
 }

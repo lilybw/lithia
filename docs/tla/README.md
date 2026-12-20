@@ -99,20 +99,24 @@ reached that bound without an error or finished the search, whose figures it the
   where an uncounted release decides whether to open an entry; the recovery test compares the same.
   Both constants are `{}` in every model but the `MCSubNodes…` ones, which explore exactly the states
   they did without them.
-- status stamps (constant `Tells`, spec 7.6, Status stamps): a node that tells has a status and a failure
-  stamp (`StatusStamp`, `FailureStamp`) besides its sub-nodes, and every child of it reads only some of
-  them, its sub-nodes unless it names others. `Tell` moves both status stamps to a new stamp and raises
-  the carry of any open obligation of the node (a run's or handover's unreleased record, an entry, a
-  write's plan), and a solo write's uncounted release may carry a told stamp too: a superset of
-  where the engine tells (`Header::tell` at each release), with any change of status told at any of
-  them, bounded by `MaxClock`. `Tells` is `{}` in every model but the `MCSubNodesTold…` ones.
+- state and error stamps (constants `Tells` and `Apart`, spec 3.4, 7.6, State and error stamps): a node
+  that tells has a state and an error stamp (`StateStamp`, `ErrorStamp`) besides its sub-nodes, and every
+  child of it reads only some of them, its sub-nodes unless it names others; a plain node, which has the
+  two stamps too, is one with a single sub-node, its value. `Tell` moves the stamps of what changed to a
+  new stamp and raises the carry of any open obligation of the node (a run's or handover's unreleased
+  record, an entry, a write's plan), and a solo write's uncounted release may carry a told stamp too: a
+  superset of where the engine tells (`Header::tell` at each release), with any change told at any of
+  them, bounded by `MaxClock`. Without `Apart` both stamps move together; with it, a tell moves the
+  state's alone, as a rerun's `Pending` that keeps its error does, the error's alone, as failing anew
+  does, or both (`ToldSets`). `Tells` is `{}` in every model but the `MCSubNodesTold…`,
+  `MCSubNodesReachTold…` and `MCTold…` ones, and `Apart` `FALSE` in every model but the `MCTold…` ones.
 - outputs (constants `Feeds`, `Unemitted` and `Items`, spec 3.7, rc.3): a node's outputs are its
   sub-nodes, so an emit is an item that changes the sub-nodes it names, published in one step with the run's
   value, or discarded with the run's other items once it is superseded; a feed, an async source block
   with outputs, is written one output at a time and a write stops nothing (`Stops` leaves feeds out),
   so the block keeps running and its later items replace what was written; an output is pending until
   an item or a write first changes it, unless its node was made with it emitted (`Emitted`), and it
-  takes its node's failure and disposal first (`OutStatus`), so a reader under `resilience: NONE`
+  takes its node's failure and disposal first (`OutState`), so a reader under `resilience: NONE`
   fails with the node through any output; with `Items`, a run notes each item of a parent published
   while it ran that changed two or more of the sub-nodes it reads, of which its body may have read part
   (`PartRead`). All three are off (`{}`, `FALSE`) in every model but the `MCOutputs…` ones.
@@ -120,11 +124,11 @@ reached that bound without an error or finished the search, whose figures it the
   subnode-readers): a source keeps each subscriber's read mask, and a write frames and releases only the
   children reading a sub-node it changed (`Reach`, `Kids`), through the same list for its framing and
   its release, first or framed again by a link or a seed. A delivery of a write of a source that tells
-  may tell a status first (`W_Deliver`, `T_Rec`, `T_Child`, where `deliver_framed` would call
+  may tell its state or error first (`W_Deliver`, `T_Rec`, `T_Child`, where `deliver_framed` would call
   `Header::tell` before it frames): its carry is then the told stamp (`Told`) and it reaches every
-  child; one that told nothing filters. The engine's plain source tells nothing at a write, its status
-  being `Ready` until its disposal, so it always filters: the models' telling delivery is a superset of
-  it. `Tell` then never raises the plan of a source's write, which the engine's
+  child; one that told nothing filters. The engine's plain source tells nothing at a write, its state
+  being `Ready` and its error none until its disposal, so it always filters to the readers of its
+  value: the models' telling delivery is a superset of it. `Tell` then never raises the plan of a source's write, which the engine's
   delivery never raises after framing. Derived nodes' releases are not filtered. Off in every model
   but the `MCSubNodesReach…` ones.
 
@@ -200,8 +204,8 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `SupersededDiscarded` | No item of a superseded run is published, nor the emits in it (3.6, 3.7 rule 2). |
 | `ReadsWhole` | With `Items`, when the scope's count is zero, no node's last run may have read part of a parent's item, unless that item is still to be delivered: a run that may have is always followed by another (3.7 rule 2). |
 | `OutputsFail` | When the scope's count is zero and every failure is delivered, a reader under `resilience: NONE` of any output of a failed node, or of a node disposed of under `disposed: FAIL`, is failed through it, the output emitted or not (3.7 rule 5). |
-| `SubNodesPrecise` | A node reading only some sub-nodes of a parent, or any child of a node that tells, never starts a run unless a sub-node it reads, or a parent read whole, changed since its last run started, or it runs for another reason (its first run, a reflow, a disposal's or cut's rerun, a reclaim with new captures). A told change thus reruns only readers of a status stamp. |
-| `WritesReachReaders` | With `ParentFilter`, a write's release reaches only children reading a sub-node it changed, unless its delivery told a status (7.6). |
+| `SubNodesPrecise` | A node reading only some sub-nodes of a parent, or any child of a node that tells, never starts a run unless a sub-node it reads, or a parent read whole, changed since its last run started, or it runs for another reason (its first run, a reflow, a disposal's or cut's rerun, a reclaim with new captures). A told change thus reruns only readers of the stamp it moved, the state's or the error's. |
+| `WritesReachReaders` | With `ParentFilter`, a write's release reaches only children reading a sub-node it changed, unless its delivery told a state or an error (7.6). |
 | `FirstRuns` | When the scope's count is zero, every created node whose creation is delivered has run, unless its parents fail it or a write stopped it, as a block, before it started. |
 | `RefreshRan` | When the scope's count is zero, every keyed node reclaimed with new captures has run since. |
 | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
@@ -265,16 +269,18 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCSubNodesAsync` | An async reader of one sub-node of a source with two, under two racing writes: a change of the other sub-node while its run is in flight neither supersedes it nor starts another. | 24 257 |
 | `MCSubNodesDerived` | A derived node with two sub-nodes over a source, a reader of each and their join, under a write and one its batch defers: a run changes some of its sub-nodes. | 1 681 |
 | `MCSubNodesRecover` | A child (`resilience: NONE`) of a node that may panic and of one sub-node of a source, under a write and one its batch defers: once the failing parent recovers unchanged, the child reruns only if its sub-node changed. | 1 137 |
-| `MCSubNodesToldFail` | A derived node with two sub-nodes that tells and may panic, under a write: a reader of its status stamp and a child reading its sub-nodes by default; failures are delivered beside told changes. | 5 210 |
-| `MCSubNodesToldSource` | A source with two sub-nodes that tells, its status reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 1 954 |
+| `MCSubNodesToldFail` | A derived node with two sub-nodes that tells and may panic, under a write: a reader of its state stamp and a child reading its sub-nodes by default; failures are delivered beside told changes. | 5 210 |
+| `MCSubNodesToldSource` | A source with two sub-nodes that tells, its state's reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 1 954 |
 | `MCSubNodesReach` | `MCSubNodes` with `ParentFilter`: a framed write frames and releases only the readers of the sub-nodes it changed. | 6 575 |
 | `MCSubNodesReachCut` | `MCSubNodesCut` with `ParentFilter`: an unframed write's uncounted release reaches only the readers of its sub-nodes. | 44 665 |
 | `MCSubNodesReachRecover` | `MCSubNodesRecover` with `ParentFilter`: a child under `resilience: NONE` that a write to the other sub-node no longer reaches still fails and recovers with its other parent. | 1 102 |
 | `MCSubNodesReachLink` | `MCCutOutside` with sub-nodes and `ParentFilter`: a source with two sub-nodes, a reader of each and their join, created from outside while an unframed write's wave is on its way, which the link frames again through the readers it reached. | 277 236 |
-| `MCSubNodesReachTold` | `MCSubNodesReach` with a source that tells, read through one value sub-node and its status by one child and through the other by the second: a framed write whose delivery told reaches every child, one that told nothing only the readers of what it changed. | 17 297 |
+| `MCSubNodesReachTold` | `MCSubNodesReach` with a source that tells, read through one value sub-node and its state by one child and through the other by the second: a framed write whose delivery told reaches every child, one that told nothing only the readers of what it changed. | 17 297 |
 | `MCSubNodesReachToldBody` | The source of `MCSubNodesReachTold` written by a body (a child of a second source): the run's delivery tells first, or filters. | 912 |
 | `MCSubNodesReachReflow` | `MCCutReflow` with sub-nodes and `ParentFilter`: a reader of the second sub-node reflows the reader of the first in the epoch of an unframed write that reached only it, and the seed frames the wave again through that write's readers alone. | 14 270 |
-| `MCSubNodesToldAsync` | An async node with one sub-node that tells, whose runs suspend: a reader of its status stamp and a reader of its value and status stamp. | 110 908 |
+| `MCSubNodesToldAsync` | An async node with one sub-node that tells, whose runs suspend: a reader of its state stamp and a reader of its value and state stamp. | 110 908 |
+| `MCToldPlain` | Plain nodes tell their state and error apart: a plain source under a write, read by its state's reader alone, and a plain derived node of it that may panic, read by its state's reader and its error's, with `ParentFilter`: each reader reruns only for a change of the stamp it reads, and a write whose delivery tells nothing reaches no reader of the source's state. | 464 916 |
+| `MCToldApart` | `MCSubNodesToldAsync` with `Apart`, a reader of its state and one of its error: a tell between polls moves either stamp or both, and each reader reruns only for its own. | 403 082 |
 | `MCOutputsFeed` | A feed with two outputs, created from outside, and a reader of each, under a write to one output: the block keeps running and emitting, and each write or item reruns only the readers of what it names. | 613 346 |
 | `MCOutputsWhole` | A derived node with two outputs over a source, and a reader of both, under two racing writes: each run's emits publish as one item, a superseded run's are discarded, and a reader's run that may have read part of an item is never its last. | 45 073 |
 | `MCOutputsFail` | A derived node with two outputs that may panic and is disposed of under `disposed: FAIL`, and a reader under `resilience: NONE` of the output its runs may never emit, under a write: the reader fails with the node. | 2 352 |
@@ -501,7 +507,7 @@ Sub-nodes (2026-12-01, spec 7.6; research/ports) found no fault. Undoing their r
 | Recovery compares the stamps of the sub-nodes read | `SubNodesPrecise` | `MCSubNodesRecover` | 838, 2 s |
 | A release hands none only if the read sub-nodes' change is older than its own, as well as seen | `AbsorbedReleased` | `MCSubNodesAsync`; `MCSubNodesCut` | 2 906, 2 s; 19 066 at 2026-12-01 |
 
-Status stamps (2026-12-01, spec 7.6; research/ports) found no fault. Undoing their rules:
+The state and error stamps, as status stamps (2026-12-01, spec 7.6; research/ports), found no fault. Undoing their rules:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
@@ -511,7 +517,7 @@ Status stamps (2026-12-01, spec 7.6; research/ports) found no fault. Undoing the
 | The same | `AbsorbedReleased` | `MCSubNodesToldSource` | 35, 1 s |
 
 In `MCSubNodesToldSource` undoing the first two fails nothing: a write is always a change of some
-sub-node, so the status reader runs for it whether or not its release carries the told stamp, and a child
+sub-node, so the state's reader runs for it whether or not its release carries the told stamp, and a child
 read unfiltered runs for it rightly. The model checks that told stamps on writes, framed or not,
 break nothing; the derived models check that they reach their readers and no one else.
 
@@ -535,14 +541,14 @@ against `MCSubNodesCut`'s 105 321): the releases to readers of unchanged sub-nod
 | A write frames the list its release goes to | `NoStuckWait` | `MCSubNodesReach` | 32, 1 s |
 | A framed write releases the list its framing counted | `WritesReachReaders` | `MCSubNodesReach` | 17, 1 s |
 | A link frames a wave again through the readers its write reached | `NoStuckWait` | `MCSubNodesReachLink` | 466, 2 s |
-| A delivery that told a status reaches every child | `AbsorbedReleased` | `MCSubNodesReachTold` | 27, 1 s |
+| A delivery that told a state or an error reaches every child | `AbsorbedReleased` | `MCSubNodesReachTold` | 27, 1 s |
 | A delivery tells before it frames | `ScopeConsistent` | `MCSubNodesReachTold` | 5 901, 4 s |
 | A seed frames a wave again through the readers its write reached | `NoStuckWait` | `MCSubNodesReachReflow` | 312, 1 s |
 
 The order of telling and framing matters: with `Tell` free to raise a framed write's carry after its
 framing (the order undone), the write of sub-node 2 frames only its reader, the told carry then
-releases both children, and the status reader, never framed, drops its counted release and misses the
-status (`MCSubNodesReachTold`, depth 29). The engine tells in `deliver_framed` before
+releases both children, and the state's reader, never framed, drops its counted release and misses the
+state (`MCSubNodesReachTold`, depth 29). The engine tells in `deliver_framed` before
 `written_children`, so the list it frames is the list it releases. A seed frames a wave again in
 `MCSubNodesReachReflow`: the write changes sub-node 2, reaching node 4 alone, whose run reflows node 2 in
 the wave's epoch; framing node 2 from the source there (the seed's rule undone) leaves it waiting on a
@@ -601,7 +607,7 @@ Outputs (2026-12-04, spec 3.7, ahead of rc.3's code) found no fault in the proto
 sub-nodes, so most of their rules were checked already: an emit changes only the sub-nodes it names and only
 their readers run (rule 2's first part and rule 3: `SubNodesPrecise` on `MCSubNodesDerived`), a write of
 one output reruns only its readers (rule 4's first part, `MCSubNodesCut`), outputs chain through nodes
-with sub-nodes (`MCSubNodesDerived`), and a told status reaches only readers of the status stamp
+with sub-nodes (`MCSubNodesDerived`), and a told state reaches only readers of the state stamp
 (`MCSubNodesToldFail`). An output's handle is its node's with the output's index (7.6) and a dependency
 on an output is one on its node, so rules 1 and 7 add nothing to `Lifetimes.tla`. Undoing the new
 rules:
@@ -690,6 +696,21 @@ seven, so `MCCutAsync` keeps the writer to three clock ticks: the outside write 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
 | A seed's entry is decided only once the seed's children are framed | `NoStuckWait` | `MCReflowTwice`, `MCCutAsync` | 1 418, 15 891; 3 s, 12 s |
+
+A node's state and error told apart (2026-12-20, spec 3.4, 7.6) found no fault. The error is kept apart
+from the state, so a tell may move either stamp alone: a rerun's `Pending` that keeps its error moves the
+state's, failing anew from `Failed` the error's. `Apart` lets `Tell` and a telling delivery move the
+state's stamp, the error's or both (`ToldSets`); off, both move together and every earlier model explores
+the states it did. Plain nodes now tell as well: a node without sub-nodes of its own is one with a single
+sub-node, its value, and a plain source's writes go only to the readers of its value, as `ParentFilter`
+has a source's go. `MCToldApart` and `MCToldPlain` check the two with `Apart`. Undoing the rule:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A reader of a node's state or error takes from a release only the change of the stamp it reads | `SubNodesPrecise` | `MCToldApart`, `MCToldPlain` | 3 395, 188; 1-3 s |
+
+Without `Apart` the rule undone fails nothing: both stamps then move together, so a reader of either takes the
+same change from a release whichever it reads.
 
 ## Lifetimes
 
@@ -964,7 +985,7 @@ among them, and without `Acyclic`.
 Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S72 but S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 76 of the 95 models have at least one),
+(S1–S73 but S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 77 of the 97 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 fails its own model by the property its row names,
 and the quick tier catches 70, all those it caught before the merged steps among them, the four that

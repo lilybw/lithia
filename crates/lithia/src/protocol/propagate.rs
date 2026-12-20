@@ -182,10 +182,8 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
                 causes.push(Arc::new(Failure::new("parent disposed", *parent_header.site)));
             }
         } else if bits & phase::FAILED != 0 {
-            let failure: Arc<Failure> = parent_header
-                .failure
-                .load_full()
-                .unwrap_or_else(|| Arc::new(Failure::new("failed", *parent_header.site)));
+            let failure: Arc<Failure> =
+                parent_header.error().unwrap_or_else(|| Arc::new(Failure::new("failed", *parent_header.site)));
             causes.push(failure);
         }
     }
@@ -193,15 +191,15 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
     holds.then_some(causes)
 }
 
-/// Whether a parent's version, or that of the sub-nodes read of it, is newer than `ran_at`, the start of
-/// the node's last run.
+/// Whether a parent's version or told state or error, as the node reads it of that parent, is newer than
+/// `ran_at`, the start of the node's last run (spec §7.6).
 pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
     let parents: MutexGuard<'_, Option<Parents>> = node.header().parents.lock();
     let sub_nodes: Option<&SubNodes> = node.header().sub_nodes.as_deref();
     parents.as_ref().is_some_and(|list: &Parents| {
         list.iter().enumerate().any(|(index, parent): (usize, &NodeRef)| {
-            let version: Stamp = parent.header().version.load(Ordering::SeqCst);
-            sub_nodes.map_or(version, |sub_nodes: &SubNodes| sub_nodes.stamp_for(index, version, ran_at)) > ran_at
+            let changed: Stamp = parent.header().changed_or_told();
+            sub_nodes.map_or(changed, |sub_nodes: &SubNodes| sub_nodes.stamp_for(index, changed, ran_at)) > ran_at
         })
     })
 }
@@ -264,14 +262,14 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             settle(node, sched, epoch, work);
             return false;
         }
-        // Recovered: a status change, which reruns the node only if it never ran or a parent
-        // changed since its last run; otherwise it is restored as it was (spec §9.2).
+        // Recovered: a change of state, which reruns the node only if it never ran or a parent changed,
+        // as it reads that parent, since its last run; otherwise it is restored as it was, its error with
+        // its failure cleared, as a success would (spec §3.4, §9.2).
         None if sched.failed_by_parents => {
             if !sched.ran_at.is_some() || parents_changed_since(node, sched.ran_at) {
                 force = true;
             } else {
-                header.clear_bits(phase::FAILED);
-                header.failure.store(None);
+                header.succeed(phase::FAILED);
                 sched.failed_by_parents = false;
             }
         }
@@ -401,8 +399,8 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             hold: Some(node.clone()),
             children: sched.children(),
             epoch: entry.epoch.id,
-            // A node with sub-nodes tells a changed status with the release; a run in its first poll is
-            // passing through `Pending` (spec §7.6, Status stamps).
+            // A node tells a changed state or error with the release; a run in its first poll is passing
+            // through `Pending` (spec §7.6, State and error stamps).
             carry: entry
                 .carry
                 .max(node.header().tell(|| sched.run.as_ref().is_none_or(|slot: &RunSlot| slot.shared.first_done()))),

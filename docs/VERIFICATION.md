@@ -36,10 +36,10 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 95, 58 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
+- Models: 97, 60 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
   and the rest of the sweeps it replaced, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (88 rows, the small models whole and every
-  larger one to a depth bound) takes about 16 minutes of one worker; the 61 models of the ci tier hold 5.6 million
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (90 rows, the small models whole and every
+  larger one to a depth bound) takes about 16 minutes of one worker; the 63 models of the ci tier hold 6.5 million
   states in all; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
   minutes).
 - Termination: each model checks the spec without fairness (`Unfair`), the invariant `Progress` (every
@@ -49,8 +49,8 @@ each still fails its own model.
 - Merged steps: three bookkeeping steps of `Scheduling.tla` (the close loop's end, the drain's end, an
   empty first-poll delivery) are taken inside the step before them, a reduction that keeps every
   property and leaves about a fifth of each scheduling model's states.
-- Mutations: 104 rules (S1–S72 but S56, L1–L35 but L24 and L25), each failing its own model by a named
-  property; 76 of the 95 models have at least one. When last counted, at 82 rules, the quick tier caught 70.
+- Mutations: 105 rules (S1–S73 but S56, L1–L35 but L24 and L25), each failing its own model by a named
+  property; 77 of the 97 models have at least one. When last counted, at 82 rules, the quick tier caught 70.
 
 ## Loom
 
@@ -61,7 +61,7 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 80, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 81, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
@@ -174,8 +174,10 @@ changes a run absorbed, W21 a commit's stamp, W22 a node's reflow of itself and 
 C1 a reused run control, B1–B2 tokens held inline, S1–S4 counted support (a rise's settling, a writer's marks,
 candidates and scoped nodes), R1–R6 its fences, trials that meet, a rise's walk and the cascade marks that bound it, K1–K3 the wakes that end a
 stopped, retired or freed run, Q1–Q3 the comparator a node takes by default, D1–D2 where drops run and the
-runtime they run in, and P1–P8 sub-nodes: the filtered releases, readers of some sub-nodes, and the status
-and failure the status stamps tell; N1–N2 what `node!` keeps of a value and its field paths, N3–N5
+runtime they run in, and P1–P18 sub-nodes: the filtered releases, readers of some sub-nodes, the state and
+error their stamps tell apart, an error kept while a rerun is pending and cleared by a success, a state
+dependency that reads no value, plain nodes' stamps, readers that read what was told, and a tell's busy mark,
+its store before its stamp and the successes and shutdowns it tells; N1–N2 what `node!` keeps of a value and its field paths, N3–N5
 the reads it leaves undereferenced and N6 a field's value, N34–N50 the naming and types of named sites (a module's naming cost, one named `let` over several calls, imports in a function, an earlier field's sub-graph, `macro_rules!` bodies, included files, standalone doctests, `Display` of a host of `()`, other modules' named types, the depth reason, a `node!` of a typed value, the values' view and the names sites carry), N51–N65 the views of named types (their fields in each view, their `Display`, the attributes each view carries, their link, their trait, the names they take, and the values, which hold `pub` sub-nodes alone), N66–N72 the naming of a function's value by its return type and of a field written as a `node!`, what a site named like its module's alias is told, a trait impl's part of a node path, the ecosystem's hook on named types and the unlabelled derives no handle can have, and M1–M6 the reading of a manifest for the ecosystem's attributes; E1–E7 outputs, their emits and their streams, V1–V3 the
 word cell's count and fences, I1–I6 the standard traits: outputs' own ids and the keyed probes that compare them, a
 `Ref` built from a primitive, sites' equality, a stream's end and the order of an operator's operands, and T1–T7 the

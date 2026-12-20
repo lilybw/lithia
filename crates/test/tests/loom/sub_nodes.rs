@@ -4,7 +4,7 @@
 //! Sub-nodes: writes to different sub-nodes of one node, racing, rerun each one's readers once (spec §7.6).
 
 use super::*;
-lithia::__lita_access!("5db57a4c");
+lithia::__lita_access!("3ea31c80");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
 fn pair_diff(old: &(i32, i32), new: &(i32, i32)) -> SubNodeSet {
@@ -112,5 +112,48 @@ fn racing_writes_into_a_derived_node_with_sub_nodes_run_each_reader_once() {
         assert_eq!((*first.get(), *second.get()), (1, 1));
         let counted: (usize, usize) = (runs.0.load(Ordering::SeqCst), runs.1.load(Ordering::SeqCst));
         assert_eq!(counted, (2, 2), "a first run each, then one run per change of its sub-node");
+    });
+}
+
+/// A node rerunning after a failure is `Pending` with its error kept, and its readers are told so; a write on
+/// another thread races its success, which clears the error while the state told may stay `Pending`, as the next
+/// run's is: whichever lands first, the readers of its state and its error end on what it holds (spec §3.4, §7.6).
+#[test]
+fn an_error_kept_while_pending_ends_told_as_the_node_holds_it() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (input, cell, seen): (SourceNode<u32>, DerivedNode<u32>, DerivedNode<(State, bool)>) = scope.batch(|| {
+            let input: SourceNode<u32> = node!(0);
+            // Divides by zero, failing the node, while its input is zero.
+            let cell: DerivedNode<u32> = node!(async |input| {
+                let value: u32 = 100 / *input.get();
+                SuspendOnce(false).await;
+                value
+            });
+            let seen: DerivedNode<(State, bool)> = node!(
+                |cell.node.state() as state, cell.node.error() as error| (*state.get(), error.get().is_some()),
+                { init: (State::Pending, false) },
+            );
+            (input, cell, seen)
+        });
+        scope.settle(&input);
+        assert_eq!(*seen.get(), (State::Failed, true));
+        scope.batch(|| input.set(1));
+        let other: loom::thread::JoinHandle<()> = {
+            let input: SourceNode<u32> = input.clone();
+            loom::thread::spawn(move || {
+                let scope: ModelScope = ModelScope::new();
+                scope.flush_batch(|| input.set(4));
+            })
+        };
+        scope.settle(&input);
+        other.join().unwrap();
+        while !(model::quiet(&cell) && model::quiet(&seen)) {
+            if !model::run_one() {
+                loom::thread::yield_now();
+            }
+        }
+        assert_eq!(*seen.get(), (*cell.node.state().get(), cell.node.error().get().is_some()));
+        assert_eq!((*seen.get(), *cell.get()), ((State::Ready, false), 25));
     });
 }

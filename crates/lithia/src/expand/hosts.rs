@@ -146,13 +146,13 @@ fn cell_of<K: NodeValue, T: NodeValue>(host: &Place<K>, out: Out<T>) -> (NodeRef
 /// A handle to output `out` of the derived host-node `host`; it keeps the host-node alive (spec §3.7 rule 1).
 #[doc(hidden)]
 pub fn derived_out<K: NodeValue, T: NodeValue>(host: &DerivedNode<K>, out: Out<T>) -> DerivedNode<T> {
-    let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(&host.node, out);
+    let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(host.place(), out);
     DerivedNode::outside(&Place::Output(erased, cell))
 }
 
 /// A handle to output `out` of the source host-node `host`; it keeps the host-node alive (spec §3.7 rule 1).
 #[doc(hidden)]
 pub fn source_out<K: NodeValue, T: NodeValue>(host: &SourceNode<K>, out: Out<T>) -> SourceNode<T> {
-    let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(&host.node, out);
+    let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(host.place(), out);
     SourceNode::outside(&Place::Output(erased, cell))
 }

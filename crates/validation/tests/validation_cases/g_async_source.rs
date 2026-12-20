@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use lithia::{SourceNode, Status, node};
+use lithia::{SourceNode, State, node};
 
 #[lithia::test]
 async fn case_g_async_source() {
@@ -16,7 +16,7 @@ async fn case_g_async_source() {
         },
         { init: "guest".to_string() },
     );
-    assert!(matches!(lithia::status(&user), Status::Pending));
+    assert!(user.node.state().get() == State::Pending);
     assert_eq!(user.get().as_str(), "guest"); // initial value while pending
     lithia::test::settled(&user).await;
     assert_eq!(user.get().as_str(), "loaded");

@@ -19,7 +19,7 @@ mod wakes;
 mod writer;
 
 use lithia::__private::model::{self, ModelScope};
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 use loom::sync::Arc;
 use loom::sync::atomic::{AtomicBool, Ordering};
 

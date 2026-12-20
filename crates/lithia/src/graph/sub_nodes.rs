@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Sub-nodes: named parts of one node's value, each with the stamp of its own last change, and the
-//! node's status stamps (spec §7.6).
+//! node's state and error stamps (spec §7.6).
 
 use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::graph::ids::{Atomic, Stamp};
 use crate::graph::outputs::Outputs;
-use crate::status::Failure;
+use crate::state::Failure;
 use crate::sync::{AtomicU32, Mutex};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -15,8 +15,8 @@ use std::sync::atomic::Ordering;
 /// A node's change stamps and those it reads of its parents, and a host-node's outputs, boxed apart
 /// from its header so a node with none of them pays one pointer there.
 pub(crate) struct SubNodes {
-    /// Each sub-node's last change and the status last told, for a node with sub-nodes; children reading
-    /// some of them share it.
+    /// Each sub-node's last change and the state and error last told; every node has them, and the children
+    /// reading some of them share them.
     pub(crate) versions: Option<Arc<SubNodeStamps>>,
     /// By parent index: the sub-nodes read of a parent with sub-nodes; one parent's inline.
     pub(crate) reads: Reads,
@@ -27,10 +27,11 @@ pub(crate) struct SubNodes {
 /// The sub-nodes a node reads of each parent, by parent index; one parent's kept inline.
 pub(crate) type Reads = smallvec::SmallVec<[Option<Read>; 1]>;
 
-/// A status as the status stamps compare it: its kind, and the failure when failed.
+/// A state and an error as the state and error stamps compare them: the state's kind, and the error, which a
+/// node holds apart from its state (spec §3.4).
 pub(crate) struct Told {
     pub(crate) kind: u8,
-    pub(crate) failure: Option<Arc<Failure>>,
+    pub(crate) error: Option<Arc<Failure>>,
 }
 
 impl Told {
@@ -38,15 +39,27 @@ impl Told {
     pub(crate) const PENDING: u8 = 1;
     pub(crate) const FAILED: u8 = 2;
     pub(crate) const GHOST: u8 = 3;
+    /// Beside a told kind, in the copy read without the lock: the error told was some.
+    const ERRORED: u32 = 4;
+    /// The told kind's bits in that copy.
+    const KIND: u32 = 3;
+    /// Beside them while a tell holds the lock, so no compare without it finds the state told already.
+    const BUSY: u32 = 8;
 
-    /// The status stamps in which `now` differs from this, compared as `Arc`s for the failure.
+    /// The stamps in which `now` differs from this: the state stamp for its kind, the error stamp for its error,
+    /// compared as `Arc`s.
     pub(crate) fn changed(&self, now: &Told) -> SubNodeSet {
-        let failure: bool = match (&self.failure, &now.failure) {
+        let error: bool = match (&self.error, &now.error) {
             (Some(was), Some(is)) => !Arc::ptr_eq(was, is),
             (was, is) => was.is_some() != is.is_some(),
         };
-        let status: SubNodeSet = if self.kind != now.kind { SubNode::STATUS.into() } else { SubNodeSet::EMPTY };
-        if failure { status.with(SubNode::FAILURE) } else { status }
+        let state: SubNodeSet = if self.kind != now.kind { SubNode::STATE.into() } else { SubNodeSet::EMPTY };
+        if error { state.with(SubNode::ERROR) } else { state }
+    }
+
+    /// The copy of this read without the lock: the kind, and whether an error was told.
+    fn word(&self) -> u32 {
+        u32::from(self.kind) | if self.error.is_some() { Told::ERRORED } else { 0 }
     }
 }
 
@@ -78,13 +91,18 @@ impl SubNodes {
     }
 }
 
-/// A node's stamp record, sized by `S`: its sub-node count, the status its children were last told, each sub-node's
-/// change stamp, then the status stamps, the node's version (spec §7.6) and the newest told stamp.
+/// A node's stamp record, sized by `S`: its sub-node count, whether they are its own, the state and error its children
+/// were last told, each sub-node's change stamp, then the state and error stamps, the node's version (spec §7.6) and
+/// the newest told stamp.
 pub(crate) struct Slots<S: ?Sized> {
     count: u8,
-    /// The kind in `told`, readable without its lock; written under it whenever `told` changes.
+    /// Whether the node has sub-nodes of its own, outputs or a crate's, rather than its value alone.
+    own: bool,
+    /// `told`'s word, readable without its lock; written under it whenever `told` changes.
     told_kind: AtomicU32,
     told: Mutex<Told>,
+    /// The channel of the streams of the node's state and error, made by the first one (spec §3.4).
+    pub(crate) watchers: Mutex<Option<crate::graph::node::ChangeSender>>,
     stamps: S,
 }
 
@@ -92,37 +110,47 @@ pub(crate) struct Slots<S: ?Sized> {
 /// changed holds `Stamp::NONE`.
 pub(crate) type SubNodeStamps = Slots<[Atomic<Stamp>]>;
 
-/// Slots after the sub-nodes': the two status stamps', the version's and the newest told stamp's.
+/// Slots after the sub-nodes': the state and error stamps', the version's and the newest told stamp's.
 const EXTRA: usize = 4;
 
 /// The record built with `N` stamp slots, `N` at least the sub-node count plus `EXTRA`.
-fn sized<const N: usize>(count: u8, told: Told) -> Arc<SubNodeStamps> {
+fn sized<const N: usize>(count: u8, own: bool, told: Told) -> Arc<SubNodeStamps> {
     let stamps: [Atomic<Stamp>; N] = std::array::from_fn(|_: usize| Atomic::new(Stamp::NONE));
-    Arc::new(Slots { count, told_kind: AtomicU32::new(u32::from(told.kind)), told: Mutex::new(told), stamps })
+    let told_kind: AtomicU32 = AtomicU32::new(told.word());
+    Arc::new(Slots { count, own, told_kind, told: Mutex::new(told), watchers: Mutex::new(None), stamps })
 }
 
-/// The mask of a read of every sub-node and no status stamp, which tests the version alone: every
-/// sub-node a node may have, so no mask a crate names for fewer of its sub-nodes equals it.
+/// The mask of a read of every sub-node and neither the state nor the error stamp, which tests the version alone:
+/// every sub-node a node may have, so no mask a crate names for fewer of its sub-nodes equals it.
 pub(crate) const WHOLE: SubNodeSet = SubNodeSet::VALUES;
 
 impl SubNodeStamps {
-    /// The record of a node with `count` sub-nodes, told `Pending` if it starts `pending`.
+    /// The record of a node whose value is its one sub-node, told `Pending` if it starts `pending` (spec §7.6).
+    pub(crate) fn plain(pending: bool) -> Arc<SubNodeStamps> {
+        SubNodeStamps::with(1, false, pending)
+    }
+
+    /// The record of a node with `count` sub-nodes of its own, told `Pending` if it starts `pending`.
     pub(crate) fn new(count: u8, pending: bool) -> Arc<SubNodeStamps> {
+        SubNodeStamps::with(count, true, pending)
+    }
+
+    fn with(count: u8, own: bool, pending: bool) -> Arc<SubNodeStamps> {
         assert!(
             (1..=SubNode::VALUES).contains(&count),
             "lithia: a node has 1 to {} sub-nodes, not {count}",
             SubNode::VALUES
         );
-        let told: Told = Told { kind: if pending { Told::PENDING } else { Told::READY }, failure: None };
+        let told: Told = Told { kind: if pending { Told::PENDING } else { Told::READY }, error: None };
         // Built at the smallest of a few fixed sizes that holds every slot, so it unsizes into one `Arc`.
         match usize::from(count) + EXTRA {
-            0..=8 => sized::<8>(count, told),
-            9..=12 => sized::<12>(count, told),
-            13..=16 => sized::<16>(count, told),
-            17..=24 => sized::<24>(count, told),
-            25..=32 => sized::<32>(count, told),
-            33..=48 => sized::<48>(count, told),
-            _ => sized::<{ SubNode::VALUES as usize + EXTRA }>(count, told),
+            0..=8 => sized::<8>(count, own, told),
+            9..=12 => sized::<12>(count, own, told),
+            13..=16 => sized::<16>(count, own, told),
+            17..=24 => sized::<24>(count, own, told),
+            25..=32 => sized::<32>(count, own, told),
+            33..=48 => sized::<48>(count, own, told),
+            _ => sized::<{ SubNode::VALUES as usize + EXTRA }>(count, own, told),
         }
     }
 
@@ -131,16 +159,21 @@ impl SubNodeStamps {
         SubNodeSet::values(self.count)
     }
 
-    /// The slot of `sub_node`'s stamp: a sub-node's own, the status stamps' after them.
+    /// Whether the node has sub-nodes of its own, rather than its value alone.
+    pub(crate) fn own(&self) -> bool {
+        self.own
+    }
+
+    /// The slot of `sub_node`'s stamp: a sub-node's own, the state and error stamps' after them.
     fn slot(&self, sub_node: SubNode) -> usize {
-        if sub_node.is_status_stamp() {
+        if sub_node.is_state_or_error() {
             usize::from(self.count) + usize::from(sub_node.index() - SubNode::VALUES)
         } else {
             usize::from(sub_node.index())
         }
     }
 
-    /// The version's slot, after the status stamps'.
+    /// The version's slot, after the state and error stamps'.
     fn version(&self) -> &Atomic<Stamp> {
         &self.stamps[usize::from(self.count) + 2]
     }
@@ -150,13 +183,18 @@ impl SubNodeStamps {
         &self.stamps[usize::from(self.count) + 3]
     }
 
-    /// The sub-nodes and status stamps among `sub_nodes` that this node has.
+    /// The sub-nodes and state and error stamps among `sub_nodes` that this node has.
     fn known(&self, sub_nodes: SubNodeSet) -> SubNodeSet {
-        sub_nodes.intersection(self.all().union(SubNodeSet::STATUS_STAMPS))
+        sub_nodes.intersection(self.all().union(SubNodeSet::STATE_AND_ERROR))
+    }
+
+    /// The newest stamp the state or the error stamp took, or `Stamp::NONE`.
+    pub(crate) fn told_stamp(&self) -> Stamp {
+        self.told().load(Ordering::Acquire)
     }
 
     /// Records `stamp` as the last change of every sub-node in `changed`, in time linear in their number,
-    /// as the version if it names a sub-node, and as the newest told stamp if it names a status stamp.
+    /// as the version if it names a sub-node, and as the newest told stamp if it names a state or error stamp.
     pub(crate) fn set(&self, changed: SubNodeSet, stamp: Stamp) {
         let known: SubNodeSet = self.known(changed);
         for sub_node in known.iter() {
@@ -167,14 +205,14 @@ impl SubNodeStamps {
         if !known.intersection(SubNodeSet::VALUES).is_empty() {
             self.version().store(stamp, Ordering::Release);
         }
-        // After the status stamps' own; only `tell` names them, under its lock, so it only rises.
-        if !known.intersection(SubNodeSet::STATUS_STAMPS).is_empty() {
+        // After the state and error stamps' own; only `tell` names them, under its lock, so it only rises.
+        if !known.intersection(SubNodeSet::STATE_AND_ERROR).is_empty() {
             self.told().store(stamp, Ordering::Release);
         }
     }
 
     /// The newest change among the sub-nodes in `reads`, or `Stamp::NONE`: a whole read's (`WHOLE`) from
-    /// the version, both status stamps' from the told stamp, any other's from its own slot (spec §7.6).
+    /// the version, the state and error stamps' together from the told stamp, any other's from its own slot (spec §7.6).
     pub(crate) fn newest(&self, reads: SubNodeSet) -> Stamp {
         if reads == WHOLE {
             return self.version().load(Ordering::Acquire);
@@ -182,9 +220,9 @@ impl SubNodeStamps {
         let known: SubNodeSet = self.known(reads);
         let mut newest: Stamp = Stamp::NONE;
         for sub_node in known.iter() {
-            // The status stamps come last, status first; tested only there, so a read of sub-nodes
+            // The state and error stamps come last, state first; tested only there, so a read of sub-nodes
             // alone pays nothing for it.
-            if sub_node.is_status_stamp() && sub_node == SubNode::STATUS && known.contains(SubNode::FAILURE) {
+            if sub_node.is_state_or_error() && sub_node == SubNode::STATE && known.contains(SubNode::ERROR) {
                 return newest.max(self.told().load(Ordering::Acquire));
             }
             newest = newest.max(self.stamps[self.slot(sub_node)].load(Ordering::Acquire));
@@ -192,27 +230,50 @@ impl SubNodeStamps {
         newest
     }
 
-    /// Whether a status of kind `kind`, not failed, is what the children were last told, read without
-    /// the lock: telling it would change nothing (spec §7.6).
+    /// Whether a state of kind `kind`, with no error, is what the children were last told, read without the lock:
+    /// telling it would change nothing (spec §7.6).
     #[inline(always)]
-    pub(crate) fn told_already(&self, kind: u8) -> bool {
-        // A failure may change while the kind stays `FAILED`, so only the lock's compare can tell.
-        kind != Told::FAILED && self.told_kind.load(Ordering::Acquire) == u32::from(kind)
+    pub(crate) fn told_already(&self, kind: u8, errored: bool) -> bool {
+        // An error may change while the kind stays, `Failed` or `Pending` after a failure, so only the lock's
+        // compare can tell; a kind told with no error is told again if an error was told with it.
+        !errored && self.told_kind.load(Ordering::SeqCst) == u32::from(kind)
     }
 
-    /// Records `now` as what the children are told; moves the status stamps it changes and returns
-    /// the stamp, or none if nothing changed.
-    pub(crate) fn tell(&self, now: Told) -> Stamp {
+    /// The kind of state the children were last told, read without the lock.
+    pub(crate) fn last_told_kind(&self) -> u8 {
+        u8::try_from(self.told_kind.load(Ordering::SeqCst) & Told::KIND).unwrap_or(Told::READY)
+    }
+
+    /// The error the children were last told.
+    pub(crate) fn last_told_error(&self) -> Option<Arc<Failure>> {
+        self.told.lock().error.clone()
+    }
+
+    /// Records what `now` reads under the lock as what the children are told; moves the state and error stamps it
+    /// changes and returns the stamp, or none if nothing changed.
+    pub(crate) fn tell(&self, now: impl FnOnce() -> Told) -> Stamp {
         let mut told: crate::sync::MutexGuard<'_, Told> = self.told.lock();
+        // Busy before the state is read: a tell whose change this read misses finds it busy, takes the lock after this
+        // one and tells its change, where finding it told already it would leave this one's record (spec §11.4 step 1).
+        let word: u32 = self.told_kind.fetch_or(Told::BUSY, Ordering::SeqCst);
+        let now: Told = now();
         let changed: SubNodeSet = told.changed(&now);
         if changed.is_empty() {
+            self.told_kind.store(word, Ordering::SeqCst);
             return Stamp::NONE;
         }
+        // What is told first, its stamp after, as a value before its version: a run whose `ran_at` is at or above
+        // the stamp reads it (spec §11.4 step 5). Under the lock, so the copy changes only where a locked compare would
+        // see the change.
+        self.told_kind.store(now.word(), Ordering::SeqCst);
+        *told = now;
         let stamp: Stamp = crate::graph::ids::stamp();
         self.set(changed, stamp);
-        // Under the lock, so the copy changes only where a locked compare would see the change.
-        self.told_kind.store(u32::from(now.kind), Ordering::Release);
-        *told = now;
+        drop(told);
+        // After the stamps, which a stream compares to tell a change of what it watches from another's.
+        if let Some(sender) = self.watchers.lock().as_ref() {
+            sender.send_modify(|seq: &mut crate::graph::node::ChangeSeq| *seq = seq.wrapping_add(1));
+        }
         stamp
     }
 }
@@ -220,6 +281,21 @@ impl SubNodeStamps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tell_under_way_is_never_found_told_already_without_the_lock() {
+        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
+        assert!(versions.told_already(Told::READY, false));
+        let told: Stamp = versions.tell(|| {
+            // Another tell's change lands while this one reads: its compare without the lock must take the lock.
+            assert!(!versions.told_already(Told::READY, false), "a tell under way is busy");
+            assert_eq!(versions.last_told_kind(), Told::READY, "and readers still see what was told");
+            Told { kind: Told::PENDING, error: None }
+        });
+        assert!(told.is_some() && versions.told_already(Told::PENDING, false));
+        assert_eq!(versions.tell(|| Told { kind: Told::PENDING, error: None }), Stamp::NONE);
+        assert!(versions.told_already(Told::PENDING, false), "an unchanged tell leaves it as it was");
+    }
 
     #[test]
     fn a_node_without_sub_nodes_pays_one_pointer() {
@@ -235,9 +311,9 @@ mod tests {
             let versions: Arc<SubNodeStamps> = SubNodeStamps::new(count, false);
             assert!(versions.stamps.len() >= usize::from(count) + EXTRA, "{count} sub-nodes");
             let stamp: Stamp = crate::graph::ids::stamp();
-            versions.set(SubNodeSet::values(count).union(SubNodeSet::STATUS_STAMPS), stamp);
+            versions.set(SubNodeSet::values(count).union(SubNodeSet::STATE_AND_ERROR), stamp);
             assert_eq!(versions.newest(SubNode::value(count - 1).into()), stamp);
-            assert_eq!(versions.newest(SubNode::FAILURE.into()), stamp);
+            assert_eq!(versions.newest(SubNode::ERROR.into()), stamp);
             assert_eq!(versions.newest(WHOLE), stamp);
             // Slots past the told stamp's are never written.
             assert!(
@@ -296,18 +372,47 @@ mod tests {
         assert_eq!(sub_nodes.stamp_for(0, two, two), Stamp::NONE);
     }
 
-    #[test]
-    fn a_status_told_already_is_told_again_only_where_a_failure_may_differ() {
-        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
-        assert!(versions.told_already(Told::READY));
-        assert!(!versions.told_already(Told::PENDING));
-        versions.tell(Told { kind: Told::GHOST, failure: None });
-        assert!(versions.told_already(Told::GHOST) && !versions.told_already(Told::READY));
+    /// A failure for the tests, at a site of its own.
+    fn failure() -> Arc<Failure> {
         static HELD: crate::site::SiteCounter = crate::site::SiteCounter::new();
         let site: crate::Site = crate::Site::__new("sub_nodes.rs", 1, 1, "tests", || "tests", "", "", "", &HELD);
-        let failure: Arc<Failure> = Arc::new(Failure::new("failed", site));
-        versions.tell(Told { kind: Told::FAILED, failure: Some(failure) });
-        assert!(!versions.told_already(Told::FAILED), "a failure may change while the kind stays");
+        Arc::new(Failure::new("failed", site))
+    }
+
+    #[test]
+    fn a_state_told_already_is_told_again_only_where_an_error_may_differ() {
+        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
+        assert!(versions.told_already(Told::READY, false));
+        assert!(!versions.told_already(Told::PENDING, false));
+        versions.tell(|| Told { kind: Told::GHOST, error: None });
+        assert!(versions.told_already(Told::GHOST, false) && !versions.told_already(Told::READY, false));
+        versions.tell(|| Told { kind: Told::FAILED, error: Some(failure()) });
+        assert!(!versions.told_already(Told::FAILED, true), "an error may change while the kind stays");
+        // Pending with the error kept: the kind told, but an error now, or one told then, takes the lock's compare.
+        versions.tell(|| Told { kind: Told::PENDING, error: Some(failure()) });
+        assert!(!versions.told_already(Told::PENDING, true));
+        assert!(!versions.told_already(Told::PENDING, false), "the error told is cleared by telling none");
+        versions.tell(|| Told { kind: Told::PENDING, error: None });
+        assert!(versions.told_already(Told::PENDING, false));
+    }
+
+    #[test]
+    fn the_state_and_error_stamps_move_apart() {
+        let versions: Arc<SubNodeStamps> = SubNodeStamps::plain(false);
+        let error: Arc<Failure> = failure();
+        let failed: Stamp = versions.tell(|| Told { kind: Told::FAILED, error: Some(error.clone()) });
+        assert_eq!((versions.newest(SubNode::STATE.into()), versions.newest(SubNode::ERROR.into())), (failed, failed));
+        // A rerun keeps the error: the state alone moves.
+        let pending: Stamp = versions.tell(|| Told { kind: Told::PENDING, error: Some(error.clone()) });
+        assert_eq!((versions.newest(SubNode::STATE.into()), versions.newest(SubNode::ERROR.into())), (pending, failed));
+        // Failing anew from `Failed`, with no `Pending` told between: the error alone moves.
+        versions.tell(|| Told { kind: Told::FAILED, error: Some(error) });
+        let anew: Stamp = versions.tell(|| Told { kind: Told::FAILED, error: Some(failure()) });
+        assert!(versions.newest(SubNode::STATE.into()) < anew);
+        assert_eq!(versions.newest(SubNode::ERROR.into()), anew);
+        // Neither stamp moves the version, which a reader of the value tests.
+        assert_eq!(versions.newest(WHOLE), Stamp::NONE);
+        assert!(!versions.own() && SubNodeStamps::new(1, false).own());
     }
 
     #[test]
@@ -319,19 +424,19 @@ mod tests {
         versions.set(SubNode::value(2).into(), one);
         versions.set(SubNode::value(0).into(), two);
         assert_eq!(versions.newest(all), two);
-        // A told status moves the status stamps, not the version: a reader of the value sees no change.
-        versions.set(SubNodeSet::STATUS_STAMPS, three);
+        // A told state or error moves its stamps, not the version: a reader of the value sees no change.
+        versions.set(SubNodeSet::STATE_AND_ERROR, three);
         assert_eq!(versions.newest(all), two);
-        assert_eq!(versions.newest(all.union(SubNodeSet::STATUS_STAMPS)), three);
+        assert_eq!(versions.newest(all.union(SubNodeSet::STATE_AND_ERROR)), three);
         // Some of the sub-nodes: their own slots.
         assert_eq!(versions.newest(SubNode::value(2).into()), one);
         assert_eq!(versions.newest(SubNode::value(1).into()), Stamp::NONE);
     }
 
     #[test]
-    fn a_reader_of_both_status_stamps_takes_the_newest_told_stamp() {
+    fn a_reader_of_both_the_state_and_error_stamps_takes_the_newest_told_stamp() {
         let versions: Arc<SubNodeStamps> = SubNodeStamps::new(2, false);
-        let output: SubNodeSet = SubNodeSet::from(SubNode::value(1)).union(SubNodeSet::STATUS_STAMPS);
+        let output: SubNodeSet = SubNodeSet::from(SubNode::value(1)).union(SubNodeSet::STATE_AND_ERROR);
         let (one, two, three, four): (Stamp, Stamp, Stamp, Stamp) = (
             crate::graph::ids::stamp(),
             crate::graph::ids::stamp(),
@@ -340,18 +445,18 @@ mod tests {
         );
         versions.set(SubNode::value(1).into(), one);
         assert_eq!(versions.newest(output), one);
-        versions.set(SubNode::STATUS.into(), two);
-        versions.set(SubNode::FAILURE.into(), three);
+        versions.set(SubNode::STATE.into(), two);
+        versions.set(SubNode::ERROR.into(), three);
         assert_eq!(versions.newest(output), three);
-        // One status stamp alone loads its own slot.
-        assert_eq!(versions.newest(SubNode::STATUS.into()), two);
-        assert_eq!(versions.newest(SubNode::FAILURE.into()), three);
-        // The failure stamp's own slot, not the newest told stamp's, which the status stamp moved after it.
+        // The state or the error stamp alone loads its own slot.
+        assert_eq!(versions.newest(SubNode::STATE.into()), two);
+        assert_eq!(versions.newest(SubNode::ERROR.into()), three);
+        // The error stamp's own slot, not the newest told stamp's, which the state stamp moved after it.
         let later: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
         let (early, late): (Stamp, Stamp) = (crate::graph::ids::stamp(), crate::graph::ids::stamp());
-        later.set(SubNode::FAILURE.into(), early);
-        later.set(SubNode::STATUS.into(), late);
-        assert_eq!(later.newest(SubNode::FAILURE.into()), early);
+        later.set(SubNode::ERROR.into(), early);
+        later.set(SubNode::STATE.into(), late);
+        assert_eq!(later.newest(SubNode::ERROR.into()), early);
         // A sub-node newer than the told stamp, and one the read does not name.
         versions.set(SubNode::value(1).into(), four);
         assert_eq!(versions.newest(output), four);

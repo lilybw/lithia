@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Outputs: emits as items, supersession, status, lifetimes and options per output (spec §3.7, §7.6).
+//! Outputs: emits as items, supersession, state, lifetimes and options per output (spec §3.7, §7.6).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use lithia::{Accessor, Changes, DerivedNode, Setter, SourceNode, Status, Unsettable, node};
+use lithia::{Accessor, Changes, DerivedNode, Setter, SourceNode, State, Unsettable, node};
 use tokio::sync::Notify;
 
 fn count(runs: &AtomicU32) -> u32 {
@@ -141,24 +141,24 @@ async fn an_output_keeps_its_node_alive() {
 }
 
 #[lithia::test]
-async fn outputs_share_their_nodes_status() {
+async fn outputs_share_their_nodes_state() {
     let n: SourceNode<u32> = node!(1);
     let b = node!(|n| (a, c) {
         assert!(*n.get() != 0, "zero");
         emit { a: *n.get(), c: *n.get() };
     });
     lithia::flush().await;
-    assert!(matches!(lithia::status(&b.a), Status::Ready));
+    assert!(b.a.node.state().get() == State::Ready);
     n.set(0);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&b.a), Status::Failed(_)));
-    assert!(matches!(lithia::status(&b.c), Status::Failed(_)));
+    assert!(b.a.node.state().get() == State::Failed);
+    assert!(b.c.node.state().get() == State::Failed);
     n.set(2); // a later run recovers every output
     lithia::flush().await;
-    assert!(matches!(lithia::status(&b.c), Status::Ready));
+    assert!(b.c.node.state().get() == State::Ready);
     lithia::dispose(&b);
-    assert!(matches!(lithia::status(&b.a), Status::Ghost));
-    assert!(matches!(lithia::status(&b.c), Status::Ghost));
+    assert!(b.a.node.state().get() == State::Ghost);
+    assert!(b.c.node.state().get() == State::Ghost);
 }
 
 #[lithia::test]
@@ -191,13 +191,13 @@ async fn a_write_to_an_output_leaves_its_host_nodes_failure() {
         }
     });
     tx.send(0).unwrap(); // the block panics: the host-node and its output fail
-    while !matches!(lithia::status(&fed.level), Status::Failed(_)) {
+    while fed.level.node.state().get() != State::Failed {
         tokio::task::yield_now().await;
     }
     fed.level.set(9); // the output takes the value and stays failed with its host-node
     assert_eq!(*fed.level.get(), 9);
-    assert!(matches!(lithia::status(&fed.level), Status::Failed(_)));
-    assert!(matches!(lithia::status(&fed), Status::Failed(_)));
+    assert!(fed.level.node.state().get() == State::Failed);
+    assert!(fed.node.state().get() == State::Failed);
 }
 
 #[lithia::test]
@@ -278,10 +278,10 @@ async fn an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached() {
         Some(())
     });
     lithia::flush().await;
-    assert!(matches!(lithia::status(&b.len), Status::Pending), "the body left before the emit");
+    assert!(b.len.node.state().get() == State::Pending, "the body left before the emit");
     n.set(42);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&b.len), Status::Ready));
+    assert!(b.len.node.state().get() == State::Ready);
     assert_eq!(*b.len.get(), 2);
 }
 
@@ -369,10 +369,10 @@ async fn an_output_emitted_its_init_stays_pending() {
     });
     let _reader: DerivedNode<u32> = node!(|b.out| *b.out.get());
     lithia::flush().await;
-    assert!(matches!(lithia::status(&b.out), Status::Pending), "emitted its init only");
+    assert!(b.out.node.state().get() == State::Pending, "emitted its init only");
     n.set(3);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&b.out), Status::Ready));
+    assert!(b.out.node.state().get() == State::Ready);
     assert_eq!(*b.out.get(), 3);
 }
 

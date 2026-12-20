@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Case BX: a reader of one sub-node of a node reruns only when that sub-node changes, and a reader of
-//! its status stamp when its status does (spec §7.6).
+//! its state stamp when its state does (spec §7.6).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 
-lithia::__lita_access!("5db57a4c");
+lithia::__lita_access!("3ea31c80");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
 const QUOTIENT: SubNode = SubNode::value(0);
@@ -33,7 +33,7 @@ async fn case_bx_a_sub_node_reader_reruns_for_its_sub_node() {
         },
         { __layer: |o: Options<(u32, u32)>| lithia_access::sub_nodes(o, 2, halves) },
     );
-    let (parity, status, plain): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
+    let (parity, state, plain): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
     let _parity: DerivedNode<u32> = node!(
         |cell| {
             parity.fetch_add(1, Ordering::SeqCst);
@@ -43,25 +43,25 @@ async fn case_bx_a_sub_node_reader_reruns_for_its_sub_node() {
     );
     let failed: DerivedNode<bool> = node!(
         |cell| {
-            status.fetch_add(1, Ordering::SeqCst);
-            matches!(lithia::status(&cell), Status::Failed(_))
+            state.fetch_add(1, Ordering::SeqCst);
+            cell.node.state().get() == State::Failed
         },
-        { __layer: |o: Options<bool>| lithia_access::reads(o, &[SubNode::STATUS.into()]) },
+        { __layer: |o: Options<bool>| lithia_access::reads(o, &[SubNode::STATE.into()]) },
     );
     let _plain: DerivedNode<u32> = node!(|cell| {
         plain.fetch_add(1, Ordering::SeqCst);
         cell.get().0
     });
     lithia::flush().await;
-    let runs = || -> [u32; 3] { [&parity, &status, &plain].map(|r: &Arc<AtomicU32>| r.load(Ordering::SeqCst)) };
+    let runs = || -> [u32; 3] { [&parity, &state, &plain].map(|r: &Arc<AtomicU32>| r.load(Ordering::SeqCst)) };
     assert_eq!(runs(), [1, 1, 1]);
-    n.set(3); // the quotient changes; the parity and the status do not
+    n.set(3); // the quotient changes; the parity and the state do not
     lithia::flush().await;
     assert_eq!(runs(), [1, 1, 2]);
-    n.set(0); // the cell fails: its status changes, its value does not
+    n.set(0); // the cell fails: its state changes, its value does not
     lithia::flush().await;
     assert_eq!((runs(), *failed.get()), ([1, 2, 2], true));
-    n.set(2); // recovers: the parity and the quotient change, and the status
+    n.set(2); // recovers: the parity and the quotient change, and the state
     lithia::flush().await;
     assert_eq!((runs(), *failed.get()), ([2, 3, 3], false));
 }

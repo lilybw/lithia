@@ -6,10 +6,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 
 #[lithia::test]
-async fn case_bt_resilience_recovers_by_status() {
+async fn case_bt_resilience_recovers_by_state() {
     let n: SourceNode<i32> = node!(1);
     let inv: DerivedNode<i32> = node!(|n| 100 / *n.get(), { equals: lithia::eq });
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
@@ -23,9 +23,9 @@ async fn case_bt_resilience_recovers_by_status() {
     lithia::flush().await;
     n.set(0); // `inv` fails, and `strict` with it, without running
     lithia::flush().await;
-    assert!(matches!(lithia::status(&strict), Status::Failed(_)));
-    n.set(1); // `inv` recovers to an equal value: only its status changed
+    assert!(strict.node.state().get() == State::Failed);
+    n.set(1); // `inv` recovers to an equal value: only its state changed
     lithia::flush().await;
-    assert!(matches!(lithia::status(&strict), Status::Ready));
+    assert!(strict.node.state().get() == State::Ready);
     assert_eq!((*strict.get(), runs.load(Ordering::SeqCst)), (101, 1));
 }

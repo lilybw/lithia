@@ -3,7 +3,7 @@
 
 //! Case AE: a panicking body still propagates its writes (spec §6.2, §9.1).
 
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 
 #[lithia::test]
 async fn case_ae_panic_still_propagates_writes() {
@@ -25,5 +25,5 @@ async fn case_ae_panic_still_propagates_writes() {
     go.set(true);
     lithia::flush().await;
     assert_eq!(*seen.get(), 1); // the write before the panic propagated (6.2)
-    assert!(matches!(lithia::status(&faulty), Status::Failed(_)));
+    assert!(faulty.node.state().get() == State::Failed);
 }

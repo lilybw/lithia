@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use lithia::{DerivedNode, SourceNode, node};
 
-lithia::__lita_access!("5db57a4c");
+lithia::__lita_access!("3ea31c80");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
 const FIRST: SubNode = SubNode::value(0);
@@ -214,7 +214,7 @@ async fn a_recovered_child_ignores_changes_to_sub_nodes_it_does_not_read() {
     lithia::flush().await;
     n.set(1); // `inv` recovers to an equal value (spec §9.2)
     lithia::flush().await;
-    assert!(matches!(lithia::status(&strict), lithia::Status::Ready));
+    assert!(strict.node.state().get() == lithia::State::Ready);
     assert_eq!((*strict.get(), count(&runs)), (100, 1), "restored without running");
 }
 
@@ -301,26 +301,26 @@ async fn a_change_of_one_sub_node_of_a_derived_node_does_not_wait_for_a_reader_o
     assert_eq!((*pair.get(), *slow.get()), ((5, 1), 1));
 }
 
-/// The kind of a status, for comparing what a reader saw.
-fn kind(status: lithia::Status) -> u32 {
-    match status {
-        lithia::Status::Ready => 0,
-        lithia::Status::Pending => 1,
-        lithia::Status::Failed(_) => 2,
+/// The kind of a state, for comparing what a reader saw.
+fn kind(state: lithia::State) -> u32 {
+    match state {
+        lithia::State::Ready => 0,
+        lithia::State::Pending => 1,
+        lithia::State::Failed => 2,
         _ => 3,
     }
 }
 
-fn status_stamp<K>(options: Options<K>) -> Options<K> {
-    lithia_access::reads(options, &[SubNode::STATUS.into()])
+fn state_stamp<K>(options: Options<K>) -> Options<K> {
+    lithia_access::reads(options, &[SubNode::STATE.into()])
 }
 
-fn failure_stamp<K>(options: Options<K>) -> Options<K> {
-    lithia_access::reads(options, &[SubNode::FAILURE.into()])
+fn error_stamp<K>(options: Options<K>) -> Options<K> {
+    lithia_access::reads(options, &[SubNode::ERROR.into()])
 }
 
 #[lithia::test]
-async fn readers_of_the_status_stamps_run_when_status_or_failure_changes() {
+async fn readers_of_the_state_and_error_stamps_run_when_either_changes() {
     let n: SourceNode<i32> = node!(1);
     // Two sub-nodes: a quotient and the input's parity; it fails while the input is not positive.
     let cell: DerivedNode<(u32, u32)> = node!(
@@ -331,21 +331,21 @@ async fn readers_of_the_status_stamps_run_when_status_or_failure_changes() {
         },
         { __layer: two_sub_nodes },
     );
-    let (status, failure, value, plain): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) =
+    let (state, error, value, plain): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) =
         Default::default();
     let seen: DerivedNode<u32> = node!(
         |cell| {
-            status.fetch_add(1, Ordering::SeqCst);
-            kind(lithia::status(&cell))
+            state.fetch_add(1, Ordering::SeqCst);
+            kind(*cell.node.state().get())
         },
-        { __layer: status_stamp },
+        { __layer: state_stamp },
     );
-    let _failure: DerivedNode<u32> = node!(
+    let _error: DerivedNode<u32> = node!(
         |cell| {
-            failure.fetch_add(1, Ordering::SeqCst);
-            kind(lithia::status(&cell))
+            error.fetch_add(1, Ordering::SeqCst);
+            kind(*cell.node.state().get())
         },
-        { __layer: failure_stamp },
+        { __layer: error_stamp },
     );
     let _value: DerivedNode<u32> = node!(
         |cell| {
@@ -359,15 +359,15 @@ async fn readers_of_the_status_stamps_run_when_status_or_failure_changes() {
         cell.get().1
     });
     lithia::flush().await;
-    let runs = || -> (u32, u32, u32, u32) { (count(&status), count(&failure), count(&value), count(&plain)) };
+    let runs = || -> (u32, u32, u32, u32) { (count(&state), count(&error), count(&value), count(&plain)) };
     assert_eq!(runs(), (1, 1, 1, 1), "first runs");
-    n.set(3); // the quotient changes, the parity does not, the status neither
+    n.set(3); // the quotient changes, the parity does not, the state and error neither
     lithia::flush().await;
     assert_eq!(runs(), (1, 1, 1, 2));
-    n.set(0); // fails: status and failure change, values do not
+    n.set(0); // fails: state and error change, values do not
     lithia::flush().await;
     assert_eq!((runs(), *seen.get()), ((2, 2, 1, 2), 2));
-    n.set(-1); // fails again, anew: the failure changes, the status does not
+    n.set(-1); // fails again, anew: the error changes, the state does not
     lithia::flush().await;
     assert_eq!(runs(), (2, 3, 1, 2));
     n.set(4); // recovers with new values on both sub-nodes
@@ -376,7 +376,7 @@ async fn readers_of_the_status_stamps_run_when_status_or_failure_changes() {
 }
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
-async fn a_reader_of_status_sees_an_async_cell_pending_then_ready() {
+async fn a_reader_of_the_state_sees_an_async_cell_pending_then_ready() {
     let n: SourceNode<u32> = node!(0);
     let gate: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
     let cell: DerivedNode<(u32, u32)> = node!(
@@ -392,16 +392,16 @@ async fn a_reader_of_status_sees_an_async_cell_pending_then_ready() {
     let (runs, last): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
     let _seen: DerivedNode<u32> = node!(
         |cell| {
-            let seen: u32 = kind(lithia::status(&cell));
+            let seen: u32 = kind(*cell.node.state().get());
             last.store(seen, Ordering::SeqCst);
             runs.fetch_add(1, Ordering::SeqCst)
         },
-        { __layer: status_stamp },
+        { __layer: state_stamp },
     );
     lithia::test::settled(&cell).await;
     lithia::flush().await;
     let before: u32 = count(&runs);
-    n.set(1); // the run suspends: the cell is pending, and its status reader is told so
+    n.set(1); // the run suspends: the cell is pending, and its state's reader is told so
     lithia_test::until(|| count(&runs) == before + 1).await;
     assert_eq!(last.load(Ordering::SeqCst), 1, "pending");
     gate.notify_one(); // the item: ready again

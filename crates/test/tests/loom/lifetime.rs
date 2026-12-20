@@ -21,8 +21,8 @@ fn dispose_during_a_run_settles() {
             model::run_one();
             lithia::dispose(&d);
             scope.flush();
-            assert!(matches!(lithia::status(&d), Status::Ghost));
-            assert!(matches!(lithia::status(&tail), Status::Ghost));
+            assert!(d.node.state().get() == State::Ghost);
+            assert!(tail.node.state().get() == State::Ghost);
             assert!(model::quiet(&a));
         });
     });
@@ -47,7 +47,7 @@ fn a_write_frames_through_a_node_being_disposed() {
         scope.batch(|| x.set(2));
         disposer.join().unwrap();
         scope.flush();
-        assert!(matches!(lithia::status(&m), Status::Ghost));
+        assert!(m.node.state().get() == State::Ghost);
         assert_eq!(*c.get(), 2);
         assert!(model::quiet(&x));
     });
@@ -93,7 +93,7 @@ fn a_creation_races_the_disposal_of_its_only_parent() {
         let (there, orphan): (ModelScope, DerivedNode<u32>) = creator.join().unwrap();
         scope.flush();
         there.flush();
-        assert!(matches!(lithia::status(&orphan), Status::Ghost));
+        assert!(orphan.node.state().get() == State::Ghost);
     });
 }
 
@@ -115,8 +115,7 @@ fn a_creation_races_the_disposal_of_one_parent() {
             let (there, strict): (ModelScope, DerivedNode<u32>) = creator.join().unwrap();
             scope.flush();
             there.flush();
-            let status: Status = lithia::status(&strict);
-            assert!(matches!(status, Status::Failed(_)), "{status:?}");
+            assert_eq!(strict.node.state().get(), State::Failed);
             drop(k);
         });
     });

@@ -3,7 +3,7 @@
 
 //! Case AD: a ghost under `disposed: MASK` or `PEND` fails no child, whatever its resilience (spec §9.2, §10.5).
 
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 
 #[lithia::test]
 async fn case_ad_kept_ghosts_fail_no_child() {
@@ -18,5 +18,5 @@ async fn case_ad_kept_ghosts_fail_no_child() {
     k.set(20);
     lithia::flush().await;
     assert_eq!(*strict.get(), 23); // both ghosts read their last values
-    assert!(matches!(lithia::status(&strict), Status::Ready));
+    assert!(strict.node.state().get() == State::Ready);
 }

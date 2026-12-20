@@ -57,7 +57,7 @@ async fn reads_make_no_edge_and_other_uses_do() {
         !keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
             let (k, t): (SourceNode<u32>, SourceNode<u32>) = (k.clone(), t.clone());
             node!(|k| {
-                let _ = (k.get(), t.get(), t.try_get(), t.accessor(), lithia::status(&t));
+                let _ = (k.get(), t.get(), t.try_get(), t.accessor(), t.node.state(), t.node.error().get());
                 println!("{t:?} {:?}", t.get());
             });
         })

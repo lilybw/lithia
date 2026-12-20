@@ -126,6 +126,11 @@ fn teardown(node: &NodeRef) -> Vec<NodeRef> {
     }
     let sender: Option<ChangeSender> = header.changes.lock().take();
     drop(sender);
+    // Its state's and error's streams end too, after the ghost's state its retirement told (spec §3.4).
+    if let Some(versions) = header.sub_node_stamps() {
+        let sender: Option<ChangeSender> = versions.watchers.lock().take();
+        drop(sender);
+    }
     node.release_payload();
     detach(header).release(generation);
     drop(me);

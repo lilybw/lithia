@@ -13,6 +13,7 @@ mod generated;
 mod interop;
 mod keyed;
 mod lifetime;
+mod node_field;
 mod output_cells;
 mod outputs;
 mod propagation;

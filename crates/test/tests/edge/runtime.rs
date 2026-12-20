@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 
 #[test]
 fn a_run_whose_runtime_shut_down_fails_its_node() {
@@ -20,9 +20,10 @@ fn a_run_whose_runtime_shut_down_fails_its_node() {
         (n, sleepy)
     });
     drop(runtime);
-    match lithia::status(&sleepy) {
-        Status::Failed(failure) => assert_eq!(failure.message, "runtime shut down"),
-        other => panic!("expected Failed, got {other:?}"),
+    assert_eq!(sleepy.node.state().get(), State::Failed);
+    match &*sleepy.node.error().get() {
+        Some(failure) => assert_eq!(failure.message, "runtime shut down"),
+        None => panic!("a failed node holds its failure"),
     }
     assert_eq!(*n.get(), 1);
 }
@@ -39,19 +40,20 @@ fn a_runtime_shutting_down_fails_the_strict_children_of_its_runs() {
         let strict: DerivedNode<u32> = node!(|sleepy| *sleepy.get(), { resilience: NONE });
         for _ in 0..500 {
             // Until sleepy suspends and strict has run on its item.
-            if matches!(lithia::status(&strict), Status::Ready) {
+            if strict.node.state().get() == State::Ready {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         (n, sleepy, strict)
     });
-    assert!(matches!(lithia::status(&strict), Status::Ready));
+    assert!(strict.node.state().get() == State::Ready);
     drop(runtime);
-    assert!(matches!(lithia::status(&sleepy), Status::Failed(_)));
-    match lithia::status(&strict) {
-        Status::Failed(failure) => assert_eq!(failure.message, "parent failed"),
-        other => panic!("expected Failed, got {other:?}"),
+    assert!(sleepy.node.state().get() == State::Failed);
+    assert_eq!(strict.node.state().get(), State::Failed);
+    match &*strict.node.error().get() {
+        Some(failure) => assert_eq!(failure.message, "parent failed"),
+        None => panic!("a failed node holds its failure"),
     }
     assert_eq!(*n.get(), 1);
 }
@@ -140,7 +142,7 @@ async fn a_panic_on_the_fast_path_fails_only_its_node() {
     lithia::flush().await;
     a.set(2);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&p), Status::Failed(_)));
+    assert!(p.node.state().get() == State::Failed);
     assert_eq!((*s.get(), *t.get()), (102, 204), "runs after the panic still ran");
     a.set(3);
     lithia::flush().await;
@@ -213,9 +215,10 @@ fn ready_runs_packed_for_a_runtime_that_shuts_down_fail_like_runs() {
     hub.set(2); // from outside the runtime: its runs are queued there
     drop(runtime);
     for child in &children {
-        match lithia::status(child) {
-            Status::Failed(failure) => assert_eq!(failure.message, "runtime shut down"),
-            other => panic!("expected Failed, got {other:?}"),
+        assert_eq!(child.node.state().get(), State::Failed);
+        match &*child.node.error().get() {
+            Some(failure) => assert_eq!(failure.message, "runtime shut down"),
+            None => panic!("a failed node holds its failure"),
         }
     }
 }

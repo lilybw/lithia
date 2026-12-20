@@ -19,9 +19,9 @@ use crate::graph::ids::{Atomic, NodeId, RunId, Stamp, WriterId};
 use crate::graph::lineage::Lineage;
 use crate::options::Shape;
 use crate::options::disposed::Ghost;
-use crate::{Failure, Site, Status};
+use crate::{Failure, Site, State};
 
-/// Bits of a node's phase word; `Status` derives from it (spec §5.3).
+/// Bits of a node's phase word; its `State` derives from it, and whether it holds an error (spec §5.3).
 pub(crate) mod phase {
     /// A run is in flight and has produced no item yet.
     pub(crate) const PENDING: u32 = 1;
@@ -29,6 +29,8 @@ pub(crate) mod phase {
     pub(crate) const FAILED: u32 = 2;
     /// The node was disposed.
     pub(crate) const GHOST: u32 = 4;
+    /// The node holds an error: its latest failure, until its next success (spec §3.4).
+    pub(crate) const ERRORED: u32 = 8;
 }
 
 /// What created the node.
@@ -56,7 +58,9 @@ pub(crate) struct Header {
     pub(crate) shape: Shape,
     pub(crate) version: Atomic<Stamp>,
     pub(crate) phase: AtomicU32,
-    pub(crate) failure: ArcCell<Failure>,
+    /// Its latest failure, held until its next success, whatever its state; changed only under its lock, with
+    /// the `ERRORED` bit (spec §3.4).
+    pub(crate) error: ArcCell<Failure>,
     /// Id of the current run; stale items are discarded.
     pub(crate) runs: Atomic<RunId>,
     /// The run id an async source block may run under; a write or a new block moves `runs` past it.
@@ -203,43 +207,81 @@ impl Header {
         self.phase.fetch_and(!bits, Ordering::SeqCst);
     }
 
-    /// Condition of the node as seen by readers; a ghost shows what its `disposed` option names (spec §5.3).
-    pub(crate) fn status(&self) -> Status {
+    /// The node's state as its children were last told it, which its readers see: never one it passes through
+    /// untold, such as a synchronous run's `Pending`; a ghost shows what its `disposed` option names (spec §3.4, §5.3).
+    pub(crate) fn state(&self) -> State {
+        use crate::graph::sub_nodes::Told;
+        if let Some(versions) = self.sub_node_stamps() {
+            return match versions.last_told_kind() {
+                Told::PENDING => State::Pending,
+                Told::FAILED => State::Failed,
+                Told::GHOST => State::Ghost,
+                _ => State::Ready,
+            };
+        }
         let bits: u32 = self.phase();
         if bits & phase::GHOST != 0 {
             match self.shape.disposed.0 {
-                Ghost::Fail => Status::Ghost,
-                Ghost::Mask => Status::Ready,
-                Ghost::Pend => Status::Pending,
+                Ghost::Fail => State::Ghost,
+                Ghost::Mask => State::Ready,
+                Ghost::Pend => State::Pending,
             }
         } else if bits & phase::FAILED != 0 {
-            match self.failure.load_full() {
-                Some(failure) => Status::Failed(failure),
-                None => Status::Failed(Arc::new(Failure::new("failed", *self.site))),
-            }
+            State::Failed
         } else if bits & phase::PENDING != 0 {
-            Status::Pending
+            State::Pending
         } else {
-            Status::Ready
+            State::Ready
         }
     }
 
-    /// Enters `Pending` for a starting run and leaves `Failed` in one step; clears a failure record.
+    /// The error its children were last told, which its readers see (spec §3.4, §7.6).
+    pub(crate) fn told_error(&self) -> Option<Arc<Failure>> {
+        match self.sub_node_stamps() {
+            Some(versions) => versions.last_told_error(),
+            None => self.error(),
+        }
+    }
+
+    /// The node's error: its latest failure, until its next success, whatever its state (spec §3.4).
+    pub(crate) fn error(&self) -> Option<Arc<Failure>> {
+        if self.phase() & phase::ERRORED == 0 {
+            return None;
+        }
+        // A success clearing it between the bit and the record leaves none, as the bit would say.
+        self.error.load_full()
+    }
+
+    /// Enters `Pending` for a starting run and leaves `Failed` in one step; the error stays until the run
+    /// succeeds (spec §3.4).
     pub(crate) fn begin_run(&self) {
-        let update = |bits: u32| Some((bits | phase::PENDING) & !phase::FAILED);
-        let before: u32 = match self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, update) {
-            Ok(bits) | Err(bits) => bits,
-        };
-        if before & phase::FAILED != 0 {
-            self.failure.store(None);
-        }
+        self.transition(phase::PENDING, phase::FAILED);
     }
 
-    /// Leaves `Pending` and `Failed`, as a write does; clears a failure record only if there is one.
-    pub(crate) fn clear_pending_failed(&self) {
-        if self.phase.fetch_and(!(phase::PENDING | phase::FAILED), Ordering::SeqCst) & phase::FAILED != 0 {
-            self.failure.store(None);
+    /// Clears `bits` for a success, an item, a run's end or a write, and the error with them unless the node
+    /// stays failed (spec §3.4).
+    pub(crate) fn succeed(&self, bits: u32) {
+        let was: u32 = self.phase();
+        // No error to clear, and a failure, which comes with one, is not cleared here: the bits alone.
+        if was & phase::ERRORED == 0 && bits & phase::FAILED == 0 {
+            if was & bits != 0 {
+                self.clear_bits(bits);
+            }
+            return;
         }
+        // Under the record's lock, so a failure landing meanwhile keeps its record and its bit together.
+        self.error.update(|record: &mut Option<Arc<Failure>>| {
+            let update = |was: u32| -> Option<u32> {
+                let now: u32 = was & !bits;
+                Some(if now & phase::FAILED == 0 { now & !phase::ERRORED } else { now })
+            };
+            let now: u32 = match self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, update) {
+                Ok(was) | Err(was) => update(was).unwrap_or(was),
+            };
+            if now & phase::ERRORED == 0 {
+                *record = None;
+            }
+        });
     }
 
     /// The lineage its runs' creations descend from: its own, or one under its id for a top-level node.
@@ -256,10 +298,15 @@ impl Header {
         SchedGuard::new(self.sched.lock())
     }
 
-    /// Records a failure and enters `Failed`.
+    /// Records a failure as the node's error and enters `Failed`.
     pub(crate) fn fail(&self, failure: Failure) {
-        self.failure.store(Some(Arc::new(failure)));
-        self.transition(phase::FAILED, phase::PENDING);
+        let failure: Arc<Failure> = Arc::new(failure);
+        // The record and its bit change together, under the record's lock (spec §3.4).
+        let previous: Option<Arc<Failure>> = self.error.update(|record: &mut Option<Arc<Failure>>| {
+            self.transition(phase::FAILED | phase::ERRORED, phase::PENDING);
+            record.replace(failure)
+        });
+        drop(previous);
     }
 
     /// Its outputs, empty unless it is a host-node (spec §3.7, §7.6).
@@ -271,39 +318,53 @@ impl Header {
         }
     }
 
-    /// Its change and status stamps, for a node with sub-nodes (spec §7.6).
+    /// Its change stamps and its state and error stamps (spec §7.6); every node has them.
     pub(crate) fn sub_node_stamps(&self) -> Option<&crate::graph::sub_nodes::SubNodeStamps> {
         self.sub_nodes
             .as_deref()
             .and_then(|sub_nodes: &crate::graph::sub_nodes::SubNodes| sub_nodes.versions.as_deref())
     }
 
-    /// For a node with sub-nodes about to release its children: moves the status stamps where its status or failure
-    /// changed since it last told them; the stamp to raise the release's carry to, or none.
+    /// Its version, or the newest stamp its state or error took if that is newer: what a release of every change
+    /// it told carries (spec §7.6).
+    pub(crate) fn changed_or_told(&self) -> Stamp {
+        let version: Stamp = self.version.load(Ordering::SeqCst);
+        self.sub_node_stamps()
+            .map_or(version, |versions: &crate::graph::sub_nodes::SubNodeStamps| version.max(versions.told_stamp()))
+    }
+
+    /// For a node about to release its children: moves the state stamp or the error stamp where its state or error
+    /// changed since it last told them; the stamp to raise the release's carry to, or none (spec §7.6).
     #[inline(always)]
     pub(crate) fn tell(&self, pending: impl FnOnce() -> bool) -> Stamp {
         match self.sub_node_stamps() {
             Some(versions) => {
-                let kind: u8 = self.told_kind(pending());
-                // A kind unchanged since it was last told, and not failed, is tested without the lock.
-                if versions.told_already(kind) { Stamp::NONE } else { self.tell_status(versions, kind) }
+                let pending: bool = pending();
+                let bits: u32 = self.phase();
+                // A state of the kind last told, with no error now or then, is tested without the lock.
+                if versions.told_already(self.told_kind(bits, pending), bits & phase::ERRORED != 0) {
+                    Stamp::NONE
+                } else {
+                    self.tell_state(versions, pending)
+                }
             }
             None => Stamp::NONE,
         }
     }
 
+    /// Tells the state and error read under the told lock: one read before another tell's change and recorded
+    /// after it would leave the children told what the node no longer holds (spec §11.4 step 1).
     #[inline(never)]
-    fn tell_status(&self, versions: &crate::graph::sub_nodes::SubNodeStamps, kind: u8) -> Stamp {
+    fn tell_state(&self, versions: &crate::graph::sub_nodes::SubNodeStamps, pending: bool) -> Stamp {
         use crate::graph::sub_nodes::Told;
-        let failure: Option<Arc<Failure>> = if kind == Told::FAILED { self.failure.load_full() } else { None };
-        versions.tell(Told { kind, failure })
+        versions.tell(|| Told { kind: self.told_kind(self.phase(), pending), error: self.error() })
     }
 
-    /// The kind of status its children are told; `pending` if a `PENDING` bit is not a run's passing one.
+    /// The kind of state its children are told, from the phase `bits`; `pending` if a `PENDING` bit is not a run's
+    /// passing one.
     #[inline(always)]
-    fn told_kind(&self, pending: bool) -> u8 {
+    fn told_kind(&self, bits: u32, pending: bool) -> u8 {
         use crate::graph::sub_nodes::Told;
-        let bits: u32 = self.phase();
         if bits & phase::GHOST != 0 {
             match self.shape.disposed.0 {
                 Ghost::Fail => Told::GHOST,

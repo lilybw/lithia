@@ -75,8 +75,30 @@ fn a_closure_binds_plain_parameters_then_outputs_paths() {
     let input: NodeInput = parsed("|count: u32, b.c as color, b.d| *count.get()");
     assert_eq!(input.plain, Some(vec!["count".to_owned()]));
     let paths: Vec<String> =
-        input.paths.iter().map(|path: &DepPath| format!("{}.{} {}", path.base, path.field, path.binding())).collect();
+        input.paths.iter().map(|path: &DepPath| format!("{} {}", path.key(), path.binding())).collect();
     assert_eq!(paths, ["b.c color", "b.d b"]);
+    let Form::Derived(closure) = input.form().expect("a derived node") else { panic!("not a derived node") };
+    let params: Vec<String> = closure.inputs.iter().map(|pat: &syn::Pat| pat.to_token_stream().to_string()).collect();
+    assert_eq!(params, ["count : u32", "color", "b"]);
+}
+
+#[test]
+fn a_closure_depends_on_a_nodes_state_and_error_as_written() {
+    let input: NodeInput =
+        parsed("|a, a.node.state(), b.node.error() as failure, b.c.node.state() as c, d.e.node.error()| 1");
+    let paths: Vec<String> =
+        input.paths.iter().map(|path: &DepPath| format!("{} {}", path.key(), path.binding())).collect();
+    assert_eq!(paths, ["a.node.state() a", "b.node.error() failure", "b.c.node.state() c", "d.e.node.error() d"]);
+    assert_eq!(input.plain, Some(vec!["a".to_owned()]));
+    // The node itself is no dependency, nor another method of it, nor a path written twice.
+    for refused in ["|a.node| 1", "|a.node.get()| 1", "|a.node.state(1)| 1", "|a.node.state(), a.node.state()| 1"] {
+        assert!(syn::parse_str::<NodeInput>(refused).is_err(), "`{refused}`");
+    }
+}
+
+#[test]
+fn a_closure_binds_its_parameters_once_more_in_order() {
+    let input: NodeInput = parsed("|count: u32, b.c as color, b.d| *count.get()");
     let Form::Derived(closure) = input.form().expect("a derived node") else { panic!("not a derived node") };
     let params: Vec<String> = closure.inputs.iter().map(|pat: &syn::Pat| pat.to_token_stream().to_string()).collect();
     assert_eq!(params, ["count : u32", "color", "b"]);

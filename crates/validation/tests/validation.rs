@@ -99,8 +99,8 @@ mod bq_anchor_returns;
 mod br_creator_order;
 #[path = "validation_cases/bs_progress_under_fast_input.rs"]
 mod bs_progress_under_fast_input;
-#[path = "validation_cases/bt_resilience_recovers_by_status.rs"]
-mod bt_resilience_recovers_by_status;
+#[path = "validation_cases/bt_resilience_recovers_by_state.rs"]
+mod bt_resilience_recovers_by_state;
 #[path = "validation_cases/bu_cut_writer_reruns.rs"]
 mod bu_cut_writer_reruns;
 #[path = "validation_cases/bv_batches_whole.rs"]
@@ -133,6 +133,8 @@ mod cg_output_pending_until_emitted;
 mod ch_any_number_of_outputs;
 #[path = "validation_cases/ck_entry_takes_tokios_attribute.rs"]
 mod ck_entry_takes_tokios_attribute;
+#[path = "validation_cases/cl_state_and_error.rs"]
+mod cl_state_and_error;
 #[path = "validation_cases/d_optimistic_async.rs"]
 mod d_optimistic_async;
 #[path = "validation_cases/e_panic_and_resilience.rs"]

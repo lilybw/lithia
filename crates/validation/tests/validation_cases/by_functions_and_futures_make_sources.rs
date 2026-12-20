@@ -6,7 +6,7 @@
 
 use std::sync::LazyLock;
 
-use lithia::{NodeValue, SourceNode, Status, node};
+use lithia::{NodeValue, SourceNode, State, node};
 use tokio::sync::Notify;
 
 /// Holds `loaded` until the case has seen its node pending.
@@ -36,7 +36,7 @@ async fn case_by_functions_and_futures_make_sources() {
     assert_eq!(*called.get(), 42);
 
     let user: SourceNode<String> = node!(loaded, { init: "guest".to_string() });
-    assert!(matches!(lithia::status(&user), Status::Pending));
+    assert!(user.node.state().get() == State::Pending);
     assert_eq!(user.get().as_str(), "guest"); // the initial value while pending
     GATE.notify_one();
     lithia::test::settled(&user).await;

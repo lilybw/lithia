@@ -812,12 +812,19 @@ fn define(
                  neither fills from a sub-graph nor writes back."
             ),
         };
-        // The values' view holds no host-node's value, which has no visibility of its own (spec §4.3).
-        let host: TokenStream = if view == View::Dto {
-            TokenStream::new()
-        } else {
-            let handle: TokenStream = held(&layout.host, view, &host_ty);
-            quote!(pub(super) __lithia_host: #handle,)
+        // The values' view holds no host-node's value, which has no visibility of its own (spec §4.3). The views
+        // that read hold the host-node as their reserved sub-node `node`; the set-only one, which reads nothing, in a
+        // hidden field (spec §3.3).
+        let host: TokenStream = match view {
+            View::Dto => TokenStream::new(),
+            View::Own | View::Accessor => quote! {
+                #[doc = "The host-node, the type's reserved sub-node: its site and its own value."]
+                pub node: ::lithia::NodeOf<#view_ident>,
+            },
+            View::Setter => {
+                let handle: TokenStream = held(&layout.host, view, &host_ty);
+                quote!(pub(super) __lithia_host: #handle,)
+            }
         };
         // The values' view holds only `pub` sub-nodes, a nested sub-graph's with all it holds (spec §4.3).
         let public =
@@ -1053,24 +1060,41 @@ fn impls_of(
         Host::Derived => quote!(::lithia::DerivedNode),
         _ => quote!(::lithia::SourceNode),
     };
+    // A view that reads holds its host-node as `node`, the set-only view in a hidden field (spec §3.3).
+    let named_node: bool = view != View::Setter;
+    let host_ref: TokenStream =
+        if named_node { quote!(::lithia::NodeOf::__lithia_inner(&self.node)) } else { quote!((&self.__lithia_host)) };
+    let host_field = |value: TokenStream| -> TokenStream {
+        if named_node { quote!(node: ::lithia::NodeOf::__lithia_new(#value)) } else { quote!(__lithia_host: #value) }
+    };
+    let has_node: TokenStream = if named_node {
+        quote! {
+            #cfgs
+            impl ::lithia::__private::HasNode for #this {
+                type Inner = #handle;
+            }
+        }
+    } else {
+        TokenStream::new()
+    };
     let reads: TokenStream = if host.reads() {
         quote! {
             /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
             #[track_caller]
             pub fn get(&self) -> ::lithia::Ref<#value> {
-                ::lithia::Readable::get(&self.__lithia_host)
+                ::lithia::Readable::get(#host_ref)
             }
 
             /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
             #[must_use = "a read has no effect; use the value or drop the call"]
             pub fn try_get(&self) -> ::core::result::Result<::lithia::Ref<#value>, ::lithia::Ghosted> {
-                ::lithia::Readable::try_get(&self.__lithia_host)
+                ::lithia::Readable::try_get(#host_ref)
             }
 
             /// Stream of the host-node's own values from now on.
             #[must_use = "a stream does nothing unless polled"]
             pub fn changes(&self) -> ::lithia::Changes<#value> {
-                ::lithia::Readable::changes(&self.__lithia_host)
+                ::lithia::Readable::changes(#host_ref)
             }
 
             /// Clones the sub-graph for a body, recorded as a capture its body only reads.
@@ -1100,7 +1124,7 @@ fn impls_of(
             /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
             #[doc(hidden)]
             pub fn __lithia_field(&self) {
-                ::lithia::__private::field_of(&self.__lithia_host);
+                ::lithia::__private::field_of(#host_ref);
                 #(::lithia::__private::field_of(&self.#names);)*
             }
         }
@@ -1112,7 +1136,7 @@ fn impls_of(
             /// Lets the host-node live by its handles alone, its sub-nodes' included.
             #[must_use = "a scoped node lives only while its handles do; bind this one"]
             pub fn scoped(self) -> Self {
-                Self { __lithia_host: #node::scoped(self.__lithia_host), ..self }
+                Self { node: ::lithia::NodeOf::__lithia_new(#node::scoped(self.node.__lithia_into())), ..self }
             }
         }
     } else {
@@ -1123,13 +1147,13 @@ fn impls_of(
             /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
             #[track_caller]
             pub fn set(&self, value: #value) {
-                ::lithia::Writable::set(&self.__lithia_host, value);
+                ::lithia::Writable::set(#host_ref, value);
             }
 
             /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
             #[track_caller]
             pub fn try_set(&self, value: #value) -> ::core::result::Result<(), ::lithia::Rejected<#value>> {
-                ::lithia::Writable::try_set(&self.__lithia_host, value)
+                ::lithia::Writable::try_set(#host_ref, value)
             }
         }
     } else {
@@ -1141,7 +1165,7 @@ fn impls_of(
             /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
             #[track_caller]
             pub fn update(&self, f: impl ::core::ops::FnOnce(&#value) -> #value) {
-                ::lithia::SourceNode::update(&self.__lithia_host, f);
+                ::lithia::SourceNode::update(#host_ref, f);
             }
 
             /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
@@ -1150,13 +1174,13 @@ fn impls_of(
                 &self,
                 f: impl ::core::ops::FnOnce(&#value) -> #value,
             ) -> ::core::result::Result<(), ::lithia::Ghosted> {
-                ::lithia::SourceNode::try_update(&self.__lithia_host, f)
+                ::lithia::SourceNode::try_update(#host_ref, f)
             }
 
             /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
             #[track_caller]
             pub fn modify(&self, f: impl ::core::ops::FnOnce(&mut #value)) {
-                ::lithia::SourceNode::modify(&self.__lithia_host, f);
+                ::lithia::SourceNode::modify(#host_ref, f);
             }
 
             /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
@@ -1165,7 +1189,7 @@ fn impls_of(
                 &self,
                 f: impl ::core::ops::FnOnce(&mut #value),
             ) -> ::core::result::Result<(), ::lithia::Ghosted> {
-                ::lithia::SourceNode::try_modify(&self.__lithia_host, f)
+                ::lithia::SourceNode::try_modify(#host_ref, f)
             }
         }
     } else {
@@ -1177,7 +1201,7 @@ fn impls_of(
             #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
             pub fn accessor(&self) -> #accessor {
                 #accessor {
-                    __lithia_host: ::lithia::__private::View::accessor_view(&self.__lithia_host),
+                    node: ::lithia::NodeOf::__lithia_new(::lithia::__private::View::accessor_view(#host_ref)),
                     #(#names: ::lithia::__private::View::accessor_view(&self.#names),)*
                 }
             }
@@ -1186,7 +1210,7 @@ fn impls_of(
             #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
             pub fn setter(&self) -> #setter {
                 #setter {
-                    __lithia_host: ::lithia::__private::View::setter_view(&self.__lithia_host),
+                    __lithia_host: ::lithia::__private::View::setter_view(#host_ref),
                     #(#names: ::lithia::__private::View::setter_view(&self.#names),)*
                 }
             }
@@ -1207,7 +1231,7 @@ fn impls_of(
                 for<'__lithia> #handle: ::core::fmt::Display,
             {
                 fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                    ::core::fmt::Display::fmt(&self.__lithia_host, f)
+                    ::core::fmt::Display::fmt(#host_ref, f)
                 }
             }
         }
@@ -1222,23 +1246,23 @@ fn impls_of(
 
                 #[track_caller]
                 fn get(&self) -> ::lithia::Ref<#value> {
-                    ::lithia::Readable::get(&self.__lithia_host)
+                    ::lithia::Readable::get(#host_ref)
                 }
 
                 fn try_get(&self) -> ::core::result::Result<::lithia::Ref<#value>, ::lithia::Ghosted> {
-                    ::lithia::Readable::try_get(&self.__lithia_host)
+                    ::lithia::Readable::try_get(#host_ref)
                 }
 
                 fn changes(&self) -> ::lithia::Changes<#value> {
-                    ::lithia::Readable::changes(&self.__lithia_host)
+                    ::lithia::Readable::changes(#host_ref)
                 }
 
                 fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-                    ::lithia::Readable::__lithia_node(&self.__lithia_host)
+                    ::lithia::Readable::__lithia_node(#host_ref)
                 }
 
                 fn __lithia_move_dep(&self, read_only: bool) {
-                    ::lithia::Readable::__lithia_move_dep(&self.__lithia_host, read_only);
+                    ::lithia::Readable::__lithia_move_dep(#host_ref, read_only);
                     #(::lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
                 }
             }
@@ -1254,12 +1278,12 @@ fn impls_of(
 
                 #[track_caller]
                 fn set(&self, value: #value) {
-                    ::lithia::Writable::set(&self.__lithia_host, value);
+                    ::lithia::Writable::set(#host_ref, value);
                 }
 
                 #[track_caller]
                 fn try_set(&self, value: #value) -> ::core::result::Result<(), ::lithia::Rejected<#value>> {
-                    ::lithia::Writable::try_set(&self.__lithia_host, value)
+                    ::lithia::Writable::try_set(#host_ref, value)
                 }
             }
         }
@@ -1271,7 +1295,7 @@ fn impls_of(
             #cfgs
             impl ::lithia::Reflow for #this {
                 fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-                    ::lithia::Reflow::__lithia_reflow_node(&self.__lithia_host)
+                    ::lithia::Reflow::__lithia_reflow_node(#host_ref)
                 }
             }
         }
@@ -1283,7 +1307,7 @@ fn impls_of(
             #cfgs
             impl ::lithia::Dispose for #this {
                 fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
-                    ::lithia::Dispose::__lithia_dispose_node(&self.__lithia_host)
+                    ::lithia::Dispose::__lithia_dispose_node(#host_ref)
                 }
             }
         }
@@ -1295,7 +1319,7 @@ fn impls_of(
         #cfgs
         impl ::lithia::__private::HandleId for #this {
             fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-                ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+                ::lithia::__private::HandleId::__lithia_node_id(#host_ref)
             }
         }
 
@@ -1304,7 +1328,7 @@ fn impls_of(
         impl #this {
             /// The host-node's identity, as its handle's `id()` gives it.
             pub fn id(&self) -> ::lithia::NodeId {
-                ::lithia::__private::HandleId::__lithia_node_id(&self.__lithia_host)
+                ::lithia::__private::HandleId::__lithia_node_id(#host_ref)
             }
         }
     };
@@ -1327,6 +1351,8 @@ fn impls_of(
     } else {
         TokenStream::new()
     };
+    let cloned_host: TokenStream = host_field(quote!(::core::clone::Clone::clone(#host_ref)));
+    let shown_host: &str = if named_node { "node" } else { "host" };
     // A view of handles is `Clone` and `Debug` as every handle is (spec §4.3).
     quote! {
         #shared
@@ -1335,7 +1361,7 @@ fn impls_of(
         impl ::core::clone::Clone for #this {
             fn clone(&self) -> Self {
                 Self {
-                    __lithia_host: ::core::clone::Clone::clone(&self.__lithia_host),
+                    #cloned_host,
                     #(#names: ::core::clone::Clone::clone(&self.#names),)*
                 }
             }
@@ -1344,7 +1370,7 @@ fn impls_of(
         #cfgs
         impl ::core::fmt::Debug for #this {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                f.debug_struct(#shown).field("host", &self.__lithia_host).finish_non_exhaustive()
+                f.debug_struct(#shown).field(#shown_host, #host_ref).finish_non_exhaustive()
             }
         }
 
@@ -1355,7 +1381,7 @@ fn impls_of(
         impl #this {
             /// The host-node's handle.
             pub fn host(&self) -> &#handle {
-                &self.__lithia_host
+                #host_ref
             }
 
             /// The stable name of this type, `Generated::NAME`.
@@ -1398,6 +1424,7 @@ fn impls_of(
             }
         }
 
+        #has_node
         #readable
         #writable
         #reflow
@@ -1762,11 +1789,9 @@ mod tests {
                             let p: Pos = node!(pub x: u32 = 1, pub d: u8 = |x| 2, pub a: c.accessor(), \
                             pub n: node!(w: u16 = 3), pub s: size);\n}\n";
         let expanded: TokenStream = expanded_at(source, 0);
-        let table: [(&str, [&str; 4]); 6] = [
-            (
-                "pub(super)__lithia_host",
-                ["::lithia::SourceNode<()>", "::lithia::Accessor<()>", "::lithia::Setter<()>", ""],
-            ),
+        let table: [(&str, [&str; 4]); 7] = [
+            ("pubnode", ["::lithia::NodeOf<Pos>", "::lithia::NodeOf<PosAccessor>", "", ""]),
+            ("pub(super)__lithia_host", ["", "", "::lithia::Setter<()>", ""]),
             ("pubx", ["::lithia::SourceNode<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"]),
             ("pubd", ["::lithia::DerivedNode<u8>", "::lithia::DerivedNode<u8>", "::lithia::Unsettable<u8>", "u8"]),
             ("puba", ["::lithia::Accessor<u8>", "::lithia::Accessor<u8>", "::lithia::Unsettable<u8>", "u8"]),
@@ -1798,7 +1823,7 @@ mod tests {
         let expanded: TokenStream = expanded_at(source, 0);
         // A host-node's value has no visibility of its own, so only its views of handles hold it, by its handle.
         let till: [&str; 3] = [
-            "pub(super)__lithia_host:::lithia::DerivedNode<u64>",
+            "pubnode:::lithia::NodeOf<Till>",
             "pubc:::lithia::DerivedNode<u32>",
             "pub(super)d:::lithia::DerivedNode<u32>",
         ];

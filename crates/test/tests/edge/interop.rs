@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use futures_core::stream::FusedStream;
-use lithia::{Accessor, Changes, DerivedNode, NodeId, Ref, Setter, Site, SourceNode, Status, Unsettable, node};
+use lithia::{Accessor, Changes, DerivedNode, NodeId, Ref, Setter, Site, SourceNode, State, Unsettable, node};
 
 #[lithia::test]
 async fn every_handle_and_view_of_a_node_shares_its_id() {
@@ -112,9 +112,10 @@ fn failing(n: &SourceNode<u32>) -> DerivedNode<u32> {
 }
 
 fn failure_site(node: &DerivedNode<u32>) -> Site {
-    match lithia::status(node) {
-        Status::Failed(failure) => failure.site,
-        other => panic!("expected a failure, got {other:?}"),
+    assert_eq!(node.node.state().get(), State::Failed);
+    match &*node.node.error().get() {
+        Some(failure) => failure.site,
+        None => panic!("a failed node holds its failure"),
     }
 }
 

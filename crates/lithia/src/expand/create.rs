@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use crate::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex, MutexGuard};
 use tokio::runtime::Handle;
 
-use crate::access::sub_nodes::SubNodeSet;
+use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::context;
 use crate::diag::DiagState;
 use crate::expand::capture::{Captured, SharedLease};
@@ -24,7 +24,7 @@ use crate::graph::node::{
 };
 use crate::graph::outputs::Outputs;
 use crate::graph::sub_nodes::{Read, Reads, SubNodeStamps, SubNodes};
-use crate::handles::{DerivedNode, NodeHandle, SourceNode};
+use crate::handles::{DerivedNode, NodeHandle, Part, SourceNode};
 use crate::options::{Equals, Options, PickEquals};
 use crate::run::{RunControl, Yielder};
 use crate::site::SiteKey;
@@ -197,54 +197,58 @@ pub(super) fn new_node<K: NodeValue>(
     }
     parents.sort_by_key(|p: &NodeRef| p.header().id);
     let parent_ids: Box<[NodeId]> = parents.iter().map(|p: &NodeRef| p.header().id).collect();
-    // The sub-nodes read of each parent: dependencies on sub-nodes of one parent merge into it (spec §7.6).
-    // A child keeps the stamps of each parent it reads some sub-nodes of, so a release filters on the
-    // child's side and a parent's release is the same with sub-nodes or without.
-    // A dependency on an output reads that output's change stamp, one on a host-node its own value's;
-    // both read the status stamps too, so a host-node's failure reaches them (spec §3.7 rules 5, 7).
-    // A plain reader of a node with sub-nodes reads its values: a status told with a raised carry
-    // is no change to it (spec §7.6, Status stamps). Each mask folds into its parent's `Read` as it
-    // is found, so no list of masks is built.
+    // The sub-nodes read of each parent: dependencies on one parent merge into its `Read` (spec §7.6). Every node
+    // has stamps, so a child keeps those of each parent and filters each release on its own side. A dependency reads
+    // its parent's value, an output's if it names one, unless it reads the parent's state or error: a state or error
+    // told with a raised carry is no change to a reader of values, and a change of value none to a reader of the state
+    // or the error (spec §3.4, §7.6, State and error stamps). A crate's masks name what each dependency reads; any
+    // value they name of a parent without sub-nodes of its own is its value. Each mask folds into its parent's `Read`
+    // as it is found, so no list of masks is built.
     let given: Option<&[SubNodeSet]> = options.reads.as_deref();
     if let Some(masks) = given {
         assert_eq!(masks.len(), deps.len(), "lithia: one sub-node mask per dependency");
     }
-    let reads: Reads = if parents.iter().all(|parent: &NodeRef| parent.header().sub_node_stamps().is_none()) {
-        Reads::new()
-    } else {
-        let mut reads: Reads = parents
-            .iter()
-            .map(|parent: &NodeRef| -> Option<Read> {
-                let versions: &Arc<SubNodeStamps> = parent.header().sub_nodes.as_deref()?.versions.as_ref()?;
-                Some(Read { mask: SubNodeSet::EMPTY, versions: versions.clone() })
-            })
-            .collect();
-        for (at, dep) in deps.iter().enumerate() {
-            let Ok(index) = parent_ids.binary_search(&dep.0.header().id) else { continue };
-            let Some(read) = reads[index].as_mut() else { continue };
-            let mask: SubNodeSet = match (given, dep.1) {
-                (Some(masks), _) => masks[at],
-                (None, Some(output)) => crate::graph::outputs::sub_node_of(output).union(SubNodeSet::STATUS_STAMPS),
-                (None, None) if !dep.0.header().outputs().is_empty() => {
-                    crate::graph::outputs::own_value().union(SubNodeSet::STATUS_STAMPS)
-                }
-                (None, None) => read.versions.all(),
-            };
-            read.mask = read.mask.union(mask.intersection(read.versions.all().union(SubNodeSet::STATUS_STAMPS)));
+    let mut reads: Reads = parents
+        .iter()
+        .map(|parent: &NodeRef| -> Option<Read> {
+            let versions: &Arc<SubNodeStamps> = parent.header().sub_nodes.as_deref()?.versions.as_ref()?;
+            Some(Read { mask: SubNodeSet::EMPTY, versions: versions.clone() })
+        })
+        .collect();
+    for (at, dep) in deps.iter().enumerate() {
+        let Ok(index) = parent_ids.binary_search(&dep.0.header().id) else { continue };
+        let Some(read) = reads[index].as_mut() else { continue };
+        let mask: SubNodeSet = match (given, dep.2, dep.1) {
+            (Some(masks), _, _) => masks[at],
+            (None, Part::State, _) => SubNode::STATE.into(),
+            (None, Part::Error, _) => SubNode::ERROR.into(),
+            (None, Part::Value, Some(output)) => crate::graph::outputs::sub_node_of(output),
+            (None, Part::Value, None) if !dep.0.header().outputs().is_empty() => crate::graph::outputs::own_value(),
+            (None, Part::Value, None) => read.versions.all(),
+        };
+        let mask: SubNodeSet = if !read.versions.own() && !mask.intersection(SubNodeSet::VALUES).is_empty() {
+            mask.union(read.versions.all())
+        } else {
+            mask
+        };
+        read.mask = read.mask.union(mask.intersection(read.versions.all().union(SubNodeSet::STATE_AND_ERROR)));
+    }
+    // Every sub-node and neither the state nor the error stamp: a whole read, which tests the version alone.
+    for read in reads.iter_mut().flatten() {
+        if read.mask == read.versions.all() {
+            read.mask = crate::graph::sub_nodes::WHOLE;
         }
-        // Every sub-node and no status stamp: a whole read, which tests the version alone.
-        for read in reads.iter_mut().flatten() {
-            if read.mask == read.versions.all() {
-                read.mask = crate::graph::sub_nodes::WHOLE;
-            }
-        }
-        reads
-    };
-    // A host-node has a change stamp for its own value and one per output (spec §7.6).
+    }
+    // A host-node has a change stamp for its own value and one per output, any other node one for its value, and
+    // every node its state and error stamps (spec §7.6).
     let value_count: Option<u8> =
         if outputs.is_empty() { options.sub_nodes } else { Some(crate::graph::outputs::value_count(outputs.len())) };
-    let versions: Option<Arc<SubNodeStamps>> =
-        value_count.map(|count: u8| -> Arc<SubNodeStamps> { SubNodeStamps::new(count, kind != Kind::Source) });
+    let starts_pending: bool = kind != Kind::Source;
+    let versions: Arc<SubNodeStamps> = match value_count {
+        Some(count) => SubNodeStamps::new(count, starts_pending),
+        None => SubNodeStamps::plain(starts_pending),
+    };
+    let versions: Option<Arc<SubNodeStamps>> = Some(versions);
     let sub_nodes: Option<Box<SubNodes>> = SubNodes::boxed(versions, reads, outputs);
     let chain_root: ChainRoot = ChainRoot::of(&parents, options.shape.whole_batches());
     let run: Option<Arc<RunControl>> = context::creating_run();
@@ -292,7 +296,7 @@ pub(super) fn new_node<K: NodeValue>(
             version: Atomic::new(Stamp::NONE),
             sub_nodes,
             phase: AtomicU32::new(if pending { phase::PENDING } else { 0 }),
-            failure: ArcCell::new(None),
+            error: ArcCell::new(None),
             runs: Atomic::new(if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE }),
             block_run: Atomic::new(if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE }),
             write: Mutex::new(()),
@@ -431,18 +435,20 @@ pub(super) fn source_node<K: NodeValue>(
     implicit: PickEquals<K>,
     outputs: Outputs,
 ) -> SourceNode<K> {
+    let place: crate::place::Place<K> = crate::place::Place::Node(new_node(
+        site,
+        kind,
+        &[],
+        captured,
+        value,
+        body,
+        options.or_implicit(implicit),
+        outputs,
+    ));
     SourceNode {
-        node: crate::place::Place::Node(new_node(
-            site,
-            kind,
-            &[],
-            captured,
-            value,
-            body,
-            options.or_implicit(implicit),
-            outputs,
-        )),
-        internal: crate::handles::HandleCount::new(false),
+        node: crate::node_of::NodeOf {
+            inner: crate::node_of::Leaf::new(place, crate::handles::HandleCount::new(false)),
+        },
     }
 }
 
@@ -459,18 +465,20 @@ pub(super) fn derived_node<K: NodeValue>(
     implicit: PickEquals<K>,
     outputs: Outputs,
 ) -> DerivedNode<K> {
+    let place: crate::place::Place<K> = crate::place::Place::Node(new_node(
+        site,
+        Kind::Derived,
+        deps,
+        captured,
+        init,
+        Some(body),
+        options.or_implicit(implicit),
+        outputs,
+    ));
     DerivedNode {
-        node: crate::place::Place::Node(new_node(
-            site,
-            Kind::Derived,
-            deps,
-            captured,
-            init,
-            Some(body),
-            options.or_implicit(implicit),
-            outputs,
-        )),
-        internal: crate::handles::HandleCount::new(false),
+        node: crate::node_of::NodeOf {
+            inner: crate::node_of::Leaf::new(place, crate::handles::HandleCount::new(false)),
+        },
     }
 }
 

@@ -1,11 +1,11 @@
-error[E0277]: the trait bound `SourceNode<()>: Hash` is not satisfied
+error[E0277]: the trait bound `NodeOf<lithia_types::Held>: Hash` is not satisfied
  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:9:1
   |
 9 | lithia::types!(Own: #[derive(Hash)], Dto: #[derive(PartialEq)]);
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^----^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   | |                            |
   | |                            in this derive macro expansion
-  | the trait `Hash` is not implemented for `SourceNode<()>`
+  | the trait `Hash` is not implemented for `NodeOf<lithia_types::Held>`
 
 error[E0277]: the trait bound `SourceNode<Opaque>: Hash` is not satisfied
  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:9:1

@@ -150,7 +150,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W5", "A run failing after its release telling no child", "crates/lithia/src/protocol/lifecycle.rs",
         "    let tells: bool = (failed || told.is_some()) && !first;\n",
-        "    let tells: bool = told.is_some() && !first;\n",
+        "    let tells: bool = told.is_some() && !failed && !first;\n",
         "edge", "a_failure_after_the_first_suspension_reaches_strict_children",
     ),
     Mutation(
@@ -388,8 +388,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P3", "A sub-node reader recovering from its parents' failure rerunning for a change of a sub-node it does not read",
         "crates/lithia/src/protocol/propagate.rs",
-        "            sub_nodes.map_or(version, |sub_nodes: &SubNodes| sub_nodes.stamp_for(index, version, ran_at)) > ran_at\n",
-        "            sub_nodes.map_or(version, |_: &SubNodes| version) > ran_at\n",
+        "            sub_nodes.map_or(changed, |sub_nodes: &SubNodes| sub_nodes.stamp_for(index, changed, ran_at)) > ran_at\n",
+        "            sub_nodes.map_or(changed, |_: &SubNodes| changed) > ran_at\n",
         "edge", "a_recovered_child_ignores_changes_to_sub_nodes_it_does_not_read",
     ),
     Mutation(
@@ -401,32 +401,117 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_change_of_one_sub_node_of_a_derived_node_does_not_wait_for_a_reader_of_another",
     ),
     Mutation(
-        "P5", "A node with sub-nodes never moving its status stamps, so no status or failure reaches their readers",
+        "P5", "A node never moving its state and error stamps, so no state or error reaches their readers",
         "crates/lithia/src/graph/sub_nodes.rs",
-        "        if changed.is_empty() {\n            return Stamp::NONE;\n        }\n",
-        "        if changed.is_empty() || !changed.is_empty() {\n            return Stamp::NONE;\n        }\n",
-        "edge", "readers_of_the_status_stamps_run_when_status_or_failure_changes",
+        "        if changed.is_empty() {\n            self.told_kind.store(word, Ordering::SeqCst);\n",
+        "        if changed.is_empty() || !changed.is_empty() {\n            self.told_kind.store(word, Ordering::SeqCst);\n",
+        "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
-        "P6", "A plain reader of a node with sub-nodes reading it unfiltered, so a told status reruns it",
+        "P6", "A reader of a node's value reading its state and error stamps too, so a told state or error reruns it",
         "crates/lithia/src/expand/create.rs",
-        "                (None, None) => read.versions.all(),\n",
-        "                (None, None) => read.versions.all().union(SubNodeSet::STATUS_STAMPS),\n",
-        "edge", "readers_of_the_status_stamps_run_when_status_or_failure_changes",
+        "            (None, Part::Value, None) => read.versions.all(),\n",
+        "            (None, Part::Value, None) => read.versions.all().union(SubNodeSet::STATE_AND_ERROR),\n",
+        "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
-        "P7", "A first poll's release not raised to the status it tells, so a failure reaches no status reader",
+        "P7", "A first poll's release not raised to the state it tells, so a failure reaches no reader of the state",
         "crates/lithia/src/protocol/lifecycle.rs",
         "                    record.carry = record.carry.max(own_stamp).max(told);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
         "                    record.carry = record.carry.max(own_stamp);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
-        "edge", "readers_of_the_status_stamps_run_when_status_or_failure_changes",
+        "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
-        "P8", "A suspended async run's pending not told, so a status reader never sees an async cell pending",
+        "P8", "A suspended async run's pending not told, so a reader of the state never sees an async cell pending",
         "crates/lithia/src/protocol/lifecycle.rs",
         "    let told: Stamp = header.tell(|| !matches!(outcome, Outcome::Ended | Outcome::Panicked(_)));\n",
         "    let told: Stamp = header.tell(|| false);\n",
-        "edge", "a_reader_of_status_sees_an_async_cell_pending_then_ready",
+        "edge", "a_reader_of_the_state_sees_an_async_cell_pending_then_ready",
+    ),
+    Mutation(
+        "P9", "The state and error told, as read without the lock, leaving the error out, so a kind told with an "
+        "error is found told already with none (spec §7.6)",
+        "crates/lithia/src/graph/sub_nodes.rs",
+        "        u32::from(self.kind) | if self.error.is_some() { Told::ERRORED } else { 0 }\n",
+        "        u32::from(self.kind)\n",
+        "lib", "a_state_told_already_is_told_again_only_where_an_error_may_differ",
+    ),
+    Mutation(
+        "P10", "A run's start clearing the error, so a node rerunning after a failure is `Pending` with none (spec §3.4)",
+        "crates/lithia/src/graph/header.rs",
+        "    pub(crate) fn begin_run(&self) {\n        self.transition(phase::PENDING, phase::FAILED);\n",
+        "    pub(crate) fn begin_run(&self) {\n        self.transition(phase::PENDING, phase::FAILED);\n        self.succeed(0);\n",
+        "edge", "the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success",
+    ),
+    Mutation(
+        "P11", "An item ending `Pending` but keeping the error, so an equal item after a failure clears none (spec §3.4)",
+        "crates/lithia/src/graph/node.rs",
+        "        if let Commit::Item(_) = commit {\n            header.succeed(phase::PENDING);\n        }\n        if equal {",
+        "        if let Commit::Item(_) = commit {\n            header.clear_bits(phase::PENDING);\n        }\n        if equal {",
+        "edge", "an_equal_item_and_a_write_are_successes_that_clear_the_error",
+    ),
+    Mutation(
+        "P12", "A dependency on a node's state reading its value, so its reader reruns for each change of the value "
+        "(spec §7.6)",
+        "crates/lithia/src/expand/create.rs",
+        "            (None, Part::State, _) => SubNode::STATE.into(),\n",
+        "            (None, Part::State, _) => read.versions.all(),\n",
+        "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
+    ),
+    Mutation(
+        "P13", "A node without sub-nodes of its own given no state and error stamps, so a reader of its state reads it "
+        "whole (spec §7.6)",
+        "crates/lithia/src/expand/create.rs",
+        "    let versions: Option<Arc<SubNodeStamps>> = Some(versions);\n",
+        "    let versions: Option<Arc<SubNodeStamps>> = value_count.map(|_: u8| versions);\n",
+        "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
+    ),
+    Mutation(
+        "P14", "What a node tells stored after its stamp, so a run whose `ran_at` is past the stamp may read the state "
+        "told before (spec §7.6, §11.4 step 5)",
+        "crates/lithia/src/graph/sub_nodes.rs",
+        "        self.told_kind.store(now.word(), Ordering::SeqCst);\n        *told = now;\n"
+        "        let stamp: Stamp = crate::graph::ids::stamp();\n        self.set(changed, stamp);\n",
+        "        let stamp: Stamp = crate::graph::ids::stamp();\n        self.set(changed, stamp);\n"
+        "        self.told_kind.store(now.word(), Ordering::SeqCst);\n        *told = now;\n",
+        "loom", "a_reader_of_an_outputs_state_is_told_its_hosts_last_state",
+    ),
+    Mutation(
+        "P15", "A reader of a node's state reading its phase, so it sees a synchronous run's passing `Pending`, which "
+        "is never told, and is not rerun when the run ends as it began (spec §3.4)",
+        "crates/lithia/src/graph/header.rs",
+        "        if let Some(versions) = self.sub_node_stamps() {\n            return match versions.last_told_kind() {\n",
+        "        if let Some(versions) = None::<&crate::graph::sub_nodes::SubNodeStamps> {\n"
+        "            return match versions.last_told_kind() {\n",
+        "loom", "a_reader_of_an_outputs_state_is_told_its_hosts_last_state",
+    ),
+    Mutation(
+        "P16", "A run that ends without an item clearing its error after its release tells, so the error's readers are "
+        "never told it cleared (spec §3.4)",
+        "crates/lithia/src/protocol/lifecycle.rs",
+        "        if header.phase() & phase::PENDING != 0 {\n            header.succeed(phase::PENDING);\n        }\n"
+        "        // As `after_poll` at a first item: each record not yet released is released with the item's\n"
+        "        // stamp, or folded into an entry opened meanwhile, and its tokens close (spec §7.3 item 2).\n"
+        "        let mut released: usize = 0;\n        let told: Stamp = header.tell(|| false);\n",
+        "        let mut released: usize = 0;\n        let told: Stamp = header.tell(|| false);\n"
+        "        if header.phase() & phase::PENDING != 0 {\n            header.succeed(phase::PENDING);\n        }\n",
+        "edge", "a_run_that_ends_without_an_item_tells_the_error_it_cleared",
+    ),
+    Mutation(
+        "P17", "A tell holding the lock not marked busy, so another's change it missed is found told already without "
+        "the lock and goes untold (spec §11.4 step 1)",
+        "crates/lithia/src/graph/sub_nodes.rs",
+        "        let word: u32 = self.told_kind.fetch_or(Told::BUSY, Ordering::SeqCst);\n",
+        "        let word: u32 = self.told_kind.load(Ordering::SeqCst);\n",
+        "lib", "a_tell_under_way_is_never_found_told_already_without_the_lock",
+    ),
+    Mutation(
+        "P18", "A node its runtime's shutdown fails told only where a released child is left to reach, so its readers "
+        "keep the state told before (spec §3.4, §11.3)",
+        "crates/lithia/src/protocol/lifecycle.rs",
+        "    let told: Stamp = if ghost { Stamp::NONE } else { header.tell(|| false) };\n",
+        "    let told: Stamp = if ghost || served.is_empty() { Stamp::NONE } else { header.tell(|| false) };\n",
+        "edge", "ready_runs_packed_for_a_runtime_that_shuts_down_fail_like_runs",
     ),
     Mutation(
         "N1", "A value in parentheses passed on with them, so `unused_parens` fires in the caller's code",
@@ -877,8 +962,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N64", "The values' view holding its host-node's value, which has no visibility of its own",
         "crates/macro/src/types.rs",
-        "        let host: TokenStream = if view == View::Dto {\n",
-        "        let host: TokenStream = if false {\n",
+        "            View::Dto => TokenStream::new(),\n            View::Own | View::Accessor => quote! {\n",
+        "            View::Own | View::Accessor | View::Dto => quote! {\n",
         "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
     ),
     Mutation(
@@ -989,8 +1074,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E2", "A write to a host-node's own value is a run that supersedes its body",
         "crates/lithia/src/graph/node.rs",
-        "            if !host {\n                // A write is a run whose only item is the new value.",
-        "            if true {\n                // A write is a run whose only item is the new value.",
+        "            if !host {\n                // A write is a run whose only item is the new value: a success",
+        "            if true {\n                // A write is a run whose only item is the new value: a success",
         "edge", "a_write_to_a_feeds_own_value_never_stops_it",
     ),
     Mutation(
@@ -1059,8 +1144,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "I2", "A keyed probe comparing an output's handle by its host-node, so a capture of another output of it "
         "reclaims the node unchanged", "crates/lithia/src/handles.rs",
-        "            fn __lithia_node_id(&self) -> NodeId {\n                self.node.id()\n",
-        "            fn __lithia_node_id(&self) -> NodeId {\n                self.node.header().id\n",
+        "            fn __lithia_node_id(&self) -> NodeId {\n                self.place().id()\n",
+        "            fn __lithia_node_id(&self) -> NodeId {\n                self.place().header().id\n",
         "edge", "a_swapped_output_of_one_host_node_reruns_the_same_node",
     ),
     Mutation(

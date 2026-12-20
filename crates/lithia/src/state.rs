@@ -1,24 +1,24 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Status, failures and the ghost error (spec §3.3, §3.4).
+//! States, failures and the ghost error (spec §3.3, §3.4).
 
 use std::fmt;
 use std::sync::Arc;
 
 use crate::Site;
 
-/// Condition of a node as seen by readers and children.
-/// `if let Status::Failed(f) = lithia::status(&parent) { eprintln!("{}", f.message); }`
-#[derive(Clone, Debug)]
+/// A node's state, as its readers and children see it; its failure is its `node.error()`.
+/// `if parent.node.state().get() == State::Failed { eprintln!("{:?}", parent.node.error().get()); }`
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum Status {
+pub enum State {
     /// The node holds its latest item and no run is pending, or it was disposed under `disposed: MASK`.
     Ready,
     /// A run is in flight and has not produced an item yet, or the node was disposed under `disposed: PEND`.
     Pending,
     /// The last run panicked, the node failed through its parents, or its runtime shut down.
-    Failed(Arc<Failure>),
+    Failed,
     /// The node was freed by `lithia::dispose` under `disposed: FAIL`, the default.
     Ghost,
 }

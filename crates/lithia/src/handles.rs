@@ -13,14 +13,25 @@ use crate::context::{self, ClosureCreations, ClosureGuard};
 use crate::expand::capture::SharedLease;
 use crate::graph::ids::{NodeId, Stamp};
 use crate::graph::node::{Commit, Displaced, Header, Kind, Node, NodeRef};
+use crate::node_of::{HasNode, Leaf, NodeOf};
 use crate::place::Place;
 use crate::sync::MutexGuard;
-use crate::{Ghosted, NodeValue, Ref, Rejected, Status, diag, protocol};
+use crate::{Ghosted, NodeValue, Ref, Rejected, State, diag, protocol};
 
-/// Type-erased reference to a node, used by `node!` and the free functions.
+/// Type-erased reference to a node, used by `node!` and the free functions: the node, the output named, and what
+/// a dependency on it reads.
 #[doc(hidden)]
 #[derive(Clone)]
-pub struct NodeHandle(pub(crate) NodeRef, pub(crate) Option<u32>);
+pub struct NodeHandle(pub(crate) NodeRef, pub(crate) Option<u32>, pub(crate) Part);
+
+/// What a dependency reads of its node: its value, an output's if the handle names one, its state or its error
+/// (spec §3.4, §7.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    Value,
+    State,
+    Error,
+}
 
 impl fmt::Debug for NodeHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -34,12 +45,13 @@ pub(crate) mod sealed {
     pub trait Sealed {}
 }
 
-/// Read access, required of every dependency; implemented by `SourceNode`, `DerivedNode` and `Accessor`.
+/// Read access, required of every dependency; implemented by the nodes, `Accessor`, and a node's state and error readers.
 /// `fn show(n: &impl Readable<Value = u32>) { println!("{}", n.get()); }`
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be read, so it cannot be a dependency",
     label = "not `Readable`",
-    note = "dependencies are nodes or `Accessor`s; a `Setter` is write-only, and being notified of changes would read it"
+    note = "dependencies are nodes, `Accessor`s and a node's `node.state()` or `node.error()`; a `Setter` is \
+            write-only, and being notified of changes would read it"
 )]
 pub trait Readable: sealed::Sealed + Send + Sync {
     /// The node's value type.
@@ -198,20 +210,20 @@ macro_rules! readable {
             type Value = K;
             #[track_caller]
             fn get(&self) -> Ref<K> {
-                self.node.read_or_panic()
+                self.place().read_or_panic()
             }
             fn try_get(&self) -> Result<Ref<K>, Ghosted> {
-                self.node.read()
+                self.place().read()
             }
             fn changes(&self) -> Changes<K> {
-                self.node.changes()
+                self.place().changes()
             }
             #[track_caller]
             fn with<R>(&self, f: impl FnOnce(&K) -> R) -> R {
-                self.node.read_with(f)
+                self.place().read_with(f)
             }
             fn __lithia_node(&self) -> NodeHandle {
-                self.node.handle()
+                self.place().handle()
             }
             fn __lithia_move_dep(&self, read_only: bool) {
                 if read_only { self.__lithia_move_ro() } else { self.__lithia_move() }
@@ -222,37 +234,38 @@ macro_rules! readable {
             /// Current value. Panics if the node is a ghost under `disposed: FAIL`.
             #[track_caller]
             pub fn get(&self) -> Ref<K> {
-                self.node.read_or_panic()
+                self.place().read_or_panic()
             }
 
             /// Calls `f` with the current value, borrowed; `f` may not write nodes. Panics like `get`.
             #[track_caller]
             pub fn with<R>(&self, f: impl FnOnce(&K) -> R) -> R {
-                self.node.read_with(f)
+                self.place().read_with(f)
             }
 
             /// Current value, or `Err(Ghosted)` where the `disposed` option would make `get` panic.
             #[must_use = "a read has no effect; use the value or drop the call"]
             pub fn try_get(&self) -> Result<Ref<K>, Ghosted> {
-                self.node.read()
+                self.place().read()
             }
 
             /// Stream of this node's values from now on: the current value first, then each change.
             #[must_use = "a stream does nothing unless polled"]
             pub fn changes(&self) -> Changes<K> {
-                self.node.changes()
+                self.place().changes()
             }
         }
 
         impl<K: NodeValue> Clone for $ty<K> {
             fn clone(&self) -> Self {
-                $ty { internal: HandleCount::new(new_ref(&self.node, $ty::<K>::writes())), node: self.node.clone() }
+                let internal: HandleCount = HandleCount::new(new_ref(self.place(), $ty::<K>::writes()));
+                $ty { node: NodeOf { inner: Leaf::new(self.place().clone(), internal) } }
             }
         }
 
         impl<K: NodeValue> Drop for $ty<K> {
             fn drop(&mut self) {
-                drop_ref(&self.node, &self.internal, $ty::<K>::anchoring(&self.node));
+                drop_ref(self.place(), self.count(), $ty::<K>::anchoring(self.place()));
             }
         }
 
@@ -263,7 +276,7 @@ macro_rules! readable {
                 if $ty::<K>::anchoring(node) {
                     crate::lifetime::support::add_anchors(node.header(), 1, || node.erased());
                 }
-                $ty { node: node.clone(), internal: HandleCount::new(false) }
+                $ty { node: NodeOf { inner: Leaf::new(node.clone(), HandleCount::new(false)) } }
             }
 
             /// Clones the handle for a body, recorded as a capture its body only reads.
@@ -275,7 +288,7 @@ macro_rules! readable {
             /// Flags the handle a `move` body is about to take as internal.
             #[doc(hidden)]
             pub fn __lithia_move(&self) {
-                take_moved(&self.node, &self.internal, $ty::<K>::writes(), $ty::<K>::anchoring(&self.node));
+                take_moved(self.place(), self.count(), $ty::<K>::writes(), $ty::<K>::anchoring(self.place()));
             }
 
             /// Like `__lithia_move`, recorded as a capture its body only reads.
@@ -293,18 +306,13 @@ macro_rules! readable {
             /// Records this handle's node as one a body reaching it by a field path may write.
             #[doc(hidden)]
             pub fn __lithia_field(&self) {
-                record_field(&self.node, $ty::<K>::writes());
+                record_field(self.place(), $ty::<K>::writes());
             }
         }
 
         impl<K: NodeValue> fmt::Debug for $ty<K> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.debug_struct(stringify!($ty))
-                    .field("id", &self.node.id())
-                    .field("creator", &self.node.header().creator)
-                    .field("status", &self.node.handle().status())
-                    .field("site", &format_args!("{}", self.node.header().site))
-                    .finish()
+                debug_node(f, stringify!($ty), self.place())
             }
         }
 
@@ -313,7 +321,7 @@ macro_rules! readable {
         impl<K: NodeValue + fmt::Display> fmt::Display for $ty<K> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 // One read, as `try_get`'s: a ghost under `disposed: FAIL` formats, not panics (spec §3.3, §10.5).
-                let read: Result<Ref<K>, Ghosted> = self.node.read();
+                let read: Result<Ref<K>, Ghosted> = self.place().read();
                 match read {
                     Ok(value) => fmt::Display::fmt(&*value, f),
                     Err(ghosted) => fmt::Display::fmt(&ghosted, f),
@@ -326,29 +334,73 @@ macro_rules! readable {
 /// Node with no dependencies whose value is set directly; cheap to clone, `Send + Sync`.
 /// `let count: SourceNode<u32> = node!(0); count.set(3);`
 pub struct SourceNode<K: NodeValue> {
-    pub(crate) node: Place<K>,
-    pub(crate) internal: HandleCount,
+    /// The node itself, the handle's reserved sub-node: its site and its value (spec §3.3).
+    pub node: NodeOf<SourceNode<K>>,
 }
 
 /// Node whose body produces its value from its dependencies; `DerivedNode<()>` is an effect.
 /// `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);`
 pub struct DerivedNode<K: NodeValue> {
-    pub(crate) node: Place<K>,
-    pub(crate) internal: HandleCount,
+    /// The node itself, the handle's reserved sub-node: its site and its value (spec §3.3).
+    pub node: NodeOf<DerivedNode<K>>,
 }
 
 /// Read-only view of a node, as a named sub-graph's `PosAccessor` is of its nodes.
 /// `let reader: Accessor<u32> = count.accessor(); let view: PosAccessor = pos.accessor();`
 pub struct Accessor<K: NodeValue> {
-    pub(crate) node: Place<K>,
-    pub(crate) internal: HandleCount,
+    /// The node itself, the handle's reserved sub-node: its site and its value (spec §3.3).
+    pub node: NodeOf<Accessor<K>>,
 }
 
 /// Write-only view of a source node, without `Display`, as a named sub-graph's `PosSetter` is of its nodes.
 /// `let writer: Setter<u32> = count.setter(); let view: PosSetter = pos.setter();`
 pub struct Setter<K: NodeValue> {
-    pub(crate) node: Place<K>,
+    pub(crate) place: Place<K>,
     pub(crate) internal: HandleCount,
+}
+
+macro_rules! leaf_handle {
+    ($($ty:ident),+) => {$(
+        impl<K: NodeValue> HasNode for $ty<K> {
+            type Inner = Leaf<K>;
+        }
+
+        impl<K: NodeValue> $ty<K> {
+            /// Where the value lives.
+            pub(crate) fn place(&self) -> &Place<K> {
+                &self.node.inner.place
+            }
+
+            /// How the handle counts.
+            fn count(&self) -> &HandleCount {
+                &self.node.inner.internal
+            }
+        }
+    )+};
+}
+
+leaf_handle!(SourceNode, DerivedNode, Accessor);
+
+impl<K: NodeValue> Setter<K> {
+    /// Where the value lives.
+    pub(crate) fn place(&self) -> &Place<K> {
+        &self.place
+    }
+
+    /// How the handle counts.
+    fn count(&self) -> &HandleCount {
+        &self.internal
+    }
+}
+
+/// Formats a handle as its `Debug` shows it: by its node's id, creator, state and site, never its value.
+pub(crate) fn debug_node<K: NodeValue>(f: &mut fmt::Formatter<'_>, name: &str, place: &Place<K>) -> fmt::Result {
+    f.debug_struct(name)
+        .field("id", &place.id())
+        .field("creator", &place.header().creator)
+        .field("state", &place.handle().state())
+        .field("site", &format_args!("{}", place.header().site))
+        .finish()
 }
 
 /// How a handle counts: as an outside handle, or as a capture; a capture a `move` block took over
@@ -367,8 +419,36 @@ impl HandleCount {
     }
 }
 
+/// What a handle holds of its node: a place, or for a node's state or error, the node and an output's index.
+pub(crate) trait Held {
+    /// The header of the node that schedules it.
+    fn header(&self) -> &Header;
+    /// That node, type-erased.
+    fn erased(&self) -> NodeRef;
+}
+
+impl<K: NodeValue> Held for Place<K> {
+    fn header(&self) -> &Header {
+        Place::header(self)
+    }
+
+    fn erased(&self) -> NodeRef {
+        Place::erased(self)
+    }
+}
+
+impl Held for NodeHandle {
+    fn header(&self) -> &Header {
+        self.0.header()
+    }
+
+    fn erased(&self) -> NodeRef {
+        self.0.clone()
+    }
+}
+
 /// Records a new handle: internal in capture mode, otherwise an outside handle.
-fn new_ref<K: NodeValue>(node: &Place<K>, writes: bool) -> bool {
+pub(crate) fn new_ref<P: Held>(node: &P, writes: bool) -> bool {
     if crate::expand::capture::active() {
         node.header().lifetime.captured.fetch_add(1, Ordering::SeqCst);
         let erased: NodeRef = node.erased();
@@ -378,8 +458,8 @@ fn new_ref<K: NodeValue>(node: &Place<K>, writes: bool) -> bool {
     anchor_outside(node, writes)
 }
 
-fn anchor_outside<K: NodeValue>(node: &Place<K>, writes: bool) -> bool {
-    // `writes` is false only for `Accessor`, which anchors only a node with a body.
+fn anchor_outside<P: Held>(node: &P, writes: bool) -> bool {
+    // `writes` is false only for `Accessor` and a state or error reader, which anchor only a node with a body.
     if writes || node.header().kind != Kind::Source {
         crate::lifetime::support::add_anchors(node.header(), 1, || node.erased());
     }
@@ -387,7 +467,7 @@ fn anchor_outside<K: NodeValue>(node: &Place<K>, writes: bool) -> bool {
 }
 
 /// Records a node a body reaches by a field path, without a handle of its own.
-fn record_field<K: NodeValue>(node: &Place<K>, writes: bool) {
+pub(crate) fn record_field<P: Held>(node: &P, writes: bool) {
     if crate::expand::capture::active() {
         let erased: NodeRef = node.erased();
         crate::expand::capture::record(erased, writes);
@@ -396,7 +476,7 @@ fn record_field<K: NodeValue>(node: &Place<K>, writes: bool) {
 
 /// Flags a handle a `move` body takes as internal, under the expansion's lease; its anchoring
 /// count drops after creation.
-fn take_moved<K: NodeValue>(node: &Place<K>, count: &HandleCount, writes: bool, anchoring: bool) {
+pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleCount, writes: bool, anchoring: bool) {
     if !crate::expand::capture::active() {
         return;
     }
@@ -416,7 +496,7 @@ fn take_moved<K: NodeValue>(node: &Place<K>, count: &HandleCount, writes: bool, 
 
 /// Releases a handle; dropping the last anchoring handle may settle its node (spec §10.1), and the
 /// last captured one may leave a memo unread (spec §12).
-fn drop_ref<K: NodeValue>(node: &Place<K>, count: &HandleCount, anchoring: bool) {
+pub(crate) fn drop_ref<P: Held>(node: &P, count: &HandleCount, anchoring: bool) {
     let header: &Header = node.header();
     if count.internal.load(Ordering::Relaxed) {
         let ended: bool = count.lease.get().is_some_and(|lease: &SharedLease| !lease.release(header.id));
@@ -466,14 +546,14 @@ macro_rules! handle_id {
             /// The node's identity, the same through every handle and view of it; an output has its own (spec §5.1).
             /// `assert_eq!(count.accessor().id(), count.id());`
             pub fn id(&self) -> NodeId {
-                self.node.id()
+                self.place().id()
             }
         }
 
         /// A probe compares by `id()`, so two outputs of one host-node are two inputs (spec §4.7).
         impl<K: NodeValue> crate::expand::keyed::HandleId for $ty<K> {
             fn __lithia_node_id(&self) -> NodeId {
-                self.node.id()
+                self.place().id()
             }
         }
     };
@@ -492,13 +572,13 @@ impl<K: NodeValue> sealed::Sealed for Setter<K> {}
 
 impl<K: NodeValue> Clone for Setter<K> {
     fn clone(&self) -> Self {
-        Setter { internal: HandleCount::new(new_ref(&self.node, true)), node: self.node.clone() }
+        Setter { internal: HandleCount::new(new_ref(self.place(), true)), place: self.place().clone() }
     }
 }
 
 impl<K: NodeValue> Drop for Setter<K> {
     fn drop(&mut self) {
-        drop_ref(&self.node, &self.internal, true);
+        drop_ref(self.place(), self.count(), true);
     }
 }
 
@@ -512,7 +592,7 @@ impl<K: NodeValue> Setter<K> {
     /// Flags the handle a `move` body is about to take as internal.
     #[doc(hidden)]
     pub fn __lithia_move(&self) {
-        take_moved(&self.node, &self.internal, true, true);
+        take_moved(self.place(), self.count(), true, true);
     }
 
     /// Like `__lithia_move`; a `Setter` always writes.
@@ -530,15 +610,15 @@ impl<K: NodeValue> Setter<K> {
     /// Records this handle's node as one a body reaching it by a field path may write.
     #[doc(hidden)]
     pub fn __lithia_field(&self) {
-        record_field(&self.node, true);
+        record_field(self.place(), true);
     }
 }
 
 impl<K: NodeValue> fmt::Debug for Setter<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Setter")
-            .field("id", &self.node.id())
-            .field("site", &format_args!("{}", self.node.header().site))
+            .field("id", &self.place().id())
+            .field("site", &format_args!("{}", self.place().header().site))
             .finish()
     }
 }
@@ -549,8 +629,8 @@ macro_rules! writable {
             type Value = K;
             #[track_caller]
             fn set(&self, value: K) {
-                if self.node.write(false, move |_: &K| value).is_err() {
-                    self.node.ghost_write_panic();
+                if self.place().write(false, move |_: &K| value).is_err() {
+                    self.place().ghost_write_panic();
                 }
             }
             #[track_caller]
@@ -558,7 +638,7 @@ macro_rules! writable {
                 // A write fails before it computes the new value, so a rejected value is still here.
                 let mut held: Option<K> = Some(value);
                 let written: Result<(), Ghosted> =
-                    self.node.write(false, |_: &K| -> K { held.take().expect("a write computes its value once") });
+                    self.place().write(false, |_: &K| -> K { held.take().expect("a write computes its value once") });
                 written.map_err(|_: Ghosted| Rejected(held.take().expect("a rejected write keeps its value")))
             }
         }
@@ -587,14 +667,14 @@ impl<K: NodeValue> SourceNode<K> {
     #[track_caller]
     pub fn update(&self, f: impl FnOnce(&K) -> K) {
         if self.try_update(f).is_err() {
-            self.node.ghost_write_panic();
+            self.place().ghost_write_panic();
         }
     }
 
     /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
     #[track_caller]
     pub fn try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), Ghosted> {
-        self.node.write(true, f)
+        self.place().write(true, f)
     }
 
     /// Mutates a copy of the value in place and publishes it; requires `K: Clone` only here.
@@ -605,7 +685,7 @@ impl<K: NodeValue> SourceNode<K> {
         K: Clone,
     {
         if self.try_modify(f).is_err() {
-            self.node.ghost_write_panic();
+            self.place().ghost_write_panic();
         }
     }
 
@@ -615,7 +695,7 @@ impl<K: NodeValue> SourceNode<K> {
     where
         K: Clone,
     {
-        self.node.write(true, move |old: &K| {
+        self.place().write(true, move |old: &K| {
             let mut copy: K = old.clone();
             f(&mut copy);
             copy
@@ -625,21 +705,21 @@ impl<K: NodeValue> SourceNode<K> {
     /// Read-only view of this node.
     #[must_use = "an accessor dropped at once anchors and lets go of the node for nothing"]
     pub fn accessor(&self) -> Accessor<K> {
-        Accessor::outside(&self.node)
+        Accessor::outside(self.place())
     }
 
     /// Write-only view of this node.
     #[must_use = "a setter dropped at once anchors and lets go of the node for nothing"]
     pub fn setter(&self) -> Setter<K> {
-        crate::lifetime::support::add_anchors(self.node.header(), 1, || self.node.erased());
-        Setter { node: self.node.clone(), internal: HandleCount::new(false) }
+        crate::lifetime::support::add_anchors(self.place().header(), 1, || self.place().erased());
+        Setter { place: self.place().clone(), internal: HandleCount::new(false) }
     }
 
     /// Lets this node live by its handles alone; nodes hanging off it stop with it (spec §10.2).
     /// Marks the node for every holder, for good. `let input: SourceNode<Req> = node!(req).scoped();`
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
-        let erased: NodeRef = self.node.erased();
+        let erased: NodeRef = self.place().erased();
         crate::lifetime::support::scope(&erased);
         self
     }
@@ -649,14 +729,14 @@ impl<K: NodeValue> DerivedNode<K> {
     /// Read-only view of this node.
     #[must_use = "an accessor dropped at once anchors and lets go of the node for nothing"]
     pub fn accessor(&self) -> Accessor<K> {
-        Accessor::outside(&self.node)
+        Accessor::outside(self.place())
     }
 
     /// Lets this node live by its handles alone; nodes hanging off it stop with it (spec §10.2).
     /// Marks the node for every holder, for good. `let price: DerivedNode<f64> = node!(|input| calc(&input.get())).scoped();`
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
-        let erased: NodeRef = self.node.erased();
+        let erased: NodeRef = self.place().erased();
         crate::lifetime::support::scope(&erased);
         self
     }
@@ -705,7 +785,7 @@ macro_rules! capability {
         $(
             impl<K: NodeValue> $trait for $ty<K> {
                 fn $method(&self) -> NodeHandle {
-                    self.node.handle()
+                    self.place().handle()
                 }
             }
         )+
@@ -716,11 +796,12 @@ capability!(Reflow, __lithia_reflow_node, SourceNode, DerivedNode, Setter);
 capability!(Dispose, __lithia_dispose_node, SourceNode, DerivedNode);
 
 impl NodeHandle {
-    /// The node's status; an output's is its host-node's, and `Pending` until it is first emitted (spec §3.7 rule 5).
-    pub(crate) fn status(&self) -> Status {
-        let status: Status = self.0.header().status();
-        match (self.1, &status) {
-            (Some(index), Status::Ready)
+    /// The node's state as last told; an output's is its host-node's, and `Pending` until it is first emitted (spec
+    /// §3.4, §3.7 rule 5).
+    pub(crate) fn state(&self) -> State {
+        let state: State = self.0.header().state();
+        match (self.1, state) {
+            (Some(index), State::Ready)
                 if self
                     .0
                     .header()
@@ -728,9 +809,14 @@ impl NodeHandle {
                     .get(index as usize)
                     .is_some_and(|output: &Arc<dyn crate::graph::outputs::AnyOutput>| !output.is_emitted()) =>
             {
-                Status::Pending
+                State::Pending
             }
-            _ => status,
+            _ => state,
         }
+    }
+
+    /// The node's error as last told, an output's its host-node's (spec §3.4, §3.7 rule 5).
+    pub(crate) fn error(&self) -> Option<Arc<crate::Failure>> {
+        self.0.header().told_error()
     }
 }

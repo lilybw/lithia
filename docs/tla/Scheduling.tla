@@ -60,7 +60,8 @@ CONSTANTS
     Landing,    \* TRUE: a commit puts its value in the cell a step before it takes its stamp (graph/node.rs)
     SubNodes,   \* {<<node, x>>}: the sub-nodes of nodes with sub-nodes, own value among them (spec 7.6); {} without
     Reads,      \* {<<child, parent, x>>}: the sub-nodes a child reads of a parent, where it reads only some
-    Tells,      \* nodes with sub-nodes whose status and failure are told through status stamps; {} without
+    Tells,      \* nodes whose state and error are told through their state and error stamps; {} without
+    Apart,      \* TRUE: a tell moves the state stamp, the error stamp or both (spec 3.4); FALSE: both together
     Feeds,      \* blocks with outputs (spec 3.7): a write changes one output and stops nothing; {} without
     Unemitted,  \* {<<node, x>>}: outputs not emitted when their node is made (spec 3.7 rule 5); {} without
     Items,      \* TRUE: a run notes the items of its parents it may have read part of (spec 3.7 rule 2)
@@ -165,12 +166,16 @@ Children(n) == {c \in made : n \in Parents[c]}
 \* its stamps and takes, from each release of that parent, the newest change of those, capped at the
 \* release's carry, or none when that change is older than the carry and its last run has seen it
 \* (SubNodes::stamp_for); a release carrying no change carries none.
-\* A node that tells has two status stamps besides its sub-nodes (access/sub_nodes.rs), and every
-\* child of it reads only some of them: those it names, or else its sub-nodes.
-StatusStamp == 62
-FailureStamp == 63
-StatusStamps == {StatusStamp, FailureStamp}
-AllStamps == SubNodes \cup {<<n, x>> : n \in Tells, x \in StatusStamps}
+\* A node that tells has a state and an error stamp besides its sub-nodes (access/sub_nodes.rs), and
+\* every child of it reads only some of them: those it names, or else its sub-nodes. A node without
+\* sub-nodes of its own, which has its state and error stamps too (spec 7.6), is one with one sub-node,
+\* its value. With Apart, a tell moves either stamp or both, as its state, its error or both changed:
+\* an error is held apart from the state, kept while a rerun is pending and cleared by its success (3.4).
+StateStamp == 62
+ErrorStamp == 63
+ToldStamps == {StateStamp, ErrorStamp}
+ToldSets == IF Apart THEN {{StateStamp}, {ErrorStamp}, ToldStamps} ELSE {ToldStamps}
+AllStamps == SubNodes \cup {<<n, x>> : n \in Tells, x \in ToldStamps}
 SubNodesOfF == [n \in Node |-> {x[2] : x \in {y \in SubNodes : y[1] = n}}]
 SubNodesOf(n) == SubNodesOfF[n]
 ReadsOfF == [c, q \in Node |-> {x[3] : x \in {y \in Reads : y[1] = c /\ y[2] = q}}]
@@ -199,23 +204,24 @@ SeesChange(c, q, t) == ~Filtered(c, q) \/ \E y \in schg : y[1] = q /\ y[2] = t /
 \* With ParentFilter, a source keeps each subscriber's read mask (graph/sched.rs Subscribers), and the
 \* write with stamp t frames and releases only the children whose mask meets the sub-nodes it changed:
 \* framing and its release go through the same list, first or again (deliver.rs written_children,
-\* link.rs reframe). A delivery that told a status first (Header::tell in deliver_framed, before any
-\* framing) carries the told stamp and reaches every child; `cs` holds the changes, schg or, in the
+\* link.rs reframe). A delivery that told a state or error first (Header::tell in deliver_framed, before
+\* any framing) carries the told stamp and reaches every child; `cs` holds the changes, schg or, in the
 \* step that tells, schg with the told one.
-Told(q, t, cs) == <<q, t, StatusStamps>> \in cs
+Told(q, t, cs) == \E T \in ToldSets : <<q, t, T>> \in cs
 ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Told(q, t, cs) \/ SeesChange(c, q, t)
 Reach(c, q, t) == ReachIn(c, q, t, schg)
 KidsIn(q, t, cs) == {c \in Children(q) : ReachIn(c, q, t, cs)}
 Kids(q, t) == KidsIn(q, t, schg)
 \* With ParentFilter, the written sources that tell, which a delivery of `ws` may tell first; told at
-\* stamp t, TS's writes carry t (Raised) and TellAt moves their status stamps.
+\* stamp t, TS's writes carry t (Raised) and TellAt moves the stamps TT names of each.
 ToldOf(ws) == IF ParentFilter THEN Tells \cap Sources \cap {x[1] : x \in ws} ELSE {}
 Raised(ws, TS, t) == {IF x[1] \in TS THEN <<x[1], Max(x[2], t)>> ELSE x : x \in ws}
-TellAt(TS, t) ==
-    /\ TS # {} => clock < MaxClock
-    /\ clock' = IF TS = {} THEN clock ELSE t
-    /\ sver' = [y \in AllStamps |-> IF y[1] \in TS /\ y[2] \in StatusStamps THEN t ELSE sver[y]]
-    /\ schg' = schg \cup {<<x, t, StatusStamps>> : x \in TS}
+ToldAt(TT, t) == {<<x, t, TT[x]>> : x \in DOMAIN TT}
+TellAt(TT, t) ==
+    /\ DOMAIN TT # {} => clock < MaxClock
+    /\ clock' = IF DOMAIN TT = {} THEN clock ELSE t
+    /\ sver' = [y \in AllStamps |-> IF y[1] \in DOMAIN TT /\ y[2] \in TT[y[1]] THEN t ELSE sver[y]]
+    /\ schg' = schg \cup ToldAt(TT, t)
 \* A run of a node reading sub-nodes starts for a change of one it reads since its last run started, or
 \* for a reason other than a parent's change: its first run, a reflow, a disposal's or a cut's rerun,
 \* or a reclaim with new captures.
@@ -226,9 +232,9 @@ Justified(n) == \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]
 \* its node was made with it emitted; an emit equal to its value changes nothing (rule 3) and is not told
 \* apart from none.
 Emitted(n, x) == <<n, x>> \notin Unemitted \/ \E y \in schg : y[1] = n /\ x \in y[3]
-\* An output's status (3.7 rule 5, 5.3): its node's, by the phase bits' order, and pending while not
+\* An output's state (3.7 rule 5, 5.3): its node's, by the phase bits' order, and pending while not
 \* emitted. A node's own pending phase is left out: no step reads it.
-OutStatus(n, x) == IF n \in ghost THEN "ghost" ELSE IF failed[n] THEN "failed"
+OutState(n, x) == IF n \in ghost THEN "ghost" ELSE IF failed[n] THEN "failed"
                    ELSE IF ~Emitted(n, x) THEN "pending" ELSE "ready"
 \* Items of n's parents published since n's run started (with Items), each changing two or more sub-nodes
 \* n reads: a body reads its parents while it runs, one sub-node at a time, so it may have read part of one.
@@ -913,11 +919,11 @@ W_Deliver(p) ==
             \* its framing, as deliver_framed tells.
             /\ LET U == IF CutOff /\ ws = Wrote(ws) THEN {x \in ws : Solo(x[1])} ELSE {}
                    F == ws \ U
-               IN \E TS \in SUBSET ((Tells \cap {x[1] : x \in U}) \cup ToldOf(Wrote(F))) :
+               IN \E TS \in SUBSET ((Tells \cap {x[1] : x \in U}) \cup ToldOf(Wrote(F))) : \E TT \in [TS -> ToldSets] :
                   LET t == clock + 1
                       Ca(x) == IF x[1] \in TS THEN Max(x[2], t) ELSE x[2]
-                  IN \E cs \in {schg \cup {<<x, t, StatusStamps>> : x \in TS}}, FT \in {Raised(F, TS, t)} :
-                     /\ TellAt(TS, t)
+                  IN \E cs \in {schg \cup ToldAt(TT, t)}, FT \in {Raised(F, TS, t)} :
+                     /\ TellAt(TT, t)
                      /\ fr' = [fr EXCEPT ![p] = DelivFrIn(FT, tg, cs)]
                      /\ plan' = [plan EXCEPT ![p] = DelivPlan(FT, tg, {})]
                      /\ rl' = [rl EXCEPT ![p] = @ \cup UNION {RelToWIn(x[1], e, Ca(x), {}, FALSE, cs) : x \in U}]
@@ -1230,8 +1236,9 @@ T_Rec(p) ==
     /\ LET n == loc[p].n  ws == loc[p].ws  cs == loc[p].cs  snap == loc[p].snap IN
        \* With ParentFilter, the delivery tells first (W_Deliver).
        \E TS \in SUBSET (IF snap = {} THEN {} ELSE ToldOf(Wrote(ws))), t \in {clock + 1} :
-       \E ch \in {schg \cup {<<x, t, StatusStamps>> : x \in TS}}, wt \in {Raised(ws, TS, t)} :
-            /\ TellAt(TS, t)
+       \E TT \in [TS -> ToldSets] :
+       \E ch \in {schg \cup ToldAt(TT, t)}, wt \in {Raised(ws, TS, t)} :
+            /\ TellAt(TT, t)
             /\ wlog' = [e \in Epoch |-> IF \E y \in snap : y[1] = e THEN wlog[e] \cup {<<n, x[1]>> : x \in ws} ELSE wlog[e]]
             /\ fr' = [fr EXCEPT ![p] = DelivFrIn(wt, snap, ch) \cup SelfFr(ws, snap, n)]
             /\ sd' = [sd EXCEPT ![p] = DelivSd(Others(ws, n), snap, {n}) \cup DelivCr(cs, snap, {n})]
@@ -1290,8 +1297,9 @@ T_Child(p) ==
     /\ undelivered' = undelivered \ (loc[p].ws \cup {<<loc[p].n, loc[p].own>>})
     \* With ParentFilter, the delivery tells first (W_Deliver).
     /\ \E TS \in SUBSET (IF loc[p].snap = {} THEN {} ELSE ToldOf(Wrote(loc[p].ws))), t \in {clock + 1} :
-       \E ch \in {schg \cup {<<x, t, StatusStamps>> : x \in TS}} :
-       /\ TellAt(TS, t)
+       \E TT \in [TS -> ToldSets] :
+       \E ch \in {schg \cup ToldAt(TT, t)} :
+       /\ TellAt(TT, t)
        /\ ChildDel(p, loc[p].snap, Raised(loc[p].ws, TS, t), loc[p].cs, loc[p].own, loc[p].fl, ch)
     /\ UNCHANGED <<version, ranAt, relAt, readAt, nodeV, rl, sp, hk, cl, rs, spawned, suppIn, hookFree, glitch, uw, lifeV, newV, loc>>
 
@@ -1578,17 +1586,18 @@ Init ==
     /\ dwait = [j \in DeferJ |-> 0]
     /\ sver = [x \in AllStamps |-> 0] /\ schg = {}
 
-\* SubNodeStamps::tell (graph/sub_nodes.rs) at a release site of a node that tells: when the status or
-\* failure its children were told changes, the changed status stamps take a new stamp, which raises the
+\* SubNodeStamps::tell (graph/sub_nodes.rs) at a release site of a node that tells: when the state or
+\* error its children were told changes, the stamps of what changed take a new stamp, which raises the
 \* carry of the release under way. Any open obligation of the node may be that release, and a change may
-\* be told at any of them, a superset of the engine's (Header::told); the clock bounds them. Both status
-\* stamps change together: which of them a child reads is filtered as sub-nodes are (MCSubNodes).
+\* be told at any of them, a superset of the engine's (Header::tell); the clock bounds them. Without
+\* Apart both stamps change together; with it, either or both. Which a child reads is filtered as
+\* sub-nodes are (MCSubNodes).
 Tell(n) ==
     /\ clock < MaxClock
-    /\ LET T == StatusStamps
-            t == clock + 1
-            Raise(r) == [r EXCEPT !.ca = Max(@, t)]
-        IN /\ clock' = t
+    /\ \E T \in ToldSets :
+       LET t == clock + 1
+           Raise(r) == [r EXCEPT !.ca = Max(@, t)]
+       IN /\ clock' = t
            /\ sver' = [x \in AllStamps |-> IF x[1] = n /\ x[2] \in T THEN t ELSE sver[x]]
            /\ schg' = schg \cup {<<n, t, T>>}
            /\ \/ /\ run[n].on
@@ -1713,9 +1722,9 @@ SeededFirst == "seed" \notin broken
 \* run started, or for a reason that is not a parent's change (Justified).
 SubNodesPrecise == "subnodes" \notin broken
 \* With ParentFilter, a write's release reaches only the children reading a sub-node it changed, or any child
-\* for a delivery that told a status (spec 7.6).
+\* for a delivery that told a state or error (spec 7.6).
 WritesReachReaders == ParentFilter => \A p \in Procs : \A m \in rl[p] :
-    m.f \in Sources /\ m.ca > 0 => SeesChange(m.t, m.f, m.ca) \/ <<m.f, m.ca, StatusStamps>> \in schg
+    m.f \in Sources /\ m.ca > 0 => SeesChange(m.t, m.f, m.ca) \/ Told(m.f, m.ca, schg)
 
 \* When the scope's count is zero, every created node whose creation is delivered has run, unless its
 \* parents fail it or it is a block a write stopped before it started.
@@ -1746,7 +1755,7 @@ ReadsWhole == scope = 0 => \A p \in Procs : p[1] = "T" /\ loc[p].n \in Live /\ ~
 \* is failed through it.
 OutputsFail == scope = 0 /\ ~FailUndelivered =>
     \A c \in FailAny \cap (made \ (unseeded \cup ghost)) : \A q \in Parents[c] :
-        (\E x \in EffReads(c, q) : OutStatus(q, x) = "failed" \/ (OutStatus(q, x) = "ghost" /\ q \in GhostFails)) => byPar[c]
+        (\E x \in EffReads(c, q) : OutState(q, x) = "failed" \/ (OutState(q, x) = "ghost" /\ q \in GhostFails)) => byPar[c]
 
 \* A deferred function runs once its epoch has settled, after every child of a node its batch wrote has
 \* released a run started after the write; the scope does not settle while one has not delivered.
