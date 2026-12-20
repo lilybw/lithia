@@ -6,7 +6,9 @@
 use quote::ToTokens;
 use syn::{Ident, Type, Visibility};
 
-use crate::{DepPath, FieldSpec, Form, Hosted, NodeInput, OptionArg, OutputSpec};
+use lithia_parsing::hosted::{DepPath, FieldSpec, Hosted, OutputSpec};
+
+use lithia_parsing::input::{Form, NodeInput, OptionArg};
 
 fn parsed(src: &str) -> NodeInput {
     syn::parse_str(src).unwrap_or_else(|error: syn::Error| panic!("`{src}` does not parse: {error}"))
@@ -125,8 +127,8 @@ fn outputs_fields_and_options_keep_what_was_written() {
 fn parsing_refuses_what_no_form_can_hold() {
     let cases: &[(&str, &str)] = &[
         ("|__lithia_deps| 0", "names starting with `__lithia` are node!'s own"),
-        ("|count, count| 0", crate::PARAM),
-        ("|a.b.c| 0", crate::PARAM),
+        ("|count, count| 0", lithia_parsing::diagnostics::PARAM),
+        ("|a.b.c| 0", lithia_parsing::diagnostics::PARAM),
         ("(a, a) { }", "output `a` is named twice"),
         ("(a { init: 0, init: 1 }) { }", "`init` is not an output's option here"),
         ("x: 0, x: 1", "field `x` is named twice"),
@@ -147,7 +149,8 @@ fn parsing_refuses_what_no_form_can_hold() {
 
 #[test]
 fn a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one() {
-    let (field, output): (String, String) = (crate::reserved_name("field"), crate::reserved_name("output"));
+    let (field, output): (String, String) =
+        (lithia_parsing::diagnostics::reserved_name("field"), lithia_parsing::diagnostics::reserved_name("output"));
     let cases: &[(&str, &String)] = &[
         ("node: 1, w: 2", &field),
         ("w: 2, r#node: 3", &field),
@@ -206,7 +209,7 @@ fn options_outside_braces_are_refused_with_their_spelling_in_braces() {
 fn hidden_options_pass_only_where_an_expansion_wrote_them() {
     // What a user writes stands in the text under its span; what an expansion writes does not (spec §3.2).
     let own: &str = "names starting with `__lithia` are node!'s own";
-    for option in crate::HIDDEN_OPTIONS {
+    for option in lithia_parsing::input::HIDDEN_OPTIONS {
         let written: String = format!("5u32, {{ {option}: x }}");
         let refused: syn::Result<NodeInput> = syn::parse_str(&written);
         assert!(refused.is_err_and(|error: syn::Error| error.to_string() == own), "{written}");
@@ -219,7 +222,8 @@ fn hidden_options_pass_only_where_an_expansion_wrote_them() {
 
 #[test]
 fn internal_names_are_told_apart() {
-    let internal = |name: &str| -> bool { crate::is_internal(&syn::parse_str::<Ident>(name).expect("a name")) };
+    let internal =
+        |name: &str| -> bool { lithia_parsing::input::is_internal(&syn::parse_str::<Ident>(name).expect("a name")) };
     assert!(internal("__lithia_y") && internal("__LITHIA_SITE") && internal("r#__lithia_x"));
     assert!(!internal("lithia") && !internal("_lithia"));
 }
@@ -327,10 +331,10 @@ fn a_field_is_typed_where_a_type_parses_before_a_top_level_assignment() {
 #[test]
 fn visibilities_and_types_are_refused_where_none_is_taken() {
     let cases: &[(&str, &str)] = &[
-        ("|pub n| *n.get()", crate::NO_VISIBILITY),
-        ("|n, pub(crate) m| *n.get()", crate::NO_VISIBILITY),
-        ("0, { pub equals: f }", crate::NO_VISIBILITY),
-        ("(low { pub init: 0 }) { }", crate::NO_VISIBILITY),
+        ("|pub n| *n.get()", lithia_parsing::diagnostics::NO_VISIBILITY),
+        ("|n, pub(crate) m| *n.get()", lithia_parsing::diagnostics::NO_VISIBILITY),
+        ("0, { pub equals: f }", lithia_parsing::diagnostics::NO_VISIBILITY),
+        ("(low { pub init: 0 }) { }", lithia_parsing::diagnostics::NO_VISIBILITY),
         ("|b.c: u32| 0", "a dependency on an output takes no type"),
         ("|b.c as d: u32| 0", "a dependency on an output takes no type"),
         ("|n| (x: 2) { }", "expected the output's type after `:`"),
@@ -391,16 +395,16 @@ fn the_nodes_own_type_takes_a_block_and_a_type() {
 
 /// The role of each field of `src`, a node of fields: `S`ource, `D`erived, `A`ccessor, `G`raph or `N`amed.
 fn roles(src: &str) -> String {
-    let layout: crate::Layout = parsed(src).layout().expect("a sub-graph");
+    let layout: lithia_parsing::layout::Layout = parsed(src).layout().expect("a sub-graph");
     layout
         .subs
         .iter()
-        .map(|sub: &crate::Sub| match sub.role {
-            crate::Role::Source => 'S',
-            crate::Role::Derived => 'D',
-            crate::Role::Accessor => 'A',
-            crate::Role::Graph(_) => 'G',
-            crate::Role::Named(_) => 'N',
+        .map(|sub: &lithia_parsing::layout::Sub| match sub.role {
+            lithia_parsing::layout::Role::Source => 'S',
+            lithia_parsing::layout::Role::Derived => 'D',
+            lithia_parsing::layout::Role::Accessor => 'A',
+            lithia_parsing::layout::Role::Graph(_) => 'G',
+            lithia_parsing::layout::Role::Named(_) => 'N',
         })
         .collect()
 }
@@ -412,12 +416,20 @@ fn a_named_types_fields_take_the_handle_their_form_makes() {
                         j: |a| (o) { emit { o: 1 } }, k: (o) { emit { o: 1 } }, l: lithia::node!(|a|: u8 { 5 }), \
                         m: make(), n: (|| 6)";
     assert_eq!(roles(fields), "SDDSASDAGGGDSS");
-    let derived: crate::Layout = parsed("|n|: u64 (pub a: u32, b) { }").layout().expect("a sub-graph");
-    assert!(matches!(derived.host, crate::Role::Derived));
+    let derived: lithia_parsing::layout::Layout = parsed("|n|: u64 (pub a: u32, b) { }").layout().expect("a sub-graph");
+    assert!(matches!(derived.host, lithia_parsing::layout::Role::Derived));
     assert_eq!(derived.host_ty.to_token_stream().to_string(), "u64");
-    assert!(derived.subs.iter().all(|sub: &crate::Sub| matches!(sub.role, crate::Role::Derived)));
-    let source: crate::Layout = parsed("(a: u32) async { }").layout().expect("a sub-graph");
-    assert!(matches!((&source.host, &source.subs[0].role), (crate::Role::Source, crate::Role::Source)));
+    assert!(
+        derived
+            .subs
+            .iter()
+            .all(|sub: &lithia_parsing::layout::Sub| matches!(sub.role, lithia_parsing::layout::Role::Derived))
+    );
+    let source: lithia_parsing::layout::Layout = parsed("(a: u32) async { }").layout().expect("a sub-graph");
+    assert!(matches!(
+        (&source.host, &source.subs[0].role),
+        (lithia_parsing::layout::Role::Source, lithia_parsing::layout::Role::Source)
+    ));
     assert_eq!(source.host_ty.to_token_stream().to_string(), "()");
     assert!(parsed("|n| *n.get()").layout().is_none());
     assert!(parsed("5").layout().is_none());
@@ -432,16 +444,16 @@ fn only_lithias_node_makes_a_field_a_sub_graph() {
 
 #[test]
 fn nested_types_are_named_by_their_field_and_module() {
-    let module = |name: &str| -> String { crate::module_name(name).to_string() };
+    let module = |name: &str| -> String { lithia_parsing::names::module_name(name).to_string() };
     assert_eq!(
         [module("Pos"), module("HttpServer"), module("HTTPServer"), module("Vec3D")],
         ["pos", "http_server", "http_server", "vec3_d"]
     );
     assert_eq!([module("Type"), module("Crate"), module("Self_")], ["r#type", "crate_", "self_"]);
     let field: Ident = syn::parse_str("r#inner_size").expect("an identifier");
-    assert_eq!(crate::nested_name(&field).expect("a name").to_string(), "InnerSize");
+    assert_eq!(lithia_parsing::names::nested_name(&field).expect("a name").to_string(), "InnerSize");
     let none = |name: &str| -> String {
-        crate::nested_name(&syn::parse_str(name).expect("an identifier")).expect_err("no type name")
+        lithia_parsing::names::nested_name(&syn::parse_str(name).expect("an identifier")).expect_err("no type name")
     };
     assert_eq!(none("self_"), "`self_` is `Self` in PascalCase, which Rust reserves");
     assert_eq!(none("__"), "`__` is empty in PascalCase");
@@ -451,7 +463,7 @@ fn nested_types_are_named_by_their_field_and_module() {
 fn the_type_option_joins_any_options_given() {
     let typed = |src: &str| -> String {
         let tokens: proc_macro2::TokenStream = src.parse().expect("tokens");
-        crate::with_type(tokens, &quote::quote!(pos::Size)).to_string()
+        lithia_parsing::layout::with_type(tokens, &quote::quote!(pos::Size)).to_string()
     };
     assert_eq!(typed("w: 1"), "w : 1 , { __lithia_type : pos :: Size }");
     assert_eq!(typed("w: 1,"), "w : 1 , { __lithia_type : pos :: Size }");
@@ -460,6 +472,7 @@ fn the_type_option_joins_any_options_given() {
     assert_eq!(typed("|x| (a) { emit { a: 1 } }"), "| x | (a) { emit { a : 1 } } , { __lithia_type : pos :: Size }");
     // The option the expansion writes is its own, which only an expansion's tokens pass (spec §3.2).
     let tokens: proc_macro2::TokenStream = "w: 1, { disposed: MASK }".parse().expect("tokens");
-    let input: NodeInput = syn::parse2(crate::with_type(tokens, &quote::quote!(pos::Size))).expect("parses");
+    let input: NodeInput =
+        syn::parse2(lithia_parsing::layout::with_type(tokens, &quote::quote!(pos::Size))).expect("parses");
     assert_eq!(input.options.len(), 2);
 }

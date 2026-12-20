@@ -30,6 +30,29 @@ pub enum View {
     Dto,
 }
 
+impl View {
+    /// The name of its struct after its type's, `Pos`: none for its own, `Accessor`, `Setter` or `Dto` (spec §4.3).
+    pub fn suffix(self) -> &'static str {
+        match self {
+            View::Own => "",
+            View::Accessor => "Accessor",
+            View::Setter => "Setter",
+            View::Dto => "Dto",
+        }
+    }
+
+    /// The label that names it in `types!(…)`, and the associated type of `lithia::Views` that names it: `Own`,
+    /// `Accessor`, `Setter` or `Dto` (spec §4.3).
+    pub fn label(self) -> &'static str {
+        match self {
+            View::Own => "Own",
+            View::Accessor => "Accessor",
+            View::Setter => "Setter",
+            View::Dto => "Dto",
+        }
+    }
+}
+
 /// A crate of lithia's ecosystem: its package, and the attributes its dependents' generated types carry,
 /// as written inside `#[…]`, `$crate` standing for the path a dependent names it by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

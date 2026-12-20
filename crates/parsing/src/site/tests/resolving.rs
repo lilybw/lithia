@@ -4,7 +4,7 @@
 //! The resolver on fixture files: scopes, shadowing, parameters, patterns, other macros and chains of
 //! bindings; and what a named site's fields hold, followed to where their values are bound.
 
-use crate::{Bound, BoundBy, DEPTH, FileSites, Hop, Inferred, Init, NodeShape, Position, Resolution, Site, Via};
+use crate::site::{Bound, BoundBy, DEPTH, FileSites, Hop, Inferred, Init, NodeShape, Position, Resolution, Site, Via};
 
 /// The position just after the comment `/*marker*/` in `source`, where the name it marks starts.
 fn marked(source: &str, marker: &str) -> Position {
@@ -328,23 +328,23 @@ fn a_field_its_file_says_too_little_of_names_why_and_the_fix() {
         (line("let made"), line("let doubled"), line("let plain"), line("let five"));
     let expected: Vec<String> = vec![
         format!(
-            "`made` does not say which node the field `a` holds: `made`, at line {made}, column 9, is bound to a value \
+            "`made` does not say which node the field `a` holds: `made`, at {made}:9, is bound to a value \
              lithia does not read; write its handle's type, as `a: DerivedNode<T> = made`, or for a source node its \
              value's, `a: T = made`"
         ),
         "Source u32".to_owned(),
         "Derived u32".to_owned(),
         format!(
-            "`doubled` does not say the type of the field `d`'s value: `doubled`, at line {doubled}, column 9, is a \
+            "`doubled` does not say the type of the field `d`'s value: `doubled`, at {doubled}:9, is a \
              derived node whose value's type is not written; write it, as `d: T = doubled`"
         ),
         "Derived u32".to_owned(),
         format!(
-            "the field `f` holds `plain`, the sub-graph at line {plain}, column 9, whose type has no name; name it by \
+            "the field `f` holds `plain`, the sub-graph at {plain}:9, whose type has no name; name it by \
              its `let`, as `let plain: Name = node!(…)`"
         ),
         format!(
-            "`five` does not say the type of the field `g`'s value: `five`, at line {five}, column 9, is a number \
+            "`five` does not say the type of the field `g`'s value: `five`, at {five}:9, is a number \
              without a suffix, whose type rustc infers; write it, as `g: T = five`"
         ),
         "`nowhere` does not say which node the field `h` holds: no `let`, parameter or field before it binds \
@@ -355,11 +355,11 @@ fn a_field_its_file_says_too_little_of_names_why_and_the_fix() {
         "Derived ?".to_owned(),
         "Source ?".to_owned(),
         format!(
-            "`doubled` does not say the type of the field `k`'s value: `doubled`, at line {doubled}, column 9, is a \
+            "`doubled` does not say the type of the field `k`'s value: `doubled`, at {doubled}:9, is a \
              derived node whose value's type is not written; write it, as `k: DerivedNode<T> = doubled`"
         ),
         format!(
-            "`view` does not say which node the field `l` holds: `view`, at line {}, column 9, is of type \
+            "`view` does not say which node the field `l` holds: `view`, at {}:9, is of type \
              `SizeAccessor`, which is no handle lithia knows; write its handle's type, as `l: DerivedNode<T> = \
              view`, or for a source node its value's, `l: T = view`",
             line("fn make")
@@ -469,7 +469,7 @@ fn a_named_leaf_is_its_handle_of_the_type_its_value_says_or_an_error_naming_the_
     assert_eq!(
         leaf("O"),
         format!(
-            "`made` does not say the type of `O`'s value: `made`, at line {}, column 9, is bound to a value lithia \
+            "`made` does not say the type of `O`'s value: `made`, at {}:9, is bound to a value lithia \
              does not read; write its type where `made` is bound, as `let made: u32 = …` for a value or `let made: \
              DerivedNode<u32> = …` for a node",
             line("let made")
@@ -480,7 +480,7 @@ fn a_named_leaf_is_its_handle_of_the_type_its_value_says_or_an_error_naming_the_
         "this value does not say the type of `P`'s value, as a literal with a suffix, a cast or a typed closure does; \
          write one, as `5u32` or `x as u32`, or the node's handle in place of `P`, as `let p: SourceNode<T> = …`"
     );
-    assert!(leaf("Q").contains("`five`, at line 4, column 9, is a number without a suffix"), "{}", leaf("Q"));
+    assert!(leaf("Q").contains("`five`, at 4:9, is a number without a suffix"), "{}", leaf("Q"));
 }
 
 const FOREIGN: &str = r#"
@@ -620,15 +620,11 @@ fn every_reason_a_field_says_too_little_names_the_value_and_the_fix() {
     };
     assert_eq!(
         holds(UNSAID_MORE, "APattern"),
-        [handle("d", "d", format!("`d`, at line {}, column 10, is bound by a pattern", line("let (d, _)")))]
+        [handle("d", "d", format!("`d`, at {}:10, is bound by a pattern", line("let (d, _)")))]
     );
     assert_eq!(
         holds(UNSAID_MORE, "AParam"),
-        [handle(
-            "d",
-            "d",
-            format!("`d`, at line {}, column 14, is a parameter whose type is not written", line("|d|"))
-        )]
+        [handle("d", "d", format!("`d`, at {}:14, is a parameter whose type is not written", line("|d|")))]
     );
     assert_eq!(
         holds(UNSAID_MORE, "AMacro"),
@@ -640,13 +636,13 @@ fn every_reason_a_field_says_too_little_names_the_value_and_the_fix() {
         [handle("&l9", "n", "`l9` is followed through more than 8 bindings".to_owned())]
     );
     let inner: String = format!(
-        "`&inner` does not say which node the field `again` holds: `inner`, at line {}, column 30, is a field that \
+        "`&inner` does not say which node the field `again` holds: `inner`, at {}:30, is a field that \
          holds a sub-graph, which no other field can hold; name the sub-graph by a `let` before this `node!`, as \
          `let inner: Name = node!(…)`, and give it to each field that holds it",
         line("let a: AnEarlier")
     );
     let split: String = format!(
-        "`split` does not say which node the field `more` holds: `split`, at line {}, column 70, is a field that \
+        "`split` does not say which node the field `more` holds: `split`, at {}:70, is a field that \
          holds a sub-graph, which no other field can hold; name the sub-graph by a `let` before this `node!`, as \
          `let split: Name = node!(…)`, and give it to each field that holds it",
         line("let a: AnEarlier")
@@ -665,7 +661,7 @@ fn every_reason_a_field_says_too_little_names_the_value_and_the_fix() {
             "kept",
             "k",
             format!(
-                "`kept`, at line {}, column 9, is a source node of a value in parentheses, whose type lithia does not \
+                "`kept`, at {}:9, is a source node of a value in parentheses, whose type lithia does not \
                  read",
                 line("let kept")
             )
@@ -676,10 +672,7 @@ fn every_reason_a_field_says_too_little_names_the_value_and_the_fix() {
         [typed(
             "later",
             "l",
-            format!(
-                "`later`, at line {}, column 9, is an async source node whose value's type is not written",
-                line("let later")
-            )
+            format!("`later`, at {}:9, is an async source node whose value's type is not written", line("let later"))
         )]
     );
     // A `node!` of a value whose type is written, as a parameter's, is a source node of that type; a reference
@@ -691,10 +684,7 @@ fn every_reason_a_field_says_too_little_names_the_value_and_the_fix() {
         handle(
             "borrowed",
             "b",
-            format!(
-                "`v`, at line {}, column 11, is of type `Vec<u8>`, which is no handle lithia knows",
-                line("fn values")
-            )
+            format!("`v`, at {}:11, is of type `Vec<u8>`, which is no handle lithia knows", line("fn values"))
         )
     );
 }

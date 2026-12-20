@@ -8,9 +8,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::doctest::{Call, in_doctest};
-use super::include::includer_in;
-use super::{Binding, FileSites, LocalKind, Mismatch, Naming, NotFound, Position, Site, included, locate};
+use crate::diagnostics::{self, Speaker};
+use crate::site::doctest::{Looked, in_doctest};
+use crate::site::include::includer_in;
+use crate::site::{Binding, FileSites, LocalKind, Mismatch, Naming, NotFound, Position, Site, included, locate};
 
 /// Where each `needle` in `source` starts, as a macro's span would give it: in characters, past a byte-order mark.
 fn positions(source: &str, needle: &str) -> Vec<Position> {
@@ -101,12 +102,12 @@ fn one_named_let_over_several_calls_names_them_alike() {
     // The branches take one type and nothing of their own; only the later `let` collides, with the first.
     let types: Vec<Position> = file.module_named(&[]).iter().map(|site: &Site| site.position).collect();
     assert_eq!(types, [at[0], at[3]]);
-    let rivals: Vec<(Position, super::Rival)> = file
+    let rivals: Vec<(Position, crate::site::Rival)> = file
         .module_collisions(&[])
         .iter()
-        .map(|collision: &super::Collision| (collision.site, collision.rival))
+        .map(|collision: &crate::site::Collision| (collision.site, collision.rival))
         .collect();
-    assert_eq!(rivals, [(at[7], super::Rival::Site(at[0]))]);
+    assert_eq!(rivals, [(at[7], crate::site::Rival::Site(at[0]))]);
     // A branch's collision is its `let`'s first call's, and so is its type.
     assert_eq!(file.taken(&found[1]), None);
     assert_eq!(file.differs(&found[1]), None);
@@ -125,7 +126,7 @@ fn the_calls_of_one_named_let_that_differ_name_both_and_the_first_difference() {
         let message: String = file.differs(later).expect("they differ");
         let head: Position = later.shared.expect("shared");
         let both: String = format!(
-            "`P` names the `node!`s at line 3, column {} and at line 3, column {}, the values one `let` may take, \
+            "`P` names the `node!`s at 3:{} and at 3:{}, the values one `let` may take, \
              which make one type, but they differ: ",
             head.column, later.position.column
         );
@@ -236,7 +237,7 @@ fn a_functions_value_is_named_by_its_return_type() {
     assert_eq!(found[0].namer(), "`let`");
     let file: FileSites = FileSites::parse(RETURNED).expect("parses");
     // A named leaf its function returns is typed as a `let`'s, and the shared calls take one type.
-    assert_eq!(found[5].inferred.first().and_then(|leaf: &super::Inferred| leaf.ty.as_deref()), Some("u32"));
+    assert_eq!(found[5].inferred.first().and_then(|leaf: &crate::site::Inferred| leaf.ty.as_deref()), Some("u32"));
     let types: Vec<String> = file.module_named(&[]).iter().map(Site::name).collect();
     assert_eq!(types, ["Pos", "Count", "Inner", "Own", "Stock", "Level", "Made"]);
     assert_eq!(file.module_collisions(&[]), []);
@@ -253,30 +254,30 @@ fn a_functions_values_that_differ_or_share_a_name_with_a_let_are_refused() {
     let later: Site = file.locate(at[1].line, at[1].column).expect("a site");
     let message: Option<String> = file.differs(&later);
     let expected: String = format!(
-        "`P` names the `node!`s at line 3, column {} and at line 4, column 5, the values one function may return, \
+        "`P` names the `node!`s at 3:{} and at 4:5, the values one function may return, \
          which make one type, but they differ: the field `w` holds `u32` in one and `u64` in the other; make them \
          alike",
         at[0].column
     );
     assert_eq!(message, Some(expected));
     // A `let` and the function's value that name one type are two sites, the later one's name taken.
-    let rivals: Vec<(Position, super::Rival)> = file
+    let rivals: Vec<(Position, crate::site::Rival)> = file
         .module_collisions(&[])
         .iter()
-        .map(|collision: &super::Collision| (collision.site, collision.rival))
+        .map(|collision: &crate::site::Collision| (collision.site, collision.rival))
         .collect();
-    assert_eq!(rivals, [(at[3], super::Rival::Site(at[2]))]);
+    assert_eq!(rivals, [(at[3], crate::site::Rival::Site(at[2]))]);
     let value: Site = file.locate(at[3].line, at[3].column).expect("a site");
-    let taken: Option<super::Taken> = file.taken(&value);
-    assert_eq!(taken.map(|taken: super::Taken| (taken.by, taken.namer)), Some((Some("Q".to_owned()), "`let`")));
+    let taken: Option<crate::site::Taken> = file.taken(&value);
+    assert_eq!(taken.map(|taken: crate::site::Taken| (taken.by, taken.namer)), Some((Some("Q".to_owned()), "`let`")));
     assert_eq!(file.namer_at(at[3]), "function's return type");
     // A leaf whose value says no type is told to write its handle as the function's return type.
     let leaf: Site = file.locate(at[4].line, at[4].column).expect("a site");
-    let error: Option<String> = leaf.inferred.first().and_then(|leaf: &super::Inferred| leaf.error.clone());
+    let error: Option<String> = leaf.inferred.first().and_then(|leaf: &crate::site::Inferred| leaf.error.clone());
     assert!(error.as_deref().is_some_and(|error: &str| error.starts_with("`5` does not say the type of `R`'s value")));
     let called: FileSites = FileSites::parse("lithia::types!();\nfn h() -> R { node!(make()) }\n").expect("parses");
     let error: Option<String> =
-        called.sites()[0].inferred.first().and_then(|leaf: &super::Inferred| leaf.error.clone());
+        called.sites()[0].inferred.first().and_then(|leaf: &crate::site::Inferred| leaf.error.clone());
     assert!(error.is_some_and(|error: String| error.ends_with("in place of `R`, as `-> SourceNode<T>`")));
 }
 
@@ -286,19 +287,18 @@ fn a_name_its_module_declares_or_imports_says_what_it_is_and_how_to_mend_it() {
                       node!(|n| -> u64 { 1 }) }\nfn bar() { let bar: Bar = node!(5u32); }\nfn spot() -> Spot { \
                       node!(a: 1u8) }\n";
     let told = |source: &str| -> Vec<Option<String>> {
-        let file: FileSites = FileSites::parse(source).expect("parses");
-        let place = |p: Position| -> String { format!("line {}, column {}", p.line, p.column) };
+        let file: FileSites = FileSites::parse_file(source, "src/a.rs").expect("parses");
         file.sites()
             .iter()
             .filter(|site: &&Site| site.named.is_some())
             .map(|site: &Site| {
                 Naming::of(&file, site)
                     .named
-                    .and_then(|named: super::Named| named.declared_here("this `node!`", &place))
+                    .and_then(|named: crate::site::Named| diagnostics::declared_here(&named, Speaker::Node))
             })
             .collect()
     };
-    let alias: &str = "`Counter` is this module's own type alias of `DerivedNode<u64>`, at line 2, column 6, and the \
+    let alias: &str = "`Counter` is this module's own type alias of `DerivedNode<u64>`, at src/a.rs:2:6, and the \
                        return type of the function whose value is this `node!` names it: lithia defines the types of \
                        nodes itself, so write the handle in place of `Counter`, as `-> DerivedNode<u64>`, or remove \
                        the alias";
@@ -307,20 +307,20 @@ fn a_name_its_module_declares_or_imports_says_what_it_is_and_how_to_mend_it() {
         found[0].as_deref(),
         Some(&*format!("{alias} and add `lithia::types!();` among this module's items, which defines `Counter`"))
     );
-    let bar: &str = "`Bar` is a name this module imports, `other::Bar`, at line 1, column 13, and the `let` of this \
+    let bar: &str = "`Bar` is a name this module imports, `other::Bar`, at src/a.rs:1:13, and the `let` of this \
                      `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Bar`, \
                      as `let bar: SourceNode<u32> = …`, or give the `node!` a name of its own";
     assert_eq!(
         found[1].as_deref().and_then(|told: &str| told.strip_prefix(bar)),
         Some(" and add `lithia::types!();` among this module's items, which defines its type")
     );
-    let spot: &str = "`Spot` is a name this module imports, `other::Point as Spot`, at line 1, column 27, and the return \
+    let spot: &str = "`Spot` is a name this module imports, `other::Point as Spot`, at src/a.rs:1:27, and the return \
                       type of the function whose value is this `node!` names it: lithia defines a sub-graph's type only \
                       where its `node!` names it, so make `Spot` by the `node!` that names it and call that";
     assert!(found[2].as_deref().is_some_and(|told: &str| told.starts_with(spot)), "{found:?}");
     // With `types!()` in the module, removing the alias is enough.
     let found: Vec<Option<String>> = told(&format!("lithia::types!();\n{body}"));
-    let alias: String = alias.replace("line 2", "line 3");
+    let alias: String = alias.replace("src/a.rs:2:6", "src/a.rs:3:6");
     assert_eq!(found[0].as_deref(), Some(&*format!("{alias}, and `lithia::types!()` defines `Counter`")));
     // A name no item or import of the module takes says nothing here.
     assert_eq!(told("fn f() -> Free { node!(1u8) }\n"), [None]);
@@ -395,7 +395,7 @@ fn a_use_in_a_functions_body_is_a_name_its_site_cannot_name() {
     let locals: Vec<(String, LocalKind, String)> = found[0]
         .locals
         .iter()
-        .map(|local: &super::Local| (local.name.clone(), local.kind, local.owner.clone()))
+        .map(|local: &crate::site::Local| (local.name.clone(), local.kind, local.owner.clone()))
         .collect();
     let import =
         |name: &str| -> (String, LocalKind, String) { (name.to_owned(), LocalKind::Import, "fn make".to_owned()) };
@@ -455,7 +455,7 @@ fn a_modules_included_files_are_followed_and_name_their_includer() {
     scratch.write("src/parts/deeper.rs", "fn deeper() { let d: Deeper = lithia::node!(x: u8 = 1); }\n");
     scratch.write("src/two.rs", "lithia::types!();\nfn two() { let t: Two = lithia::node!(x: u8 = 1); }\n");
     let three: PathBuf = scratch.write("src/three.rs", "fn three() { let t: Three = lithia::node!(x: u8 = 1); }\n");
-    let sites: Arc<FileSites> = super::file_sites(&main).expect("parses");
+    let sites: Arc<FileSites> = crate::site::file_sites(&main).expect("parses");
     // A file with its own `types!()` defines its own types, so only `one.rs` and the file it includes are followed.
     let followed: Vec<String> = included(&main, &sites, &["a".to_owned()])
         .iter()
@@ -469,13 +469,13 @@ fn a_modules_included_files_are_followed_and_name_their_includer() {
         inner.module_named(&[]).iter().all(|site: &Site| site.name() == "Three")
     }));
     // A site of an included file finds the module that includes it, and whether that module calls `types!()`.
-    let one: super::Includer = includer_in(&scratch.0, &scratch.0.join("src/parts/one.rs")).expect("included");
+    let one: crate::site::Includer = includer_in(&scratch.0, &scratch.0.join("src/parts/one.rs")).expect("included");
     assert_eq!(
         (one.file.file_name().map(|name: &std::ffi::OsStr| name.to_owned()), one.types),
         (Some("main.rs".into()), true)
     );
     assert_eq!(one.position, Position { line: 3, column: 5 });
-    let found: super::Includer = includer_in(&scratch.0, &three).expect("included");
+    let found: crate::site::Includer = includer_in(&scratch.0, &three).expect("included");
     assert!(!found.types);
     assert_eq!(includer_in(&scratch.0, &scratch.0.join("src/no.rs")), None);
 }
@@ -493,7 +493,7 @@ fn an_included_files_includer_is_its_packages_own_module_and_one_without_types_i
     }
     scratch.write("member/Cargo.toml", "[package]\nname = \"member\"\n");
     scratch.write("build/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55\n");
-    let found: super::Includer = includer_in(&scratch.0, &included).expect("included");
+    let found: crate::site::Includer = includer_in(&scratch.0, &included).expect("included");
     assert_eq!(
         (found.place(), found.types, found.beside),
         (format!("{}:2:5", scratch.0.join("src").join("lib.rs").display()), false, None)
@@ -506,7 +506,7 @@ fn an_included_files_includer_is_its_packages_own_module_and_one_without_types_i
     scratch.write("src/a.rs", "lithia::types!();\ninclude!(\"gen.rs\");\n");
     scratch.write("src/b.rs", "include!(\"gen.rs\");\n");
     scratch.write("src/c.rs", "include!(\"gen.rs\");\n");
-    let found: super::Includer = includer_in(&scratch.0, &included).expect("included");
+    let found: crate::site::Includer = includer_in(&scratch.0, &included).expect("included");
     let place = |file: &str, line: usize| -> String {
         let path: PathBuf = file.split('/').fold(scratch.0.clone(), |path: PathBuf, part: &str| path.join(part));
         format!("{}:{line}:1", path.display())
@@ -546,10 +546,10 @@ fn a_standalone_doctests_calls_are_found_in_the_doc_comment_its_code_comes_from(
     // rustdoc compiles the code after a line of its own, and counts its lines from the fence's line less one.
     let (offset, types, call): (isize, (usize, usize), (usize, usize)) = (fence(0) as isize - 1, (4, 1), (7, 24));
     let (sites, at): (Arc<FileSites>, Position) =
-        in_doctest(&path, offset, types.0, types.1, Call::Types).expect("the types!() call");
-    assert_eq!(sites.placement(at.line, at.column), Ok(super::Placement::First));
+        in_doctest(&path, offset, types.0, types.1, Looked::Types).expect("the types!() call");
+    assert_eq!(sites.placement(at.line, at.column), Ok(crate::site::Placement::First));
     let (sites, at): (Arc<FileSites>, Position) =
-        in_doctest(&path, offset, call.0, call.1, Call::Node("pub x: u32 = 1")).expect("the node! call");
+        in_doctest(&path, offset, call.0, call.1, Looked::Node("pub x: u32 = 1")).expect("the node! call");
     let site: Site = sites.locate(at.line, at.column).expect("a site");
     assert_eq!(
         (site.name(), site.path(), sites.declares_types(&site.module)),
@@ -558,13 +558,16 @@ fn a_standalone_doctests_calls_are_found_in_the_doc_comment_its_code_comes_from(
     // Wrapped in `fn main`, one line on, and its first line trimmed by rustdoc: found by its line and tokens.
     let offset: isize = fence(2) as isize - 1;
     let (sites, at): (Arc<FileSites>, Position) =
-        in_doctest(&path, offset, 3, 12, Call::Node("a: 1u32")).expect("the wrapped call");
+        in_doctest(&path, offset, 3, 12, Looked::Node("a: 1u32")).expect("the wrapped call");
     assert_eq!(sites.locate(at.line, at.column).expect("a site").path(), "main@made");
     assert_eq!(
-        in_doctest(&path, offset, 3, 12, Call::Node("b: 2u32")).map(|_: (Arc<FileSites>, Position)| ()),
+        in_doctest(&path, offset, 3, 12, Looked::Node("b: 2u32")).map(|_: (Arc<FileSites>, Position)| ()),
         Err(NotFound::NoCall)
     );
-    assert_eq!(in_doctest(&path, 1, 1, 1, Call::Types).map(|_: (Arc<FileSites>, Position)| ()), Err(NotFound::NoCall));
+    assert_eq!(
+        in_doctest(&path, 1, 1, 1, Looked::Types).map(|_: (Arc<FileSites>, Position)| ()),
+        Err(NotFound::NoCall)
+    );
 }
 
 const WRAPPED: &str = r#"//! A crate.
@@ -607,7 +610,7 @@ fn a_doctest_is_wrapped_unless_it_parses_with_a_main_and_its_block_ends_at_a_fen
     for (fence, line, tokens, path_of) in cases {
         let offset: isize = fences[fence].line as isize - 1;
         let (sites, at): (Arc<FileSites>, Position) =
-            in_doctest(&path, offset, line, 1, Call::Node(tokens)).expect("the wrapped call");
+            in_doctest(&path, offset, line, 1, Looked::Node(tokens)).expect("the wrapped call");
         assert_eq!(sites.locate(at.line, at.column).expect("a site").path(), path_of, "{tokens}");
     }
 }
@@ -669,7 +672,7 @@ fn long_and_keyword_names_are_spelled_whole() {
     assert_eq!(named, ["Type", "Crate"]);
     // Their nested types go in modules whose names would be keywords: `r#type` and `crate_`.
     assert_eq!(
-        (crate::module_name("Type").to_string(), crate::module_name("Crate").to_string()),
+        (crate::names::module_name("Type").to_string(), crate::names::module_name("Crate").to_string()),
         ("r#type".to_owned(), "crate_".to_owned())
     );
 }

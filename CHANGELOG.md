@@ -234,6 +234,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 3, 7.1, 7.2, 11.3 | `lithia::test::settled` also waits while an unframed write may still reach the node's subtree, as it waited for a framed one, and a wave framed again stays recorded at its source until its epoch settles. Without the wait, `settled` on a node two levels below a solo source returned before the write reached it. | edge tests; loom |
 | 11.4 | TLA+: every scheduling model models the one-step end and the walk cut-off, as the engine always takes them. New models: `MCReflowSync`, `MCCreateFramed`, `MCCreatorFramed` and the `MCCut` models. Every mutation in the models' tables still fails a model. | TLA+ |
 | 1 | lithia needs tokio 1.47 or newer, whose `task::coop::poll_proceed` a waiting `flush` spends its budget through. | review |
+| 4.6 | Every message names a place as `file:line:column`, which editors follow: `node!`'s messages, and the reasons a field's or a named leaf's type is not known, said `line 11, column 8` or `at line 11, column 20 of this file`, while `types!()`'s already wrote `file:line:column` | review |
 
 ## 0.4.0
 

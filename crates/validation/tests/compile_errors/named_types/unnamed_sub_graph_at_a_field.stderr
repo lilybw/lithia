@@ -1,4 +1,4 @@
-error: the field `p` holds `plain`, the sub-graph at line 11, column 9, whose type has no name; name it by its `let`, as `let plain: Name = node!(…)`
+error: the field `p` holds `plain`, the sub-graph at $DIR/tests/compile_errors/named_types/unnamed_sub_graph_at_a_field.rs:11:9, whose type has no name; name it by its `let`, as `let plain: Name = node!(…)`
   --> tests/compile_errors/named_types/unnamed_sub_graph_at_a_field.rs:12:26
    |
 12 |     let pos: Pos = node!(p: plain);

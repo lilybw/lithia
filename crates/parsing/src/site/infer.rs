@@ -14,9 +14,13 @@ use syn::ext::IdentExt;
 use syn::{Expr, Lit, Type};
 
 use super::bindings::{self, Bound, BoundBy, DEPTH, Init, NodeShape, Resolution, Via};
-use super::walk::{shown, type_text};
+use super::walk::type_text;
 use super::{Binding, FileSites, Position};
-use crate::{FieldSpec, Form, Hosted, NodeInput, Role, handle_type, role_of, ungrouped};
+use crate::diagnostics::place;
+use crate::hosted::{FieldSpec, Hosted};
+use crate::input::{Form, NodeInput};
+use crate::layout::{Role, handle_type, role_of};
+use crate::syntax::{spell, ungroup_all, unparen_all};
 
 /// The handle a field's node is held by in a named type, `Pos`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,15 +85,16 @@ enum Fix {
     Whole(String),
 }
 
-/// A binding as a reason names it: "`d`, at line 4, column 9,".
+/// A binding as a reason names it, in the file `file`: "`d`, at src/lib.rs:4:9,".
 struct Subject<'a> {
     name: &'a str,
     position: Position,
+    file: &'a str,
 }
 
 impl fmt::Display for Subject<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "`{}`, at line {}, column {},", self.name, self.position.line, self.position.column)
+        write!(f, "`{}`, at {},", self.name, place(self.file, self.position))
     }
 }
 
@@ -182,8 +187,11 @@ impl Reader<'_> {
         };
         // A named type written at the field, `m: Size = …` or `m: other::Size = …`, is what it holds (spec §4.3).
         if let Some(written) = &field.ty
-            && let Some(named) =
-                self.named_type(written, &Subject { name: &name, position: bindings::start(field.name.span()) }, 0)
+            && let Some(named) = self.named_type(
+                written,
+                &Subject { name: &name, position: bindings::start(field.name.span()), file: self.sites.file() },
+                0,
+            )
         {
             let found: Option<Inferred> = match named {
                 Says::Node(handle, Ok(ty)) => Some(inferred(handle, Some(ty), None)),
@@ -212,9 +220,9 @@ impl Reader<'_> {
         match (written, says) {
             (written, Says::Unnamed(bound, at)) => {
                 let message: String = format!(
-                    "the field `{name}` holds `{value}`, the sub-graph at line {}, column {}, whose type has no \
-                     name; name it by its `let`, as `let {bound}: Name = node!(…)`",
-                    at.line, at.column
+                    "the field `{name}` holds `{value}`, the sub-graph at {}, whose type has no name; name it by its \
+                     `let`, as `let {bound}: Name = node!(…)`",
+                    self.sites.place(at)
                 );
                 inferred(Handle::Source, written, Some(message))
             }
@@ -267,7 +275,7 @@ impl Reader<'_> {
             (_, Says::Node(handle, Ok(ty))) => return inferred(handle, Some(ty), None),
             (_, Says::Value(Ok(ty))) => return inferred(Handle::Source, Some(ty), None),
             (Ok(Form::Derived(closure)), _) => {
-                let mut params: String = shown(&closure.inputs.to_token_stream());
+                let mut params: String = spell(closure.inputs.to_token_stream());
                 if closure.asyncness.is_some() {
                     params = format!("async |{params}|");
                 } else {
@@ -283,7 +291,7 @@ impl Reader<'_> {
                  `{{ init: 0u32 }}`, or write the node's handle in place of `{name}`, as `{handle}`"
             ),
             (Ok(Form::Source(value)), says) => {
-                let value: &Expr = unparenthesized(value);
+                let value: &Expr = unparen_all(value);
                 if let Some(number) = unsuffixed(value) {
                     let example: &str = if number.contains('.') {
                         "f64"
@@ -303,9 +311,9 @@ impl Reader<'_> {
                     };
                     match says {
                         Says::Unnamed(bound, at) => format!(
-                            "{spelled} is the sub-graph at line {}, column {}, whose type has no name for `{name}` \
-                             to name; name it by its `let`, as `let {bound}: Name = node!(…)`",
-                            at.line, at.column
+                            "{spelled} is the sub-graph at {}, whose type has no name for `{name}` to name; name it \
+                             by its `let`, as `let {bound}: Name = node!(…)`",
+                            self.sites.place(at)
                         ),
                         Says::Node(_, Err(Some(why)))
                         | Says::Value(Err(Some(why)))
@@ -409,7 +417,9 @@ impl Reader<'_> {
             Resolution::Unbound => {
                 Says::Unsaid(format!("no `let`, parameter or field before it binds `{name}` in its item"), Fix::Handle)
             }
-            Resolution::Bound(bound) => self.bound(&Subject { name, position: bound.position }, &bound, depth),
+            Resolution::Bound(bound) => {
+                self.bound(&Subject { name, position: bound.position, file: self.sites.file() }, &bound, depth)
+            }
         }
     }
 
@@ -505,7 +515,7 @@ impl Reader<'_> {
         })?;
         let input: NodeInput =
             self.streams.get(&site.position).and_then(|s: &TokenStream| syn::parse2(s.clone()).ok())?;
-        let leaf: Subject<'_> = Subject { name, position: site.position };
+        let leaf: Subject<'_> = Subject { name, position: site.position, file: self.sites.file() };
         Some(match self.shape(&bindings::shape(&input), Some(&leaf), depth + 1, true) {
             Says::Node(handle, found) => Says::Node(handle, found),
             Says::Value(found) => Says::Node(Handle::Source, found),
@@ -653,7 +663,7 @@ fn primitive(ty: &Type) -> bool {
 
 /// A field's value as a message spells it: `d`, `&d`, `d.clone()`, `node!(d)`, or `…` for anything longer.
 fn spelled(expr: &Expr) -> String {
-    match ungrouped(expr) {
+    match ungroup_all(expr) {
         expr @ Expr::Path(_) => {
             bindings::bare(expr).map_or_else(|| "…".to_owned(), |ident: &syn::Ident| ident.to_string())
         }
@@ -668,23 +678,15 @@ fn spelled(expr: &Expr) -> String {
                 .segments
                 .last()
                 .map_or_else(String::new, |last: &syn::PathSegment| last.ident.to_string());
-            format!("{name}!({})", shown(&call.mac.tokens))
+            format!("{name}!({})", spell(call.mac.tokens.clone()))
         }
         _ => "…".to_owned(),
     }
 }
 
-/// `expr` without the parentheses and invisible groups around it.
-fn unparenthesized(expr: &Expr) -> &Expr {
-    match ungrouped(expr) {
-        Expr::Paren(paren) => unparenthesized(&paren.expr),
-        other => other,
-    }
-}
-
 /// A number without a suffix as written, `5`, `2.5` or `-5`; `None` for any other value.
 fn unsuffixed(expr: &Expr) -> Option<String> {
-    match ungrouped(expr) {
+    match ungroup_all(expr) {
         Expr::Lit(syn::ExprLit { lit: Lit::Int(int), .. }) if int.suffix().is_empty() => Some(int.to_string()),
         Expr::Lit(syn::ExprLit { lit: Lit::Float(float), .. }) if float.suffix().is_empty() => Some(float.to_string()),
         Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Neg(_)) => {

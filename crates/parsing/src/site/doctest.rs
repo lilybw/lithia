@@ -11,7 +11,7 @@ use super::{FileSites, NotFound, Position, file_sites};
 
 /// A call to find among a file's sites: a `node!` by its tokens, or a `types!()`.
 #[derive(Clone, Copy, Debug)]
-pub enum Call<'a> {
+pub enum Looked<'a> {
     /// A `node!` call whose input prints as these tokens.
     Node(&'a str),
     /// A `types!()` call.
@@ -24,7 +24,7 @@ pub fn sites_of(
     file: &Path,
     line: usize,
     column: usize,
-    call: Call<'_>,
+    call: Looked<'_>,
 ) -> Result<(Arc<FileSites>, Position), NotFound> {
     let at: Position = Position { line, column };
     match doctest_line(file) {
@@ -40,13 +40,14 @@ pub(crate) fn in_doctest(
     offset: isize,
     line: usize,
     column: usize,
-    call: Call<'_>,
+    call: Looked<'_>,
 ) -> Result<(Arc<FileSites>, Position), NotFound> {
     let source: String = std::fs::read_to_string(file).map_err(|_: std::io::Error| NotFound::Unread)?;
     // rustdoc's lines count from its own text; the file's line is near the offset it gives plus that line.
     let near: usize = offset.saturating_add_unsigned(line).max(1).unsigned_abs();
     let code: Code = Code::around(&source, near).ok_or(NotFound::NoCall)?;
-    let sites: FileSites = FileSites::parse(&code.text).map_err(|why: NotFound| match why {
+    let shown: String = crate::diagnostics::shown_file(file);
+    let sites: FileSites = FileSites::parse_file(&code.text, &shown).map_err(|why: NotFound| match why {
         NotFound::Unparsed { message, at } => NotFound::Unparsed { message, at: code.in_file(&source, at) },
         other => other,
     })?;
@@ -66,16 +67,16 @@ fn doctest_line(file: &Path) -> Option<isize> {
 
 /// The call of `call`'s kind on line `guess` of `sites`, or one line either side, as rustdoc's count may be off by
 /// one where it wraps the code in `fn main`: the one at `column`, else the only one of its tokens on that line.
-fn locate(sites: &FileSites, guess: usize, column: usize, call: Call<'_>) -> Option<Position> {
+fn locate(sites: &FileSites, guess: usize, column: usize, call: Looked<'_>) -> Option<Position> {
     let lines: [usize; 3] = [guess, guess.saturating_sub(1), guess + 1];
     let candidates: Vec<Position> = match call {
-        Call::Node(tokens) => sites
+        Looked::Node(tokens) => sites
             .sites
             .iter()
             .filter(|site: &&super::Site| lines.contains(&site.position.line) && site.written_as(tokens))
             .map(|site: &super::Site| site.position)
             .collect(),
-        Call::Types => sites
+        Looked::Types => sites
             .calls
             .iter()
             .filter(|call: &&super::Call| lines.contains(&call.position.line))

@@ -3,16 +3,18 @@
 
 //! The input of `node!`: its value or closure and its options (spec §3.1, §3.2).
 
-use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use syn::parse::{Parse, ParseBuffer, ParseStream, discouraged::Speculative};
 use syn::punctuated::Punctuated;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type};
 
+use crate::diagnostics;
 use crate::hosted::{
     DepPath, Derived, FieldSpec, Hosted, OutputSpec, closure_ahead, fields_ahead, no_visibility, parse_derived,
     parse_fields, parse_source_host, source_host_ahead,
 };
+use crate::syntax::{combine, plain, spell, ungroup_all};
 
 /// One option in the braces after the value: `name: value`, or a bare `name` flag (spec §3.2).
 pub struct OptionArg {
@@ -58,48 +60,12 @@ const SPELLED_VALUE: usize = 40;
 /// other than a short path, literal, field, call or macro of such is shown as `…`.
 fn spelling(name: &Ident, value: Option<&Expr>) -> String {
     let Some(value): Option<&Expr> = value else { return name.to_string() };
-    match tight(value.to_token_stream()) {
+    let tokens: TokenStream = value.to_token_stream();
+    match plain(tokens.clone()).then(|| spell(tokens)) {
         Some(text) if text.chars().count() <= SPELLED_VALUE => format!("{name}: {text}"),
         _ => format!("{name}: …"),
     }
 }
-
-/// Tokens written as source writes them, where they are only paths, literals, fields, calls,
-/// indexes, macros and prefixes `-` and `&`; `None` for any other tokens.
-fn tight(tokens: TokenStream) -> Option<String> {
-    let mut text: String = String::new();
-    let mut word: bool = false;
-    for tree in tokens {
-        match tree {
-            TokenTree::Ident(_) | TokenTree::Literal(_) if !word => text += &tree.to_string(),
-            TokenTree::Punct(punct) if matches!(punct.as_char(), ':' | '.') => text.push(punct.as_char()),
-            TokenTree::Punct(punct)
-                if (punct.as_char() == '!') == word && matches!(punct.as_char(), '!' | '-' | '&') =>
-            {
-                text.push(punct.as_char());
-            }
-            TokenTree::Punct(punct) if punct.as_char() == ',' => text += ", ",
-            TokenTree::Group(group) => {
-                let (open, close): (&str, &str) = match group.delimiter() {
-                    Delimiter::Parenthesis => ("(", ")"),
-                    Delimiter::Bracket => ("[", "]"),
-                    Delimiter::None => ("", ""),
-                    Delimiter::Brace => return None,
-                };
-                text += &format!("{open}{}{close}", tight(group.stream())?);
-            }
-            _ => return None,
-        }
-        word = text.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == ')' || c == ']' || c == '"');
-    }
-    Some(text)
-}
-
-/// The message for a second group of options, or anything after the group.
-const NOT_LAST: &str = "options come last, in one group in braces";
-
-/// The message for what is neither a group of options nor an option outside braces.
-const EXPECTED: &str = "expected options in braces, `{ name: value, … }`; wrap tuple values in parentheses";
 
 /// The options after the value: one group in braces, `{ name: value, … }`, after a comma and last;
 /// options outside braces, `name = value` or a bare flag, are refused with their spelling in braces.
@@ -117,7 +83,7 @@ fn parse_options(input: ParseStream<'_>) -> syn::Result<Vec<OptionArg>> {
             let braces: syn::token::Brace = syn::braced!(content in input);
             let parsed: Punctuated<OptionArg, Token![,]> = Punctuated::parse_terminated(&content)?;
             if options.is_some() {
-                combine(&mut errors, syn::Error::new(braces.span.join(), NOT_LAST));
+                combine(&mut errors, syn::Error::new(braces.span.join(), diagnostics::NOT_LAST));
                 continue;
             }
             options = Some(parsed.into_iter().collect());
@@ -127,7 +93,10 @@ fn parse_options(input: ParseStream<'_>) -> syn::Result<Vec<OptionArg>> {
         let name: Option<Ident> = ahead.parse().ok();
         let old_form: bool = name.is_some() && (assign_ahead(&ahead) || ahead.is_empty() || ahead.peek(Token![,]));
         let Some(name): Option<Ident> = name.filter(|_: &Ident| old_form) else {
-            combine(&mut errors, input.error(if options.is_some() { NOT_LAST } else { EXPECTED }));
+            combine(
+                &mut errors,
+                input.error(if options.is_some() { diagnostics::NOT_LAST } else { diagnostics::EXPECTED }),
+            );
             break;
         };
         input.advance_to(&ahead);
@@ -194,26 +163,6 @@ impl Parse for NodeInput {
     }
 }
 
-/// Attributes on a body's closure or block, which the expansion does not carry over.
-const DROPPED_ATTRIBUTE: &str =
-    "node! does not carry attributes on its closure or block over; put them on the enclosing statement";
-
-/// Adds `error` to those found so far, so every error in the input is reported at once.
-pub(crate) fn combine(errors: &mut Option<syn::Error>, error: syn::Error) {
-    match errors {
-        Some(errors) => errors.combine(error),
-        None => *errors = Some(error),
-    }
-}
-
-/// An expression without the invisible group a `macro_rules!` fragment arrives in.
-pub fn ungrouped(expr: &Expr) -> &Expr {
-    match expr {
-        Expr::Group(group) => ungrouped(&group.expr),
-        other => other,
-    }
-}
-
 /// What `node!` creates.
 pub enum Form<'a> {
     /// A source node of a value.
@@ -244,10 +193,10 @@ impl NodeInput {
             )),
             Expr::Closure(closure) => {
                 if let Some(attr) = closure.attrs.first() {
-                    return Err(syn::Error::new_spanned(attr, DROPPED_ATTRIBUTE));
+                    return Err(syn::Error::new_spanned(attr, diagnostics::DROPPED_ATTRIBUTE));
                 }
                 if closure.asyncness.is_none()
-                    && let Expr::Async(block) = ungrouped(&closure.body)
+                    && let Expr::Async(block) = ungroup_all(&closure.body)
                 {
                     return Err(syn::Error::new_spanned(
                         block.async_token,
@@ -258,7 +207,7 @@ impl NodeInput {
                 Ok(Form::Derived(closure))
             }
             Expr::Async(block) => match block.attrs.first() {
-                Some(attr) => Err(syn::Error::new_spanned(attr, DROPPED_ATTRIBUTE)),
+                Some(attr) => Err(syn::Error::new_spanned(attr, diagnostics::DROPPED_ATTRIBUTE)),
                 None => Ok(Form::AsyncSource(block)),
             },
             Expr::Assign(assign) => {

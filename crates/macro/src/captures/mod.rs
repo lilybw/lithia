@@ -6,54 +6,16 @@
 use std::collections::{HashMap, HashSet};
 
 use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
-use quote::ToTokens;
-use syn::parse::{Parse, ParseStream, Parser};
+use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
-use syn::visit_mut::VisitMut;
 use syn::{Block, Expr, Macro, Pat, Stmt, Token};
 
-/// Macros that format their arguments, by the position of their format string; `{count}` inside
-/// it names a captured value inline, and their arguments are only read.
-const FORMAT_MACROS: &[(&str, usize)] = &[
-    ("print", 0),
-    ("println", 0),
-    ("eprint", 0),
-    ("eprintln", 0),
-    ("format", 0),
-    ("format_args", 0),
-    ("panic", 0),
-    ("unreachable", 0),
-    ("todo", 0),
-    ("unimplemented", 0),
-    ("anyhow", 0),
-    ("bail", 0),
-    ("eyre", 0),
-    ("write", 1),
-    ("writeln", 1),
-    ("assert", 1),
-    ("debug_assert", 1),
-    ("ensure", 1),
-    ("assert_eq", 2),
-    ("assert_ne", 2),
-    ("debug_assert_eq", 2),
-    ("debug_assert_ne", 2),
-];
+use lithia_parsing::input::NodeInput;
+use lithia_parsing::macros::{Known, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts};
 
-/// `tracing`'s (and `log`'s) event and span macros, whose fields take `%` and `?` sigils.
-pub(crate) const TRACING_MACROS: &[&str] = &[
-    "trace",
-    "debug",
-    "info",
-    "warn",
-    "error",
-    "event",
-    "span",
-    "trace_span",
-    "debug_span",
-    "info_span",
-    "warn_span",
-    "error_span",
-];
+mod self_;
+
+pub(crate) use self_::RewriteSelf;
 
 /// Keywords a token walk never takes for a name.
 const KEYWORDS: &[&str] = &[
@@ -101,9 +63,6 @@ pub(crate) enum Class {
     /// Used only through field paths; each path that may write, by its fields.
     Paths { all: Vec<FieldPath>, written: Vec<FieldPath> },
 }
-
-/// Macros whose arguments are plain expressions, evaluated as written.
-const TRANSPARENT_MACROS: &[&str] = &["vec", "dbg"];
 
 /// Methods that only read a handle.
 const READ_METHODS: &[&str] = &["get", "try_get", "changes", "accessor"];
@@ -541,30 +500,27 @@ impl Captures {
     /// Visits a macro call; `statement` when it stands as a statement, whose bindings then reach the
     /// statements after it, as `tokio::pin!`'s do.
     fn mac(&mut self, mac: &Macro, statement: bool) {
-        let name: String =
-            mac.path.segments.last().map(|segment: &syn::PathSegment| segment.ident.to_string()).unwrap_or_default();
-        let known: bool = match name.as_str() {
-            _ if lithia_parsing::is_node_macro(&mac.path) => {
-                match syn::parse2::<crate::node::NodeInput>(mac.tokens.clone()) {
-                    Ok(nested) => {
-                        crate::node::visit_captures(&nested, self);
-                        true
-                    }
-                    Err(_) => false,
+        let found: Option<&Known> = known(&mac.path);
+        let read: bool = match macro_name(&mac.path).as_str() {
+            _ if is_node_macro(&mac.path) => match syn::parse2::<NodeInput>(mac.tokens.clone()) {
+                Ok(nested) => {
+                    crate::node::visit_captures(&nested, self);
+                    true
                 }
-            }
+                Err(_) => false,
+            },
             "matches" => self.matches_mac(mac),
             "select" => self.select_mac(mac),
-            _ if TRACING_MACROS.contains(&name.as_str()) => self.tracing_mac(mac),
-            _ => match FORMAT_MACROS.iter().find(|(known, _): &&(&str, usize)| *known == name) {
-                Some((_, at)) => self.format_mac(mac, Some(*at)),
-                None => false,
+            _ => match found {
+                Some(Known { tracing: true, .. }) => self.tracing_mac(mac),
+                Some(Known { formats_at: Some(at), .. }) => self.format_mac(mac, Some(*at)),
+                _ => false,
             },
         };
-        if known {
+        if read {
             return;
         }
-        if TRANSPARENT_MACROS.contains(&name.as_str()) {
+        if found.is_some_and(|known: &Known| known.transparent) {
             return self.opaque_mac(mac, statement);
         }
         // Other macros: best effort, and every use inside may write.
@@ -731,194 +687,6 @@ impl Captures {
     }
 }
 
-/// `matches!`'s arguments, `value, pattern if guard`, kept whole so they print back as written.
-pub(crate) struct Matches {
-    pub(crate) value: Expr,
-    comma: Token![,],
-    pub(crate) pat: Pat,
-    pub(crate) guard: Option<(Token![if], Expr)>,
-    trailing: Option<Token![,]>,
-}
-
-impl Parse for Matches {
-    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let value: Expr = input.parse()?;
-        let comma: Token![,] = input.parse()?;
-        let pat: Pat = Pat::parse_multi_with_leading_vert(input)?;
-        let guard: Option<(Token![if], Expr)> =
-            if input.peek(Token![if]) { Some((input.parse()?, input.parse()?)) } else { None };
-        let trailing: Option<Token![,]> = input.parse()?;
-        Ok(Matches { value, comma, pat, guard, trailing })
-    }
-}
-
-impl ToTokens for Matches {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
-        self.value.to_tokens(tokens);
-        self.comma.to_tokens(tokens);
-        self.pat.to_tokens(tokens);
-        if let Some((if_token, guard)) = &self.guard {
-            if_token.to_tokens(tokens);
-            guard.to_tokens(tokens);
-        }
-        self.trailing.to_tokens(tokens);
-    }
-}
-
-/// A `select!`'s arms after an optional `biased;`, kept whole so they print back as written.
-pub(crate) struct Select {
-    biased: Option<(Ident, Token![;])>,
-    pub(crate) arms: Vec<SelectArm>,
-}
-
-/// One arm of a `select!`: `pattern = future [, if condition] => handler`, or an `else`, `default`
-/// or `complete` arm without a future.
-pub(crate) struct SelectArm {
-    bare: Option<TokenTree>,
-    pub(crate) pat: Option<Pat>,
-    eq: Option<Token![=]>,
-    pub(crate) future: Option<Expr>,
-    pub(crate) condition: Option<(Token![,], Token![if], Expr)>,
-    arrow: Token![=>],
-    pub(crate) handler: Expr,
-    comma: Option<Token![,]>,
-}
-
-impl Parse for Select {
-    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let biased: Option<(Ident, Token![;])> = if input.peek(syn::Ident) && input.peek2(Token![;]) {
-            Some((input.parse()?, input.parse()?))
-        } else {
-            None
-        };
-        let mut arms: Vec<SelectArm> = Vec::new();
-        while !input.is_empty() {
-            let bare: bool = input.peek(Token![else])
-                || input.peek(Token![default])
-                || (input.peek(syn::Ident) && input.peek2(Token![=>]));
-            let mut arm: SelectArm = SelectArm {
-                bare: None,
-                pat: None,
-                eq: None,
-                future: None,
-                condition: None,
-                arrow: Default::default(),
-                handler: Expr::Verbatim(TokenStream::new()),
-                comma: None,
-            };
-            if bare {
-                arm.bare = Some(input.parse()?);
-            } else {
-                arm.pat = Some(Pat::parse_single(input)?);
-                arm.eq = Some(input.parse()?);
-                arm.future = Some(input.parse()?);
-                if input.peek(Token![,]) && input.peek2(Token![if]) {
-                    arm.condition = Some((input.parse()?, input.parse()?, input.parse()?));
-                }
-            }
-            arm.arrow = input.parse()?;
-            arm.handler = input.parse()?;
-            arm.comma = input.parse()?;
-            arms.push(arm);
-        }
-        Ok(Select { biased, arms })
-    }
-}
-
-impl ToTokens for Select {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
-        if let Some((name, semi)) = &self.biased {
-            name.to_tokens(tokens);
-            semi.to_tokens(tokens);
-        }
-        for arm in &self.arms {
-            arm.bare.to_tokens(tokens);
-            arm.pat.to_tokens(tokens);
-            arm.eq.to_tokens(tokens);
-            arm.future.to_tokens(tokens);
-            if let Some((comma, if_token, condition)) = &arm.condition {
-                comma.to_tokens(tokens);
-                if_token.to_tokens(tokens);
-                condition.to_tokens(tokens);
-            }
-            arm.arrow.to_tokens(tokens);
-            arm.handler.to_tokens(tokens);
-            arm.comma.to_tokens(tokens);
-        }
-    }
-}
-
-/// One comma-separated part of a `tracing` macro's arguments.
-pub(crate) enum TracingPart {
-    /// A field, a named argument, `target: …` or a format argument: the tokens before its value,
-    /// such as `name = %`, and the value.
-    Value(TokenStream, Box<Expr>),
-    /// The message, whose `{name}`s are inline arguments.
-    Message(syn::LitStr),
-    /// Nothing, as after a trailing comma.
-    Empty,
-}
-
-/// The parts of a `tracing` macro's arguments, or `None` if a value does not parse.
-pub(crate) fn tracing_parts(tokens: TokenStream) -> Option<Vec<TracingPart>> {
-    let mut message: bool = false;
-    let mut parts: Vec<TracingPart> = Vec::new();
-    for part in split_commas(tokens) {
-        let trees: Vec<TokenTree> = part.into_iter().collect();
-        if trees.is_empty() {
-            parts.push(TracingPart::Empty);
-            continue;
-        }
-        // `target: …`, `parent: …` and `name: …` take an expression.
-        if let [TokenTree::Ident(_), TokenTree::Punct(colon), rest @ ..] = &trees[..]
-            && colon.as_char() == ':'
-            && colon.spacing() == Spacing::Alone
-            && !message
-        {
-            let value: Expr = syn::parse2(rest.iter().cloned().collect()).ok()?;
-            parts.push(TracingPart::Value(trees[..2].iter().cloned().collect(), Box::new(value)));
-            continue;
-        }
-        if !message
-            && let [TokenTree::Literal(_)] = &trees[..]
-            && let Ok(text) = syn::parse2::<syn::LitStr>(trees.iter().cloned().collect())
-        {
-            message = true;
-            parts.push(TracingPart::Message(text));
-            continue;
-        }
-        // A field or named argument: the name before `=` names nothing in the body.
-        let mut start: usize = field_value_start(&trees);
-        if let Some(TokenTree::Punct(sigil)) = trees.get(start)
-            && matches!(sigil.as_char(), '%' | '?')
-        {
-            start += 1;
-        }
-        let value: Expr = syn::parse2(trees[start..].iter().cloned().collect()).ok()?;
-        parts.push(TracingPart::Value(trees[..start].iter().cloned().collect(), Box::new(value)));
-    }
-    Some(parts)
-}
-
-/// The tokens of a `tracing` macro's parts, joined by commas.
-pub(crate) fn tracing_tokens(parts: &[TracingPart]) -> TokenStream {
-    let mut tokens: TokenStream = TokenStream::new();
-    for (index, part) in parts.iter().enumerate() {
-        if index > 0 {
-            <Token![,]>::default().to_tokens(&mut tokens);
-        }
-        match part {
-            TracingPart::Value(before, value) => {
-                tokens.extend(before.clone());
-                value.to_tokens(&mut tokens);
-            }
-            TracingPart::Message(text) => text.to_tokens(&mut tokens),
-            TracingPart::Empty => {}
-        }
-    }
-    tokens
-}
-
 fn string_literal(expr: &Expr) -> Option<&syn::LitStr> {
     match expr {
         Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(text), .. }) => Some(text),
@@ -931,44 +699,6 @@ fn punct(tree: &TokenTree) -> Option<char> {
         TokenTree::Punct(p) => Some(p.as_char()),
         _ => None,
     }
-}
-
-/// A token stream split at its top-level commas.
-fn split_commas(tokens: TokenStream) -> Vec<TokenStream> {
-    let mut parts: Vec<TokenStream> = vec![TokenStream::new()];
-    for tree in tokens {
-        match &tree {
-            TokenTree::Punct(p) if p.as_char() == ',' => parts.push(TokenStream::new()),
-            _ => {
-                if let Some(last) = parts.last_mut() {
-                    last.extend(std::iter::once(tree));
-                }
-            }
-        }
-    }
-    parts
-}
-
-/// Where a field's value starts: after its top-level `=` (not `==`, `=>`, `<=`, `>=` or `!=`), else 0.
-fn field_value_start(trees: &[TokenTree]) -> usize {
-    for (index, tree) in trees.iter().enumerate() {
-        if let TokenTree::Punct(p) = tree
-            && p.as_char() == '='
-            && p.spacing() == Spacing::Alone
-        {
-            let joined: bool = index
-                .checked_sub(1)
-                .and_then(|at: usize| match &trees[at] {
-                    TokenTree::Punct(prev) if prev.spacing() == Spacing::Joint => Some(prev.as_char()),
-                    _ => None,
-                })
-                .is_some();
-            if !joined {
-                return index + 1;
-            }
-        }
-    }
-    0
 }
 
 /// Names used inline in a format string: `{name}` and `{name:…}`.
@@ -1011,121 +741,12 @@ fn push_name(out: &mut Vec<String>, name: &str) {
     }
 }
 
-/// Renames a body's `self` to `__self`, the clone it captures; nested items keep their own `self`,
-/// and `self::` paths are left alone.
-pub(crate) struct RewriteSelf;
-
-impl VisitMut for RewriteSelf {
-    fn visit_expr_path_mut(&mut self, node: &mut syn::ExprPath) {
-        let path: &mut syn::Path = &mut node.path;
-        if node.qself.is_none() && path.leading_colon.is_none() && path.segments.len() == 1 {
-            let segment: &mut syn::PathSegment = &mut path.segments[0];
-            if segment.ident == "self" && segment.arguments.is_none() {
-                segment.ident = Ident::new("__self", segment.ident.span());
-            }
-        }
-    }
-
-    fn visit_item_mut(&mut self, _: &mut syn::Item) {}
-
-    fn visit_macro_mut(&mut self, node: &mut Macro) {
-        let name: String =
-            node.path.segments.last().map(|segment: &syn::PathSegment| segment.ident.to_string()).unwrap_or_default();
-        // A formatting macro's format string, or a tracing macro's message, may name `self` inline.
-        let format: Option<Option<usize>> =
-            match FORMAT_MACROS.iter().find(|(known, _): &&(&str, usize)| *known == name) {
-                Some((_, at)) => Some(Some(*at)),
-                None => TRACING_MACROS.contains(&name.as_str()).then_some(None),
-            };
-        node.tokens = rename_self_tokens(std::mem::take(&mut node.tokens), format);
-    }
-}
-
-/// A macro's tokens with `self` renamed as plain tokens, since they need not parse; `format` names the
-/// argument holding the format string, or, as `Some(None)`, the first lone string literal.
-fn rename_self_tokens(tokens: TokenStream, format: Option<Option<usize>>) -> TokenStream {
-    let trees: Vec<TokenTree> = tokens.into_iter().collect();
-    let mut out: Vec<TokenTree> = Vec::with_capacity(trees.len());
-    let mut argument: usize = 0;
-    let mut renamed_format: bool = false;
-    for (index, tree) in trees.iter().enumerate() {
-        match tree {
-            TokenTree::Ident(ident) if ident == "self" => {
-                let path_follows: bool = matches!(
-                    (trees.get(index + 1), trees.get(index + 2)),
-                    (Some(TokenTree::Punct(a)), Some(TokenTree::Punct(b))) if a.as_char() == ':' && b.as_char() == ':'
-                );
-                out.push(if path_follows {
-                    tree.clone()
-                } else {
-                    TokenTree::Ident(Ident::new("__self", ident.span()))
-                });
-            }
-            TokenTree::Group(group) => {
-                let mut rebuilt: proc_macro2::Group =
-                    proc_macro2::Group::new(group.delimiter(), rename_self_tokens(group.stream(), None));
-                rebuilt.set_span(group.span());
-                out.push(TokenTree::Group(rebuilt));
-            }
-            TokenTree::Literal(literal) if !renamed_format => {
-                let alone: bool = (index == 0 || punct(&trees[index - 1]) == Some(','))
-                    && trees.get(index + 1).is_none_or(|next: &TokenTree| punct(next) == Some(','));
-                let at_format: bool = match format {
-                    Some(Some(at)) => argument == at && alone,
-                    Some(None) => alone && syn::parse2::<syn::LitStr>(tree.clone().into()).is_ok(),
-                    None => false,
-                };
-                renamed_format |= at_format;
-                let renamed: Option<proc_macro2::Literal> = at_format
-                    .then(|| rename_inline_self(&literal.to_string()))
-                    .flatten()
-                    .and_then(|text: String| text.parse::<proc_macro2::Literal>().ok());
-                out.push(match renamed {
-                    Some(mut renamed) => {
-                        renamed.set_span(literal.span());
-                        TokenTree::Literal(renamed)
-                    }
-                    None => tree.clone(),
-                });
-            }
-            other => out.push(other.clone()),
-        }
-        if punct(tree) == Some(',') {
-            argument += 1;
-        }
-    }
-    out.into_iter().collect()
-}
-
-/// A string literal's source with each inline `{self}` or `{self:…}` argument renamed `__self`.
-fn rename_inline_self(text: &str) -> Option<String> {
-    let mut out: String = String::with_capacity(text.len() + 8);
-    let mut changed: bool = false;
-    let mut rest: &str = text;
-    while let Some(at) = rest.find('{') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        if rest.starts_with("{{") {
-            out.push_str("{{");
-            rest = &rest[2..];
-        } else if rest.starts_with("{self") && matches!(rest.as_bytes().get(5), Some(b'}' | b':')) {
-            out.push_str("{__self");
-            rest = &rest[5..];
-            changed = true;
-        } else {
-            out.push('{');
-            rest = &rest[1..];
-        }
-    }
-    out.push_str(rest);
-    changed.then_some(out)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use proc_macro2::Span;
-    use quote::ToTokens;
+    use proc_macro2::{Ident, Span};
+    use syn::Expr;
+
+    use super::{Captures, Class, FieldPath, inline_args};
 
     fn captured(src: &str) -> Vec<String> {
         let expr: Expr = syn::parse_str(src).expect("parses");
@@ -1342,12 +963,6 @@ mod tests {
         assert_eq!(inline_args("{:>width$} {v:.prec$} {0:1$}"), vec!["width", "v", "prec"]);
     }
 
-    fn rewritten(src: &str) -> String {
-        let mut expr: Expr = syn::parse_str(src).expect("parses");
-        RewriteSelf.visit_expr_mut(&mut expr);
-        expr.to_token_stream().to_string()
-    }
-
     #[test]
     fn self_inline_in_a_format_string_is_a_use_of_self() {
         let expr: Expr = syn::parse_str(r#"format!("{self:?} {{self}}")"#).expect("parses");
@@ -1359,23 +974,5 @@ mod tests {
         let mut captures: Captures = Captures::new();
         captures.expr(&nested);
         assert!(!captures.uses_self, "a nested item's `self` is its own");
-    }
-
-    #[test]
-    fn rewriting_self_leaves_nested_items_and_self_paths_alone() {
-        let out: String = rewritten(
-            r#"{ use std::fmt::{self}; impl T { fn f(&self) {} } let a = self.a; self::g(); format!("{self:?} {{self}}") }"#,
-        );
-        assert!(out.contains("use std :: fmt :: { self }"), "{out}");
-        assert!(out.contains("fn f (& self)"), "{out}");
-        assert!(out.contains("let a = __self . a"), "{out}");
-        assert!(out.contains("self :: g ()"), "{out}");
-        assert!(out.contains(r#""{__self:?} {{self}}""#), "{out}");
-    }
-
-    #[test]
-    fn rewriting_self_renames_only_the_format_string() {
-        let out: String = rewritten(r#"assert_eq!(self.a, "{self}", "{self}")"#);
-        assert!(out.contains(r#"__self . a , "{self}" , "{__self}""#), "{out}");
     }
 }

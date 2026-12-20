@@ -6,7 +6,7 @@ error: `Count` is this module's own type alias of `SourceNode<u32>`, at $DIR/tes
   |
   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error: `Count` is this module's own type alias of `SourceNode<u32>`, at line 12, column 6, and the `let` of this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Count`, as `let count: SourceNode<u32> = …`, or remove the alias, and `lithia::types!()` defines `Count`
+error: `Count` is this module's own type alias of `SourceNode<u32>`, at $DIR/tests/compile_errors/named_types/leaf_name_of_an_item.rs:12:6, and the `let` of this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Count`, as `let count: SourceNode<u32> = …`, or remove the alias, and `lithia::types!()` defines `Count`
   --> tests/compile_errors/named_types/leaf_name_of_an_item.rs:15:24
    |
 15 |     let count: Count = node!(0u32);

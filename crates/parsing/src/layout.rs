@@ -8,7 +8,10 @@ use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::ext::IdentExt;
 use syn::{Expr, GenericArgument, Ident, PathArguments, Type, Visibility};
 
-use crate::{Form, Handle, Hosted, Inferred, NodeInput, ungrouped};
+use crate::hosted::Hosted;
+use crate::input::{Form, NodeInput};
+use crate::site::{Handle, Inferred};
+use crate::syntax::ungroup_all;
 
 /// Which handle a node is held by in a named type, `Pos`, which decides what each of its views holds (spec §3.3).
 #[derive(Clone)]
@@ -58,11 +61,11 @@ impl NodeInput {
     /// What a named type of this input holds, or `None` for an input that makes no sub-graph.
     pub fn layout(&self) -> Option<Layout> {
         let unit: Type = syn::parse_quote!(());
-        let (host, outputs): (Role, &[crate::OutputSpec]) = match self.hosted.as_ref()? {
+        let (host, outputs): (Role, &[crate::hosted::OutputSpec]) = match self.hosted.as_ref()? {
             Hosted::Fields(fields) => {
                 let subs: Vec<Sub> = fields
                     .iter()
-                    .map(|field: &crate::FieldSpec| -> Sub {
+                    .map(|field: &crate::hosted::FieldSpec| -> Sub {
                         // A handle's type written at a field, `x: DerivedNode<u32> = d`, is its role and value's type.
                         let (role, ty): (Role, Option<Type>) =
                             match (role_of(&field.form), field.ty.as_ref().and_then(handle_type)) {
@@ -84,7 +87,7 @@ impl NodeInput {
         };
         let subs: Vec<Sub> = outputs
             .iter()
-            .map(|output: &crate::OutputSpec| Sub {
+            .map(|output: &crate::hosted::OutputSpec| Sub {
                 vis: output.vis.clone(),
                 name: output.name.clone(),
                 ty: output.ty.clone(),
@@ -172,8 +175,8 @@ pub fn role_of(form: &TokenStream) -> Role {
     }
     match input.form() {
         Ok(Form::Derived(_)) => Role::Derived,
-        Ok(Form::Source(value)) => match ungrouped(value) {
-            Expr::Macro(call) if crate::is_node_macro(&call.mac.path) => role_of(&call.mac.tokens),
+        Ok(Form::Source(value)) => match ungroup_all(value) {
+            Expr::Macro(call) if crate::macros::is_node_macro(&call.mac.path) => role_of(&call.mac.tokens),
             Expr::MethodCall(call) if call.method == "accessor" && call.args.is_empty() => Role::Accessor,
             _ => Role::Source,
         },
@@ -183,74 +186,9 @@ pub fn role_of(form: &TokenStream) -> Role {
 
 /// Whether `error` refuses a field or an output named `node`.
 fn names_node(error: &syn::Error) -> bool {
-    let refused: [String; 2] = [crate::reserved_name("field"), crate::reserved_name("output")];
+    let refused: [String; 2] =
+        [crate::diagnostics::reserved_name("field"), crate::diagnostics::reserved_name("output")];
     error.clone().into_iter().any(|one: syn::Error| refused.contains(&one.to_string()))
-}
-
-/// The name of a nested sub-graph's type, its field's name in PascalCase: `size` is `Size`; why it
-/// has none where that is empty, as for `__`, or `Self`, as for `self_`.
-pub fn nested_name(field: &Ident) -> Result<Ident, String> {
-    nested_text(&field.unraw().to_string()).map(|name: String| Ident::new(&name, field.span()))
-}
-
-/// `nested_name` of a field named `field`, without `r#`, as text.
-fn nested_text(field: &str) -> Result<String, String> {
-    let name: String = crate::site::pascal(field);
-    match name.as_str() {
-        "" => Err(format!("`{field}` is empty in PascalCase")),
-        "Self" => Err(format!("`{field}` is `Self` in PascalCase, which Rust reserves")),
-        _ => Ok(name),
-    }
-}
-
-/// The name of the type nested in the named type `outer` for its field `field`, without `r#`, as its `NAME`
-/// shows it: `pos::Size` for `Pos`'s `size`, `pos::size::Inner` for `pos::Size`'s `inner` (spec §4.3).
-pub fn nested_shown(outer: &str, field: &str) -> Result<String, String> {
-    let nested: String = nested_text(field)?;
-    Ok(match outer.rsplit_once("::") {
-        Some((path, last)) => format!("{path}::{}::{nested}", module_name(last)),
-        None => format!("{}::{nested}", module_name(outer)),
-    })
-}
-
-/// The identifier of the type a `let` names `name`, given without `r#`: raw where `name` is a keyword, as
-/// `let p: r#match = node!(…)` names `r#match` (spec §4.3).
-pub fn type_ident(name: &str, span: Span) -> Ident {
-    match syn::parse_str::<Ident>(name) {
-        Ok(mut ident) => {
-            ident.set_span(span);
-            ident
-        }
-        Err(_) => Ident::new_raw(name, span),
-    }
-}
-
-/// The module that holds a named type's nested types, its name in snake_case: `Pos` is `pos`,
-/// `HttpServer` and `HTTPServer` are `http_server`; a keyword is raw, `r#type`.
-pub fn module_name(ty: &str) -> Ident {
-    let chars: Vec<char> = ty.chars().collect();
-    let mut snake: String = String::new();
-    for (at, c) in chars.iter().enumerate() {
-        if c.is_uppercase() {
-            let after_lower: bool = at > 0 && (chars[at - 1].is_lowercase() || chars[at - 1].is_ascii_digit());
-            let ends_acronym: bool = at > 0
-                && chars[at - 1].is_uppercase()
-                && chars.get(at + 1).is_some_and(|next: &char| next.is_lowercase());
-            if (after_lower || ends_acronym) && !snake.ends_with('_') {
-                snake.push('_');
-            }
-            snake.extend(c.to_lowercase());
-        } else {
-            snake.push(*c);
-        }
-    }
-    match syn::parse_str::<Ident>(&snake) {
-        Ok(ident) => ident,
-        Err(_) if !matches!(snake.as_str(), "crate" | "self" | "super" | "_") => {
-            Ident::new_raw(&snake, Span::call_site())
-        }
-        Err(_) => Ident::new(&format!("{snake}_"), Span::call_site()),
-    }
 }
 
 /// `tokens`, a `node!` input, with the hidden option `__lithia_type: path` added to its options, so the

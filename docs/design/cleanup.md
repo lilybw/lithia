@@ -28,7 +28,8 @@ belongs to, two thread facilities that could be one, and one file that has grown
    on it alone, removes the variants, a check step and most of the script. Done in 1.0.0-rc.3: the
    sweep lock went with counted support, and its variants, the check step and the script went with it.
 2. Finding nested `node!` calls in the macro. `captures.rs` recognises them by path, and
-   `node/yields.rs` twice more, by path and by tokens. One helper would serve all three.
+   `node/yields.rs` twice more, by path and by tokens. One helper would serve all three. Done in
+   1.0.0-rc.4: lithia-parsing's `macros` module has the one rule, by path and by tokens, which every reader uses.
 
 ## For a clean-up release after 1.0
 
@@ -63,7 +64,9 @@ Each is a move or a split, with no change to what the code does.
 7. `captures.rs` (1 224 lines). One `impl Captures` block runs from line 123 to 800: the syntax
    visitor for free identifiers, the token-level reading of macros it cannot parse (`select!`, format
    strings), and the field-path rules. Then come the nested-macro helpers and the renaming of `self`.
-   It would split into a visitor, macro token scanning and `self` renaming, each with its tests.
+   It would split into a visitor, macro token scanning and `self` renaming, each with its tests. Done in
+   1.0.0-rc.4: `captures/` keeps the visitor, `captures/self_.rs` renames `self`, and the parsers of
+   `select!`, `matches!` and tracing's macros sit with the table of known macros in lithia-parsing's `macros`.
 8. The runtime handle in every node. Each node keeps a `tokio::runtime::Handle`, whose count every
    thread on the runtime changes. Creation clones it, every spawned run clones it, and payloads take
    a clone per parcel. The clean way out is a per-runtime record that nodes reference without

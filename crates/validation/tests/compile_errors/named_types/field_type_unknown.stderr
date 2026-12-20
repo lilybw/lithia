@@ -1,10 +1,10 @@
-error: `doubled` does not say the type of the field `y`'s value: `doubled`, at line 13, column 9, is a derived node whose value's type is not written; write it, as `y: T = doubled`
+error: `doubled` does not say the type of the field `y`'s value: `doubled`, at $DIR/tests/compile_errors/named_types/field_type_unknown.rs:13:9, is a derived node whose value's type is not written; write it, as `y: T = doubled`
   --> tests/compile_errors/named_types/field_type_unknown.rs:15:26
    |
 15 |     let pos: Pos = node!(y: doubled, z: five);
    |                          ^
 
-error: `five` does not say the type of the field `z`'s value: `five`, at line 14, column 9, is a number without a suffix, whose type rustc infers; write it, as `z: T = five`
+error: `five` does not say the type of the field `z`'s value: `five`, at $DIR/tests/compile_errors/named_types/field_type_unknown.rs:14:9, is a number without a suffix, whose type rustc infers; write it, as `z: T = five`
   --> tests/compile_errors/named_types/field_type_unknown.rs:15:38
    |
 15 |     let pos: Pos = node!(y: doubled, z: five);

@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use lithia_parsing::{FileSites, Naming, Site, bytes_read, looked_at};
+use lithia_parsing::site::{FileSites, Naming, Site, bytes_read, looked_at};
 
 /// The system allocator, counting the bytes each thread asks for.
 struct Counting;
@@ -66,7 +66,7 @@ fn asked(sites: usize) -> usize {
     let before: usize = ASKED.with(Cell::get);
     for site in file.sites() {
         let naming: Naming = Naming::of(&file, site);
-        assert!(naming.named.is_some_and(|named: lithia_parsing::Named| named.taken.is_none()));
+        assert!(naming.named.is_some_and(|named: lithia_parsing::site::Named| named.taken.is_none()));
     }
     let named: Vec<Site> = file.module_named(&[]);
     assert_eq!((named.len(), file.module_collisions(&[]).len()), (sites, 0));
@@ -101,7 +101,7 @@ fn reading_a_file_resolves_each_name_in_steps_that_do_not_grow_with_the_file() {
         let file: FileSites = FileSites::parse(&source).expect("parses");
         let steps: usize = looked_at() - before;
         let said: bool = file.sites().iter().all(|site: &Site| {
-            site.inferred.iter().any(|field: &lithia_parsing::Inferred| field.ty.as_deref() == Some("u32"))
+            site.inferred.iter().any(|field: &lithia_parsing::site::Inferred| field.ty.as_deref() == Some("u32"))
         });
         assert!(said, "each first field's type is found through its `let`");
         steps

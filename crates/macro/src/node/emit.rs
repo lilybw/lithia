@@ -3,7 +3,13 @@
 
 //! The pieces every expansion emits: its site, captures and their rebinding (spec §4.2).
 
-use super::*;
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote, quote_spanned};
+use syn::{Expr, Ident};
+
+use lithia_parsing::site::Naming;
+
+use crate::captures::{Captures, Class, FieldPath};
 
 /// How much of the macro input a site keeps, in characters.
 const SITE_TOKENS: usize = 80;
