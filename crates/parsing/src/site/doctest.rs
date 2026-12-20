@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Standalone doctests: rustdoc compiles each from a text of its own, which it says comes from a doc comment of a
-//! file, through `UNSTABLE_RUSTDOC_TEST_PATH` and `UNSTABLE_RUSTDOC_TEST_LINE`; the sites are read from the code
-//! in that comment, as rustdoc takes it out (spec §4.3).
+//! Standalone doctests: rustdoc names the doc comment each comes from in `UNSTABLE_RUSTDOC_TEST_PATH` and
+//! `UNSTABLE_RUSTDOC_TEST_LINE`, and the sites are read from that comment's code as rustdoc takes it out (spec §4.3).
 
 use std::path::Path;
 use std::sync::Arc;

@@ -726,9 +726,8 @@ impl Naming {
         }
     }
 
-    /// Names the leaf at `line` and `column` of `file`, whose input prints as `tokens`, as `of_call` does a
-    /// sub-graph, with the type its `let` names (spec §4.3); it falls back where the tokens differ, and is
-    /// `Mismatch` where a `macro_rules!` body names it.
+    /// Names the leaf at `line` and `column` of `file` with the type its `let` names, as `of_call` does a sub-graph
+    /// (spec §4.3): falls back where its tokens differ, and is `Mismatch` where a `macro_rules!` body names it.
     pub fn of_leaf(
         file: Option<&std::path::Path>,
         line: usize,

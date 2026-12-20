@@ -386,9 +386,8 @@ impl FileSites {
         self.calls.iter().any(|call: &Call| call.module == module && call.depth == 0)
     }
 
-    /// What `site` collides with, as `collisions` reports it: an item or import of its module or an
-    /// earlier named site that takes one of its types, or an earlier site of its node path; a site that shares its
-    /// `let` with an earlier one, what that one collides with.
+    /// What `site` collides with, as `collisions` reports it: an item, import or earlier named site that takes one of
+    /// its types, or an earlier site of its node path; for a site that shares its `let`, what the earlier one does.
     pub fn taken(&self, site: &Site) -> Option<Taken> {
         let position: Position = site.shared.unwrap_or(site.position);
         let collision: Collision = self

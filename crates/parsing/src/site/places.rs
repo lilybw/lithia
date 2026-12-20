@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Sites in places the naming rule reaches in ways of their own: one named `let` over several calls, a
-//! `macro_rules!` body, an `include!`d file, a standalone doctest, and files with CRLF line ends, a byte-order
-//! mark, tabs, unicode and long or keyword names.
+//! Sites the naming rule reaches in ways of its own: one named `let` over several calls, a `macro_rules!` body, an
+//! `include!`d file, a standalone doctest, CRLF, a byte-order mark, tabs, unicode, and long or keyword names.
 
 use std::fs;
 use std::path::PathBuf;
@@ -91,7 +90,7 @@ fn one_named_let_over_several_calls_names_them_alike() {
             shared("Pos", "pick@pos", Some(0)),
             shared("Level", "pick@level", None),
             shared("Level", "pick@level", Some(3)),
-            // An unannotated `let` names none of its branches, as before.
+            // An unannotated `let` names none of its branches, which are named by their ordinals.
             shared("PickNode1", "pick@1", None),
             shared("PickNode2", "pick@2", None),
             // A later `let` of the name is another site, whose name collides.
@@ -375,7 +374,7 @@ fn a_fields_node_call_is_named_by_its_outer_and_its_field() {
     assert_eq!(named, expected);
     let fields: Vec<bool> = found.iter().map(|site: &Site| matches!(site.binding, Binding::Field { .. })).collect();
     assert_eq!(fields.iter().filter(|field: &&bool| **field).count(), 10);
-    // A field's sub-graph is its outer's part and takes no route of its own, so the branches' do not collide.
+    // A field's sub-graph is its outer's part and takes no node path of its own, so the branches' do not collide.
     let file: FileSites = FileSites::parse(FIELDS).expect("parses");
     assert_eq!(file.module_collisions(&[]), []);
     let types: Vec<String> = file.module_named(&[]).iter().map(Site::name).collect();
