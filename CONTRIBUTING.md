@@ -1,14 +1,13 @@
 # Contributing to lithia
 
-The design spec defines how lithia behaves, so most of this is about keeping the code, the tests and the
-spec in step. It comes in two versions:
+The design spec defines how lithia behaves, so most of this file is about keeping the code, the tests
+and the spec in step.
 
-- **In development:** [lilybw.com/lithia/versions/dev/spec/](https://lilybw.com/lithia/versions/dev/spec/),
-  the spec as it stands on `research-and-development`, rebuilt on every push there. This is the one to
-  work against: its source is [`docs/spec/`](docs/spec/) on that branch, and its roadmap (§16) says what
-  is coming next.
-- **Released:** [lilybw.com/lithia/spec/](https://lilybw.com/lithia/spec/), the spec of the latest
-  release on crates.io; `?v=<version>` gives an older one.
+Work against the spec in development,
+[lilybw.com/lithia/versions/dev/spec/](https://lilybw.com/lithia/versions/dev/spec/). It is rebuilt from
+[`docs/spec/`](docs/spec/) on every push to `research-and-development`, and its roadmap (§16) lists what
+comes next. [lilybw.com/lithia/spec/](https://lilybw.com/lithia/spec/) has the spec of the latest
+release on crates.io; `?v=<version>` gives an older one.
 
 ## How a change lands
 
@@ -18,7 +17,7 @@ spec in step. It comes in two versions:
 2. Open a pull request into `research-and-development`. CI ([`ci.yml`](.github/workflows/ci.yml)) must
    pass, and the maintainer reviews. The slower checks of
    [`extended.yml`](.github/workflows/extended.yml) run too but do not gate a merge.
-   [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists what each one runs.
+   [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists what each workflow runs.
 3. `research-and-development` goes to `nightly`, the default branch, by pull request when the
    maintainer asks, once CI and the extended checks pass on it. Each push to `nightly` runs the full
    test matrix again. A `nightly` commit on which the extended checks have passed too is a release
@@ -33,23 +32,23 @@ A research round runs on its own branches, `<release>/research/<round>/...`, and
 ## Publishing to crates.io
 
 [`publish.yml`](.github/workflows/publish.yml) publishes `lithia-parsing` and `lithia-ecosystem`, each at its
-own version, then `lithia-macro` and `lithia-core`, from a release candidate: a `nightly` commit whose
-`nightly` run passed, and whose full `extended` run, cargo-mutants included, passed too
-(`gh workflow run extended.yml --ref nightly` starts one). The maintainer runs it
-by hand from `nightly` with the version already committed there. A version such as `1.0.0-rc.1`
-publishes a release candidate, which Cargo picks only when asked for it.
+own version, then `lithia-macro` and `lithia-core`, from a release candidate: a `nightly` commit
+whose `nightly` run passed and whose full `extended` run passed too, cargo-mutants included
+(`gh workflow run extended.yml --ref nightly` starts one). The maintainer runs it by hand from `nightly`,
+with the version already committed there. A version such as `1.0.0-rc.1` publishes a pre-release, which
+Cargo picks only when asked for it.
 
-- **Version.** The input confirms what is committed; it changes nothing. The run refuses unless
+- The version input confirms what is committed and changes nothing. The run refuses unless
   `lithia-macro` and `lithia-core` have that version, `lithia-macro` is pinned to it with `=`, no tag
   `v<version>` exists, and crates.io lacks it. `lithia-parsing` and `lithia-ecosystem` keep their own
   versions, which the workspace requires as `=` and `^` respectively; one crates.io already has at its
   version is skipped, and refused if its sources changed since the last release's tag, so raise its
   version whenever it changes. A release also needs `CHANGELOG.md`'s section dated, the spec file of that
   version with its PDF, and the README's install line; a dry run reports those as warnings.
-- **Dry run.** The default: every check, `cargo package` of every crate, the docs, and
+- A dry run is the default. It runs every check, `cargo package` of every crate, the docs, and
   `cargo-semver-checks` of `lithia-core` and `lithia-ecosystem` against their last published versions
-  (`lithia-macro` takes any compatible `lithia-ecosystem`). Nothing is published.
-- **Credentials.** The publish job runs in the `crates-io` environment, which must require the
+  (`lithia-macro` takes any compatible `lithia-ecosystem`), and publishes nothing.
+- The publish job runs in the `crates-io` environment, which must require the
   maintainer's approval. With `auth: trusted`, crates.io's trusted publishing gives the job a token
   that lives for the job only; set it up on crates.io for `publish.yml` and the `crates-io`
   environment once every crate exists. A release with a crate crates.io lacks needs `auth: token`: one
@@ -60,17 +59,16 @@ publishes a release candidate, which Cargo picks only when asked for it.
   Each crate is published with its own token. The job refuses crates that share a token, or a token
   that can read `/api/v1/me`, which only a token not limited by scopes can; afterwards it revokes every
   token it was given, so each publishes once.
-- **Waiving the runs.** `waive-runs` lets the maintainer publish a commit before its `nightly` and
-  full `extended` runs have passed; a run that already failed still stops it.
-- **Afterwards.** The job tags `v<version>` and makes a GitHub release with the packages, the docs and
+- `waive-runs` lets the maintainer publish a commit before its `nightly` and full `extended` runs have
+  passed; a run that already failed still stops it.
+- After publishing, the job tags `v<version>` and makes a GitHub release with the packages, the docs and
   the spec PDF, then rebuilds the docs site, pre-releases included; each push to
   `research-and-development` rebuilds it too, with that branch as the version in development
   (`versions/dev/`, never the latest). `compare.yml` then runs `crates/compare` and its Solid 2.0 runner on
   Linux, macOS and Windows runners and commits the results, their charts and the
-  README's verification badges to the `stats` branch; it never fails the release, and can be run by
-  hand, when it publishes only from `research-and-development` or `nightly` unless told to.
-- **Retrying.** A run that failed between crates can be run again: a crate crates.io already
-  has is skipped.
+  README's verification badges to the `stats` branch. It never fails the release. Run by hand, it
+  publishes only from `research-and-development` or `nightly`, unless told otherwise.
+- A run that failed between crates can be run again; it skips each crate crates.io already has.
 
 ## Layout
 
@@ -107,6 +105,7 @@ Inside `crates/lithia/src`:
 | `testing/` | What `lithia::test` reads: settledness, its trace of created and written nodes, progress |
 | `place.rs`, `word.rs` | Where a handle's value lives, and the value cells: a primitive of up to eight bytes in one atomic word, any other in an `Arc` |
 | `access/` | What crates built on lithia reach of it (spec §7.6) |
+| `subtles.rs` | The hidden hook through which a crate of lithia's ecosystem reaches a named type's subtles (spec §4.3) |
 | `context.rs`, `diag.rs`, `sync.rs` | The run context, diagnostics, and the lock and atomic types every module uses |
 
 ## Commands
@@ -136,8 +135,7 @@ python3 .github/scripts/compare_local.py --mimalloc  # this machine's set and th
 python3 tools/outline.py show crates/lithia/src --pub  # signatures and docs, no bodies
 ```
 
-The outline tool, `tools/outline.py`, caches each folder's outline under `target/outline` with a
-hash of its sources.
+`tools/outline.py` caches each folder's outline under `target/outline`, with a hash of its sources.
 
 Loom explores every thread interleaving up to a preemption bound: 3 by default, and
 `LOOM_MAX_PREEMPTIONS=4` goes deeper in minutes rather than seconds. `LITHIA_LOOM_FAST_PATH=off` gives

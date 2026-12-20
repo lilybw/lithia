@@ -10,20 +10,23 @@ Two TLA+ specifications of the engine, checked by TLC on the small graphs in [`m
 - [`Lifetimes.tla`](Lifetimes.tla): node lifetimes, support (counted per node; the sweeps it replaced
   stay as a record), keyed nodes and disposal (§10.1–10.5).
 
-Each step is one lock section or one atomic operation of the engine; in `Scheduling.tla`, three steps of
+Each step is one lock section or one atomic operation of the engine. In `Scheduling.tla`, three steps of
 a process's own bookkeeping, which no other process can tell apart from the step before them, are taken
 inside that step: the close loop's end (`Closing`), the drain's end (`EndDrain`) and an empty first-poll
-delivery (see [Merged steps](#merged-steps)). [`models/counts.tsv`](models/counts.tsv)
-gives each model's tier: the quick tier ([Running](#running)) checks every model in minutes, on each
-push of a work branch (`rc4/feature/…`); `ci.yml` checks the others whole on pull requests and on `nightly`. The
-largest, `MCCutKeyed` (1 843 017 states, 17 minutes on one worker), runs in `extended.yml`, which a
-release candidate must pass, so a failing model blocks a release. Every model's whole search finishes
-since the merged steps and termination without fairness (2026-12-03): `MCDiamond` and `MCCutKeyed`
-were recorded as bounded before, explored for 270 minutes without an error, and two CI runs had ended
-`MCDiamond` at exactly 4 770 513 states, a complete search the bounded check could not tell from a
-stop. `tlc.py` still takes a bounded row (`bounded MINUTES` in `counts.tsv`): it passes only if TLC
-reached that bound without an error or finished the search, whose figures it then prints for
-`--record`; a TLC that stops early fails, with its exit status and last lines.
+delivery (see [Merged steps](#merged-steps)).
+
+[`models/counts.tsv`](models/counts.tsv) gives each model's tier. The quick tier ([Running](#running))
+checks every model in minutes, on each push of a work branch (`rc4/feature/…`); `ci.yml` checks the
+others whole on pull requests and on `nightly`. The largest, `MCCutKeyed` (1 843 017 states, 17 minutes
+on one worker), runs in `extended.yml`, which a release candidate must pass, so a failing model blocks a
+release.
+
+Since the merged steps and termination without fairness (2026-12-03), every model's whole search
+finishes. `MCDiamond` and `MCCutKeyed` were recorded as bounded before, explored for 270 minutes without
+an error, and two CI runs had ended `MCDiamond` at exactly 4 770 513 states, a complete search the
+bounded check could not tell from a stop. `tlc.py` still takes a bounded row (`bounded MINUTES` in
+`counts.tsv`). It passes only if TLC reached that bound without an error or finished the search, whose
+figures it then prints for `--record`; a TLC that stops early fails, with its exit status and last lines.
 
 ## Scheduling
 
@@ -948,16 +951,16 @@ cd docs/tla/models
 ```
 
 CI runs each model through [`.github/scripts/tlc.py`](../../.github/scripts/tlc.py), which also checks its
-distinct states and depth against [`models/counts.tsv`](models/counts.tsv): a change to a spec or a model
+distinct states and depth against [`models/counts.tsv`](models/counts.tsv). A change to a spec or a model
 that moves a count fails until `tlc.py MODEL --record` records the new figures, in the same commit and
-with the reason; `tlc.py --record-from LOG` records them from a CI job's log.
+with the reason. `tlc.py --record-from LOG` records them from a CI job's log.
 
 ### Termination without fairness
 
-Checked as written, `Terminates` took most of a full search: under per-process weak fairness TLC
+Checked as written, `Terminates` took most of a full search. Under per-process weak fairness TLC
 evaluates `ENABLED` for every process in every state and keeps every fairness condition in the
-behaviour graph, 2.6 to 2.9 times the time of the same search with the invariants alone. Every model
-therefore checks it as two properties that together imply it, under `Unfair`, the spec without
+behaviour graph, which took 2.6 to 2.9 times as long as the same search with the invariants alone.
+Every model therefore checks two properties that together imply it, under `Unfair`, the spec without
 fairness (the state space is the same, so no count moves):
 
 - `Progress`, an invariant: every state is quiet, or some fair action has a step that changes the
@@ -971,25 +974,24 @@ fair step enabled, and `Progress` makes that state quiet. The pair is stronger t
 rejects every cycle, not only those a fair behaviour can keep to, and (Scheduling) a stuck state reached
 after a quiet one. A rule that only `Terminates` caught fails `Progress`, at the first stuck state
 in breadth-first order rather than after the whole graph. With no fairness left, the liveness part is
-a cycle check on the behaviour graph and costs little, so the full models can run their temporal
-check on one worker, the mitigation TLC's maintainers gave for a soundness bug in temporal checking
+a cycle check on the behaviour graph and costs little. So the full models can run their temporal check
+on one worker, which is the mitigation TLC's maintainers gave for a soundness bug in temporal checking
 with several workers (2024).
 
 ### Quick tier
 
-TLC searches breadth-first, so a safety violation shows at the depth of its shortest
-trace, and most of the recorded mutations fail within the first few thousand states. `tlc.py --tier
-quick` therefore runs the small models whole and every larger one as `MODEL/D`: searched on one worker
-to depth D (one worker, so the bound cuts the same states each time), with its invariants, `Progress`
-among them, and without `Acyclic`.
-Most of these searches reach 5 to 40 thousand states in under a minute.
+TLC searches breadth-first, so a safety violation shows at the depth of its shortest trace, and most of
+the recorded mutations fail within the first few thousand states. `tlc.py --tier quick` therefore runs
+the small models whole and every larger one as `MODEL/D`: searched to depth D with its invariants,
+`Progress` among them, and without `Acyclic`. It searches on one worker, so the bound cuts the same
+states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
 (S1–S73 but S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 77 of the 97 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
-the quick tier. On 2026-12-03 every one of the first 78 fails its own model by the property its row names,
-and the quick tier catches 70, all those it caught before the merged steps among them, the four that
-failed only `Terminates` through `Progress`. It misses S5 and S35, an absorbed change that joins a
+the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
+quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the
+four that failed only `Terminates`. It misses S5 and S35, an absorbed change that joins a
 handover, which `MCWhole` and `MCCutAbsorb` reach only after 262 184 and 78 580 states; L2 and L4,
 which `NoLeak` sees only in a quiet state, deeper than the lifetimes rows go (depth 10 and 12 would
 catch them, at two to three minutes each); and for the same reason L12, L13, L16 and L18, whose

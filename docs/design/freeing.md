@@ -14,21 +14,21 @@ On the 7950X3D, 32 threads each dropping a hub of 2 000 effects wait about 235 m
 it takes no lithia lock (`BENCHMARKS.md`). The sweep lock's own figures (`lock_bench.py --stats`) split
 that time:
 
-- **Sweeps that free.** At 32 threads a drop holds the lock 1.7 ms and waits 23 ms for it: a tenth of
+- Sweeps that free. At 32 threads a drop holds the lock 1.7 ms and waits 23 ms for it: a tenth of
   the 235 ms. On one thread it holds it 0.77 of 13.6 ms. The rest was freeing, and most of that was
   tokio's blocking pool: a sweep hands its bodies on in parcels of 64, and the pool's threads woke and
   fought over its one mutex for each (45 000 futex calls for one 2 000-effect drop here). A hub of 10
   effects took 245 µs to drop while holding the lock for 10 µs. Fixed (approach 4 below): on 2 cores
   such a drop now takes 5.4 ms instead of 22 ms, a hub of 100 effects 106 µs instead of 1.6 ms.
-- **Sweeps that keep.** A sweep that walks 2 000 effects and frees none (`sweep-kept`) is the lock's
+- Sweeps that keep. A sweep that walks 2 000 effects and frees none (`sweep-kept`) is the lock's
   own work: at 32 threads it takes 29 ms, of which 24 ms waiting, and each hold grows from 0.76 ms to
   1.6 ms. This is what approaches 2, 7 and 8 address.
-- **Creation on a shared hub.** 650 ns on one thread, 25 µs on each of 32: the hub's scheduling lock,
+- Creation on a shared hub. 650 ns on one thread, 25 µs on each of 32: the hub's scheduling lock,
   which every new child takes to subscribe (approach 12). The sweep lock is taken once, at the end.
-- **Freeing a plain source node** cost 10 µs while every default comparator was an `Arc`'d closure,
+- Freeing a plain source node cost 10 µs while every default comparator was an `Arc`'d closure,
   handed to the pool one task per node. Fixed (a259489): about 250 ns.
 - Choosing another lock changes none of these beyond noise.
-- **After approach 4**, on the 7950X3D: a 2 000-effect drop takes 2.1–2.5 ms on one thread and 31–42 ms
+- After approach 4, on the 7950X3D: a 2 000-effect drop takes 2.1–2.5 ms on one thread and 31–42 ms
   at 32, of which 26 ms waiting for the sweep lock; a churn cycle waits 337 of 483 µs. The lock is now
   most of what remains on many threads, and each hold grows from 0.7 ms to 2 ms with the threads.
 
@@ -39,34 +39,34 @@ Still unmeasured on many cores: the allocator (`alloc` row, `--features mimalloc
 
 ### Do less per node
 
-1. **Free in place what runs no user code.** Done for comparators. A body that captures only lithia
+1. Free in place what runs no user code. Done for comparators. A body that captures only lithia
    handles and plain values runs no user code when dropped either; dropping it in place, outside the
    protocol's locks, would spare the deferred drop for most effects. The rule that drops never run
    inside the protocol (spec §10.3) stays: only the place changes.
-2. **Sweep with marks, not maps.** Done, which halves the sweep lock's hold (`BENCHMARKS.md`). A sweep
+2. Sweep with marks, not maps. Done, which halves the sweep lock's hold (`BENCHMARKS.md`). A sweep
    kept its region, its answers and its search in ordered maps and vectors, which allocate per node. A
    search's number stamped in each node's header, as a tracing collector's mark bits are, needs no
    allocation. Not done yet: a region that is a tree needs no search at all, since every node in it lost
    its only supporter. Bacon and Rajan cut the roots their cycle collector
    considers by an order of magnitude by skipping objects that cannot be part of a cycle [1].
-3. **Fewer allocations per node.** A node is several allocations (its record, its subscriber map, its
+3. Fewer allocations per node. A node is several allocations (its record, its subscriber map, its
    parent list, its body). Each one is a trip to the allocator on creation and another on freeing.
 
 ### Free differently
 
-4. **A drop queue that never spawns.** Done: lithia's own drop threads, one to start and another when
+4. A drop queue that never spawns. Done: lithia's own drop threads, one to start and another when
    the queue stalls for 10 ms or outgrows them (spec §10.3). Payloads that must drop off the protocol
    went to tokio's blocking pool, which starts a thread whenever none is idle [2]. A few dedicated drop threads fed by per-thread
    buffers, handed over in batches with one atomic exchange, as snmalloc returns freed memory to the
    thread that owns it [3], cost one hand-off per batch and no thread start. Epoch-based reclamation
    amortises frees the same way, from per-thread garbage lists [4].
-5. **An allocator that scales.** lithia cannot choose the program's allocator, but it can measure and
+5. An allocator that scales. lithia cannot choose the program's allocator, but it can measure and
    recommend one. Windows' CRT heap "doesn't scale well on large core count machines": linking clang
    with ThinLTO on 36 cores took 38 min 47 s on it and 2 min 22 s on mimalloc [5]; mimalloc shards its
    free lists per page and handles frees from other threads apart from local ones [6]. Short of that,
    node records could come from a pool of lithia's own, per thread, such as a sharded slab, which beats a
    slab behind a reader-writer lock once several threads use it [7].
-6. **A region per generation.** The nodes one run creates are released together when its creator runs
+6. A region per generation. The nodes one run creates are released together when its creator runs
    again (spec §10.1, Generations), which is what regions are for: everything in a region is freed at
    once, in constant time [8]. Counting the references into each region keeps that safe when a member
    escapes, by deleting a region only once nothing points into it [9]. Leptos ties its signals' lives
@@ -75,7 +75,7 @@ Still unmeasured on many cores: the allocator (`alloc` row, `--features mimalloc
 
 ### Decide support without tracing
 
-7. **Counted support, traced only for cycles.** Most of the support graph is a DAG: parents to
+7. Counted support, traced only for cycles. Most of the support graph is a DAG: parents to
    children, creators to generations. A count per node of the supported nodes and anchors that reach it
    decides support for those by plain counting: a hub's drop decrements 2 000 counts and lets go of
    each node whose count reaches zero, with no lock, on as many threads as drop hubs. Only write cycles
@@ -86,11 +86,11 @@ Still unmeasured on many cores: the allocator (`alloc` row, `--features mimalloc
    components can be maintained as edges are added [13]. The hard part is the same one the sweep lock
    solves today: a count rising again while another thread lets go below it, which needs a model
    before code, as approach 1 of `locking.md` had.
-8. **Parallel sweeps.** If tracing stays, one large sweep can be shared out: parallel collectors split
+8. Parallel sweeps. If tracing stays, one large sweep can be shared out: parallel collectors split
    marking across threads with work-stealing queues, at 4 to 5.5 times on 8 processors [14]. Two sweeps
    over disjoint regions could run at once with per-node marks claimed by compare-and-swap, a sweep that
    meets another's mark merging into it or waiting.
-9. **Thread-local nodes.** Thread-local heaps collect objects no other thread can see without
+9. Thread-local nodes. Thread-local heaps collect objects no other thread can see without
    synchronising, and halved collection time for Java; a write barrier marks an object global when it
    escapes [15]. A node no other thread has touched could be swept under no shared lock. In Rust a handle
    can move between threads with no hook to see it, so this needs a barrier on every handle operation;
@@ -98,17 +98,17 @@ Still unmeasured on many cores: the allocator (`alloc` row, `--features mimalloc
 
 ### Create without a shared counter
 
-10. **Ids from logical clocks.** Each creation takes the next `NodeId` from one process-wide counter,
+10. Ids from logical clocks. Each creation takes the next `NodeId` from one process-wide counter,
     one cache line every creating thread writes (`counter` row). The only order ids must keep is
     parents before children (spec §5.1), and a child is always created after its parents. A Lamport
     clock gives exactly that without a shared counter: a thread's next id is one more than the largest
     of its own last id and its parents' ids, ties broken by thread [16]. Jane Street's Incremental orders
     by height instead, each node's height above that of every node it reads [17]. Either keeps the
     topological order; what else reads ids as a global creation order needs checking first.
-11. **Per-thread diagnostic counts.** Each site counts its live nodes for the growth warning (12) in one
+11. Per-thread diagnostic counts. Each site counts its live nodes for the growth warning (12) in one
     atomic, which every thread creating at that site writes; per-thread shards summed on read cost
     nothing to the warning.
-12. **Hot hubs.** Effects created on one shared hub each take its scheduling lock to subscribe
+12. Hot hubs. Effects created on one shared hub each take its scheduling lock to subscribe
     (`create-shared` row). Children a run creates could subscribe in one hold, as a batch.
 
 ## Compared
