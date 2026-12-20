@@ -1,0 +1,158 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Support edges beside parent ones: a child's and a creation's, a writer's to its targets, and the creation edges
+//! a creator lets go of, taken back under its lock (spec §10.1, §10.2).
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use crate::engine::graph::header::Header;
+
+use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+
+use crate::engine::graph::sched::{LetGo, SchedGuard};
+use crate::engine::lifetime::op::Operation;
+use crate::engine::lifetime::support::counts::{add, flags_of, settle_later};
+use crate::engine::lifetime::support::flags::{
+    ABOVE, ABOVE_DONE, BELOW, BELOW_DONE, BLOCKS, BY_CREATOR, LIVE, LOST_CREATOR,
+};
+use crate::engine::lifetime::support::marks::spread;
+use crate::engine::lifetime::support::rise::rise;
+
+/// Counts a new child's edge from `parent`, read under the parent's scheduling lock as the child
+/// subscribes (spec §11.4 step 7), and passes on the parent's mark.
+pub(crate) fn linked(child: &Header, parent: &Header) {
+    let flags: u32 = flags_of(parent);
+    if flags & LIVE != 0 {
+        add(&child.lifetime.edges, 1);
+    }
+    if flags & BLOCKS != 0 {
+        add(&child.lifetime.blocked, 1);
+    }
+    if flags & ABOVE != 0 {
+        child.lifetime.flags.fetch_or(ABOVE | ABOVE_DONE, Ordering::SeqCst);
+    }
+}
+
+/// Counts a new node's creation edge from `creator`, read under the creator's scheduling lock as the
+/// node joins its generation, and passes on the creator's mark.
+pub(crate) fn joined(node: &Header, creator: &Header) {
+    let flags: u32 = flags_of(creator);
+    if flags & LIVE != 0 {
+        node.lifetime.flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
+        add(&node.lifetime.edges, 1);
+    }
+    if flags & ABOVE != 0 {
+        node.lifetime.flags.fetch_or(ABOVE | ABOVE_DONE, Ordering::SeqCst);
+    }
+}
+
+/// Registers `node` as a writer of `targets`: the marks first, so a fall on the loop the new edges may
+/// close sees them, then the edges, counted under the writer's own lock (spec §10.1, §11.4 step 1).
+pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
+    let mut seen: Vec<NodeRef> = Vec::new();
+    spread(node, BELOW, BELOW_DONE, &mut seen);
+    for target in targets {
+        spread(target, ABOVE, ABOVE_DONE, &mut seen);
+    }
+    drop(seen);
+    let mut reached: Vec<NodeRef> = Vec::new();
+    {
+        let mut sched: SchedGuard<'_> = node.header().lock_sched();
+        sched.registered = true;
+        let live: bool = flags_of(node.header()) & LIVE != 0;
+        for target in targets {
+            target.header().lifetime.writers.lock().push(Arc::downgrade(node));
+            if live {
+                add(&target.header().lifetime.edges, 1);
+                reached.push(target.clone());
+            }
+        }
+    }
+    // The creation returns its handle once the targets, and what lags below them, are in line.
+    if !reached.is_empty() {
+        rise(&reached);
+    }
+}
+
+/// Takes back a writer's edges as it is freed: its targets lose its support.
+pub(crate) fn writer_freed(header: &Header, registered: bool) {
+    if !registered || flags_of(header) & LIVE == 0 {
+        return;
+    }
+    for target in header.targets.iter().filter_map(WeakNodeRef::upgrade) {
+        add(&target.header().lifetime.edges, -1);
+        crate::engine::lifetime::op::count_falls(1);
+        settle_later(target, true);
+    }
+}
+
+/// Marks `node` scoped: support and its run's generation let go of it, and only its own
+/// handles support it from now on (spec §10.2).
+pub(crate) fn scope(node: &NodeRef) {
+    let _op: Operation = crate::engine::lifetime::op::enter();
+    let header: &Header = node.header();
+    header.lifetime.scoped.store(true, Ordering::SeqCst);
+    let creator: Option<NodeRef> = header.lifetime.held_by.lock().take().and_then(|weak: WeakNodeRef| weak.upgrade());
+    let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
+        let mut sched: SchedGuard<'_> = creator.header().lock_sched();
+        let removed: Option<NodeRef> = sched.remove_creation(header.id);
+        if removed.is_some() {
+            creation_lost(header);
+        }
+        drop(sched);
+        removed
+    });
+    if released.is_some() {
+        lost_creator(header);
+    }
+    crate::engine::lifetime::op::defer_resume(node);
+    settle_later(node.clone(), true);
+    drop(released);
+    drop(creator);
+}
+
+/// Takes back the creation edges of the nodes `let_go` names in `list`, under their creator's lock (H1 of `Lifetimes.tla`).
+pub(crate) fn creations_lost(list: &[NodeRef], let_go: LetGo) {
+    for node in let_go.of(list) {
+        creation_lost(node.header());
+    }
+}
+
+/// Takes back the creation edge of a node its creator lets go of, under the creator's lock (H1 of `Lifetimes.tla`).
+pub(crate) fn creation_lost(header: &Header) {
+    if header.lifetime.flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0 {
+        add(&header.lifetime.edges, -1);
+        header.lifetime.flags.fetch_or(LOST_CREATOR, Ordering::SeqCst);
+    }
+}
+
+/// Whether a node its creator let go of lost a counted edge with it; true once, for the release to settle.
+pub(super) fn lost_creator(header: &Header) -> bool {
+    let lost: bool = header.lifetime.flags.fetch_and(!LOST_CREATOR, Ordering::SeqCst) & LOST_CREATOR != 0;
+    // A release that took no edge back under the creator's lock takes it back here.
+    let late: bool = header.lifetime.flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0;
+    if late {
+        add(&header.lifetime.edges, -1);
+    }
+    if lost || late {
+        crate::engine::lifetime::op::count_falls(1);
+    }
+    lost || late
+}
+
+/// Releases a run's generation: each member settles the creation edge it lost.
+pub(crate) fn release_generation(members: Vec<NodeRef>) {
+    if members.is_empty() {
+        return;
+    }
+    let _op: Operation = crate::engine::lifetime::op::enter();
+    for member in members {
+        *member.header().lifetime.held_by.lock() = None;
+        crate::engine::lifetime::op::defer_resume(&member);
+        if lost_creator(member.header()) {
+            settle_later(member, true);
+        }
+    }
+}

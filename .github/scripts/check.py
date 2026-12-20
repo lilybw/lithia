@@ -51,8 +51,8 @@ STEPS: list[Step] = [
     Step("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--features", "lithia-bench/counters",
                     "--locked", "--", "-D", "warnings"]),
     # `--all-targets` leaves out benches marked `bench = false`, which run only on request.
-    Step("clippy-scaling", ["cargo", "clippy", "-p", "lithia-bench", "--bench", "scaling", "--locked", "--",
-                            "-D", "warnings"]),
+    Step("clippy-scaling", ["cargo", "clippy", "-p", "lithia-bench", "--bench", "scaling", "--bench", "cut_short",
+                            "--locked", "--", "-D", "warnings"]),
     # It leaves out the runner too, which requires `tokio-full`.
     Step("clippy-runner", ["cargo", "clippy", "-p", "lithia-bench", "--bin", "lithia-bench", "--features",
                            "tokio-full,counters", "--locked", "--", "-D", "warnings"]),

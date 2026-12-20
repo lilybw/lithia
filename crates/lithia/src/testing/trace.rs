@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use crate::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 
 /// A node's trace, kept under its scheduling lock and held weakly; allocated on first use, so a
 /// node that never creates or writes without an edge carries one pointer.

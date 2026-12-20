@@ -1,0 +1,455 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! A node's header: its identity, shape and the state every value type shares (spec §5).
+
+use std::any::TypeId;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use crate::engine::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex};
+use tokio::runtime::Handle;
+
+use crate::api::options::Shape;
+use crate::engine::graph::ids::{Atomic, NodeId, RunId, Stamp, WriterId};
+use crate::engine::graph::keyed::{Inputs, Key};
+use crate::engine::graph::lineage::Lineage;
+#[allow(unused_imports)]
+use crate::engine::graph::node::{ChangeSender, ChangeSeq, Children, NodeRef, Parents, WeakNodeRef};
+use crate::engine::graph::sched::{Sched, SchedGuard};
+use crate::engine::graph::scope::Scope;
+use crate::engine::graph::sub_nodes::{SubNodeRecord, SubNodeStamps};
+use crate::engine::lifetime::handles::SharedLease;
+use crate::{Failure, Site};
+
+/// Bits of a node's phase word; its `State` derives from it, and whether it holds an error (spec §5.3).
+pub(crate) mod phase {
+    /// A run is in flight and has produced no item yet.
+    pub(crate) const PENDING: u32 = 1;
+    /// The last run panicked, its parents failed the node, or its runtime shut down.
+    pub(crate) const FAILED: u32 = 2;
+    /// The node was disposed.
+    pub(crate) const GHOST: u32 = 4;
+    /// The node holds an error: its latest failure, until its next success (spec §3.4).
+    pub(crate) const ERRORED: u32 = 8;
+    /// Beside `PENDING`, and cleared with it: the node is told `Pending`, as it is from its creation until its first
+    /// item and once a poll leaves a run suspended; a synchronous run's passing `Pending` is never shown (spec §7.6).
+    pub(crate) const SHOWN_PENDING: u32 = 16;
+}
+
+/// What created the node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// `node!(value)`: written directly, no runs of its own.
+    Source,
+    /// `node!(async { … })`: a source fed by one async run.
+    AsyncSource,
+    /// `node!(|deps| …)`: runs a body on its parents.
+    Derived,
+}
+
+/// Type-independent part of a node.
+pub(crate) struct Header {
+    pub(crate) id: NodeId,
+    pub(crate) site: &'static Site,
+    pub(crate) creator: Option<NodeId>,
+    pub(crate) kind: Kind,
+    /// Whether the value type is `()`: the node is an effect.
+    pub(crate) is_unit: bool,
+    /// The value type, for reclaiming a keyed node.
+    pub(crate) value_type: TypeId,
+    /// The options that shape its behaviour; part of a keyed node's identity.
+    pub(crate) shape: Shape,
+    pub(crate) version: Atomic<Stamp>,
+    pub(crate) phase: AtomicU32,
+    /// Its latest failure, held until its next success, whatever its state; changed only under its lock, with
+    /// the `ERRORED` bit (spec §3.4).
+    pub(crate) error: ArcCell<Failure>,
+    /// Id of the current run; stale items are discarded.
+    pub(crate) runs: Atomic<RunId>,
+    /// The run id an async source block may run under; a write or a new block moves `runs` past it.
+    pub(crate) block_run: Atomic<RunId>,
+    /// Serializes writers; never poisons.
+    pub(crate) write: Mutex<()>,
+    /// The node's scheduling lock (spec §11.4 step 1).
+    pub(crate) sched: Mutex<Sched>,
+    /// Strong references to the parents; taken on disposal.
+    pub(crate) parents: Mutex<Option<Parents>>,
+    /// Parent ids, sorted; a parent's index is its position here.
+    pub(crate) parent_ids: Box<[NodeId]>,
+    /// Its change stamps, `version` the newest of them, and its state and error stamps, which the children reading
+    /// some of them share (spec §7.6).
+    pub(crate) stamps: Arc<crate::engine::graph::sub_nodes::SubNodeStamps>,
+    /// The stamps it reads of its parents and a host-node's outputs, if it has either (spec §3.7, §7.6).
+    pub(crate) sub_nodes: Option<Box<crate::engine::graph::sub_nodes::SubNodeRecord>>,
+    /// Nodes this node's body may write.
+    pub(crate) targets: Box<[WeakNodeRef]>,
+    /// The identity it writes under in writer sets: its id, or for a node created in a run, its
+    /// lineage, which the same creation in the creator's next run shares (spec §7.4).
+    pub(crate) writer: WriterId,
+    /// For a node created in a run, its lineage, which `writer` names.
+    pub(crate) lineage: Option<Arc<Lineage>>,
+    pub(crate) runtime: Option<Handle>,
+    /// Whether its body is synchronous, so its runs may take the fast path (spec §11.4, step 4).
+    pub(crate) sync_body: bool,
+    /// Whether its runs proved heavy on the fast path, so a step spreads them at once (spec §11.4, step 4).
+    pub(crate) heavy: crate::engine::exec::fast_path::Heavy,
+    pub(crate) scope: Arc<Scope>,
+    /// The `changes()` channel, made by the first stream.
+    pub(crate) changes: Mutex<Option<ChangeSender>>,
+    /// Set once a change stream exists, so a change on a node without one takes no lock.
+    pub(crate) streamed: AtomicBool,
+    /// How long it lives: anchors, support, its generation and lease (spec §10.1).
+    pub(crate) lifetime: Lifetime,
+    /// A keyed node's key and inputs (spec §10.1, Keyed nodes).
+    pub(crate) keyed: KeyedState,
+    /// What its diagnostics track (spec §12).
+    pub(crate) diag: crate::engine::diag::DiagState,
+    /// Where its chain of single parents begins; fixed, as its parents are.
+    pub(crate) chain_root: ChainRoot,
+}
+
+/// Where a node's chain of single parents begins: a write there may go unframed (spec §7.2, Framing).
+pub(crate) enum ChainRoot {
+    /// It has no parents.
+    Own,
+    /// Its one parent's chain begins at this node.
+    Of(WeakNodeRef),
+    /// It has two parents or `batches: WHOLE`: no unframed write reaches it.
+    Joined,
+}
+
+impl ChainRoot {
+    /// The chain root of a node with `parents`, sorted and distinct.
+    pub(crate) fn of(parents: &[NodeRef], whole: bool) -> ChainRoot {
+        match parents {
+            [] => ChainRoot::Own,
+            [parent] if !whole => match &parent.header().chain_root {
+                ChainRoot::Own => ChainRoot::Of(Arc::downgrade(parent)),
+                ChainRoot::Of(root) => ChainRoot::Of(root.clone()),
+                ChainRoot::Joined => ChainRoot::Joined,
+            },
+            _ => ChainRoot::Joined,
+        }
+    }
+}
+
+/// The node `node`'s chain begins at, if one does and it is alive.
+pub(crate) fn chain_root(node: &NodeRef) -> Option<NodeRef> {
+    match &node.header().chain_root {
+        ChainRoot::Own => Some(node.clone()),
+        ChainRoot::Of(root) => root.upgrade(),
+        ChainRoot::Joined => None,
+    }
+}
+
+/// Whether an unframed write may still be on its way to `node`: its chain root holds a wave whose
+/// epoch has not settled. Framed, the write would show as `node`'s entry (spec §7.2, Framing).
+pub(crate) fn wave_under_way(node: &NodeRef) -> bool {
+    // The wave's epoch keeps a token open from the write's delivery until the last release it
+    // causes has opened its child's entry (spec §11.4 step 6), so no part of the write is missed.
+    chain_root(node).is_some_and(|root: NodeRef| {
+        root.header()
+            .lock_sched()
+            .waves
+            .iter()
+            .any(|wave: &crate::engine::graph::sched::waves::Wave| wave.under_way().is_some())
+    })
+}
+
+/// What decides how long a node lives (spec §10.1).
+pub(crate) struct Lifetime {
+    /// Whether the node still counts towards its scope's live nodes.
+    pub(crate) counted: AtomicBool,
+    /// Outside handles that anchor the node.
+    pub(crate) anchors: AtomicUsize,
+    /// Handles that bodies captured; readers for the unread-memo warning.
+    pub(crate) captured: AtomicUsize,
+    /// Self-reference while support holds the node.
+    pub(crate) support: Mutex<Option<NodeRef>>,
+    /// Support edges into the node from supported nodes, as a signed count (spec §10.1).
+    pub(crate) edges: AtomicU64,
+    /// Parents that block the node: scoped or blocked, with no outside handle (spec §10.2); signed.
+    pub(crate) blocked: AtomicU64,
+    /// `crate::engine::lifetime::support::flags`: whether it is supported and blocks, and its loop marks.
+    pub(crate) flags: AtomicU32,
+    /// The trial that has claimed the node, for an increment to flag; a leaf lock (spec §10.1).
+    pub(crate) trial: Mutex<Option<Arc<crate::engine::lifetime::support::trial::Trial>>>,
+    /// Set by `.scoped()`: only the node's own handles support it.
+    pub(crate) scoped: AtomicBool,
+    /// Whether support holds the node while an anchor reaches it: a top-level node with parents.
+    pub(crate) supportable: bool,
+    /// The node whose run's generation holds this node.
+    pub(crate) held_by: Mutex<Option<WeakNodeRef>>,
+    /// Nodes whose bodies may write this node.
+    pub(crate) writers: Mutex<Vec<WeakNodeRef>>,
+    /// The lease of an async source block's `move` captures, ended once the block stops for good.
+    pub(crate) lease: Mutex<Option<SharedLease>>,
+}
+
+/// A keyed node's identity beyond its shape, and the state its creator decides it by.
+pub(crate) struct KeyedState {
+    /// The `key` option's value; set at creation, never changed.
+    pub(crate) key: Option<Key>,
+    /// What a keyed node's body last captured, to compare a reclaiming creation against.
+    pub(crate) inputs: Mutex<Option<Inputs>>,
+    /// A node its creator has yet to finish deciding: being let go of, in the holdover, or being
+    /// reclaimed until its refresh is done (spec §7.2, Creator order).
+    pub(crate) undecided: AtomicBool,
+    /// A crate named what it reads of each parent, which a keyed lookup does not compare (spec §7.6, Access).
+    pub(crate) reads_given: bool,
+}
+
+/// What a new node's header is made from; the rest of it starts as every node's does (spec §5).
+pub(crate) struct HeaderInit {
+    pub(crate) id: NodeId,
+    pub(crate) site: &'static Site,
+    pub(crate) creator: Option<NodeId>,
+    pub(crate) kind: Kind,
+    pub(crate) is_unit: bool,
+    pub(crate) value_type: TypeId,
+    pub(crate) shape: Shape,
+    pub(crate) stamps: Arc<SubNodeStamps>,
+    pub(crate) sub_nodes: Option<Box<SubNodeRecord>>,
+    pub(crate) parents: Parents,
+    pub(crate) parent_ids: Box<[NodeId]>,
+    pub(crate) targets: Box<[WeakNodeRef]>,
+    pub(crate) writer: WriterId,
+    pub(crate) lineage: Option<Arc<Lineage>>,
+    pub(crate) runtime: Option<Handle>,
+    pub(crate) sync_body: bool,
+    pub(crate) scope: Arc<Scope>,
+    /// Its support flags to start with.
+    pub(crate) flags: u32,
+    pub(crate) supportable: bool,
+    /// The lease of an async source block's `move` captures.
+    pub(crate) lease: Option<SharedLease>,
+    pub(crate) key: Option<Key>,
+    pub(crate) inputs: Option<Inputs>,
+    pub(crate) reads_given: bool,
+    pub(crate) warn_first_run: bool,
+    pub(crate) chain_root: ChainRoot,
+}
+
+impl Header {
+    /// A new node's header: pending unless it is a plain source, anchored once by the handle its creation returns.
+    #[inline]
+    pub(crate) fn new(init: HeaderInit) -> Header {
+        let HeaderInit {
+            id,
+            site,
+            creator,
+            kind,
+            is_unit,
+            value_type,
+            shape,
+            stamps,
+            sub_nodes,
+            parents,
+            parent_ids,
+            targets,
+            writer,
+            lineage,
+            runtime,
+            sync_body,
+            scope,
+            flags,
+            supportable,
+            lease,
+            key,
+            inputs,
+            reads_given,
+            warn_first_run,
+            chain_root,
+        }: HeaderInit = init;
+        let pending: bool = kind != Kind::Source;
+        let first_run: RunId = if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE };
+        Header {
+            id,
+            site,
+            creator,
+            kind,
+            is_unit,
+            value_type,
+            shape,
+            version: Atomic::new(Stamp::NONE),
+            stamps,
+            sub_nodes,
+            phase: AtomicU32::new(if pending { phase::PENDING | phase::SHOWN_PENDING } else { 0 }),
+            error: ArcCell::new(None),
+            runs: Atomic::new(first_run),
+            block_run: Atomic::new(first_run),
+            write: Mutex::new(()),
+            sched: Mutex::new(Sched::new(pending)),
+            parents: Mutex::new(Some(parents)),
+            parent_ids,
+            targets,
+            writer,
+            lineage,
+            runtime,
+            sync_body,
+            heavy: Default::default(),
+            scope,
+            changes: Mutex::new(None),
+            streamed: AtomicBool::new(false),
+            lifetime: Lifetime {
+                counted: AtomicBool::new(true),
+                anchors: AtomicUsize::new(1),
+                captured: AtomicUsize::new(0),
+                support: Mutex::new(None),
+                edges: AtomicU64::new(0),
+                blocked: AtomicU64::new(0),
+                flags: AtomicU32::new(flags),
+                trial: Mutex::new(None),
+                scoped: AtomicBool::new(false),
+                supportable,
+                held_by: Mutex::new(None),
+                writers: Mutex::new(Vec::new()),
+                lease: Mutex::new(lease),
+            },
+            keyed: KeyedState { key, inputs: Mutex::new(inputs), undecided: AtomicBool::new(false), reads_given },
+            diag: crate::engine::diag::DiagState::new(warn_first_run),
+            chain_root,
+        }
+    }
+}
+
+impl Header {
+    pub(crate) fn phase(&self) -> u32 {
+        self.phase.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn is_ghost(&self) -> bool {
+        self.phase() & phase::GHOST != 0
+    }
+
+    /// Sets `set` and clears `clear` in one step, so no reader sees a phase between the two.
+    pub(crate) fn transition(&self, set: u32, clear: u32) {
+        let update = |bits: u32| Some((bits | set) & !clear);
+        let _ = self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, update);
+    }
+
+    pub(crate) fn clear_bits(&self, bits: u32) {
+        self.phase.fetch_and(!bits, Ordering::SeqCst);
+    }
+
+    /// The node's error: its latest failure, until its next success, whatever its state (spec §3.4).
+    pub(crate) fn error(&self) -> Option<Arc<Failure>> {
+        if self.phase() & phase::ERRORED == 0 {
+            return None;
+        }
+        // A success clearing it between the bit and the record leaves none, as the bit would say.
+        self.error.load_full()
+    }
+
+    /// Enters `Pending` for a starting run and leaves `Failed` in one step; the error stays until the run
+    /// succeeds (spec §3.4).
+    pub(crate) fn begin_run(&self) {
+        self.transition(phase::PENDING, phase::FAILED);
+    }
+
+    /// Shows the `Pending` of a run whose poll left it suspended or between items, if it is still pending (spec §7.6).
+    pub(crate) fn show_pending(&self) {
+        let show = |bits: u32| (bits & phase::PENDING != 0).then_some(bits | phase::SHOWN_PENDING);
+        let _ = self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, show);
+    }
+
+    /// Clears `bits` for a success, an item, a run's end or a write, and the error with them unless the node
+    /// stays failed (spec §3.4).
+    pub(crate) fn succeed(&self, bits: u32) {
+        // A `Pending` cleared is no longer shown.
+        let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::SHOWN_PENDING } else { bits };
+        let was: u32 = self.phase();
+        // No error to clear, and a failure, which comes with one, is not cleared here: the bits alone.
+        if was & phase::ERRORED == 0 && bits & phase::FAILED == 0 {
+            if was & bits != 0 {
+                self.clear_bits(bits);
+            }
+            return;
+        }
+        // Under the record's lock, so a failure landing meanwhile keeps its record and its bit together.
+        self.error.update(|record: &mut Option<Arc<Failure>>| {
+            let update = |was: u32| -> Option<u32> {
+                let now: u32 = was & !bits;
+                Some(if now & phase::FAILED == 0 { now & !phase::ERRORED } else { now })
+            };
+            let now: u32 = match self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, update) {
+                Ok(was) | Err(was) => update(was).unwrap_or(was),
+            };
+            if now & phase::ERRORED == 0 {
+                *record = None;
+            }
+        });
+    }
+
+    /// The lineage its runs' creations descend from: its own, or one under its id for a top-level node.
+    pub(crate) fn lineage_root(&self) -> Arc<Lineage> {
+        if let Some(lineage) = &self.lineage {
+            return lineage.clone();
+        }
+        let mut guard: SchedGuard<'_> = self.lock_sched();
+        guard.root_lineage.get_or_insert_with(|| Lineage::root(self.writer)).clone()
+    }
+
+    /// Takes the node's scheduling lock (spec §11.4, step 1).
+    pub(crate) fn lock_sched(&self) -> SchedGuard<'_> {
+        SchedGuard::new(self.sched.lock())
+    }
+
+    /// Records a failure as the node's error and enters `Failed`.
+    pub(crate) fn fail(&self, failure: Failure) {
+        let failure: Arc<Failure> = Arc::new(failure);
+        // The record and its bit change together, under the record's lock (spec §3.4).
+        let previous: Option<Arc<Failure>> = self.error.update(|record: &mut Option<Arc<Failure>>| {
+            self.transition(phase::FAILED | phase::ERRORED, phase::PENDING | phase::SHOWN_PENDING);
+            record.replace(failure)
+        });
+        drop(previous);
+    }
+
+    /// Its outputs, empty unless it is a host-node (spec §3.7, §7.6).
+    #[inline]
+    pub(crate) fn outputs(&self) -> &[std::sync::Arc<dyn crate::engine::graph::outputs::AnyOutput>] {
+        match self.sub_nodes.as_deref() {
+            Some(sub_nodes) => &sub_nodes.outputs,
+            None => &[],
+        }
+    }
+
+    /// Its version, or the newest stamp its state or error took if that is newer: what a release of every change
+    /// it told carries (spec §7.6).
+    pub(crate) fn changed_or_told(&self) -> Stamp {
+        self.version.load(Ordering::SeqCst).max(self.stamps.told_stamp())
+    }
+
+    /// Index of `parent` in this node's parent list.
+    pub(crate) fn parent_index(&self, parent: NodeId) -> Option<usize> {
+        self.parent_ids.binary_search(&parent).ok()
+    }
+
+    /// Strong references to the live children, pruning freed ones.
+    pub(crate) fn subscribers(&self) -> Children {
+        let children: Children = self.lock_sched().children();
+        children
+    }
+
+    /// Removes a freed or disposed child from the subscriber list; whether it was the last one.
+    pub(crate) fn unsubscribe(&self, child: NodeId) -> bool {
+        let mut guard: SchedGuard<'_> = self.lock_sched();
+        guard.subscribers.remove(child) && guard.subscribers.is_empty()
+    }
+
+    /// Notifies `changes()` streams of a new value.
+    pub(crate) fn notify_changes(&self) {
+        // A stream sets this, then fences, then reads the value; a write takes the cell (a word's count by
+        // a SeqCst exchange, any other value's lock) before this SeqCst load. Either that read sees the
+        // change or this load sees the stream: a word is read without a lock, so release and acquire alone
+        // would let both miss.
+        if !self.streamed.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(sender) = self.changes.lock().as_ref() {
+            sender.send_modify(|seq: &mut ChangeSeq| *seq = seq.wrapping_add(1));
+        }
+    }
+}

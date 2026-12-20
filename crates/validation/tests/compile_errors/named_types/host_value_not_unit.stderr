@@ -10,7 +10,7 @@ error[E0277]: a named sub-graph's host-node holds `()` unless its type is writte
    = help: the trait `lithia::__private::UnitHost` is not implemented for `u32`
    = note: write the host-node's type after its parameters, as `|n|: u32 (a, b) { … }`, or end the body with `;`
 note: required by a bound in `lithia::__private::unit_host`
-  --> $WORKSPACE/crates/lithia/src/named.rs
+  --> $WORKSPACE/crates/lithia/src/expand/named.rs
    |
    | pub fn unit_host<T: UnitHost>(_: T) {}
    |                     ^^^^^^^^ required by this bound in `unit_host`

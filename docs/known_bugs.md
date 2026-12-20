@@ -84,17 +84,17 @@ None.
   A third, `delete !` in `end_poll`, sends a first poll's end through `after_poll` and `finalize` instead of
   `end_first_poll`, which does both in one lock section and stands aside for any run they must treat otherwise; no
   test tells the two routes apart, and their equivalence rests on reading the code, so it stays listed here.
-- The rc.3 review of `lifetime/support.rs` leaves three mutants alive in `attempt`: the test of `BLOCKS` that gives
+- The rc.3 review of support leaves three mutants alive in `attempt` (`lifetime/support/trial.rs`): the test of `BLOCKS` that gives
   `apply` the blocking a trial's let-go keeps (`!=` to `==`, `&` to `|` and to `^`). A wrong value there changes
   the let-go member's mark and its children's blocked counts only until `release` settles every claimed node
   from its counts, which no test reads between the two.
-- The rc.3 review of the first 250 lines of `lifetime/support.rs` leaves six mutants alive, which no test tells
-  apart. A walk's memory of the nodes it visited (`Seen::insert`, `<` against `==`, `>` and `<=`) keeps them in an
+- The rc.3 review of the first 250 lines of support leaves six mutants alive, now in `lifetime/support/rise.rs`,
+  which no test tells apart. A walk's memory of the nodes it visited (`Seen::insert`, `<` against `==`, `>` and `<=`) keeps them in an
   inline list or a set, and both find a node already visited. The count of anchors a rise from zero starts with
   (`count | RISING` against `count ^ RISING`) differs only for a count of the top bit. The two in `rise_walk`'s
   test of a node's flags (`&&` to `||`, and `|` to `&` in the mask `LIVE | CLAIMED`) differ only for a node a
   trial has claimed that lags its counts, which exists only while another thread's trial runs.
-- `lifetime/support.rs`, `settle_later`: `delete !` in `if !candidates.is_empty()` (line 364) survives. The branch is the
+- `lifetime/support/counts.rs`, `settle_later`: `delete !` in `if !candidates.is_empty()` survives. The branch is the
   one for a thread whose operation state has already been destroyed (a thread shutting down), where the settling runs
   inline instead of in the operation. With the `!` gone, it asks `trials` for nothing and leaves the candidates of a
   fall untried. No test runs code at that point of a thread's teardown.

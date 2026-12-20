@@ -39,25 +39,28 @@ Each is a move or a split, with no change to what the code does.
    node's tokens, cancels its run, hands its value, body, comparator, key and inputs to the drop
    threads, and tells support. All of it is lifetime work, while `lifetime/teardown.rs` holds only
    `detach`, the part freeing shares with disposal. Moving the body into `lifetime::teardown::free`
-   would leave `graph/node.rs` the record alone, as its description says.
+   would leave `graph/node.rs` the record alone, as its description says. Done in 1.0.0-rc.4: `Node`'s
+   `Drop` is `engine/lifetime/teardown.rs`'s.
 2. Keyed reclaiming is split across two files. `expand/create.rs` holds `refresh`,
    `keep_lineage` and `same_targets`, which only keyed reclaiming uses, beside creation proper.
-   They belong in `expand/keyed.rs`, which holds the rest of it.
+   They belong in `expand/keyed.rs`, which holds the rest of it. Done in 1.0.0-rc.4, apart from expand/: what the
+   graph stores of keyed nodes is `engine/graph/keyed.rs`, the lookup and refresh `engine/protocol/reclaim.rs`.
 3. `context.rs` does three jobs. It finds the current frame and scope, guards closures that may
    not write (`ClosureGuard`, `ClosureCreations`), and records a batch's writes, creations, reruns
    and deferred functions (`record_*`). The batch recording belongs beside `protocol/deliver.rs`,
    which consumes the batch, and the closure guards beside the comparators and update closures they
-   guard.
+   guard. Done in 1.0.0-rc.4: batch recording is `engine/protocol/batch.rs`; `context.rs` keeps frames and guards.
 4. Scopes have no module. `Scope` is defined in `graph/epoch.rs` with epochs and tokens, found in
    `context.rs`, counted in `expand/create.rs` and `lifetime/teardown.rs`, and waited on by
-   `testing/settled.rs`. A `graph/scope.rs` would gather the type and its lookup.
+   `testing/settled.rs`. A `graph/scope.rs` would gather the type and its lookup. Done in 1.0.0-rc.4
+   (`engine/graph/scope.rs`).
 5. Two thread facilities. `exec/spawn.rs` keeps a defer thread, a single-threaded runtime for
    deferred functions fired outside any runtime; `lifetime/drops.rs` keeps the drop threads and their
    watcher. Both are lithia's own threads, started on first use and kept for good. One background
    module could own both, with one place for their names, start-up failures and tests.
 6. Two `task.rs` files. `task.rs` holds `lithia::spawn`'s `JoinHandle`; `run/task.rs` holds the
    tasks that root their own scope. Renaming the second `run/scoped.rs` would match what it holds and
-   its function `scoped`.
+   its function `scoped`. Done in 1.0.0-rc.4 otherwise: both are `api/task.rs`.
 7. `captures.rs` (1 224 lines). One `impl Captures` block runs from line 123 to 800: the syntax
    visitor for free identifiers, the token-level reading of macros it cannot parse (`select!`, format
    strings), and the field-path rules. Then come the nested-macro helpers and the renaming of `self`.

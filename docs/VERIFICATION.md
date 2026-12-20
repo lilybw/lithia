@@ -56,7 +56,7 @@ each still fails its own model.
 ## Loom
 
 Built with `RUSTFLAGS="--cfg lithia_loom"`, the engine swaps its mutexes, atomics, thread-locals, value
-cells and version clock for loom's (`crates/lithia/src/sync.rs`) and runs bodies on a small model
+cells and version clock for loom's (`crates/lithia/src/engine/sync.rs`) and runs bodies on a small model
 executor instead of tokio. The cfg is not called `loom` because tokio reacts to that name. Each model
 runs the real engine: the main thread delivers batches and polls runs, worker threads poll runs beside
 it, and the model checks the final values once everything settles. Lifetime models also check each

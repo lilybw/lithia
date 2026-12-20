@@ -9,47 +9,28 @@
 mod access;
 include!("access/generated.rs");
 mod api;
-mod changes;
-mod context;
-mod diag;
-mod exec;
+mod engine;
 mod expand;
-mod graph;
-mod handles;
-mod lifetime;
-mod named;
-mod node_of;
-mod options;
-mod place;
-mod protocol;
-mod readers;
-mod reference;
-mod run;
-mod site;
-mod state;
-mod sub_graph;
-mod subtles;
-mod sync;
-mod task;
 mod testing;
-mod value;
-mod word;
 
-pub use api::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, try_reflow};
-pub use changes::Changes;
-pub use graph::ids::NodeId;
-pub use handles::{Accessor, DerivedNode, Dispose, Readable, Reflow, Setter, SourceNode, Writable};
+// Option modules keep a crate path of their own, which lita's access surface names (spec §7.6).
+use api::options;
+
+pub use api::free::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, try_reflow};
+pub use api::handle::changes::Changes;
+pub use api::handle::node_of::NodeOf;
+pub use api::handle::readers::{ErrorReader, StateReader};
+pub use api::handle::reference::Ref;
+pub use api::handle::{Accessor, DerivedNode, Dispose, Readable, Reflow, Setter, SourceNode, Writable};
+pub use api::site::Site;
+pub use api::state::{Failure, Ghosted, Rejected, State};
+pub use api::sub_graph::named::Views;
+pub use api::sub_graph::{Generated, SubGraph, Unsettable};
+pub use api::task::{JoinError, JoinHandle};
+pub use api::value::NodeValue;
+pub use engine::graph::ids::NodeId;
 pub use lithia_macro::{main, node, test, types};
-pub use named::Views;
-pub use node_of::NodeOf;
 pub use options::{batches, disposed, resilience};
-pub use readers::{ErrorReader, StateReader};
-pub use reference::Ref;
-pub use site::Site;
-pub use state::{Failure, Ghosted, Rejected, State};
-pub use sub_graph::{Generated, SubGraph, Unsettable};
-pub use task::{JoinError, JoinHandle};
-pub use value::NodeValue;
 
 /// `emit` writes a host-node's outputs, and works only inside the body of a `node!` that
 /// declares them; written anywhere else, this macro says so.
@@ -70,45 +51,7 @@ pub mod test {
 /// Items used by the macro expansions; not part of the public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
-    pub use crate::expand::create::{
-        derived, derived_async, derived_gen, move_dep, node_ref, output, source, source_async, source_gen,
-    };
-    pub use crate::expand::entry::{StartPaused, TestUtil, entry, entry_test};
-    pub use crate::expand::hosts::{
-        derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,
-    };
-    pub use crate::expand::keyed::{
-        HandleId, Inputs, KeyRef, KeyValue, NodeKey, Probe, ProbeViaArc, ProbeViaEq, ProbeViaHandle, ProbeViaOpaque,
-        Probed, Reclaim, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
-    };
-    pub use crate::expand::made::{
-        AsNode, Await, Call, CallAwait, GivenInit, GivenOptions, Holds, HoldsViaOther, HoldsViaSame, InitFor,
-        KeyedSource, Made, Named, NoInit, NoInitGiven, NoNodeOptions, NoOptions, NodeMade, SourceViaAwait,
-        SourceViaCall, SourceViaCallAwait, SourceViaNode, SourceViaValue, Value, Valued, source_made,
-    };
-    pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny, OutputDefault};
-    pub use crate::graph::NODE_ALLOCATIONS;
-    pub use crate::graph::ids::NodeId;
-    pub use crate::graph::outputs::{Out, OutputDecl, emit, output_decl};
-    pub use crate::handles::NodeHandle;
-    pub use crate::handles::sealed::Sealed;
-    pub use crate::named::{UnitHost, Untyped, read_only_clone, unit_host};
-    pub use crate::node_of::{HasNode, Leaf};
-    pub use crate::options::{
-        EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, layer, no_implicit,
-    };
-    pub use crate::run::{TaskFuture, YieldItem, Yielder};
-    pub use crate::site::{SiteCounter, fn_path};
-    pub use crate::sub_graph::{OwnedHandle, SubNodes, SubViews, View, field_of, owned, sub_graph, typed_field};
-    pub use crate::subtles::{SubtleHandle, SubtleRole, SubtleVisitor, Subtles};
-    pub use tokio;
-
-    /// Executor and harness for loom models; only under `--cfg lithia_loom`.
-    #[cfg(lithia_loom)]
-    pub mod model {
-        pub use crate::exec::model::{ModelScope, WordModel, quiet, reset, run_one, work_until};
-    }
+    pub use crate::expand::exports::*;
 }
 
 /// A sub-graph in a standalone doctest, compiled from no file of the call's: its name falls back to `NodeL…`.
