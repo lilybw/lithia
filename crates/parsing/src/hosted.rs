@@ -26,9 +26,16 @@ const NODE_ITSELF: &str = "a handle's `node` is the node itself: depend on the h
 /// The message for a visibility on what is no field or output: a dependency or an option.
 pub const NO_VISIBILITY: &str = "only fields and outputs take a visibility";
 
-/// The message for a field or an output named `node`, which every handle reserves for its node (spec §3.3).
-pub const RESERVED: &str = "`node` is reserved: a handle's `node` is the node itself, read as `x.node.state()` and \
-                            `x.node.error()`; give this sub-node another name";
+/// The message for a field or an output named `node`, which every handle reserves for its node (spec §3.3, §4.6);
+/// `what` is `"field"` or `"output"`. `reserved_name("field")` ends "rename this field".
+pub fn reserved_name(what: &str) -> String {
+    format!("lithia reserves `node` for access to a node's state, error and value: rename this {what}")
+}
+
+/// An error at `name` if it is `node` or `r#node`, which `what`, a field or an output, may not be named.
+fn refuse_reserved(name: &Ident, what: &str) -> Option<syn::Error> {
+    (name.unraw() == "node").then(|| syn::Error::new_spanned(name, reserved_name(what)))
+}
 
 /// The message for a type on a dependency on an output, `|b.c: T|`.
 const TYPED_PATH: &str = "a dependency on an output takes no type; it has the output's";
@@ -362,12 +369,18 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
             return Err(syn::Error::new_spanned(&name, struct_literal(host.is_some())));
         }
         let name: Ident = input.parse()?;
+        if let Some(error) = refuse_reserved(&name, "output") {
+            return Err(error);
+        }
         outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
     } else if bare && single_output_ahead(input) {
         // `|x| pub name: Type { … }`: a visibility or a type makes it an output, as no expression starts so.
         let vis: Visibility = input.parse()?;
         let name: Ident = input.parse()?;
+        if let Some(error) = refuse_reserved(&name, "output") {
+            return Err(error);
+        }
         let ty: Option<Type> = output_type(input)?;
         outputs = Some(vec![OutputSpec::named(vis, name, ty)]);
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
@@ -476,8 +489,8 @@ pub(super) fn parse_outputs(content: ParseStream<'_>, in_source: bool) -> syn::R
         };
         // `r#high` and `high` are one name, as a struct's fields are.
         let plain: Ident = name.unraw();
-        if plain == "node" {
-            combine(&mut errors, syn::Error::new_spanned(&name, RESERVED));
+        if let Some(error) = refuse_reserved(&name, "output") {
+            combine(&mut errors, error);
         } else if !names.insert(plain.to_string()) {
             combine(&mut errors, syn::Error::new_spanned(&name, format!("output `{plain}` is named twice")));
         }
@@ -595,8 +608,8 @@ pub(super) fn parse_fields(input: ParseStream<'_>) -> syn::Result<Vec<FieldSpec>
         let ty: Option<Type> = field_type(input)?;
         let form: TokenStream = parse_field_form(input)?;
         let plain: Ident = name.unraw();
-        if plain == "node" {
-            combine(&mut errors, syn::Error::new_spanned(&name, RESERVED));
+        if let Some(error) = refuse_reserved(&name, "field") {
+            combine(&mut errors, error);
         } else if !names.insert(plain.to_string()) {
             combine(&mut errors, syn::Error::new_spanned(&name, format!("field `{plain}` is named twice")));
         }

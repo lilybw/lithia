@@ -1023,6 +1023,72 @@ MUTATIONS: list[Mutation] = [
         "macro", "an_unlabelled_derive_no_handle_can_have_is_refused_and_put_on_the_values",
     ),
     Mutation(
+        "N73", "A raw `r#node` compared as written, so a field or an output of that name hides every handle's `node`",
+        "crates/parsing/src/hosted.rs",
+        '    (name.unraw() == "node").then(|| syn::Error::new_spanned(name, reserved_name(what)))\n',
+        '    (*name == "node").then(|| syn::Error::new_spanned(name, reserved_name(what)))\n',
+        "parsing", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
+    ),
+    Mutation(
+        "N74", "A host-node's one output named `node`, written without parentheses, let through",
+        "crates/parsing/src/hosted.rs",
+        "        if let Some(error) = refuse_reserved(&name, \"output\") {\n            return Err(error);\n        }\n"
+        "        outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);\n",
+        "        outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);\n",
+        "parsing", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
+    ),
+    Mutation(
+        "N75", "A named type's field refused for a sub-node named `node` taken for a source node, whose type it then asks",
+        "crates/parsing/src/layout.rs",
+        "        Err(error) if names_node(&error) => return Role::Graph(form.clone()),\n",
+        "        Err(error) if names_node(&error) => return Role::Source,\n",
+        "parsing", "a_named_types_field_refused_for_a_sub_node_named_node_is_a_sub_graph_still",
+    ),
+    Mutation(
+        "N76", "A sub-graph's `node.scoped()` marking nothing, so its host-node outlives its last handle",
+        "crates/lithia/src/node_of.rs",
+        "        self.inner.__lithia_scope();\n",
+        "        let _ = &self.inner;\n",
+        "edge", "a_node_scopes_in_place_and_a_plain_handle_keeps_its_own_methods_beside_its_nodes",
+    ),
+    Mutation(
+        "N77", "A node's `modify` publishing its value unchanged, the copy it handed `f` dropped",
+        "crates/lithia/src/node_of.rs",
+        "    f(&mut copy);\n",
+        "    f(&mut copy.clone());\n",
+        "edge", "a_sub_graphs_node_has_everything_about_its_host_node",
+    ),
+    Mutation(
+        "N78", "A named type's own view given `set` beside its `node`, so a getter `set` of its trait is hidden",
+        "crates/macro/src/types.rs",
+        "    let sets: TokenStream = if host.writes() && !named_node {\n",
+        "    let sets: TokenStream = if host.writes() {\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N79", "A sub-graph's own `get` beside its `node`'s, so its namespace is no longer its sub-nodes' alone",
+        "crates/lithia/src/sub_graph.rs",
+        "    /// The host-node's handle and the sub-nodes, apart.\n",
+        "    /// The host-node's value, beside its `node`'s.\n"
+        "    pub fn get(&self) -> Ref<N::Value>\n    where\n        N: Readable,\n    {\n        self.node.inner.get()\n    }\n\n"
+        "    /// The host-node's handle and the sub-nodes, apart.\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N80", "A sub-graph's `node.subtles()` naming none of its sub-nodes",
+        "crates/lithia/src/node_of.rs",
+        "        T::SUBTLES\n",
+        "        &[]\n",
+        "edge", "a_sub_graphs_node_has_everything_about_its_host_node",
+    ),
+    Mutation(
+        "N81", "A capture's `node.try_get()`, `changes()`, `id()` or `subtles()` taken for a write, so its body gets a writer edge",
+        "crates/macro/src/captures.rs",
+        'const NODE_READS: &[&str] = &["get", "try_get", "changes", "site", "state", "error", "id", "subtles"];\n',
+        'const NODE_READS: &[&str] = &["get", "site", "state", "error"];\n',
+        "macro", "a_method_of_a_handles_node_is_a_use_of_the_handle",
+    ),
+    Mutation(
         "M1", "An optional dependency's attributes emitted without the `cfg_attr` of the features that build it",
         "crates/ecosystem/src/lib.rs",
         "        let feature: Option<String> = optional.then(|| enabling(key, features));\n",

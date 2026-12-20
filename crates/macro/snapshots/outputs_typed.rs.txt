@@ -83,7 +83,6 @@
     } impl < __lithia_T0 , __lithia_T1 > :: lithia :: Generated for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
         const NAME : & 'static str = "NodeL1C1" ;
         const PATH : & 'static str = :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) ;
-        const SITE : & 'static str = :: core :: concat ! (:: core :: file ! () , ":" , :: core :: line ! () , ":" , :: core :: column ! () ) ;
         const SUBTLES : & 'static [& 'static str ] = & ["low" , "high" ] ;
     } let __lithia_subs = __lithia_Subs {
         low : :: lithia :: __private :: derived_out (& __lithia_host , __lithia_out_0 ) , high : :: lithia :: __private :: derived_out (& __lithia_host , __lithia_out_1 ) ,

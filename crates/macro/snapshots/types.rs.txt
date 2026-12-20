@@ -33,7 +33,7 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__Size_Inner {
-        ///The host-node, the type's reserved sub-node: its site and its own value.
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__Size_Inner>,
         ///The sub-node `d`.
         pub(super) d: ::lithia::SourceNode<u8>,
@@ -44,7 +44,7 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__Size_InnerAccessor {
-        ///The host-node, the type's reserved sub-node: its site and its own value.
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__Size_InnerAccessor>,
         ///The sub-node `d`.
         pub(super) d: ::lithia::Accessor<u8>,
@@ -78,7 +78,7 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__Size {
-        ///The host-node, the type's reserved sub-node: its site and its own value.
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__Size>,
         ///The sub-node `w`.
         pub w: ::lithia::SourceNode<u32>,
@@ -91,7 +91,7 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__SizeAccessor {
-        ///The host-node, the type's reserved sub-node: its site and its own value.
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__SizeAccessor>,
         ///The sub-node `w`.
         pub w: ::lithia::Accessor<u32>,
@@ -137,7 +137,7 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__Label {
-        ///The host-node, the type's reserved sub-node: its site and its own value.
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__Label>,
         ///The sub-node `upper`.
         pub(super) upper: ::lithia::DerivedNode<String>,
@@ -148,7 +148,7 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__LabelAccessor {
-        ///The host-node, the type's reserved sub-node: its site and its own value.
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__LabelAccessor>,
         ///The sub-node `upper`.
         pub(super) upper: ::lithia::DerivedNode<String>,
@@ -180,7 +180,7 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct Pos {
-        ///The host-node, the type's reserved sub-node: its site and its own value.
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<Pos>,
         ///The sub-node `x`.
         pub x: ::lithia::SourceNode<u32>,
@@ -195,7 +195,7 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct PosAccessor {
-        ///The host-node, the type's reserved sub-node: its site and its own value.
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<PosAccessor>,
         ///The sub-node `x`.
         pub x: ::lithia::Accessor<u32>,
@@ -277,7 +277,7 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct Till {
-        ///The host-node, the type's reserved sub-node: its site and its own value.
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<Till>,
         ///The sub-node `coins`.
         pub coins: ::lithia::DerivedNode<u32>,
@@ -286,7 +286,7 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct TillAccessor {
-        ///The host-node, the type's reserved sub-node: its site and its own value.
+        ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<TillAccessor>,
         ///The sub-node `coins`.
         pub coins: ::lithia::DerivedNode<u32>,
@@ -360,7 +360,6 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_Inner {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "make@pos.size.inner"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["d"];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_Inner {
@@ -390,43 +389,6 @@ impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size_Inner {
 }
 #[allow(dead_code)]
 impl self::lithia_types::__lithia_Pos__Size_Inner {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::SourceNode<()> {
-        ::lithia::NodeOf::__lithia_inner(&self.node)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
-    }
-    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-    #[track_caller]
-    pub fn get(&self) -> ::lithia::Ref<()> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-    #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(
-        &self,
-    ) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// Stream of the host-node's own values from now on.
-    #[must_use = "a stream does nothing unless polled"]
-    pub fn changes(&self) -> ::lithia::Changes<()> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
     pub fn __lithia_capture_ro(&self) -> Self {
@@ -452,55 +414,6 @@ impl self::lithia_types::__lithia_Pos__Size_Inner {
     pub fn __lithia_field(&self) {
         ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
         ::lithia::__private::field_of(&self.d);
-    }
-    /// Lets the host-node live by its handles alone, its sub-nodes' included.
-    #[must_use = "a scoped node lives only while its handles do; bind this one"]
-    pub fn scoped(self) -> Self {
-        Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::SourceNode::scoped(self.node.__lithia_into()),
-            ),
-            ..self
-        }
-    }
-    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
-    #[track_caller]
-    pub fn set(&self, value: ()) {
-        ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
-    }
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-    #[track_caller]
-    pub fn try_set(
-        &self,
-        value: (),
-    ) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
-    }
-    /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
-    #[track_caller]
-    pub fn update(&self, f: impl ::core::ops::FnOnce(&()) -> ()) {
-        ::lithia::SourceNode::update(::lithia::NodeOf::__lithia_inner(&self.node), f);
-    }
-    /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
-    #[track_caller]
-    pub fn try_update(
-        &self,
-        f: impl ::core::ops::FnOnce(&()) -> (),
-    ) -> ::core::result::Result<(), ::lithia::Ghosted> {
-        ::lithia::SourceNode::try_update(::lithia::NodeOf::__lithia_inner(&self.node), f)
-    }
-    /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
-    #[track_caller]
-    pub fn modify(&self, f: impl ::core::ops::FnOnce(&mut ())) {
-        ::lithia::SourceNode::modify(::lithia::NodeOf::__lithia_inner(&self.node), f);
-    }
-    /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
-    #[track_caller]
-    pub fn try_modify(
-        &self,
-        f: impl ::core::ops::FnOnce(&mut ()),
-    ) -> ::core::result::Result<(), ::lithia::Ghosted> {
-        ::lithia::SourceNode::try_modify(::lithia::NodeOf::__lithia_inner(&self.node), f)
     }
     /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
@@ -591,15 +504,6 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__Size_In
         )
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__Size_Inner {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
 impl ::lithia::__private::View for self::lithia_types::__lithia_Pos__Size_Inner {
     type Accessor = self::lithia_types::__lithia_Pos__Size_InnerAccessor;
     type Setter = self::lithia_types::__lithia_Pos__Size_InnerSetter;
@@ -622,7 +526,6 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_InnerAccesso
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "make@pos.size.inner"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["d"];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
@@ -652,43 +555,6 @@ impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size_InnerAccessor
 }
 #[allow(dead_code)]
 impl self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::Accessor<()> {
-        ::lithia::NodeOf::__lithia_inner(&self.node)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
-    }
-    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-    #[track_caller]
-    pub fn get(&self) -> ::lithia::Ref<()> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-    #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(
-        &self,
-    ) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// Stream of the host-node's own values from now on.
-    #[must_use = "a stream does nothing unless polled"]
-    pub fn changes(&self) -> ::lithia::Changes<()> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
     pub fn __lithia_capture_ro(&self) -> Self {
@@ -761,15 +627,6 @@ for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
         )
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
 impl ::lithia::__private::Subtles
 for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -783,7 +640,6 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_InnerSetter 
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "make@pos.size.inner"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["d"];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_InnerSetter {
@@ -811,25 +667,9 @@ impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size_InnerSetter {
 }
 #[allow(dead_code)]
 impl self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::Setter<()> {
-        (&self.__lithia_host)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
     }
     /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
     #[track_caller]
@@ -876,13 +716,6 @@ for self::lithia_types::__lithia_Pos__Size_InnerSetter {
         ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
-    }
-}
 impl ::lithia::__private::Subtles
 for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -896,7 +729,6 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size_InnerDto {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "make@pos.size.inner"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &[];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_InnerDto {
@@ -912,7 +744,6 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Size {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "make@pos.size"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["w", "inner"];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size {
@@ -948,43 +779,6 @@ impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size {
 }
 #[allow(dead_code)]
 impl self::lithia_types::__lithia_Pos__Size {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::SourceNode<()> {
-        ::lithia::NodeOf::__lithia_inner(&self.node)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
-    }
-    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-    #[track_caller]
-    pub fn get(&self) -> ::lithia::Ref<()> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-    #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(
-        &self,
-    ) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// Stream of the host-node's own values from now on.
-    #[must_use = "a stream does nothing unless polled"]
-    pub fn changes(&self) -> ::lithia::Changes<()> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
     pub fn __lithia_capture_ro(&self) -> Self {
@@ -1011,55 +805,6 @@ impl self::lithia_types::__lithia_Pos__Size {
         ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
         ::lithia::__private::field_of(&self.w);
         ::lithia::__private::field_of(&self.inner);
-    }
-    /// Lets the host-node live by its handles alone, its sub-nodes' included.
-    #[must_use = "a scoped node lives only while its handles do; bind this one"]
-    pub fn scoped(self) -> Self {
-        Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::SourceNode::scoped(self.node.__lithia_into()),
-            ),
-            ..self
-        }
-    }
-    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
-    #[track_caller]
-    pub fn set(&self, value: ()) {
-        ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
-    }
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-    #[track_caller]
-    pub fn try_set(
-        &self,
-        value: (),
-    ) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
-    }
-    /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
-    #[track_caller]
-    pub fn update(&self, f: impl ::core::ops::FnOnce(&()) -> ()) {
-        ::lithia::SourceNode::update(::lithia::NodeOf::__lithia_inner(&self.node), f);
-    }
-    /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
-    #[track_caller]
-    pub fn try_update(
-        &self,
-        f: impl ::core::ops::FnOnce(&()) -> (),
-    ) -> ::core::result::Result<(), ::lithia::Ghosted> {
-        ::lithia::SourceNode::try_update(::lithia::NodeOf::__lithia_inner(&self.node), f)
-    }
-    /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
-    #[track_caller]
-    pub fn modify(&self, f: impl ::core::ops::FnOnce(&mut ())) {
-        ::lithia::SourceNode::modify(::lithia::NodeOf::__lithia_inner(&self.node), f);
-    }
-    /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
-    #[track_caller]
-    pub fn try_modify(
-        &self,
-        f: impl ::core::ops::FnOnce(&mut ()),
-    ) -> ::core::result::Result<(), ::lithia::Ghosted> {
-        ::lithia::SourceNode::try_modify(::lithia::NodeOf::__lithia_inner(&self.node), f)
     }
     /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
@@ -1153,15 +898,6 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__Size {
         )
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__Size {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
 impl ::lithia::__private::View for self::lithia_types::__lithia_Pos__Size {
     type Accessor = self::lithia_types::__lithia_Pos__SizeAccessor;
     type Setter = self::lithia_types::__lithia_Pos__SizeSetter;
@@ -1193,7 +929,6 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__SizeAccessor {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "make@pos.size"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["w", "inner"];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__SizeAccessor {
@@ -1229,43 +964,6 @@ impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__SizeAccessor {
 }
 #[allow(dead_code)]
 impl self::lithia_types::__lithia_Pos__SizeAccessor {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::Accessor<()> {
-        ::lithia::NodeOf::__lithia_inner(&self.node)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
-    }
-    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-    #[track_caller]
-    pub fn get(&self) -> ::lithia::Ref<()> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-    #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(
-        &self,
-    ) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// Stream of the host-node's own values from now on.
-    #[must_use = "a stream does nothing unless polled"]
-    pub fn changes(&self) -> ::lithia::Changes<()> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
     pub fn __lithia_capture_ro(&self) -> Self {
@@ -1337,15 +1035,6 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__SizeAcc
         )
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__SizeAccessor {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__SizeAccessor {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
         &self,
@@ -1367,7 +1056,6 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__SizeSetter {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "make@pos.size"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["w", "inner"];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__SizeSetter {
@@ -1401,25 +1089,9 @@ impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__SizeSetter {
 }
 #[allow(dead_code)]
 impl self::lithia_types::__lithia_Pos__SizeSetter {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::Setter<()> {
-        (&self.__lithia_host)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
     }
     /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
     #[track_caller]
@@ -1464,13 +1136,6 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__SizeSet
         ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__SizeSetter {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
-    }
-}
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__SizeSetter {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
         &self,
@@ -1492,7 +1157,6 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__SizeDto {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "make@pos.size"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["w"];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__SizeDto {
@@ -1513,7 +1177,6 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__Label {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "make@pos.label"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["upper"];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__Label {
@@ -1552,43 +1215,6 @@ where
 }
 #[allow(dead_code)]
 impl self::lithia_types::__lithia_Pos__Label {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::DerivedNode<Label> {
-        ::lithia::NodeOf::__lithia_inner(&self.node)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
-    }
-    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-    #[track_caller]
-    pub fn get(&self) -> ::lithia::Ref<Label> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-    #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(
-        &self,
-    ) -> ::core::result::Result<::lithia::Ref<Label>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// Stream of the host-node's own values from now on.
-    #[must_use = "a stream does nothing unless polled"]
-    pub fn changes(&self) -> ::lithia::Changes<Label> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
     pub fn __lithia_capture_ro(&self) -> Self {
@@ -1614,16 +1240,6 @@ impl self::lithia_types::__lithia_Pos__Label {
     pub fn __lithia_field(&self) {
         ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
         ::lithia::__private::field_of(&self.upper);
-    }
-    /// Lets the host-node live by its handles alone, its sub-nodes' included.
-    #[must_use = "a scoped node lives only while its handles do; bind this one"]
-    pub fn scoped(self) -> Self {
-        Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::DerivedNode::scoped(self.node.__lithia_into()),
-            ),
-            ..self
-        }
     }
     /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
@@ -1705,15 +1321,6 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__Label {
         )
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__Label {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
 impl ::lithia::__private::View for self::lithia_types::__lithia_Pos__Label {
     type Accessor = self::lithia_types::__lithia_Pos__LabelAccessor;
     type Setter = self::lithia_types::__lithia_Pos__LabelSetter;
@@ -1736,7 +1343,6 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__LabelAccessor {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "make@pos.label"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["upper"];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__LabelAccessor {
@@ -1775,43 +1381,6 @@ where
 }
 #[allow(dead_code)]
 impl self::lithia_types::__lithia_Pos__LabelAccessor {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::DerivedNode<Label> {
-        ::lithia::NodeOf::__lithia_inner(&self.node)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
-    }
-    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-    #[track_caller]
-    pub fn get(&self) -> ::lithia::Ref<Label> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-    #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(
-        &self,
-    ) -> ::core::result::Result<::lithia::Ref<Label>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// Stream of the host-node's own values from now on.
-    #[must_use = "a stream does nothing unless polled"]
-    pub fn changes(&self) -> ::lithia::Changes<Label> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
     pub fn __lithia_capture_ro(&self) -> Self {
@@ -1837,16 +1406,6 @@ impl self::lithia_types::__lithia_Pos__LabelAccessor {
     pub fn __lithia_field(&self) {
         ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
         ::lithia::__private::field_of(&self.upper);
-    }
-    /// Lets the host-node live by its handles alone, its sub-nodes' included.
-    #[must_use = "a scoped node lives only while its handles do; bind this one"]
-    pub fn scoped(self) -> Self {
-        Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::DerivedNode::scoped(self.node.__lithia_into()),
-            ),
-            ..self
-        }
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__LabelAccessor {}
@@ -1907,15 +1466,6 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__LabelAc
         )
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__LabelAccessor {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__LabelAccessor {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
         &self,
@@ -1928,7 +1478,6 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__LabelSetter {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "make@pos.label"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["upper"];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__LabelSetter {
@@ -1956,25 +1505,9 @@ impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__LabelSetter {
 }
 #[allow(dead_code)]
 impl self::lithia_types::__lithia_Pos__LabelSetter {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::Unsettable<Label> {
-        (&self.__lithia_host)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__LabelSetter {}
@@ -1990,13 +1523,6 @@ impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__LabelSe
         ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__LabelSetter {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
-    }
-}
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__LabelSetter {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
         &self,
@@ -2009,7 +1535,6 @@ impl ::lithia::Generated for self::lithia_types::__lithia_Pos__LabelDto {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "make@pos.label"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &[];
 }
 impl ::lithia::Views for self::lithia_types::__lithia_Pos__LabelDto {
@@ -2023,7 +1548,6 @@ for self::lithia_types::__lithia_Pos__LabelDto {}
 impl ::lithia::Generated for self::lithia_types::Pos {
     const NAME: &'static str = "Pos";
     const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["x", "y", "size", "label"];
 }
 impl ::lithia::Views for self::lithia_types::Pos {
@@ -2060,43 +1584,6 @@ impl ::core::fmt::Debug for self::lithia_types::Pos {
 }
 #[allow(dead_code)]
 impl self::lithia_types::Pos {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::SourceNode<()> {
-        ::lithia::NodeOf::__lithia_inner(&self.node)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
-    }
-    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-    #[track_caller]
-    pub fn get(&self) -> ::lithia::Ref<()> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-    #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(
-        &self,
-    ) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// Stream of the host-node's own values from now on.
-    #[must_use = "a stream does nothing unless polled"]
-    pub fn changes(&self) -> ::lithia::Changes<()> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
     pub fn __lithia_capture_ro(&self) -> Self {
@@ -2125,55 +1612,6 @@ impl self::lithia_types::Pos {
         ::lithia::__private::field_of(&self.y);
         ::lithia::__private::field_of(&self.size);
         ::lithia::__private::field_of(&self.label);
-    }
-    /// Lets the host-node live by its handles alone, its sub-nodes' included.
-    #[must_use = "a scoped node lives only while its handles do; bind this one"]
-    pub fn scoped(self) -> Self {
-        Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::SourceNode::scoped(self.node.__lithia_into()),
-            ),
-            ..self
-        }
-    }
-    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
-    #[track_caller]
-    pub fn set(&self, value: ()) {
-        ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
-    }
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-    #[track_caller]
-    pub fn try_set(
-        &self,
-        value: (),
-    ) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
-    }
-    /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
-    #[track_caller]
-    pub fn update(&self, f: impl ::core::ops::FnOnce(&()) -> ()) {
-        ::lithia::SourceNode::update(::lithia::NodeOf::__lithia_inner(&self.node), f);
-    }
-    /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
-    #[track_caller]
-    pub fn try_update(
-        &self,
-        f: impl ::core::ops::FnOnce(&()) -> (),
-    ) -> ::core::result::Result<(), ::lithia::Ghosted> {
-        ::lithia::SourceNode::try_update(::lithia::NodeOf::__lithia_inner(&self.node), f)
-    }
-    /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
-    #[track_caller]
-    pub fn modify(&self, f: impl ::core::ops::FnOnce(&mut ())) {
-        ::lithia::SourceNode::modify(::lithia::NodeOf::__lithia_inner(&self.node), f);
-    }
-    /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
-    #[track_caller]
-    pub fn try_modify(
-        &self,
-        f: impl ::core::ops::FnOnce(&mut ()),
-    ) -> ::core::result::Result<(), ::lithia::Ghosted> {
-        ::lithia::SourceNode::try_modify(::lithia::NodeOf::__lithia_inner(&self.node), f)
     }
     /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
@@ -2273,15 +1711,6 @@ impl ::lithia::__private::HandleId for self::lithia_types::Pos {
         )
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::Pos {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
 impl ::lithia::__private::View for self::lithia_types::Pos {
     type Accessor = self::lithia_types::PosAccessor;
     type Setter = self::lithia_types::PosSetter;
@@ -2311,7 +1740,6 @@ impl ::lithia::__private::Subtles for self::lithia_types::Pos {
 impl ::lithia::Generated for self::lithia_types::PosAccessor {
     const NAME: &'static str = "Pos";
     const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["x", "y", "size", "label"];
 }
 impl ::lithia::Views for self::lithia_types::PosAccessor {
@@ -2348,43 +1776,6 @@ impl ::core::fmt::Debug for self::lithia_types::PosAccessor {
 }
 #[allow(dead_code)]
 impl self::lithia_types::PosAccessor {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::Accessor<()> {
-        ::lithia::NodeOf::__lithia_inner(&self.node)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
-    }
-    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-    #[track_caller]
-    pub fn get(&self) -> ::lithia::Ref<()> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-    #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(
-        &self,
-    ) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// Stream of the host-node's own values from now on.
-    #[must_use = "a stream does nothing unless polled"]
-    pub fn changes(&self) -> ::lithia::Changes<()> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
     pub fn __lithia_capture_ro(&self) -> Self {
@@ -2459,15 +1850,6 @@ impl ::lithia::__private::HandleId for self::lithia_types::PosAccessor {
         )
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::PosAccessor {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
 impl ::lithia::__private::Subtles for self::lithia_types::PosAccessor {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
         &self,
@@ -2487,7 +1869,6 @@ impl ::lithia::__private::Subtles for self::lithia_types::PosAccessor {
 impl ::lithia::Generated for self::lithia_types::PosSetter {
     const NAME: &'static str = "Pos";
     const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["x", "y", "size", "label"];
 }
 impl ::lithia::Views for self::lithia_types::PosSetter {
@@ -2522,25 +1903,9 @@ impl ::core::fmt::Debug for self::lithia_types::PosSetter {
 }
 #[allow(dead_code)]
 impl self::lithia_types::PosSetter {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::Setter<()> {
-        (&self.__lithia_host)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
     }
     /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
     #[track_caller]
@@ -2585,13 +1950,6 @@ impl ::lithia::__private::HandleId for self::lithia_types::PosSetter {
         ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::PosSetter {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
-    }
-}
 impl ::lithia::__private::Subtles for self::lithia_types::PosSetter {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
         &self,
@@ -2611,7 +1969,6 @@ impl ::lithia::__private::Subtles for self::lithia_types::PosSetter {
 impl ::lithia::Generated for self::lithia_types::PosDto {
     const NAME: &'static str = "Pos";
     const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 5, ":", 20);
     const SUBTLES: &'static [&'static str] = &["x"];
 }
 impl ::lithia::Views for self::lithia_types::PosDto {
@@ -2631,7 +1988,6 @@ impl ::lithia::Generated for self::lithia_types::Till {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "till@till"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 15, ":", 22);
     const SUBTLES: &'static [&'static str] = &["coins"];
 }
 impl ::lithia::Views for self::lithia_types::Till {
@@ -2674,43 +2030,6 @@ where
 }
 #[allow(dead_code)]
 impl self::lithia_types::Till {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::DerivedNode<u64> {
-        ::lithia::NodeOf::__lithia_inner(&self.node)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
-    }
-    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-    #[track_caller]
-    pub fn get(&self) -> ::lithia::Ref<u64> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-    #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(
-        &self,
-    ) -> ::core::result::Result<::lithia::Ref<u64>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// Stream of the host-node's own values from now on.
-    #[must_use = "a stream does nothing unless polled"]
-    pub fn changes(&self) -> ::lithia::Changes<u64> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
     pub fn __lithia_capture_ro(&self) -> Self {
@@ -2736,16 +2055,6 @@ impl self::lithia_types::Till {
     pub fn __lithia_field(&self) {
         ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
         ::lithia::__private::field_of(&self.coins);
-    }
-    /// Lets the host-node live by its handles alone, its sub-nodes' included.
-    #[must_use = "a scoped node lives only while its handles do; bind this one"]
-    pub fn scoped(self) -> Self {
-        Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::DerivedNode::scoped(self.node.__lithia_into()),
-            ),
-            ..self
-        }
     }
     /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
@@ -2825,15 +2134,6 @@ impl ::lithia::__private::HandleId for self::lithia_types::Till {
         )
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::Till {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
 impl ::lithia::__private::View for self::lithia_types::Till {
     type Accessor = self::lithia_types::TillAccessor;
     type Setter = self::lithia_types::TillSetter;
@@ -2865,7 +2165,6 @@ impl ::lithia::Generated for self::lithia_types::TillAccessor {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "till@till"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 15, ":", 22);
     const SUBTLES: &'static [&'static str] = &["coins"];
 }
 impl ::lithia::Views for self::lithia_types::TillAccessor {
@@ -2908,43 +2207,6 @@ where
 }
 #[allow(dead_code)]
 impl self::lithia_types::TillAccessor {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::DerivedNode<u64> {
-        ::lithia::NodeOf::__lithia_inner(&self.node)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
-    }
-    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-    #[track_caller]
-    pub fn get(&self) -> ::lithia::Ref<u64> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-    #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(
-        &self,
-    ) -> ::core::result::Result<::lithia::Ref<u64>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    /// Stream of the host-node's own values from now on.
-    #[must_use = "a stream does nothing unless polled"]
-    pub fn changes(&self) -> ::lithia::Changes<u64> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
     /// Clones the sub-graph for a body, recorded as a capture its body only reads.
     #[doc(hidden)]
     pub fn __lithia_capture_ro(&self) -> Self {
@@ -2970,16 +2232,6 @@ impl self::lithia_types::TillAccessor {
     pub fn __lithia_field(&self) {
         ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
         ::lithia::__private::field_of(&self.coins);
-    }
-    /// Lets the host-node live by its handles alone, its sub-nodes' included.
-    #[must_use = "a scoped node lives only while its handles do; bind this one"]
-    pub fn scoped(self) -> Self {
-        Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::DerivedNode::scoped(self.node.__lithia_into()),
-            ),
-            ..self
-        }
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::TillAccessor {}
@@ -3037,15 +2289,6 @@ impl ::lithia::__private::HandleId for self::lithia_types::TillAccessor {
         )
     }
 }
-#[allow(dead_code)]
-impl self::lithia_types::TillAccessor {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
 impl ::lithia::__private::Subtles for self::lithia_types::TillAccessor {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
         &self,
@@ -3067,7 +2310,6 @@ impl ::lithia::Generated for self::lithia_types::TillSetter {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "till@till"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 15, ":", 22);
     const SUBTLES: &'static [&'static str] = &["coins"];
 }
 impl ::lithia::Views for self::lithia_types::TillSetter {
@@ -3099,25 +2341,9 @@ impl ::core::fmt::Debug for self::lithia_types::TillSetter {
 }
 #[allow(dead_code)]
 impl self::lithia_types::TillSetter {
-    /// The host-node's handle.
-    pub fn host(&self) -> &::lithia::Unsettable<u64> {
-        (&self.__lithia_host)
-    }
-    /// The stable name of this type, `Generated::NAME`.
-    pub fn name(&self) -> &'static str {
-        <Self as ::lithia::Generated>::NAME
-    }
-    /// The node path: lithia's variant of a URL for nodes, `Generated::PATH`, as `app::shop::make@pos`.
-    pub fn path(&self) -> &'static str {
-        <Self as ::lithia::Generated>::PATH
-    }
-    /// Where its `node!` call is written, `Generated::SITE`, as `file:line:column`.
-    pub fn site(&self) -> &'static str {
-        <Self as ::lithia::Generated>::SITE
-    }
-    /// The names of its subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    pub fn subtles(&self) -> &'static [&'static str] {
-        <Self as ::lithia::Generated>::SUBTLES
+    /// The host-node's identity, as its handle's `id()` gives it.
+    pub fn id(&self) -> ::lithia::NodeId {
+        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::TillSetter {}
@@ -3130,13 +2356,6 @@ impl ::lithia::__private::OwnedHandle for self::lithia_types::TillSetter {
 }
 impl ::lithia::__private::HandleId for self::lithia_types::TillSetter {
     fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::TillSetter {
-    /// The host-node's identity, as its handle's `id()` gives it.
-    pub fn id(&self) -> ::lithia::NodeId {
         ::lithia::__private::HandleId::__lithia_node_id((&self.__lithia_host))
     }
 }
@@ -3161,7 +2380,6 @@ impl ::lithia::Generated for self::lithia_types::TillDto {
     const PATH: &'static str = ::core::concat!(
         ::core::module_path!(), "::", "till@till"
     );
-    const SITE: &'static str = ::core::concat!(::core::file!(), ":", 15, ":", 22);
     const SUBTLES: &'static [&'static str] = &["coins"];
 }
 impl ::lithia::Views for self::lithia_types::TillDto {

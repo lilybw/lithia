@@ -1,26 +1,32 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! What `node!` tells of each sub-graph's struct through `Generated`: the name and node path its call's
-//! place in its file gives, where the call is written, and its sub-nodes; and the name and node path every
-//! site carries, a leaf's and a field's node's too (spec §4.3).
+//! What `node!` tells of each sub-graph's struct through `Generated`, and its host-node through its `node`: the
+//! name and node path its call's place in its file gives, where the call is written, and its sub-nodes; and the
+//! name and node path every site carries, a leaf's and a field's node's too (spec §4.3).
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedNode, ErrorReader, Generated, Site, SourceNode, SubGraph, node};
+use lithia::{DerivedNode, ErrorReader, Generated, Readable, Site, SourceNode, SubGraph, node};
 
-/// A sub-graph's `Generated` constants, read through its value.
+/// A sub-graph's `Generated` constants, read through its `node`, and where its call is written.
 #[derive(Debug, PartialEq, Eq)]
 struct Told {
     name: &'static str,
     path: &'static str,
-    site: &'static str,
+    site: (&'static str, u32, u32),
     subtles: &'static [&'static str],
 }
 
-fn told<N, F: Generated>(sub: &SubGraph<N, F>) -> Told {
-    assert_eq!((F::NAME, F::PATH, F::SITE, F::SUBTLES), (sub.name(), sub.path(), sub.site(), sub.subtles()));
-    Told { name: sub.name(), path: sub.path(), site: sub.site(), subtles: sub.subtles() }
+fn told<N: Readable, F: Generated>(sub: &SubGraph<N, F>) -> Told {
+    let site: &Site = sub.node.site();
+    assert_eq!((F::NAME, F::PATH, F::SUBTLES), (site.name, site.path, sub.node.subtles()));
+    Told { name: site.name, path: site.path, site: (site.file, site.line, site.column), subtles: sub.node.subtles() }
+}
+
+/// What a sub-graph's type tells of it, `Generated`'s constants, without a value.
+fn generated<G: Generated>(_: &G) -> (&'static str, &'static str, &'static [&'static str]) {
+    (G::NAME, G::PATH, G::SUBTLES)
 }
 
 mod store {
@@ -44,7 +50,7 @@ async fn a_sub_graph_in_a_nested_module_is_named_by_its_item_and_binding() {
     let expected: Told = Told {
         name: "MakePos",
         path: "edge::generated::store::shelf::make@pos",
-        site: Box::leak(format!("{}:{line}:23", file!()).into_boxed_str()),
+        site: (file!(), line, 23),
         subtles: &["x", "y"],
     };
     assert_eq!(pos, expected);
@@ -65,7 +71,7 @@ impl Shop {
             *n.get() + 1
         });
         lithia::flush().await;
-        let host: &DerivedNode<u32> = shelves.host();
+        let host: &DerivedNode<u32> = shelves.node.handle();
         assert_eq!(*host.get(), 43);
         assert_eq!(*shelves.high.get(), 4);
         told(&shelves)
@@ -94,7 +100,7 @@ async fn a_sub_graph_in_a_method_is_named_by_its_impl_and_method() {
         (stock.name, stock.path, stock.subtles),
         ("ShopStockShelves", "edge::generated::Shop::stock@shelves", &["low", "high"][..])
     );
-    assert!(stock.site.starts_with(file!()), "{}", stock.site);
+    assert_eq!(stock.site.0, file!());
 
     let by_u32: Told = Tell::<u32>::tell(&Shop);
     let by_string: Told = Tell::<String>::tell(&Shop);
@@ -110,7 +116,10 @@ async fn views_and_forms_tell_the_same() {
     let written: Told = told(&rect);
     assert_eq!((written.name, written.subtles), ("ViewsAndFormsTellTheSameRect", &["w", "h"][..]));
     assert_eq!(told(&rect.accessor()), written);
-    assert_eq!(told(&rect.setter()), written);
+    // The set-only view's host-node reads nothing, so its type tells its name; its `node` tells its subtles.
+    let set = rect.setter();
+    assert_eq!(generated(&set), (written.name, written.path, written.subtles));
+    assert_eq!(set.node.subtles(), written.subtles);
 
     let source = node!((a { init: 0u8 }, b) { emit { a: 1, b: 2u8 } });
     let later = node!((c: u8 { init: 0 }) async { emit { c: 3 } });
@@ -129,7 +138,7 @@ async fn a_fields_sub_graph_is_named_by_its_outer_and_its_field() {
     // A field's form is read by a `node!` the outer one writes, which gives it the outer's name and node path
     // with the field's, in either form; lines above it do not move them.
     let rect = node!(w: 2u32, split: |w| (low, high) { emit { low: *w.get(), high: 0u32 } }, pair: node!(a: 1u8));
-    assert_eq!(rect.subtles(), ["w", "split", "pair"]);
+    assert_eq!(rect.node.subtles(), ["w", "split", "pair"]);
     let (split, pair): (Told, Told) = (told(&rect.split), told(&rect.pair));
     let outer: &str = "AFieldsSubGraphIsNamedByItsOuterAndItsFieldRect";
     assert_eq!((split.name, pair.name), (&*format!("{outer}Split"), &*format!("{outer}Pair")));
@@ -147,14 +156,14 @@ async fn sub_graphs_without_a_site_of_their_own_fall_back() {
         };
     }
     let pair = pair!();
-    assert!(pair.name().starts_with("NodeL"), "{}", pair.name());
+    assert!(pair.node.site().name.starts_with("NodeL"), "{}", pair.node.site().name);
 
     // A nested call in a body is a call of the file, named where it stands.
     let seen: Arc<Mutex<Vec<&'static str>>> = Arc::default();
     let n: SourceNode<u32> = node!(1);
     let outer: DerivedNode<u32> = node!(|n| {
         let inner = node!(|n| (x) { emit { x: *n.get() } });
-        seen.lock().expect("unpoisoned").push(inner.name());
+        seen.lock().expect("unpoisoned").push(inner.node.site().name);
         *n.get()
     });
     lithia::flush().await;
@@ -205,13 +214,16 @@ async fn every_site_carries_its_name_and_node_path() {
     let written: DerivedNode<u32> = failing!(n);
     lithia::flush().await;
 
-    assert_eq!(named(&failed_at(rect.node.error())), (rect.name(), rect.path()));
-    assert_eq!(rect.path(), format!("{module}::{item}@rect"));
-    assert_eq!(named(&failed_at(parts.split.node.error())), (parts.split.name(), parts.split.path()));
-    let area: (String, String) = (format!("{}Area", parts.name()), format!("{}.area", parts.path()));
+    let of_type =
+        |(name, path, _): (&'static str, &'static str, &[&str])| -> (&'static str, &'static str) { (name, path) };
+    assert_eq!(named(&failed_at(rect.node.error())), of_type(generated(&rect)));
+    assert_eq!(rect.node.site().path, format!("{module}::{item}@rect"));
+    assert_eq!(named(&failed_at(parts.split.node.error())), of_type(generated(&parts.split)));
+    let parts_at: &Site = parts.node.site();
+    let area: (String, String) = (format!("{}Area", parts_at.name), format!("{}.area", parts_at.path));
     assert_eq!(named(&failed_at(parts.area.node.error())), (&*area.0, &*area.1));
     assert_eq!(area.0, "EverySiteCarriesItsNameAndNodePathPartsArea");
-    let leaf: (String, String) = (format!("{}Leaf", parts.name()), format!("{}.leaf", parts.path()));
+    let leaf: (String, String) = (format!("{}Leaf", parts_at.name), format!("{}.leaf", parts_at.path));
     assert_eq!(named(&failed_at(parts.leaf.node.error())), (&*leaf.0, &*leaf.1));
     let (probe_at, unbound_at): (Site, Site) = (failed_at(probe.node.error()), failed_at(unbound.node.error()));
     assert_eq!(named(&probe_at), ("EverySiteCarriesItsNameAndNodePathProbe", &*format!("{module}::{item}@probe")));

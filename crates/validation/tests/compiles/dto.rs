@@ -69,5 +69,6 @@ async fn main() {
     clone_and_debug::<OrderAccessor>();
     clone_and_debug::<order::LabelSetter>();
     let _: Order = order.clone();
-    assert_eq!((<OrderDto as Generated>::NAME, <OrderDto as Generated>::PATH), (order.name(), order.path()));
+    let site: &lithia::Site = order.node.site();
+    assert_eq!((<OrderDto as Generated>::NAME, <OrderDto as Generated>::PATH), (site.name, site.path));
 }

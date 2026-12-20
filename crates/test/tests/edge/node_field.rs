@@ -1,17 +1,26 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Every handle's reserved sub-node `node`: the node itself, its site and its own value, a host-node's for a
-//! sub-graph, and its state and error, each read, depended on and streamed apart (spec §3.3, §3.4, §3.7, §7.6).
+//! Every handle's reserved sub-node `node`: the node itself, its site, identity and own value, a host-node's for a
+//! sub-graph, which keeps nothing about its host-node beside it, and its state and error, each read, depended on
+//! and streamed apart (spec §3.3, §3.4, §3.7, §7.6, §10.2).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{Accessor, DerivedNode, ErrorReader, Failure, Site, SourceNode, State, StateReader, node};
+use lithia::{
+    Accessor, Changes, DerivedNode, ErrorReader, Failure, Generated, Ghosted, Rejected, Site, SourceNode, State,
+    StateReader, node,
+};
 
 /// The runs counted by `runs`.
 fn count(runs: &AtomicU32) -> u32 {
     runs.load(Ordering::SeqCst)
+}
+
+/// A sub-graph's name and node path, as its type's `Generated` tells them.
+fn named<G: Generated>(_: &G) -> (&'static str, &'static str) {
+    (G::NAME, G::PATH)
 }
 
 /// A node that fails while `n` is zero, and holds `100 / n` otherwise.
@@ -47,8 +56,77 @@ async fn a_nodes_site_is_where_its_call_stands_and_an_outputs_its_host_nodes() {
         emit { low: *count.get() % 10, high: *count.get() / 10 };
     });
     assert!(std::ptr::eq(split.low.node.site(), split.node.site()));
-    assert!(std::ptr::eq(split.high.node.site(), split.host().node.site()));
+    assert!(std::ptr::eq(split.high.node.site(), split.node.handle().node.site()));
     assert!(!std::ptr::eq(split.node.site(), site));
+}
+
+#[lithia::test]
+async fn a_sub_graphs_node_has_everything_about_its_host_node() {
+    let n: SourceNode<u32> = node!(2);
+    let split = node!(|n| (low) {
+        emit { low: *n.get() % 10 };
+        *n.get() * 10
+    });
+    let source = node!((a { init: 0u32 }) {
+        emit { a: 1 };
+        5u32
+    });
+    let rect = node!(w: 2u32, h: 3u32);
+    lithia::flush().await;
+    // Its reads, as its handle's.
+    assert_eq!((*split.node.try_get().expect("no ghost"), split.node.with(|v: &u32| *v + 1)), (20, 21));
+    let mut values: Changes<u32> = split.node.changes();
+    assert_eq!(values.next().await.as_deref(), Some(&20));
+    // A source host-node's writes, `set`, `update` and `modify`, each with its `try_` form; its outputs keep theirs.
+    source.node.update(|v: &u32| v + 1);
+    source.node.modify(|v: &mut u32| *v *= 2);
+    assert_eq!(*source.node.get(), 12);
+    assert_eq!(source.node.try_update(|v: &u32| v - 2), Ok(()));
+    assert_eq!(source.node.try_modify(|v: &mut u32| *v += 1), Ok(()));
+    assert_eq!(source.node.try_set(*source.node.get() + 1), Ok(()));
+    assert_eq!((*source.node.get(), *source.a.get()), (12, 1));
+    // Its identity and its handle, which the sub-graph no longer lends beside it.
+    let host: &DerivedNode<u32> = split.node.handle();
+    assert_eq!(
+        (split.node.id(), split.accessor().node.id(), split.setter().node.id()),
+        (host.id(), host.id(), host.id())
+    );
+    assert_ne!(split.node.id(), split.low.id());
+    // Its sub-graph's subtles, and where its call stands, its name and node path among it.
+    assert_eq!((rect.node.subtles(), split.setter().node.subtles()), (&["w", "h"][..], &["low"][..]));
+    assert_eq!((rect.node.site().name, rect.node.site().path), named(&rect));
+    // A ghost's: `try_` forms hand the value or the error back.
+    lithia::dispose(&source);
+    assert_eq!(source.node.try_set(3), Err(Rejected(3)));
+    assert_eq!(source.node.try_update(|v: &u32| *v), Err(Ghosted));
+}
+
+#[lithia::test]
+async fn a_node_scopes_in_place_and_a_plain_handle_keeps_its_own_methods_beside_its_nodes() {
+    let n: SourceNode<u32> = node!(1);
+    let base: usize = lithia::test::live_nodes().await;
+    // A sub-graph's host-node scoped by its `node`: it lives by its handles alone, its sub-nodes with it.
+    let split = node!(|n| (low) { emit { low: *n.get() } });
+    split.node.scoped();
+    lithia::flush().await;
+    assert_eq!(*split.low.get(), 1);
+    drop(split);
+    assert_eq!(lithia::test::live_nodes().await, base);
+    // A plain derived node's `node` scopes it as `scoped()` does, borrowing the handle.
+    let doubled: DerivedNode<u32> = node!(|n| *n.get() * 2);
+    doubled.node.scoped();
+    drop(doubled);
+    assert_eq!(lithia::test::live_nodes().await, base);
+    // A plain node's handle has its node's methods as its own too.
+    let count: SourceNode<u32> = node!(3);
+    count.node.update(|v: &u32| v + 1);
+    count.update(|v: &u32| v + 1);
+    count.node.modify(|v: &mut u32| *v *= 2);
+    assert_eq!((*count.get(), *count.node.get(), count.node.id()), (10, 10, count.id()));
+    assert_eq!((count.node.try_set(11), count.try_set(12)), (Ok(()), Ok(())));
+    assert_eq!(count.node.with(|v: &u32| *v), count.with(|v: &u32| *v));
+    let reader: Accessor<u32> = count.accessor();
+    assert_eq!((*reader.node.try_get().expect("no ghost"), reader.node.id()), (12, count.id()));
 }
 
 #[lithia::test]
@@ -66,14 +144,14 @@ async fn a_sub_graphs_node_is_its_host_node() {
     lithia::flush().await;
     assert_eq!((*derived.node.get(), *derived.twice.get(), *source.node.get()), (5, 8, 7));
     assert_eq!(*rect.node.get(), ());
-    // A source host-node's `node` writes its own value alone, as the sub-graph's `set` does.
+    // A source host-node's `node` writes its own value alone.
     source.node.set(9);
-    assert_eq!((*source.get(), *source.a.get()), (9, 1));
+    assert_eq!((*source.node.get(), *source.a.get()), (9, 1));
     // The views read and write it as their host-node's handle does.
     assert_eq!(*source.accessor().node.get(), 9);
     source.setter().node.set(10);
     assert_eq!(*source.node.get(), 10);
-    assert_eq!(rect.node.site().path, rect.path());
+    assert_eq!(rect.node.site().path, named(&rect).1);
 }
 
 #[lithia::test]
@@ -194,6 +272,18 @@ async fn an_equal_item_and_a_write_are_successes_that_clear_the_error() {
     fed.set(4);
     lithia::flush().await;
     assert_eq!((*fed.node.state().get(), fed.node.error().get().is_none()), (State::Ready, true));
+}
+
+#[lithia::test]
+async fn a_writes_change_of_state_shows_once_delivered_and_its_value_at_once() {
+    // Tolerated for now (spec §14): the state and the error read what the children were last told, the value what
+    // was written, so within the batch that writes it a failed source reads its new value and its old state.
+    let fed: SourceNode<u32> = node!(async { panic!("the feed broke") }, { init: 3 });
+    lithia::test::settled(&fed).await;
+    fed.set(4);
+    assert_eq!((*fed.node.get(), *fed.node.state().get(), fed.node.error().get().is_some()), (4, State::Failed, true));
+    lithia::flush().await;
+    assert_eq!((*fed.node.get(), *fed.node.state().get(), fed.node.error().get().is_some()), (4, State::Ready, false));
 }
 
 #[lithia::test]

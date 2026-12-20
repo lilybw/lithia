@@ -1,5 +1,23 @@
-error: `node` is reserved: a handle's `node` is the node itself, read as `x.node.state()` and `x.node.error()`; give this sub-node another name
-  --> tests/compile_errors/named_types/sub_node_named_node.rs:10:46
+error: lithia reserves `node` for access to a node's state, error and value: rename this field
+  --> tests/compile_errors/named_types/sub_node_named_node.rs:11:46
    |
-10 |     let pos: Pos = node!(pub x: u32 = 1, pub node: u32 = 2);
+11 |     let pos: Pos = node!(pub x: u32 = 1, pub node: u32 = 2);
    |                                              ^^^^
+
+error: lithia reserves `node` for access to a node's state, error and value: rename this output
+  --> tests/compile_errors/named_types/sub_node_named_node.rs:16:54
+   |
+16 |     let till: Till = node!(|n|: u64 (pub coins: u32, node: bool) { emit { coins: *n.get(), node: true }; 0 });
+   |                                                      ^^^^
+
+error: lithia reserves `node` for access to a node's state, error and value: rename this field
+  --> tests/compile_errors/named_types/sub_node_named_node.rs:21:64
+   |
+21 |     let rect: Rect = node!(pub w: u32 = 2, pub size: node!(pub r#node: u8 = 1));
+   |                                                                ^^^^^^
+
+error: lithia reserves `node` for access to a node's state, error and value: rename this output
+  --> tests/compile_errors/named_types/sub_node_named_node.rs:26:86
+   |
+26 |     let split: Split = node!(pub w: u32 = 2, pub halves: |w|: u32 (pub low: u32, pub node: u32) {
+   |                                                                                      ^^^^

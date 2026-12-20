@@ -36,7 +36,7 @@ async fn a_reader_of_the_node_and_an_output_sees_each_run_whole() {
         *n.get()
     });
     let pairs: Arc<Mutex<Vec<(u32, u32)>>> = Arc::default();
-    let _reader: DerivedNode<()> = node!(|b, b.twice| pairs.lock().unwrap().push((*b.get(), *b.twice.get())));
+    let _reader: DerivedNode<()> = node!(|b, b.twice| pairs.lock().unwrap().push((*b.node.get(), *b.twice.get())));
     for v in 2..6 {
         n.set(v);
         lithia::flush().await;
@@ -256,7 +256,7 @@ async fn a_reader_of_a_host_node_and_its_output_reruns_on_either() {
     let runs: Arc<AtomicU32> = Arc::default();
     let _reader: DerivedNode<u32> = node!(|b, b.c| {
         runs.fetch_add(1, Ordering::SeqCst);
-        *b.get() + *b.c.get()
+        *b.node.get() + *b.c.get()
     });
     lithia::flush().await;
     n.set(2); // only the host-node's own value changes
@@ -295,7 +295,7 @@ async fn a_write_to_a_feeds_own_value_never_stops_it() {
         }
     });
     let mut stream: Changes<u32> = fed.last.changes();
-    fed.set(()); // the host-node's own value, written from outside
+    fed.node.set(()); // the host-node's own value, written from outside
     tx.send(7).expect("the body still receives");
     while let Some(value) = stream.next().await {
         if *value == 7 {
@@ -442,17 +442,17 @@ async fn a_sub_graphs_accessor_and_setter_are_views_of_its_own_nodes() {
     let _ = no_low;
     lithia::test::settled(&low).await;
     assert_eq!(*low.get(), 7);
-    // The setter of a source host-node sets and reflows its host as the host's own setter does.
+    // The setter view of a source host-node sets its host by its `node`, and reflows it, as the host's own setter does.
     let made = node!((a { init: 0u32 }) {
         emit { a: 1 };
         5u32
     });
     let set_made = made.setter();
-    set_made.set(6);
-    assert_eq!(set_made.try_set(7), Ok(()));
+    set_made.node.set(6);
+    assert_eq!(set_made.node.try_set(7), Ok(()));
     lithia::reflow(&set_made);
     lithia::flush().await;
-    assert_eq!((*made.get(), *made.a.get()), (7, 1));
+    assert_eq!((*made.node.get(), *made.a.get()), (7, 1));
 }
 
 #[lithia::test]

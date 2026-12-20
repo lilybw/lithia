@@ -1,0 +1,114 @@
+error[E0599]: no method named `get` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+  --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:10:18
+   |
+10 |     let _ = rect.get();
+   |                  ^^^
+   |
+  ::: $WORKSPACE/crates/lithia/src/handles.rs
+   |
+   |     fn get(&self) -> Ref<Self::Value>;
+   |        --- the method is available for `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` here
+   |
+   = help: items from traits can only be used if the trait is in scope
+help: there is a method `set` with a similar name, but with different arguments
+  --> $WORKSPACE/crates/lithia/src/handles.rs
+   |
+   |     fn set(&self, value: Self::Value);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: one of the expressions' fields has a method of the same name
+   |
+10 |     let _ = rect.node.get();
+   |                  +++++
+help: some of the expressions' fields have a method of the same name
+   |
+10 |     let _ = rect.h.get();
+   |                  ++
+10 |     let _ = rect.w.get();
+   |                  ++
+help: trait `Readable` which provides `get` is implemented but not in scope; perhaps you want to import it
+   |
+ 6 + use lithia::Readable;
+   |
+
+error[E0599]: no method named `set` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+  --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:11:10
+   |
+11 |     rect.set(());
+   |          ^^^
+   |
+  ::: $WORKSPACE/crates/lithia/src/handles.rs
+   |
+   |     fn set(&self, value: Self::Value);
+   |        --- the method is available for `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` here
+   |
+   = help: items from traits can only be used if the trait is in scope
+help: there is a method `get` with a similar name, but with different arguments
+  --> $WORKSPACE/crates/lithia/src/handles.rs
+   |
+   |     fn get(&self) -> Ref<Self::Value>;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: one of the expressions' fields has a method of the same name
+   |
+11 |     rect.node.set(());
+   |          +++++
+help: some of the expressions' fields have a method of the same name
+   |
+11 |     rect.h.set(());
+   |          ++
+11 |     rect.w.set(());
+   |          ++
+help: trait `Writable` which provides `set` is implemented but not in scope; perhaps you want to import it
+   |
+ 6 + use lithia::Writable;
+   |
+
+error[E0599]: no method named `id` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+  --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:19
+   |
+12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtles());
+   |                   ^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
+   |
+help: one of the expressions' fields has a method of the same name
+   |
+12 |     let _ = (rect.node.id(), rect.host(), rect.site(), rect.subtles());
+   |                   +++++
+help: some of the expressions' fields have a method of the same name
+   |
+12 |     let _ = (rect.h.id(), rect.host(), rect.site(), rect.subtles());
+   |                   ++
+12 |     let _ = (rect.w.id(), rect.host(), rect.site(), rect.subtles());
+   |                   ++
+
+error[E0599]: no method named `host` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+  --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:30
+   |
+12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtles());
+   |                              ^^^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
+
+error[E0599]: no method named `site` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+  --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:43
+   |
+12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtles());
+   |                                           ^^^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
+   |
+help: one of the expressions' fields has a method of the same name
+   |
+12 |     let _ = (rect.id(), rect.host(), rect.node.site(), rect.subtles());
+   |                                           +++++
+help: some of the expressions' fields have a method of the same name
+   |
+12 |     let _ = (rect.id(), rect.host(), rect.h.node.site(), rect.subtles());
+   |                                           +++++++
+12 |     let _ = (rect.id(), rect.host(), rect.w.node.site(), rect.subtles());
+   |                                           +++++++
+
+error[E0599]: no method named `subtles` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+  --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:56
+   |
+12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtles());
+   |                                                        ^^^^^^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
+   |
+help: one of the expressions' fields has a method of the same name
+   |
+12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.node.subtles());
+   |                                                        +++++

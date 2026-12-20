@@ -58,7 +58,6 @@
     } impl < __lithia_T0 , __lithia_T1 , __lithia_T2 > :: lithia :: Generated for __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
         const NAME : & 'static str = "NodeL1C1" ;
         const PATH : & 'static str = :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) ;
-        const SITE : & 'static str = :: core :: concat ! (:: core :: file ! () , ":" , :: core :: line ! () , ":" , :: core :: column ! () ) ;
         const SUBTLES : & 'static [& 'static str ] = & ["w" , "h" , "area" ] ;
     } let __lithia_subs = __lithia_Subs {
         w : w , h : h , area : area ,

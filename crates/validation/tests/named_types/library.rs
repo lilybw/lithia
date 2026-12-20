@@ -44,13 +44,13 @@ async fn another_crate_writes_named_types_their_views_and_nested_types() {
     let area: DerivedNode<u32> = lithia_validation::area(&plot);
     lithia::flush().await;
     assert_eq!((size_of(&plot.accessor().size), *area.get(), lithia_validation::hidden(&plot)), (11, 110, 1));
-    let depends: DerivedNode<u64> = node!(|till| *till.get() + 1);
+    let depends: DerivedNode<u64> = node!(|till| *till.node.get() + 1);
     lithia::flush().await;
     assert_eq!((*depends.get(), *till.coins.get()), (301, 3));
     assert_eq!(named(&plot), ("Plot", "lithia_validation::plot@plot"));
     assert_eq!(named(&plot.size), ("plot::Size", "lithia_validation::plot@plot.size"));
     assert_eq!(named(&plot.accessor()), named(&plot));
-    assert_eq!(plot.subtles(), ["x", "y", "hidden", "size"]);
+    assert_eq!(plot.node.subtles(), ["x", "y", "hidden", "size"]);
     // The other crate's trait and values: its `pub` sub-nodes, read through any view.
     assert_eq!((*x_of(&plot).get(), *x_of(&plot.accessor()).get()), (1, 1));
     let values: <Plot as Views>::Dto = lithia_validation::values(1);

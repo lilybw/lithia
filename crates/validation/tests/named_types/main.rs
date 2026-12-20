@@ -25,7 +25,10 @@ use std::any::TypeId;
 use std::fmt::Debug;
 use std::hash::Hash;
 
-use lithia::{Accessor, DerivedNode, ErrorReader, Generated, Ref, Setter, SourceNode, State, Unsettable, Views, node};
+use lithia::{
+    Accessor, DerivedNode, ErrorReader, Generated, NodeId, Ref, Setter, Site, SourceNode, State, Unsettable, Views,
+    node,
+};
 
 use shapes::rect::{self, SizeView};
 use shapes::{Counter, Pos, PosAccessor, PosDto, PosSetter, PosView, Rect, RectView, Till};
@@ -108,7 +111,7 @@ async fn the_values_view_holds_each_pub_sub_nodes_value() {
         (board::values(&written, &rect::SizeDto { w: 1, h: 2 }, 4), sealed.open),
         ([3, 6, 3, 1, 2, 4], *made.open.get())
     );
-    assert_eq!(made.subtles(), ["open", "kept", "shared", "up", "inner"]);
+    assert_eq!(made.node.subtles(), ["open", "kept", "shared", "up", "inner"]);
     assert_eq!(TypeId::of::<leaves::BarDto>(), TypeId::of::<u32>());
     assert_eq!(
         (<PosDto as Generated>::NAME, <PosDto as Generated>::PATH),
@@ -202,12 +205,12 @@ async fn a_named_sites_node_path_is_its_types() {
     // A named sub-graph's host-node and a nested type's carry their types' names and node paths.
     let types: [(&str, &str); 2] = [
         (<runtime::Failing as Generated>::NAME, <runtime::Failing as Generated>::PATH),
-        (held.inner.name(), held.inner.path()),
+        (held.inner.node.site().name, held.inner.node.site().path),
     ];
     assert_eq!([failed_at(failing.node.error()), failed_at(held.inner.node.error())], types);
     assert_eq!(types[1].0, "held::Inner");
     // A field's node takes its outer's name and node path with its field's, and a named leaf its type's name.
-    assert_eq!(failed_at(held.x.node.error()), ("HeldX", &*format!("{}.x", held.path())));
+    assert_eq!(failed_at(held.x.node.error()), ("HeldX", &*format!("{}.x", held.node.site().path)));
     assert_eq!(failed_at(leafy.node.error()), ("Leafy", "named_types::runtime::failing@leafy"));
 }
 
@@ -216,12 +219,12 @@ async fn a_named_type_has_its_host_nodes_operations() {
     let n: SourceNode<u32> = node!(3);
     let till: Till = shapes::till(&n);
     lithia::flush().await;
-    let host: &DerivedNode<u64> = till.host();
-    let value: Ref<u64> = till.get();
+    let host: &DerivedNode<u64> = till.node.handle();
+    let value: Ref<u64> = till.node.get();
     assert_eq!((*value, *host.get(), *till.coins.get(), *till.r#high.get()), (300, 300, 3, false));
     assert!(till.node.state().get() == State::Ready);
     // A dependency on the named sub-graph, its host-node, and on one of its outputs.
-    let doubled: DerivedNode<u64> = node!(|till| *till.get() * 2);
+    let doubled: DerivedNode<u64> = node!(|till| *till.node.get() * 2);
     let coins: DerivedNode<u32> = node!(|till.coins as coins| *coins.get() + 1);
     // A body capturing the sub-graph reads it as it would an unnamed one; `till` runs before `doubled`.
     let captured: DerivedNode<bool> = node!(|doubled| *doubled.get() > 0 && *till.r#high.get());
@@ -231,15 +234,16 @@ async fn a_named_type_has_its_host_nodes_operations() {
     assert_eq!(format!("{till}"), "1200");
 
     let counter: Counter = shapes::counter();
-    let unit: Ref<()> = counter.get();
+    let unit: Ref<()> = counter.node.get();
     assert_eq!((*unit, *counter.low.get(), *counter.high.get()), ((), 1, 2));
-    counter.set(());
-    counter.update(|_: &()| ());
+    counter.node.set(());
+    counter.node.update(|_: &()| ());
+    // The set-only view holds no `node`, as a `Setter` holds none, and sets its host-node itself.
     counter.setter().set(());
     counter.low.set(5);
     let low: &SourceNode<u32> = &counter.low;
     assert_eq!(*low.get(), 5);
-    let counter: Counter = counter.scoped();
+    counter.node.scoped();
     assert_eq!(*counter.high.get(), 2);
 }
 
@@ -251,7 +255,7 @@ async fn a_named_types_node_is_its_host_node_in_the_views_that_read() {
     // The type and its read-only view hold the host-node as `node`, which reads its value and its site.
     assert_eq!((*till.node.get(), *till.accessor().node.get()), (300, 300));
     assert_eq!(till.node.site(), till.accessor().node.site());
-    assert_eq!(till.node.site().path, till.path());
+    assert_eq!(till.node.site().path, node_path(&till));
     // Its state and error are its host-node's, and depended on as any node's are.
     assert_eq!((*till.node.state().get(), till.accessor().node.error().get().is_none()), (State::Ready, true));
     let ready: DerivedNode<bool> = node!(|till.node.state() as state| *state.get() == State::Ready);
@@ -267,22 +271,23 @@ async fn a_named_types_node_is_its_host_node_in_the_views_that_read() {
 #[lithia::test]
 async fn a_named_type_tells_its_name_node_path_and_sub_nodes() {
     let pos: Pos = shapes::pos(1);
-    assert_eq!(pos.name(), "Pos");
-    assert_eq!(pos.path(), "named_types::shapes::pos@pos");
-    assert_eq!(node_path(&pos), pos.path());
-    assert_eq!(pos.subtles(), ["x", "y", "seen", "hidden"]);
+    // Its name, node path and file are its host-node's site's, its subtles its `node`'s.
+    let site: &Site = pos.node.site();
+    assert_eq!((site.name, site.path), ("Pos", "named_types::shapes::pos@pos"));
+    assert_eq!(node_path(&pos), site.path);
+    assert_eq!(pos.node.subtles(), ["x", "y", "seen", "hidden"]);
     assert_eq!(<PosDto as Generated>::SUBTLES, ["x", "y", "seen"]);
-    assert!(pos.site().contains("shapes.rs:"), "{}", pos.site());
+    assert!(site.file.ends_with("shapes.rs"), "{site}");
     let view: PosAccessor = pos.accessor();
-    assert_eq!((view.name(), pos.setter().subtles().len()), ("Pos", 4));
+    assert_eq!((view.node.site().name, <PosSetter as Generated>::SUBTLES.len()), ("Pos", 4));
 
     let rect: Rect = shapes::rect();
     lithia::flush().await;
-    assert_eq!(rect.subtles(), ["w", "size", "label"]);
-    assert_eq!((rect.size.name(), rect.label.name()), ("rect::Size", "rect::Label"));
-    assert_eq!(rect.size.path(), "named_types::shapes::rect@rect.size");
+    assert_eq!(rect.node.subtles(), ["w", "size", "label"]);
+    assert_eq!((rect.size.node.site().name, rect.label.node.site().name), ("rect::Size", "rect::Label"));
+    assert_eq!(rect.size.node.site().path, "named_types::shapes::rect@rect.size");
     assert_eq!(
-        (*rect.size.h.get(), (*rect.label.get()).clone(), (*rect.label.upper.get()).clone()),
+        (*rect.size.h.get(), (*rect.label.node.get()).clone(), (*rect.label.upper.get()).clone()),
         (4, shapes::Label("w2".to_owned()), "W2".to_owned())
     );
     let size: shapes::rect::Size = board::size();
@@ -299,8 +304,8 @@ async fn a_named_type_tells_its_name_node_path_and_sub_nodes() {
 
     assert_eq!(shapes::spelled_fields(), (shapes::Label("a".to_owned()), shapes::inner::Own(2)));
     let point: shapes::inner::Point = shapes::inner::point();
-    assert_eq!((point.name(), *point.a.get()), ("Point", 1));
-    assert_eq!(point.path(), "named_types::shapes::inner::point@point");
+    assert_eq!((point.node.site().name, *point.a.get()), ("Point", 1));
+    assert_eq!(point.node.site().path, "named_types::shapes::inner::point@point");
 }
 
 #[lithia::test]
@@ -331,7 +336,10 @@ async fn a_field_given_by_name_holds_the_handle_and_type_its_binding_says() {
     let (seen, again): (&Accessor<u32>, &Accessor<u32>) = (&joined.seen, &joined.again);
     assert_eq!((*start.get(), *doubled.get(), *twice.get(), *read.get()), (2, 4, 4, 2));
     assert_eq!((*five.get(), *size.h.get(), *tripled.get(), *seen.get(), *again.get()), (5, 4, 6, 2, 2));
-    assert_eq!(joined.subtles(), ["start", "doubled", "twice", "read", "five", "size", "tripled", "seen", "again"]);
+    assert_eq!(
+        joined.node.subtles(),
+        ["start", "doubled", "twice", "read", "five", "size", "tripled", "seen", "again"]
+    );
     // A named sub-graph held by name is its own type in the views too.
     let view: inferred::JoinedAccessor = joined.accessor();
     let w: &Accessor<u8> = &view.size.w;
@@ -340,7 +348,7 @@ async fn a_field_given_by_name_holds_the_handle_and_type_its_binding_says() {
     setter.size.w.set(9);
     lithia::flush().await;
     assert_eq!((*w.get(), *size.h.get(), *seen.get(), *view.start.get()), (9, 10, 7, 7));
-    assert_eq!(size.name(), "Size");
+    assert_eq!(size.node.site().name, "Size");
 
     // A field given an existing derived node holds it as one, where it was taken for a source node.
     let n: SourceNode<u32> = node!(3);
@@ -454,7 +462,7 @@ async fn a_functions_value_is_named_by_its_return_type() {
     // A function's `return`s and its tail are one site, its node path `@return`.
     let spot: &str = "named_types::returned::spot@return";
     assert_eq!((node_path(&wide), node_path(&narrow)), (spot, spot));
-    assert_eq!((wide.name(), node_path(&shelf)), ("Spot", "named_types::returned::Shop::shelf@return"));
+    assert_eq!((wide.node.site().name, node_path(&shelf)), ("Spot", "named_types::returned::Shop::shelf@return"));
 }
 
 #[lithia::test]
@@ -598,23 +606,34 @@ async fn types_nested_three_deep_are_written_by_their_paths() {
     set.c.set(7);
     lithia::flush().await;
     assert_eq!(deepest(&outer.mid.inner), 8);
-    let names: [&str; 4] = [outer.name(), outer.mid.name(), outer.mid.inner.name(), outer.mid.split.name()];
+    let names: [&str; 4] = [
+        outer.node.site().name,
+        outer.mid.node.site().name,
+        outer.mid.inner.node.site().name,
+        outer.mid.split.node.site().name,
+    ];
     assert_eq!(names, ["Outer", "outer::Mid", "outer::mid::Inner", "outer::mid::Split"]);
-    assert_eq!(outer.mid.inner.path(), "named_types::runtime::tree@outer.mid.inner");
+    assert_eq!(outer.mid.inner.node.site().path, "named_types::runtime::tree@outer.mid.inner");
 }
 
 #[lithia::test]
 async fn each_view_of_a_named_type_names_its_host_node_and_each_sub_node_its_own() {
     let pos: Pos = shapes::pos(3);
-    assert_eq!((pos.accessor().id(), pos.setter().id(), pos.host().id()), (pos.id(), pos.id(), pos.id()));
-    assert_ne!(pos.x.id(), pos.id());
+    let id: NodeId = pos.node.id();
+    assert_eq!((pos.accessor().node.id(), pos.setter().id(), pos.node.handle().id()), (id, id, id));
+    assert_ne!(pos.x.id(), id);
     // A derived host-node's set-only view holds no handle, yet names it and its outputs.
     let n: SourceNode<u32> = node!(4);
     let till: Till = shapes::till(&n);
     let set: shapes::TillSetter = till.setter();
-    assert_eq!((set.id(), set.coins.id(), set.high.id()), (till.id(), till.coins.id(), till.high.id()));
-    // A sub-node named `id` is the field, and its type's trait's getter; `id()` is the host-node's identity.
+    assert_eq!((set.id(), set.coins.id(), set.high.id()), (till.node.id(), till.coins.id(), till.high.id()));
+    // A sub-node named `id` is the field, and its type's trait's getter, which no inherent method hides: the
+    // host-node's identity is its `node`'s.
     let order: derived::Order = derived::order(&n);
-    assert_ne!(order.id.id(), order.id());
+    assert_ne!(order.id.id(), order.node.id());
     assert_eq!(derived::OrderView::id(&order).id(), order.id.id());
+    {
+        use derived::OrderView;
+        assert_eq!(order.id().id(), order.id.id());
+    }
 }
