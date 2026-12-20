@@ -1267,7 +1267,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "I1", "An output's id its host-node's, so two outputs of one host-node and the host-node share one",
-        "crates/lithia/src/engine/protocol/write.rs",
+        "crates/lithia/src/engine/graph/place.rs",
         "            Place::Output(_, cell) => cell.id,\n",
         "            Place::Output(host, _) => host.header().id,\n",
         "edge", "each_output_has_an_id_of_its_own_and_a_sub_graph_its_host_nodes",

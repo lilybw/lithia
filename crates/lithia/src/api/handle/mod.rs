@@ -10,19 +10,14 @@ pub(crate) mod reference;
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
-use crate::access::sub_nodes::SubNodeSet;
 use crate::api::handle::changes::Changes;
 use crate::api::handle::node_of::{HasNode, Leaf, NodeOf};
-use crate::engine::context::{self, ClosureGuard};
-use crate::engine::graph::ids::{NodeId, Stamp};
-use crate::engine::graph::node::{Commit, Displaced, Header, Kind, Node, NodeRef};
-use crate::engine::protocol::batch::{self, ClosureCreations};
-use crate::engine::protocol::write::Place;
-use crate::engine::sync::MutexGuard;
-use crate::expand::capture::SharedLease;
-use crate::{Ghosted, NodeValue, Ref, Rejected, State, engine::diag, engine::protocol};
+use crate::engine::graph::ids::NodeId;
+use crate::engine::graph::node::{Kind, NodeRef};
+use crate::engine::graph::place::Place;
+use crate::engine::lifetime::handles::{HandleCount, drop_ref, new_ref, record_field, take_moved};
+use crate::{Ghosted, NodeValue, Ref, Rejected, State};
 
 /// Type-erased reference to a node, used by `node!` and the free functions: the node, the output named, and what
 /// a dependency on it reads.
@@ -128,84 +123,6 @@ pub trait Reflow: sealed::Sealed + Send + Sync {
 pub trait Dispose: sealed::Sealed + Send + Sync {
     #[doc(hidden)]
     fn __lithia_dispose_node(&self) -> NodeHandle;
-}
-
-impl<K: NodeValue> Node<K> {
-    /// Current value, honouring the `disposed` option (spec §10.5).
-    #[inline]
-    pub(crate) fn read(&self) -> Result<Ref<K>, Ghosted> {
-        let header: &Header = &self.header;
-        if header.is_ghost() {
-            if header.shape.ghost_fails() {
-                return Err(Ghosted);
-            }
-            diag::ghost_read(header.site, header.shape.disposed);
-        }
-        self.value.load().ok_or(Ghosted)
-    }
-
-    /// Calls `f` with the current value, borrowed, under a closure guard, so it cannot write.
-    #[track_caller]
-    pub(crate) fn read_with<R>(&self, f: impl FnOnce(&K) -> R) -> R {
-        let header: &Header = &self.header;
-        if header.is_ghost() {
-            if header.shape.ghost_fails() {
-                panic!("lithia: read of a disposed node under `disposed: FAIL` ({})", header.site);
-            }
-            diag::ghost_read(header.site, header.shape.disposed);
-        }
-        let read: R = {
-            let _guard: ClosureGuard = ClosureGuard::enter();
-            self.value.with(|value: Option<&K>| match value {
-                Some(value) => f(value),
-                None => panic!("lithia: read of a disposed node under `disposed: FAIL` ({})", header.site),
-            })
-        };
-        // What the closure let go of drops once the value is no longer borrowed (spec §10.3).
-        crate::engine::lifetime::drops::run_gathered();
-        read
-    }
-
-    /// Applies a write to a source node: a run whose only item is the new value (spec §6.1).
-    #[track_caller]
-    pub(crate) fn write(self: &Arc<Self>, guarded: bool, compute: impl FnOnce(&K) -> K) -> Result<(), Ghosted> {
-        let header: &Header = &self.header;
-        if context::begin_write(header.id, "a lithia write") {
-            // A cut writer's rerun: it wrote this node already in the epoch it was cut in.
-            return if header.is_ghost() { Err(Ghosted) } else { Ok(()) };
-        }
-        let _creations: ClosureCreations = ClosureCreations::new();
-        let mut displaced: Displaced<K> = Displaced::default();
-        let change: Option<(Stamp, SubNodeSet)> = {
-            let _write: MutexGuard<'_, ()> = header.write.lock();
-            if header.is_ghost() {
-                return Err(Ghosted);
-            }
-            let Some(current) = self.value.load() else {
-                return Err(Ghosted);
-            };
-            let next: K = if guarded {
-                let _guard: ClosureGuard = ClosureGuard::enter();
-                compute(&current)
-            } else {
-                compute(&current)
-            };
-            // The comparator's operand; the commit lets go of it, so it may reuse the value's allocation.
-            let equals: Option<crate::api::options::Equals<K>> = self.comparator();
-            self.commit(Some(current), next, Commit::Write, equals.as_ref(), &mut displaced)
-        };
-        displaced.release(header.runtime.as_ref());
-        if let Some((stamp, sub_nodes)) = change {
-            let erased: NodeRef = self.clone();
-            // A plain source node is never framed or seeded, so it never has a run to stop; a
-            // host-node's body is never stopped by a write (spec §3.7 rule 4).
-            if header.kind != Kind::Source && header.outputs().is_empty() {
-                protocol::kill_run(&erased);
-            }
-            batch::record_write(&erased, stamp, sub_nodes);
-        }
-        Ok(())
-    }
 }
 
 macro_rules! readable {
@@ -407,119 +324,6 @@ pub(crate) fn debug_node<K: NodeValue>(f: &mut fmt::Formatter<'_>, name: &str, p
         .field("state", &place.handle().state())
         .field("site", &format_args!("{}", place.header().site))
         .finish()
-}
-
-/// How a handle counts: as an outside handle, or as a capture; a capture a `move` block took over
-/// holds the block's lease, and counts as an outside handle once the block has ended (spec §4.2).
-// A handle's own state, read and written only by whoever owns the handle.
-#[allow(clippy::disallowed_types)]
-pub(crate) struct HandleCount {
-    internal: std::sync::atomic::AtomicBool,
-    lease: std::sync::OnceLock<SharedLease>,
-}
-
-impl HandleCount {
-    #[allow(clippy::disallowed_types)]
-    pub(crate) fn new(internal: bool) -> HandleCount {
-        HandleCount { internal: std::sync::atomic::AtomicBool::new(internal), lease: std::sync::OnceLock::new() }
-    }
-}
-
-/// What a handle holds of its node: a place, or for a node's state or error, the node and an output's index.
-pub(crate) trait Held {
-    /// The header of the node that schedules it.
-    fn header(&self) -> &Header;
-    /// That node, type-erased.
-    fn erased(&self) -> NodeRef;
-}
-
-impl<K: NodeValue> Held for Place<K> {
-    fn header(&self) -> &Header {
-        Place::header(self)
-    }
-
-    fn erased(&self) -> NodeRef {
-        Place::erased(self)
-    }
-}
-
-impl Held for NodeHandle {
-    fn header(&self) -> &Header {
-        self.0.header()
-    }
-
-    fn erased(&self) -> NodeRef {
-        self.0.clone()
-    }
-}
-
-/// Records a new handle: internal in capture mode, otherwise an outside handle.
-pub(crate) fn new_ref<P: Held>(node: &P, writes: bool) -> bool {
-    if crate::expand::capture::capture(writes, || node.erased()) {
-        node.header().lifetime.captured.fetch_add(1, Ordering::SeqCst);
-        return true;
-    }
-    anchor_outside(node, writes)
-}
-
-fn anchor_outside<P: Held>(node: &P, writes: bool) -> bool {
-    // `writes` is false only for `Accessor` and a state or error reader, which anchor only a node with a body.
-    if writes || node.header().kind != Kind::Source {
-        crate::engine::lifetime::support::add_anchors(node.header(), 1, || node.erased());
-    }
-    false
-}
-
-/// Records a node a body reaches by a field path, without a handle of its own.
-pub(crate) fn record_field<P: Held>(node: &P, writes: bool) {
-    let _ = crate::expand::capture::capture(writes, || node.erased());
-}
-
-/// Flags a handle a `move` body takes as internal, under the expansion's lease; its anchoring
-/// count drops after creation.
-pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleCount, writes: bool, anchoring: bool) {
-    if !crate::expand::capture::capture(writes, || node.erased()) {
-        return;
-    }
-    if count.internal.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    let erased: NodeRef = node.erased();
-    node.header().lifetime.captured.fetch_add(1, Ordering::SeqCst);
-    let lease: SharedLease = crate::expand::capture::lease();
-    lease.take(erased.clone(), anchoring);
-    let _ = count.lease.set(lease);
-    if anchoring {
-        crate::expand::capture::moved(erased);
-    }
-}
-
-/// Releases a handle; dropping the last anchoring handle may settle its node (spec §10.1), and the
-/// last captured one may leave a memo unread (spec §12).
-pub(crate) fn drop_ref<P: Held>(node: &P, count: &HandleCount, anchoring: bool) {
-    let header: &Header = node.header();
-    if count.internal.load(Ordering::Relaxed) {
-        let ended: bool = count.lease.get().is_some_and(|lease: &SharedLease| !lease.release(header.id));
-        if !ended {
-            let before: usize = header.lifetime.captured.fetch_sub(1, Ordering::SeqCst);
-            debug_assert!(before > 0, "lithia: a captured handle dropped a count it did not hold");
-            if before == 1 {
-                crate::engine::lifetime::support::check_unread(header);
-            }
-            return;
-        }
-    }
-    let last: bool = anchoring && {
-        let before: usize = header.lifetime.anchors.fetch_sub(1, Ordering::SeqCst);
-        debug_assert!(
-            before & !crate::engine::lifetime::support::RISING > 0,
-            "lithia: a handle dropped an anchor it did not hold"
-        );
-        before & !crate::engine::lifetime::support::RISING == 1
-    };
-    if last {
-        crate::engine::lifetime::support::raise_fallen(node.erased());
-    }
 }
 
 macro_rules! kind_of {

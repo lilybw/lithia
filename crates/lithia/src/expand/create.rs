@@ -23,11 +23,13 @@ use crate::engine::graph::node::{
     SchedGuard, TypedNodeRef, WeakNodeRef, phase,
 };
 use crate::engine::graph::outputs::Outputs;
+use crate::engine::graph::place::Place;
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::{Read, Reads, SubNodeStamps, SubNodes};
+use crate::engine::lifetime::handles::{HandleCount, SharedLease};
 use crate::engine::protocol::batch;
 use crate::engine::run::{RunControl, Yielder};
-use crate::expand::capture::{Captured, SharedLease};
+use crate::expand::capture::Captured;
 use crate::expand::keyed::{self, Inputs, Key, Keyed};
 use crate::{NodeValue, Readable, Site, engine::protocol, testing::progress};
 
@@ -166,7 +168,7 @@ fn refresh<K: NodeValue>(
     match header.kind {
         Kind::Source => {
             // A write the node's `equals` may still find equal; a ghost is left alone.
-            let _ = node.write(false, move |_: &K| value);
+            let _ = Place::Node(node.clone()).write(false, move |_: &K| value);
             inputs.release(runtime);
             return;
         }
@@ -470,7 +472,7 @@ pub(super) fn source_node<K: NodeValue>(
     implicit: PickEquals<K>,
     outputs: Outputs,
 ) -> SourceNode<K> {
-    let place: crate::engine::protocol::write::Place<K> = crate::engine::protocol::write::Place::Node(new_node(
+    let place: crate::engine::graph::place::Place<K> = crate::engine::graph::place::Place::Node(new_node(
         site,
         kind,
         &[],
@@ -482,7 +484,7 @@ pub(super) fn source_node<K: NodeValue>(
     ));
     SourceNode {
         node: crate::api::handle::node_of::NodeOf {
-            inner: crate::api::handle::node_of::Leaf::new(place, crate::api::handle::HandleCount::new(false)),
+            inner: crate::api::handle::node_of::Leaf::new(place, HandleCount::new(false)),
         },
     }
 }
@@ -500,7 +502,7 @@ pub(super) fn derived_node<K: NodeValue>(
     implicit: PickEquals<K>,
     outputs: Outputs,
 ) -> DerivedNode<K> {
-    let place: crate::engine::protocol::write::Place<K> = crate::engine::protocol::write::Place::Node(new_node(
+    let place: crate::engine::graph::place::Place<K> = crate::engine::graph::place::Place::Node(new_node(
         site,
         Kind::Derived,
         deps,
@@ -512,7 +514,7 @@ pub(super) fn derived_node<K: NodeValue>(
     ));
     DerivedNode {
         node: crate::api::handle::node_of::NodeOf {
-            inner: crate::api::handle::node_of::Leaf::new(place, crate::api::handle::HandleCount::new(false)),
+            inner: crate::api::handle::node_of::Leaf::new(place, HandleCount::new(false)),
         },
     }
 }

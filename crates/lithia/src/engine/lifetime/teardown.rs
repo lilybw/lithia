@@ -11,9 +11,9 @@ use crate::NodeValue;
 use crate::engine::diag;
 use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::node::{Code, Header, LetGo, Node, NodeRef, Parents, Sched, phase};
+use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::{drops, support};
-use crate::expand::capture::SharedLease;
 
 /// What a detached node still holds, released once nothing it held depends on the order.
 #[must_use = "a detached node's generation and parents are released with `Detached::release`"]

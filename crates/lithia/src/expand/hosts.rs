@@ -10,7 +10,7 @@ use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
 use crate::api::options::{Options, PickEquals};
 use crate::engine::graph::node::{Body, BoxFut, Kind, NodeRef};
 use crate::engine::graph::outputs::{Displaced, Emits, OutputCell, Outputs, typed_cell};
-use crate::engine::protocol::write::Place;
+use crate::engine::graph::place::Place;
 use crate::engine::run::emit::Sink;
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived_node, source_node};

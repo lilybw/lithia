@@ -297,13 +297,13 @@ impl<K: NodeValue> Reclaimed<K> {
     /// A new outside handle to the reclaimed derived node, which takes the creation's comparator.
     pub fn derived(self, options: Options<K>, implicit: PickEquals<K>) -> DerivedNode<K> {
         self.adopt(options.or_implicit(implicit));
-        DerivedNode::outside(&crate::engine::protocol::write::Place::Node(self.0.clone()))
+        DerivedNode::outside(&crate::engine::graph::place::Place::Node(self.0.clone()))
     }
 
     /// A new outside handle to the reclaimed source node, which takes the creation's comparator.
     pub fn source(self, options: Options<K>, implicit: PickEquals<K>) -> SourceNode<K> {
         self.adopt(options.or_implicit(implicit));
-        SourceNode::outside(&crate::engine::protocol::write::Place::Node(self.0.clone()))
+        SourceNode::outside(&crate::engine::graph::place::Place::Node(self.0.clone()))
     }
 
     fn adopt(&self, options: Options<K>) {

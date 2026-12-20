@@ -87,7 +87,7 @@ exclude_re = [
     "graph/header\\.rs:\\d+:\\d+: replace\\ \\&\\ with\\ \\|\\ in\\ Header::clear_pending_failed$",
     # Unread-memo checks look at the memo itself, so an extra one finds nothing new, and the handles a lease hands
     # on at its end anchor the memo, so a check there finds it read.
-    "expand/capture\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ Lease::end$",
+    "lifetime/handles\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ Lease::end$",
     "graph/header\\.rs:\\d+:\\d+: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Header::unsubscribe$",
     # A run's waker is its own task's, so `will_wake` only skips a clone; the flags `begin_poll` resets are read and
     # reset after every poll anyway.

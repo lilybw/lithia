@@ -7,10 +7,11 @@
 use std::fmt;
 
 use crate::api::handle::readers::{ErrorReader, StateReader};
-use crate::api::handle::{Accessor, DerivedNode, HandleCount, Readable, SourceNode, Writable};
+use crate::api::handle::{Accessor, DerivedNode, Readable, SourceNode, Writable};
 use crate::api::sub_graph::Generated;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::protocol::write::Place;
+use crate::engine::graph::place::Place;
+use crate::engine::lifetime::handles::HandleCount;
 use crate::expand::keyed::HandleId;
 use crate::{Changes, Ghosted, NodeValue, Ref, Rejected, Site};
 

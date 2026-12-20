@@ -19,7 +19,7 @@ use crate::engine::graph::node::{
     ChangeSender, ChangeSeq, Header, NodeRef, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef,
 };
 use crate::engine::graph::outputs::OutputCell;
-use crate::engine::protocol::write::Place;
+use crate::engine::graph::place::Place;
 use crate::engine::sync::AtomicBool;
 use crate::{NodeValue, Ref};
 

@@ -23,6 +23,7 @@ pub(crate) mod ids;
 pub(crate) mod lineage;
 pub(crate) mod node;
 pub(crate) mod outputs;
+pub(crate) mod place;
 pub(crate) mod sched;
 pub(crate) mod scope;
 pub(crate) mod sets;
