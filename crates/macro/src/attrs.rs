@@ -286,7 +286,7 @@ mod tests {
             let expansion: String = prettyplease::unparse(&syn::parse2(tokens).expect("the expansion is items"));
             let input: String =
                 format!("// #[lithia::{}({args})]\n// {}\n\n", entry.name(), item.replace('\n', "\n// "));
-            if !crate::snapshots::matches(name, &format!("{input}{expansion}"), overwrite) {
+            if !crate::tests::snapshots::matches(name, &format!("{input}{expansion}"), overwrite) {
                 stale.push(name);
             }
         }

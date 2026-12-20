@@ -13,9 +13,7 @@ mod captures;
 mod carried;
 mod node;
 #[cfg(test)]
-mod outputs;
-#[cfg(test)]
-mod snapshots;
+mod tests;
 mod types;
 
 // The page's examples run as doctests of lithia-core, which this crate cannot depend on.
