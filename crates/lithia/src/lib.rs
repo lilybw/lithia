@@ -88,6 +88,7 @@ pub mod __private {
         SourceViaCall, SourceViaCallAwait, SourceViaNode, SourceViaValue, Value, Valued, source_made,
     };
     pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny, OutputDefault};
+    pub use crate::graph::NODE_ALLOCATIONS;
     pub use crate::graph::ids::NodeId;
     pub use crate::graph::outputs::{Out, OutputDecl, emit, output_decl};
     pub use crate::handles::NodeHandle;
