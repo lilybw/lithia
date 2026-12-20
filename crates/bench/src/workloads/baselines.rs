@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The same work without lithia, for scale: bodies called inline, a graph recomputed in order under
-//! one lock, allocations of a node's size, a counter every thread adds to and the runtime's handle.
+//! one lock, allocations shaped like a node's, a counter every thread adds to and the runtime's handle.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,13 +52,44 @@ impl LockedLayers {
     }
 }
 
-/// About the size of a node record, so the allocator sees what creations ask of it.
-pub type NodeSized = [u64; 112];
+/// Blocks shaped like nodes' allocations: for each node, one block of each size a node asks for, such as
+/// `lithia::__private::NODE_ALLOCATIONS`, so the allocator and the caches see what creating nodes asks of them.
+pub struct NodeBlocks {
+    sizes: Vec<usize>,
+    blocks: Vec<Box<[u64]>>,
+}
 
-/// Pushes `count` node-sized boxes onto `boxes`.
-pub fn fill_boxes(boxes: &mut Vec<Box<NodeSized>>, count: u64) {
-    for value in 0..count {
-        boxes.push(std::hint::black_box(Box::new([value; 112])));
+/// Words a cache line holds: freeing with `touch` reads one of each.
+const LINE_WORDS: usize = 64 / std::mem::size_of::<u64>();
+
+impl NodeBlocks {
+    /// Room for `nodes` nodes of blocks of `sizes` bytes, rounded up to whole words.
+    pub fn new(sizes: &[usize], nodes: u64) -> NodeBlocks {
+        let sizes: Vec<usize> = sizes.iter().map(|bytes: &usize| bytes.div_ceil(std::mem::size_of::<u64>())).collect();
+        let blocks: Vec<Box<[u64]>> = Vec::with_capacity(sizes.len() * nodes as usize);
+        NodeBlocks { sizes, blocks }
+    }
+
+    /// Allocates `nodes` nodes' blocks and writes every word of each, as creating a node writes its record.
+    pub fn fill(&mut self, nodes: u64, value: u64) {
+        for node in 0..nodes {
+            for words in &self.sizes {
+                self.blocks.push(std::hint::black_box(vec![value | node | 1; *words].into_boxed_slice()));
+            }
+        }
+    }
+
+    /// Frees every block in the order made; with `touch`, first reads a word of each of its cache lines, as
+    /// freeing a node reads its record. Returns what it read.
+    pub fn free(&mut self, touch: bool) -> u64 {
+        let mut read: u64 = 0;
+        for block in self.blocks.drain(..) {
+            if touch {
+                read = block.iter().step_by(LINE_WORDS).fold(read, |sum: u64, word: &u64| sum.wrapping_add(*word));
+            }
+            drop(std::hint::black_box(block));
+        }
+        read
     }
 }
 
