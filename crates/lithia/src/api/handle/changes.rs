@@ -214,8 +214,8 @@ mod tests {
     use crate::SourceNode;
     use crate::api::options::{Options, Shape, no_implicit};
     use crate::api::site::{Site, SiteCounter};
-    use crate::engine::graph::outputs::{Out, OutputDecl, output_decl};
     use crate::expand::hosts::{source_host, source_out};
+    use crate::expand::outputs::{Out, OutputDecl, output_decl};
 
     fn here() -> &'static str {
         "changes::tests"

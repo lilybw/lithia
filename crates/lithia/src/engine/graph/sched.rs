@@ -75,6 +75,18 @@ pub(crate) struct Sched {
     pub(crate) registered: bool,
 }
 
+/// Creations a creator let go of, by their place in the list a release appended them to; each takes back its
+/// creation edge before the creator's lock is released (`support::creations_lost`, H1 of `Lifetimes.tla`).
+#[must_use = "creations let go of take back their edges under their creator's lock"]
+pub(crate) struct LetGo(std::ops::Range<usize>);
+
+impl LetGo {
+    /// The nodes let go of, in `list`, the list they were appended to.
+    pub(crate) fn of<'a>(&self, list: &'a [NodeRef]) -> &'a [NodeRef] {
+        &list[self.0.clone()]
+    }
+}
+
 /// A write delivered without framing: its epoch and the stamp its release carried (spec §7.2).
 pub(crate) struct Wave {
     pub(crate) epoch: std::sync::Weak<Epoch>,
@@ -239,17 +251,15 @@ impl Sched {
         undecided_entry || next_run || restart || child.keyed.undecided.load(Ordering::SeqCst)
     }
 
-    /// Releases the generation: unkeyed nodes into `out`, keyed ones into the holdover.
-    pub(crate) fn take_generation(&mut self, out: &mut Vec<NodeRef>) {
+    /// Releases the generation: unkeyed nodes into `out`, keyed ones into the holdover; the unkeyed ones are let go of.
+    pub(crate) fn take_generation(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
+        let from: usize = out.len();
         // Most runs create nothing: no member to mark undecided, nothing to move (spec §10.1).
         if self.generation.is_empty() && self.keyed.is_empty() {
-            return;
+            return LetGo(from..from);
         }
         if !self.generation.is_empty() {
             self.lose_creations();
-            for node in &self.generation {
-                crate::engine::lifetime::support::creation_lost(node.header());
-            }
         }
         // Undecided until the release lands: a run of theirs must not start in between.
         for node in &self.generation {
@@ -261,18 +271,17 @@ impl Sched {
             node.header().keyed.undecided.store(true, Ordering::SeqCst);
         }
         self.holdover.merge(keyed);
+        LetGo(from..out.len())
     }
 
-    /// Releases everything the node's runs hold: generation, keyed nodes and holdover.
-    pub(crate) fn release_all(&mut self) -> Vec<NodeRef> {
+    /// Releases everything the node's runs hold into `out`, all of it let go of: generation, keyed nodes and holdover.
+    pub(crate) fn release_all(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
         self.lose_creations();
-        let mut out: Vec<NodeRef> = std::mem::take(&mut self.generation);
-        self.keyed.drain_into(&mut out);
-        self.holdover.drain_into(&mut out);
-        for node in &out {
-            crate::engine::lifetime::support::creation_lost(node.header());
-        }
-        out
+        let from: usize = out.len();
+        out.append(&mut self.generation);
+        self.keyed.drain_into(out);
+        self.holdover.drain_into(out);
+        LetGo(from..out.len())
     }
 
     /// Every node the node's runs hold.
@@ -281,15 +290,13 @@ impl Sched {
     }
 
     /// Lets go of the holdover's keyed nodes into `out`.
-    pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) {
+    pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
+        let from: usize = out.len();
         if !self.holdover.is_empty() {
             self.lose_creations();
-            let from: usize = out.len();
             self.holdover.drain_into(out);
-            for node in &out[from..] {
-                crate::engine::lifetime::support::creation_lost(node.header());
-            }
         }
+        LetGo(from..out.len())
     }
 
     /// Records that creation edges go: a trial that claimed this node may have counted them (spec §10.1).
@@ -299,18 +306,14 @@ impl Sched {
         }
     }
 
-    /// Removes one held node, wherever it is held.
+    /// Removes one held node, wherever it is held, and lets go of it.
+    #[must_use = "a creation let go of takes back its edge under its creator's lock"]
     pub(crate) fn remove_creation(&mut self, id: NodeId) -> Option<NodeRef> {
         self.lose_creations();
-        let removed: Option<NodeRef> =
-            match self.generation.iter().position(|member: &NodeRef| member.header().id == id) {
-                Some(at) => Some(self.generation.swap_remove(at)),
-                None => self.keyed.remove(id).or_else(|| self.holdover.remove(id)),
-            };
-        if let Some(node) = removed.as_ref() {
-            crate::engine::lifetime::support::creation_lost(node.header());
+        match self.generation.iter().position(|member: &NodeRef| member.header().id == id) {
+            Some(at) => Some(self.generation.swap_remove(at)),
+            None => self.keyed.remove(id).or_else(|| self.holdover.remove(id)),
         }
-        removed
     }
 
     /// The unreleased record a run, or the handover to the next run, holds for `epoch`.
@@ -344,11 +347,12 @@ impl Sched {
         !(self.busy() || self.unseeded || !self.entries.is_empty())
     }
 
-    /// Closes the node to new children; returns its generation and the children linked so far.
-    pub(crate) fn close(&mut self) -> (Vec<NodeRef>, Vec<NodeRef>) {
+    /// Closes the node to new children, releasing its generation into `out`; returns what it let go of and the
+    /// children linked so far.
+    pub(crate) fn close(&mut self, out: &mut Vec<NodeRef>) -> (LetGo, Vec<NodeRef>) {
         self.closed = true;
         let linked: Vec<NodeRef> = self.subscribers.live().into_vec();
-        (self.release_all(), linked)
+        (self.release_all(out), linked)
     }
 
     /// Whether any node subscribes to this one.
@@ -1053,11 +1057,12 @@ mod tests {
         sched.claim = Some(trial.clone());
         let mut out: Vec<NodeRef> = Vec::new();
         // No generation, no keyed nodes: nothing to take, nobody told.
-        sched.take_generation(&mut out);
-        assert!(out.is_empty() && !trial.is_dirty());
+        let let_go: LetGo = sched.take_generation(&mut out);
+        assert!(out.is_empty() && let_go.of(&out).is_empty() && !trial.is_dirty());
         sched.generation.push(m.clone());
-        sched.take_generation(&mut out);
-        assert_eq!(out.len(), 1);
+        let let_go: LetGo = sched.take_generation(&mut out);
+        assert_eq!(let_go.of(&out).len(), 1, "the unkeyed member is let go of");
+        crate::engine::lifetime::support::creations_lost(&out, let_go);
         assert!(sched.generation.is_empty());
         assert_eq!(header.lifetime.edges.load(Ordering::SeqCst), 0, "its creation edge is taken back");
         assert_eq!(header.lifetime.flags.load(Ordering::SeqCst), crate::engine::lifetime::support::flags::LOST_CREATOR);

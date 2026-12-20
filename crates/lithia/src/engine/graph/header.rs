@@ -372,15 +372,10 @@ impl Header {
         children
     }
 
-    /// Removes a freed or disposed child from the subscriber list; the last one leaving may leave
-    /// a memo unread (spec §12).
-    pub(crate) fn unsubscribe(&self, child: NodeId) {
+    /// Removes a freed or disposed child from the subscriber list; whether it was the last one.
+    pub(crate) fn unsubscribe(&self, child: NodeId) -> bool {
         let mut guard: SchedGuard<'_> = self.lock_sched();
-        let last: bool = guard.subscribers.remove(child) && guard.subscribers.is_empty();
-        drop(guard);
-        if last {
-            crate::engine::lifetime::support::check_unread(self);
-        }
+        guard.subscribers.remove(child) && guard.subscribers.is_empty()
     }
 
     /// Notifies `changes()` streams of a new value.

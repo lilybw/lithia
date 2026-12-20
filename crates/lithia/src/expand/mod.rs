@@ -9,4 +9,5 @@ pub(crate) mod entry;
 pub(crate) mod hosts;
 pub(crate) mod keyed;
 pub(crate) mod made;
+pub(crate) mod outputs;
 pub(crate) mod traits;

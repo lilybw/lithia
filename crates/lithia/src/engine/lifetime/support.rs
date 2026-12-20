@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{ChangeSender, Header, NodeRef, Parents, SchedGuard, WeakNodeRef};
+use crate::engine::graph::node::{ChangeSender, Header, LetGo, NodeRef, Parents, SchedGuard, WeakNodeRef};
 use crate::engine::lifetime::op::Operation;
 use crate::engine::sync::{AtomicBool, AtomicU64, Mutex};
 
@@ -651,8 +651,15 @@ pub(crate) fn scope(node: &NodeRef) {
     let header: &Header = node.header();
     header.lifetime.scoped.store(true, Ordering::SeqCst);
     let creator: Option<NodeRef> = header.lifetime.held_by.lock().take().and_then(|weak: WeakNodeRef| weak.upgrade());
-    let released: Option<NodeRef> =
-        creator.as_ref().and_then(|creator: &NodeRef| creator.header().lock_sched().remove_creation(header.id));
+    let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
+        let mut sched: SchedGuard<'_> = creator.header().lock_sched();
+        let removed: Option<NodeRef> = sched.remove_creation(header.id);
+        if removed.is_some() {
+            creation_lost(header);
+        }
+        drop(sched);
+        removed
+    });
     if released.is_some() {
         lost_creator(header);
     }
@@ -660,6 +667,13 @@ pub(crate) fn scope(node: &NodeRef) {
     settle_later(node.clone(), true);
     drop(released);
     drop(creator);
+}
+
+/// Takes back the creation edges of the nodes `let_go` names in `list`, under their creator's lock (H1 of `Lifetimes.tla`).
+pub(crate) fn creations_lost(list: &[NodeRef], let_go: LetGo) {
+    for node in let_go.of(list) {
+        creation_lost(node.header());
+    }
 }
 
 /// Takes back the creation edge of a node its creator lets go of, under the creator's lock (H1 of `Lifetimes.tla`).

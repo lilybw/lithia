@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Outputs: sub-nodes a host-node's body feeds through `emit`, each with its change stamp (spec §3.7, §7.6).
+//! Outputs' cells: sub-nodes a host-node's body feeds through `emit`, each with its change stamp (spec §3.7, §7.6).
 
 use std::any::Any;
-use std::cell::RefCell;
-use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -16,7 +14,7 @@ use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::api::value::NodeValue;
 use crate::engine::graph::ids::{NodeId, Stamp};
-use crate::engine::graph::node::{ChangeSender, NodeRef};
+use crate::engine::graph::node::ChangeSender;
 use crate::engine::sync::{AtomicBool, Mutex};
 use crate::engine::word::ValueCell;
 
@@ -34,31 +32,6 @@ pub(crate) fn release(outputs: &[Arc<dyn AnyOutput>], displaced: Displaced, runt
         }
     }
 }
-
-/// One output of a host-node, by its index among the outputs; `T` is the output's value type.
-/// `let out: Out<u32> = Out::new(0);`
-#[doc(hidden)]
-pub struct Out<T>(u32, PhantomData<fn() -> T>);
-
-impl<T> Out<T> {
-    /// The output at `index`, the order in which the host-node declares its outputs.
-    pub const fn new(index: u32) -> Out<T> {
-        Out(index, PhantomData)
-    }
-
-    /// Its index among its host-node's outputs.
-    pub(crate) fn index(self) -> u32 {
-        self.0
-    }
-}
-
-impl<T> Clone for Out<T> {
-    fn clone(&self) -> Out<T> {
-        *self
-    }
-}
-
-impl<T> Copy for Out<T> {}
 
 /// The sub-node of the output at `index`: sub-node 0 is the host-node's own value (spec §7.6).
 pub(crate) fn sub_node_of(index: u32) -> SubNodeSet {
@@ -92,6 +65,20 @@ pub(crate) struct OutputCell<T: NodeValue> {
 }
 
 impl<T: NodeValue> OutputCell<T> {
+    /// The cell of the output at `index`: its first value `init`, emitted already where every run emits it, and
+    /// compared with `equals` (spec §3.7 rules 3, 5).
+    pub(crate) fn new(index: u32, init: Option<T>, never_pending: bool, equals: Option<Equals<T>>) -> OutputCell<T> {
+        OutputCell {
+            value: ValueCell::new(init),
+            equals,
+            changes: Mutex::new(None),
+            emitted: AtomicBool::new(never_pending),
+            first: AtomicBool::new(never_pending),
+            index,
+            id: crate::engine::graph::ids::next_node_id(),
+        }
+    }
+
     /// Whether `next` differs from the current value; a cell with no value yet always differs.
     fn differs(&self, current: Option<&Ref<T>>, next: &T) -> bool {
         match (current, &self.equals) {
@@ -134,7 +121,7 @@ impl<T: NodeValue> OutputCell<T> {
 
     /// Whether an emit of `next` would change nothing: its comparator finds it equal to the value,
     /// and the output's first emit, which lands whatever it holds, has landed (spec §3.7 rules 3, 5).
-    fn unchanged_by(&self, next: &T) -> bool {
+    pub(crate) fn unchanged_by(&self, next: &T) -> bool {
         let Some(equals) = &self.equals else {
             return false;
         };
@@ -239,56 +226,16 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
     }
 }
 
-/// An output as `node!` declares it, before its host-node is made.
-#[doc(hidden)]
-pub struct OutputDecl(pub(crate) Arc<dyn AnyOutput>, pub(crate) u32);
-
-/// Declares the output `out`: its first value `init`, none where its body's creation run emits
-/// it; `never_pending` where every run emits it; its comparator from `options` (spec §3.7).
-#[doc(hidden)]
-pub fn output_decl<T: NodeValue>(
-    out: Out<T>,
-    init: Option<T>,
-    never_pending: bool,
-    options: crate::api::options::Options<T>,
-    implicit: crate::api::options::PickEquals<T>,
-) -> OutputDecl {
-    let options: crate::api::options::Options<T> = options.or_implicit(implicit);
-    let cell: OutputCell<T> = OutputCell {
-        value: ValueCell::new(init),
-        equals: options.equals,
-        changes: Mutex::new(None),
-        emitted: AtomicBool::new(never_pending),
-        first: AtomicBool::new(never_pending),
-        index: out.index(),
-        id: crate::engine::graph::ids::next_node_id(),
-    };
-    OutputDecl(Arc::new(cell), out.index())
-}
-
 /// A host-node's outputs, in the order it declares them.
 pub(crate) type Outputs = Box<[Arc<dyn AnyOutput>]>;
 
-/// Orders declared outputs by index; each index is declared once, from zero up.
-pub(crate) fn outputs_of(decls: Vec<OutputDecl>) -> Outputs {
-    let mut decls: Vec<OutputDecl> = decls;
-    decls.sort_by_key(|decl: &OutputDecl| decl.1);
-    debug_assert!(
-        decls.iter().enumerate().all(|(i, decl): (usize, &OutputDecl)| decl.1 as usize == i),
-        "lithia: outputs are declared once each, from zero up"
-    );
-    decls.into_iter().map(|decl: OutputDecl| decl.0).collect()
-}
-
-/// The typed cell of output `out` among `outputs`.
-pub(crate) fn typed_cell<T: NodeValue>(outputs: &[Arc<dyn AnyOutput>], out: Out<T>) -> Arc<OutputCell<T>> {
-    let cell: Arc<dyn AnyOutput> = outputs
-        .get(out.index() as usize)
-        .unwrap_or_else(|| panic!("lithia: no output {} on this host-node", out.index()))
-        .clone();
+/// The typed cell of the output at `index` among `outputs`.
+pub(crate) fn typed_cell<T: NodeValue>(outputs: &[Arc<dyn AnyOutput>], index: u32) -> Arc<OutputCell<T>> {
+    let cell: Arc<dyn AnyOutput> =
+        outputs.get(index as usize).unwrap_or_else(|| panic!("lithia: no output {index} on this host-node")).clone();
     match cell.into_any().downcast::<OutputCell<T>>() {
         Ok(cell) => cell,
-        Err(_) => panic!("lithia: output {} has another value type", out.index()),
+        Err(_) => panic!("lithia: output {index} has another value type"),
     }
 }
 
@@ -300,100 +247,3 @@ pub(crate) struct Emit {
 
 /// The emits of one poll of a host-node's body; empty for a body that emitted nothing.
 pub(crate) type Emits = Vec<Emit>;
-
-/// What one sink collects: the emits of a poll, and the host-node whose outputs they are compared with.
-struct Collected {
-    emits: Emits,
-    /// A derived host-node: only its current run's items change its outputs, so an emit compared
-    /// with an output's value still compares the same at the poll's end (spec §3.7 rules 3, 4).
-    host: Option<NodeRef>,
-    /// The outputs below 64 an emit of this poll is recorded for; a later emit of one is compared at
-    /// the land, with what that emit landed.
-    recorded: u64,
-}
-
-crate::engine::sync::thread_local! {
-    /// What the host-node bodies being polled on this thread collect, innermost last.
-    static SINKS: RefCell<Vec<Collected>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Collects the emits of a host-node's body while it is polled or called; a body run inside
-/// another's, as a source host-node's creation run is, collects its own.
-#[must_use = "emits are collected only while the sink lives"]
-pub(crate) struct Sink(PhantomData<*const ()>);
-
-impl Sink {
-    /// Starts collecting; `host`, a derived host-node, lets an emit its comparator finds equal go unrecorded.
-    pub(crate) fn enter(host: Option<NodeRef>) -> Sink {
-        SINKS.with(|sinks: &RefCell<Vec<Collected>>| {
-            sinks.borrow_mut().push(Collected { emits: Vec::new(), host, recorded: 0 });
-        });
-        Sink(PhantomData)
-    }
-
-    /// The emits collected so far.
-    pub(crate) fn take(&self) -> Emits {
-        SINKS.with(|sinks: &RefCell<Vec<Collected>>| {
-            let mut sinks: std::cell::RefMut<'_, Vec<Collected>> = sinks.borrow_mut();
-            let Some(collected) = sinks.last_mut() else {
-                return Vec::new();
-            };
-            collected.recorded = 0;
-            std::mem::take(&mut collected.emits)
-        })
-    }
-}
-
-impl Drop for Sink {
-    fn drop(&mut self) {
-        let left: Option<Collected> = SINKS.with(|sinks: &RefCell<Vec<Collected>>| sinks.borrow_mut().pop());
-        drop(left);
-    }
-}
-
-/// Emits `value` to output `out` of the host-node whose body is running (spec §3.7 rule 2).
-/// `emit(Out::<u32>::new(0), 3);`
-#[doc(hidden)]
-#[track_caller]
-pub fn emit<T: NodeValue>(out: Out<T>, value: T) {
-    let index: u32 = out.index();
-    let mut held: Option<T> = Some(value);
-    let unchanged: Option<T> = SINKS.with(|sinks: &RefCell<Vec<Collected>>| -> Option<T> {
-        let Ok(mut sinks) = sinks.try_borrow_mut() else {
-            panic!("lithia: `emit` inside an `equals` comparator is not allowed");
-        };
-        let collected: &mut Collected = sinks.last_mut()?;
-        let value: T = held.take()?;
-        let bit: u64 = 1u64.checked_shl(index).unwrap_or(0);
-        // An emit equal to the output's value changes nothing (spec §3.7 rule 3): it goes unboxed
-        // and unrecorded where no write can come between it and the land.
-        if bit != 0
-            && collected.recorded & bit == 0
-            && let Some(host) = &collected.host
-            && let Some(cell) = host.header().outputs().get(index as usize)
-            && let Some(cell) = cell.as_any().downcast_ref::<OutputCell<T>>()
-            && cell.unchanged_by(&value)
-        {
-            return Some(value);
-        }
-        collected.recorded |= bit;
-        collected.emits.push(Emit { index, value: Arc::new(value) });
-        None
-    });
-    // In the body, as any value it lets go of.
-    drop(unchanged);
-    assert!(held.is_none(), "lithia: `emit` works only in the body of a node! that declares outputs");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[allow(clippy::clone_on_copy)]
-    fn an_output_clones_to_itself() {
-        let out: Out<u32> = Out::new(5);
-        assert_eq!(out.clone().index(), 5);
-        assert_eq!(Out::<String>::new(0).clone().index(), 0);
-    }
-}

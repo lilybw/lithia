@@ -63,7 +63,6 @@ pub mod __private {
     pub use crate::api::sub_graph::{OwnedHandle, SubNodes, SubViews, View, field_of, owned, sub_graph, typed_field};
     pub use crate::engine::graph::NODE_ALLOCATIONS;
     pub use crate::engine::graph::ids::NodeId;
-    pub use crate::engine::graph::outputs::{Out, OutputDecl, emit, output_decl};
     pub use crate::engine::run::{TaskFuture, YieldItem, Yielder};
     pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
     pub use crate::expand::create::{
@@ -82,6 +81,7 @@ pub mod __private {
         KeyedSource, Made, Named, NoInit, NoInitGiven, NoNodeOptions, NoOptions, NodeMade, SourceViaAwait,
         SourceViaCall, SourceViaCallAwait, SourceViaNode, SourceViaValue, Value, Valued, source_made,
     };
+    pub use crate::expand::outputs::{Out, OutputDecl, emit, output_decl};
     pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny, OutputDefault};
     pub use tokio;
 

@@ -100,7 +100,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
                 too_fast = sched.rate.count();
                 sched.failed_by_parents = false;
                 sched.run = Some(RunSlot { id, shared: shared.clone(), served, restart: false, protected });
-                sched.take_generation(&mut work.released);
+                work.take_generation(sched);
                 true
             }
         };
@@ -371,7 +371,7 @@ fn end_unsuperseded(
     }
     address_releases(sched, work, released);
     // Keyed nodes it did not reclaim are let go, and its creations' lineages are the ones the next run finds (§7.4).
-    sched.drain_holdover(&mut work.released);
+    work.drain_holdover(sched);
     let let_go: Option<Places> =
         header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
     if !work.released.is_empty() {
@@ -465,7 +465,7 @@ fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> Option<Tokens>
         };
         let restart: bool = slot.restart && end == End::Finished && !header.is_ghost();
         if restart || shared.is_cancelled() {
-            sched.take_generation(&mut work.released);
+            work.take_generation(sched);
         }
         if restart {
             if !work.released.is_empty() {

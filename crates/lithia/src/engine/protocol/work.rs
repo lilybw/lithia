@@ -4,6 +4,7 @@
 //! A step's gathered work, carried out once its locks are released (spec §11.4, step 1).
 
 use super::*;
+use crate::engine::graph::node::LetGo;
 
 /// Runs to wake once a step's locks are released.
 pub(super) type Wakes = Vec<Arc<RunControl>>;
@@ -142,6 +143,19 @@ impl Work {
         if told.is_some() {
             self.told.push(header.stamps.clone());
         }
+    }
+
+    /// Takes `sched`'s generation, let go of after the step's locks are released; what it lets go of takes back its
+    /// creation edges now, under `sched`'s lock (H1 of `Lifetimes.tla`).
+    pub(super) fn take_generation(&mut self, sched: &mut Sched) {
+        let let_go: LetGo = sched.take_generation(&mut self.released);
+        crate::engine::lifetime::support::creations_lost(&self.released, let_go);
+    }
+
+    /// Lets go of `sched`'s holdover after the step's locks are released, as `take_generation` does its generation.
+    pub(super) fn drain_holdover(&mut self, sched: &mut Sched) {
+        let let_go: LetGo = sched.drain_holdover(&mut self.released);
+        crate::engine::lifetime::support::creations_lost(&self.released, let_go);
     }
 
     /// Holds `node` until the step's other references go, unless dropping it frees nothing.

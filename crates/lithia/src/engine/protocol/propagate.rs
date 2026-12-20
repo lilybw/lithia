@@ -335,7 +335,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
         // Under `batches: WHOLE`, the last epoch to become ready starts the run (or `settle` does).
         None if whole_wait => false,
         None => {
-            sched.take_generation(&mut work.released);
+            work.take_generation(sched);
             let queue: bool = !sched.queued;
             sched.queued = true;
             queue
@@ -361,7 +361,7 @@ fn queue_whole(node: &NodeRef, sched: &mut Sched, work: &mut Work) {
         && !whole_epochs_wait(node.header(), sched)
         && (!sched.handover.is_empty() || sched.entries.values().any(|entry: &Entry| entry.due.contains(Due::RUNNABLE)))
     {
-        sched.take_generation(&mut work.released);
+        work.take_generation(sched);
         sched.queued = true;
         work.spawns.push(node.clone());
     }

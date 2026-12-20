@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use crate::engine::context;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{ChangeSender, Header, NodeRef, Parents, WeakNodeRef, phase};
+use crate::engine::graph::node::{ChangeSender, Header, LetGo, NodeRef, Parents, SchedGuard, WeakNodeRef, phase};
+use crate::engine::lifetime::support;
 use crate::engine::lifetime::teardown::detach;
 use crate::engine::protocol;
 use crate::engine::protocol::batch;
@@ -120,7 +121,13 @@ fn teardown(node: &NodeRef) -> Vec<NodeRef> {
     protocol::retire(node);
     // The children linked by the time it closes, under the lock `link` takes: a child linked later
     // finds the node closed.
-    let (generation, linked): (Vec<NodeRef>, Vec<NodeRef>) = header.lock_sched().close();
+    let mut generation: Vec<NodeRef> = Vec::new();
+    let linked: Vec<NodeRef> = {
+        let mut sched: SchedGuard<'_> = header.lock_sched();
+        let (let_go, linked): (LetGo, Vec<NodeRef>) = sched.close(&mut generation);
+        support::creations_lost(&generation, let_go);
+        linked
+    };
     let me: Option<NodeRef> = header.lifetime.support.lock().take();
     if me.is_some() {
         crate::engine::diag::support_released(header.site);

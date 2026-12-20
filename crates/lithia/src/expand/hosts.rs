@@ -9,12 +9,12 @@ use std::sync::Arc;
 use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
 use crate::api::options::{Options, PickEquals};
 use crate::engine::graph::node::{Body, BoxFut, Kind, NodeRef};
-use crate::engine::graph::outputs::{
-    Displaced, Emits, Out, OutputCell, OutputDecl, Outputs, Sink, outputs_of, typed_cell,
-};
+use crate::engine::graph::outputs::{Displaced, Emits, OutputCell, Outputs, typed_cell};
 use crate::engine::protocol::write::Place;
+use crate::engine::run::emit::Sink;
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived_node, source_node};
+use crate::expand::outputs::{Out, OutputDecl, outputs_of};
 use crate::{NodeValue, Site};
 
 /// Creates a derived host-node with a synchronous body, whose emits feed `outputs` (spec §3.7).
@@ -141,7 +141,7 @@ where
 /// The output cell `out` of the host-node `host` refers to.
 fn cell_of<K: NodeValue, T: NodeValue>(host: &Place<K>, out: Out<T>) -> (NodeRef, Arc<OutputCell<T>>) {
     let erased: NodeRef = host.erased();
-    let cell: Arc<OutputCell<T>> = typed_cell(erased.header().outputs(), out);
+    let cell: Arc<OutputCell<T>> = typed_cell(erased.header().outputs(), out.index());
     (erased, cell)
 }
 

@@ -27,6 +27,7 @@ use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::{self, End, Outcome};
 
 mod control;
+pub(crate) mod emit;
 mod future;
 mod task;
 mod yielder;

@@ -142,7 +142,7 @@ MUTATIONS: list[Mutation] = [
         "loom", "disposal_wakes_a_parked_run",
     ),
     Mutation(
-        "K3", "A freed node cancelling its run without waking it", "crates/lithia/src/engine/graph/node.rs",
+        "K3", "A freed node cancelling its run without waking it", "crates/lithia/src/engine/lifetime/teardown.rs",
         "            slot.shared.cancel();\n            slot.shared.wake();\n",
         "            slot.shared.cancel();\n",
         "loom", "freeing_a_node_wakes_its_parked_run",
@@ -1218,7 +1218,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "E4", "A second emit of an output in one poll compared with the output's value, not with the emit before it",
-        "crates/lithia/src/engine/graph/outputs.rs",
+        "crates/lithia/src/engine/run/emit.rs",
         "            && collected.recorded & bit == 0\n",
         "",
         "edge", "the_later_of_two_emits_of_an_output_in_a_run_is_kept",

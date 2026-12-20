@@ -298,9 +298,9 @@ fn poll_body<K: NodeValue>(
         // A host-node's emits are collected over the poll and publish at its end (spec §3.7 rule 2).
         // A derived host-node's emits are compared as they are made, a source host-node's at the land,
         // where a write from outside may have come before them (spec §3.7 rules 3, 4).
-        let sink: Option<crate::engine::graph::outputs::Sink> = host.then(|| -> crate::engine::graph::outputs::Sink {
+        let sink: Option<crate::engine::run::emit::Sink> = host.then(|| -> crate::engine::run::emit::Sink {
             let derived: bool = typed.header.kind == crate::engine::graph::node::Kind::Derived;
-            crate::engine::graph::outputs::Sink::enter(derived.then(|| node.clone()))
+            crate::engine::run::emit::Sink::enter(derived.then(|| node.clone()))
         });
         let polled: Result<Polled<K>, PanicPayload> = {
             let _paused: crate::engine::exec::fast_path::Paused = crate::engine::exec::fast_path::pause();
@@ -308,7 +308,7 @@ fn poll_body<K: NodeValue>(
             catch_unwind(AssertUnwindSafe(poll))
         };
         let emits: crate::engine::graph::outputs::Emits =
-            sink.as_ref().map(crate::engine::graph::outputs::Sink::take).unwrap_or_default();
+            sink.as_ref().map(crate::engine::run::emit::Sink::take).unwrap_or_default();
         drop(sink);
         let published = |own: Option<K>, emits: crate::engine::graph::outputs::Emits| -> Result<(), PanicPayload> {
             catch_unwind(AssertUnwindSafe(|| {
