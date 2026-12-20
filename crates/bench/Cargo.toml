@@ -47,6 +47,13 @@ name = "scaling"
 harness = false
 bench = false
 
+# Only on request, as `cargo bench -p lithia-bench --bench cut_short`: a write `equals` cuts short costs the same over
+# any region below it.
+[[bench]]
+name = "cut_short"
+harness = false
+bench = false
+
 # The runner's counters against lithia's events: `cargo test -p lithia-bench --features counters --test counters`.
 [[test]]
 name = "counters"

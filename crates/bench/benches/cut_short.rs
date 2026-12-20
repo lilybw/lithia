@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Times writes that `equals` cuts off at a reader, over 100 to 10 000 nodes below it.
-//! Run on request: `cargo test -p lithia-test --release --test cut_short -- --ignored --nocapture`.
+//! Only on request, as `cargo bench -p lithia-bench --bench cut_short`.
 
 use std::time::{Duration, Instant};
 
@@ -15,9 +15,9 @@ const ROUNDS: usize = 7;
 /// Least time one round of writes takes.
 const ROUND: Duration = Duration::from_millis(100);
 
-#[lithia::test]
-#[ignore = "a timing: run on request, in release"]
-async fn a_write_cut_short_by_equals_costs_the_same_over_any_region() {
+/// Prints, per size, the median cost of a write the reader's `equals` cuts short, as one JSON object per line.
+#[lithia::main(tokio::main(flavor = "current_thread"))]
+async fn main() {
     for size in SIZES {
         let source: SourceNode<u64> = node!(0);
         // No written value reaches the threshold, so the reader keeps 0 and nothing below it runs.

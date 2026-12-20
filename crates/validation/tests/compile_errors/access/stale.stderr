@@ -1,5 +1,5 @@
 error: lithia's lita access is now "3ea31c80", not "00000000": review what changed in lithia's src/access, then name the new hash
- --> tests/access/stale.rs:5:1
+ --> tests/compile_errors/access/stale.rs:5:1
   |
 5 | lithia::__lita_access!("00000000");
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

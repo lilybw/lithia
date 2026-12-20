@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Validation cases of the lithia spec (spec §13). They drive the implementation and, once lithia is stable,
-//! double as examples; the cases live in `tests/validation_cases`, one file each, and `tests/compile.rs`.
+//! double as examples; the cases live in `tests/validation`, one file each, and `tests/compile.rs`.
 //!
 //! The library's own items are Case CJ's other crate: named types that `tests/named_types` writes from outside,
 //! sites in files it `include!`s, among them files its build script writes, and doctests that name their own.
