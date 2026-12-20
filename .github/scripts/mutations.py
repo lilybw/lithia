@@ -455,7 +455,7 @@ MUTATIONS: list[Mutation] = [
         "(spec §7.6)",
         "crates/lithia/src/engine/graph/keyed.rs",
         "            (None, Part::State, _) => SubNode::STATE.into(),\n",
-        "            (None, Part::State, _) => read.versions.all(),\n",
+        "            (None, Part::State, _) => versions.all(),\n",
         "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
     ),
     Mutation(
@@ -938,7 +938,8 @@ MUTATIONS: list[Mutation] = [
         "N54", "The attributes `types!(…)` is given put on the outer type only, not on the types nested in it",
         "crates/macro/src/types/define.rs",
         "                let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, context, items, impls);\n",
-        "                let bare: Context<'_> = Context { attributes: &Carried::default(), ..*context };\n"
+        "                let bare: super::Context<'_> =\n"
+        "                    super::Context { attributes: &crate::carried::Carried::default(), ..*context };\n"
         "                let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, &bare, items, impls);\n",
         "macro", "attributes_go_on_the_views_they_name_and_the_ecosystems_on_its_view_and_no_alias",
     ),
