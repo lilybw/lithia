@@ -22,6 +22,11 @@ None.
 ## Follows from the design, not seen
 
 - A cut writer's rerun and a host-node's outputs: design spec §14.
+- rust-analyzer expands a macro again only when its call changes or the server reloads, and `types!()` has no
+  input to change. A type a new `let pos: Pos = node!(…)` names stays unresolved in the editor, and the names
+  and node paths a hover shows stay as they were, until the call itself is edited or the server restarts
+  (the command "rust-analyzer: Restart server"). `cargo build` is not affected, since it expands every macro
+  again (spec §4.3).
 
 ## Performance
 

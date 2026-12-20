@@ -1,0 +1,78 @@
+<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+
+lithia is a thread-safe, fine-grained reactive engine for Rust on tokio, after Solid 2.0's signals.
+A node holds a value, a node with dependencies computes its value from them, and a write to a
+node reruns exactly the nodes that depend on it, on tokio's worker threads. The package is `lithia-core`;
+code names it `lithia`.
+
+```rust
+use lithia::{DerivedNode, SourceNode, node};
+
+#[lithia::main]
+async fn main() {
+    let count: SourceNode<u32> = node!(0);
+    let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);
+
+    count.set(4);
+    lithia::flush().await;
+    assert_eq!(*doubled.get(), 8);
+}
+```
+
+# Making nodes
+
+[`node!`] makes every node. A closure with parameters makes a derived node that reruns when a
+parameter changes; anything else makes a source node you write to. A closure that returns `()` is an
+effect, one that `yield`s several values in turn is a generator, and one that is `async` may
+`.await`. Options follow in braces, `node!(|a, b| a.get() + b.get(), { init: 0 })`. A node
+with outputs, `|x| (a, b) { emit { a: …, b: … } }`, or fields, `node!(w: 2, h: 3)`, is a sub-graph
+whose sub-nodes are its struct's fields, and [`types!`] gives such a sub-graph a name to write in a
+signature. Every form and option is on the page of [`node!`]. A derived node needs a tokio runtime
+to exist in, as [`tokio::spawn`](https://docs.rs/tokio/latest/tokio/fn.spawn.html) does; start with
+`#[lithia::main]` or `#[lithia::test]`, which take tokio's own attribute with any of its settings, or
+use lithia from inside any tokio runtime.
+
+# Handles and views
+
+- [`SourceNode`] and [`DerivedNode`] are the two kinds of node, handles that are cheap to clone and
+  `Send + Sync`.
+- [`Accessor`] is a read-only view of a node and [`Setter`] a write-only view of a source node, made by
+  `accessor()` and `setter()`. A named sub-graph has views of its own, `PosAccessor` and `PosSetter`.
+- [`Readable`], [`Writable`], [`Reflow`] and [`Dispose`] are the sealed traits that say what a handle may
+  do; generic code takes them, as in `fn show(n: &impl Readable<Value = u32>)`.
+- `get()` gives a [`Ref`], which shares the value without copying it, so values need no `Clone`.
+- Each handle's `node` field is the node itself: its [`State`], its [`Failure`], its [`Site`], its
+  [`NodeId`] and its [`Changes`] stream, with [`StateReader`] and [`ErrorReader`] to depend on the first two.
+- [`NodeOf`] is the type of that field, and [`SubGraph`], with [`Unsettable`] and [`Generated`], those of
+  a node with outputs or fields.
+
+# Options
+
+The options are `init`, `equals`, `no_equals`, `key`, `batches`, `resilience` and `disposed`. The constants of
+the last three live in the modules [`batches`], [`resilience`] and [`disposed`]: `{ batches: WHOLE }`,
+`{ resilience: NONE }`, `{ disposed: MASK }`. [`eq`] is the comparator of `equals` that uses `PartialEq`.
+
+# Free functions
+
+- [`flush`] delivers the pending batch and waits until every run of the caller's scope has ended or
+  suspended; it never waits for async results.
+- [`reflow`] and [`try_reflow`] rerun a node and its children even on an equal value.
+- [`dispose`] frees a node and the descendants nothing outside holds up; its other handles become ghosts,
+  and [`Ghosted`] is what a read of one says.
+- [`defer`] runs a closure once the current batch has settled.
+- [`spawn`] and [`spawn_blocking`] start tasks whose writes form batches, and return a [`JoinHandle`];
+  [`JoinError`] is its error.
+
+The `lithia::test` module has `settled` and `live_nodes` for tests, and may change in any release.
+
+# Where to read more
+
+The [design spec](https://lilybw.com/lithia/spec/) says how lithia behaves and why: the
+[public API](https://lilybw.com/lithia/spec/#3-public-api), the
+[node types and views](https://lilybw.com/lithia/spec/#33-nodes-and-views),
+[state and error](https://lilybw.com/lithia/spec/#34-state-and-error),
+[batching](https://lilybw.com/lithia/spec/#6-writes-and-batching),
+[propagation](https://lilybw.com/lithia/spec/#7-propagation),
+[lifetime and disposal](https://lilybw.com/lithia/spec/#10-lifetime-and-disposal) and
+[concurrency](https://lilybw.com/lithia/spec/#11-concurrency-and-runtime).

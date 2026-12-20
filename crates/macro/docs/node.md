@@ -1,0 +1,152 @@
+<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+
+Creates a node: a closure with parameters makes a derived node that reruns when a parameter changes,
+anything else a source node that holds its value. Annotations are optional, so `let count = node!(0);`
+infers `SourceNode<i32>`. A derived node, and an async source node, needs a tokio runtime to be created
+in, as `tokio::spawn` does; the examples below run under `#[lithia::main]`, which hides in them.
+
+# Source nodes
+
+```rust
+# use lithia::{SourceNode, node};
+# #[lithia::main]
+# async fn main() {
+fn compute() -> u32 { 7 }
+async fn load(id: u32) -> String { format!("user {id}") }
+
+let count: SourceNode<u32> = node!(0);
+let answer: SourceNode<u32> = node!(compute); // calls `compute` once, holds the result
+let handler: SourceNode<fn() -> u32> = node!((compute)); // parentheses keep the function itself
+let name: SourceNode<String> = node!(load(7), { init: String::new() }); // awaits the future
+let block: SourceNode<u32> = node!(async { 5 }, { init: 0 }); // an async block is the same
+let same: SourceNode<u32> = node!(count.clone()); // a node given as the value is that node
+let held: SourceNode<SourceNode<u32>> = node!((count.clone())); // parentheses make it a value
+# }
+```
+
+- A value is an ordinary expression, evaluated where `node!` is written, so `node!(my_vec)` moves `my_vec`.
+- A bare name that is callable without arguments is called, and a future is awaited. An async source node
+  stays `Pending` until its first value and takes `init`.
+- A value in parentheses is kept as it is: a function, a closure, a future or a handle.
+- `node!(1, 2)` reads `2` as an option and fails to compile; a tuple is written `node!((1, 2))`.
+- The value's type must be known where `node!` is written: `node!(5u32)` or `node!(iter.collect::<Vec<u32>>())`,
+  or a field's type, `v: Vec<u32> = iter.collect()`.
+
+# Derived nodes
+
+```rust
+# use lithia::{DerivedNode, SourceNode, node};
+# #[lithia::main]
+# async fn main() {
+# async fn load(id: u32) -> String { format!("user {id}") }
+let count: SourceNode<u32> = node!(0);
+let id: SourceNode<u32> = node!(7);
+let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);
+let log: DerivedNode<()> = node!(|count| println!("count = {}", count.get())); // an effect
+let tick: DerivedNode<u32> = node!(|count| { for i in 1..=count.get() { yield i; } }); // a generator
+let user: DerivedNode<String> = node!(async |id| load(*id.get()).await, { init: String::new() });
+# }
+```
+
+- Parameters name readable handles in scope: a node, an `Accessor`, or an output by its path, `b.c`, which
+  `as` renames for the body, `b.c as color`. A node's state or error is one too, `|count.node.state() as state|`.
+- A parameter may carry a type, `|count: SourceNode<i32>|`, which the macro checks. It may not repeat, nor be a
+  pattern, `ref`, `mut` or `_`.
+- In the body, `count.get()` is a `Ref`. The macro adds the `*` where a `Ref` may not stand, as in `count.get() * 2`;
+  elsewhere write it, `*id.get()`.
+- A body returns its single value, or `yield`s several in turn, and a body that returns `()` makes an effect.
+  An `async` body may `.await`. A derived node starts with `init`, or its type's default, until its first run.
+- A bare `node!(|| x)`, `node!(async || x)` or `node!(move || x)` is a compile error.
+
+# Outputs and fields
+
+```rust
+# use lithia::{DerivedNode, SourceNode, node};
+# #[lithia::main]
+# async fn main() {
+let count: SourceNode<u32> = node!(0);
+
+// Outputs: a body feeds several nodes, which are fields of what `node!` returns.
+let sums = node!(|count| (double, square) {
+    emit { double: count.get() * 2, square: count.get() * count.get() };
+});
+let next = node!(|count| following { emit { following: count.get() + 1 } }); // one output
+let source = node!((out_a { init: 0 }, out_b) { emit { out_a: 3, out_b: 4 } }); // a source node's outputs
+let typed = node!(|count|: u32 (even: bool, odd: bool) { // its own type, then each output's
+    emit { even: count.get() % 2 == 0, odd: count.get() % 2 == 1 };
+    *count.get()
+});
+
+// Fields: a node of fields, each field any form of `node!`, naming the fields before it.
+let rect = node!(w: 2, h: 3, area: node!(|w, h| w.get() * h.get()));
+let sized = node!(pub w: u32 = 2, pub label: String = "box".into());
+rect.w.set(4);
+
+// An output as a dependency.
+let twice: DerivedNode<u32> = node!(|rect.area as area| area.get() * 2);
+# }
+```
+
+- `|x| (a, b) { … }` makes a derived node with the outputs `a` and `b`, `(a, b) { … }` a source node whose
+  body runs when it is created. A name or a parenthesised list followed by a block is an output list; a
+  struct literal returned from a body is written in parentheses, `|x| (Point { x: 1, y: 2 })`.
+- `emit { a: v, … }` publishes the outputs it names, in the same step as the body's value. An output not
+  emitted keeps its value.
+- An output or a field takes a visibility before its name, which goes on its field of the sub-graph's
+  struct, and a type, `name: T`. A field also takes `name: T = form`.
+- An output takes `init`, `equals` and `no_equals` in braces after its name and type. Every handle reserves
+  `node` for the node itself, so a field or output cannot be named `node`: `rect.node` is the host-node.
+- A node with outputs or fields is a `SubGraph`, which `lithia::types!` can give a name.
+
+# Options
+
+Options follow the closure or value after a comma, in one group in braces, which is last in the call:
+
+```rust
+# use lithia::{DerivedNode, SourceNode, node};
+# #[lithia::main]
+# async fn main() {
+let a: SourceNode<i32> = node!(1);
+let b: SourceNode<i32> = node!(2);
+let total: DerivedNode<i32> = node!(|a, b| a.get() + b.get(),
+    { init: 0, equals: lithia::eq, resilience: NONE, disposed: MASK });
+let every: DerivedNode<i32> = node!(|a| a.get() + 1, { no_equals, batches: WHOLE });
+
+let ids: SourceNode<Vec<u32>> = node!(vec![1, 2, 3]);
+let kept: DerivedNode<Vec<SourceNode<u32>>> = node!(|ids| {
+    ids.get().iter().map(|id: &u32| node!(*id * 2, { key: *id })).collect::<Vec<SourceNode<u32>>>()
+});
+# }
+```
+
+| Option | Value | Default | Applies to |
+| --- | --- | --- | --- |
+| `init` | an expression of the node's type | the type's default | derived nodes and async source nodes |
+| `equals` | a comparator `(&K, &K) -> bool`, or `lithia::eq` | `PartialEq` where `K` has it, except for `()` | all nodes |
+| `no_equals` | none, a flag: every write propagates | off | all nodes |
+| `key` | an expression that is `Hash + Eq + Send + Sync + 'static`, or a closure `\|a, b\| expr` | none | nodes created in a body |
+| `batches` | `WHOLE` or `PARTIAL` | `PARTIAL` | derived nodes |
+| `resilience` | `COMPLETE`, `PARTIAL` or `NONE` | `COMPLETE` | derived nodes |
+| `disposed` | `FAIL`, `MASK` or `PEND` | `FAIL` | all nodes |
+
+- Each option may appear once, as `name: value`, and `no_equals` as its bare name. `equals` and `no_equals`
+  together, an unknown name, `=` for `:`, and options outside braces or not last are compile errors.
+- An option's constants resolve inside that option only: `{ resilience: WHOLE }` does not compile.
+- `key` keeps a node made in a body across its creator's runs: a rerun reclaims the node with the same key
+  and runs it again only if one of its captures changed. Outside a body there is nothing to reclaim.
+
+# Names and errors
+
+Each call has a name and a node path read from where it stands in its file, which stay the same when
+code moves: `let todos = node!(…)` in `fn make_store` is `MakeStoreTodos`, `make_store@todos`. A `let` annotated
+with a type, `let pos: Pos = node!(…)`, names its sub-graph's type, which `lithia::types!` defines. A
+body's captures are found by the macro (spec 4.2), and a call the macro cannot accept says why in a compile
+error (spec 4.6).
+
+The spec has the full rules: [`node!`](https://lilybw.com/lithia/spec/#31-node),
+[options](https://lilybw.com/lithia/spec/#32-options),
+[automatic capture](https://lilybw.com/lithia/spec/#42-automatic-capture),
+[site](https://lilybw.com/lithia/spec/#43-site),
+[outputs and fields](https://lilybw.com/lithia/spec/#37-outputs-and-fields) and
+[compile errors](https://lilybw.com/lithia/spec/#46-compile-errors).

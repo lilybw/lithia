@@ -154,6 +154,8 @@ diff, then `LITHIA_SNAPSHOTS=overwrite cargo test -p lithia-macro` updates them.
   `mypy --strict`.
 - Doc comments are at most two lines, in the standard library's voice, with an example for generic APIs;
   the reasoning behind a design belongs in the spec.
+  The pages of the crate root, `node!` and `types!` are exempt: they are markdown files, `crates/lithia/docs/crate.md`
+  and `crates/macro/docs/{node,types}.md`, whose examples are doctests of `lithia-core`.
 - Behaviour changes update the spec and `CHANGELOG.md`, with a validation case that pins the behaviour
   down. Until 1.0 a new spec version replaces the file in `docs/spec`, and git history keeps the old
   ones; from 1.0 each released version keeps its own file.
