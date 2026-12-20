@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Leptos's `reactive_graph`, with its thread-safe, reference-counted `ArcRwSignal` and `ArcMemo`.
-//! Memos recompute when read, so reading every leaf does the work a write causes. A store is a
-//! `reactive_stores::ArcStore` of a `Vec`, its fields reached by index.
+//! Leptos's `reactive_graph`, thread-safe and reference-counted: `ArcMemo`s recompute when read, so reading every
+//! leaf does a write's work. Signals are `ArcRwSignal`s and a store is a `reactive_stores::ArcStore` of a `Vec`.
 
 use lithia_bench::cases::{self, CREATE, Case, DEEP, DIAMONDS, FIELDS, PARALLEL, READERS, TREE, WORK};
 use lithia_bench::measure::{self, Stats};
