@@ -113,8 +113,9 @@ impl<T: NodeValue> OutputCell<T> {
             return (None, (!crate::word::is_word::<T>()).then(|| Arc::new(next)));
         }
         drop(current);
-        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_then(Some(next), stamp);
+        // Before the stamp, which moves its host-node's state stamp on a first emit, as a value lands before its own.
         self.emitted.store(true, Ordering::Release);
+        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_then(Some(next), stamp);
         (Some(taken), previous)
     }
 
@@ -126,8 +127,8 @@ impl<T: NodeValue> OutputCell<T> {
             return (None, Some(next));
         }
         drop(current);
-        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_shared_then(next, stamp);
         self.emitted.store(true, Ordering::Release);
+        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_shared_then(next, stamp);
         (Some(taken), previous)
     }
 

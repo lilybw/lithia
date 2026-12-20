@@ -179,10 +179,12 @@ the test named for it, which must fail; `--list` names them.
   fences, trials that meet, a rise's walk and the cascade marks that bound it.
 - K1–K3, the wakes that end a stopped, retired or freed run; Q1–Q3, the comparator a node takes by
   default; D1–D2, where drops run and the runtime they run in.
-- P1–P18, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
+- P1–P24, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
-  reads no value, plain nodes' stamps, readers that read what was told, and a tell's busy mark, its store
-  before its stamp and the successes and shutdowns it tells.
+  reads no value, plain nodes' stamps, readers that read what was told, a tell's busy mark, its store
+  before its stamp, the successes and shutdowns it tells and the streams it wakes after the scheduling
+  lock, a failure through the parents kept while its causes are the same, an output's first emit told to
+  the readers of its state, and the `Pending` a phase shows.
 - N1–N83, `node!` and named types:
   - N1–N2, what `node!` keeps of a value and its field paths; N3–N5, the reads it leaves undereferenced;
     N6, a field's value;
