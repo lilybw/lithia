@@ -198,7 +198,8 @@ Of other notable design decisions are:
   propagation is glitch-free: a node reached along two paths runs once, with both inputs updated.
   Batches written concurrently can still meet at such a node; `batches = WHOLE` makes it wait for both.
 - Bodies can `.await` and can `yield` several values in turn. Pending and failed are states of a node,
-  and a panic fails its node, not the program.
+  and a panic fails its node, not the program: `foo.node.state()` and `foo.node.error()` read its state
+  and its last failure apart, and a body that depends on one reruns only when it changes.
 - No owners: a node lives while something outside lithia can still make it run. Nodes created inside
   a body are rebuilt on each run, or kept with `key = …`, which reruns only those whose inputs changed.
 - Every release passes the tests on Linux, macOS and Windows, the loom models, and TLC on
