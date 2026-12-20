@@ -164,6 +164,7 @@ dependencies = [
 name = "lithia-parsing"
 version = "0.1.0"
 dependencies = [
+ "lithia-ecosystem",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
