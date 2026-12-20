@@ -496,7 +496,7 @@ fn an_included_files_includer_is_its_packages_own_module_and_one_without_types_i
     let found: super::Includer = includer_in(&scratch.0, &included).expect("included");
     assert_eq!(
         (found.place(), found.types, found.beside),
-        (format!("{}:2:5", scratch.0.join("src/lib.rs").display()), false, None)
+        (format!("{}:2:5", scratch.0.join("src").join("lib.rs").display()), false, None)
     );
 
     // Of two modules that include one file, the one without `types!()` is named, beside the one with it, so its
@@ -507,7 +507,10 @@ fn an_included_files_includer_is_its_packages_own_module_and_one_without_types_i
     scratch.write("src/b.rs", "include!(\"gen.rs\");\n");
     scratch.write("src/c.rs", "include!(\"gen.rs\");\n");
     let found: super::Includer = includer_in(&scratch.0, &included).expect("included");
-    let place = |file: &str, line: usize| -> String { format!("{}:{line}:1", scratch.0.join(file).display()) };
+    let place = |file: &str, line: usize| -> String {
+        let path: PathBuf = file.split('/').fold(scratch.0.clone(), |path: PathBuf, part: &str| path.join(part));
+        format!("{}:{line}:1", path.display())
+    };
     assert_eq!((found.place(), found.types, found.beside), (place("src/b.rs", 1), false, Some(place("src/a.rs", 2))));
 }
 
