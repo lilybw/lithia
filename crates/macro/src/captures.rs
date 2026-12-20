@@ -544,13 +544,15 @@ impl Captures {
         let name: String =
             mac.path.segments.last().map(|segment: &syn::PathSegment| segment.ident.to_string()).unwrap_or_default();
         let known: bool = match name.as_str() {
-            "node" => match syn::parse2::<crate::node::NodeInput>(mac.tokens.clone()) {
-                Ok(nested) => {
-                    crate::node::visit_captures(&nested, self);
-                    true
+            _ if lithia_parsing::is_node_macro(&mac.path) => {
+                match syn::parse2::<crate::node::NodeInput>(mac.tokens.clone()) {
+                    Ok(nested) => {
+                        crate::node::visit_captures(&nested, self);
+                        true
+                    }
+                    Err(_) => false,
                 }
-                Err(_) => false,
-            },
+            }
             "matches" => self.matches_mac(mac),
             "select" => self.select_mac(mac),
             _ if TRACING_MACROS.contains(&name.as_str()) => self.tracing_mac(mac),
@@ -1153,6 +1155,14 @@ mod tests {
     fn sees_into_nested_effects() {
         assert_eq!(captured("Some(node!(|n| n.update(|v: &u32| v + 1)))"), vec!["n"]);
         assert_eq!(captured("node!(async |id| { cache.set(id.get()); })"), vec!["id", "cache"]);
+    }
+
+    #[test]
+    fn reads_into_lithias_node_only() {
+        // Another crate's `node!` is a macro it cannot read, where every use may write (spec §4.3).
+        assert_eq!(classes("lithia::node!(|a| *a.get() + 1)"), vec![("a".into(), Class::ReadOnly)]);
+        assert_eq!(classes("node!(count.get() + 1)"), vec![("count".into(), Class::ReadOnly)]);
+        assert_eq!(classes("other::node!(count.get() + 1)"), vec![("count".into(), Class::Write)]);
     }
 
     #[test]

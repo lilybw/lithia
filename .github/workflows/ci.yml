@@ -104,6 +104,12 @@ jobs:
         if: matrix.suite == 'tests'
         run: cargo test --workspace --features lithia-bench/counters --locked
 
+      # Features unify across the workspace, where lithia-test turns on `test-util`, so the compile errors of lithia
+      # without its features (spec §4.6) build from a workspace of their own.
+      - name: Compile-fail cases of lithia without its features
+        if: matrix.suite == 'tests' && matrix.os == 'ubuntu-latest'
+        run: cargo test --manifest-path crates/validation/features-off/Cargo.toml --locked
+
       - name: Lint (loom)
         if: matrix.suite == 'loom'
         run: cargo clippy -p lithia-core -p lithia-test --all-targets --locked -- -D warnings

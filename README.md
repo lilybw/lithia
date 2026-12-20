@@ -43,67 +43,33 @@ In lithia, everything is but a node, but that gets hard to reason about, so in a
 <i>Why is there a difference between siblings and subtles? Mental model and batch processing. </i>
 </details>
 <br/>
-All of them are made with the `node!` macro, which has two forms:
-
-<br/>
-<details> 
-<summary>Shared EBNF Definitions</summary>
-
-```ebnf
-visibility = ? Rust Visibility ? ;
-identifier = ? Rust IDENTIFIER ? ;
-expression = ? Rust Expression; a struct literal goes in parentheses ? ;
-body       = ? Rust block contents, with emit ? ;
-
-option  = identifier, ":", expression ;
-options = "{", [, option, { ",", option }, [ "," ], ], "}" ;
-
-call shape = "node!(", (source | derived), ["," options ], ")" ;
-```
-<i>ISO/IEC 14977 EBNF</i>
-</details>
+All of them are made with the `node!` macro. The design spec has every form and option:
+[`node!`](https://lilybw.com/lithia/spec/#31-node), [options](https://lilybw.com/lithia/spec/#32-options)
+and [outputs and fields](https://lilybw.com/lithia/spec/#37-outputs-and-fields).
 
 ### Source 
 The general form of a source node. Each field is a sub-node.
-```rs
-let user = node!( name: "Gertrude", age: "how dare you...", favorite_animal: "definetly not cats");
-println!("{}", user.age); // => "how dare you..."
+```rust
+# use lithia::node;
+let user = node!(name: "Gertrude", age: "how dare you...", favorite_animal: "definitely not cats");
+println!("{}", user.age.get()); // => "how dare you..."
 ``` 
 <i>For those who know Stores: lithia aims to make related source nodes so convenient that, hopefully, a dedicated Store is never needed.</i>
 
-<details>
-<summary>EBNF Syntax Definition</summary>
-
-```ebnf
-field value = ? any Rust value literal ? | source | derived ;
-field       = [ visibility ], identifier, ":", field value, [ options ] ;
-
-source = field, { ",", field } ;
-```
-</details>
-
 ### Derived
-The general form of a derived (reactive) computation, a derived node.
-```rs
-let color = node!(RGB { 255, 255, 255 });
-let upon_color_change = node!( |color| ( r_chan, g_chan, b_chan ) {
-  emit{ r_chan: color.0, g_chan: color.1, b_chan: color.2 };
+The general form of a derived (reactive) computation, a derived node. Its outputs are sub-nodes too.
+```rust
+# use lithia::node;
+# #[lithia::main]
+# async fn main() {
+let color = node!((255u8, 255u8, 255u8));
+let channels = node!(|color| (r_chan, g_chan, b_chan) {
+  emit { r_chan: color.get().0, g_chan: color.get().1, b_chan: color.get().2 };
 });
+# lithia::flush().await;
+# assert_eq!(*channels.g_chan.get(), 255);
+# }
 ```
-
-<details>
-<summary>EBNF Syntax Definition</summary>
-
-```ebnf
-input   = identifier, { ".", identifier }, [ "as", identifier ], [ options ] ;
-inputs  = "|", [ input, { ",", input }, [ "," ] ], "|" ;
-output  = identifier, [ options ] ;
-outputs = "(", [ output, { ",", output }, [ "," ] ], ")" ;
-host output type = ? any Rust type ? ;
-derived = inputs, [":", host output type], outputs, "{", body, "}" ;
-```
-
-</details>
 
 <br/>
 
@@ -171,14 +137,16 @@ generator bodies to them instead of by hand.
 ### rust-analyzer
 rust-analyzer's default macro protocol does not support the type generation of rc4, so the editor leaves those types unresolved; `cargo build` is unaffected.
 
-Its newer, bidirectional protocol works but is not yet the default. Until it is, opt in with a recent rust-analyzer and a toolchain of 1.93.0 or newer; in VS Code: `"rust-analyzer.server.extraEnv": { "RUST_ANALYZER_USE_POSTCARD": "1" }`.
+Its newer, bidirectional protocol works but is not yet the default. Until it is, opt in with a recent rust-analyzer and a toolchain of 1.93.0 or newer (lithia itself needs 1.95); in VS Code: `"rust-analyzer.server.extraEnv": { "RUST_ANALYZER_USE_POSTCARD": "1" }`. rust-analyzer's source checks only that the variable is set and the toolchain's version; that the editor then resolves the types has not been verified here.
+
+rust-analyzer expands `types!()` again only when its call changes or the server reloads. After adding a `let pos: Pos = node!(…)`, `Pos` stays unresolved in the editor until you run "rust-analyzer: Restart server"; `cargo build` is not affected.
 
 More in [rust-analyzer discussion #23855](https://github.com/rust-lang/rust-analyzer/discussions/23855) and [pull request #23857](https://github.com/rust-lang/rust-analyzer/pull/23857).
 
 
 ## Engine Approach
 lithia is loosely based on MV-RP, with a completely different design philosophy: it accommodates chaos rather than ensuring glitch freedom and correctness.
-So lithia guarantees glitch freedom only within one epoch, and a node that must not read partial batches says so with an option, `batches = WHOLE`.
+So lithia guarantees glitch freedom only within one epoch, and a node that must not read partial batches says so with an option, `{ batches: WHOLE }`.
 Other design decisions:
 
 1. Optimistic pending: every node always has a valid value, and propagation reads the latest one, whatever batch it came from (unless that option says otherwise).
@@ -188,18 +156,18 @@ Other design decisions:
 5. New nodes everywhere: a node body may create any number of new nodes at any time. It could even emit generated nodes to subtles, or to siblings keyed on itself.
 
 
-## Validation
+## What it does
 
 - `node!(value)` makes a source node you write to. `node!(|a, b| …)` makes a derived node that reruns
   when `a` or `b` changes; one that returns `()` is an effect.
 - Handles are `Send + Sync`, and bodies run on tokio's worker threads. Within one batch of writes,
   propagation is glitch-free: a node reached along two paths runs once, with both inputs updated.
-  Batches written concurrently can still meet at such a node; `batches = WHOLE` makes it wait for both.
+  Batches written concurrently can still meet at such a node; `{ batches: WHOLE }` makes it wait for both.
 - Bodies can `.await` and can `yield` several values in turn. Pending and failed are states of a node,
   and a panic fails its node, not the program: `foo.node.state()` and `foo.node.error()` read its state
   and its last failure apart, and a body that depends on one reruns only when it changes.
 - No owners: a node lives while something outside lithia can still make it run. Nodes created inside
-  a body are rebuilt on each run, or kept with `key = …`, which reruns only those whose inputs changed.
+  a body are rebuilt on each run, or kept with `{ key: … }`, which reruns only those whose inputs changed.
 - Every release passes the tests on Linux, macOS and Windows, the loom models, and TLC on
   [TLA+ models](docs/tla) of scheduling and lifetimes. [`docs/VERIFICATION.md`](docs/VERIFICATION.md)
   lists every check.

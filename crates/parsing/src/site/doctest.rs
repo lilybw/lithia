@@ -46,7 +46,10 @@ pub(crate) fn in_doctest(
     // rustdoc's lines count from its own text; the file's line is near the offset it gives plus that line.
     let near: usize = offset.saturating_add_unsigned(line).max(1).unsigned_abs();
     let code: Code = Code::around(&source, near).ok_or(NotFound::NoCall)?;
-    let sites: FileSites = FileSites::parse(&code.text)?;
+    let sites: FileSites = FileSites::parse(&code.text).map_err(|why: NotFound| match why {
+        NotFound::Unparsed { message, at } => NotFound::Unparsed { message, at: code.in_file(&source, at) },
+        other => other,
+    })?;
     let guess: usize = (near + code.wrapped).saturating_sub(code.first) + 1;
     let found: Option<Position> = locate(&sites, guess, column, call);
     found.map(|position: Position| (Arc::new(sites), position)).ok_or(NotFound::NoCall)
@@ -126,15 +129,29 @@ impl Code {
             .map(|text: &str| text.len() - text.trim_start().len())
             .min()
             .unwrap_or(0);
-        let fence = |at: usize| -> bool {
-            doc(at)
-                .is_some_and(|text: &str| text.trim_start().starts_with("```") || text.trim_start().starts_with("~~~"))
+        // A fence opens a block, and only one of its character at least as long, with nothing after it, closes it:
+        // a shorter one inside is the block's text (CommonMark).
+        let fence = |at: usize| -> Option<(char, usize, bool)> {
+            let text: &str = doc(at)?.trim_start();
+            let mark: char = text.chars().next().filter(|c: &char| matches!(c, '`' | '~'))?;
+            let length: usize = text.chars().take_while(|c: &char| *c == mark).count();
+            (length >= 3).then(|| (mark, length, text[length * mark.len_utf8()..].trim().is_empty()))
         };
-        let fences: Vec<usize> = (start..=end).filter(|at: &usize| fence(*at)).collect();
-        let block: &[usize] = fences
-            .chunks(2)
-            .find(|pair: &&[usize]| matches!(pair, [open, close] if *open + 1 < near + 1 && near <= *close + 1))?;
-        let [open, close] = block else { return None };
+        let mut blocks: Vec<(usize, usize)> = Vec::new();
+        let mut opened: Option<(usize, char, usize)> = None;
+        for at in start..=end {
+            let Some((mark, length, bare)) = fence(at) else { continue };
+            match opened {
+                None => opened = Some((at, mark, length)),
+                Some((open, by, least)) if mark == by && length >= least && bare => {
+                    blocks.push((open, at));
+                    opened = None;
+                }
+                Some(_) => {}
+            }
+        }
+        let (open, close): &(usize, usize) =
+            blocks.iter().find(|(open, close): &&(usize, usize)| *open + 1 < near + 1 && near <= *close + 1)?;
         let code: Vec<String> = (open + 1..*close)
             .map(|at: usize| {
                 let text: &str = doc(at).unwrap_or("");
@@ -143,10 +160,30 @@ impl Code {
             })
             .collect();
         let text: String = code.join("\n");
-        // rustdoc wraps code without a `fn main` in one.
-        let wrapped: usize = usize::from(!text.contains("fn main"));
+        // rustdoc wraps code in `fn main` unless it parses with one among its items.
+        let wrapped: usize = usize::from(!super::walk::has_main(&text));
         let text: String = if wrapped == 1 { format!("fn main() {{\n{text}\n}}") } else { text };
         Some(Code { text, first: open + 2, wrapped })
+    }
+}
+
+impl Code {
+    /// Where `at`, a position in the code's text, stands in `source`, the text of the file its doc comment is in; a
+    /// position in the `fn main` rustdoc wraps it in stands at the code's first or last line.
+    fn in_file(&self, source: &str, at: Position) -> Position {
+        let lines: Vec<&str> = self.text.lines().collect();
+        let code_lines: usize = lines.len().saturating_sub(2 * self.wrapped).max(1);
+        let index: usize = at.line.saturating_sub(1 + self.wrapped).min(code_lines - 1);
+        let line: usize = self.first + index;
+        // The code's line is the end of the file's, after the comment's `///` and the indent rustdoc removes.
+        let code: &str = lines.get(index + self.wrapped).copied().unwrap_or("");
+        let shift: usize = match source.lines().nth(line - 1) {
+            Some(written) if written.ends_with(code) && at.line > self.wrapped => {
+                written.chars().count() - code.chars().count()
+            }
+            _ => 0,
+        };
+        Position { line, column: at.column + shift }
     }
 }
 

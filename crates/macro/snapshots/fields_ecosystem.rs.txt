@@ -11,10 +11,10 @@
         ""
     } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
     let w = :: lithia :: __private :: typed_field :: < u64 , _ > (:: lithia :: node ! (2 , {
-        __name : ("NodeL1C1W" , "@L1C1.w" ) , __holds : :: core :: marker :: PhantomData :: < u64 >
+        __lithia_name : ("NodeL1C1W" , "@L1C1.w" ) , __lithia_holds : :: core :: marker :: PhantomData :: < u64 >
     } ) ) ;
     let h = :: lithia :: node ! (3u64 , {
-        __name : ("NodeL1C1H" , "@L1C1.h" )
+        __lithia_name : ("NodeL1C1H" , "@L1C1.h" )
     } ) ;
     let __lithia_host = :: lithia :: __private :: source (& __LITHIA_SITE , () , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {

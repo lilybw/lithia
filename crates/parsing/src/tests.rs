@@ -203,6 +203,21 @@ fn options_outside_braces_are_refused_with_their_spelling_in_braces() {
 }
 
 #[test]
+fn hidden_options_pass_only_where_an_expansion_wrote_them() {
+    // What a user writes stands in the text under its span; what an expansion writes does not (spec §3.2).
+    let own: &str = "names starting with `__lithia` are node!'s own";
+    for option in crate::HIDDEN_OPTIONS {
+        let written: String = format!("5u32, {{ {option}: x }}");
+        let refused: syn::Result<NodeInput> = syn::parse_str(&written);
+        assert!(refused.is_err_and(|error: syn::Error| error.to_string() == own), "{written}");
+        let name: Ident = Ident::new(option, proc_macro2::Span::call_site());
+        assert!(syn::parse2::<NodeInput>(quote::quote!(5u32, { #name: x })).is_ok(), "{option}");
+    }
+    let other: syn::Result<NodeInput> = syn::parse2(quote::quote!(5u32, { __lithia_other: x }));
+    assert!(other.is_err_and(|error: syn::Error| error.to_string() == own));
+}
+
+#[test]
 fn internal_names_are_told_apart() {
     let internal = |name: &str| -> bool { crate::is_internal(&syn::parse_str::<Ident>(name).expect("a name")) };
     assert!(internal("__lithia_y") && internal("__LITHIA_SITE") && internal("r#__lithia_x"));
@@ -409,6 +424,13 @@ fn a_named_types_fields_take_the_handle_their_form_makes() {
 }
 
 #[test]
+fn only_lithias_node_makes_a_field_a_sub_graph() {
+    // Another crate's `node!` is a value of a macro, which makes a source node (spec §4.3).
+    assert_eq!(roles("a: node!(pub w: u32 = 1), b: ::lithia::node!(w: 1), c: other::node!(pub w: u32 = 1)"), "GGS");
+    assert_eq!(roles("a: node!(|x| (o) { emit { o: 1 } }), b: other::node!(|x| (o) { emit { o: 1 } })"), "GS");
+}
+
+#[test]
 fn nested_types_are_named_by_their_field_and_module() {
     let module = |name: &str| -> String { crate::module_name(name).to_string() };
     assert_eq!(
@@ -431,11 +453,13 @@ fn the_type_option_joins_any_options_given() {
         let tokens: proc_macro2::TokenStream = src.parse().expect("tokens");
         crate::with_type(tokens, &quote::quote!(pos::Size)).to_string()
     };
-    assert_eq!(typed("w: 1"), "w : 1 , { __type : pos :: Size }");
-    assert_eq!(typed("w: 1,"), "w : 1 , { __type : pos :: Size }");
-    assert_eq!(typed("w: 1, { disposed: MASK }"), "w : 1 , { __type : pos :: Size , disposed : MASK }");
-    assert_eq!(typed("w: 1, {}"), "w : 1 , { __type : pos :: Size }");
-    assert_eq!(typed("|x| (a) { emit { a: 1 } }"), "| x | (a) { emit { a : 1 } } , { __type : pos :: Size }");
-    let input: NodeInput = syn::parse_str(&typed("w: 1, { disposed: MASK }")).expect("parses");
+    assert_eq!(typed("w: 1"), "w : 1 , { __lithia_type : pos :: Size }");
+    assert_eq!(typed("w: 1,"), "w : 1 , { __lithia_type : pos :: Size }");
+    assert_eq!(typed("w: 1, { disposed: MASK }"), "w : 1 , { __lithia_type : pos :: Size , disposed : MASK }");
+    assert_eq!(typed("w: 1, {}"), "w : 1 , { __lithia_type : pos :: Size }");
+    assert_eq!(typed("|x| (a) { emit { a: 1 } }"), "| x | (a) { emit { a : 1 } } , { __lithia_type : pos :: Size }");
+    // The option the expansion writes is its own, which only an expansion's tokens pass (spec §3.2).
+    let tokens: proc_macro2::TokenStream = "w: 1, { disposed: MASK }".parse().expect("tokens");
+    let input: NodeInput = syn::parse2(crate::with_type(tokens, &quote::quote!(pos::Size))).expect("parses");
     assert_eq!(input.options.len(), 2);
 }

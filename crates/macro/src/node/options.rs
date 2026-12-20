@@ -7,9 +7,9 @@ use super::*;
 
 pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
 
-/// Undocumented options: `__layer`, for crates built on lithia; from an outer `node!` to a field's node, `__type` or
-/// `__name`, a nested sub-graph's type or name and node path, and `__holds`, a typed field's type (spec §3.7, §4.3).
-const HIDDEN: &[&str] = &["__layer", "__type", "__name", "__holds"];
+/// Undocumented options: `__layer`, for crates built on lithia, and those an outer `node!` alone gives a field's node
+/// (spec §3.2, §4.3).
+const HIDDEN: &[&str] = &["__layer", HIDDEN_OPTIONS[0], HIDDEN_OPTIONS[1], HIDDEN_OPTIONS[2]];
 
 /// Validated options, as token streams ready for the expansion.
 pub(super) struct Resolved {
@@ -156,14 +156,16 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                 }));
             }
             "__layer" => layer = Some(value.clone()),
-            "__type" => match value {
+            "__lithia_type" => match value {
                 Expr::Path(path) if path.qself.is_none() => named = Some(path.path.clone()),
-                _ => combine(&mut errors, syn::Error::new_spanned(value, "`__type` takes a type's path")),
+                _ => combine(&mut errors, syn::Error::new_spanned(value, "`__lithia_type` takes a type's path")),
             },
-            "__holds" => holds = Some(value.clone()),
-            "__name" => match name_and_path(value) {
+            "__lithia_holds" => holds = Some(value.clone()),
+            "__lithia_name" => match name_and_path(value) {
                 Some(given) => naming = Some(given),
-                None => combine(&mut errors, syn::Error::new_spanned(value, "`__name` takes a name and a node path")),
+                None => {
+                    combine(&mut errors, syn::Error::new_spanned(value, "`__lithia_name` takes a name and a node path"))
+                }
             },
             "key" => match KeyArg::parse(value) {
                 Ok(parsed) => key = Some(parsed),
@@ -187,7 +189,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     }
 }
 
-/// The naming `__name: ("Name", "make@pos.size")` gives.
+/// The naming `__lithia_name: ("Name", "make@pos.size")` gives.
 fn name_and_path(value: &Expr) -> Option<Naming> {
     let Expr::Tuple(pair) = value else { return None };
     let text = |expr: &Expr| -> Option<String> {

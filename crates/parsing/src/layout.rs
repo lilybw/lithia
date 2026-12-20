@@ -173,11 +173,7 @@ pub fn role_of(form: &TokenStream) -> Role {
     match input.form() {
         Ok(Form::Derived(_)) => Role::Derived,
         Ok(Form::Source(value)) => match ungrouped(value) {
-            Expr::Macro(call)
-                if call.mac.path.segments.last().is_some_and(|last: &syn::PathSegment| last.ident == "node") =>
-            {
-                role_of(&call.mac.tokens)
-            }
+            Expr::Macro(call) if crate::is_node_macro(&call.mac.path) => role_of(&call.mac.tokens),
             Expr::MethodCall(call) if call.method == "accessor" && call.args.is_empty() => Role::Accessor,
             _ => Role::Source,
         },
@@ -217,6 +213,18 @@ pub fn nested_shown(outer: &str, field: &str) -> Result<String, String> {
     })
 }
 
+/// The identifier of the type a `let` names `name`, given without `r#`: raw where `name` is a keyword, as
+/// `let p: r#match = node!(…)` names `r#match` (spec §4.3).
+pub fn type_ident(name: &str, span: Span) -> Ident {
+    match syn::parse_str::<Ident>(name) {
+        Ok(mut ident) => {
+            ident.set_span(span);
+            ident
+        }
+        Err(_) => Ident::new_raw(name, span),
+    }
+}
+
 /// The module that holds a named type's nested types, its name in snake_case: `Pos` is `pos`,
 /// `HttpServer` and `HTTPServer` are `http_server`; a keyword is raw, `r#type`.
 pub fn module_name(ty: &str) -> Ident {
@@ -245,10 +253,10 @@ pub fn module_name(ty: &str) -> Ident {
     }
 }
 
-/// `tokens`, a `node!` input, with the hidden option `__type: path` added to its options, so the
+/// `tokens`, a `node!` input, with the hidden option `__lithia_type: path` added to its options, so the
 /// `node!` it is given to builds the named type at `path` (spec §4.3).
 pub fn with_type(tokens: TokenStream, path: &TokenStream) -> TokenStream {
-    with_option(tokens, quote::quote!(__type: #path))
+    with_option(tokens, quote::quote!(__lithia_type: #path))
 }
 
 /// `tokens`, a `node!` input, with `option`, as `name: value`, first among its options (spec §3.2).

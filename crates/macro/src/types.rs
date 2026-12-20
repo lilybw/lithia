@@ -17,7 +17,7 @@ use lithia_ecosystem::View;
 use lithia_parsing::{
     Collision, Declaration, FileSites, Handle, Inferred, Layout, Local, LocalKind, Looked, Named, Naming, NodeInput,
     NotFound, Placement, Position, Rival, Role, Site, Sub, TRAIT_SUFFIX, VIEW_SUFFIXES, built_together, included,
-    module_name, nested_name, sites_of,
+    module_name, nested_name, sites_of, type_ident,
 };
 
 use crate::carried::{self, Carried, VIEWS};
@@ -233,7 +233,7 @@ pub(crate) fn of_sites(
         }
         defined.extend(names);
         let context: Context<'_> = Context { cfgs: &cfgs_of(site), attributes };
-        let ident: Ident = Ident::new(&name, Span::call_site());
+        let ident: Ident = type_ident(&name, Span::call_site());
         let tree: Tree<'_> = Tree { ident: &ident, chain: vec![name.clone()], shown: name.clone(), depth: 0 };
         let module: TokenStream = define(&layout, &tree, &site.path(), &context, &mut items, &mut impls);
         items.extend(module);
@@ -287,7 +287,7 @@ fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &mut TokenStr
         return None;
     }
     defined.extend(names);
-    let ident: Ident = Ident::new(&name, Span::call_site());
+    let ident: Ident = type_ident(&name, Span::call_site());
     // A type the file does not say is the stand-in, which the leaf's `node!` reports at its value.
     let value: TokenStream = untyped(ty.map(rebased).as_ref());
     let held: Held = match found.map(|leaf: &Inferred| &leaf.handle) {
@@ -533,9 +533,12 @@ fn error(span: Span, message: &str) -> TokenStream {
 fn not_found(why: NotFound, shown: &str) -> TokenStream {
     let message: String = match why {
         NotFound::Unread => format!("lithia::types!() could not read its file, {shown}"),
-        NotFound::Unparsed => {
-            format!("lithia::types!() could not parse its file, {shown}, to find the sub-graphs it names")
-        }
+        // syn's reason names what it cannot read, which rustc may accept (spec §4.3).
+        NotFound::Unparsed { message, at } => format!(
+            "lithia::types!() could not parse its file, {shown}, to find the sub-graphs it names: at {shown}:{}:{}, \
+             {message}",
+            at.line, at.column
+        ),
         NotFound::NoCall => "lithia::types!() is not where its file has it: it stands in a module's own source, at \
                              item position, not in what another macro writes"
             .to_owned(),
@@ -1367,6 +1370,25 @@ mod tests {
         assert_eq!(
             errors(expand(input, Some(&absent), "src/x.rs", 1, 1, &none)),
             [carried::NOT_ATTRIBUTES, "lithia::types!() could not read its file, src/x.rs"]
+        );
+    }
+
+    #[test]
+    fn a_file_syn_cannot_read_is_reported_with_syns_reason_and_its_place() {
+        // A guard pattern, which syn does not read; rustc's own message, if any, is beside this one (spec §4.3).
+        let unread: std::path::PathBuf =
+            std::env::temp_dir().join(format!("lithia-types-unread-{}.rs", std::process::id()));
+        std::fs::write(&unread, "lithia::types!();\n\nfn f(x: u8) {\n    match x { (y if y > 0) | 0 => {} }\n}\n")
+            .expect("written");
+        let reported: Vec<String> =
+            errors(expand(TokenStream::new(), Some(&unread), "src/x.rs", 1, 1, &Carried::default()));
+        let _: std::io::Result<()> = std::fs::remove_file(&unread);
+        assert_eq!(
+            reported,
+            [
+                "lithia::types!() could not parse its file, src/x.rs, to find the sub-graphs it names: at src/x.rs:4:18, \
+              expected `,`"
+            ]
         );
     }
 
