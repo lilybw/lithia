@@ -179,3 +179,10 @@ fn the_compiled_crates_attributes_are_read_again_when_a_manifest_changes() {
     assert!(cached(&dir).is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn each_view_is_named_by_its_suffix_after_its_types_name_and_by_its_label_in_types() {
+    let views: [View; 4] = [View::Own, View::Accessor, View::Setter, View::Dto];
+    assert_eq!(views.map(View::suffix), ["", "Accessor", "Setter", "Dto"]);
+    assert_eq!(views.map(View::label), ["Own", "Accessor", "Setter", "Dto"]);
+}

@@ -6,7 +6,7 @@ error: `Both` names two `node!`s of this module, at $DIR/tests/compile_errors/na
   |
   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error: `Pick` names the `node!`s at line 17, column 16 and at line 19, column 5, the values one function may return, which make one type, but they differ: the field `w` holds `u32` in one and `u64` in the other; make them alike
+error: `Pick` names the `node!`s at $DIR/tests/compile_errors/named_types/returned_from_a_function.rs:17:16 and at $DIR/tests/compile_errors/named_types/returned_from_a_function.rs:19:5, the values one function may return, which make one type, but they differ: the field `w` holds `u32` in one and `u64` in the other; make them alike
   --> tests/compile_errors/named_types/returned_from_a_function.rs:19:5
    |
 19 |     node!(pub w: u64 = 1)
@@ -14,7 +14,7 @@ error: `Pick` names the `node!`s at line 17, column 16 and at line 19, column 5,
    |
    = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error: `Both` already names the `node!` at line 23, column 22 of this file; name this one apart
+error: `Both` already names the `node!` at $DIR/tests/compile_errors/named_types/returned_from_a_function.rs:23:22; name this one apart
   --> tests/compile_errors/named_types/returned_from_a_function.rs:27:5
    |
 27 |     node!(pub w: u32 = 2)

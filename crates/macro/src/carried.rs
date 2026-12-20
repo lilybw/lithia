@@ -5,6 +5,7 @@
 //! then those lithia's ecosystem adds where the compiled crate depends on its crates (spec §4.3).
 
 use lithia_ecosystem::View;
+use lithia_parsing::names::VIEWS;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use syn::parse::{ParseStream, Parser};
@@ -27,19 +28,6 @@ const CFG: &str = "lithia::types!() puts no `#[cfg]` on its types, whose impls i
 /// Why `types!(…)` refuses to derive `Default` for a view of handles.
 const DEFAULT: &str = "the views of handles lithia::types!() defines cannot derive `Default`, as no handle has a \
                        default; label it for the values' view, `Dto: #[derive(Default)]`";
-
-/// The views, in the order a named type's structs are defined.
-pub(crate) const VIEWS: [View; 4] = [View::Own, View::Accessor, View::Setter, View::Dto];
-
-/// The label that names `view` in `types!(…)`, and the associated type of `lithia::Views` that names it.
-pub(crate) fn label(view: View) -> &'static str {
-    match view {
-        View::Own => "Own",
-        View::Accessor => "Accessor",
-        View::Setter => "Setter",
-        View::Dto => "Dto",
-    }
-}
 
 /// The attributes each view's structs carry, in the order given.
 #[derive(Clone, Default)]
@@ -130,7 +118,7 @@ fn groups(input: ParseStream<'_>) -> syn::Result<Vec<Group>> {
             true => {
                 let ident: Ident = input.parse()?;
                 let _: Token![:] = input.parse()?;
-                let view: View = VIEWS.into_iter().find(|view: &View| ident == label(*view)).ok_or_else(|| {
+                let view: View = VIEWS.into_iter().find(|view: &View| ident == view.label()).ok_or_else(|| {
                     let message: String = format!(
                         "`{ident}` names no view of the types lithia::types!() defines; label attributes `Own:`, \
                          `Accessor:`, `Setter:` or `Dto:`, or none for every view"
@@ -341,7 +329,6 @@ mod tests {
             ]
             .map(str::to_owned)
         );
-        assert_eq!(VIEWS.map(label), ["Own", "Accessor", "Setter", "Dto"]);
     }
 
     #[test]

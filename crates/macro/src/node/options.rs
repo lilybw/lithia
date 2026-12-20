@@ -3,7 +3,17 @@
 
 //! Validating options into the chains a creation passes on (spec §3.2).
 
-use super::*;
+use std::collections::HashSet;
+
+use proc_macro2::TokenStream;
+use quote::quote;
+use syn::{Expr, Ident};
+
+use lithia_parsing::input::{Form, HIDDEN_OPTIONS, NodeInput};
+use lithia_parsing::site::Naming;
+use lithia_parsing::syntax::{combine, ungroup_all};
+
+use super::keyed::KeyArg;
 
 pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
 
@@ -94,7 +104,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                 // is neither a function nor a future, so each is ready (spec §3.1).
                 if let Form::Source(value) = form
                     && matches!(
-                        ungrouped(value),
+                        ungroup_all(value),
                         Expr::Paren(_)
                             | Expr::Tuple(_)
                             | Expr::Lit(_)

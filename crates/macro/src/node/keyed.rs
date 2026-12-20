@@ -3,7 +3,12 @@
 
 //! The `key` option and the probes a keyed creation compares (spec §4.7).
 
-use super::*;
+use proc_macro2::TokenStream;
+use quote::{ToTokens, format_ident, quote, quote_spanned};
+use syn::spanned::Spanned;
+use syn::{Expr, Ident};
+
+use super::derived::param_ident;
 
 /// The `key` option: an expression, or a closure whose parameters name variables in scope.
 pub(super) enum KeyArg {

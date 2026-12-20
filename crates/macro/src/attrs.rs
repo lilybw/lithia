@@ -4,11 +4,13 @@
 //! `#[lithia::main]` and `#[lithia::test]`: tokio's attribute, as given, on a function whose body runs
 //! as a lithia task (spec §3.5).
 
-use proc_macro2::{Delimiter, Spacing, Span, TokenStream, TokenTree};
+use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::{Attribute, Ident, ItemFn, Meta, Token};
+
+use lithia_parsing::syntax::{combine, spell};
 
 /// The two attributes, by the name each shares with tokio's.
 #[derive(Clone, Copy)]
@@ -198,60 +200,9 @@ fn start_paused(attribute: &Meta) -> TokenStream {
     }
 }
 
-/// Tokens as source spells them: no spaces inside a path, one after a comma and around a binary operator.
+/// tokio's arguments as source spells them, without a trailing comma.
 fn spelled(tokens: TokenStream) -> String {
-    let mut text: String = String::new();
-    // Whether the last token ends an operand, so an operator after it is binary; the punctuation read so far.
-    let mut word: bool = false;
-    let mut punct: String = String::new();
-    for tree in tokens {
-        if let TokenTree::Punct(next) = &tree {
-            punct.push(next.as_char());
-            if next.spacing() == Spacing::Joint {
-                continue;
-            }
-        }
-        if !punct.is_empty() {
-            match punct.as_str() {
-                "::" | "." | "#" => text += &punct,
-                "," | ";" => text += &format!("{punct} "),
-                _ if word => text += &format!(" {punct} "),
-                _ => text += &punct,
-            }
-            punct.clear();
-            word = false;
-        }
-        match &tree {
-            TokenTree::Punct(_) => {}
-            TokenTree::Ident(_) | TokenTree::Literal(_) => {
-                if word {
-                    text.push(' ');
-                }
-                text += &tree.to_string();
-                word = true;
-            }
-            TokenTree::Group(group) => {
-                let (open, close): (&str, &str) = match group.delimiter() {
-                    Delimiter::Parenthesis => ("(", ")"),
-                    Delimiter::Bracket => ("[", "]"),
-                    Delimiter::Brace => (if word { " { " } else { "{ " }, " }"),
-                    Delimiter::None => ("", ""),
-                };
-                text += &format!("{open}{}{close}", spelled(group.stream()));
-                word = true;
-            }
-        }
-    }
-    text += &punct;
-    text.trim_end().trim_end_matches(',').to_owned()
-}
-
-/// Adds `error` to those found so far, so every error is reported at once.
-fn combine(errors: &mut Option<syn::Error>, error: syn::Error) {
-    match errors {
-        Some(errors) => errors.combine(error),
-        None => *errors = Some(error),
-    }
+    spell(tokens).trim_end_matches(',').to_owned()
 }
 
 #[cfg(test)]
@@ -286,7 +237,7 @@ mod tests {
             let expansion: String = prettyplease::unparse(&syn::parse2(tokens).expect("the expansion is items"));
             let input: String =
                 format!("// #[lithia::{}({args})]\n// {}\n\n", entry.name(), item.replace('\n', "\n// "));
-            if !crate::snapshots::matches(name, &format!("{input}{expansion}"), overwrite) {
+            if !crate::tests::snapshots::matches(name, &format!("{input}{expansion}"), overwrite) {
                 stale.push(name);
             }
         }

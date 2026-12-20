@@ -563,9 +563,9 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N1", "A value in parentheses passed on with them, so `unused_parens` fires in the caller's code",
-        "crates/macro/src/node/mod.rs",
-        "        Expr::Paren(paren) => &paren.expr,\n        _ => value,\n",
-        "        _ => value,\n",
+        "crates/parsing/src/syntax/mod.rs",
+        "        Expr::Paren(paren) => &paren.expr,\n        _ => expr,\n",
+        "        _ => expr,\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -655,14 +655,14 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N14", "A generic parameter of the site's function left to rustc's \"cannot find type\" at `types!()`",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/refusals.rs",
         "if seen.contains(&local.as_str()) || !mentions.0.contains(local) {",
         "if seen.contains(&local.as_str()) || true {",
         "macro", "a_types_items_bring_into_scope_are_refused_with_their_items",
     ),
     Mutation(
         "N15", "A named sub-graph's body of another value than `()` left to rustc's mismatch at the whole `node!`",
-        "crates/macro/src/node/mod.rs",
+        "crates/macro/src/node/derived.rs",
         "    if target.unit_host()\n        && let Expr::Block(block) = &mut body\n",
         "    if false\n        && let Expr::Block(block) = &mut body\n",
         "compile", "compile_errors",
@@ -737,7 +737,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N26", "A nested sub-graph's fields not checked at the site, whose nested `node!` no longer checks them",
-        "crates/macro/src/node/mod.rs",
+        "crates/macro/src/node/target.rs",
         "        if let Some(inner) = &sub.nested {\n            untyped(inner, errors);\n            continue;\n        }\n",
         "        if sub.nested.is_some() {\n            continue;\n        }\n",
         "compile", "compile_errors",
@@ -771,14 +771,14 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N31", "A named leaf's `node!` not checking its file, so a value of no type said is rustc's mismatch elsewhere",
-        "crates/macro/src/node/mod.rs",
+        "crates/macro/src/node/target.rs",
         "    let Some(named) = &naming.named else { return Ok(naming) };\n",
         "    let Some(named) = naming.named.as_ref().filter(|_| false) else { return Ok(naming) };\n",
         "compile", "compile_errors",
     ),
     Mutation(
         "N32", "A named type's private field private to the types' module, which the module it was written in cannot reach",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/define.rs",
         "        Visibility::Inherited => quote!(pub(super)),\n",
         "        Visibility::Inherited => TokenStream::new(),\n",
         # The validation crate's own `hidden` reads such a field, so none of its suites builds under this mutation.
@@ -786,7 +786,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N33", "A `super::` path at a named site read from the types' module, where it names the wrong module",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/define.rs",
         "            } else if first.ident == \"super\" {\n",
         "            } else if false {\n",
         "compile", "compile_errors",
@@ -865,9 +865,9 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N44", "`Display` generated for a host-node of `()`, which a user's own `Display` then conflicts with",
-        "crates/macro/src/types.rs",
-        "    let display: TokenStream = if host.reads() && !matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {\n",
-        "    let display: TokenStream = if host.reads() {\n",
+        "crates/macro/src/types/impls.rs",
+        "        if !host.reads() || matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {\n",
+        "        if !host.reads() {\n",
         "macro", "only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_display",
     ),
     Mutation(
@@ -893,7 +893,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N48", "The values' view holding a derived sub-node as its node, as the read-only view does, not as its value",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/define.rs",
         "        (View::Dto, _) => value.clone(),\n",
         "        (View::Dto, Role::Derived) => quote!(::lithia::DerivedNode<#value>),\n        (View::Dto, _) => value.clone(),\n",
         "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
@@ -915,28 +915,28 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N51", "A named type's `Display` bound where it is written, so one whose host-node's value is not `Display` fails "
         "to compile",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/impls.rs",
         "                for<'__lithia> #handle: ::core::fmt::Display,\n",
         "                #handle: ::core::fmt::Display,\n",
         "macro", "only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_display",
     ),
     Mutation(
         "N52", "A nested sub-graph held as its own type in every view, not as that view's",
-        "crates/macro/src/types.rs",
-        "                let ident: Ident = suffixed(hidden, suffix(view));\n",
+        "crates/macro/src/types/define.rs",
+        "                let ident: Ident = suffixed(hidden, view.suffix());\n",
         "                let ident: Ident = hidden.clone();\n",
         "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
     ),
     Mutation(
         "N53", "Another site's named type held as its own type in every view, and its trait named as the type",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/define.rs",
         "        last.ident = suffixed(&last.ident, suffix);\n",
         "        last.ident = suffixed(&last.ident, \"\");\n",
         "macro", "a_field_of_another_modules_named_type_is_held_by_its_path_in_each_view",
     ),
     Mutation(
         "N54", "The attributes `types!(…)` is given put on the outer type only, not on the types nested in it",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/define.rs",
         "                let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, context, items, impls);\n",
         "                let bare: Context<'_> = Context { attributes: &Carried::default(), ..*context };\n"
         "                let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, &bare, items, impls);\n",
@@ -972,7 +972,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N59", "A named type's trait reading its private sub-nodes too, for whoever names the trait",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/define.rs",
         "            if !matches!(sub.vis, Visibility::Public(_)) {\n                return None;\n            }\n"
         "            let (assoc, label, getter)",
         "            let (assoc, label, getter)",
@@ -980,21 +980,21 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N60", "A named site's views taking no name in its module, so an item of a view's name hides it unreported",
-        "crates/parsing/src/site/naming.rs",
-        "        names.extend(VIEW_SUFFIXES.iter().map(|suffix: &&str| format!(\"{name}{suffix}\")));\n",
-        "",
+        "crates/parsing/src/names.rs",
+        "    let mut names: Vec<String> = VIEWS.into_iter().map(|view: View| view_name(ty, view)).collect();\n",
+        "    let mut names: Vec<String> = vec![ty.to_owned()];\n",
         "parsing", "a_named_sites_views_and_trait_take_their_names_too",
     ),
     Mutation(
         "N61", "A view linked to itself as the values, so `<PosAccessor as Views>::Dto` is `PosAccessor`",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/impls.rs",
         "            type Dto = #dto;\n",
         "            type Dto = #this;\n",
         "macro", "each_view_links_to_the_others_and_has_the_types_trait_of_its_pub_sub_nodes",
     ),
     Mutation(
         "N62", "Two nested fields whose types coincide reported again for each of their views and traits",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/refusals.rs",
         "            earlier == nested && !(of.is_some() && of == other)\n",
         "            earlier == nested && of.is_some() == other.is_some()\n",
         "macro", "nested_types_without_a_name_of_their_own_are_refused",
@@ -1002,21 +1002,21 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N63", "The values' view keeping a sub-node that is `pub(crate)`, `pub(super)` or `pub(in …)`, which is never "
         "networked",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/define.rs",
         "view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)) };\n",
         "view != View::Dto || !matches!(field.sub.vis, Visibility::Inherited) };\n",
         "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
     ),
     Mutation(
         "N64", "The values' view holding its host-node's value, which has no visibility of its own",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/define.rs",
         "            View::Dto => TokenStream::new(),\n            View::Own | View::Accessor | View::Setter => quote! {\n",
         "            View::Own | View::Accessor | View::Setter | View::Dto => quote! {\n",
         "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
     ),
     Mutation(
         "N65", "The values' view naming among its subtles the sub-nodes that are not `pub`, which it does not hold",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/impls.rs",
         "        .filter(|field: &&Field<'_>| view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)))\n",
         "        .filter(|_: &&Field<'_>| true)\n",
         "named", "a_named_type_tells_its_name_node_path_and_sub_nodes",
@@ -1052,13 +1052,13 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N70", "A trait's impl written in a node path by its self type alone, so two impls of one type share a path",
         "crates/parsing/src/site/walk.rs",
-        "Some((name, _)) => format!(\"<{ty} as {}>\", shown(&name.to_token_stream())),",
+        "Some((name, _)) => format!(\"<{ty} as {}>\", spell(name.to_token_stream())),",
         "Some(_) => format!(\"<{ty}>\"),",
         "parsing", "impls_spell_their_generic_arguments",
     ),
     Mutation(
         "N71", "The ecosystem's hook showing a derived subtle as a source, so a crate built on lithia would try to set it",
-        "crates/macro/src/types.rs",
+        "crates/macro/src/types/impls.rs",
         "Role::Derived => quote!(Derived),",
         "Role::Derived => quote!(Source),",
         "named", "a_crate_built_on_lithia_reads_writes_and_subscribes_through_the_hidden_hook",
@@ -1073,9 +1073,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N73", "A raw `r#node` compared as written, so a field or an output of that name hides every handle's `node`",
         "crates/parsing/src/hosted.rs",
-        '    (name.unraw() == "node").then(|| syn::Error::new_spanned(name, reserved_name(what)))\n',
-        '    (*name == "node").then(|| syn::Error::new_spanned(name, reserved_name(what)))\n',
-        "parsing", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
+        '    (name.unraw() == "node").then(|| syn::Error::new_spanned(name, diagnostics::reserved_name(what)))\n',
+        '    (*name == "node").then(|| syn::Error::new_spanned(name, diagnostics::reserved_name(what)))\n',
+        "forms", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
     ),
     Mutation(
         "N74", "A host-node's one output named `node`, written without parentheses, let through",
@@ -1083,14 +1083,14 @@ MUTATIONS: list[Mutation] = [
         "        if let Some(error) = refuse_reserved(&name, \"output\") {\n            return Err(error);\n        }\n"
         "        outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);\n",
         "        outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);\n",
-        "parsing", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
+        "forms", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
     ),
     Mutation(
         "N75", "A named type's field refused for a sub-node named `node` taken for a source node, whose type it then asks",
         "crates/parsing/src/layout.rs",
         "        Err(error) if names_node(&error) => return Role::Graph(form.clone()),\n",
         "        Err(error) if names_node(&error) => return Role::Source,\n",
-        "parsing", "a_named_types_field_refused_for_a_sub_node_named_node_is_a_sub_graph_still",
+        "forms", "a_named_types_field_refused_for_a_sub_node_named_node_is_a_sub_graph_still",
     ),
     Mutation(
         "N76", "A sub-graph's `node.scoped()` marking nothing, so its host-node outlives its last handle",
@@ -1108,11 +1108,13 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N78", "A named type's set-only view given its own `set` beside its `node`, so a getter `set` of its trait is hidden",
-        "crates/macro/src/types.rs",
-        "    let views: TokenStream = if view == View::Own {\n",
-        "    let views: TokenStream = if view == View::Setter && host.writes() {\n"
-        "        quote!(pub fn set(&self, value: #value) { ::lithia::Writable::set(#host_ref, value); })\n"
-        "    } else if view == View::Own {\n",
+        "crates/macro/src/types/impls.rs",
+        "        let Handles { view, host_ref, names, .. }: &Handles<'_> = self;\n        if *view != View::Own {\n",
+        "        let Handles { view, host, host_ref, value, names, .. }: &Handles<'_> = self;\n"
+        "        if *view == View::Setter && host.writes() {\n"
+        "            return quote!(pub fn set(&self, value: #value) { ::lithia::Writable::set(#host_ref, value); });\n"
+        "        }\n"
+        "        if *view != View::Own {\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1133,7 +1135,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N81", "A capture's `node.try_get()`, `changes()`, `id()` or `subtles()` taken for a write, so its body gets a writer edge",
-        "crates/macro/src/captures.rs",
+        "crates/macro/src/captures/mod.rs",
         'const NODE_READS: &[&str] = &["get", "try_get", "changes", "site", "state", "error", "id", "subtles"];\n',
         'const NODE_READS: &[&str] = &["get", "site", "state", "error"];\n',
         "macro", "a_method_of_a_handles_node_is_a_use_of_the_handle",
@@ -1148,7 +1150,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N83", "A field's node reading its value's kind without first giving it the field's type",
-        "crates/macro/src/node/mod.rs",
+        "crates/macro/src/node/source.rs",
         "                let __lithia_raw = #value;\n                #holds\n                let __lithia_made",
         "                let __lithia_raw = #value;\n                let __lithia_made",
         "macro", "a_typed_fields_value_is_given_the_type_its_field_writes",
@@ -1211,7 +1213,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "E3", "A macro before an emit is taken as never leaving the body",
-        "crates/macro/src/node/exits.rs",
+        "crates/parsing/src/syntax/exits.rs",
         "        if !stays || self.leaves(mac.tokens.clone()) {",
         "        if false {",
         "edge", "an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached",
@@ -1377,29 +1379,29 @@ MUTATIONS: list[Mutation] = [
         "as a sub-graph", "crates/parsing/src/macros.rs",
         "    macro_of(path) == Some(\"node\")\n",
         "    path.segments.last().is_some_and(|last: &syn::PathSegment| last.ident == \"node\")\n",
-        "parsing", "only_lithias_node_makes_a_field_a_sub_graph",
+        "forms", "only_lithias_node_makes_a_field_a_sub_graph",
     ),
     Mutation(
         "N85", "Macros in a body's last loop not read, so a `select!` arm's `break v` is forced to `()`",
-        "crates/macro/src/node/exits.rs",
+        "crates/parsing/src/syntax/exits.rs",
         "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n",
         "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n        if self.leaving != Leaving::Early {\n"
         "            return;\n        }\n",
-        "macro", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
+        "parsing", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
     ),
     Mutation(
         "N86", "A `select!` not read arm by arm, so one whose arms only `continue` is taken as leaving its loop",
-        "crates/macro/src/node/exits.rs",
+        "crates/parsing/src/syntax/exits.rs",
         "        if name == \"select\"\n",
         "        if name == \"select\" && false\n",
-        "macro", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
+        "parsing", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
     ),
     Mutation(
         "N87", "A hidden option a user writes taken as an expansion's, so code can set a node's name and node path",
-        "crates/parsing/src/parse.rs",
+        "crates/parsing/src/input.rs",
         "    HIDDEN_OPTIONS.contains(&name.as_str()) && ident.span().source_text().as_deref() != Some(name.as_str())\n",
         "    HIDDEN_OPTIONS.contains(&name.as_str())\n",
-        "parsing", "hidden_options_pass_only_where_an_expansion_wrote_them",
+        "forms", "hidden_options_pass_only_where_an_expansion_wrote_them",
     ),
     Mutation(
         "N88", "Each `node!` reads and hashes its whole file again, so naming a file's sites costs the square of their "
@@ -1450,7 +1452,7 @@ MUTATIONS: list[Mutation] = [
         "parsing", "an_included_files_includer_is_its_packages_own_module_and_one_without_types_is_named",
     ),
     Mutation(
-        "N93", "A type named by a keyword spelled as the keyword, which the macro cannot write", "crates/parsing/src/layout.rs",
+        "N93", "A type named by a keyword spelled as the keyword, which the macro cannot write", "crates/parsing/src/names.rs",
         "        Err(_) => Ident::new_raw(name, span),\n",
         "        Err(_) => Ident::new(name, span),\n",
         "compile", "compile_errors",
@@ -1488,6 +1490,7 @@ SUITES: dict[str, list[str]] = {
     "macro": ["-p", "lithia-macro", "--lib"],
     "parsing": ["-p", "lithia-parsing", "--lib"],
     "ecosystem": ["-p", "lithia-ecosystem", "--lib"],
+    "forms": ["-p", "lithia-parsing", "--test", "forms"],
     "cost": ["-p", "lithia-parsing", "--test", "cost"],
     "doc": ["-p", "lithia-validation", "--doc"],
     "named": ["-p", "lithia-validation", "--test", "named_types"],

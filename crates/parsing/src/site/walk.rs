@@ -24,8 +24,10 @@ use super::bindings::{self, Bound, BoundBy, Init, NodeShape, Region, Scopes, end
 use super::include::{Include, Target};
 use super::naming::{self, Found};
 use super::{Call, Declaration, Declared, FileSites, InMacro, Local, LocalKind, NotFound, Position, infer};
+use crate::hosted::Hosted;
+use crate::input::NodeInput;
 use crate::macros::{is_node_macro, lithia_macro};
-use crate::{Hosted, NodeInput, ungrouped};
+use crate::syntax::{spell, ungroup_all};
 
 /// Held while proc-macro2 is forced onto its fallback, which is global to the process.
 // `force()` sets a flag of the process, read by every proc-macro2 call of the copy linked into
@@ -54,9 +56,9 @@ impl Drop for Fallback {
 }
 
 /// Reads the sites of `source`; every token is dropped before the fallback is released.
-pub(super) fn read(source: &str) -> Result<FileSites, NotFound> {
+pub(super) fn read(source: &str, file: &str) -> Result<FileSites, NotFound> {
     let _fallback: Fallback = Fallback::force();
-    let sites: Result<FileSites, NotFound> = walk(source);
+    let sites: Result<FileSites, NotFound> = walk(source, file);
     // The sites are owned data, so the lexer's record of this thread's text can go: a long-lived
     // process, rust-analyzer's macro server, would otherwise keep every file it ever read. Forced
     // onto the fallback, proc-macro2 does not take this for a procedural macro's thread.
@@ -83,7 +85,7 @@ pub(super) fn has_main(text: &str) -> bool {
     found
 }
 
-fn walk(source: &str) -> Result<FileSites, NotFound> {
+fn walk(source: &str, file_name: &str) -> Result<FileSites, NotFound> {
     // syn's reason is kept, which `types!()` shows: a file rustc reads and syn does not names every call by its
     // position (spec §4.3).
     let unparsed = |error: syn::Error| -> NotFound {
@@ -106,6 +108,7 @@ fn walk(source: &str) -> Result<FileSites, NotFound> {
     let mut regions: Scopes = regions;
     regions.index();
     let mut sites: FileSites = FileSites {
+        file: file_name.to_owned(),
         sites,
         by_position,
         calls,
@@ -125,7 +128,7 @@ fn walk(source: &str) -> Result<FileSites, NotFound> {
 
 /// A type as a message and `Bound::ty` show it, as written: `DerivedNode<u32>`.
 pub(super) fn type_text(ty: &Type) -> String {
-    shown(&ty.to_token_stream())
+    spell(ty.to_token_stream())
 }
 
 /// Where an expression ends, read from its last brace where it has one rather than from all its tokens.
@@ -140,7 +143,7 @@ fn end_of(expr: &Expr) -> Position {
 
 /// The names the `let`s of a condition bind, `if let Some(a) = x && let Ok(b) = y`.
 fn lets(cond: &Expr) -> Vec<Ident> {
-    match ungrouped(cond) {
+    match ungroup_all(cond) {
         Expr::Let(binding) => bindings::pattern_names(&binding.pat),
         Expr::Binary(binary) if matches!(binary.op, BinOp::And(_)) => {
             let mut names: Vec<Ident> = lets(&binary.left);
@@ -203,24 +206,6 @@ fn use_imports<'a>(
     }
 }
 
-/// Tokens as a message shows them, as written: `Wrap<T>`, not `Wrap < T >` as they print.
-pub(super) fn shown(tokens: &TokenStream) -> String {
-    let chars: Vec<char> = tokens.to_string().chars().collect();
-    let mut out: String = String::with_capacity(chars.len());
-    for (at, c) in chars.iter().enumerate() {
-        let before: char = at.checked_sub(1).and_then(|before: usize| chars.get(before)).copied().unwrap_or(' ');
-        let after: char = chars.get(at + 1).copied().unwrap_or(' ');
-        let call: bool = after == '(' && (before.is_alphanumeric() || before == '_');
-        let tight: bool =
-            matches!(after, '<' | '>' | ':' | ',' | ';' | ')' | ']') || matches!(before, '<' | ':' | '&' | '(' | '[');
-        if *c == ' ' && (tight || call) {
-            continue;
-        }
-        out.push(*c);
-    }
-    out
-}
-
 /// The names `generics` bring into scope, as parameters of `owner`.
 fn parameters(generics: &Generics, owner: &str) -> Vec<Local> {
     let local = |name: String| -> Local { Local { name, kind: LocalKind::Parameter, owner: owner.to_owned() } };
@@ -250,7 +235,7 @@ struct Pending {
 /// Where each `node!` call starts that `expr` may end with: the call itself, or those its branches, arms and
 /// blocks end with, `if c { node!(…) } else { node!(…) }`.
 fn tails(expr: &Expr) -> Vec<Position> {
-    match ungrouped(expr) {
+    match ungroup_all(expr) {
         Expr::Macro(call) if is_node_macro(&call.mac.path) => vec![path_start(&call.mac.path)],
         Expr::Paren(paren) => tails(&paren.expr),
         Expr::Block(block) => block_tails(&block.block),
@@ -580,7 +565,7 @@ impl Walker {
             self.transparent.insert(position(closure.inputs_begin.spans[0]));
         }
         let from: Position = self.regions.start(scope);
-        for rename in input.paths.iter().filter_map(|path: &crate::DepPath| path.rename.as_ref()) {
+        for rename in input.paths.iter().filter_map(|path: &crate::hosted::DepPath| path.rename.as_ref()) {
             let bound: Bound =
                 Bound { position: position(rename.span()), by: BoundBy::Pattern, ty: None, init: Init::Unread };
             self.regions.bind(scope, rename, from, bound);
@@ -800,11 +785,11 @@ fn segment(ident: &Ident) -> (Vec<String>, String) {
 /// An `impl`'s segment of a node path, in Rust's own syntax: `Shop`, `<Wrap<T>>` for a self type with generic
 /// arguments or of another kind, and `<Shop as From<u32>>` for a trait's impl, its types as written (spec §4.3).
 fn impl_segment(item: &ItemImpl) -> String {
-    let ty: String = shown(&item.self_ty.to_token_stream());
+    let ty: String = spell(item.self_ty.to_token_stream());
     let plain: bool = matches!(&*item.self_ty, Type::Path(path) if path.qself.is_none()
         && path.path.segments.iter().all(|segment: &syn::PathSegment| segment.arguments.is_none()));
     match &item.trait_ {
-        Some((name, _)) => format!("<{ty} as {}>", shown(&name.to_token_stream())),
+        Some((name, _)) => format!("<{ty} as {}>", spell(name.to_token_stream())),
         None if plain => ty,
         None => format!("<{ty}>"),
     }
@@ -903,7 +888,7 @@ impl<'ast> Visit<'ast> for Walker {
             header.extend(quote::quote!(#name for));
         }
         item.self_ty.to_tokens(&mut header);
-        let owner: String = format!("impl {}", shown(&header));
+        let owner: String = format!("impl {}", spell(header.clone()));
         let mut locals: Vec<Local> = parameters(&item.generics, &owner);
         locals.push(self_type(&owner));
         let span: (Position, Position) = (position(item.impl_token.span), end(item.brace_token.span.close()));

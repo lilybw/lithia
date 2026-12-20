@@ -31,7 +31,7 @@ A research round runs on its own branches, `<release>/research/<round>/...`, and
 
 ## Publishing to crates.io
 
-[`publish.yml`](.github/workflows/publish.yml) publishes `lithia-parsing` and `lithia-ecosystem`, each at its
+[`publish.yml`](.github/workflows/publish.yml) publishes `lithia-ecosystem` and `lithia-parsing`, each at its
 own version, then `lithia-macro` and `lithia-core`, from a release candidate: a `nightly` commit
 whose `nightly` run passed and whose full `extended` run passed too, cargo-mutants included
 (`gh workflow run extended.yml --ref nightly` starts one). The maintainer runs it by hand from `nightly`,
@@ -75,8 +75,8 @@ Cargo picks only when asked for it.
 | Directory | Package | Holds |
 |---|---|---|
 | `crates/lithia` | `lithia-core` | The engine and its public API, as the library `lithia` |
-| `crates/macro` | `lithia-macro` | `node!`, `types!`, `#[lithia::main]`, `#[lithia::test]` |
-| `crates/parsing` | `lithia-parsing` | The syntax tree of a `node!` call and its parsers, which `lithia-macro` expands, and where each call stands in its file |
+| `crates/macro` | `lithia-macro` | `node!` (`node/`, one module per form and part of the expansion), `types!` (`types/`), the capture analysis (`captures/`), `#[lithia::main]` and `#[lithia::test]` (`attrs.rs`); the tests across modules in `src/tests`, the expansions' snapshots in `snapshots/` |
+| `crates/parsing` | `lithia-parsing` | What `lithia-macro` reads of `node!` and `types!()`, internal to it: the syntax tree and its parsers (`input`, `hosted`, `layout`), where each call stands in its file (`site`), the names lithia generates (`names`), the macros it knows (`macros`), the helpers both macros share (`syntax`) and the messages of spec §4.6 (`diagnostics`); unit tests beside the code, the frontend's fixture tests in `site/tests`, the forms' in `tests/` |
 | `crates/ecosystem` | `lithia-ecosystem` | The crates of lithia's ecosystem and the attributes each adds to generated types, and the reader of a crate's `Cargo.toml` that finds which it depends on, for `lithia-macro` |
 | `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, one file per case in `tests/validation_cases` named for its letter and subject (`bv_batches_whole.rs`), built as one binary; the compile-fail cases in `tests/compile_errors`, one folder per domain with each expected error beside its test, the programs that must compile in `tests/compiles`, and named sub-graph types across real modules in `tests/named_types` |
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |

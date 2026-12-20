@@ -81,7 +81,8 @@ pub fn file_sites(path: &Path) -> Result<Arc<FileSites>, NotFound> {
         (entry.len, entry.modified, entry.racy) = (len, modified, racy);
         return entry.sites.clone();
     }
-    let sites: Result<Arc<FileSites>, NotFound> = FileSites::parse(&source).map(Arc::new);
+    let shown: String = crate::diagnostics::shown_file(path);
+    let sites: Result<Arc<FileSites>, NotFound> = FileSites::parse_file(&source, &shown).map(Arc::new);
     files().insert(path.to_path_buf(), Entry { len, modified, racy, content, sites: sites.clone() });
     sites
 }

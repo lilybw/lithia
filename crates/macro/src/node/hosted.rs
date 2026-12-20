@@ -3,9 +3,26 @@
 
 //! Host-nodes: lowering `emit`, declaring outputs, their sub-graphs and nodes of fields (spec §3.7).
 
-use syn::ext::IdentExt;
+use std::collections::HashSet;
 
-use super::*;
+use proc_macro2::{Span, TokenStream};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
+use syn::ext::IdentExt;
+use syn::visit::Visit;
+use syn::visit_mut::VisitMut;
+use syn::{Expr, Ident, Type, Visibility};
+
+use lithia_parsing::diagnostics;
+use lithia_parsing::hosted::{FieldSpec, OutputSpec};
+use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type};
+use lithia_parsing::macros::{is_node_macro, node_call_at};
+use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
+use lithia_parsing::site::{Inferred, Naming, field_call};
+use lithia_parsing::syntax::{Exits, YieldScan, combine, scan_yields, ungroup_all};
+
+use super::full_path;
+use super::options::Chains;
+use super::target::{Target, unit_tail};
 
 /// The internal name of output `index`'s token.
 pub(super) fn out_token(index: usize) -> Ident {
@@ -208,7 +225,7 @@ pub(super) fn never_pending(stmts: &[syn::Stmt]) -> HashSet<String> {
 
 /// The statements of a block body, or none for another expression.
 pub(super) fn top_stmts(body: &Expr) -> Vec<syn::Stmt> {
-    match ungrouped(body) {
+    match ungroup_all(body) {
         Expr::Block(block) => block.block.stmts.clone(),
         _ => Vec::new(),
     }
@@ -369,10 +386,8 @@ pub(super) fn expand_source_host(
 ) -> syn::Result<TokenStream> {
     let options: &TokenStream = &chains.create;
     // A body with outputs emits, as the derived and async forms check too (spec §4.6).
-    scan_yields(|scan: &mut YieldScan| scan.visit_block(block))?;
-    let whole: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: block.clone() });
-    if let Some(at) = first_yield(&whole) {
-        return Err(syn::Error::new(at, "a body with outputs emits; `yield` is for a body without them"));
+    if let Some(at) = scan_yields(|scan: &mut YieldScan| scan.visit_block(block))? {
+        return Err(syn::Error::new(at, diagnostics::YIELD_WITH_OUTPUTS));
     }
     let mut body: syn::Block = block.clone();
     let never: HashSet<String> = never_pending(&block.stmts);
@@ -427,7 +442,7 @@ pub(super) fn expand_fields(
             // `make@rect.w`, and a nested named type its type's name, `pos::Size` (spec §4.3).
             let field_name: String = name.unraw().to_string();
             let field_path: String = format!("{path}.{field_name}");
-            let joined: String = format!("{outer}{}", lithia_parsing::pascal(&field_name));
+            let joined: String = format!("{outer}{}", pascal(&field_name));
             let role: Role = role_of(&field.form);
             let graph: bool = matches!(role, Role::Graph(_));
             // The value's type a typed field writes, at the field or in its handle's type, is given to its node, whose
@@ -546,7 +561,10 @@ pub(super) fn nested_path(outer: &syn::Path, field: &Ident) -> Result<TokenStrea
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use syn::Expr;
+    use syn::visit::Visit;
+
+    use super::{NoEmit, never_pending, top_stmts};
 
     #[test]
     fn emits_inside_lithias_node_are_its_own_and_inside_another_macro_the_bodys() {
@@ -559,5 +577,37 @@ mod tests {
         assert!(!refused("{ tokio::select! { _ = t => { ::lithia::node!((a) { emit { a: 1 } }); } } }"));
         assert!(refused("{ other::node!(|x| (a) { emit { a: 1 } }); }"));
         assert!(refused("{ tokio::select! { _ = t => { other::node!(emit { a: 1 }); } } }"));
+    }
+
+    /// Synchronous bodies, and the outputs each emits before anything could leave it (spec §3.7 rule 5).
+    const EMITS: &[(&str, &str, &[&str])] = &[
+        ("emits only", "{ emit { a: 1 }; emit { b: 2 }; }", &["a", "b"]),
+        ("return between", "{ emit { a: 1 }; if c { return; } emit { b: 2 }; }", &["a"]),
+        ("? in an emit", "{ emit { a: x? }; emit { b: 1 }; }", &[]),
+        ("println!", "{ println!(\"x\"); emit { a: 1 }; }", &["a"]),
+        ("? in format!", "{ let s = format!(\"{}\", x?); emit { a: 1 }; }", &[]),
+        ("an unknown macro", "{ my_macro!(); emit { a: 1 }; }", &[]),
+        ("matches!", "{ if matches!(x, Some(_)) {} emit { a: 1 }; }", &["a"]),
+        ("continue of a loop", "{ for x in xs { continue; } emit { a: 1 }; }", &[]),
+        ("labelled break of a loop", "{ 'l: loop { break 'l; } emit { a: 1 }; }", &[]),
+        ("break in select!", "{ crossbeam::select! { recv(r) -> v => break } emit { a: 1 }; }", &[]),
+        ("return in a closure", "{ let f = || { return 1; }; emit { a: 1 }; }", &["a"]),
+        ("a nested node!", "{ let n = node!(5u32); emit { a: 1 }; }", &["a"]),
+        ("? in a nested node!", "{ let n = node!(make()?); emit { a: 1 }; }", &[]),
+        ("another crate's node!", "{ let n = other::node!(5u32); emit { a: 1 }; }", &[]),
+    ];
+
+    #[test]
+    fn outputs_emitted_before_any_way_out_are_never_pending() {
+        let failed: Vec<String> = EMITS
+            .iter()
+            .filter_map(|(name, body, expected): &(&str, &str, &[&str])| {
+                let body: Expr = syn::parse_str(body).expect("the body parses");
+                let mut found: Vec<String> = never_pending(&top_stmts(&body)).into_iter().collect();
+                found.sort();
+                (found != *expected).then(|| format!("{name}: got {found:?}, expected {expected:?}"))
+            })
+            .collect();
+        assert!(failed.is_empty(), "never_pending is wrong for:\n{}", failed.join("\n"));
     }
 }

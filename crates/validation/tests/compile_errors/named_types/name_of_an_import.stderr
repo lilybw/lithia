@@ -22,7 +22,7 @@ error: `Spot` is a name this module imports, `other::Point as Spot`, at $DIR/tes
    |
    = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error: `Bar` is a name this module imports, `other::Bar`, at line 16, column 13, and the `let` of this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Bar`, as `let bar: SourceNode<u32> = …`, or give the `node!` a name of its own, and `lithia::types!()` defines its type
+error: `Bar` is a name this module imports, `other::Bar`, at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:16:13, and the `let` of this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Bar`, as `let bar: SourceNode<u32> = …`, or give the `node!` a name of its own, and `lithia::types!()` defines its type
   --> tests/compile_errors/named_types/name_of_an_import.rs:21:20
    |
 21 |     let bar: Bar = node!(5u32);
@@ -30,7 +30,7 @@ error: `Bar` is a name this module imports, `other::Bar`, at line 16, column 13,
    |
    = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error: `Pos` is a name this module imports, `other::Pos`, at line 16, column 33, and the `let` of this `node!` names it: lithia defines a sub-graph's type only where its `node!` names it, so make `Pos` by the `node!` that names it and call that, or give the `node!` a name of its own, and `lithia::types!()` defines its type
+error: `Pos` is a name this module imports, `other::Pos`, at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:16:33, and the `let` of this `node!` names it: lithia defines a sub-graph's type only where its `node!` names it, so make `Pos` by the `node!` that names it and call that, or give the `node!` a name of its own, and `lithia::types!()` defines its type
   --> tests/compile_errors/named_types/name_of_an_import.rs:22:20
    |
 22 |     let pos: Pos = node!(x: u32 = 1);
@@ -38,7 +38,7 @@ error: `Pos` is a name this module imports, `other::Pos`, at line 16, column 33,
    |
    = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error: `Spot` is a name this module imports, `other::Point as Spot`, at line 16, column 27, and the `let` of this `node!` names it: lithia defines a sub-graph's type only where its `node!` names it, so make `Spot` by the `node!` that names it and call that, or give the `node!` a name of its own, and `lithia::types!()` defines its type
+error: `Spot` is a name this module imports, `other::Point as Spot`, at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:16:27, and the `let` of this `node!` names it: lithia defines a sub-graph's type only where its `node!` names it, so make `Spot` by the `node!` that names it and call that, or give the `node!` a name of its own, and `lithia::types!()` defines its type
   --> tests/compile_errors/named_types/name_of_an_import.rs:23:22
    |
 23 |     let spot: Spot = node!(y: 2u8);

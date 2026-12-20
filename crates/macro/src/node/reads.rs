@@ -3,12 +3,20 @@
 
 //! Dereferencing a dependency's reads where a `Ref` cannot stand (spec §3.1).
 
-use syn::parse::Parser;
-use syn::punctuated::Punctuated;
-use syn::{Block, Stmt};
+use std::collections::HashSet;
 
-use super::*;
-use crate::captures::{Matches, Select, TRACING_MACROS, TracingPart, tracing_parts, tracing_tokens};
+use proc_macro2::{Span, TokenStream};
+use quote::{ToTokens, quote};
+use syn::parse::{ParseStream, Parser};
+use syn::punctuated::Punctuated;
+use syn::visit::Visit;
+use syn::visit_mut::VisitMut;
+use syn::{Block, Expr, Ident, Pat, Stmt, Token};
+
+use lithia_parsing::hosted::DepPath;
+use lithia_parsing::macros::is_node_macro;
+use lithia_parsing::macros::{Known, Matches, Select, TracingPart, known, macro_name, tracing_parts, tracing_tokens};
+use lithia_parsing::syntax::ungroup_all;
 
 /// Rewrites a read of a dependency, `count.get()`, as `*count.get()` where a `Ref` cannot stand: an
 /// operator's operand, a compound assignment's right side, a condition, a range's end beside a value (spec §3.1).
@@ -29,10 +37,10 @@ pub(super) struct DerefReads {
 fn path_key(expr: &Expr) -> Option<(&Ident, String)> {
     /// A handle's name, `b`, or an output's path, `b.c`.
     fn output(expr: &Expr) -> Option<(&Ident, Option<String>)> {
-        match ungrouped(expr) {
+        match ungroup_all(expr) {
             Expr::Path(path) => Some((single_name(path)?, None)),
             Expr::Field(field) => {
-                let (Expr::Path(path), syn::Member::Named(member)) = (ungrouped(&field.base), &field.member) else {
+                let (Expr::Path(path), syn::Member::Named(member)) = (ungroup_all(&field.base), &field.member) else {
                     return None;
                 };
                 Some((single_name(path)?, Some(member.to_string())))
@@ -46,7 +54,7 @@ fn path_key(expr: &Expr) -> Option<(&Ident, String)> {
             (_, None) => None,
         },
         Expr::MethodCall(call) if call.args.is_empty() && (call.method == "state" || call.method == "error") => {
-            let Expr::Field(node) = ungrouped(&call.receiver) else { return None };
+            let Expr::Field(node) = ungroup_all(&call.receiver) else { return None };
             if !matches!(&node.member, syn::Member::Named(member) if member == "node") {
                 return None;
             }
@@ -128,7 +136,7 @@ impl DerefReads {
         if call.method != "get" || !call.args.is_empty() || call.turbofish.is_some() {
             return None;
         }
-        match ungrouped(&call.receiver) {
+        match ungroup_all(&call.receiver) {
             Expr::Path(path) => {
                 let name: &Ident = single_name(path)?;
                 (self.names.contains(&name.to_string()) && !self.bound(&name.to_string())).then(|| name.span())
@@ -176,8 +184,7 @@ impl DerefReads {
         if is_node_macro(&mac.path) {
             return;
         }
-        let name: String =
-            mac.path.segments.last().map(|segment: &syn::PathSegment| segment.ident.to_string()).unwrap_or_default();
+        let name: String = macro_name(&mac.path);
         let before: usize = self.rewritten;
         let parsed: Option<TokenStream> = match name.as_str() {
             "matches" => syn::parse2::<Matches>(mac.tokens.clone()).ok().map(|mut matches: Matches| {
@@ -207,7 +214,7 @@ impl DerefReads {
                 }
                 select.to_token_stream()
             }),
-            _ if TRACING_MACROS.contains(&name.as_str()) => {
+            _ if known(&mac.path).is_some_and(|known: &Known| known.tracing) => {
                 tracing_parts(mac.tokens.clone()).map(|mut parts: Vec<TracingPart>| {
                     for part in &mut parts {
                         if let TracingPart::Value(_, value) = part {
@@ -399,7 +406,15 @@ impl VisitMut for DerefReads {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::HashSet;
+
+    use quote::ToTokens;
+    use syn::Expr;
+    use syn::visit_mut::VisitMut;
+
+    use lithia_parsing::input::NodeInput;
+
+    use super::DerefReads;
 
     /// A derived node's input, and its body as the rewrite leaves it.
     const CASES: &[(&str, &str, &str)] = &[
