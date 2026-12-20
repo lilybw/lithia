@@ -5,19 +5,17 @@
 //! aliases (spec §4.3).
 
 use proc_macro2::{Span, TokenStream};
-use quote::{ToTokens, format_ident, quote};
+use quote::{ToTokens, quote};
 use syn::ext::IdentExt;
 use syn::visit::Visit;
 use syn::visit_mut::{self, VisitMut};
 use syn::{Ident, Type, Visibility};
 
 use lithia_ecosystem::View;
-use lithia_parsing::{
-    Handle, Inferred, Layout, Role, Site, Sub, TRAIT_SUFFIX, VIEW_SUFFIXES, module_name, nested_name, type_ident,
+use lithia_parsing::names::{
+    TRAIT_SUFFIX, TYPES_MODULE, VIEWS, hidden_name, module_name, nested_name, suffixed, type_ident, view_name,
 };
-
-use crate::carried::VIEWS;
-use crate::node::TYPES_MODULE;
+use lithia_parsing::{Handle, Inferred, Layout, Role, Site, Sub};
 
 use super::impls::impls_of;
 use super::refusals::{Mentions, coinciding, unnameable};
@@ -33,7 +31,7 @@ pub(super) fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &m
     let names: Vec<Defined> = VIEWS
         .into_iter()
         .map(|view: View| Defined {
-            name: format!("{name}{}", suffix(view)),
+            name: view_name(&name, view),
             cfgs: site.cfgs.clone(),
             what: format!("{} the node at {place}", view_what(view)),
         })
@@ -62,7 +60,7 @@ pub(super) fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &m
     let aliases: Vec<TokenStream> = VIEWS
         .into_iter()
         .map(|view: View| {
-            let alias: Ident = suffixed(&ident, suffix(view));
+            let alias: Ident = suffixed(&ident, view.suffix());
             let doc: String = match view {
                 View::Own => format!(
                     "A named node's handle, as its `node!` makes it; `{ident}Accessor` and `{ident}Setter` are its \
@@ -82,24 +80,6 @@ pub(super) fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &m
         })
         .collect();
     Some(quote!(#(#aliases)*))
-}
-
-/// The name of `view`'s struct after its type's, `Pos`: none for its own, `Accessor`, `Setter` or `Dto`.
-pub(super) fn suffix(view: View) -> &'static str {
-    match view {
-        View::Own => "",
-        View::Accessor => VIEW_SUFFIXES[0],
-        View::Setter => VIEW_SUFFIXES[1],
-        View::Dto => VIEW_SUFFIXES[2],
-    }
-}
-
-/// `ident` followed by `suffix`: `Pos` and `Dto` give `PosDto`.
-fn suffixed(ident: &Ident, suffix: &str) -> Ident {
-    match suffix {
-        "" => ident.clone(),
-        _ => format_ident!("{}{}", ident, suffix),
-    }
 }
 
 /// What `view` is of a named type, for a message: "the type of", "the read-only view of".
@@ -167,10 +147,10 @@ impl Held {
     pub(super) fn ty(&self, view: View, types: &TokenStream, inside: bool) -> TokenStream {
         match self {
             Held::Nested(hidden) => {
-                let ident: Ident = suffixed(hidden, suffix(view));
+                let ident: Ident = suffixed(hidden, view.suffix());
                 quote!(#types #ident)
             }
-            Held::Named(path) => named_path(path, suffix(view), types, inside),
+            Held::Named(path) => named_path(path, view.suffix(), types, inside),
             Held::Node(role, value) => held(role, view, value),
         }
     }
@@ -254,12 +234,6 @@ pub(super) struct Tree<'a> {
     pub(super) depth: usize,
 }
 
-/// The hidden name of a nested type, at the site's module: `__lithia_Pos__Size` for `pos::Size`, and
-/// `__lithia_Pos__Size_Inner` for `pos::size::Inner`, which no two chains share.
-fn hidden(chain: &[String]) -> Ident {
-    format_ident!("__lithia_{}__{}", chain[0], chain[1..].join("_"))
-}
-
 /// Defines `tree`'s type, views and trait, and those nested in it under hidden names, in `items`, their impls in
 /// `impls`; returns the module that re-exports the nested ones, `pub mod pos { pub use … as Size; }`.
 pub(super) fn define(
@@ -284,7 +258,7 @@ pub(super) fn define(
             Some((inner, nested)) => {
                 let mut inner_chain: Vec<String> = chain.clone();
                 inner_chain.push(nested.to_string());
-                let inner_ident: Ident = hidden(&inner_chain);
+                let inner_ident: Ident = hidden_name(&inner_chain);
                 let inner_shown: String = match shown.rsplit_once("::") {
                     Some((outer, _)) => format!("{outer}::{module}::{nested}"),
                     None => format!("{module}::{nested}"),
@@ -294,7 +268,7 @@ pub(super) fn define(
                     Tree { ident: &inner_ident, chain: inner_chain, shown: inner_shown, depth: depth + 1 };
                 let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, context, items, impls);
                 // A nested type, its views and its trait are named in its module by re-exports (spec §4.3).
-                for suffix in VIEWS.map(suffix).into_iter().chain([TRAIT_SUFFIX]) {
+                for suffix in VIEWS.map(View::suffix).into_iter().chain([TRAIT_SUFFIX]) {
                     let (hidden, named): (Ident, Ident) = (suffixed(&inner_ident, suffix), suffixed(&nested, suffix));
                     reexports.push(quote!(#[doc(inline)] pub use #up::#hidden as #named;));
                 }
@@ -318,7 +292,7 @@ pub(super) fn define(
     let hidden_attrs: TokenStream =
         if *depth == 0 { TokenStream::new() } else { quote!(#[doc(hidden)] #[allow(non_camel_case_types)]) };
     for view in VIEWS {
-        let view_ident: Ident = suffixed(ident, suffix(view));
+        let view_ident: Ident = suffixed(ident, view.suffix());
         let doc: String = match view {
             View::Own => format!(
                 "A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. \
@@ -381,7 +355,7 @@ pub(super) fn define(
     }
     items.extend(view_trait(ident, name, &fields, cfgs, &hidden_attrs));
     let path = |view: View| -> TokenStream {
-        let view_ident: Ident = suffixed(ident, suffix(view));
+        let view_ident: Ident = suffixed(ident, view.suffix());
         quote!(#types #view_ident)
     };
     let trait_ident: Ident = suffixed(ident, TRAIT_SUFFIX);

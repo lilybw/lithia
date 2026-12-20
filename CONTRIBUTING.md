@@ -31,7 +31,7 @@ A research round runs on its own branches, `<release>/research/<round>/...`, and
 
 ## Publishing to crates.io
 
-[`publish.yml`](.github/workflows/publish.yml) publishes `lithia-parsing` and `lithia-ecosystem`, each at its
+[`publish.yml`](.github/workflows/publish.yml) publishes `lithia-ecosystem` and `lithia-parsing`, each at its
 own version, then `lithia-macro` and `lithia-core`, from a release candidate: a `nightly` commit
 whose `nightly` run passed and whose full `extended` run passed too, cargo-mutants included
 (`gh workflow run extended.yml --ref nightly` starts one). The maintainer runs it by hand from `nightly`,

@@ -10,7 +10,8 @@ use syn::ext::IdentExt;
 use syn::{Ident, Type, Visibility};
 
 use lithia_ecosystem::View;
-use lithia_parsing::{Layout, Role, nested_name};
+use lithia_parsing::names::nested_name;
+use lithia_parsing::{Layout, Role};
 
 use super::Context;
 use super::define::{Field, Held, held, types_path};

@@ -923,7 +923,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N52", "A nested sub-graph held as its own type in every view, not as that view's",
         "crates/macro/src/types/define.rs",
-        "                let ident: Ident = suffixed(hidden, suffix(view));\n",
+        "                let ident: Ident = suffixed(hidden, view.suffix());\n",
         "                let ident: Ident = hidden.clone();\n",
         "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
     ),
@@ -980,9 +980,9 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N60", "A named site's views taking no name in its module, so an item of a view's name hides it unreported",
-        "crates/parsing/src/site/naming.rs",
-        "        names.extend(VIEW_SUFFIXES.iter().map(|suffix: &&str| format!(\"{name}{suffix}\")));\n",
-        "",
+        "crates/parsing/src/names.rs",
+        "    let mut names: Vec<String> = VIEWS.into_iter().map(|view: View| view_name(ty, view)).collect();\n",
+        "    let mut names: Vec<String> = vec![ty.to_owned()];\n",
         "parsing", "a_named_sites_views_and_trait_take_their_names_too",
     ),
     Mutation(
@@ -1452,7 +1452,7 @@ MUTATIONS: list[Mutation] = [
         "parsing", "an_included_files_includer_is_its_packages_own_module_and_one_without_types_is_named",
     ),
     Mutation(
-        "N93", "A type named by a keyword spelled as the keyword, which the macro cannot write", "crates/parsing/src/layout.rs",
+        "N93", "A type named by a keyword spelled as the keyword, which the macro cannot write", "crates/parsing/src/names.rs",
         "        Err(_) => Ident::new_raw(name, span),\n",
         "        Err(_) => Ident::new(name, span),\n",
         "compile", "compile_errors",

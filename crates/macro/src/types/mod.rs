@@ -12,13 +12,13 @@ use syn::Ident;
 use syn::ext::IdentExt;
 
 use lithia_ecosystem::View;
+use lithia_parsing::names::{TYPES_MODULE, VIEWS, module_name, trait_name, type_ident, view_name};
 use lithia_parsing::{
     Collision, Declaration, FileSites, Layout, Looked, Named, Naming, NodeInput, NotFound, Placement, Position, Rival,
-    Site, TRAIT_SUFFIX, included, module_name, sites_of, type_ident,
+    Site, included, sites_of,
 };
 
-use crate::carried::{self, Carried, VIEWS};
-use crate::node::TYPES_MODULE;
+use crate::carried::{self, Carried};
 
 mod define;
 mod impls;
@@ -26,7 +26,7 @@ mod refusals;
 #[cfg(test)]
 mod tests;
 
-use define::{Tree, define, has_graphs, leaf, suffix, view_what};
+use define::{Tree, define, has_graphs, leaf, view_what};
 use refusals::{Mentions, coinciding, nested_refusals, unnameable, view_refusals};
 
 /// Why `types!()` defines nothing where it is given no file, and how rust-analyzer gives it one.
@@ -212,13 +212,13 @@ pub(crate) fn of_sites(
         let mut names: Vec<Defined> = VIEWS
             .into_iter()
             .map(|view: View| Defined {
-                name: format!("{name}{}", suffix(view)),
+                name: view_name(&name, view),
                 cfgs: site.cfgs.clone(),
                 what: format!("{} the sub-graph at {place}", view_what(view)),
             })
             .collect();
         let what: String = format!("the trait of the sub-graph at {place}");
-        names.push(Defined { name: format!("{name}{TRAIT_SUFFIX}"), cfgs: site.cfgs.clone(), what });
+        names.push(Defined { name: trait_name(&name), cfgs: site.cfgs.clone(), what });
         if has_graphs(&layout) {
             let module: String = module_name(&name).unraw().to_string();
             let declared: Option<Position> = sites.declared(line, column, &module, &site.cfgs).ok().flatten();

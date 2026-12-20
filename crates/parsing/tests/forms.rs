@@ -437,16 +437,16 @@ fn only_lithias_node_makes_a_field_a_sub_graph() {
 
 #[test]
 fn nested_types_are_named_by_their_field_and_module() {
-    let module = |name: &str| -> String { lithia_parsing::module_name(name).to_string() };
+    let module = |name: &str| -> String { lithia_parsing::names::module_name(name).to_string() };
     assert_eq!(
         [module("Pos"), module("HttpServer"), module("HTTPServer"), module("Vec3D")],
         ["pos", "http_server", "http_server", "vec3_d"]
     );
     assert_eq!([module("Type"), module("Crate"), module("Self_")], ["r#type", "crate_", "self_"]);
     let field: Ident = syn::parse_str("r#inner_size").expect("an identifier");
-    assert_eq!(lithia_parsing::nested_name(&field).expect("a name").to_string(), "InnerSize");
+    assert_eq!(lithia_parsing::names::nested_name(&field).expect("a name").to_string(), "InnerSize");
     let none = |name: &str| -> String {
-        lithia_parsing::nested_name(&syn::parse_str(name).expect("an identifier")).expect_err("no type name")
+        lithia_parsing::names::nested_name(&syn::parse_str(name).expect("an identifier")).expect_err("no type name")
     };
     assert_eq!(none("self_"), "`self_` is `Self` in PascalCase, which Rust reserves");
     assert_eq!(none("__"), "`__` is empty in PascalCase");

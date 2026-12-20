@@ -9,7 +9,7 @@
                                              and previous to $GITHUB_OUTPUT when it is set
   release.py token --version V               refuses crates to publish that share a token, or a token
                                              not limited to publishing
-  release.py publish --version V             publishes lithia-parsing, lithia-ecosystem, lithia-macro,
+  release.py publish --version V             publishes lithia-ecosystem, lithia-parsing, lithia-macro,
                                              then lithia-core, each with its own token, skipping what
                                              crates.io has
   release.py revoke                          revokes the crates' tokens, so they cannot publish again
@@ -35,7 +35,8 @@ from pathlib import Path
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 # In the order they are published; `lithia-core` is the library `lithia`.
-CRATES: list[str] = ["lithia-parsing", "lithia-ecosystem", "lithia-macro", "lithia-core"]
+# In the order they depend on each other: lithia-parsing reads lithia-ecosystem's views.
+CRATES: list[str] = ["lithia-ecosystem", "lithia-parsing", "lithia-macro", "lithia-core"]
 # The crates lithia-macro builds on, each at its own version, and how the workspace requires that version.
 HELPERS: dict[str, str] = {"lithia-parsing": "={}", "lithia-ecosystem": "{}"}
 # The secret, passed on under its own name, that holds each crate's stored token.

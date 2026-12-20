@@ -42,10 +42,6 @@ pub(crate) fn full_path(path: &str) -> TokenStream {
     quote!(::core::concat!(::core::module_path!(), #joint, #path))
 }
 
-/// The module `types!()` defines its types in, which `pub use self::lithia_types::*;` brings into its own
-/// (spec §4.3).
-pub(crate) const TYPES_MODULE: &str = "lithia_types";
-
 /// Gives a call's naming from its input's tokens, read from its file, for a leaf if the flag says so; `Mismatch`
 /// for a named sub-graph whose tokens are not the file's.
 pub(crate) type NameOf = fn(&str, bool) -> Result<Naming, Mismatch>;

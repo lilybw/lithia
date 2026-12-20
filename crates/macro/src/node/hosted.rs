@@ -12,9 +12,10 @@ use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Expr, Ident, Type, Visibility};
 
+use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
 use lithia_parsing::{
-    FieldSpec, Inferred, Naming, OutputSpec, Role, field_call, handle_type, is_node_macro, module_name, nested_name,
-    nested_shown, node_call_at, role_of, ungrouped, with_option, with_type,
+    FieldSpec, Inferred, Naming, OutputSpec, Role, field_call, handle_type, is_node_macro, node_call_at, role_of,
+    ungrouped, with_option, with_type,
 };
 
 use super::exits::Exits;
@@ -443,7 +444,7 @@ pub(super) fn expand_fields(
             // `make@rect.w`, and a nested named type its type's name, `pos::Size` (spec §4.3).
             let field_name: String = name.unraw().to_string();
             let field_path: String = format!("{path}.{field_name}");
-            let joined: String = format!("{outer}{}", lithia_parsing::pascal(&field_name));
+            let joined: String = format!("{outer}{}", pascal(&field_name));
             let role: Role = role_of(&field.form);
             let graph: bool = matches!(role, Role::Graph(_));
             // The value's type a typed field writes, at the field or in its handle's type, is given to its node, whose

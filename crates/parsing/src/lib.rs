@@ -6,21 +6,21 @@
 
 #![warn(missing_docs)]
 
+pub mod diagnostics;
 mod hosted;
 mod input;
 mod layout;
 mod macros;
+pub mod names;
 mod site;
 
 pub use hosted::{DepPart, DepPath, FieldSpec, Hosted, NO_VISIBILITY, OutputSpec, PARAM, reserved_name};
 pub use input::{Form, HIDDEN_OPTIONS, NodeInput, OptionArg, is_internal, ungrouped};
-pub use layout::{
-    Layout, Role, Sub, handle_type, module_name, nested_name, nested_shown, role_of, type_ident, with_option, with_type,
-};
+pub use layout::{Layout, Role, Sub, handle_type, role_of, with_option, with_type};
 pub use macros::{is_node_macro, node_call_at};
 pub use site::{
     Binding, Bound, BoundBy, Collision, DEPTH, Declaration, FileSites, Handle, Hop, Includer, Inferred, Init, Local,
     LocalKind, Looked, Mismatch, Missing, Named, Naming, NodeShape, NotFound, Placement, Position, Resolution, Rival,
-    Site, TRAIT_SUFFIX, Taken, VIEW_SUFFIXES, Via, built_together, bytes_read, collisions, field_call, file_sites,
-    generated, included, includer, locate, looked_at, module_sites, pascal, sites_of,
+    Site, Taken, Via, built_together, bytes_read, collisions, field_call, file_sites, generated, included, includer,
+    locate, looked_at, module_sites, sites_of,
 };

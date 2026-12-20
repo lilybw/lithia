@@ -24,10 +24,7 @@ pub use doctest::{Call as Looked, sites_of};
 pub use include::{Includer, generated, included, includer};
 pub use infer::{Handle, Inferred};
 use naming::LET;
-pub use naming::{
-    Declaration, Mismatch, Missing, Named, Naming, TRAIT_SUFFIX, Taken, VIEW_SUFFIXES, built_together, field_call,
-    pascal,
-};
+pub use naming::{Declaration, Mismatch, Missing, Named, Naming, Taken, built_together, field_call};
 
 /// A position in a file, counted from 1 in lines and in characters, as `proc_macro::Span` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

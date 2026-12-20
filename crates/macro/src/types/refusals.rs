@@ -9,12 +9,11 @@ use syn::visit::{self, Visit};
 use syn::{Ident, Visibility};
 
 use lithia_ecosystem::View;
-use lithia_parsing::{Layout, Local, LocalKind, Site, Sub, TRAIT_SUFFIX, built_together, module_name, nested_name};
-
-use crate::carried::VIEWS;
+use lithia_parsing::names::{VIEWS, module_name, nested_name, trait_name, view_name};
+use lithia_parsing::{Layout, Local, LocalKind, Site, Sub, built_together};
 
 use super::Defined;
-use super::define::{has_graphs, suffix, view_what};
+use super::define::{has_graphs, view_what};
 
 /// Each of `names`, which one site defines, that coincides with another of them or one `defined` before.
 pub(super) fn coinciding(names: &[Defined], defined: &[Defined]) -> Vec<String> {
@@ -118,9 +117,9 @@ pub(super) fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &s
         for view in VIEWS {
             let what: String = format!("{} the sub-graph `{field}`", view_what(view));
             let of: Option<String> = of.clone().filter(|_: &String| view != View::Own);
-            names.push((format!("{nested}{}", suffix(view)), what, of));
+            names.push((view_name(&nested.to_string(), view), what, of));
         }
-        names.push((format!("{nested}{TRAIT_SUFFIX}"), format!("the trait of the sub-graph `{field}`"), of));
+        names.push((trait_name(&nested.to_string()), format!("the trait of the sub-graph `{field}`"), of));
         if has_graphs(inner) {
             let nested_module: String = module_name(&nested.to_string()).unraw().to_string();
             names.push((nested_module, format!("the module of the types nested in the sub-graph `{field}`"), None));
@@ -146,7 +145,7 @@ pub(super) fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &s
 /// sub-nodes: one empty or `Self` in PascalCase, or two alike, but those `nested_refusals` reports (spec §4.3).
 pub(super) fn view_refusals(layout: &Layout, path: &str, name: &str, place: &str) -> Vec<String> {
     let mut refusals: Vec<String> = Vec::new();
-    let shown: String = format!("{path}{TRAIT_SUFFIX}");
+    let shown: String = trait_name(path);
     // Each `pub` sub-node's associated type, and whether it is a nested sub-graph's, whose type is that name too.
     let mut taken: Vec<(String, Ident, bool)> = Vec::new();
     for sub in layout.subs.iter().filter(|sub: &&Sub| matches!(sub.vis, Visibility::Public(_))) {

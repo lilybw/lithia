@@ -20,6 +20,7 @@ syn = { workspace = true }
 quote = { workspace = true }
 # `span-locations`: the positions of tokens lexed from a file's text, which name its sites.
 proc-macro2 = { workspace = true, features = ["span-locations"] }
+lithia-ecosystem = { workspace = true }
 
 [lints]
 workspace = true

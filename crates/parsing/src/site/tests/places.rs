@@ -669,7 +669,7 @@ fn long_and_keyword_names_are_spelled_whole() {
     assert_eq!(named, ["Type", "Crate"]);
     // Their nested types go in modules whose names would be keywords: `r#type` and `crate_`.
     assert_eq!(
-        (crate::module_name("Type").to_string(), crate::module_name("Crate").to_string()),
+        (crate::names::module_name("Type").to_string(), crate::names::module_name("Crate").to_string()),
         ("r#type".to_owned(), "crate_".to_owned())
     );
 }

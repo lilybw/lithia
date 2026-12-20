@@ -9,13 +9,13 @@ use quote::{ToTokens, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Expr, ExprAsync, Ident, Pat, Token};
 
+use lithia_parsing::names::{TYPES_MODULE, type_ident};
 use lithia_parsing::{
-    Declaration, Form, Inferred, Layout, Mismatch, Missing, Named, Naming, NodeInput, Position, Rival, Role, Sub,
-    Taken, type_ident,
+    Declaration, Form, Inferred, Layout, Mismatch, Missing, Named, Naming, NodeInput, Position, Rival, Role, Sub, Taken,
 };
 
 use super::options::Resolved;
-use super::{Ecosystem, NameOf, TYPES_MODULE, combine};
+use super::{Ecosystem, NameOf, combine};
 
 /// What a call's sub-graph is built as (spec §4.3).
 pub(crate) enum Target {

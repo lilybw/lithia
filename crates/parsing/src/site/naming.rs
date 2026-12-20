@@ -13,6 +13,7 @@ use syn::{
 use super::{Binding, Collision, Declared, Local, Position, Rival, Site};
 use crate::NodeInput;
 use crate::macros::is_node_macro;
+use crate::names;
 
 /// A site as the walk finds it, before its ordinal is counted.
 pub(super) struct Found {
@@ -91,7 +92,7 @@ pub(super) fn impl_path(item: &ItemImpl) -> Vec<String> {
 fn spelled(spell: impl FnOnce(&mut String)) -> Option<String> {
     let mut out: String = String::new();
     spell(&mut out);
-    (!out.is_empty()).then(|| pascal(&out))
+    (!out.is_empty()).then(|| names::pascal(&out))
 }
 
 /// Spells a type as identifiers in PascalCase, in the order written, its lifetimes left out:
@@ -252,7 +253,7 @@ fn spell_expr(expr: &Expr, out: &mut String) {
 /// Spells an identifier in PascalCase, without `r#`.
 fn spell_ident(ident: Option<&syn::Ident>, out: &mut String) {
     if let Some(ident) = ident {
-        out.push_str(&pascal(&ident.unraw().to_string()));
+        out.push_str(&names::pascal(&ident.unraw().to_string()));
     }
 }
 
@@ -283,9 +284,9 @@ pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
             (Some(((outer, path, outer_typed), field)), _) => {
                 // A sub-graph in a named one is a type nested in it, `pos::Size`; any other is named as its node.
                 let nested: Option<String> =
-                    if *outer_typed && sub_graph { crate::nested_shown(outer, &field).ok() } else { None };
+                    if *outer_typed && sub_graph { names::nested_shown(outer, &field).ok() } else { None };
                 typed = nested.is_some();
-                let name: String = nested.unwrap_or_else(|| format!("{outer}{}", pascal(&field)));
+                let name: String = nested.unwrap_or_else(|| format!("{outer}{}", names::pascal(&field)));
                 Binding::Field { name, path: format!("{path}.{field}") }
             }
             // A call no `let` binds whose type is named is its function's value, which takes no ordinal.
@@ -333,22 +334,6 @@ pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
     sites
 }
 
-/// A snake_case, SCREAMING_CASE or PascalCase identifier in PascalCase: `make_store` is `MakeStore`.
-pub fn pascal(word: &str) -> String {
-    let mut pascal: String = String::new();
-    for part in word.strip_prefix("r#").unwrap_or(word).split('_') {
-        let shouted: bool = !part.chars().any(char::is_lowercase);
-        let mut chars: std::str::Chars<'_> = part.chars();
-        pascal.extend(chars.next().map(char::to_uppercase).into_iter().flatten());
-        if shouted {
-            pascal.extend(chars.flat_map(char::to_lowercase));
-        } else {
-            pascal.push_str(chars.as_str());
-        }
-    }
-    pascal
-}
-
 impl Site {
     /// The name of the site's types: the type its `let` names, else its item path then its binding.
     /// `let todos = node!(…)` in `fn make_store` is `MakeStoreTodos`; a second `todos` is `MakeStoreTodos2`.
@@ -356,10 +341,10 @@ impl Site {
         if let Some(named) = &self.named {
             return named.clone();
         }
-        let mut name: String = self.item.iter().map(|segment: &String| pascal(segment)).collect();
+        let mut name: String = self.item.iter().map(|segment: &String| names::pascal(segment)).collect();
         match &self.binding {
             Binding::Let { name: binding, ordinal } => {
-                name.push_str(&pascal(binding));
+                name.push_str(&names::pascal(binding));
                 if *ordinal > 1 {
                     name.push_str(&ordinal.to_string());
                 }
@@ -392,13 +377,7 @@ impl Site {
     /// The names a named site's types take in its module: its type's, `Pos`, its views', `PosAccessor`, `PosSetter`
     /// and `PosDto`, and a sub-graph's trait's, `PosView`; none for an unnamed site (spec §4.3).
     pub fn type_names(&self) -> Vec<String> {
-        let Some(name) = &self.named else { return Vec::new() };
-        let mut names: Vec<String> = vec![name.clone()];
-        names.extend(VIEW_SUFFIXES.iter().map(|suffix: &&str| format!("{name}{suffix}")));
-        if self.sub_graph {
-            names.push(format!("{name}{TRAIT_SUFFIX}"));
-        }
-        names
+        self.named.as_deref().map_or_else(Vec::new, |name: &str| names::type_names(name, self.sub_graph))
     }
 
     /// The site's node path below its module: its item path in Rust's syntax, then `@` and its binding.
@@ -545,12 +524,6 @@ impl Declaration {
     }
 }
 
-/// The names of a named type's views after its own, `Pos`: `PosAccessor`, `PosSetter` and `PosDto` (spec §4.3).
-pub const VIEW_SUFFIXES: [&str; 3] = ["Accessor", "Setter", "Dto"];
-
-/// The name of a named sub-graph's trait after its type's, `PosView` (spec §4.3).
-pub const TRAIT_SUFFIX: &str = "View";
-
 /// Where the `types!()` that would define a named site's type goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Missing {
@@ -683,7 +656,7 @@ impl Naming {
     /// The naming of a call whose site is not found: `Node` and its position, `NodeL12C5`, node path `@L12C5`, with no
     /// item. It is stable only while nothing above the call moves; see `Naming::of_call` for when it applies.
     pub fn fallback(line: usize, column: usize) -> Naming {
-        Naming { name: format!("NodeL{line}C{column}"), path: format!("@L{line}C{column}"), named: None }
+        Naming { name: names::fallback_name(line, column), path: names::fallback_path(line, column), named: None }
     }
 
     /// Names the call at `line` and `column` of `file`, whose input prints as `tokens`; falls back, except
