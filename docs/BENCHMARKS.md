@@ -29,9 +29,13 @@ other.
 | `let-go-kept` | support's counts | per hub drop whose 2 000 effects also read an anchored source: none is let go of, so nothing is freed | flat |
 | `let-go-turns` | freeing, the allocator | per hub drop of 2 000 effects, the hubs dropped one at a time, so drops never overlap | flat: one drop alone |
 | `churn` | all of them | per cycle of a hub and 10 effects created, flushed and dropped, 200 per thread | flat |
-| `create-source` | ids, the allocator | per creation / per free of plain source nodes, which link to nothing | flat |
+| `create-source` | ids, the allocator | per creation / per free of plain source nodes, which link to nothing, 2 000 a thread | flat |
+| `create-source-warm` | the same | the same, timing a second round on the heap the first round freed | flat |
+| `create-source-small` | the same, in cache | the same in rounds of 100 nodes, about 125 KB, which stay in L2 | flat |
 | `create-shared` | a hub's subscriber list | per effect created on one hub every thread shares | rising: one hub is one lock |
-| `alloc` | the allocator, no lithia | per allocation / per free of a node-sized box | flat |
+| `alloc` | the allocator, no lithia | per node of blocks of a plain source's allocation sizes, written as they are made: allocation / free, unread | flat |
+| `alloc-touch` | the allocator and memory, no lithia | the same, reading every cache line of a block before freeing it, as freeing a node does | flat |
+| `alloc-warm`, `alloc-small` | the same | `alloc-touch` as `create-source-warm` and `create-source-small` time it | flat |
 | `counter` | one atomic, no lithia | per addition to one shared counter, as each creation adds to `NodeId`'s | rising: it is one cache line |
 | `clock` | the version clock | per write, each thread writing a node of its own | flat |
 | `readers` | value cells | per write rerunning a 10-node chain on 2 workers, while that many threads read it | flat |
@@ -40,9 +44,18 @@ other.
 | `rebuild` | generations, drops | per rerun rebuilding 100 children, on that many workers | flat |
 
 A row that rises with threads while `clock` stays flat points at the state it shares rather than at the
-machine; `alloc` and `counter` show what the allocator and one shared counter cost alone. Record a run
-here with the machine's model and core count, as in the history below, where the `let-go` rows have the
-names they had until rc.3: `sweeps`, `sweep-10`, `sweep-100`, `sweep-kept` and `sweep-turns`.
+machine; the `alloc` rows and `counter` show what the allocator, the memory a node touches and one shared
+counter cost alone. The `alloc` rows make, per node, one block of each size in
+`lithia::__private::NODE_ALLOCATIONS`, the engine's own account of a plain source's allocations (its record
+and its stamp record, each with its `Arc`'s counts: 1 048 and 88 bytes on 64-bit targets), so they follow
+the engine, and a test of lithia-bench checks it against what a plain source allocates; the scaling
+benchmark prints them in its header. Set against
+`create-source` round for round, they tell what a node's bytes cost from what lithia's own work and shared
+state cost. A cell's first round runs on the heap that the cells before it left, so for a heap untouched by
+earlier cells run one row and thread count a process (`LITHIA_BENCH=alloc LITHIA_BENCH_THREADS=32`). Record
+a run here with the machine's model and core count, as in the history below, where the `let-go` rows have
+the names they had until rc.3: `sweeps`, `sweep-10`, `sweep-100`, `sweep-kept` and `sweep-turns`, and
+`alloc` made one 896-byte box a node.
 
 ### Sweep locks, compared until rc.3
 
@@ -54,6 +67,184 @@ or `lock_bench.py`'s in the history, saved to a file: a chart per row and measur
 count, the median thread as a line and the fastest to the slowest as a band.
 
 ## Current figures
+
+Measured on 1.0.0-rc.4 as it stood on 2026-12-20 (`rc4/verification/perf-baselines` at 7beba67, whose
+engine is `research-and-development`'s at 7e236dd) against 1.0.0-rc.3's optimization round as merged
+(4242d12), on the same 2-core machine as below (Intel Xeon at 2.30 GHz, Ubuntu 24.04, rustc 1.97.0),
+which four other jobs were sharing. Each figure is the median of fifteen `cargo bench -p lithia-bench`
+runs per build, alternated, each build going first in about half the rounds. Since the two runs of a round
+ran back to back, the change is the median over the fifteen rounds of rc.4's figure over rc.3's in the same
+round; under 10%, or with rc.4 slower in no more than about two rounds of three, it is "within noise".
+`--bench allocs` gave the same counts in every run. Each build ran the bench crate of its own commit:
+rc.4's does not build on rc.3, whose access module, option syntax and runtime entry had other names. Their
+workloads are the same graphs and work in both, in each one's syntax.
+
+| Benchmark | What it measures | Result | Change |
+| --- | --- | --- | --- |
+| Spawn overhead | A synchronous node run on the fast path, against 1 ns for a body inline | 0.66 µs per run | within noise |
+| Protocol overhead | A node run in a 100-node diamond mesh | 0.70 µs per run | within noise |
+| Framing | A write into a 1 000-wide fan-out | 0.82 ms per write | within noise |
+| Batching | 100 writes, batched in a lithia task against one batch per write | 23 µs against 147 µs | within noise |
+| Fan-in contention | 12 800 writes into a 64-parent join | 4.7 µs per write | within noise |
+| Clock contention | Writes from 1, 2 and 4 parallel writers | 0.55, 0.35 and 0.41 µs per write | within noise |
+| Writer sets in meshes | Runs for an 8-way binding mesh, against the bound n² = 64 | 15–43, median 21 (rc.3: 15–33, median 19), depending on scheduling | |
+| Drop churn | 100 per-item effects recreated on each rerun | 402 µs per rerun | within noise |
+| Rebuilding children | A rerun that creates 100 children and releases the last run's 100 | 305 µs per rerun | within noise |
+| Keyed rows | 100 rows per list rerun: rebuilt, one changed, reversed, all changed; keyed, every row changed; keyed, one changed or reversed | 319–349 µs; 336 µs; 45–47 µs | within noise |
+| Wide creation | 10 000 children created per run | 33 ms per rerun | within noise |
+| Letting go of a hub | Dropping a hub's handle, which lets go of its 10 000 handleless watchers and frees them on that thread; freeing as many scoped watchers by their handles | 8.8 ms; 9.2 ms | within noise; +28% |
+| Rerun rates | One node driven as fast as `flush` allows | about 724 000 runs/s | within noise |
+| Discarded values | A run whose value `equals` keeps; an equal write; a `String` write | 1.2 µs; 53 ns; 183 ns | within noise; −10%; +20% |
+| Handles | Clone and drop of a handle, against 13 ns for a bare `Arc`; a read of a `u64` | 25 ns; 11 ns | within noise |
+| Creation | A bound effect; one held by support | 1.15 µs; 1.14 µs | within noise |
+| Last-handle drops | The `helper(&x.accessor())` idiom on a supported node, one thread; two | 0.14 µs; 0.13 µs | −7%; −7% |
+| Allocations | Per run on a chain; per child run on a fan-out; per outside write; per node created | 0.0; 0.0; 2.0; 9.0 | from 0.0; 0.0; 2.0; 8.0 |
+
+- Creating and freeing nodes costs what it cost in rc.3, within noise, though every node now has a stamp
+  record from its creation on (spec §7.6), one allocation more: a derived node makes 9 allocations where
+  rc.3's made 8. The stamp record is 88 bytes with its `Arc`'s counts, and with the buffer a node keeps
+  for its entries once it has run now 88 bytes where it was 512, a derived node that has run keeps 288
+  bytes less than rc.3's (the layout stage below).
+- Two rows moved beyond noise the other way: freeing 10 000 scoped watchers by their handles (+28%, slower
+  in 13 rounds of 15) and a `String` write (+20%, slower in 14 of 15). An equal write (−10%) and a
+  last-handle drop (−7%) got faster.
+- Runs, writes and reads cost what they cost in rc.3.
+- Rows near 1 µs or below spread by 10–20% between runs here, and the slower rows by up to 40%; rc.3's
+  own figures in these runs differ from those measured on 2026-12-11 below by as much, so compare the
+  change column, not the figures across the two tables.
+- Before this round's changes to the engine landed (at 51f1dbc), the same comparison put creation, wide
+  creation, rebuilding children, drop churn, rebuilt keyed lists and letting go of a hub 14–25% above
+  rc.3, with a derived node at 10 allocations, a stamp record of 128 bytes and a sub-node box of 64 on
+  every node.
+
+### The profiling suite, rc.4 against rc.3 (2026-12-20)
+
+The same two engines under `research/profiling` on the same machine, each on its own bench crate:
+`run.py --against 4242d12 --own-bench --stages times,layout --cpus 1,2 --repeats 3` for every case, and
+`--stages trace` for nine of them. Callgrind's counts of one iteration do not depend on the machine's
+load, so they are the measure of what rc.4 adds here; the times of every case, three runs of each engine
+in turn, overlapped from fastest to slowest at both CPU counts, so none moved beyond this machine's noise.
+
+| Case | Instructions an iteration, rc.3 → rc.4 | Change | Allocations an iteration, rc.3 → rc.4 |
+| --- | ---: | ---: | ---: |
+| `deep` | 358 386 → 397 459 | +10.9% | 1 → 1 |
+| `broad` | 3 552 012 → 3 965 005 | +11.6% | 14 → 22 |
+| `avoidable` | 8 273 → 8 798 | +6.3% | 1 → 1 |
+| `store` | 32 112 → 33 730 | +5.0% | 4 → 4 |
+| `cell-outputs` | 66 535 → 67 739 | +1.8% | 6 → 6 |
+| `create` | 14 482 722 → 15 759 113 | +8.8% | 14 024 → 13 026 |
+| `create-writer` | 14 495 075 → 15 761 505 | +8.7% | 14 024 → 13 026 |
+| `hub-drop` | 140 439 278 → 152 589 833 | +8.7% | 130 074 → 120 075 |
+| `mesh-create` | 6 199 431 → 6 450 845 | +4.1% | 5 458 → 5 428 |
+
+The layout stage's view of one node, rc.3 → rc.4:
+
+| Kind of node | Heap it keeps | Allocations |
+| --- | ---: | ---: |
+| A source node | 1 048 → 1 136 bytes | 1 → 2 |
+| A derived node, run once | 1 680 → 1 392 bytes | 5 → 7 |
+| An effect support holds | 1 696 → 1 408 bytes | 6 → 8 |
+| A host-node with two outputs | 2 088 → 1 672 bytes | 11 → 11 |
+| A sub-graph of three fields | 4 880 → 4 904 bytes | 9 → 15 |
+
+- A run along a graph takes 5–12% more instructions (`deep`, `broad`, `avoidable`, `store`), and
+  creating and freeing nodes 9% more (`create`, `create-writer`, `hub-drop`), though the times moved by
+  less than this machine's noise. At 51f1dbc, before this round's changes to the engine, runs took 1–5%
+  more than rc.3's and creating and freeing 10% more. The functions that gained most are the one end of
+  a run, `lifecycle::end_unsuperseded` (+2.2% of a case's instructions on average, where the
+  `end_first_poll` it replaced lost 1.4%), and the reads and writes of stamps (`SubNodes::stamp_for`,
+  `Slots::newest`, `Slots::set`), against rc.3's `Ports::stamp_for` (−1.7%).
+- Each node has its stamp record from its creation on, 88 bytes with its `Arc`'s counts, where rc.3 made
+  one only for a node with sub-nodes. A derived node also keeps a sub-node box for what it reads of its
+  parent, 48 bytes. The buffer a node keeps for its entries once it has run is 88 bytes, where it was 512
+  in rc.3, so a node that has run keeps less than in rc.3, and a creation allocates fewer bytes: `create`
+  1.80 MB an iteration against 2.31 MB. The record itself is unchanged at 1 048 bytes with its `Arc`'s
+  counts, 24 over 1 KiB.
+- A write into the 1 000-wide fan-out of `broad` makes 22 allocations where rc.3 made 14, 97.6 KB against
+  80.9 KB, and `parallel` (12 against 8) and `store-projections` (44 against 41) make more too. DHAT
+  places `broad`'s in `Subscribers::reading`, which gathers the children a write reaches into a list
+  that grows by doubling: nine allocations of 32.7 KB in all a write, where rc.3 sized the list of a
+  node without sub-nodes once, one allocation of 16 KB. Every node takes that path now, having stamps.
+  The allocation benchmark's 0.0 per child run hides it, being 0.008 more a child.
+
+### Many cores: 1.0.0-rc.3 on a 16-core desktop (2026-12-12)
+
+On a Ryzen 9 7950X3D (16 cores, 32 threads on two dies, Windows 11), at 9240583, with
+`LITHIA_BENCH=last-handle,create-source,clock cargo bench -p lithia-bench --bench scaling`, once with the
+system allocator and once with `--features mimalloc`. Columns are threads at once; `create-source` gives
+creation / free per node, each the median thread's, with the fastest and slowest thread in brackets.
+
+System allocator:
+
+| Row | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| `last-handle`, per drop | 71 ns | 74 ns | 75 ns | 73 ns | 102 ns | 147 ns |
+| `create-source`, create / free | 467 / 318 ns | 394 / 283 ns | 496 / 376 ns | 937 / 745 ns | 2.00 / 2.20 µs | 3.29 (0.52–4.01) / 3.60 (1.37–4.65) µs |
+| `clock`, per write | 272 ns | 274 ns | 294 ns | 295 ns | 509 ns | 687 ns |
+
+mimalloc:
+
+| Row | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| `last-handle`, per drop | 59 ns | 57 ns | 58 ns | 59 ns | 67 ns | 100 ns |
+| `create-source`, create / free | 448 / 162 ns | 497 / 164 ns | 696 / 187 ns | 1.05 µs / 194 ns | 1.80 µs / 484 ns | 4.48 (0.44–4.95) µs / 883 ns |
+| `clock`, per write | 258 ns | 243 ns | 292 ns | 270 ns | 512 ns | 721 ns |
+
+- A write to a node of each thread's own shares the version clock: it costs 250–295 ns on one to eight
+  threads, about twice that on 16 and 2.5 times on 32, where the writers span both dies.
+- A last-handle drop on a supported node takes no lock (spec §10.1): 71–75 ns on one to eight threads
+  and 147 ns on each of 32 with the system allocator, 57–59 and 100 ns with mimalloc. The row has timed
+  lithia-bench's own workload since 2026-12-05, so the 20–26 ns of the 2026-11-28 runs below measured
+  another workload and do not compare.
+- The allocator shows in freeing: at 32 threads a free takes 3.6 µs with the system allocator and
+  0.9 µs with mimalloc. Creating does not follow it: 3.3 µs with the system allocator and 4.5 µs with
+  mimalloc at 32 threads, against about 0.45 µs on one, with the fastest thread under 0.6 µs. Threads
+  wait for each other as they create, whatever the allocator. What they wait for may be a shared count
+  or the memory each node touches: 32 threads creating 2 000 nodes each write about 67 MB of fresh memory
+  a round, at rc.3's 1 048 bytes a plain source. The rows of the next section tell the two apart; they
+  have not been run on this machine yet.
+
+### Memory against shared state in creating a node, on 2 cores (2026-12-20)
+
+On the 2-core machine of the figures above, at 7beba67, the rows that set a plain source node's creation and
+free beside its two allocations, 1 048 and 88 bytes, made without lithia: each cell is the median of seven
+processes, one row and thread count each, so that each process's first round meets a fresh heap, with the
+middle five of the seven in brackets. Per node, create / free; two threads are on the machine's two cores,
+which other work shared.
+
+| Row | 1 thread, system | 2 threads, system | 1 thread, mimalloc | 2 threads, mimalloc |
+| --- | ---: | ---: | ---: | ---: |
+| `create-source`, a fresh heap | 762 (740–865) / 399 ns | 775 (735–817) / 366 ns | 929 (626–994) / 381 ns | 810 (709–923) / 356 ns |
+| `create-source-warm`, the second round | 381 (361–480) / 336 ns | 465 (452–508) / 390 ns | 363 (311–427) / 331 ns | 398 (364–447) / 388 ns |
+| `create-source-small`, 100 a round, in L2 | 329 (319–355) / 350 ns | 331 (328–397) / 371 ns | 264 (244–277) / 327 ns | 310 (279–340) / 377 ns |
+| `alloc`, the two blocks, written, freed unread | 518 (506–547) / 69 ns | 550 (523–639) / 58 ns | 217 (196–284) / 29 ns | 268 (224–358) / 37 ns |
+| `alloc-touch`, every line read before the free | 534 (485–578) / 92 ns | 552 (483–646) / 107 ns | 220 (198–259) / 87 ns | 230 (224–245) / 89 ns |
+| `alloc-warm` | 136 (134–157) / 88 ns | 352 (237–436) / 178 ns | 132 (128–157) / 102 ns | 164 (134–253) / 128 ns |
+| `alloc-small` | 79 (76–83) / 39 ns | 150 (144–164) / 56 ns | 58 (53–63) / 18 ns | 70 (60–90) / 20 ns |
+
+- With the system allocator, creating a plain source on a fresh heap costs twice what it costs on a heap
+  that a round of as many nodes has just freed, 762 against 381 ns, and its two blocks made and written
+  without lithia take the same step, 518 against 136 ns: 381 and 382 ns. Half of a creation on a fresh
+  heap is the first touch of the node's 1 136 bytes, which the allocator takes from the kernel, not
+  lithia's work. A run of the same rows at 51f1dbc, before this round's changes to the engine, when a
+  plain source made three allocations of 1 240 bytes, gave 358 and 325 ns.
+- With mimalloc the two steps disagree, 566 ns for a creation and 85 for its blocks, and gave 223 and
+  309 ns in the run at 51f1dbc: this machine does not settle what a fresh heap costs under mimalloc.
+- What remains in cache is lithia's: 329 ns a creation against 79 ns for its blocks with the system
+  allocator, 264 against 58 ns with mimalloc, so about 200–250 ns of lithia's own work a plain source.
+- Freeing is mostly lithia's own work: 330–400 ns a node against 18–102 ns for its blocks. Reading every
+  line of the blocks before freeing them adds 23 ns with the system allocator and 58 ns with mimalloc.
+- In rounds that stay in L2, which touch no fresh memory, a creation on each of two threads costs what it
+  costs on one with the system allocator (331 against 329 ns), and 46 ns more with mimalloc, where the
+  blocks alone cost 71 and 12 ns more. At 51f1dbc the same rows rose by 133 and 183 ns for a creation
+  against 102 and 39 for the blocks. Two cores that other work shares do not settle whether creations
+  share state. On many cores, a `create-source-small` that rises with threads as `create-source` does
+  points at state that creations share, and one that stays flat while `create-source` and `alloc-touch`
+  rise points at the memory a node touches.
+
+## History
+
+### 1.0.0-rc.3 against 1.0.0-rc.2 (2026-12-11)
 
 Measured on 1.0.0-rc.3 (`research-and-development` at 85743e5) against 1.0.0-rc.2 (`origin/nightly`,
 e7a0f1c), each build in its own checkout and target directory, on 2026-12-11; the last column gives rc.3's
@@ -118,42 +309,6 @@ counts, and times within the spread of these runs.
   as long on one CPU, since each node let go of runs a trial of its own
   ([`baseline-adopted`](../research/rc3-optimizations/experiments/baseline-adopted.md)). It is being looked
   at for rc.4.
-
-### Many cores: 1.0.0-rc.3 on a 16-core desktop (2026-12-12)
-
-On a Ryzen 9 7950X3D (16 cores, 32 threads on two dies, Windows 11), at 9240583, with
-`LITHIA_BENCH=last-handle,create-source,clock cargo bench -p lithia-bench --bench scaling`, once with the
-system allocator and once with `--features mimalloc`. Columns are threads at once; `create-source` gives
-creation / free per node, each the median thread's, with the fastest and slowest thread in brackets.
-
-System allocator:
-
-| Row | 1 | 2 | 4 | 8 | 16 | 32 |
-|---|---|---|---|---|---|---|
-| `last-handle`, per drop | 71 ns | 74 ns | 75 ns | 73 ns | 102 ns | 147 ns |
-| `create-source`, create / free | 467 / 318 ns | 394 / 283 ns | 496 / 376 ns | 937 / 745 ns | 2.00 / 2.20 µs | 3.29 (0.52–4.01) / 3.60 (1.37–4.65) µs |
-| `clock`, per write | 272 ns | 274 ns | 294 ns | 295 ns | 509 ns | 687 ns |
-
-mimalloc:
-
-| Row | 1 | 2 | 4 | 8 | 16 | 32 |
-|---|---|---|---|---|---|---|
-| `last-handle`, per drop | 59 ns | 57 ns | 58 ns | 59 ns | 67 ns | 100 ns |
-| `create-source`, create / free | 448 / 162 ns | 497 / 164 ns | 696 / 187 ns | 1.05 µs / 194 ns | 1.80 µs / 484 ns | 4.48 (0.44–4.95) µs / 883 ns |
-| `clock`, per write | 258 ns | 243 ns | 292 ns | 270 ns | 512 ns | 721 ns |
-
-- A write to a node of each thread's own shares the version clock: it costs 250–295 ns on one to eight
-  threads, about twice that on 16 and 2.5 times on 32, where the writers span both dies.
-- A last-handle drop on a supported node takes no lock (spec §10.1): 71–75 ns on one to eight threads
-  and 147 ns on each of 32 with the system allocator, 57–59 and 100 ns with mimalloc. The row has timed
-  lithia-bench's own workload since 2026-12-05, so the 20–26 ns of the 2026-11-28 runs below measured
-  another workload and do not compare.
-- The allocator shows in freeing: at 32 threads a free takes 3.6 µs with the system allocator and
-  0.9 µs with mimalloc. Creating does not follow it: 3.3 µs with the system allocator and 4.5 µs with
-  mimalloc at 32 threads, against about 0.45 µs on one, with the fastest thread under 0.6 µs. Threads
-  wait for each other as they create, whatever the allocator; what they share is still to be found.
-
-## History
 
 ### 1.0.0-rc.2 against 1.0.0-rc.1 (2026-12-01)
 
