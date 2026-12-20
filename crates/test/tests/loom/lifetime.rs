@@ -458,7 +458,7 @@ fn case_at_a_scoped_nodes_last_handle_races_a_fall_from_upstream() {
 /// `d` again: the trial sees the rise, or lets go and the rise holds again what it reaches, `w` included (spec §10.1).
 #[test]
 fn a_trial_races_an_anchor_s_return() {
-    // A capture keeps `w` in memory meanwhile; it ends held by support.
+    // A capture keeps `w` in memory meanwhile, and `w` ends held by support.
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -581,8 +581,7 @@ impl<T> Drop for Gate<T> {
 #[test]
 fn an_absorbed_rise_finishes_the_cascade_below_it() {
     // Returning earlier, the rise would let `y`'s fall free `c`, an effect on `e` and `y` that `a`'s anchor still
-    // reaches.
-    // The main thread drops `a`'s last handle in an operation the gate holds open, so its crossing waits,
+    // reaches. The main thread drops `a`'s last handle in an operation the gate holds open, so its crossing waits,
     // while the worker anchors `a`, lets go, anchors it again and drops `y`. A second gate, freed between
     // the main thread's crossings of `a` and `e`, waits for `y`'s fall: whether `c` is freed turns on
     // reference counts loom does not see, so it would not reach that order by itself.

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A named type's values, `OrderDto`, are plain data, written by a struct literal: each `pub` sub-node's value of any
-//! role, nested types' and leaves' too, and nothing else, so maybe nothing (spec §4.3).
-// With no `Clone` or `Debug` of its own, it holds a value that has neither.
+//! role, nested types' and leaves' too, and nothing else, so they may hold nothing (spec §4.3).
+// With no `Clone` or `Debug` of their own, they hold a value that has neither.
 #![deny(warnings, missing_docs)]
 
 use std::fmt::Debug;
