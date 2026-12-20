@@ -16,7 +16,7 @@ ROOT: Path = Path(__file__).resolve().parents[2]
 SHARDS: int = 3
 MIRI: str = "cargo miri test --locked --no-fail-fast"
 # trybuild runs rustc, which Miri cannot.
-NOT_UNDER_MIRI: set[str] = {"compile"}
+NOT_UNDER_MIRI: set[str] = {"compile", "named_types"}
 
 
 def edge_shards() -> list[list[str]]:
@@ -34,9 +34,13 @@ def edge_shards() -> list[list[str]]:
 
 
 def main() -> None:
-    validation: list[str] = sorted(
-        path.stem for path in (ROOT / "crates/validation/tests").glob("*.rs") if path.stem not in NOT_UNDER_MIRI
-    )
+    folder: Path = ROOT / "crates/validation/tests"
+    # A target is a file of tests/ or a folder of it with a main.rs, as cargo finds them.
+    targets: list[str] = [path.stem for path in folder.glob("*.rs")]
+    targets += [path.parent.name for path in folder.glob("*/main.rs")]
+    validation: list[str] = sorted(name for name in targets if name not in NOT_UNDER_MIRI)
+    if not validation:
+        raise SystemExit("miri-shards: no validation test target found under crates/validation/tests")
     tests: str = " ".join(f"--test {name}" for name in validation)
     shards: list[dict[str, str]] = [{
         "name": "unit tests and validation cases",
