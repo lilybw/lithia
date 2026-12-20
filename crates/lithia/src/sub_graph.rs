@@ -149,7 +149,7 @@ impl<N: View, F: SubViews> View for SubGraph<N, F> {
 pub trait Generated {
     /// The struct's stable name, from where its call stands: `MakeStorePos` for `let pos` in `fn make_store`.
     const NAME: &'static str;
-    /// The node path: lithia's variant of a URL for nodes, as `app::store::make_store@pos.size.w`.
+    /// The node path: where the call stands, then each field below it, as `app::store::make_store@pos.size.w`.
     const PATH: &'static str;
     /// The names of the subtles, the sub-graph's sub-nodes, in the order they are declared.
     const SUBTLES: &'static [&'static str];

@@ -87,7 +87,7 @@ pub fn dispose<N: Dispose>(node: &N) {
     disposal::dispose(&handle.0);
 }
 
-/// Runs `f` once the current batch's epoch has settled; a thin helper over the epoch tree (7.1).
+/// Runs `f` once the current batch's epoch has settled (spec §7.1).
 /// `lithia::defer(move || done.set(true));`
 pub fn defer(f: impl FnOnce() + Send + 'static) {
     let token: ScopeToken = ScopeToken::take(context::current_scope());
