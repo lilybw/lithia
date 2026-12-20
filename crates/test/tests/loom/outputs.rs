@@ -83,9 +83,8 @@ fn racing_writes_to_two_outputs_run_each_reader_once() {
     });
 }
 
-/// A write to a feed's output races the body's emits, at a first poll that suspends with an emit and
-/// at the body's end: the later commit is kept, the body is never stopped, and the output's reader
-/// settles on the output's value (spec §3.7 rules 2 and 4).
+/// A write to a feed's output races the body's emits, at a first poll that suspends with an emit and at its end: the
+/// later commit is kept, the body is not stopped, and the reader settles on the output's value (spec §3.7 rules 2, 4).
 #[test]
 fn a_write_to_an_output_races_its_feeds_emits() {
     check(|| {

@@ -251,11 +251,11 @@ fn anchors_cross_zero_during_a_fall_from_upstream() {
     });
 }
 
-/// `m`'s last handle drops while a body on the worker anchors `m` again, so its count may fall to zero
-/// and then rise from it. `w`, which only `m`'s anchor supports, ends held by support: never let go,
-/// or held again by the rise. A body's read-only capture keeps `w` alive meanwhile (spec §10.1).
+/// `m`'s last handle drops while a body on the worker anchors `m` again, so its count may fall to zero and then rise;
+/// `w`, which only `m`'s anchor supports, ends held by support, never let go or held again by the rise (spec §10.1).
 #[test]
 fn a_rise_from_zero_races_a_fall() {
+    // A body's read-only capture keeps `w` alive meanwhile.
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -454,11 +454,11 @@ fn case_at_a_scoped_nodes_last_handle_races_a_fall_from_upstream() {
     });
 }
 
-/// A loop `s → d → w ⇒ s` loses its last anchor on the main thread, whose trial races a body on the
-/// worker that anchors `d` again. The trial sees the rise, or lets go and the rise holds again what
-/// it reaches: `w`, which a capture keeps in memory meanwhile, ends held by support (spec §10.1).
+/// A loop `s → d → w ⇒ s` loses its last anchor on the main thread, whose trial races a body on the worker anchoring
+/// `d` again: the trial sees the rise, or lets go and the rise holds again what it reaches, `w` included (spec §10.1).
 #[test]
 fn a_trial_races_an_anchor_s_return() {
+    // A capture keeps `w` in memory meanwhile; it ends held by support.
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -576,11 +576,12 @@ impl<T> Drop for Gate<T> {
     }
 }
 
-/// The absorbed rise (the lifetimes model's `MCReturnCounted`): the main thread's crossing of `a` raises
-/// it for the worker's rise, which must not return before `e`, below it, is in line, or `y`'s fall frees
-/// `c`, an effect on `e` and `y` that `a`'s anchor still reaches. The rise walks down first (spec §10.1).
+/// The absorbed rise (the lifetimes model's `MCReturnCounted`): the main thread's crossing raises `a` for the worker's
+/// rise, which walks down first and returns only once `e`, below it, is in line (spec §10.1).
 #[test]
 fn an_absorbed_rise_finishes_the_cascade_below_it() {
+    // Returning earlier, the rise would let `y`'s fall free `c`, an effect on `e` and `y` that `a`'s anchor still
+    // reaches.
     // The main thread drops `a`'s last handle in an operation the gate holds open, so its crossing waits,
     // while the worker anchors `a`, lets go, anchors it again and drops `y`. A second gate, freed between
     // the main thread's crossings of `a` and `e`, waits for `y`'s fall: whether `c` is freed turns on
@@ -649,11 +650,11 @@ fn an_absorbed_rise_finishes_the_cascade_below_it() {
     });
 }
 
-/// Two loops lose their anchors on two threads, `x ⇄ z` writing into `a ⇄ b` and nothing back. A trial
-/// from `a` keeps its loop, which `x`'s side still writes; a trial from `x` meets it, and if it is the
-/// younger it hands its candidates over, so the older tries them once it is done (spec §10.1).
+/// Two loops lose their anchors on two threads, `x ⇄ z` writing into `a ⇄ b`: a trial from `a` keeps its loop, which
+/// `x`'s side writes, and a younger trial from `x` meeting it hands its candidates over (spec §10.1).
 #[test]
 fn a_younger_trial_hands_over_a_loop_beyond_the_older_one() {
+    // Nothing writes back from `a ⇄ b` into `x ⇄ z`; the older trial tries the candidates handed over once it is done.
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (a, b, x, z): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {

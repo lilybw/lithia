@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Every handle's reserved sub-node `node`: the node itself, its site, identity and own value, a host-node's for a
-//! sub-graph, which keeps nothing about its host-node beside it, and its state and error, each read, depended on
-//! and streamed apart (spec §3.3, §3.4, §3.7, §7.6, §10.2).
+//! Every handle's reserved sub-node `node`: the node, its site, identity and own value, all a sub-graph keeps of its
+//! host-node; and its state and error, each read, depended on and streamed (spec §3.3, §3.4, §3.7, §7.6, §10.2).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -85,7 +84,7 @@ async fn a_sub_graphs_node_has_everything_about_its_host_node() {
     assert_eq!(source.node.try_modify(|v: &mut u32| *v += 1), Ok(()));
     assert_eq!(source.node.try_set(*source.node.get() + 1), Ok(()));
     assert_eq!((*source.node.get(), *source.a.get()), (12, 1));
-    // Its identity and its handle, which the sub-graph no longer lends beside it.
+    // Its identity and its handle, which the sub-graph does not lend beside it.
     let host: &DerivedNode<u32> = split.node.handle();
     assert_eq!(
         (split.node.id(), split.accessor().node.id(), split.setter().node.id()),

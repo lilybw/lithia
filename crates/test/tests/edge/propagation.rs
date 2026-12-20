@@ -503,7 +503,7 @@ async fn a_node_written_twice_in_one_batch_carries_its_newest_stamp() {
 async fn a_cut_rerun_leaves_alone_what_its_run_recorded_after_the_cut() {
     // Case AA with the race made certain: the blocking write is cut and its epoch settles while the
     // first poll still holds the `runs` write, which it records only when the poll ends. The cut
-    // rerun still leaves `runs` alone, since it reads what to leave alone when it starts (7.4).
+    // rerun still leaves `runs` alone, since it reads what to leave alone when it starts (spec §7.4).
     let input: SourceNode<u32> = node!(3);
     let result: SourceNode<u32> = node!(0);
     let runs: SourceNode<u32> = node!(0);

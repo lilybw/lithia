@@ -115,11 +115,12 @@ fn racing_writes_into_a_derived_node_with_sub_nodes_run_each_reader_once() {
     });
 }
 
-/// A node rerunning after a failure is `Pending` with its error kept, and its readers are told so; a write on
-/// another thread races its success, which clears the error while the state told may stay `Pending`, as the next
-/// run's is: whichever lands first, the readers of its state and its error end on what it holds (spec §3.4, §7.6).
+/// A write on another thread races the success of a node rerunning after a failure: whichever lands first, the readers
+/// of its state and its error end on what it holds (spec §3.4, §7.6).
 #[test]
 fn an_error_kept_while_pending_ends_told_as_the_node_holds_it() {
+    // Rerunning, the node is `Pending` with its error kept, and its readers are told so; its success clears the error
+    // while the state told may stay `Pending`, as the next run's is.
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (input, cell, seen): (SourceNode<u32>, DerivedNode<u32>, DerivedNode<(State, bool)>) = scope.batch(|| {
