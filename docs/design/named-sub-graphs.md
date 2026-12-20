@@ -4,23 +4,28 @@
 # Naming the sub-graphs `node!` declares
 
 For 1.0.0-rc.4. What `node!` returns for a node with outputs or fields is a `SubGraph<N, F>`, where `F` is
-a struct the macro defines at the call site, generic over its sub-nodes' handle types, so `accessor()`
-and `setter()` can map them, and filled in by inference (spec §3.7). It cannot be named, so a sub-graph passed to another function or kept in a struct
-needs a generic or `impl` type. The aim: a name for it, written only at the `node!` statement, that any
+a struct the macro defines at the call site, generic over its sub-nodes' handle types so that `accessor()`
+and `setter()` can map them, and filled in by inference (spec §3.7). It cannot be named, so a sub-graph
+passed to another function or kept in a struct
+needs a generic or `impl` type. The aim is a name for it, written only at the `node!` statement, that any
 function or struct can use. Prototypes below ran on rustc 1.97.
+
+Implemented in 1.0.0-rc.4: the scanning macro is `lithia::types!()`, and nested sub-graphs are named in a
+module of their outer type's name, `pos::Size`. Spec §4.3 states the result; this study stays as the record
+of how it was chosen.
 
 ## What stands in the way
 
-- **Where a definition lives.** A type in `let pos: Pos = node!(…)` is looked up in the surrounding
+- Where a definition lives. A type in `let pos: Pos = node!(…)` is looked up in the surrounding
   scope. Whatever `node!` defines stays inside the expression it expands to, so `Pos` is not found
   (E0425), even though `node!` expands first. From a function body only trait impls reach outside,
   and the orphan rule needs a crate-local type or trait at module level for them.
-- **What the macro can see.** A macro gets the tokens of its call; it can also read its own source
+- What the macro can see. A macro gets the tokens of its call; it can also read its own source
   line (`Span::local_file`, `line`, `column`, stable since 1.88), so it can learn the name `Pos` from
   the `let`. Name resolution, types and vtables come later and are out of its reach. State shared
   between macro calls is unreliable: expansion order is unspecified, and rust-analyzer expands calls
   one at a time and caches them.
-- **Value types.** The shape of a sub-graph is in the syntax: outputs of a derived node are
+- Value types. The shape of a sub-graph is in the syntax: outputs of a derived node are
   `DerivedNode<_>`, a field with a value is `SourceNode<_>`, a field with a `node!` is a sub-graph of its
   own, to any depth. The `_` is not: `emit x <- *a.get() + 1` has a type only after type checking, which
   runs after macros and build scripts. A struct at module level must spell every field's type.
@@ -76,12 +81,12 @@ fields without spelling their types, and how the hidden type shows in errors and
 
 ## Decided for rc.4 (2026-12-11)
 
-- **Types at named sites only.** A `node!` that is not named keeps inferring its value types. A named
+- Types at named sites only. A `node!` that is not named keeps inferring its value types. A named
   one writes them: outputs `(x: u32, y: u32)`, a derived field as a closure's return type
   (`area: node!(|w, h| -> u32 { … })`), and a value field in a form still to settle (`w: u32 = 2`, since
   `w: 2` already reads as name and expression). Naming a site without its types is an error that says
   which types are missing.
-- **One scanning macro, no build script, no crate of its own.** `lithia::nodes!();`, a proc macro in
+- One scanning macro, no build script, no crate of its own. `lithia::nodes!();`, a proc macro in
   lithia-macro re-exported by lithia like `node!`, reads the file it is called from (its call's
   `Span::local_file`) with the same parser `node!` uses, and defines the types of that file's named sites
   in place. A user adds nothing to `Cargo.toml` and writes no `build.rs`. `node!` learns that its own site
@@ -89,7 +94,7 @@ fields without spelling their types, and how the hidden type shows in errors and
   are always current, since any edit recompiles the crate and every macro expands again; rust-analyzer
   caches a macro's expansion until its call changes, so it can show stale types until a reload. That is
   accepted, and to be documented.
-- **Types live in the site's module.** One `lithia::nodes!();` in each module that names nodes; names
+- Types live in the site's module. One `lithia::nodes!();` in each module that names nodes; names
   only need to be unique within the module. How nested sub-graphs are named (a module `pos` with `X`, or
   `PosX` beside `Pos`) is still to settle.
 

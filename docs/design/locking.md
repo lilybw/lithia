@@ -139,7 +139,7 @@ Cheapest to try: a `cfg` that picks the lock, and the scaling benchmark.
 **2b. Combining.** A sweep that finds the lock held posts its starting points in a slot of its own and
 waits on that slot. The holder, before unlocking, sweeps whatever was posted, for a bounded number of
 rounds, then marks those slots done. A drop still returns only after its starting points have been
-swept, so spec §10.1's timing holds. Fixes many sweeps that really let go at once (`sweeps`, many
+swept, so spec §10.1's timing holds. Fixes many sweeps that let go at once (`sweeps`, many
 creators rebuilding, a large teardown): one handoff per batch, and regions that overlap walked once.
 Costs: the holder walks other threads' nodes, which sit in their caches, so each one is a remote miss,
 slower still across dies; the holder's own drop takes longer, bounded by the round limit, which on a
@@ -183,7 +183,7 @@ millions of nodes let go per second.
 | 4. Background | flat | cheap drops | no | large | timing, back-pressure |
 | 5. Parallel | flat | scales | yes | largest | correctness |
 
-## A balanced plan
+## A plan
 
 1 and 2 together keep every promise lithia makes and remove the two costs the measurements show:
 acquisitions that change nothing, and the price of each handoff. The cost that remains is real
