@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Runs of node bodies, generator yields, and lithia tasks (spec §3.6, §6.2, §7.3, §9.1).
+//! Runs of node bodies, generator yields and emits (spec §3.6, §3.7, §7.3, §9.1).
 
 use std::any::Any;
 use std::future::Future;
@@ -30,10 +30,8 @@ use crate::engine::protocol::{self, End, Outcome};
 mod control;
 pub(crate) mod emit;
 mod future;
-mod task;
 mod yielder;
 
 pub(crate) use control::*;
 pub(crate) use future::*;
-pub use task::*;
 pub use yielder::*;

@@ -11,6 +11,7 @@ use std::sync::atomic::Ordering;
 use tokio::runtime::Handle;
 
 use crate::api::handle::NodeHandle;
+use crate::api::task;
 use crate::engine::context::{self, Frame, Target};
 use crate::engine::graph::epoch::Epochs;
 use crate::engine::graph::header::Header;
@@ -18,7 +19,6 @@ use crate::engine::graph::ids::{self, Stamp};
 use crate::engine::graph::scope;
 use crate::engine::graph::scope::{Scope, ScopeToken};
 use crate::engine::protocol::batch::{self, Batch, Deferred};
-use crate::engine::run::{self};
 use crate::engine::sync::MutexGuard;
 use crate::{Dispose, Ghosted, JoinHandle, Reflow, engine::lifetime::dispose as disposal, engine::protocol};
 
@@ -105,7 +105,7 @@ pub fn eq<K: PartialEq>(old: &K, new: &K) -> bool {
 /// Spawns a task that roots its own scope and whose polls form batches; it starts with an empty writer set.
 /// `lithia::spawn(async move { count.set(1); });`
 pub fn spawn<F: Future<Output = ()> + Send + 'static>(fut: F) -> JoinHandle<()> {
-    JoinHandle::new(tokio::spawn(run::scoped(fut)))
+    JoinHandle::new(tokio::spawn(task::scoped(fut)))
 }
 
 /// Runs blocking work on the runtime's blocking pool in the caller's scope; from a body, its writes count as the run's.

@@ -123,7 +123,7 @@ exclude_re = [
     "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ EpochId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ ScopeId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "handle/mod\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Debug\\ for\\ NodeHandle>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
-    "run/task\\.rs:\\d+:\\d+: replace\\ <impl\\ std::fmt::Debug\\ for\\ TaskFuture<F>>::fmt\\ \\->\\ std::fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
+    "api/task\\.rs:\\d+:\\d+: replace\\ <impl\\ std::fmt::Debug\\ for\\ TaskFuture<F>>::fmt\\ \\->\\ std::fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     # The same value either way: lineage numbers never set the top bit, and `T::default()` is `Default::default()`.
     "expand/traits\\.rs:\\d+:\\d+: replace\\ <impl\\ InitDefault\\ for\\ T>::__lithia_init\\ \\->\\ Self\\ with\\ Default::default\\(\\)$",
     "graph/ids\\.rs:\\d+:\\d+: replace\\ \\|\\ with\\ \\^\\ in\\ WriterId::lineage$",

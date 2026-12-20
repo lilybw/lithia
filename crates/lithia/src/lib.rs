@@ -61,10 +61,11 @@ pub mod __private {
     pub use crate::api::sub_graph::named::{UnitHost, Untyped, read_only_clone, unit_host};
     pub use crate::api::sub_graph::subtles::{SubtleHandle, SubtleRole, SubtleVisitor, Subtles};
     pub use crate::api::sub_graph::{OwnedHandle, SubNodes, SubViews, View, field_of, owned, sub_graph, typed_field};
+    pub use crate::api::task::TaskFuture;
     pub use crate::engine::graph::NODE_ALLOCATIONS;
     pub use crate::engine::graph::ids::NodeId;
     pub use crate::engine::graph::keyed::{Inputs, Probe};
-    pub use crate::engine::run::{TaskFuture, YieldItem, Yielder};
+    pub use crate::engine::run::{YieldItem, Yielder};
     pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
     pub use crate::expand::create::{
         derived, derived_async, derived_gen, move_dep, node_ref, output, source, source_async, source_gen,

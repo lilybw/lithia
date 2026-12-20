@@ -11,6 +11,7 @@ use std::sync::atomic::Ordering;
 use crate::engine::sync::{AtomicUsize, Mutex, MutexGuard};
 
 use crate::api::options::resilience::{Fails, Resilience};
+use crate::api::task::TaskFuture;
 use crate::engine::context::{self, Frame, Target};
 use crate::engine::diag::Diag;
 use crate::engine::graph::epoch::{Epoch, Epochs, Tokens};
@@ -25,12 +26,12 @@ use crate::engine::graph::sched::{Sched, SchedGuard};
 use crate::engine::graph::scope::{Scope, ScopeToken};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::protocol::batch::{Batch, Deferred};
-use crate::engine::run::{RunControl, TaskFuture};
+use crate::engine::run::RunControl;
 use crate::{Failure, Site, engine::diag, testing::progress};
 
 pub(crate) mod batch;
 mod defer;
-mod deliver;
+pub(crate) mod deliver;
 mod lifecycle;
 mod link;
 mod propagate;
