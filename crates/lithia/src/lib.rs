@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! lithia: a thread-safe, fine-grained reactive engine for Rust on tokio, after Solid 2.0's signals.
-//! `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);` creates a memo over `count`.
-
+#![doc = include_str!("../docs/crate.md")]
 // One `unsafe` block, in `context::with_frame`, is allowed where it stands.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
@@ -120,6 +118,16 @@ pub mod __private {
          assert!(site.path.ends_with(&format!(\"@{}\", &site.name[4..])), \"{}\", site.path);\n\
          assert_eq!(pos.node.subtles(), [\"x\", \"y\"]);\n```"]
 struct GeneratedInDoctest;
+
+/// The `node!` page's examples, compiled and run as doctests; the macro crate cannot run them.
+#[cfg(doctest)]
+#[doc = include_str!("../../macro/docs/node.md")]
+struct NodePage;
+
+/// The `types!` page's examples, compiled and run as doctests; the macro crate cannot run them.
+#[cfg(doctest)]
+#[doc = include_str!("../../macro/docs/types.md")]
+struct TypesPage;
 
 /// The README's example, compiled and run as a doctest.
 #[cfg(doctest)]

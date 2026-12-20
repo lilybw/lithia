@@ -32,3 +32,12 @@ research round (`research/OPTIMIZATION_PROTOCOL.md`) can take it up.
   rows at 32 threads, where a hub's drop should wait less than a tenth of its time (the ownership round's
   threshold 4), need a 16-core machine; rc.3's run on one timed `last-handle`, `create-source` and `clock`
   (`docs/BENCHMARKS.md`; the command in `research/ownership/experiments/counted-support.md`).
+
+## Contexts
+
+- A write or read from a plain `tokio::spawn`ed task finds its scope by task id in `TASK_SCOPES`, one
+  process-wide mutex (`context.rs`, `task_scope`), which also prunes the map. A thread skips it while it keeps
+  working for the task it looked up last, so the `clock` row of `benches/scaling.rs`, one long task per thread,
+  takes it once per task. Many short tasks, or tasks that alternate on one worker, take it on every switch,
+  and no row measures them. Open: what the lock costs at 8 to 32 threads with such tasks, and whether a
+  sharded map would spare it.

@@ -18,8 +18,8 @@ mod outputs;
 mod snapshots;
 mod types;
 
-/// Creates a node: a closure with parameters makes a derived node, anything else a source node.
-/// `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);`
+// The page's examples run as doctests of lithia-core, which this crate cannot depend on.
+#[cfg_attr(not(doctest), doc = include_str!("../docs/node.md"))]
 #[proc_macro]
 pub fn node(input: TokenStream) -> TokenStream {
     let expanded = |input: node::NodeInput| -> syn::Result<proc_macro2::TokenStream> {
@@ -46,8 +46,8 @@ fn call_naming(tokens: &str, leaf: bool) -> Result<lithia_parsing::Naming, lithi
     lithia_parsing::Naming::of_call(file.as_deref(), call.line(), call.column(), tokens)
 }
 
-/// Defines the types the `let`s of its module name, `Pos` and its views for `let pos: Pos = node!(…)`, read from its
-/// file, each carrying the attributes given for it. `lithia::types!(Dto: #[derive(PartialEq)]); fn make() -> Pos { … }`
+// The page's examples run as doctests of lithia-core, which this crate cannot depend on.
+#[cfg_attr(not(doctest), doc = include_str!("../docs/types.md"))]
 #[proc_macro]
 pub fn types(input: TokenStream) -> TokenStream {
     let call: proc_macro::Span = proc_macro::Span::call_site();
