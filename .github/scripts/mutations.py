@@ -1091,6 +1091,21 @@ MUTATIONS: list[Mutation] = [
         "macro", "a_method_of_a_handles_node_is_a_use_of_the_handle",
     ),
     Mutation(
+        "N82", "A typed field's type not given to its node, so a value of an open type, `z: String = \"z\".into()`, "
+        "cannot infer it",
+        "crates/macro/src/node/hosted.rs",
+        "                    Some(with_option(form, quote!(__name: (#joined, #field_path) #holds)))\n",
+        "                    Some(with_option(form, quote!(__name: (#joined, #field_path))))\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N83", "A field's node reading its value's kind without first giving it the field's type",
+        "crates/macro/src/node/mod.rs",
+        "                let __lithia_raw = #value;\n                #holds\n                let __lithia_made",
+        "                let __lithia_raw = #value;\n                let __lithia_made",
+        "macro", "a_typed_fields_value_is_given_the_type_its_field_writes",
+    ),
+    Mutation(
         "M1", "An optional dependency's attributes emitted without the `cfg_attr` of the features that build it",
         "crates/ecosystem/src/lib.rs",
         "        let feature: Option<String> = optional.then(|| enabling(key, features));\n",

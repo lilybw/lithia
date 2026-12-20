@@ -520,6 +520,18 @@ pub(super) fn expand_fields(
             let joined: String = format!("{outer}{}", lithia_parsing::pascal(&field_name));
             let role: Role = role_of(&field.form);
             let graph: bool = matches!(role, Role::Graph(_));
+            // The value's type a typed field writes, at the field or in its handle's type, is given to its node, whose
+            // value takes it where its own type is open, as `z: String = "z".into()` (spec §3.7).
+            let holds: Option<Type> = match (&field.ty, field.ty.as_ref().and_then(handle_type)) {
+                (Some(_), Some((_, Some(value)))) => Some(value),
+                (Some(ty), None) if !held.contains(&field_name) => Some(ty.clone()),
+                _ => None,
+            }
+            .filter(|ty: &Type| !matches!(ty, Type::Infer(_)));
+            let holds: TokenStream = match holds {
+                Some(ty) => quote!(, __holds: ::core::marker::PhantomData::<#ty>),
+                None => TokenStream::new(),
+            };
             let nested: Option<TokenStream> = match (target, role) {
                 (Target::Named { path, .. }, Role::Graph(tokens)) => match nested_path(path, name) {
                     Ok(nested) => {
@@ -539,7 +551,7 @@ pub(super) fn expand_fields(
                 _ => {
                     let form: TokenStream =
                         field_call(&field.form).map_or_else(|| field.form.clone(), |call: syn::Macro| call.tokens);
-                    Some(with_option(form, quote!(__name: (#joined, #field_path))))
+                    Some(with_option(form, quote!(__name: (#joined, #field_path) #holds)))
                 }
             };
             let form: &TokenStream = nested.as_ref().unwrap_or(&field.form);

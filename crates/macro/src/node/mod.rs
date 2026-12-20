@@ -342,9 +342,10 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> sy
         },
         _ => None,
     };
-    // A node given as the value keeps its own options, so giving it options is refused (spec §3.1); the name a
-    // field's node is given by its outer `node!` is none of them.
-    let given: TokenStream = if input.options.iter().all(|option: &OptionArg| option.name == "__name") {
+    // A node given as the value keeps its own options, so giving it options is refused (spec §3.1); the name and the
+    // type a field's node is given by its outer `node!` are none of them.
+    let outer = |option: &OptionArg| -> bool { option.name == "__name" || option.name == "__holds" };
+    let given: TokenStream = if input.options.iter().all(outer) {
         quote!(::lithia::__private::NoOptions)
     } else {
         quote!(::lithia::__private::GivenOptions)
@@ -356,6 +357,16 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> sy
         };
         (&&&&&#probe(&__lithia_raw)).__lithia_kind()
     }};
+    // A typed field's value takes the type its field writes where its own is still open, before `kind` reads it, so
+    // `z: String = "z".into()` infers it; a function, a future or a node keeps its own (spec §3.7).
+    let holds: TokenStream = match &resolved.holds {
+        Some(holds) => quote! {{
+            #[allow(unused_imports)]
+            use ::lithia::__private::{HoldsViaOther as _, HoldsViaSame as _};
+            (&&::lithia::__private::Holds(&__lithia_raw, #holds)).__lithia_holds();
+        }},
+        None => TokenStream::new(),
+    };
     let expansion: TokenStream = match (form, key) {
         (Form::Source(value), None) if probe.is_none() => {
             let value: &Expr = unparenthesized(value);
@@ -372,6 +383,7 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> sy
             quote! {{
                 #site
                 let __lithia_raw = #value;
+                #holds
                 let __lithia_made = #kind.__lithia_make(__lithia_raw, #init_arg);
                 __lithia_made.__lithia_source(&__LITHIA_SITE, #given, #options)
             }}
@@ -380,6 +392,7 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> sy
             let value: TokenStream = match &probe {
                 Some(_) => quote!({
                     let __lithia_raw = #value;
+                    #holds
                     ::lithia::__private::KeyedSource::__lithia_keyed(#kind, __lithia_raw)
                 }),
                 None => unparenthesized(value).to_token_stream(),
