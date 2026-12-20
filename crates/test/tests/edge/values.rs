@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use lithia::{Changes, DerivedNode, Ghosted, Ref, Rejected, SourceNode, State, node};
+use lithia::{Changes, DerivedNode, Failure, Ghosted, Ref, Rejected, SourceNode, State, node};
 
 #[lithia::test]
 async fn writes_are_visible_immediately() {
@@ -376,6 +376,68 @@ async fn a_node_failing_through_its_parent_again_stays_failed() {
         lithia::flush().await;
         assert_eq!(child.node.state().get(), State::Failed, "{value}");
     }
+}
+
+#[lithia::test]
+async fn a_node_failed_by_a_parent_that_stays_failed_keeps_its_failure() {
+    let n: SourceNode<u32> = node!(1);
+    let q: SourceNode<u32> = node!(0);
+    let failing: DerivedNode<u32> = node!(|n| {
+        let value: u32 = *n.get();
+        assert!(value == 0, "the parent refuses {value}");
+        value
+    });
+    let strict: DerivedNode<u32> = node!(|failing, q| *failing.get() + *q.get(), { resilience: NONE });
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let reader: DerivedNode<bool> = node!(|strict.node.error() as error| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        error.get().is_some()
+    });
+    lithia::flush().await;
+    assert!(*reader.get(), "failed through its parent");
+    let failure: Option<Arc<Failure>> = (*strict.node.error().get()).clone();
+    let ran: u32 = runs.load(Ordering::SeqCst);
+    for value in 1..=3 {
+        q.set(value); // reaches the child, whose parent still fails with the same failure
+        lithia::flush().await;
+        assert_eq!(strict.node.state().get(), State::Failed, "{value}");
+    }
+    let kept: Option<Arc<Failure>> = (*strict.node.error().get()).clone();
+    assert!(
+        matches!((&failure, &kept), (Some(was), Some(is)) if Arc::ptr_eq(was, is)),
+        "a failure that holds again is kept"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), ran, "the error's reader reran for the same failure");
+    drop((n, reader));
+}
+
+#[lithia::test]
+async fn a_node_failed_by_a_disposed_parent_keeps_its_failure() {
+    let q: SourceNode<u32> = node!(0);
+    let doomed: SourceNode<u32> = node!(1);
+    let strict: DerivedNode<u32> = node!(|doomed, q| *q.get(), { resilience: NONE });
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let reader: DerivedNode<bool> = node!(|strict.node.error() as error| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        error.get().is_some()
+    });
+    lithia::flush().await;
+    lithia::dispose(&doomed);
+    lithia::flush().await;
+    assert!(*reader.get(), "failed through its disposed parent");
+    let failure: Option<Arc<Failure>> = (*strict.node.error().get()).clone();
+    let ran: u32 = runs.load(Ordering::SeqCst);
+    for value in 1..=3 {
+        q.set(value);
+        lithia::flush().await;
+    }
+    let kept: Option<Arc<Failure>> = (*strict.node.error().get()).clone();
+    assert!(
+        matches!((&failure, &kept), (Some(was), Some(is)) if Arc::ptr_eq(was, is)),
+        "a failure that holds again is kept"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), ran, "the error's reader reran for the same failure");
+    drop(reader);
 }
 
 #[lithia::test]
