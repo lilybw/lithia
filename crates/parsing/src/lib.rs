@@ -10,7 +10,7 @@ pub mod diagnostics;
 mod hosted;
 mod input;
 mod layout;
-mod macros;
+pub mod macros;
 pub mod names;
 mod site;
 

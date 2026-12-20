@@ -9,8 +9,7 @@ use syn::visit::Visit;
 use syn::{Expr, ExprAsync, ExprClosure};
 
 use lithia_parsing::is_node_macro;
-
-use crate::captures::{Matches, Select};
+use lithia_parsing::macros::{Known, Matches, Select, known, macro_name};
 
 /// What counts as leaving the code a scan visits.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,11 +106,10 @@ impl<'ast> Visit<'ast> for Exits {
 
     fn visit_item(&mut self, _: &'ast syn::Item) {}
 
-    /// A macro may leave unless it is one that never does by itself and its tokens hold no way out: one of
-    /// `STAYS`, or lithia's `node!`; a `select!` and a `matches!` that parse are read as the body's code.
+    /// A macro may leave unless one that never does by itself, as `KNOWN` says or lithia's `node!`, holds no way
+    /// out in its tokens; a `select!` and a `matches!` that parse are read as the body's code.
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        let name: String =
-            mac.path.segments.last().map(|segment: &syn::PathSegment| segment.ident.to_string()).unwrap_or_default();
+        let name: String = macro_name(&mac.path);
         if name == "select"
             && let Ok(select) = syn::parse2::<Select>(mac.tokens.clone())
         {
@@ -133,61 +131,12 @@ impl<'ast> Visit<'ast> for Exits {
             }
             return;
         }
-        let stays: bool = STAYS.contains(&name.as_str()) || is_node_macro(&mac.path);
+        let stays: bool = known(&mac.path).is_some_and(|known: &Known| known.never_leaves) || is_node_macro(&mac.path);
         if !stays || self.leaves(mac.tokens.clone()) {
             self.found = true;
         }
     }
 }
-
-/// Macros that never leave the body they are in, though their arguments may: the standard library's and
-/// `tracing`'s (spec §3.7 rule 5).
-const STAYS: &[&str] = &[
-    "println",
-    "print",
-    "eprintln",
-    "eprint",
-    "format",
-    "format_args",
-    "write",
-    "writeln",
-    "assert",
-    "assert_eq",
-    "assert_ne",
-    "debug_assert",
-    "debug_assert_eq",
-    "debug_assert_ne",
-    "dbg",
-    "vec",
-    "panic",
-    "unreachable",
-    "todo",
-    "unimplemented",
-    "matches",
-    "concat",
-    "stringify",
-    "line",
-    "column",
-    "file",
-    "module_path",
-    "cfg",
-    "env",
-    "option_env",
-    "include_str",
-    "include_bytes",
-    "trace",
-    "debug",
-    "info",
-    "warn",
-    "error",
-    "event",
-    "span",
-    "trace_span",
-    "debug_span",
-    "info_span",
-    "warn_span",
-    "error_span",
-];
 
 /// Whether a body ends in a `loop` it can never leave, so its future never completes; its output is then typed
 /// `()` rather than left to the never-type fallback (spec §4.2).

@@ -13,9 +13,8 @@ use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Block, Expr, Ident, Pat, Stmt, Token};
 
+use lithia_parsing::macros::{Known, Matches, Select, TracingPart, known, macro_name, tracing_parts, tracing_tokens};
 use lithia_parsing::{DepPath, is_node_macro, ungrouped};
-
-use crate::captures::{Matches, Select, TRACING_MACROS, TracingPart, tracing_parts, tracing_tokens};
 
 /// Rewrites a read of a dependency, `count.get()`, as `*count.get()` where a `Ref` cannot stand: an
 /// operator's operand, a compound assignment's right side, a condition, a range's end beside a value (spec §3.1).
@@ -183,8 +182,7 @@ impl DerefReads {
         if is_node_macro(&mac.path) {
             return;
         }
-        let name: String =
-            mac.path.segments.last().map(|segment: &syn::PathSegment| segment.ident.to_string()).unwrap_or_default();
+        let name: String = macro_name(&mac.path);
         let before: usize = self.rewritten;
         let parsed: Option<TokenStream> = match name.as_str() {
             "matches" => syn::parse2::<Matches>(mac.tokens.clone()).ok().map(|mut matches: Matches| {
@@ -214,7 +212,7 @@ impl DerefReads {
                 }
                 select.to_token_stream()
             }),
-            _ if TRACING_MACROS.contains(&name.as_str()) => {
+            _ if known(&mac.path).is_some_and(|known: &Known| known.tracing) => {
                 tracing_parts(mac.tokens.clone()).map(|mut parts: Vec<TracingPart>| {
                     for part in &mut parts {
                         if let TracingPart::Value(_, value) = part {

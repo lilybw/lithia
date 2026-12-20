@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Which calls are lithia's own macros, `node!` and `types!()`, by the paths spec §4.3 names: read from a
-//! macro's path, or from tokens that hold a call.
+//! The macros lithia's analyses know: lithia's own `node!` and `types!()`, by the paths spec §4.3 names, and the
+//! one table of other macros, with parsers for those whose arguments are read as code (spec §3.7, §4.2).
 
-use proc_macro2::{Spacing, TokenTree};
-use syn::Path;
+use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
+use quote::ToTokens;
+use syn::parse::{Parse, ParseStream};
+use syn::{Expr, Pat, Path, Token};
 
 /// Which of lithia's macros a path of `segments` calls, `::` before them if `leading`: `node` or `types`,
 /// written bare, as `lithia::node` or as `::lithia::node`; any other path calls neither (spec §4.3).
@@ -72,10 +74,364 @@ fn segment_ident(tree: &TokenTree) -> bool {
         || syn::parse2::<syn::Ident>(TokenTree::Ident(ident.clone()).into()).is_ok()
 }
 
+/// A macro lithia's analyses know by its name, its path's last segment, and what each reads of its arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Known {
+    /// Its name: `println`, `info`.
+    pub name: &'static str,
+    /// The argument that holds its format string, whose `{name}`s use values inline; `None` where it has none.
+    pub formats_at: Option<usize>,
+    /// Whether it never leaves the body it stands in by itself, though its arguments may (spec §3.7 rule 5).
+    pub never_leaves: bool,
+    /// Whether its arguments are plain expressions, evaluated as written.
+    pub transparent: bool,
+    /// Whether it is one of `tracing`'s (and `log`'s) event and span macros, whose fields take `%` and `?`.
+    pub tracing: bool,
+}
+
+impl Known {
+    /// A macro that formats with its format string at `at`; `never_leaves` unless it may return early, as `bail!`.
+    const fn formats(name: &'static str, at: usize, never_leaves: bool) -> Known {
+        Known { name, formats_at: Some(at), never_leaves, transparent: false, tracing: false }
+    }
+
+    /// A macro that never leaves and that lithia reads no further.
+    const fn stays(name: &'static str) -> Known {
+        Known { name, formats_at: None, never_leaves: true, transparent: false, tracing: false }
+    }
+
+    /// A macro whose arguments are expressions, evaluated as written, and which never leaves.
+    const fn transparent(name: &'static str) -> Known {
+        Known { name, formats_at: None, never_leaves: true, transparent: true, tracing: false }
+    }
+
+    /// One of `tracing`'s event and span macros, which never leave.
+    const fn tracing(name: &'static str) -> Known {
+        Known { name, formats_at: None, never_leaves: true, transparent: false, tracing: true }
+    }
+}
+
+/// The macros lithia's analyses know: the standard library's, `anyhow`'s, `eyre`'s and `tracing`'s.
+pub const KNOWN: &[Known] = &[
+    Known::formats("print", 0, true),
+    Known::formats("println", 0, true),
+    Known::formats("eprint", 0, true),
+    Known::formats("eprintln", 0, true),
+    Known::formats("format", 0, true),
+    Known::formats("format_args", 0, true),
+    Known::formats("panic", 0, true),
+    Known::formats("unreachable", 0, true),
+    Known::formats("todo", 0, true),
+    Known::formats("unimplemented", 0, true),
+    Known::formats("anyhow", 0, false),
+    Known::formats("bail", 0, false),
+    Known::formats("eyre", 0, false),
+    Known::formats("write", 1, true),
+    Known::formats("writeln", 1, true),
+    Known::formats("assert", 1, true),
+    Known::formats("debug_assert", 1, true),
+    Known::formats("ensure", 1, false),
+    Known::formats("assert_eq", 2, true),
+    Known::formats("assert_ne", 2, true),
+    Known::formats("debug_assert_eq", 2, true),
+    Known::formats("debug_assert_ne", 2, true),
+    Known::transparent("vec"),
+    Known::transparent("dbg"),
+    Known::stays("matches"),
+    Known::stays("concat"),
+    Known::stays("stringify"),
+    Known::stays("line"),
+    Known::stays("column"),
+    Known::stays("file"),
+    Known::stays("module_path"),
+    Known::stays("cfg"),
+    Known::stays("env"),
+    Known::stays("option_env"),
+    Known::stays("include_str"),
+    Known::stays("include_bytes"),
+    Known::tracing("trace"),
+    Known::tracing("debug"),
+    Known::tracing("info"),
+    Known::tracing("warn"),
+    Known::tracing("error"),
+    Known::tracing("event"),
+    Known::tracing("span"),
+    Known::tracing("trace_span"),
+    Known::tracing("debug_span"),
+    Known::tracing("info_span"),
+    Known::tracing("warn_span"),
+    Known::tracing("error_span"),
+];
+
+/// The name a macro's path calls it by, its last segment: `select` for `tokio::select`.
+pub fn macro_name(path: &Path) -> String {
+    path.segments.last().map(|segment: &syn::PathSegment| segment.ident.to_string()).unwrap_or_default()
+}
+
+/// What `KNOWN` says of the macro a path calls, by its name.
+pub fn known(path: &Path) -> Option<&'static Known> {
+    let name: String = macro_name(path);
+    KNOWN.iter().find(|known: &&Known| known.name == name)
+}
+
+/// `matches!`'s arguments, `value, pattern if guard`, kept whole so they print back as written.
+pub struct Matches {
+    /// The value matched.
+    pub value: Expr,
+    comma: Token![,],
+    /// The pattern.
+    pub pat: Pat,
+    /// The guard, which sees the pattern's bindings.
+    pub guard: Option<(Token![if], Expr)>,
+    trailing: Option<Token![,]>,
+}
+
+impl Parse for Matches {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let value: Expr = input.parse()?;
+        let comma: Token![,] = input.parse()?;
+        let pat: Pat = Pat::parse_multi_with_leading_vert(input)?;
+        let guard: Option<(Token![if], Expr)> =
+            if input.peek(Token![if]) { Some((input.parse()?, input.parse()?)) } else { None };
+        let trailing: Option<Token![,]> = input.parse()?;
+        Ok(Matches { value, comma, pat, guard, trailing })
+    }
+}
+
+impl ToTokens for Matches {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        self.value.to_tokens(tokens);
+        self.comma.to_tokens(tokens);
+        self.pat.to_tokens(tokens);
+        if let Some((if_token, guard)) = &self.guard {
+            if_token.to_tokens(tokens);
+            guard.to_tokens(tokens);
+        }
+        self.trailing.to_tokens(tokens);
+    }
+}
+
+/// A `select!`'s arms after an optional `biased;`, kept whole so they print back as written: `tokio::select!`'s and
+/// `futures::select!`'s.
+pub struct Select {
+    biased: Option<(Ident, Token![;])>,
+    /// Its arms, in order.
+    pub arms: Vec<SelectArm>,
+}
+
+/// One arm of a `select!`: `pattern = future [, if condition] => handler`, or an `else`, `default`
+/// or `complete` arm without a future.
+pub struct SelectArm {
+    bare: Option<TokenTree>,
+    /// Its pattern, which its handler sees the bindings of; `None` for a bare arm.
+    pub pat: Option<Pat>,
+    eq: Option<Token![=]>,
+    /// Its future; `None` for a bare arm.
+    pub future: Option<Expr>,
+    /// Its precondition, `, if condition`.
+    pub condition: Option<(Token![,], Token![if], Expr)>,
+    arrow: Token![=>],
+    /// Its handler.
+    pub handler: Expr,
+    comma: Option<Token![,]>,
+}
+
+impl Parse for Select {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let biased: Option<(Ident, Token![;])> = if input.peek(syn::Ident) && input.peek2(Token![;]) {
+            Some((input.parse()?, input.parse()?))
+        } else {
+            None
+        };
+        let mut arms: Vec<SelectArm> = Vec::new();
+        while !input.is_empty() {
+            let bare: bool = input.peek(Token![else])
+                || input.peek(Token![default])
+                || (input.peek(syn::Ident) && input.peek2(Token![=>]));
+            let mut arm: SelectArm = SelectArm {
+                bare: None,
+                pat: None,
+                eq: None,
+                future: None,
+                condition: None,
+                arrow: Default::default(),
+                handler: Expr::Verbatim(TokenStream::new()),
+                comma: None,
+            };
+            if bare {
+                arm.bare = Some(input.parse()?);
+            } else {
+                arm.pat = Some(Pat::parse_single(input)?);
+                arm.eq = Some(input.parse()?);
+                arm.future = Some(input.parse()?);
+                if input.peek(Token![,]) && input.peek2(Token![if]) {
+                    arm.condition = Some((input.parse()?, input.parse()?, input.parse()?));
+                }
+            }
+            arm.arrow = input.parse()?;
+            arm.handler = input.parse()?;
+            arm.comma = input.parse()?;
+            arms.push(arm);
+        }
+        Ok(Select { biased, arms })
+    }
+}
+
+impl ToTokens for Select {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        if let Some((name, semi)) = &self.biased {
+            name.to_tokens(tokens);
+            semi.to_tokens(tokens);
+        }
+        for arm in &self.arms {
+            arm.bare.to_tokens(tokens);
+            arm.pat.to_tokens(tokens);
+            arm.eq.to_tokens(tokens);
+            arm.future.to_tokens(tokens);
+            if let Some((comma, if_token, condition)) = &arm.condition {
+                comma.to_tokens(tokens);
+                if_token.to_tokens(tokens);
+                condition.to_tokens(tokens);
+            }
+            arm.arrow.to_tokens(tokens);
+            arm.handler.to_tokens(tokens);
+            arm.comma.to_tokens(tokens);
+        }
+    }
+}
+
+/// One comma-separated part of a `tracing` macro's arguments.
+pub enum TracingPart {
+    /// A field, a named argument, `target: …` or a format argument: the tokens before its value,
+    /// such as `name = %`, and the value.
+    Value(TokenStream, Box<Expr>),
+    /// The message, whose `{name}`s are inline arguments.
+    Message(syn::LitStr),
+    /// Nothing, as after a trailing comma.
+    Empty,
+}
+
+/// The parts of a `tracing` macro's arguments, or `None` if a value does not parse.
+pub fn tracing_parts(tokens: TokenStream) -> Option<Vec<TracingPart>> {
+    let mut message: bool = false;
+    let mut parts: Vec<TracingPart> = Vec::new();
+    for part in split_commas(tokens) {
+        let trees: Vec<TokenTree> = part.into_iter().collect();
+        if trees.is_empty() {
+            parts.push(TracingPart::Empty);
+            continue;
+        }
+        // `target: …`, `parent: …` and `name: …` take an expression.
+        if let [TokenTree::Ident(_), TokenTree::Punct(colon), rest @ ..] = &trees[..]
+            && colon.as_char() == ':'
+            && colon.spacing() == Spacing::Alone
+            && !message
+        {
+            let value: Expr = syn::parse2(rest.iter().cloned().collect()).ok()?;
+            parts.push(TracingPart::Value(trees[..2].iter().cloned().collect(), Box::new(value)));
+            continue;
+        }
+        if !message
+            && let [TokenTree::Literal(_)] = &trees[..]
+            && let Ok(text) = syn::parse2::<syn::LitStr>(trees.iter().cloned().collect())
+        {
+            message = true;
+            parts.push(TracingPart::Message(text));
+            continue;
+        }
+        // A field or named argument: the name before `=` names nothing in the body.
+        let mut start: usize = field_value_start(&trees);
+        if let Some(TokenTree::Punct(sigil)) = trees.get(start)
+            && matches!(sigil.as_char(), '%' | '?')
+        {
+            start += 1;
+        }
+        let value: Expr = syn::parse2(trees[start..].iter().cloned().collect()).ok()?;
+        parts.push(TracingPart::Value(trees[..start].iter().cloned().collect(), Box::new(value)));
+    }
+    Some(parts)
+}
+
+/// The tokens of a `tracing` macro's parts, joined by commas.
+pub fn tracing_tokens(parts: &[TracingPart]) -> TokenStream {
+    let mut tokens: TokenStream = TokenStream::new();
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            <Token![,]>::default().to_tokens(&mut tokens);
+        }
+        match part {
+            TracingPart::Value(before, value) => {
+                tokens.extend(before.clone());
+                value.to_tokens(&mut tokens);
+            }
+            TracingPart::Message(text) => text.to_tokens(&mut tokens),
+            TracingPart::Empty => {}
+        }
+    }
+    tokens
+}
+
+/// A token stream split at its top-level commas.
+fn split_commas(tokens: TokenStream) -> Vec<TokenStream> {
+    let mut parts: Vec<TokenStream> = vec![TokenStream::new()];
+    for tree in tokens {
+        match &tree {
+            TokenTree::Punct(p) if p.as_char() == ',' => parts.push(TokenStream::new()),
+            _ => {
+                if let Some(last) = parts.last_mut() {
+                    last.extend(std::iter::once(tree));
+                }
+            }
+        }
+    }
+    parts
+}
+
+/// Where a field's value starts: after its top-level `=` (not `==`, `=>`, `<=`, `>=` or `!=`), else 0.
+fn field_value_start(trees: &[TokenTree]) -> usize {
+    for (index, tree) in trees.iter().enumerate() {
+        if let TokenTree::Punct(p) = tree
+            && p.as_char() == '='
+            && p.spacing() == Spacing::Alone
+        {
+            let joined: bool = index
+                .checked_sub(1)
+                .and_then(|at: usize| match &trees[at] {
+                    TokenTree::Punct(prev) if prev.spacing() == Spacing::Joint => Some(prev.as_char()),
+                    _ => None,
+                })
+                .is_some();
+            if !joined {
+                return index + 1;
+            }
+        }
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use proc_macro2::TokenStream;
+    use proc_macro2::{TokenStream, TokenTree};
+    use syn::Path;
+
+    use super::{KNOWN, Known, is_node_macro, known, node_call_at};
+
+    #[test]
+    fn each_known_macro_is_known_once_by_its_last_segment_and_leaves_only_where_it_may_return() {
+        let mut names: Vec<&str> = KNOWN.iter().map(|known: &Known| known.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), KNOWN.len(), "a macro is known twice");
+        let of = |path: &str| -> Option<&'static Known> { known(&syn::parse_str::<Path>(path).expect("a path")) };
+        assert_eq!(of("std::println").and_then(|known: &Known| known.formats_at), Some(0));
+        assert_eq!(of("assert_eq").and_then(|known: &Known| known.formats_at), Some(2));
+        assert!(of("tracing::info").is_some_and(|known: &Known| known.tracing && known.never_leaves));
+        assert!(of("vec").is_some_and(|known: &Known| known.transparent && known.never_leaves));
+        let leaving: Vec<&str> =
+            KNOWN.iter().filter(|known: &&Known| !known.never_leaves).map(|known: &Known| known.name).collect();
+        assert_eq!(leaving, ["anyhow", "bail", "eyre", "ensure"]);
+        assert!(of("tokio::select").is_none() && of("my_macro").is_none());
+    }
 
     #[test]
     fn only_the_three_paths_the_spec_names_call_node() {
