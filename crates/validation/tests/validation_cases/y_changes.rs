@@ -13,5 +13,5 @@ async fn case_y_changes() {
     n.set(2);
     assert_eq!(*stream.next().await.unwrap(), 2);
     lithia::dispose(&n);
-    assert!(stream.next().await.is_none()); // the stream ends with the node (10.5)
+    assert!(stream.next().await.is_none()); // the stream ends with the node (spec §10.5)
 }

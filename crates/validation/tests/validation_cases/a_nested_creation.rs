@@ -16,7 +16,7 @@ async fn case_a_nested_creation() {
         let c: SourceNode<i32> = node!(42);
         println!("expansion memo run {}", callcount.get()); // prints 1: bodies see their own writes
         array.update(|old: &Vec<Accessor<i32>>| {
-            // applied; `_expansion` itself is cut (7.4)
+            // applied; `_expansion` itself is cut (spec §7.4)
             let mut v: Vec<Accessor<i32>> = old.clone();
             v.push(c.accessor());
             v

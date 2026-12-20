@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Named sub-graph and leaf types across real modules: each module's `types!()` defines the types its
-//! `let`s and its functions' return types name, which other modules write in signatures, with their views `PosAccessor`, `PosSetter` and
-//! `PosDto` and their trait `PosView`; a named sub-graph does what an unnamed one does, a named leaf is its
-//! handle's type, and a field given by name holds what its binding says, a clone of the handle where it is
-//! given a reference (spec §3.7, §4.3).
+//! Named sub-graph and leaf types across real modules: each module's `types!()` defines the types its `let`s and its
+//! functions' return types name, which other modules write in signatures, views and trait too (spec §3.7, §4.3).
+// A named sub-graph does what an unnamed one does, a named leaf is its handle's type, and a field given by name holds
+// what its binding says, a clone of the handle where it is given a reference.
 #![deny(warnings)]
 
 mod board;

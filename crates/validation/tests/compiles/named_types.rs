@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! A named sub-graph of each form builds without a warning, its public items documented, and code written
-//! for a sub-graph reads the same whether its `let` names it or not; a site's `cfg`s go on its type
-//! (spec §3.7, §4.3).
+//! A named sub-graph of each form builds without a warning, its public items documented, code for a sub-graph reads the
+//! same whether its `let` names it or not, and a site's `cfg`s go on its type (spec §3.7, §4.3).
 #![deny(warnings, missing_docs)]
 
 use lithia::{Accessor, DerivedNode, SourceNode, node};

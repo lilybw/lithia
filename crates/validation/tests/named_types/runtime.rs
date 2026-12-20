@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Named types at run time: one site made many times and kept in collections, moved to tasks and threads with
-//! their views, types nested three deep, written by their paths from another module, and the sites of named
-//! types' nodes, whose failures tell them.
+//! Named types at run time: one site made many times into collections, moved to tasks and threads with its views, types
+//! nested three deep written by path from another module, and the sites their nodes' failures tell.
 
 use lithia::{SourceNode, node};
 

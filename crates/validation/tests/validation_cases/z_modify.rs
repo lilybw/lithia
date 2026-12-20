@@ -15,9 +15,9 @@ async fn case_z_modify() {
     history.modify(|v: &mut Vec<u32>| v.push(1));
     lithia::flush().await;
     assert_eq!(*history.get(), vec![1]);
-    assert!(before.is_empty()); // a reader's old value never changes under it (6.1)
+    assert!(before.is_empty()); // a reader's old value never changes under it (spec §6.1)
     assert_eq!(*runs.get(), 2);
-    history.modify(|_v: &mut Vec<u32>| {}); // an equal result propagates nothing (6.4)
+    history.modify(|_v: &mut Vec<u32>| {}); // an equal result propagates nothing (spec §6.4)
     lithia::flush().await;
     assert_eq!(*runs.get(), 2);
 }

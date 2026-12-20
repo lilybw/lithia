@@ -14,7 +14,7 @@ async fn case_ad_kept_ghosts_fail_no_child() {
         node!(|masked, pending, k| *masked.get() + *pending.get() + *k.get(), { resilience: NONE });
     lithia::flush().await;
     lithia::dispose(&masked);
-    lithia::dispose(&pending); // `strict` survives through `k` (10.4)
+    lithia::dispose(&pending); // `strict` survives through `k` (spec §10.4)
     k.set(20);
     lithia::flush().await;
     assert_eq!(*strict.get(), 23); // both ghosts read their last values

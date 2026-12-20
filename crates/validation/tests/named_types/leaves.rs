@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Leaves named by their `let`: each name is its handle's type, `Bar` a `SourceNode<u32>`, `BarAccessor` and
-//! `BarSetter` its views and `BarDto` its value, the value's type read from a suffix, a cast, a typed closure, a
-//! typed `init` or a binding; fields given a cast or a named leaf.
+//! Leaves named by their `let`, each its handle's type, `Bar` a `SourceNode<u32>`, `BarAccessor` and `BarSetter` its
+//! views and `BarDto` its value; the value's type is read from a suffix, cast, typed closure, typed `init` or binding.
+// Fields are given a cast or a named leaf.
 
 use lithia::{DerivedNode, SourceNode, node};
 

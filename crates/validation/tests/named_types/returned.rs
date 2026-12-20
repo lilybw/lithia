@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The value a function returns, its body's tail or a `return`, named by the function's return type: in a
-//! function, a method or an associated function, a sub-graph or a leaf, and a field written as a `node!` named
-//! by its outer and its field.
+//! The value a function, method or associated function returns, by its tail or a `return`, named by its return type: a
+//! sub-graph or a leaf, and a field written as a `node!`, named by its outer and its field.
 
 use lithia::{SourceNode, node};
 
