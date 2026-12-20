@@ -197,7 +197,7 @@ macro_rules! readable {
             #[allow(dead_code)]
             pub(crate) fn outside(node: &Place<K>) -> Self {
                 if $ty::<K>::anchoring(node) {
-                    crate::engine::lifetime::support::add_anchors(node.header(), 1, || node.erased());
+                    crate::engine::lifetime::support::rise::add_anchors(node.header(), 1, || node.erased());
                 }
                 $ty { node: NodeOf { inner: Leaf::new(node.clone(), HandleCount::new(false)) } }
             }
@@ -515,7 +515,7 @@ impl<K: NodeValue> SourceNode<K> {
     /// Write-only view of this node.
     #[must_use = "a setter dropped at once anchors and lets go of the node for nothing"]
     pub fn setter(&self) -> Setter<K> {
-        crate::engine::lifetime::support::add_anchors(self.place().header(), 1, || self.place().erased());
+        crate::engine::lifetime::support::rise::add_anchors(self.place().header(), 1, || self.place().erased());
         Setter { place: self.place().clone(), internal: HandleCount::new(false) }
     }
 
@@ -524,7 +524,7 @@ impl<K: NodeValue> SourceNode<K> {
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
         let erased: NodeRef = self.place().erased();
-        crate::engine::lifetime::support::scope(&erased);
+        crate::engine::lifetime::support::edges::scope(&erased);
         self
     }
 }
@@ -541,7 +541,7 @@ impl<K: NodeValue> DerivedNode<K> {
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
         let erased: NodeRef = self.place().erased();
-        crate::engine::lifetime::support::scope(&erased);
+        crate::engine::lifetime::support::edges::scope(&erased);
         self
     }
 }

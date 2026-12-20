@@ -92,12 +92,12 @@ pub(crate) fn unclaim(node: &NodeRef) {
         guard.lose_creations();
         let removed: Option<NodeRef> = guard.keyed.remove(node.header().id);
         if let Some(removed) = removed.as_ref() {
-            support::creation_lost(removed.header());
+            support::edges::creation_lost(removed.header());
         }
         removed
     });
     if let Some(released) = released {
-        support::release_generation(vec![released]);
+        support::edges::release_generation(vec![released]);
     }
 }
 
@@ -119,7 +119,7 @@ pub(crate) fn refresh<K: NodeValue>(
     lease: Option<SharedLease>,
 ) {
     let header: &Header = &node.header;
-    support::add_anchors(header, 1, || node.clone());
+    support::rise::add_anchors(header, 1, || node.clone());
     let runtime: Option<&Handle> = header.runtime.as_ref();
     if let Some(old) = node.adopt_equals(equals) {
         old.release(runtime);

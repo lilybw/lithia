@@ -68,7 +68,7 @@ pub(crate) struct Sched {
     /// Length of `waves` after its last prune; it is pruned whole again once twice as long.
     waves_floor: usize,
     /// The trial deletion that has claimed the node; its settling waits for the trial (spec §10.1).
-    pub(crate) claim: Option<std::sync::Arc<crate::engine::lifetime::support::Trial>>,
+    pub(crate) claim: Option<std::sync::Arc<crate::engine::lifetime::support::trial::Trial>>,
     /// What a claimed node's settling left for its trial: `crate::engine::lifetime::support::OWED_*`.
     pub(crate) owed: u8,
     /// Its writer edges count on its targets: set once it registered as their writer.
@@ -76,7 +76,7 @@ pub(crate) struct Sched {
 }
 
 /// Creations a creator let go of, by their place in the list a release appended them to; each takes back its
-/// creation edge before the creator's lock is released (`support::creations_lost`, H1 of `Lifetimes.tla`).
+/// creation edge before the creator's lock is released (`support::edges::creations_lost`, H1 of `Lifetimes.tla`).
 #[must_use = "creations let go of take back their edges under their creator's lock"]
 pub(crate) struct LetGo(std::ops::Range<usize>);
 
@@ -1052,7 +1052,8 @@ mod tests {
         );
         header.lifetime.flags.store(crate::engine::lifetime::support::flags::BY_CREATOR, Ordering::SeqCst);
         header.lifetime.edges.store(1, Ordering::SeqCst);
-        let trial: Arc<crate::engine::lifetime::support::Trial> = crate::engine::lifetime::support::Trial::fresh();
+        let trial: Arc<crate::engine::lifetime::support::trial::Trial> =
+            crate::engine::lifetime::support::trial::Trial::fresh();
         let mut sched: Sched = Sched::new(false);
         sched.claim = Some(trial.clone());
         let mut out: Vec<NodeRef> = Vec::new();
@@ -1062,7 +1063,7 @@ mod tests {
         sched.generation.push(m.clone());
         let let_go: LetGo = sched.take_generation(&mut out);
         assert_eq!(let_go.of(&out).len(), 1, "the unkeyed member is let go of");
-        crate::engine::lifetime::support::creations_lost(&out, let_go);
+        crate::engine::lifetime::support::edges::creations_lost(&out, let_go);
         assert!(sched.generation.is_empty());
         assert_eq!(header.lifetime.edges.load(Ordering::SeqCst), 0, "its creation edge is taken back");
         assert_eq!(header.lifetime.flags.load(Ordering::SeqCst), crate::engine::lifetime::support::flags::LOST_CREATOR);
@@ -1077,7 +1078,8 @@ mod tests {
     fn losing_creations_tells_the_trial_that_claimed_the_node_and_no_other() {
         let mut sched: Sched = Sched::new(false);
         sched.lose_creations();
-        let trial: Arc<crate::engine::lifetime::support::Trial> = crate::engine::lifetime::support::Trial::fresh();
+        let trial: Arc<crate::engine::lifetime::support::trial::Trial> =
+            crate::engine::lifetime::support::trial::Trial::fresh();
         sched.claim = Some(trial.clone());
         assert!(!trial.is_dirty());
         sched.lose_creations();

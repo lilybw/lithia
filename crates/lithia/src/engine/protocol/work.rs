@@ -149,13 +149,13 @@ impl Work {
     /// creation edges now, under `sched`'s lock (H1 of `Lifetimes.tla`).
     pub(super) fn take_generation(&mut self, sched: &mut Sched) {
         let let_go: LetGo = sched.take_generation(&mut self.released);
-        crate::engine::lifetime::support::creations_lost(&self.released, let_go);
+        crate::engine::lifetime::support::edges::creations_lost(&self.released, let_go);
     }
 
     /// Lets go of `sched`'s holdover after the step's locks are released, as `take_generation` does its generation.
     pub(super) fn drain_holdover(&mut self, sched: &mut Sched) {
         let let_go: LetGo = sched.drain_holdover(&mut self.released);
-        crate::engine::lifetime::support::creations_lost(&self.released, let_go);
+        crate::engine::lifetime::support::edges::creations_lost(&self.released, let_go);
     }
 
     /// Holds `node` until the step's other references go, unless dropping it frees nothing.
@@ -253,7 +253,7 @@ pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
         // so an idle old child released here is freed before its task exists.
         let _op: crate::engine::lifetime::op::Operation = crate::engine::lifetime::op::enter();
         drop(std::mem::take(&mut work.keep));
-        crate::engine::lifetime::support::release_generation(std::mem::take(&mut work.released));
+        crate::engine::lifetime::support::edges::release_generation(std::mem::take(&mut work.released));
     }
     if !(work.spawns.is_empty() && work.resumes.is_empty()) {
         let mut spawns: Spawns = std::mem::take(&mut work.spawns);

@@ -242,7 +242,7 @@ pub(super) fn new_node<K: NodeValue>(
         let mut guard: SchedGuard<'_> = creator.header().lock_sched();
         if !guard.closed {
             *erased.header().lifetime.held_by.lock() = Some(Arc::downgrade(creator));
-            crate::engine::lifetime::support::joined(erased.header(), creator.header());
+            crate::engine::lifetime::support::edges::joined(erased.header(), creator.header());
         }
         let alike: Vec<NodeRef> = guard.note_created(&erased, keyed);
         drop(guard);
@@ -268,7 +268,7 @@ pub(super) fn new_node<K: NodeValue>(
     }
     // Once the node is held, so that its writer edges find it supported.
     if !targets.is_empty() {
-        crate::engine::lifetime::support::add_writer(&erased, &targets);
+        crate::engine::lifetime::support::edges::add_writer(&erased, &targets);
     }
     drop(targets);
     if kind != Kind::Source {

@@ -169,7 +169,7 @@ pub(crate) struct Lifetime {
     /// `crate::engine::lifetime::support::flags`: whether it is supported and blocks, and its loop marks.
     pub(crate) flags: AtomicU32,
     /// The trial that has claimed the node, for an increment to flag; a leaf lock (spec §10.1).
-    pub(crate) trial: Mutex<Option<Arc<crate::engine::lifetime::support::Trial>>>,
+    pub(crate) trial: Mutex<Option<Arc<crate::engine::lifetime::support::trial::Trial>>>,
     /// Set by `.scoped()`: only the node's own handles support it.
     pub(crate) scoped: AtomicBool,
     /// Whether support holds the node while an anchor reaches it: a top-level node with parents.

@@ -59,13 +59,13 @@ pub trait Update: Writable {
 
 impl<K: NodeValue> Scope for SourceNode<K> {
     fn __lithia_scope(&self) {
-        crate::engine::lifetime::support::scope(&self.place().erased());
+        crate::engine::lifetime::support::edges::scope(&self.place().erased());
     }
 }
 
 impl<K: NodeValue> Scope for DerivedNode<K> {
     fn __lithia_scope(&self) {
-        crate::engine::lifetime::support::scope(&self.place().erased());
+        crate::engine::lifetime::support::edges::scope(&self.place().erased());
     }
 }
 
@@ -235,14 +235,14 @@ impl<K: NodeValue> NodeOf<SourceNode<K>> {
 
     /// Lets the node live by its handles alone, for every holder and for good, as the handle's `scoped` does.
     pub fn scoped(&self) {
-        crate::engine::lifetime::support::scope(&self.inner.place.erased());
+        crate::engine::lifetime::support::edges::scope(&self.inner.place.erased());
     }
 }
 
 impl<K: NodeValue> NodeOf<DerivedNode<K>> {
     /// Lets the node live by its handles alone, for every holder and for good, as the handle's `scoped` does.
     pub fn scoped(&self) {
-        crate::engine::lifetime::support::scope(&self.inner.place.erased());
+        crate::engine::lifetime::support::edges::scope(&self.inner.place.erased());
     }
 }
 

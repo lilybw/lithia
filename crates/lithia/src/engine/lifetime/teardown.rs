@@ -33,7 +33,7 @@ pub(crate) fn detach(header: &Header) -> Detached {
         for parent in list {
             // The last reader leaving may leave a memo unread (spec §12).
             if parent.header().unsubscribe(header.id) {
-                support::check_unread(parent.header());
+                support::counts::check_unread(parent.header());
             }
         }
     }
@@ -47,7 +47,7 @@ pub(crate) fn detach(header: &Header) -> Detached {
 impl Detached {
     /// Releases the node's generation, then its parents, iteratively so long chains cannot overflow.
     pub(crate) fn release(self, generation: Vec<NodeRef>) {
-        crate::engine::lifetime::support::release_generation(generation);
+        crate::engine::lifetime::support::edges::release_generation(generation);
         if let Some(list) = self.parents {
             crate::engine::lifetime::drops::release_parents(list);
         }
@@ -85,7 +85,7 @@ impl<K: NodeValue> Drop for Node<K> {
         sched.trace.clear();
         let mut generation: Vec<NodeRef> = Vec::new();
         let let_go: LetGo = sched.release_all(&mut generation);
-        support::creations_lost(&generation, let_go);
+        support::edges::creations_lost(&generation, let_go);
         let registered: bool = sched.registered;
         tokens.close();
         // Taken, not cloned: its count is one every thread on the runtime changes.
@@ -111,7 +111,7 @@ impl<K: NodeValue> Drop for Node<K> {
             None => drop(runtime),
         }
         // A freed writer no longer supports its targets; its generation loses its creation edges.
-        support::writer_freed(&self.header, registered);
+        support::edges::writer_freed(&self.header, registered);
         detached.release(generation);
         crate::testing::progress::bump();
     }

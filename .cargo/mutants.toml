@@ -95,10 +95,10 @@ exclude_re = [
     "run/control\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ existing\\.will_wake\\(waker\\)\\ with\\ true\\ in\\ RunControl::set_waker$",
     "run/control\\.rs:\\d+:\\d+: replace\\ RunControl::begin_poll\\ with\\ \\(\\)$",
     # Hints that only skip work: a walk or a sweep that finds nothing to do changes nothing.
-    "lifetime/support\\.rs:\\d+:\\d+: replace\\ freed\\ with\\ \\(\\)$",
-    "lifetime/support\\.rs:\\d+:\\d+: replace\\ needs_sweep\\ \\->\\ bool\\ with\\ true$",
-    "lifetime/support\\.rs:\\d+:\\d+: delete\\ !\\ in\\ needs_sweep$",
-    "lifetime/support\\.rs:\\d+:\\d+: replace\\ any_let_go\\ \\->\\ bool\\ with\\ true$",
+    "lifetime/support/\\w+\\.rs:\\d+:\\d+: replace\\ freed\\ with\\ \\(\\)$",
+    "lifetime/support/\\w+\\.rs:\\d+:\\d+: replace\\ needs_sweep\\ \\->\\ bool\\ with\\ true$",
+    "lifetime/support/\\w+\\.rs:\\d+:\\d+: delete\\ !\\ in\\ needs_sweep$",
+    "lifetime/support/\\w+\\.rs:\\d+:\\d+: replace\\ any_let_go\\ \\->\\ bool\\ with\\ true$",
     # Debug builds' invariant checks, which hold, and the clean-up of a node being freed, whose state goes with it.
     "graph/sched\\.rs:\\d+:\\d+: replace\\ Sched::check\\ with\\ \\(\\)$",
     "graph/sched\\.rs:\\d+:\\d+: replace\\ Subscribers::clear\\ with\\ \\(\\)$",
@@ -196,8 +196,8 @@ exclude_re = [
     "sync\\.rs:\\d+:\\d+: replace\\ [<+]=?\\ with\\ [=<>\\-\\*]=?\\ in\\ wait$",
     "sync\\.rs:\\d+:\\d+: replace\\ yield_now\\ with\\ \\(\\)$",
     # Two marks that name different bits: `ABOVE | ABOVE_DONE` and `ABOVE ^ ABOVE_DONE` set the same ones.
-    "lifetime/support\\.rs:\\d+:45: replace\\ \\|\\ with\\ \\^\\ in\\ linked$",
-    "lifetime/support\\.rs:\\d+:44: replace\\ \\|\\ with\\ \\^\\ in\\ joined$",
+    "lifetime/support/edges\\.rs:\\d+:45: replace\\ \\|\\ with\\ \\^\\ in\\ linked$",
+    "lifetime/support/edges\\.rs:\\d+:44: replace\\ \\|\\ with\\ \\^\\ in\\ joined$",
     # An ended run's control is reset for the next run only to save its allocation: a run made without one builds its own.
     "run/future\\.rs:\\d+:\\d+: replace\\ reusable\\ \\->\\ Option<Arc<RunControl>>\\ with\\ None$",
     # `node!` refuses `yield` in a body with outputs, so no poll of a host-node ends a generator's item stream: an end
@@ -208,20 +208,20 @@ exclude_re = [
     "run/future\\.rs:\\d+:\\d+: replace\\ tests::here\\ ",
     # `LIVE` and `LOOPED` are distinct bits, so `LIVE | LOOPED` and `LIVE ^ LOOPED` are one mask; trial ages are unique
     # (`fetch_add`) and a trial that holds a node is told apart from its own before they are compared.
-    "lifetime/support\\.rs:\\d+:(22|40): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
-    "lifetime/support\\.rs:\\d+:(80|98): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
-    "lifetime/support\\.rs:\\d+:38: replace\\ <\\ with\\ <=\\ in\\ claim$",
+    "lifetime/support/trial\\.rs:\\d+:(22|40): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
+    "lifetime/support/trial\\.rs:\\d+:(80|98): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
+    "lifetime/support/trial\\.rs:\\d+:38: replace\\ <\\ with\\ <=\\ in\\ claim$",
     # `FIRST`, `REFLOW` and `FORCE` are distinct bits, so `|` and `^` build one mask; a list with room for `count` nodes
     # is not grown by a `reserve_exact(count)`, so reserving only past the inline size or from it changes nothing.
     "graph/sched\\.rs:\\d+:(42|56): replace\\ \\|\\ with\\ \\^\\ in\\ Entry::reflow_only$",
     "graph/sched\\.rs:\\d+:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::live$",
     # The flag constants name distinct bits, so `|` and `^` build one mask in `LOOPED` and in the tests of a node's
     # flags against `LIVE | CLAIMED` and `LIVE | INFLIGHT`.
-    "lifetime/support\\.rs:\\d+:42: replace\\ \\|\\ with\\ \\^$",
-    "lifetime/support\\.rs:\\d+:(41|61): replace\\ \\|\\ with\\ \\^\\ in\\ rise_walk$",
+    "lifetime/support/mod\\.rs:\\d+:42: replace\\ \\|\\ with\\ \\^$",
+    "lifetime/support/rise\\.rs:\\d+:(41|61): replace\\ \\|\\ with\\ \\^\\ in\\ rise_walk$",
     # A node pushed after a lift that was not marked is lifted to nothing: `lift` answers false for a node with no mark.
-    "lifetime/support\\.rs:\\d+:84: replace\\ \\&\\ with\\ \\|\\ in\\ lift_marks$",
+    "lifetime/support/marks\\.rs:\\d+:84: replace\\ \\&\\ with\\ \\|\\ in\\ lift_marks$",
     # `settle_one`'s owed-settling bits `OWED_SETTLE | OWED_FALL` and its flags `LIVE | LOOPED` are distinct bits:
     # `|` and `^` agree.
-    "lifetime/support\\.rs:\\d+:(38|39|56): replace\\ \\|\\ with\\ \\^\\ in\\ settle_one$",
+    "lifetime/support/counts\\.rs:\\d+:(38|39|56): replace\\ \\|\\ with\\ \\^\\ in\\ settle_one$",
 ]

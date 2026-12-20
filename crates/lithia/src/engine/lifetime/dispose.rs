@@ -66,7 +66,7 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
     for node in &freed {
         mark_ghost(node);
         // A ghost supports nothing: its children, targets and creations lose its edges (spec §10.4).
-        crate::engine::lifetime::support::settle_later(node.clone(), false);
+        crate::engine::lifetime::support::counts::settle_later(node.clone(), false);
     }
     // Children linked after the walk but before their parent closed are handled here, as the
     // walk would have; a child linked later finds the parent closed and handles itself.
@@ -125,7 +125,7 @@ fn teardown(node: &NodeRef) -> Vec<NodeRef> {
     let linked: Vec<NodeRef> = {
         let mut sched: SchedGuard<'_> = header.lock_sched();
         let (let_go, linked): (LetGo, Vec<NodeRef>) = sched.close(&mut generation);
-        support::creations_lost(&generation, let_go);
+        support::edges::creations_lost(&generation, let_go);
         linked
     };
     let me: Option<NodeRef> = header.lifetime.support.lock().take();

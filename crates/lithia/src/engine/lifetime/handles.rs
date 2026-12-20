@@ -75,7 +75,7 @@ pub(crate) fn new_ref<P: Held>(node: &P, writes: bool) -> bool {
 fn anchor_outside<P: Held>(node: &P, writes: bool) -> bool {
     // `writes` is false only for `Accessor` and a state or error reader, which anchor only a node with a body.
     if writes || node.header().kind != Kind::Source {
-        support::add_anchors(node.header(), 1, || node.erased());
+        support::rise::add_anchors(node.header(), 1, || node.erased());
     }
     false
 }
@@ -114,7 +114,7 @@ pub(crate) fn drop_ref<P: Held>(node: &P, count: &HandleCount, anchoring: bool) 
             let before: usize = header.lifetime.captured.fetch_sub(1, Ordering::SeqCst);
             debug_assert!(before > 0, "lithia: a captured handle dropped a count it did not hold");
             if before == 1 {
-                support::check_unread(header);
+                support::counts::check_unread(header);
             }
             return;
         }
@@ -125,7 +125,7 @@ pub(crate) fn drop_ref<P: Held>(node: &P, count: &HandleCount, anchoring: bool) 
         before & !support::RISING == 1
     };
     if last {
-        support::raise_fallen(node.erased());
+        support::counts::raise_fallen(node.erased());
     }
 }
 
@@ -184,7 +184,7 @@ impl Lease {
             // handle afterwards takes off an anchor that is there.
             for (node, anchoring, count) in &guard.held {
                 if *anchoring {
-                    support::add_lease_anchors(node.header(), *count, || node.clone());
+                    support::rise::add_lease_anchors(node.header(), *count, || node.clone());
                 }
             }
             guard.ended = true;
@@ -195,7 +195,7 @@ impl Lease {
             let before: usize = header.lifetime.captured.fetch_sub(count, Ordering::SeqCst);
             debug_assert!(before >= count, "lithia: a lease uncounted {count} of {before} captures");
             if before == count {
-                support::check_unread(header);
+                support::counts::check_unread(header);
             }
         }
     }

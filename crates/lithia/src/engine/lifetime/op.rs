@@ -142,7 +142,7 @@ pub(crate) fn note_candidate(node: NodeRef) {
         run();
     }
     if let Some(node) = node {
-        crate::engine::lifetime::support::trials(vec![node]);
+        crate::engine::lifetime::support::trial::trials(vec![node]);
     }
 }
 
@@ -221,7 +221,7 @@ fn run() {
                 let mut reached: Vec<(NodeRef, bool)> = Vec::new();
                 let mut candidates: Vec<NodeRef> = Vec::new();
                 for (node, fell) in settles {
-                    if crate::engine::lifetime::support::settle_one(&node, fell, &mut reached) {
+                    if crate::engine::lifetime::support::counts::settle_one(&node, fell, &mut reached) {
                         candidates.push(node);
                     }
                 }
@@ -232,7 +232,7 @@ fn run() {
                     op.candidates.append(&mut candidates);
                 });
             }
-            Some(Next::Trials(candidates)) => crate::engine::lifetime::support::trials(candidates),
+            Some(Next::Trials(candidates)) => crate::engine::lifetime::support::trial::trials(candidates),
             Some(Next::Resume(resumes)) => {
                 for weak in resumes {
                     if let Some(node) = weak.upgrade() {
@@ -240,7 +240,7 @@ fn run() {
                     }
                 }
             }
-            Some(Next::Lift(marked)) => crate::engine::lifetime::support::lift_marks(marked),
+            Some(Next::Lift(marked)) => crate::engine::lifetime::support::marks::lift_marks(marked),
         }
     }
     let (falls, noted, rises, rise_walked, rise_most): (u64, u64, u64, u64, u64) = OP

@@ -104,27 +104,27 @@ MUTATIONS: list[Mutation] = [
         "edge", "", caught=False,
     ),
     Mutation(
-        "S1", "A rise from zero that never settles its node", "crates/lithia/src/engine/lifetime/support.rs",
+        "S1", "A rise from zero that never settles its node", "crates/lithia/src/engine/lifetime/support/rise.rs",
         "                    rise(&[node()]);\n",
         "",
         "edge", "an_anchor_that_returns_holds_again_what_support_let_go_of",
     ),
     Mutation(
         "S2", "A writer that spreads no mark up, so no fall on its loop makes a candidate",
-        "crates/lithia/src/engine/lifetime/support.rs",
+        "crates/lithia/src/engine/lifetime/support/edges.rs",
         "    spread(node, BELOW, BELOW_DONE, &mut seen);\n",
         "",
         "validation", "case_as_move_bodies_take_internal_handles",
     ),
     Mutation(
         "S3", "A fall that leaves a looped node supported never making it a candidate",
-        "crates/lithia/src/engine/lifetime/support.rs",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
         "    fell && flags_of(header) & (LIVE | LOOPED) == LIVE | LOOPED && !is_anchor(header)\n",
         "    false && fell\n",
         "validation", "case_as_move_bodies_take_internal_handles",
     ),
     Mutation(
-        "S4", "A scoped node still counting its in-edges", "crates/lithia/src/engine/lifetime/support.rs",
+        "S4", "A scoped node still counting its in-edges", "crates/lithia/src/engine/lifetime/support/counts.rs",
         "    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&header.lifetime.edges) > 0));\n",
         "    let live: bool = !ghost && (anchored || (!blocked && count(&header.lifetime.edges) > 0));\n",
         "edge", "a_scoped_writer_without_handles_supports_none_of_its_targets",
@@ -173,32 +173,32 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "R1", "No fence between a count's change and the reads that decide whether to settle",
-        "crates/lithia/src/engine/lifetime/support.rs",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
         "fn stale(header: &Header) -> bool {\n    crate::engine::sync::fence(Ordering::SeqCst);\n",
         "fn stale(header: &Header) -> bool {\n",
         "loom", "a_parent_and_its_child_drop_their_last_handles_at_once",
     ),
     Mutation(
-        "R2", "A younger trial that meets an older one dropping its candidates", "crates/lithia/src/engine/lifetime/support.rs",
+        "R2", "A younger trial that meets an older one dropping its candidates", "crates/lithia/src/engine/lifetime/support/trial.rs",
         "                    Some(list) => list.extend(roots),\n",
         "                    Some(_) => drop(roots),\n",
         "loom", "a_younger_trial_hands_over_a_loop_beyond_the_older_one",
     ),
     Mutation(
         "R3", "A rise's walk that stops at what it raised, though a node it raised is marked",
-        "crates/lithia/src/engine/lifetime/support.rs",
+        "crates/lithia/src/engine/lifetime/support/rise.rs",
         "            stack.append(&mut next);\n",
         "            next.clear();\n",
         "loom", "an_absorbed_rise_finishes_the_cascade_below_it",
     ),
     Mutation(
-        "R4", "A rise's walk that goes below every supported node, marked or not", "crates/lithia/src/engine/lifetime/support.rs",
+        "R4", "A rise's walk that goes below every supported node, marked or not", "crates/lithia/src/engine/lifetime/support/rise.rs",
         "            if flags_of(header) & (LIVE | INFLIGHT) != LIVE | INFLIGHT {\n",
         "            if flags_of(header) & LIVE == 0 {\n",
         "edge", "a_temporary_anchor_on_a_supported_node_walks_little",
     ),
     Mutation(
-        "R5", "A crossing up that leaves a node behind marking nothing", "crates/lithia/src/engine/lifetime/support.rs",
+        "R5", "A crossing up that leaves a node behind marking nothing", "crates/lithia/src/engine/lifetime/support/counts.rs",
         "            header.lifetime.flags.fetch_or(INFLIGHT, Ordering::SeqCst);\n",
         "",
         "loom", "an_absorbed_rise_finishes_the_cascade_below_it",
@@ -207,7 +207,7 @@ MUTATIONS: list[Mutation] = [
     # lags, and a rise's own walk crosses what lags below the marks it meets; the TLA+ model's L34 is
     # caught only by the full MCReturnCounted.
     Mutation(
-        "R6", "A mark lifted while a node below it lags", "crates/lithia/src/engine/lifetime/support.rs",
+        "R6", "A mark lifted while a node below it lags", "crates/lithia/src/engine/lifetime/support/marks.rs",
         "            flags_of(below) & INFLIGHT == 0 && !(flags_of(below) & LIVE == 0 && derive_now(below).0)\n",
         "            flags_of(below) & INFLIGHT == 0\n",
         "loom", "an_absorbed_rise_finishes_the_cascade_below_it", caught=False,
