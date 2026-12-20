@@ -18,12 +18,12 @@ A passion project that had a bit of scope creep.
 [Design spec](https://lilybw.com/lithia/spec/) · [Releases](https://github.com/lilybw/lithia/releases)
 
 ## Mental model
-The least incorrect way to imagine the reactive graph lithia allows you to build, is like a tangled up fishing net. Messy - like reality. 
+The least incorrect way to imagine the reactive graph lithia lets you build is a tangled-up fishing net. Messy - like reality.
 
-A reactive graph is a way to structure computations in a way that allows a program (in some places known as a "signal engine") to manage scheduling and tracking dependencies between these.
-From a certain perspective, its the computational sibling to injection and procedural discovery of capabilities - also known as DI containers (spring, dagger, bevy, boost.di, ... etc). 
+A reactive graph structures computations so that a program (sometimes called a "signal engine") can schedule them and track the dependencies between them.
+From one angle, it's the computational sibling of DI containers (Spring, Dagger, Bevy, Boost.DI, ...), which inject and discover capabilities procedurally.
 
-In lithia, everything is but a node, but that would get hard to reason about, so in a rare moment of ordering chaos, here are some established terms that are subject to change, but good to know:
+In lithia, everything is but a node, but that gets hard to reason about, so in a rare moment of ordering chaos, here are some established terms, subject to change but good to know:
 
 | Term         | Representing type  | Explanation                              | Example |
 | ------------ | ------------------ | --------------------------------------- | ------- |
@@ -43,7 +43,7 @@ In lithia, everything is but a node, but that would get hard to reason about, so
 <i>Why is there a difference between siblings and subtles? Mental model and batch processing. </i>
 </details>
 <br/>
-The way to make these is the "node!" macro, which has two overall forms:
+All of them are made with the `node!` macro, which has two forms:
 
 <br/>
 <details> 
@@ -60,16 +60,16 @@ options = "{", [, option, { ",", option }, [ "," ], ], "}" ;
 
 call shape = "node!(", (source | derived), ["," options ], ")" ;
 ```
-<i>ICO/IEC 14977 EBNF</i> 
+<i>ISO/IEC 14977 EBNF</i>
 </details>
 
 ### Source 
-The generalized approach to SourceNodes. Each field is concidered a sub-node.
+The general form of a source node. Each field is a sub-node.
 ```rs
 let user = node!( name: "Gertrude", age: "how dare you...", favorite_animal: "definetly not cats");
 println!("{}", user.age); // => "how dare you..."
 ``` 
-<i>To those that know of Stores, lithia aims to make it so convinient to make multiple related SourceNodes that hopefully a dedicated Store implementation never becomes needed. </i>
+<i>For those who know Stores: lithia aims to make related source nodes so convenient that, hopefully, a dedicated Store is never needed.</i>
 
 <details>
 <summary>EBNF Syntax Definition</summary>
@@ -83,7 +83,7 @@ source = field, { ",", field } ;
 </details>
 
 ### Derived
-The generalized approach to derived/reactive computations, aka DerivedNodes. 
+The general form of a derived (reactive) computation, a derived node.
 ```rs
 let color = node!(RGB { 255, 255, 255 });
 let upon_color_change = node!( |color| ( r_chan, g_chan, b_chan ) {
@@ -92,7 +92,7 @@ let upon_color_change = node!( |color| ( r_chan, g_chan, b_chan ) {
 ```
 
 <details>
-<summary>ENBF Syntax Definition</summary>
+<summary>EBNF Syntax Definition</summary>
 
 ```ebnf
 input   = identifier, { ".", identifier }, [ "as", identifier ], [ options ] ;
@@ -118,10 +118,10 @@ async fn main() {
     let doubled: DerivedNode<u32> = node!(|count| count.get() * 2); // derived node
     let log: DerivedNode<()> = node!(|doubled| println!("{}", doubled.get())); // effect
 
-    // Fields: a host-node extending a shorthand for any amount of sub-nodes. Reached as if fields on a struct. 
+    // Fields: a host-node with any number of sub-nodes, reached as the fields of a struct.
     let user = node!(x: 4u32, y: 1u32, name: "hiiii", sum: node!(|x, y| x.get() + y.get()));
 
-    // Named outputs, each yet but a node! shorthand. Together with the above allows for sub-graph definition of arbitrary size and complexity anyway.
+    // Named outputs, each a node! shorthand too. With fields, they define sub-graphs of any size and shape.
     let mediator = node!(|user.x as stored, doubled| (equal { init: false }, value, note { init: "always valid" }) {
         emit { equal: stored.get() == doubled.get() };                // one output
         emit { value: *stored.get(), note: "just for showcase purposes" }; // or several
@@ -132,7 +132,7 @@ async fn main() {
 
     #[derive(Default)]
     struct Greeting { text: &'static str }
-    // Parentheses escapes what would otherwise be read as named outputs. Same works for functions and closures.
+    // Parentheses escape what would otherwise read as named outputs, and do the same for functions and closures.
     let greeting = node!(|log, user.name| (Greeting { text: *user.name.get() }));
     let _spaghetti = node!(|greeting| println!("spaghetti says: {}", greeting.get().text));
 
@@ -159,35 +159,33 @@ It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithi
 
 <details>
 <summary>Versioning</summary>
-lithia follows semantic versioning, except for `lithia::__private`, which only the macros' expansions
-use, `lithia::test`, test utilities that may change in any release, and the access modules of crates
-built on lithia, behind their own Cargo features (`lita-access`), which are renamed whenever their
-surface changes (spec 7.6). `lithia-macro` is pinned to the
-exact version of `lithia-core` it belongs to: depend on `lithia-core` alone. Raising the minimum Rust
-version is a minor release, never a patch. One rise is expected: once Rust stabilizes `async gen` blocks
-and `yield`, `node!` will lower its generator bodies to them instead of by hand.
+lithia follows semantic versioning, with three exceptions: `lithia::__private`, which only the macros'
+expansions use; `lithia::test`, whose test utilities may change in any release; and the access modules
+for crates built on lithia, each behind its own Cargo feature (`lita-access`), which is renamed whenever
+its surface changes (spec 7.6). `lithia-macro` is pinned to the exact version of `lithia-core` it belongs
+to, so depend on `lithia-core` alone. Raising the minimum Rust version is a minor release, never a patch.
+One rise is expected: once Rust stabilizes `async gen` blocks and `yield`, `node!` will lower its
+generator bodies to them instead of by hand.
 </details>
 
-### Rust Analyser
-Rust Analyzer's current default macro protocol is in compatible with rc4 type generation, and will leave types unresolved in the editor, however `cargo build` is unaffected.
+### rust-analyzer
+rust-analyzer's default macro protocol does not support the type generation of rc4, so the editor leaves those types unresolved; `cargo build` is unaffected.
 
-rust-analyzer's newer, bidirectional protocol does work yet is not the default, so until then, opt in with a recent rust-analyzer and toolchain, e.g. in VS Code: "rust-analyzer.server.extraEnv": { "RUST_ANALYZER_USE_POSTCARD": "1" }, and make sure your toolchain version is >= 1.93.0
+Its newer, bidirectional protocol works but is not yet the default. Until it is, opt in with a recent rust-analyzer and a toolchain of 1.93.0 or newer; in VS Code: `"rust-analyzer.server.extraEnv": { "RUST_ANALYZER_USE_POSTCARD": "1" }`.
 
-For more information on this, see: https://github.com/rust-lang/rust-analyzer/discussions/23855
-
-Or https://github.com/rust-lang/rust-analyzer/pull/23857
+More in [rust-analyzer discussion #23855](https://github.com/rust-lang/rust-analyzer/discussions/23855) and [pull request #23857](https://github.com/rust-lang/rust-analyzer/pull/23857).
 
 
 ## Engine Approach
-lithia is loosily based on MV-RP, however with a completely differnet design philosphy around accommodating chaos rather than ensuring glitch freedom and correctness.
-Thus lithia only guarantees glitch-freedom within the same epoc, and requires users to manually specify if they dont want to allow partial reads though an option. 
-Of other notable design decisions are:
+lithia is loosely based on MV-RP, with a completely different design philosophy: it accommodates chaos rather than ensuring glitch freedom and correctness.
+So lithia guarantees glitch freedom only within one epoch, and a node that must not read partial batches says so with an option, `batches = WHOLE`.
+Other design decisions:
 
-1. Optimistic pending: All nodes must always have a valid value, and all propegating changes reads the latest regardless of what batch its from (outside of aforementioned setting)
-2. Supersession: No nodes are guaranteed to recieve all updates, a more recent write may propegate and superseed one that is currently being resolved. 
-3. Async first: All node bodies are concidered async iterables and is expected to emit any amount of values at any time. 
-4. Immediate visibility: A write to a node from within a node body is immediatly visible to the writing body itself. Other engines require the epoch to conclude before the change becomes visible. 
-5. New nodes everywhere: A node body may create any amount of new nodes at any time. It could even emit generated nodes to subtles or siblings keyed on itself. 
+1. Optimistic pending: every node always has a valid value, and propagation reads the latest one, whatever batch it came from (unless that option says otherwise).
+2. Supersession: no node is guaranteed to receive every update; a newer write may propagate and supersede one still being resolved.
+3. Async first: every node body is an async iterable, which may produce any number of values at any time.
+4. Immediate visibility: a write to a node from within a node body is visible at once to the writing body itself. Other engines make the change visible only once the epoch concludes.
+5. New nodes everywhere: a node body may create any number of new nodes at any time. It could even emit generated nodes to subtles, or to siblings keyed on itself.
 
 
 ## Validation
