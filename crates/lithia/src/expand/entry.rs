@@ -63,7 +63,8 @@ struct WallClock {
     fired: oneshot::Receiver<()>,
     /// Held while the test runs; dropping it ends the timer's thread.
     running: std::sync::mpsc::Sender<()>,
-    /// The timer's thread.
+    /// The timer's thread, which only the tests watch end.
+    #[cfg_attr(not(test), allow(dead_code))]
     thread: std::thread::JoinHandle<()>,
 }
 
