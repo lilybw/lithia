@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from suite import callgrind, compile, dhat, layout, report, svg, times  # noqa: E402
 from suite.build import workspace  # noqa: E402
-from suite.summary import Summary, assemble, display, look_here  # noqa: E402
+from suite.summary import Summary, assemble, display, layout_findings, look_here  # noqa: E402
 
 CALLGRIND: str = """# callgrind format
 version: 1
@@ -133,6 +133,21 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(list(found), ["ArcInner<Node<u64>>", "Header", "stamp record", "HandleCount"])
         self.assertEqual(found["stamp record"]["name"], "Slots<[Atomic<Stamp>; 8]>")
         self.assertEqual(found["stamp record"]["size"], 96)
+
+    def test_reports_each_kinds_record_and_skips_reexported_crates(self) -> None:
+        printed: str = "\n".join([
+            "print-type-size type: `lithia::__private::tokio::runtime::task::core::Header`: 32 bytes, alignment: 8 bytes",
+            "print-type-size type: `std::sync::ArcInner<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::DerivedParts>>`: 784 bytes, alignment: 8 bytes",
+            "print-type-size type: `std::sync::ArcInner<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::PlainSourceParts>>`: 464 bytes, alignment: 8 bytes",
+            "print-type-size type: `engine::graph::parts::ParentEdges`: 72 bytes, alignment: 8 bytes",
+        ])
+        types: dict[str, layout.Layout] = layout.parse(printed, {"engine"})
+        self.assertNotIn("Header", types)
+        found: dict[str, layout.Layout] = layout.chosen(types)
+        self.assertEqual(list(found), ["ArcInner<Node<u64, DerivedParts>>", "ArcInner<Node<u64, PlainSourceParts>>",
+                                       "ParentEdges"])
+        lines: list[str] = layout_findings({"types": found, "held": {"source": {"bytes": 552.0, "allocations": 2.0}}})
+        self.assertIn("Each kind's record, with its Arc's counts: DerivedParts 784, PlainSourceParts 464 bytes.", lines[0])
 
     def test_heap_a_node_keeps(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
