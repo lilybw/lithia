@@ -214,6 +214,11 @@ def layout_diff_rows(base: Summary, branch: Summary) -> tuple[list[list[str]], l
         b: int = int(str(b_types[label]["size"]))
         sizes.append([label, f"{whole(a)} → {whole(b)}", f"{a_types[label]['padding']} → {b_types[label]['padding']}",
                       f"{b - a:+}" if b != a else ""])
+    # Types only one engine has, such as the records of a structure the other lacks.
+    for label in [t for t in a_types if t not in b_types]:
+        sizes.append([label, f"{whole(int(str(a_types[label]['size'])))} → —", f"{a_types[label]['padding']} → —", ""])
+    for label in [t for t in b_types if t not in a_types]:
+        sizes.append([label, f"— → {whole(int(str(b_types[label]['size'])))}", f"— → {b_types[label]['padding']}", ""])
     heap: list[list[str]] = [["kind", "bytes", "allocations", "change"]]
     a_held: dict[str, dict[str, object]] = layout_of(base).get("held", {})
     b_held: dict[str, dict[str, object]] = layout_of(branch).get("held", {})
