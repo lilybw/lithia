@@ -152,6 +152,8 @@ More in [rust-analyzer discussion #23855](https://github.com/rust-lang/rust-anal
 ## Engine Approach
 lithia is loosely based on MV-RP, with a completely different design philosophy: it accommodates chaos rather than ensuring glitch freedom and correctness.
 So lithia guarantees glitch freedom only within one epoch, and a node that must not read partial batches says so with an option, `{ batches: WHOLE }`.
+[docs/design/scheduler.md](docs/design/scheduler.md) follows a write and two awaits through the scheduler, as a comic.
+
 Other design decisions:
 
 1. Optimistic pending: every node always has a valid value, and propagation reads the latest one, whatever batch it came from (unless that option says otherwise).
