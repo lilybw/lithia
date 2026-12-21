@@ -82,7 +82,7 @@ pub(crate) fn note_created(trace: &mut Trace, node: &NodeRef) {
 pub(crate) fn note_wrote(trace: &mut Trace, node: &NodeRef) {
     let lists: &mut Lists = trace.lists();
     let address: usize = Arc::as_ptr(node).cast::<()>().addr();
-    #[cfg(test)]
+    #[cfg(all(test, not(lithia_loom)))]
     tests::visit();
     if let Some(known) = lists.wrote.get_mut(&address) {
         if known.strong_count() == 0 {
@@ -92,7 +92,7 @@ pub(crate) fn note_wrote(trace: &mut Trace, node: &NodeRef) {
     }
     if lists.wrote.len() >= 2 * lists.wrote_floor.max(8) {
         lists.wrote.retain(|_: &usize, weak: &mut WeakNodeRef| {
-            #[cfg(test)]
+            #[cfg(all(test, not(lithia_loom)))]
             tests::visit();
             weak.strong_count() > 0
         });
