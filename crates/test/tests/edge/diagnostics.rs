@@ -526,3 +526,25 @@ async fn a_cut_at_a_seed_names_the_node_written() {
         .collect();
     assert!(cuts.iter().all(|cut: &Captured| !cut.text.contains("<unknown>")), "{cuts:?}");
 }
+
+/// A run that makes two nodes with equal keys at one site is warned, and one that makes them with distinct keys is not
+/// (spec §10.1, Keyed nodes).
+#[lithia::test]
+async fn a_run_that_makes_two_nodes_with_one_key_at_one_site_is_warned() {
+    let _ = events();
+    let trigger: SourceNode<u32> = node!(0);
+    let same_line: String = format!("diagnostics.rs:{}", line!() + 3);
+    let _same: DerivedNode<Vec<SourceNode<u32>>> = node!(|trigger| {
+        let t: u32 = *trigger.get();
+        (0..2).map(|_: u32| node!(t, { key: 0u8 })).collect::<Vec<SourceNode<u32>>>()
+    });
+    let apart_line: String = format!("diagnostics.rs:{}", line!() + 3);
+    let _apart: DerivedNode<Vec<SourceNode<u32>>> = node!(|trigger| {
+        let t: u32 = *trigger.get();
+        (0..2u8).map(|key: u8| node!(t, { key: key })).collect::<Vec<SourceNode<u32>>>()
+    });
+    lithia::flush().await;
+    let text: &str = "created two nodes with the same key";
+    assert!(find(Level::WARN, &[text, &same_line], Duration::from_secs(2)).await.is_some());
+    assert!(find(Level::WARN, &[text, &apart_line], Duration::from_millis(100)).await.is_none());
+}

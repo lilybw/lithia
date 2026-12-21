@@ -124,4 +124,7 @@ async fn debug_still_prints_the_node_not_its_value() {
         assert!(debug.contains("creator: ") && debug.contains("state: Ready"), "{debug}");
     }
     assert_ne!(format!("{name:?}"), name.to_string());
+    // The node a handle holds prints as the node, too.
+    let inner: String = format!("{:?}", name.node);
+    assert!(inner.starts_with("NodeOf { id: ") && inner.contains("state: Ready"), "{inner}");
 }

@@ -425,3 +425,27 @@ async fn a_drop_inside_an_update_closure_runs_once_its_write_lock_is_released() 
     lithia::flush().await;
     assert_eq!(*x.get(), 7);
 }
+
+/// A reader of a node's state that has been polled counts as a handle of the node, as any kept handle does, and lets it
+/// go when it drops (spec §10.1).
+#[lithia::test]
+async fn a_state_reader_that_was_polled_holds_its_node_until_it_drops() {
+    use futures_core::Stream;
+    let base: usize = lithia::testing::live_nodes().await;
+    let src: SourceNode<u32> = node!(0);
+    let effect: DerivedNode<()> = node!(|src| {
+        let _ = src.get();
+    });
+    lithia::flush().await;
+    let mut state: lithia::StateReader = effect.node.state();
+    let first = std::future::poll_fn(|cx: &mut std::task::Context<'_>| {
+        std::task::Poll::Ready(std::pin::Pin::new(&mut state).poll_next(cx))
+    })
+    .await;
+    assert!(first.is_ready());
+    // Nothing else can change `src`, so only the reader keeps the effect.
+    drop((src, effect));
+    assert_eq!(lithia::testing::live_nodes().await, base + 2, "the reader holds the node it reads");
+    drop(state);
+    assert_eq!(lithia::testing::live_nodes().await, base);
+}

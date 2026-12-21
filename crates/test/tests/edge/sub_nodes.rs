@@ -411,3 +411,17 @@ async fn a_reader_of_the_state_sees_an_async_cell_pending_then_ready() {
     lithia::flush().await;
     assert_eq!(count(&runs), before + 2, "no more than the two changes");
 }
+
+#[lithia::test]
+async fn a_sub_graph_and_its_setter_write_their_host_node_until_it_is_disposed() {
+    use lithia::Writable;
+    let rect = node!(w: 2u32, h: 3u32);
+    let set = rect.setter();
+    assert!(rect.try_set(()).is_ok() && set.try_set(()).is_ok());
+    rect.set(());
+    set.set(());
+    lithia::dispose(&rect);
+    assert!(rect.try_set(()).is_err() && set.try_set(()).is_err(), "a ghost refuses a write");
+    let panics = |write: &dyn Fn()| std::panic::catch_unwind(std::panic::AssertUnwindSafe(write)).is_err();
+    assert!(panics(&|| rect.set(())) && panics(&|| set.set(())), "and `set` panics on it");
+}

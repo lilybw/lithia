@@ -290,5 +290,7 @@ mod tests {
         let owned: Vec<u64> = vec![1];
         let owning: Equals<u64> = Equals::shared(move |a: &u64, b: &u64| owned.contains(a) && a == b);
         assert!(matches!(owning.0, Compare::Shared(_, true)));
+        assert!(!plain.owns_data() && owning.owns_data());
+        assert!(!Equals::<u64>::sub_nodes(|_: &u64, _: &u64| crate::access::sub_nodes::SubNodeSet::EMPTY).owns_data());
     }
 }
