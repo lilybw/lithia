@@ -3,257 +3,260 @@
 
 # parts-per-kind: a record composed of the parts each kind of node needs
 
-The bundle of the round's first experiment (protocol step 5): everything needed to run it from this file
-and the hub it points to. It is [hypothesis 3](../HYPOTHESES.md#3-a-record-composed-of-the-parts-each-kind-of-node-needs),
-widened by the maintainer on 2026-12-21 ([README](../README.md#the-maintainers-decisions-2026-12-21)).
-
-| | |
-|---|---|
-| base | `d9373ff` ([`BASE`](../BASE)) |
-| branch | `rc4/research/node-size/parts-per-kind`, from the base |
-| folder | `research/node-size/parts-per-kind/`, on that branch; this file is on the hub |
-| instrument | the hub's profiling suite at `24c1392`, frozen ([PROTOCOL](../PROTOCOL.md#instrument)) |
-| status | not started |
+The first experiment of the [node-size round](../README.md), on `rc4/research/node-size/parts-per-kind`
+from the base `d9373ff`. Its bundle is the hub's `research/node-size/parts-per-kind/README.md`; this file
+pre-registers the hypothesis, the design and the guarantees before the engine changes (protocol step 6.1).
+The write-up follows below once the results exist.
 
 ## Hypothesis
 
-A node's record can be built from a core every node has and parts that only some kinds need, each part
-present only where the kind needs it: chosen at compile time where the `node!` form decides it, taking no
-bytes where absent, and made when it arises where only a run decides it. Each field has one role.
+Hypothesis 3 of the round, as the maintainer widened it on 2026-12-21: a node's record can be built from a
+core every node has and parts that only some kinds need, each part present only where the kind needs it:
+chosen at compile time where the `node!` form decides it, taking no bytes where absent, and made when it
+arises where only a run decides it. Each field has one role.
 
 - **Expected:** a plain source's record allocation falls from 1 040 bytes to about 400 (mimalloc's 448-byte
-  class or below, from its 1 280), a plain derived node's to about 700 (the 768-byte class). No kind keeps
-  more bytes than at the base. A keyed node, a node created in a run, a creator and a node that bodies
-  write gain at most one allocation each, for the parts made when they arise.
+  class or below), a plain derived node's to about 700 (the 768-byte class). No kind keeps more bytes than at
+  the base. A keyed node, a node created in a run, a creator and a node that bodies write gain at most one
+  allocation each, for the parts made when they arise.
 - **Disproved** if a plain source's record allocation stays above 512 bytes, or a plain derived node's above
-  768, or any of the ten kinds keeps more bytes than at the base.
-- **Sought:** the structure the rest of the round builds on. Hypotheses 2 (`value_type`, `chain_root`) and 6
-  (the parent lists, the effect's value) are taken up on top of it, if it leaves them anything to do.
+  768, or any of the ten kinds of the layout stage keeps more bytes than at the base.
 
-## Where the bytes are now
+## Design
 
-From the [survey](../survey/README.md#who-uses-what) of the base: the header's 944 bytes by the nodes that use
-them.
+The bundle's option A: a record generic over its parts, absent parts zero-sized, with the parts only a run
+decides boxed as in B.
 
-| group | bytes | decided by | used by |
-|---|---:|---|---|
-| identity, options, state and the read path | 101 | — | every node: the core |
-| children (`subscribers`) and chain roots (`waves`) | 113 | — | every node that may have children: the core |
-| the counts that keep it alive (`Sustainers` but its rare fields) | 64 | — | every node: the core |
-| the scheduling lock and its flags | 16 | — | every node: the core |
-| run state: `entries`, `run`, `handover`, `ran_at`, `rate`, `whole_deferred`, `runtime`, `sync_body`, `heavy` | about 220 | the form | nodes with a body: derived nodes, async blocks, a source with outputs; a plain source is never framed or seeded (`write.rs`, `announce`) |
-| the body and comparator (`code`, outside the header) | 56 | the form; the comparator by the value type and the options | a body: nodes with one; a comparator: values with `PartialEq` (spec §6.4) unless `no_equals`, or given `equals` |
-| parents: `parents`, `parent_ids`, `chain_root` | 72 | the form | nodes with parents |
-| keyed identity: `keyed` but `undecided`, `value_type` | 79 | the `key` option | keyed nodes |
-| targets a body writes: `targets` | 16 | the body's captures, at creation | writers |
-| an async block: `block_run`, `lease` | 24 | the form | `node!(async { … })` |
-| created in a run: `creator`, `lineage`, `held_by`, `undecided` | 41 | whether a run is creating it, at creation | nodes created in a run |
-| a creator's generations: `generation`, `keyed`, `holdover`, `root_lineage`, `gated`, `suppress_in` | 128 | the body, at run time | nodes whose runs create nodes, or cut writers |
-| the writers of a target: `writers` | 32 | other nodes' creation, at run time | nodes that bodies write |
-| change streams: `changes` | 16 | a `changes()` call, at run time | nodes with a stream |
-| trial deletion: `trial`, `claim`, `owed` | 25 | a trial, at run time | nodes a trial claims |
+- **The kind as a type.** `Node<K, N: NodeKind>`, where `N` is one of three kinds the creation function
+  names at compile time: a plain source (`node!(value)` and a source host-node), an async source block and a
+  derived node. The expansion already calls one creation function per form (`expand/create.rs`,
+  `expand/hosts.rs`), so the macro's output does not change. `NodeKind` names each part as an associated
+  type, so a part is included or left out per kind by the type alone:
+  - the code: the body and comparator behind their lock, or for a plain source the comparator alone;
+  - the parents' edges (`parents`, `parent_ids`, `chain_root`), for derived nodes;
+  - the body's own state (`targets`, `sync_body`, `heavy`), for nodes with a body;
+  - the async block's run id and lease (`block_run`, `lease`), for async source blocks;
+  - the run state under the scheduling lock (`entries`, `run`, `handover`, `ran_at`, `whole_deferred`,
+    `rate`), for nodes with a body. A plain source never runs and is never framed or seeded (`write.rs`,
+    `deliver.rs`), so its run part is zero-sized.
+- **The header's unsized tail.** The header ends in the kind's parts: `HeaderRecord<T: ?Sized>`, whose last
+  field holds the form's parts and the scheduling lock, `Mutex<SchedRecord<R>>`, whose state in turn ends in
+  the run part `R`. `&HeaderRecord<KindParts<N>>` coerces to `&Header`, `HeaderRecord<dyn HeaderTail>`, and
+  the scheduling state to `Sched`, `SchedRecord<dyn RunPart>`, so `AnyNode::header()` and `lock_sched()`
+  keep their call sites; a part is reached through an accessor returning `Option<&Part>`, constant per
+  type. No `unsafe`.
+- **Typed handles.** `TypedNodeRef<K>` becomes `Arc<dyn TypedNode<K>>`, upcast to `NodeRef` where the
+  engine erases it (trait upcasting, Rust 1.86); a handle reaches its value through the vtable. The run
+  future stays generic over the value type alone and reaches a runnable node's value and code through one
+  typed view all runnable kinds share. Keyed reclaim's downcast names the kinds it may find.
+- **Parts decided at creation or by a run, boxed.** Made when they arise, each behind one pointer:
+  - created in a run: `creator`, `lineage`, `held_by`, `undecided`, made at creation;
+  - a keyed node's identity: `key`, `inputs`, `reads_given`, `value_type`, made at creation. The `key`
+    option reaches the engine at run time, through `Options`, which keyed and unkeyed forms share; a type
+    parameter for it would change every creation function the expansion calls, so this experiment boxes
+    it and measures what the pointer costs;
+  - a creator's generations: `generation`, `keyed`, `holdover`, `root_lineage`, `gated`, `suppress_in`,
+    inside the scheduling state, made at the first creation or cut under the creator's lock;
+  - the writers of a target, made when the first writer registers.
+  The change streams' sender is a pointer already (16 bytes with its lock), and a trial's claim is one
+  `Arc` in each of two places; boxing either saves nothing, so they stay.
+- **Each field keeps its lock or atomicity**, so the TLA+ models stay valid as they are, and each keeps one
+  role.
 
-The form decides more than the table's "the form" rows suggest: the expansion calls one creation function
-per form (`expand/create.rs`: `source`, `source_async`, `source_gen`, `derived`, `derived_async`,
-`derived_gen`; `expand/keyed.rs` for keyed forms; `expand/hosts.rs` for outputs), so each can build its own
-record type without the macro itself changing. What a run decides (whether a body creates nodes, whether
-others write a node, whether a stream is opened) cannot be decided at compile time without restricting
-bodies, which lithia's boundaries rule out.
+If A's compile time or code size proves too high (the compile stage measures both), or a mechanism fails,
+the fallback is B for the same parts, measured against A.
 
-## Design space
+## Guarantees
 
-What the engine must keep working, whatever the design:
-
-- The engine holds nodes type-erased, as `NodeRef = Arc<dyn AnyNode>`, and reaches their common state
-  through `AnyNode::header() -> &Header`: 252 sites in 35 files, and `lock_sched()` 53 sites in 19. The fields
-  that would move are read at few sites each (`keyed` 30, `generation` 9, `holdover` 8, `targets` 8,
-  `held_by` 8, `writers` 3, `run` 41, `handover` 17).
-- Handles hold their node typed, as `TypedNodeRef<K> = Arc<Node<K>>`, to read and write its value: 26 sites
-  in 8 files, among them `Place`, `NodeOf`, the run future and keyed reclaim's downcast
-  (`expand/keyed.rs`, `typed`). A handle may not name a node's parts, since its type is public.
-- The run state lives under the scheduling lock, with the rest of `Sched`, and the protocol takes it from
-  `&Header`.
-
-The options, each judged on what it does to the engine; rewriting tests and models counts against none of
-them (the maintainer's rule):
-
-| | A. a record generic over its parts | B. one header, a box per part | C. an enum of per-kind headers | D. one allocation with a table of parts | E. a record type per call site |
-|---|---|---|---|---|---|
-| shape | `Node<K, P: Parts>`: a core, the value, and `P`, the kind's parts, each absent one zero-sized | today's header with `Option<Box<Part>>` per part, made at creation or when the part arises | `enum` of `SourceHeader`, `DerivedHeader`, …, or one record type per kind | the core followed by only the present parts, found by offsets the core keeps | the macro writes a struct for each `node!` |
-| bytes for an absent part | 0 | 8, its pointer | inline: the largest variant's; boxed: as B | 0 | 0 |
-| allocations | none more for what the form decides | one more per part present | inline none; boxed as B | none more, runtime parts known at creation included | none more |
-| how the engine reaches a part | `AnyNode` accessors returning `Option<&Part>`, constant per type; the core through `header()` as now | through the header's pointer | a `match` on the kind, or per-type accessors | offsets in the core, `unsafe` | as A |
-| run state under the scheduling lock | in the header's last field, unsized: `Header<R: ?Sized>` with `sched: Mutex<Sched<R>>`, `&Header<R>` coercing to `&Header<dyn RunPart>`, so `header()` and `lock_sched()` keep their sites | a box inside `Sched`, a pointer's load on every run | as A or B | as D | as A |
-| typed handles | `Arc<dyn TypedNode<K>>`, upcast to `NodeRef` (trait upcasting, Rust 1.86); a read calls through the vtable | unchanged | as A | a thin pointer and its own counts, `unsafe` | as A |
-| `unsafe` | none | none | none | layout and counting by hand | none |
-| loom | the same locks and atomics in other places | unchanged, or a lazily set pointer that loom must see | as A or B | counts loom cannot see unless built on `engine::sync` | as A |
-| TLA+ | unaffected while each field keeps its lock | unaffected | unaffected | unaffected | unaffected |
-| compile time, code size | `AnyNode` and the run future instantiated per value type and parts: more instantiations, bounded if protocol code stays non-generic | as today | hand-written combinations of kind, keyed, writer, async and outputs | as today | one type per call site: the most |
-| one role per field | yes | yes | yes | yes | yes |
-| different headers per kind | yes, composed by the compiler | no: one header with optional parts | yes, written by hand | yes, laid out at run time | yes, per call site |
-
-- **A** gives each kind its own record with no bytes or allocations for what it lacks, and keeps the engine's
-  erasure as it is. The mechanisms it needs were checked on the pinned toolchain (1.97, standalone
-  programs), none with `unsafe`: an `Arc<Node<u64, P>>` becomes an `Arc<dyn TypedNode<u64>>` and that an
-  `Arc<dyn AnyNode>`; a struct whose last field is generic coerces to the same struct with an unsized last
-  field, reached through a vtable while the fields before it stay at fixed places; a `&Header<R>` whose
-  last field is `Mutex<Sched<R>>` coerces to `&Header<dyn RunPart>`, its lock taken and its run state
-  reached as `Option<&mut RunState>` (a source's `NoRun` part answers `None`); an absent part is zero
-  bytes. The lock check used std's `Mutex`; parking_lot's takes an unsized value the same way, and loom's,
-  under `lithia_loom`, is to be confirmed. Its costs: an `AnyNode` vtable and run future per value type
-  and parts, and a vtable call to reach a typed handle's value where today it is a field.
-- **B** is the smallest change, but it is today's header with pointers in it: every absent part costs 8
-  bytes, every present one an allocation, and a derived node's run state, read on every run, would sit
-  behind a pointer. It does not give different headers per kind.
-- **C**, inline, saves nothing (an enum is as large as its largest variant); boxed, it is B; written as one
-  record type per kind, it is A without the compiler composing the combinations.
-- **D** is the most compact, one allocation even for parts known only at creation, but lays out and counts
-  memory by hand, which `#![deny(unsafe_code)]` and Miri would have to admit, and loom would not see.
-- **E** specializes furthest and pays for it in compile time and code size, with the engine's erasure as
-  in A.
-- ECS engines meet the same pattern with archetypes, "collections of entities that have the same set of
-  components", one per combination, each stored in tables ([bevy_ecs](https://docs.rs/bevy/*/bevy/ecs/archetype/index.html),
-  0.20.1, read 2026-12-21). A world's tables are shared storage: in lithia that would be a pool of records,
-  new global state, and a node is freed when nothing holds it (spec §10). A keeps the idea, a type per
-  combination of parts, and leaves each node its own allocation.
-
-**Recommended to prototype first: A**, with the parts only a run decides made as in B. It is the only option
-that composes per-kind records at compile time with zero-sized absent parts, no extra allocation and no
-`unsafe`, which is what the maintainer asked for, and the header's unsized last field lets the 252 `header()`
-sites and the 53 `lock_sched()` sites stay as they are. The parts a run decides (created in a run, a
-creator's generations, the writers of a target, change streams, a trial's claim) stay boxed because no
-compile-time choice can know them without restricting bodies. If A's compile time or code size proves too
-high (the compile stage measures both), B for the same parts is the fallback to measure against.
-
-### Steps for A, each measured with the layout stage
-
-1. **The core and the form's parts outside the lock.** `Node<K, P>` with the parents part, the body part,
-   the comparator, the keyed part, the targets, the async block's part and outputs in `P`; the core header
-   as today less those fields. Typed handles and the run future move to `Arc<dyn TypedNode<K>>` or to an
-   unsized-tail record; keyed reclaim's downcast names the parts it creates.
-2. **The run part under the lock.** The header's last field, `sched: Mutex<Sched<R>>` with the run state in
-   `R`, zero-sized for a plain source; `header()` returns `&Header<dyn RunPart>`, and the run state is reached
-   through one method of `RunPart` returning `Option<&mut RunState>`.
-3. **The parts a run decides.** Boxes made when they arise: the part of a node created in a run, a creator's
-   generations inside `Sched`, the writers of a target, change streams.
-
-Every field keeps the lock or atomicity it has today, so the TLA+ models stay valid as they are; an
-experiment may still change a field's lock where the structure needs it, rewriting the models that follow.
-
-## Guarantees and boundaries
-
-The maintainer's rule (2026-12-21): **behaviour and the public API are the hard guards**; the rest may be
-rewritten.
+Behaviour and the public API are the hard guards (the maintainer, 2026-12-21); the rest may be rewritten.
 
 | must hold | checked by |
 |---|---|
 | the spec's stated behaviour | the validation cases A–CL (`cargo test -p lithia-validation`), the random differential test |
 | the misuses spec §4.6 lists still fail to compile | the compile-error tests |
 | nothing leaks | `live_nodes` in the validation cases |
-| the public API | `python3 tools/outline.py show crates/lithia/src --pub` and the same for `crates/macro`, identical to the base's; `python3 .github/scripts/access.py --check` |
+| the public API | `tools/outline.py show crates/lithia/src --pub` and the same for `crates/macro`, identical to the base's; `.github/scripts/access.py --check` |
 | stable Rust on the pinned toolchain | the build |
 | no new global state, no constraints on `node!`, the same rule on and off the fast path | review |
-| `unsafe` only by named exception with its reason (A needs none) | `#![deny(unsafe_code)]`; Miri at adoption |
+| no `unsafe` | `#![deny(unsafe_code)]` |
 | one role per field | review |
 
-Free to rewrite, and counting against no design: loom models, TLA+ models and their counts, unit and edge
-tests that reach the engine's insides, kept mutations, mutants exclusions, expansion snapshots and internal
-tooling, but not the instrument. Those that no longer compile against the new structure may be disabled in
-the experiment, each listed in the write-up; they are rewritten for adoption (step 9), where the full
-verification runs.
+Loom models, TLA+ models, unit and edge tests that reach the engine's insides, kept mutations and expansion
+snapshots may be rewritten or, where they stop compiling, disabled; each is listed in the write-up.
 
-Checks the experiment runs: `python3 .github/scripts/check.py` with the disabled tests listed, the
-validation cases, the public outline diff and `access.py --check`. `check.py full` (loom) and
-`tlc.py --tier quick` are not required here; they run at adoption, after their rewriting.
+## Measurement
 
-## How it is measured
+From a checkout of the hub at its frozen instrument, under the machine's build lock:
+`run.py --engine rc4/research/node-size/parts-per-kind --against d9373ff --stages layout,allocations,compile
+--cases create,store-create,create-writer,hub-drop,mesh-create`, published into `profile/cloud/`, the layout
+stage run twice on the final commit; the new types' sizes from `-Z print-type-sizes`.
 
-From a checkout of the hub (the instrument is not on the experiment's branch), under the machine's build
-lock:
+## The change
 
-```sh
-flock BUILD_LOCK env RUSTUP_TOOLCHAIN=stable CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=OWN_TARGET \
-  python3 research/profiling/run.py --engine rc4/research/node-size/parts-per-kind --against d9373ff \
-    --stages layout,allocations,compile --cases create,store-create,create-writer,hub-drop,mesh-create \
-    --machine cloud --lock CPU_LOCK --label parts-per-kind --publish OUT
-```
+The record as built, on `rc4/research/node-size/parts-per-kind`: the restructuring is `1de1403`, its
+tests `0dd7bf6`, the kept mutations `d5ca473`; measured at `d5ca473`.
 
-then copy `OUT` into `research/node-size/parts-per-kind/profile/cloud/` on the experiment's branch. The trace
-and times stages may be added; their figures are incidental.
+- **The kinds.** `engine/graph/parts.rs` names three kinds as types, each the creation function of its
+  forms picks: `PlainSourceParts` (`node!(value)`, a source host-node), `AsyncSourceParts`
+  (`node!(async { … })`, an async source host-node) and `DerivedParts` (every derived form, host-nodes
+  included). `new_node`, `source_node` and `derived_node` in `expand/create.rs` became generic over the
+  kind; `expand/hosts.rs` names it; the macro's output is unchanged.
+- **The record.** `Node<K, P: PartsOfKind>` holds `typed: Typed<K, P::Code<K>>` (the value and the code)
+  and `header: HeaderRecord<KindTail<P>>`. `HeaderRecord<T: ?Sized>` keeps the core every node has and ends
+  in `parts: T`; `Header` is `HeaderRecord<dyn HeaderTail>`, which `AnyNode::header()` returns, so its 252
+  call sites are as they were. `KindTail<P>` holds the parents' edges, the body's state and the async
+  block's part, each `PartPresent<…>` or the zero-sized `PartAbsent`, and last the scheduling lock,
+  `Mutex<SchedRecord<P::Run>>`. `SchedRecord<R: ?Sized>` ends in the run part; `Sched` is
+  `SchedRecord<dyn OptionalPart<RunSchedule>>`, so `lock_sched()` keeps its sites too. The engine's `Mutex`
+  takes an unsized value (`engine/sync.rs`), loom's too.
+- **Reaching a part.** `Header` gives `parent_edges()`, `parent_ids()`, `chain_root()`, `targets()`,
+  `sync_body()`, `block()`, `lock_parents()`, and for the boxed parts `creator()`, `lineage()`,
+  `holder()`, `hold_in()`, `is_undecided()`, `set_undecided()`, `key()`, `reads_given()`; `Sched` gives
+  `run_state()`, `run_state_mut()`, `run_slot()`, `handover()`, `has_entries()`, `creations_mut()` and
+  `body_run_state()`, which code that only a node with a body reaches (framing, seeding, a run's start and
+  end) uses. Each is constant per kind behind one vtable call; a plain source answers empty.
+- **Typed handles.** `TypedNodeRef<K>` is `Arc<dyn TypedNode<K>>`, upcast to `NodeRef`; `TypedNode<K>`
+  gives `value()` and `code()`. `commit`, `land_item`, `publish`, `publish_host` and `run_plain` became
+  functions of a header and a value cell, generic over the value type alone; the run future reaches a
+  runnable node's value and code through `AnyNode::typed_any()`, one `RunnableTyped<K>` both runnable kinds
+  share. Keyed reclaim's downcast (`expand/keyed.rs`, `typed`) tries the three kinds. A handle is still
+  48 bytes: `Place<K>` stays 24 with the fat pointer.
+- **Parts made when they arise.** `created: Option<Box<CreatedInRun>>` (`creator`, `lineage`, `held_by`,
+  `undecided`; 48 bytes), made for a node created in a run; `keyed: Option<Box<KeyedIdentity>>` (`key`,
+  `inputs`, `reads_given`, `value_type`; 80), made for a keyed node; `creations: Option<Box<CreatorState>>`
+  (`generation`, `keyed`, `holdover`, `root_lineage`, `gated`, `suppress_in`; 128), inside the scheduling
+  state, made at the first creation, gate or cut; `Sustainers::writers`, `Mutex<Option<Box<Vec<_>>>>` (16
+  bytes from 32), made when the first writer registers.
+- **What did not move.** The change streams' sender (16 bytes with its lock) and a trial's claim (one `Arc`
+  under each of two locks) are pointers already; the chain roots' `waves` (33 bytes) were not in the design.
+- **Locks.** Every field kept its lock or atomicity, so no TLA+ model's state changes; no `unsafe`.
 
-- **Bytes per kind** are the layout stage's heap table: ten kinds, each one node's bytes and allocations by
-  the line that asked. It does not depend on what the types are called.
-- **The record's allocation per kind** is that table's `new<Node<…>>` line in each kind's sites, whatever
-  the record's parts are. The class each falls in follows [the protocol's rule](../PROTOCOL.md#instrument).
-- **Type sizes:** the stage's type table finds `Node<u64>` and `Header` by name and may miss the new types;
-  the write-up gives the new core's and each part's size from `-Z print-type-sizes` (the layout stage's
-  probe crate under `target/profiling/work/layout/probe`, `cargo rustc -p lithia-core --lib --
-  -Zprint-type-sizes` with `RUSTC_BOOTSTRAP=1`), as supporting figures.
-- **Exactness:** the figures have no noise; run the layout stage twice on the final commit and quote both.
+| part | bytes | plain source | async source block | derived node |
+|---|---:|:-:|:-:|:-:|
+| the core (`HeaderRecord<dyn HeaderTail>`) | 248 | yes | yes | yes |
+| the scheduling lock and its core state (`SchedRecord<PartAbsent>`) | 8 + 136 | yes | yes | yes |
+| the value and the comparator (`Typed<K, ComparatorOnly<K>>`) | 56 | yes | | |
+| the value, the body and the comparator (`RunnableTyped<K>`) | 80 | | yes | yes |
+| the run state (`RunSchedule`) | 200 | | yes | yes |
+| the body's state (`BodyState`: `targets`, `sync_body`, `heavy`) | 24 | | yes | yes |
+| the async block (`AsyncBlock`: `block_run`, `lease`) | 24 | | yes | |
+| the parents' edges (`ParentEdges`) | 72 | | | yes |
+| **the record** (`Node<u64, P>`) | | **448** | **720** | **768** |
 
-## The baseline
+Sizes from `-Z print-type-sizes` in the layout stage's probe crate, without `test-util`, which adds 8 bytes
+to every kind (the core state's `trace`). From every kind's record, `keyed` (64 bytes), `value_type` (16),
+`creator` (16), `lineage` (8), `held_by` (24), the creator's six fields (128) and half of `writers` (16) left
+for boxes: 272 bytes for three pointers. A plain source's leaves out, beside them, the run state, the
+parents' edges, the body's state, the async block's part and the body's slot (24).
 
-From the survey of `2571147` ([profile/cloud](../survey/profile/cloud/report.md),
-[cloud-self](../survey/profile/cloud-self/diff.md)); `d9373ff` only renamed identifiers, so its sizes are
-the same ([README](../README.md#the-maintainers-decisions-2026-12-21)). The layout stage's run on `d9373ff`,
-which also measures the four kinds added at `24c1392`, is still to be taken, and the experiment's own
-`--against d9373ff` runs measure the base again in any case.
+The diff against the base: 37 files, 1 626 lines in, 896 out, in `crates/lithia` and
+`.github/scripts/mutations.py`; most of it in `engine/graph/{node,header,parts}.rs`, `engine/graph/sched/`,
+`engine/run/future.rs`, `expand/create.rs` and the protocol's sites of the run state
+(`engine/protocol/{lifecycle,propagate,link,after_unlock}.rs`), and 168 lines of tests.
 
-| kind | bytes | allocations | the record's allocation | served by glibc | served by mimalloc |
-|---|---:|---:|---:|---:|---:|
-| a source | 1 128 | 2 | 1 040 | 1 152 | 1 376 |
-| a derived node, run once | 1 384 | 7 | 1 040 | 1 488 | 1 640 |
-| the same, run again | 1 384 | 7 | 1 040 | 1 488 | 1 640 |
-| an effect held by support | 1 400 | 8 | 1 040 | 1 520 | 1 656 |
-| a host-node with two outputs | 1 664 | 11 | 1 040 | 1 824 | 1 928 |
-| a sub-graph of three fields | 4 872 | 15 | 4 × 1 040 | 5 072 | 5 872 |
-| a keyed source created in a run; a derived node created in a run; a finished async block; a writer | to be measured on `d9373ff` | | | | |
+**Tried and left:** none. **Deviations from the bundle:** A's three steps landed as one commit and were
+measured once, at the end: on a machine whose build lock other work held for most of the day, three
+measurements of intermediate records would have cost two more hours; each part's bytes are in the table
+above, from the same build. The keyed identity is boxed at creation rather than a type parameter, as
+pre-registered. Nothing else.
 
-Per node created and freed (allocations stage): `create` 13.0 allocations and 1 793 bytes, `hub-drop` 12.0
-and 1 941, `store-create` 11.3 and 1 861.
+## Results
 
-## Procedure (protocol step 6)
+From [profile/cloud](profile/cloud/diff.md) (`run.py --engine rc4/research/node-size/parts-per-kind
+--against d9373ff --stages layout,allocations,compile`, at `d5ca473`), and the layout stage again,
+[profile/cloud-again](profile/cloud-again/report.md), which gives every kind the same bytes, allocations
+and sites, to the byte. Served bytes follow [the round's rule](../PROTOCOL.md#instrument); the base's
+match the survey's.
 
-1. Branch `rc4/research/node-size/parts-per-kind` from `d9373ff`, in a working copy of its own.
-2. Pre-register: commit `research/node-size/parts-per-kind/README.md` on the branch with the hypothesis
-   above, the design chosen (A unless the reasons above say otherwise) and the guarantees, before changing
-   the engine.
-3. Change the engine and, where needed, the macro; never the instrument, `crates/bench`, `crates/compare` or
-   `crates/validation`. Commit at every step that stands.
-4. Run the checks above; measure after each of A's steps, from the hub's checkout.
-5. Write up and commit.
+| kind | bytes, base → branch | allocations | served by glibc | served by mimalloc |
+|---|---:|---:|---:|---:|
+| a source | 1 128 → 552 (−51%) | 2 → 2 | 1 152 → 576 | 1 376 → 608 |
+| a derived node, run once | 1 384 → 1 128 (−18%) | 7 → 7 | 1 488 → 1 232 | 1 640 → 1 256 |
+| the same, run again | 1 384 → 1 128 (−18%) | 7 → 7 | 1 488 → 1 232 | 1 640 → 1 256 |
+| an effect held by support | 1 400 → 1 144 (−18%) | 8 → 8 | 1 520 → 1 264 | 1 656 → 1 272 |
+| a host-node with two outputs | 1 664 → 1 408 (−15%) | 11 → 11 | 1 824 → 1 568 | 1 928 → 1 544 |
+| a sub-graph of three fields | 4 872 → 2 888 (−41%) | 15 → 15 | 5 072 → 3 088 | 5 872 → 3 184 |
+| a keyed source created in a run | 1 515 → 1 068 (−29%) | 5.1 → 7.1 | 1 569 → 1 153 | 1 801 → 1 161 |
+| a derived node created in a run | 1 608 → 1 400 (−13%) | 8 → 9 | 1 720 → 1 528 | 1 888 → 1 552 |
+| a finished async source block | 1 216 → 912 (−25%) | 3 → 3 | 1 248 → 944 | 1 472 → 960 |
+| an effect that writes a source | 1 480 → 1 224 (−17%) | 9 → 9 | 1 616 → 1 360 | 1 736 → 1 352 |
 
-Stop and report early if a step shows the hypothesis disproved (a plain source's record above 512 bytes
-after steps 1 and 2), or if a design proves unable to keep behaviour or the public API. What is found
-outside the experiment (a bug in the base, a new hypothesis) goes into the report, not the branch.
+The record's allocation, with the `Arc`'s counts:
 
-## Files
+| record | base | branch | glibc chunk | mimalloc class |
+|---|---:|---:|---:|---:|
+| a plain source (and a source host-node, a sub-graph's sources and its record) | 1 040 | 464 | 1 056 → 480, into the per-thread cache | 1 280 → 512 |
+| an async source block | 1 040 | 736 | 1 056 → 752, into the per-thread cache | 1 280 → 768 |
+| a derived node (effects, host-nodes, writers, nodes created in a run) | 1 040 | 784 | 1 056 → 800, into the per-thread cache | 1 280 → 896 |
 
-- **Owned:** `crates/lithia/src/**`, `crates/macro/**` and `crates/parsing/**` where the expansion must
-  change, the tests and models it rewrites or disables (`crates/test/**`, `docs/tla/**`,
-  `.github/scripts/mutations.py`, `.cargo/mutants.toml`), and `research/node-size/parts-per-kind/`.
-- **Not owned:** `research/profiling/` (the instrument), `crates/bench/`, `crates/compare/`,
-  `crates/validation/`, the spec and `CHANGELOG.md` (which follow at adoption), and every other folder of
-  the round.
+- Every kind keeps fewer bytes than at the base. A node created in a run makes one allocation more, its
+  `CreatedInRun` (48 bytes); a keyed source created in a run two, that and its `KeyedIdentity` (80); every
+  other kind the same number.
+- The handles, the entry, the release, the sub-node box and the stamp record keep their sizes; no type grew.
+- The stage's type table finds types by name, and the frozen suite's names miss the new records: its
+  `Header` row now matches tokio's task header (32 bytes), and `Node<u64>` and `Sched` find nothing. The
+  record's figures above come from the heap table's `new<Node<…>>` lines and from `-Z print-type-sizes`.
 
-## Shared resources
+## Guard variables
 
-- One build or measurement at a time on the machine, under its build lock (`flock`), with the suite's
-  `--lock` on its CPU lock, and a target directory of the experiment's own (`CARGO_TARGET_DIR`; the
-  suite builds under the checkout's `target/profiling`, which may point at it).
-- Two cores, shared: keep runs short, and delete large outputs once they are no longer needed.
+- **Allocations per iteration**, exact at 1 CPU: `create` 13 026 and 13 026 (13.0 a node), `create-writer`
+  the same, `store-create` 1 453 and 1 453, `hub-drop` 120 075 and 120 075 (12.0 a node), `mesh-create`
+  5 207 and 5 198, within the 0.3% its trial order moves it by. **Bytes per iteration:** `create`
+  1 795 119 → 1 538 545 (−14%, 1 793 → 1 537 a node), `store-create` 240 022 → 206 682 (−14%), `hub-drop`
+  19 408 872 → 16 848 296 (−13%), `mesh-create` 749 425 → 735 132 (−2%).
+- **`node!`'s compile time**, ms a unit, base → branch, the fastest of the stage's repeats, each engine
+  measured once: to check, source 1.46 → 1.56, derived 3.92 → 2.68, derived-4 4.58 → 4.51, options
+  4.45 → 3.33, async 6.19 → 5.07, generator 5.89 → 4.64, keyed 5.38 → 3.70, outputs 11.51 → 8.33, fields
+  7.97 → 8.22, source-host 10.14 → 7.43; to build in release, 1.83 → 2.20, 15.70 → 11.61, 38.66 → 23.48,
+  21.71 → 11.35, 24.40 → 19.21, 33.43 → 25.38, 27.16 → 18.33, 38.24 → 32.38, 22.26 → 17.67,
+  19.26 → 20.89. The base ran after the branch on a machine other work shares, and is slower in most forms
+  by more than the branch could change them; these say only that no form got markedly slower. The
+  expansion is the same, line for line.
+- **Code size:** lithia-bench's runner, `.text` 2 059 511 → 2 197 479 bytes (+6.7%), from the `AnyNode`
+  and `TypedNode` vtables and creation functions instantiated per value type and kind; the layout stage's
+  `hold` program, 1 167 246 → 1 182 398 (+1.3%).
+- **Instructions:** not measured; the trace stage is optional in this round.
 
-## The write-up
+## Checks
 
-In `research/node-size/parts-per-kind/README.md`, after the pre-registered part:
+- `check.py` on the measured engine (`d5ca473`, checked at `83b5c66`): every step passes: fmt, clippy (all
+  four), doc, test (703 passed, 0 failed, 2 ignored: the record-size test and the size printer),
+  features-off, tools, profiling, spec-refs, access, mutations, mypy. Its mutations step had found eleven
+  kept mutations stale at `0dd7bf6`, their lines moved; `d5ca473` rewrote them.
+- The validation cases (99), the compile-error tests and the edge tests (290) pass.
+- The public outline of lithia, lithia-macro and lithia-parsing (`outline.py show … --pub`, every folder)
+  is the base's in every `pub` item; it differs only in `impl` lines of crate-private traits for
+  crate-private types. `access.py --check` passes.
+- Kept mutations rewritten for the moved lines, each the same change: W4, P11, E2, E5, I7, N101 (edge
+  tests), K3, W6, W13, W19, W21 (loom tests). `mutations.py W4 P11 E2 E5 I7 N101`: each is still caught.
+  The loom ones wait for adoption, with `check.py full`.
+- Not run, as the bundle allows: `check.py full` (loom), `tlc.py --tier quick`, Miri.
+- **Disabled:** nothing. **Rewritten:** `engine/graph/sched/tests.rs` (a scheduling state with a run part
+  on its own, `Box<Sched>`; run state and creator state through their accessors), `engine/lifetime/support/
+  tests.rs` (the boxed writers and holder), `engine/run/future.rs`'s test (the body through `code()`), and
+  `engine/graph/node.rs`'s record-size tests, per kind. Three tests of a generation's members need a node
+  that keeps its creation part without a runtime: `expand/create.rs` makes one under `cfg(test)`
+  (`source_as_creation`, a thread-local flag).
 
-- **The change:** the record's structure as built: the core, each part, and which kinds have which; the
-  design chosen and any tried and left, with why; the diff against the base summarized by file.
-- **Results:** each kind's bytes and allocations against the base, and its record's allocation with the
-  glibc and mimalloc classes it falls in, quoting `profile/cloud/`; the new types' sizes; the layout
-  stage's second run.
-- **Guard variables:** allocations per node created, `node!`'s compile time and expansion size, and
-  instructions if the trace stage ran, each against the base.
-- **Checks:** what ran and passed; every test, model and kept mutation disabled or rewritten, by name.
-- **Conclusion:** a verdict (adopt, reject, combine, within noise, unsound, awaiting), and what it leaves
-  for hypotheses 2 and 6.
+## Conclusion
+
+**The hypothesis is disproved as pre-registered**, by 16 bytes: a plain derived node's record allocation is
+784 bytes, above the 768 the disproof names (mimalloc's 896-byte class, from 1 280). The other conditions
+hold: a plain source's allocation is 464 bytes (≤ 512; mimalloc's 512-byte class, not the 448 expected),
+and no kind keeps more bytes than at the base. Under glibc every record now goes through the per-thread
+cache (≤ 1 032 bytes), which none did.
+
+**Verdict: combine.** The structure does what the maintainer asked of it, a record per kind composed at
+compile time with absent parts taking no bytes, behaviour and the public API unchanged, and every kind 13-51%
+smaller, so it is the base the rest of the round builds on; its derived node reaches the 768-byte class only
+with 16 more bytes from another change. On top of it, the candidates, none measured:
+
+- hypothesis 2's `chain_root` as `Option<WeakNodeRef>` (now in `ParentEdges`, −8 for derived nodes); its
+  `value_type` half is done here, in the keyed identity;
+- the two creation boxes as one, made for a node created in a run or keyed (−8 in every record, one
+  allocation fewer for a keyed node created in a run);
+- the chain roots' waves (`waves`, `waves_floor`: 32 bytes in every record) boxed when a write first goes
+  unframed there: −24 in every kind, a plain source 424 (440 with its counts, mimalloc's 448-byte class) and
+  a derived node 744 (760, the 768-byte class); a source written unframed makes one allocation more;
+- hypothesis 6 (the parent lists, the effect's value) still applies as it was: the parent list, its ids and an
+  effect's `Arc<()>` are unchanged here.

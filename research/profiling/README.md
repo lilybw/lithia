@@ -38,7 +38,7 @@ Every case of lithia-bench's runner, built in release with line tables on the en
 | `allocations` | DHAT on one CPU | allocations and bytes by the lithia function and line that asked for them | Linux with valgrind |
 | `threads` | the process's rusage | CPU time in user code and in the kernel, thread switches | Linux, macOS |
 | `compile` | a probe crate of many copies of each form of `node!`, built with rustc's own timings | milliseconds to check and to build one invocation, split into expansion, type checking and borrow checking; the lines and bytes it expands to | anywhere |
-| `layout` | rustc's type sizes for lithia and a probe crate; the probe's `hold` program under DHAT | the size, alignment, padding and largest fields of the node record, its header, scheduling state, lifetime, entries, releases, stamp record and the handles; the bytes and allocations each kind of node keeps while it lives, by the line that asked | sizes anywhere, the heap on Linux with valgrind |
+| `layout` | rustc's type sizes for lithia and a probe crate; the probe's `hold` program under DHAT | the size, alignment, padding and largest fields of the node record, its header, scheduling state, lifetime, entries, releases, stamp record and the handles, and of a record composed per kind each kind's record, header, tail and parts; the bytes and allocations each kind of node keeps while it lives, by the line that asked | sizes anywhere, the heap on Linux with valgrind |
 
 Traced figures are one iteration's: each case runs at a short and a long fixed count and the difference
 is divided out, so set-up and tear-down cancel. `parallel` is only timed, its point being many cores.
