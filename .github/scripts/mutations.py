@@ -1578,7 +1578,7 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_keyed_node_with_equal_captures_a_crate_gives_other_masks_is_made_anew",
     ),
     Mutation(
-        "N110", "A duplicate key reported by the lookup and again as the fresh node joins its creator",
+        "N120", "A duplicate key reported by the lookup and again as the fresh node joins its creator",
         "crates/lithia/src/engine/protocol/reclaim.rs",
         "        if duplicate && found.is_some() {\n",
         "        if duplicate {\n",

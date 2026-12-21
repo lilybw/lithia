@@ -246,7 +246,7 @@ fn a_value_a_nodes_body_captures_drops_on_its_nodes_runtime() {
     let captured: Arc<DropsOn> = Arc::new(DropsOn(seen.clone()));
     let child: DerivedNode<u32> = rt_b.block_on(async {
         let child: DerivedNode<u32> = node!(|input| {
-            let _held: &Arc<DropsOn> = &captured;
+            let _held: &Arc<DropsOn> = captured;
             *input.get() + 1
         });
         lithia::flush().await;

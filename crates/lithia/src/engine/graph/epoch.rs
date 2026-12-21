@@ -410,9 +410,9 @@ mod tests {
 
     #[test]
     fn a_settle_hook_runs_once_its_epoch_has_no_open_entry_and_at_once_after() {
-        let ran: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
-        let hook = |ran: &Arc<std::sync::atomic::AtomicUsize>| -> SettleHook {
-            let ran: Arc<std::sync::atomic::AtomicUsize> = ran.clone();
+        let ran: Arc<AtomicUsize> = Arc::default();
+        let hook = |ran: &Arc<AtomicUsize>| -> SettleHook {
+            let ran: Arc<AtomicUsize> = ran.clone();
             Box::new(move || {
                 ran.fetch_add(1, Ordering::SeqCst);
             })

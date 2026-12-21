@@ -6,7 +6,7 @@
 pub(crate) mod context;
 pub(crate) mod diag;
 pub(crate) mod exec;
-#[cfg(test)]
+#[cfg(all(test, not(lithia_loom)))]
 pub(crate) mod fixtures;
 pub(crate) mod graph;
 pub(crate) mod lifetime;
