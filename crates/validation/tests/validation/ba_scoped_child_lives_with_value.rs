@@ -16,7 +16,7 @@ async fn case_ba_a_scoped_child_lives_as_long_as_the_value() {
     let tick: SourceNode<u32> = node!(0);
     let other: SourceNode<u32> = node!(0);
     let runs: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let holder: DerivedNode<Slot> = node!(|tick| {
         let _ = tick.get();
         Arc::new(Mutex::new(Some(
@@ -30,10 +30,10 @@ async fn case_ba_a_scoped_child_lives_as_long_as_the_value() {
     lithia::flush().await;
     other.set(1);
     lithia::flush().await;
-    assert_eq!((*runs.get(), lithia::test::live_nodes().await), (2, base + 2));
+    assert_eq!((*runs.get(), lithia::testing::live_nodes().await), (2, base + 2));
     let slot: Slot = (*holder.get()).clone();
     drop(slot.lock().unwrap().take());
-    assert_eq!(lithia::test::live_nodes().await, base + 1); // the value let go of it, so it is gone
+    assert_eq!(lithia::testing::live_nodes().await, base + 1); // the value let go of it, so it is gone
     other.set(2);
     lithia::flush().await;
     assert_eq!(*runs.get(), 2);

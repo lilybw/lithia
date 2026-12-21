@@ -39,7 +39,7 @@ async fn case_bi_a_superseded_run_hands_its_keyed_nodes_on() {
         made
     });
     lithia::flush().await;
-    lithia::test::settled(&list).await;
+    lithia::testing::settled(&list).await;
     assert_eq!(runs.load(Ordering::SeqCst), 2);
     // The run for three rows parks after creating row 3; a fourth row supersedes it.
     rows.set(vec![row(1, "a"), row(2, "b"), row(3, "c")]);
@@ -49,7 +49,7 @@ async fn case_bi_a_superseded_run_hands_its_keyed_nodes_on() {
     }
     rows.set(vec![row(1, "a"), row(2, "b"), row(3, "c"), row(4, "d")]);
     lithia::flush().await;
-    lithia::test::settled(&list).await;
+    lithia::testing::settled(&list).await;
     assert_eq!(texts(&list), ["a", "b", "c", "d"]);
     // Rows 1–3 were reclaimed through the superseded run with equal captures; only row 4 is new.
     assert_eq!(runs.load(Ordering::SeqCst), 4);

@@ -4,7 +4,7 @@
 //! How handles format: `Display` through the value, as `try_get` reads it, and `Debug` through the node
 //! (spec §3.3, §10.5).
 
-use lithia::{Accessor, DerivedNode, Ghosted, SourceNode, node};
+use lithia::{Accessor, DerivedNode, DisposedError, SourceNode, node};
 
 #[lithia::test]
 async fn each_handle_that_reads_displays_its_value() {
@@ -85,7 +85,7 @@ async fn a_ghost_that_fails_reads_displays_the_error_without_panicking() {
     lithia::dispose(&doubled);
     lithia::dispose(&count);
     lithia::dispose(&name);
-    let disposed: String = Ghosted.to_string();
+    let disposed: String = DisposedError.to_string();
     assert_eq!(disposed, "the node was disposed");
     assert_eq!(count.to_string(), disposed);
     assert_eq!(name.to_string(), disposed);

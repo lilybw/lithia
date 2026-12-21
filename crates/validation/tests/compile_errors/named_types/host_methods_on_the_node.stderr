@@ -101,6 +101,12 @@ error[E0599]: no method named `id` found for struct `lithia_types::Pos` in the c
 20 |     let _ = (pos.id(), pos.path());
    |                  ^^ method not found in `lithia_types::Pos`
    |
+  ::: $WORKSPACE/crates/lithia/src/api/handle/mod.rs
+   |
+   |     fn id(&self) -> NodeId {
+   |        -- the method is available for `lithia_types::Pos` here
+   |
+   = help: items from traits can only be used if the trait is in scope
 help: some of the expressions' fields have a method of the same name
    |
 20 |     let _ = (pos.name.id(), pos.path());
@@ -109,6 +115,10 @@ help: some of the expressions' fields have a method of the same name
    |                  +++++
 20 |     let _ = (pos.x.id(), pos.path());
    |                  ++
+help: trait `Identified` which provides `id` is implemented but not in scope; perhaps you want to import it
+   |
+ 6 + use lithia::Identified;
+   |
 
 error[E0599]: no method named `path` found for struct `lithia_types::Pos` in the current scope
   --> tests/compile_errors/named_types/host_methods_on_the_node.rs:20:28
@@ -156,6 +166,12 @@ error[E0599]: no method named `id` found for struct `lithia_types::PosSetter` in
 23 |     let _ = set.id();
    |                 ^^ method not found in `lithia_types::PosSetter`
    |
+  ::: $WORKSPACE/crates/lithia/src/api/handle/mod.rs
+   |
+   |     fn id(&self) -> NodeId {
+   |        -- the method is available for `lithia_types::PosSetter` here
+   |
+   = help: items from traits can only be used if the trait is in scope
 help: some of the expressions' fields have a method of the same name
    |
 23 |     let _ = set.name.id();
@@ -164,3 +180,7 @@ help: some of the expressions' fields have a method of the same name
    |                 +++++
 23 |     let _ = set.x.id();
    |                 ++
+help: trait `Identified` which provides `id` is implemented but not in scope; perhaps you want to import it
+   |
+ 6 + use lithia::Identified;
+   |

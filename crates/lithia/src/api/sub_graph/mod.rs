@@ -14,7 +14,7 @@ use crate::api::handle::changes::Changes;
 use crate::api::handle::node_of::{HasNode, NodeOf};
 use crate::api::handle::{Accessor, DerivedNode, Dispose, NodeHandle, Readable, Reflow, Setter, SourceNode, Writable};
 use crate::engine::graph::ids::NodeId;
-use crate::{Ghosted, NodeValue, Ref, Rejected};
+use crate::{DisposedError, NodeValue, Ref, SetError};
 
 /// A host-node's handle `N`, held by its `node`, and its sub-nodes `F`, a struct `node!` defines, reached by `Deref`.
 /// `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); rect.node.set(()); let w: &SourceNode<u32> = &rect.w;`
@@ -235,7 +235,7 @@ impl<N: Readable, F: SubNodes> Readable for SubGraph<N, F> {
         self.node.inner.get()
     }
 
-    fn try_get(&self) -> Result<Ref<N::Value>, Ghosted> {
+    fn try_get(&self) -> Result<Ref<N::Value>, DisposedError> {
         self.node.inner.try_get()
     }
 
@@ -300,7 +300,7 @@ impl<K: NodeValue, F: SubNodes> Writable for SubGraph<SourceNode<K>, F> {
     }
 
     #[track_caller]
-    fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
+    fn try_set(&self, value: K) -> Result<(), SetError<K>> {
         self.node.inner.try_set(value)
     }
 }
@@ -317,7 +317,7 @@ impl<K: NodeValue, F: Send + Sync> Writable for SubGraph<Setter<K>, F> {
     }
 
     #[track_caller]
-    fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
+    fn try_set(&self, value: K) -> Result<(), SetError<K>> {
         self.node.inner.try_set(value)
     }
 }

@@ -26,9 +26,9 @@ pub(crate) struct Detached {
 /// Takes the node off its scope's live count and its parents' subscriber lists, and ends the lease
 /// of the block that moved handles out, so they count before support is recomputed.
 pub(crate) fn detach(header: &Header) -> Detached {
+    #[cfg(feature = "test-util")]
     if header.lifetime.counted.swap(false, Ordering::SeqCst) {
-        let before: usize = header.scope.live.fetch_sub(1, Ordering::SeqCst);
-        debug_assert!(before > 0, "lithia: scope {} counted fewer live nodes than it holds", header.scope.id);
+        header.scope.node_freed();
     }
     let parents: Option<Parents> = header.parents.lock().take();
     if let Some(list) = parents.as_ref() {

@@ -9,17 +9,17 @@ use lithia_test::until;
 #[lithia::test]
 async fn case_aq_a_superseding_write_releases_the_blocks_creations() {
     let started: SourceNode<bool> = node!(false);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let block: SourceNode<u32> = node!(async {
         node!(1u32); // held by the block's run
         started.set(true);
         std::future::pending::<u32>().await
     });
     until(|| *started.get()).await;
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
     block.set(5); // stops the block
     lithia::flush().await;
-    assert_eq!((*block.get(), lithia::test::live_nodes().await), (5, base + 1));
+    assert_eq!((*block.get(), lithia::testing::live_nodes().await), (5, base + 1));
     drop(block);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }

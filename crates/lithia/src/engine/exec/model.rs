@@ -191,8 +191,9 @@ impl ModelScope {
     }
 
     /// Live nodes created in this scope: each node's lifecycle, as the model sees it.
+    #[cfg(feature = "test-util")]
     pub fn live(&self) -> usize {
-        self.0.live.load(std::sync::atomic::Ordering::SeqCst)
+        self.0.live()
     }
 
     /// Runs queued work on this thread until the scope has settled, like `flush()`.
@@ -252,7 +253,7 @@ pub fn quiet<N: Readable>(node: &N) -> bool {
 
 impl ModelScope {
     /// Runs queued work until the scope has settled and `node`'s subtree is quiet, like
-    /// `lithia::test::settled`: it also waits for suspended runs to end.
+    /// `lithia::testing::settled`: it also waits for suspended runs to end.
     pub fn settle<N: Readable>(&self, node: &N) {
         let mut spins: u32 = 0;
         loop {

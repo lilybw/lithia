@@ -59,11 +59,11 @@ async fn a_superseded_runs_emits_are_discarded() {
     });
     let seen: Arc<Mutex<Vec<u32>>> = Arc::default();
     let _reader: DerivedNode<()> = node!(|b.out| seen.lock().unwrap().push(*b.out.get()));
-    lithia::test::settled(&b.out).await;
+    lithia::testing::settled(&b.out).await;
     n.set(1); // this run waits on the gate
     lithia::flush().await;
     n.set(2); // and is superseded
-    lithia::test::settled(&b.out).await;
+    lithia::testing::settled(&b.out).await;
     gate.notify_waiters();
     lithia::flush().await;
     assert_eq!(*b.out.get(), 2);
@@ -440,7 +440,7 @@ async fn an_emit_replaces_a_write_made_before_its_poll_ended() {
         tokio::task::yield_now().await;
     }
     writer.join().unwrap();
-    lithia::test::settled(&fed.x).await;
+    lithia::testing::settled(&fed.x).await;
     assert_eq!(*fed.x.get(), 0, "the emit, committed after the write, is kept");
 }
 
@@ -460,7 +460,7 @@ async fn a_sub_graphs_accessor_and_setter_are_views_of_its_own_nodes() {
     set_x.set(10);
     set_z.set(6);
     lithia::flush().await;
-    lithia::test::settled(sum).await;
+    lithia::testing::settled(sum).await;
     assert_eq!((*x.get(), *sum.get(), *z.get()), (10, 12, 6));
     assert_eq!((*graph.x.get(), *graph.inner.z.get()), (10, 6), "the views reach the same nodes");
     assert_eq!(format!("{unsettable:?}"), "Unsettable");
@@ -473,7 +473,7 @@ async fn a_sub_graphs_accessor_and_setter_are_views_of_its_own_nodes() {
     let low: DerivedNode<u32> = split.accessor().low.clone();
     let no_low: Unsettable<u32> = split.setter().low;
     let _ = no_low;
-    lithia::test::settled(&low).await;
+    lithia::testing::settled(&low).await;
     assert_eq!(*low.get(), 7);
     // The setter view of a source host-node sets its host by its `node`, and reflows it, as the host's own setter does.
     let made = node!((a { init: 0u32 }) {
@@ -501,9 +501,9 @@ async fn typed_outputs_and_fields_hold_their_types_and_run_as_untyped_ones() {
     let w: &SourceNode<u64> = &rect.w;
     let area: &DerivedNode<u64> = &rect.area;
     let view: &Accessor<u64> = &rect.view;
-    lithia::test::settled(area).await;
-    lithia::test::settled(&split).await;
-    lithia::test::settled(&next.next).await;
+    lithia::testing::settled(area).await;
+    lithia::testing::settled(&split).await;
+    lithia::testing::settled(&next.next).await;
     assert_eq!((*low.get(), *high.get(), *area.get(), *next.next.get()), (2, 4, 6, 43));
     w.set(5);
     n.set(7);

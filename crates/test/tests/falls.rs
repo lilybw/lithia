@@ -80,7 +80,7 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
     let plain: SourceNode<u32> = node!(1);
     plain.set(2);
     lithia::flush().await;
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     assert!(reports(from).is_empty(), "{:?}", reports(from));
     drop(plain);
 
@@ -95,7 +95,7 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
     lithia::flush().await;
     let from: usize = mark();
     drop(hub);
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let fell: Vec<Report> = reports(from);
     assert!(sum(&fell, |r: &Report| r.falls) > WATCHERS, "{fell:?}");
     assert!(fell.iter().all(|r: &Report| r.falls > 0 || r.rises > 0), "an empty report: {fell:?}");
@@ -111,10 +111,10 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
     });
     lithia::flush().await;
     drop((d, w));
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let from: usize = mark();
     drop(x);
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let cycle: Vec<Report> = reports(from);
     assert!(sum(&cycle, |r: &Report| r.candidates) > 0, "{cycle:?}");
     assert_eq!(trials(from), vec![(1, 3, 3, false)], "one trial claims the cycle and lets all of it go");
@@ -129,13 +129,13 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
     });
     lithia::flush().await;
     drop(w);
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let from: usize = mark();
     drop(x);
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     assert_eq!(trials(from), vec![(1, 2, 0, false)], "an anchored node keeps what it reaches");
     drop(d);
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
 
     // A temporary anchor on a supported node rises from zero, and its walk visits what is below.
     let s: SourceNode<u32> = node!(0);
@@ -184,11 +184,11 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
     .scoped();
     lithia::flush().await;
     drop((r0, r1, d, p));
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let from: usize = mark();
     go.set(1);
     lithia::flush().await;
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let back: Vec<Report> = reports(from);
     // Two passes over the node and the two nodes it brought back, the second finding nothing to cross.
     assert_eq!(rises(&back), (1, 6, 6), "{back:?}");
@@ -211,11 +211,11 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
     .scoped();
     lithia::flush().await;
     drop((join, d, p));
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let from: usize = mark();
     go.set(1);
     lithia::flush().await;
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let back: Vec<Report> = reports(from);
     assert_eq!(rises(&back), (1, 1, 1), "{back:?}");
     drop((w, go, other));

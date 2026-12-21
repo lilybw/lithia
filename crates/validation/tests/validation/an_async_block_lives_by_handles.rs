@@ -16,12 +16,12 @@ use crate::common::{FIRST_RUN, bump};
 async fn case_an_a_discarded_async_block_never_runs() {
     let _ = lithia_test::events(); // collect from the start
     let ran: SourceNode<bool> = node!(false);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let line: u32 = line!() + 1;
     node!(async { ran.set(true) });
     lithia::flush().await;
     assert!(!*ran.get());
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
     assert!(lithia_test::warned(file!(), FIRST_RUN, line, Duration::from_secs(2)).await);
 }
 
@@ -44,7 +44,7 @@ async fn case_an_an_aborted_async_block_warns() {
 #[lithia::test]
 async fn case_an_a_bound_feeder_keeps_the_watcher_alive() {
     let seen: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let t: SourceNode<u32> = node!(0);
     node!(|t| seen.set(*t.get()));
     let (tx, mut rx): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
@@ -55,11 +55,11 @@ async fn case_an_a_bound_feeder_keeps_the_watcher_alive() {
     }); // takes the only handle to `t`
     tx.send(5).unwrap();
     until(|| *seen.get() == 5).await;
-    assert_eq!(lithia::test::live_nodes().await, base + 3);
+    assert_eq!(lithia::testing::live_nodes().await, base + 3);
     tx.send(6).unwrap();
     until(|| *seen.get() == 6).await;
     drop(feeder);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 // `node!(async |cfg| loop { … })` runs while `cfg` is held and restarts when it changes.
@@ -68,7 +68,7 @@ async fn case_an_a_loop_takes_the_state_it_serves_as_a_parent() {
     let _ = lithia_test::events(); // collect from the start
     let ticks: SourceNode<u32> = node!(0);
     let starts: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let cfg: SourceNode<u64> = node!(1);
     let line: u32 = line!() + 1;
     node!(async |cfg| {
@@ -81,9 +81,9 @@ async fn case_an_a_loop_takes_the_state_it_serves_as_a_parent() {
     until(|| *ticks.get() >= 2).await; // polled a second time
     cfg.set(2);
     until(|| *starts.get() == 2 && *ticks.get() >= 4).await; // restarted on the change
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
     drop(cfg);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
     let stopped: u32 = *ticks.get();
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert_eq!(*ticks.get(), stopped);

@@ -1327,6 +1327,27 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_keyed_node_a_crate_gives_other_masks_is_made_anew",
     ),
     Mutation(
+        "A1", "A reader counted as it is taken, so `node.state().get()` anchors its node and lets it go for nothing "
+        "(spec §3.4)", "crates/lithia/src/api/handle/readers.rs",
+        "                $ty { watch: Watch::lazy(handle, $part), stream: None }\n",
+        "                $ty { watch: Watch::new(&handle, $part), stream: None }\n",
+        "lib", "a_reader_read_at_once_counts_nothing_and_one_kept_counts_as_an_outside_handle",
+    ),
+    Mutation(
+        "A2", "A reader polled without counting, so a stream kept past its node's handles anchors nothing (spec §3.4)",
+        "crates/lithia/src/api/handle/readers.rs",
+        "                let this: &mut $ty = self.get_mut();\n                this.watch.keep();\n",
+        "                let this: &mut $ty = self.get_mut();\n",
+        "lib", "a_reader_read_at_once_counts_nothing_and_one_kept_counts_as_an_outside_handle",
+    ),
+    Mutation(
+        "A3", "The trace of a run's writes pruned at every write, so a run writing many nodes is quadratic (spec §11.3)",
+        "crates/lithia/src/testing/trace.rs",
+        "    if lists.wrote.len() >= 2 * lists.wrote_floor.max(8) {\n",
+        "    if !lists.wrote.is_empty() {\n",
+        "lib-util", "a_run_writing_many_nodes_looks_at_each_a_few_times",
+    ),
+    Mutation(
         "T1", "`#[lithia::main]`'s body run as a plain future, so the entry task's writes are batched one by one",
         "crates/macro/src/attrs.rs",
         "        Entry::Main => quote_spanned!(span=> ::lithia::__private::entry(async move #body).await),\n",
@@ -1486,6 +1507,7 @@ SUITES: dict[str, list[str]] = {
     "deep_chain": ["-p", "lithia-test", "--test", "deep_chain"],
     "loom": ["-p", "lithia-test", "--test", "loom", "--release"],
     "lib": ["-p", "lithia-core", "--lib"],
+    "lib-util": ["-p", "lithia-core", "--lib", "--features", "test-util"],
     "validation": ["-p", "lithia-validation", "--test", "validation"],
     "compile": ["-p", "lithia-validation", "--test", "compile"],
     "macro": ["-p", "lithia-macro", "--lib"],

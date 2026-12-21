@@ -7,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::api::task::TaskFuture;
+use crate::api::task::Task;
 use crate::engine::diag;
 use crate::engine::graph::epoch::Epochs;
 use crate::engine::graph::scope::{Scope, ScopeToken};
@@ -50,7 +50,7 @@ pub(crate) fn fire_deferred(deferred: Deferred) {
     let future = async move {
         // Returned once the function's writes are delivered, or when the task is dropped unrun.
         let _token: ScopeToken = token;
-        TaskFuture::new(task_scope, async move { run_deferred(f) }).await;
+        Task::new(task_scope, async move { run_deferred(f) }).await;
     };
     crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::Orphan::DeferThread);
 }

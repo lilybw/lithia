@@ -16,11 +16,11 @@ async fn case_o_yield_nothing() {
         },
         { init: 1 },
     );
-    lithia::test::settled(&last).await;
+    lithia::testing::settled(&last).await;
     assert_eq!(*last.get(), 7);
 
     on.set(false); // this run yields nothing
-    lithia::test::settled(&last).await;
+    lithia::testing::settled(&last).await;
     assert_eq!(*last.get(), 7); // the latest item stays
     assert!(last.node.state().get() == State::Ready);
 }

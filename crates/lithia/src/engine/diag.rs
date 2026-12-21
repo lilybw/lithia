@@ -235,7 +235,7 @@ pub(crate) fn key_outside_run(site: &Site) {
     emit(|| tracing::debug!(site = %site, "lithia: `key` has no effect outside a body; the node is created as usual"));
 }
 
-pub(crate) fn ghost_read(site: &Site, disposed: crate::disposed::Disposal) {
+pub(crate) fn ghost_read(site: &Site, disposed: crate::disposed::Disposed) {
     emit(|| tracing::debug!(site = %site, disposed = ?disposed, "lithia: read of a disposed node"));
 }
 

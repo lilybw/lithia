@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Runs lithia-bench's cases on Solid 2.0 and writes its results as lithia-compare writes the Rust
-// libraries': `node src/main.ts [--out DIR] [--only LIB] [--case NAME] [--fixed N]`, to DIR/solid/<os>.json.
+// libraries': `node src/main.ts [--out DIR] [--only LIB] [--case NAME] [--fixed N]`, to DIR/solid/<os>.json;
+// `--check` reads the cases and checks this runner knows each of them, running none.
 // Each case and series point runs in a fresh Node process, so V8's type feedback and heap from one
 // case never shape the next one's code or collections.
 
@@ -22,7 +23,7 @@ import { build } from "./solid.ts";
 import { selfTest } from "./u64.ts";
 
 const ROOT: string = fileURLToPath(new URL("../../../../", import.meta.url));
-const USAGE: string = "usage: node src/main.ts [--out DIR] [--only LIB] [--case NAME] [--fixed N]";
+const USAGE: string = "usage: node src/main.ts [--out DIR] [--only LIB] [--case NAME] [--fixed N] | --check";
 const NAME: string = "solid";
 const PACKAGE: string = "@solidjs/signals";
 const API: string =
@@ -345,8 +346,23 @@ function version(): string {
     return found;
 }
 
+/** Checks that this runner knows every case and series point lithia-bench has, and its own arithmetic. */
+function check(bench: Bench): void {
+    selfTest();
+    bench.cases.forEach((c: Case): void => {
+        expected(c.name, bench.sizes)(1);
+    });
+    bench.series.forEach((s: Series): void => {
+        s.points.forEach((p: Point): void => {
+            expectedPoint(s.name, p)(1);
+        });
+    });
+    const points: number = bench.series.reduce((n: number, s: Series): number => n + s.points.length, 0);
+    console.log(`solid: ${bench.cases.length} cases and ${points} series points known`);
+}
+
 function main(args: readonly string[]): void {
-    const known: Set<string> = new Set<string>(["--out", "--only", "--case", "--fixed", "--one"]);
+    const known: Set<string> = new Set<string>(["--out", "--only", "--case", "--fixed", "--one", "--check"]);
     const unknown: string | undefined = args.find((a: string): boolean => a.startsWith("--") && !known.has(a));
     if (unknown !== undefined) {
         throw new Error(`unknown option ${unknown}\n${USAGE}`);
@@ -357,6 +373,10 @@ function main(args: readonly string[]): void {
         throw new Error("--fixed takes a number");
     }
     const bench: Bench = read();
+    if (args.includes("--check")) {
+        check(bench);
+        return;
+    }
     const at: number = args.indexOf("--one");
     if (at >= 0) {
         one(bench, args.slice(at + 1), fixed);

@@ -57,37 +57,45 @@ impl std::error::Error for Failure {
 
 /// Error returned by the `try_` operations on a node freed by `lithia::dispose`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Ghosted;
+pub struct DisposedError;
 
-impl fmt::Display for Ghosted {
+impl fmt::Display for DisposedError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("the node was disposed")
     }
 }
 
-impl std::error::Error for Ghosted {}
+impl std::error::Error for DisposedError {}
 
 /// Error returned by `try_set` on a node freed by `lithia::dispose`, holding the value it was not given.
-/// `if let Err(lithia::Rejected(order)) = queue.try_set(order) { retry.push(order); }`
+/// `if let Err(lithia::SetError(order)) = queue.try_set(order) { retry.push(order); }`
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Rejected<K>(pub K);
+pub struct SetError<K>(pub K);
 
-impl<K> fmt::Debug for Rejected<K> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Rejected { .. }")
+impl<K> SetError<K> {
+    /// The value that was not written.
+    /// `if let Err(order) = queue.try_set(order).map_err(SetError::into_inner) { retry.push(order); }`
+    pub fn into_inner(self) -> K {
+        self.0
     }
 }
 
-impl<K> fmt::Display for Rejected<K> {
+impl<K> fmt::Debug for SetError<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SetError { .. }")
+    }
+}
+
+impl<K> fmt::Display for SetError<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("the node was disposed, so the value was not written")
     }
 }
 
-impl<K> std::error::Error for Rejected<K> {}
+impl<K> std::error::Error for SetError<K> {}
 
-impl<K> From<Rejected<K>> for Ghosted {
-    fn from(_: Rejected<K>) -> Ghosted {
-        Ghosted
+impl<K> From<SetError<K>> for DisposedError {
+    fn from(_: SetError<K>) -> DisposedError {
+        DisposedError
     }
 }

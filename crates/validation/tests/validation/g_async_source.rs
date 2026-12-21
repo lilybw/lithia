@@ -18,7 +18,7 @@ async fn case_g_async_source() {
     );
     assert!(user.node.state().get() == State::Pending);
     assert_eq!(user.get().as_str(), "guest"); // initial value while pending
-    lithia::test::settled(&user).await;
+    lithia::testing::settled(&user).await;
     assert_eq!(user.get().as_str(), "loaded");
 
     let slow: SourceNode<u32> = node!(async {
@@ -26,6 +26,6 @@ async fn case_g_async_source() {
         1
     });
     slow.set(2); // supersedes the pending block, which is aborted
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     assert_eq!(*slow.get(), 2);
 }

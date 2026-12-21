@@ -47,16 +47,16 @@ async fn case_at_per_request_memos() {
     let _ = lithia_test::events(); // collect from the start
     let metrics: SourceNode<u32> = node!(0);
     let hits: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let rates: SourceNode<f64> = node!(1.5);
     let line: u32 = per_request(&rates, &hits);
     lithia::flush().await;
     assert!(lithia_test::warned(file!(), UNREAD, line, Duration::from_secs(2)).await);
     rates.set(2.0);
     lithia::flush().await;
-    assert_eq!((hits.load(Ordering::SeqCst), lithia::test::live_nodes().await), (2, base + 2)); // still running
+    assert_eq!((hits.load(Ordering::SeqCst), lithia::testing::live_nodes().await), (2, base + 2)); // still running
     lithia::dispose(&rates);
-    assert_eq!(lithia::test::live_nodes().await, base); // freed with the state it ran on
+    assert_eq!(lithia::testing::live_nodes().await, base); // freed with the state it ran on
 
     // A memo that also writes, in Case T's shape, does not warn.
     let x: SourceNode<i32> = node!(0);
@@ -77,9 +77,9 @@ async fn case_at_per_request_memos() {
 
     // Scoped, the memo and what hangs off it go with the handler.
     let rates: SourceNode<f64> = node!(2.0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     assert_eq!(handler(&rates, &metrics, false).await, 6.0);
-    assert_eq!((*metrics.get(), lithia::test::live_nodes().await), (1, base));
+    assert_eq!((*metrics.get(), lithia::testing::live_nodes().await), (1, base));
     rates.set(3.0);
     lithia::flush().await;
     assert_eq!(*metrics.get(), 1);

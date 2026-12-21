@@ -24,7 +24,7 @@ async fn rapid_input_supersedes_async_runs_and_settles_on_the_last() {
         input.set(value);
         lithia::flush().await;
     }
-    lithia::test::settled(&input).await;
+    lithia::testing::settled(&input).await;
     assert_eq!(*slow.get(), 40);
     assert!(*completed.get() < 21, "superseded runs were aborted: {}", *completed.get());
 }
@@ -67,7 +67,7 @@ async fn an_async_source_generator_feeds_items() {
     });
     let seen: SourceNode<u32> = node!(0);
     let _sum: DerivedNode<()> = node!(|counter| seen.update(|total: &u32| total.max(&*counter.get()).to_owned()));
-    lithia::test::settled(&counter).await;
+    lithia::testing::settled(&counter).await;
     assert_eq!(*counter.get(), 5);
     assert_eq!(*seen.get(), 5);
     assert!(counter.node.state().get() == State::Ready);
@@ -85,7 +85,7 @@ async fn a_stream_becomes_a_node_through_a_move_block() {
         tx.send(x).await.unwrap();
     }
     drop(tx);
-    lithia::test::settled(&latest).await;
+    lithia::testing::settled(&latest).await;
     assert_eq!(*latest.get(), 4);
 }
 
@@ -150,10 +150,10 @@ async fn settled_follows_a_write_along_an_edge() {
         tokio::time::sleep(Duration::from_millis(30)).await;
         value
     });
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     input.set(5);
     // `slow` is downstream of a node the writer writes, not of `input`.
-    lithia::test::settled(&input).await;
+    lithia::testing::settled(&input).await;
     assert_eq!(*slow.get(), 5);
 }
 
@@ -172,10 +172,10 @@ async fn settled_follows_a_write_through_a_handle_read_from_a_value() {
         tokio::time::sleep(Duration::from_millis(30)).await;
         value
     });
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     input.set(5);
     // The writer has no edge to `mirror`: its run noted the write.
-    lithia::test::settled(&input).await;
+    lithia::testing::settled(&input).await;
     assert_eq!(*slow.get(), 5);
 }
 
@@ -198,7 +198,7 @@ async fn an_async_node_makes_progress_under_fast_input() {
     // while input keeps outpacing the body.
     published.dedup();
     assert!(published.len() > 2, "{published:?}");
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     assert_eq!(*slow.get(), 40);
 }
 
@@ -255,7 +255,7 @@ async fn a_generators_return_type_is_the_type_of_its_items() {
         yield 7;
         yield u64::from(*n.get());
     });
-    lithia::test::settled(&n).await;
+    lithia::testing::settled(&n).await;
     assert_eq!(std::any::type_name_of_val(&*items.get()), "u64");
 }
 
@@ -271,9 +271,9 @@ async fn a_failure_after_the_first_suspension_reaches_strict_children() {
     let strict: DerivedNode<i32> = node!(|slow| *slow.get() + 1, { resilience: NONE });
     let partial: DerivedNode<i32> = node!(|slow, strict| *slow.get() + *strict.get(), { resilience: PARTIAL });
     let lenient: DerivedNode<i32> = node!(|slow| *slow.get() + 2);
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     input.set(0);
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     lithia::flush().await;
     assert!(slow.node.state().get() == State::Failed);
     assert!(strict.node.state().get() == State::Failed, "the late failure reached the strict child");
@@ -281,7 +281,7 @@ async fn a_failure_after_the_first_suspension_reaches_strict_children() {
     assert!(lenient.node.state().get() == State::Ready);
 
     input.set(2);
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     lithia::flush().await;
     assert_eq!((*strict.get(), *partial.get()), (3, 5));
     assert!(strict.node.state().get() == State::Ready);
@@ -297,9 +297,9 @@ async fn a_generator_failing_after_an_item_fails_its_strict_children() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     });
     let strict: DerivedNode<u32> = node!(|items| *items.get() + 1, { resilience: NONE });
-    lithia::test::settled(&items).await;
+    lithia::testing::settled(&items).await;
     input.set(0);
-    lithia::test::settled(&items).await;
+    lithia::testing::settled(&items).await;
     lithia::flush().await;
     assert!(items.node.state().get() == State::Failed);
     assert!(strict.node.state().get() == State::Failed);

@@ -5,81 +5,192 @@
 //! state, error, site, identity and own value (spec §3.3, §3.4, §3.7).
 
 use std::fmt;
+use std::marker::PhantomData;
 
 use crate::api::handle::readers::{ErrorReader, StateReader};
-use crate::api::handle::{Accessor, DerivedNode, Readable, SourceNode, Writable};
+use crate::api::handle::{
+    DerivedNode, Dispose, Identified, NodeHandle, Observable, Readable, Reflow, SourceNode, Writable, sealed, set_at,
+    try_set_at,
+};
 use crate::api::sub_graph::Generated;
+use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::place::Place;
-use crate::engine::lifetime::handles::HandleCount;
-use crate::expand::keyed::HandleId;
-use crate::{Changes, Ghosted, NodeValue, Ref, Rejected, Site};
+use crate::engine::lifetime::handles::{HandleCount, take_moved};
+use crate::{Changes, DisposedError, NodeValue, Ref, SetError, Site};
 
-/// The node a handle of type `T` stands for, its reserved sub-node `node`: a host-node's for a sub-graph.
-/// `let count: SourceNode<u32> = node!(3); assert_eq!(count.node.state().get(), State::Ready);`
+#[doc = include_str!("../../../docs/node_of.md")]
 pub struct NodeOf<T: HasNode> {
     pub(crate) inner: T::Inner,
 }
 
-/// What a handle's `node` holds: a node's handle its own place and count, any other its host-node's handle.
+/// What a handle's `node` holds: a node's own handle its place and count, any other its host-node's handle.
 #[doc(hidden)]
 pub trait HasNode {
     /// What `NodeOf<Self>` holds.
     type Inner;
 }
 
-/// A node's handle's own state: where the value lives, and how the handle counts (spec §4.2, §10.1).
+/// A node's own handle, whose `node` holds a `Leaf`: a `SourceNode`, a `DerivedNode` or an `Accessor`.
 #[doc(hidden)]
-pub struct Leaf<K: NodeValue> {
-    pub(crate) place: Place<K>,
-    pub(crate) internal: HandleCount,
+pub trait LeafKind {
+    /// The node's value type.
+    type Value: NodeValue;
+    /// Whether the handle writes, which a capture records (spec §4.2).
+    const WRITES: bool;
 }
 
-impl<K: NodeValue> Leaf<K> {
-    pub(crate) fn new(place: Place<K>, internal: HandleCount) -> Leaf<K> {
-        Leaf { place, internal }
+/// What a node's own handle holds in its `node`: where the value lives, and how the handle counts (spec §4.2,
+/// §10.1); its capabilities are its handle's, `H`.
+#[doc(hidden)]
+pub struct Leaf<H: LeafKind> {
+    pub(crate) place: Place<H::Value>,
+    pub(crate) internal: HandleCount,
+    handle: PhantomData<fn() -> H>,
+}
+
+impl<H: LeafKind> Leaf<H> {
+    pub(crate) fn new(place: Place<H::Value>, internal: HandleCount) -> Leaf<H> {
+        Leaf { place, internal, handle: PhantomData }
+    }
+
+    /// Whether a handle of this kind anchors the node at `place`: all but an `Accessor` to a plain source node.
+    pub(crate) fn anchoring(place: &Place<H::Value>) -> bool {
+        H::WRITES || place.header().kind != Kind::Source
     }
 }
 
-/// A host-node's handle whose node a sub-graph's `node` scopes: a `SourceNode` or a `DerivedNode` (spec §10.2).
+/// A host-node's handle whose node a `node` scopes: a `SourceNode` or a `DerivedNode` (spec §10.2).
 #[doc(hidden)]
 pub trait ScopeByHandles {
     /// Marks the node to live by its handles alone.
     fn __lithia_scope(&self);
 }
 
-/// A host-node's handle whose value a sub-graph's `node` updates in place: a `SourceNode` (spec §3.3).
+/// A host-node's handle whose value a `node` updates in place: a `SourceNode` (spec §3.3).
 #[doc(hidden)]
 pub trait Update: Writable {
-    /// Replaces the value with `f` of the current one, or returns `Err(Ghosted)`.
-    fn __lithia_try_update(&self, f: impl FnOnce(&Self::Value) -> Self::Value) -> Result<(), Ghosted>;
+    /// Replaces the value with `f` of the current one, or returns `Err(DisposedError)`.
+    fn __lithia_try_update(&self, f: impl FnOnce(&Self::Value) -> Self::Value) -> Result<(), DisposedError>;
     /// Panics as a write to a ghost does.
     fn __lithia_ghost_write(&self) -> !;
 }
 
-impl<K: NodeValue> ScopeByHandles for SourceNode<K> {
-    fn __lithia_scope(&self) {
-        crate::engine::lifetime::support::edges::scope(&self.place().erased());
+impl<H: LeafKind> sealed::Sealed for Leaf<H> {}
+
+// A node's own `node` reads as its handle does, and is what the handle's own methods read (spec §3.3).
+impl<H: LeafKind> Readable for Leaf<H> {
+    type Value = H::Value;
+
+    #[track_caller]
+    fn get(&self) -> Ref<H::Value> {
+        self.place.read_or_panic()
+    }
+
+    fn try_get(&self) -> Result<Ref<H::Value>, DisposedError> {
+        self.place.read()
+    }
+
+    fn changes(&self) -> Changes<H::Value> {
+        self.place.changes()
+    }
+
+    #[track_caller]
+    fn with<R>(&self, f: impl FnOnce(&H::Value) -> R) -> R {
+        self.place.read_with(f)
+    }
+
+    fn __lithia_node(&self) -> NodeHandle {
+        self.place.handle()
+    }
+
+    fn __lithia_move_dep(&self, read_only: bool) {
+        let anchoring: bool = Leaf::<H>::anchoring(&self.place);
+        if read_only {
+            crate::expand::capture::read_only(|| take_moved(&self.place, &self.internal, H::WRITES, anchoring))
+        } else {
+            take_moved(&self.place, &self.internal, H::WRITES, anchoring)
+        }
+    }
+
+    fn __lithia_site(&self) -> &'static Site {
+        self.place.header().site
     }
 }
 
-impl<K: NodeValue> ScopeByHandles for DerivedNode<K> {
-    fn __lithia_scope(&self) {
-        crate::engine::lifetime::support::edges::scope(&self.place().erased());
+impl<H: LeafKind> Identified for Leaf<H> {
+    fn __lithia_node_id(&self) -> NodeId {
+        self.place.id()
+    }
+}
+
+impl<K: NodeValue> Writable for Leaf<SourceNode<K>> {
+    type Value = K;
+
+    #[track_caller]
+    fn set(&self, value: K) {
+        set_at(&self.place, value)
+    }
+
+    #[track_caller]
+    fn try_set(&self, value: K) -> Result<(), SetError<K>> {
+        try_set_at(&self.place, value)
+    }
+}
+
+impl<K: NodeValue> Update for Leaf<SourceNode<K>> {
+    #[track_caller]
+    fn __lithia_try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
+        self.place.write(true, f)
+    }
+
+    #[track_caller]
+    fn __lithia_ghost_write(&self) -> ! {
+        self.place.ghost_write_panic()
     }
 }
 
 impl<K: NodeValue> Update for SourceNode<K> {
     #[track_caller]
-    fn __lithia_try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), Ghosted> {
-        self.place().write(true, f)
+    fn __lithia_try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
+        self.node.inner.__lithia_try_update(f)
     }
 
     #[track_caller]
     fn __lithia_ghost_write(&self) -> ! {
-        self.place().ghost_write_panic()
+        self.node.inner.__lithia_ghost_write()
     }
 }
+
+macro_rules! node_capabilities {
+    ($($ty:ident),+) => {$(
+        impl<K: NodeValue> Reflow for Leaf<$ty<K>> {
+            fn __lithia_reflow_node(&self) -> NodeHandle {
+                self.place.handle()
+            }
+        }
+
+        impl<K: NodeValue> Dispose for Leaf<$ty<K>> {
+            fn __lithia_dispose_node(&self) -> NodeHandle {
+                self.place.handle()
+            }
+        }
+
+        impl<K: NodeValue> ScopeByHandles for Leaf<$ty<K>> {
+            fn __lithia_scope(&self) {
+                crate::engine::lifetime::support::edges::scope(&self.place.erased());
+            }
+        }
+
+        impl<K: NodeValue> ScopeByHandles for $ty<K> {
+            fn __lithia_scope(&self) {
+                self.node.inner.__lithia_scope();
+            }
+        }
+    )+};
+}
+
+node_capabilities!(SourceNode, DerivedNode);
 
 impl<T: HasNode> NodeOf<T> {
     /// The `node` of a handle that holds `inner`; only lithia's expansions build one.
@@ -97,7 +208,7 @@ impl<T: HasNode> NodeOf<T> {
 
 // What the crate's own tests reach of a handle's node.
 #[cfg(test)]
-impl<K: NodeValue, T: HasNode<Inner = Leaf<K>>> NodeOf<T> {
+impl<T: HasNode<Inner = Leaf<T>> + LeafKind> NodeOf<T> {
     /// The header of the node that schedules it: the node, or an output's host-node.
     pub(crate) fn header(&self) -> &crate::engine::graph::header::Header {
         self.inner.place.header()
@@ -109,7 +220,7 @@ impl<K: NodeValue, T: HasNode<Inner = Leaf<K>>> NodeOf<T> {
     }
 
     /// The node itself, for a handle to a node's own value.
-    pub(crate) fn typed(&self) -> Option<&crate::engine::graph::node::TypedNodeRef<K>> {
+    pub(crate) fn typed(&self) -> Option<&crate::engine::graph::node::TypedNodeRef<T::Value>> {
         self.inner.place.typed()
     }
 }
@@ -121,264 +232,163 @@ fn modified<K: Clone>(old: &K, f: impl FnOnce(&mut K)) -> K {
     copy
 }
 
-// A node's own handle's `node` is the node itself, which the handle's own methods also reach (spec §3.3).
-macro_rules! leaf_reads {
-    ($($ty:ident),+) => {$(
-        impl<K: NodeValue> NodeOf<$ty<K>> {
-            /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
-            /// `node!(|count.node.state() as state| *state.get() == State::Pending)`
-            #[must_use = "a reader dropped at once anchors and lets go of the node for nothing"]
-            pub fn state(&self) -> StateReader {
-                StateReader::of(&self.inner.place.handle())
-            }
-
-            /// The node's error, its latest failure until its next success, as a reader as `state()` gives.
-            /// `if let Some(failure) = &*count.node.error().get() { eprintln!("{failure}"); }`
-            #[must_use = "a reader dropped at once anchors and lets go of the node for nothing"]
-            pub fn error(&self) -> ErrorReader {
-                ErrorReader::of(&self.inner.place.handle())
-            }
-
-            /// Where the node was created, with its name and node path; an output's is its host-node's (spec §4.3).
-            /// `eprintln!("made at {}", count.node.site());`
-            pub fn site(&self) -> &'static Site {
-                self.inner.place.header().site
-            }
-
-            /// The node's identity, as its handle's `id()` gives it; an output has its own (spec §5.1).
-            /// `assert_eq!(count.node.id(), count.id());`
-            pub fn id(&self) -> NodeId {
-                self.inner.place.id()
-            }
-
-            /// The node's current value. Panics if it is a ghost under `disposed: FAIL`.
-            #[track_caller]
-            pub fn get(&self) -> Ref<K> {
-                self.inner.place.read_or_panic()
-            }
-
-            /// The node's current value, or `Err(Ghosted)` where `get` would panic.
-            #[must_use = "a read has no effect; use the value or drop the call"]
-            pub fn try_get(&self) -> Result<Ref<K>, Ghosted> {
-                self.inner.place.read()
-            }
-
-            /// Calls `f` with the current value, borrowed; `f` may not write nodes. Panics like `get`.
-            /// `let label: String = name.node.with(|name: &String| name.to_uppercase());`
-            #[track_caller]
-            pub fn with<R>(&self, f: impl FnOnce(&K) -> R) -> R {
-                self.inner.place.read_with(f)
-            }
-
-            /// Stream of the node's values from now on: the current value first, then each change.
-            #[must_use = "a stream does nothing unless polled"]
-            pub fn changes(&self) -> Changes<K> {
-                self.inner.place.changes()
-            }
-        }
-    )+};
-}
-
-leaf_reads!(SourceNode, DerivedNode, Accessor);
-
-impl<K: NodeValue> NodeOf<SourceNode<K>> {
-    /// Replaces the node's value; every read sees it immediately. Panics on a ghost.
-    #[track_caller]
-    pub fn set(&self, value: K) {
-        if self.inner.place.write(false, move |_: &K| value).is_err() {
-            self.inner.place.ghost_write_panic();
-        }
+// One impl for every handle's `node`: what it holds decides which methods it has, as the type's table says. A
+// node's own handle's holds the node itself; a sub-graph's and a named type's hold its host-node's handle, and
+// read and write as it does, while the sub-graph keeps its own methods for its sub-nodes (spec §3.3, §3.7).
+impl<T: HasNode> NodeOf<T> {
+    /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
+    /// `node!(|count.node.state() as state| *state.get() == State::Pending)`
+    #[must_use = "a reader does nothing unless it is read, depended on or polled"]
+    pub fn state(&self) -> StateReader
+    where
+        T::Inner: Observable,
+    {
+        Observable::state(&self.inner)
     }
 
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
+    /// The node's error, its latest failure until its next success, as a reader as `state()` gives.
+    /// `if let Some(failure) = &*count.node.error().get() { eprintln!("{failure}"); }`
+    #[must_use = "a reader does nothing unless it is read, depended on or polled"]
+    pub fn error(&self) -> ErrorReader
+    where
+        T::Inner: Observable,
+    {
+        Observable::error(&self.inner)
+    }
+
+    /// Where the node was created, with its name and node path; an output's is its host-node's (spec §4.3).
+    /// `eprintln!("made at {}", count.node.site());`
+    pub fn site(&self) -> &'static Site
+    where
+        T::Inner: Observable,
+    {
+        Observable::site(&self.inner)
+    }
+
+    /// The node's identity, as its handle's `id()` gives it; an output has its own (spec §5.1).
+    /// `assert_eq!(count.node.id(), count.id());`
+    pub fn id(&self) -> NodeId
+    where
+        T::Inner: Identified,
+    {
+        Identified::id(&self.inner)
+    }
+
+    /// The node's current value. Panics if it is a ghost under `disposed: FAIL`.
     #[track_caller]
-    pub fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
-        // A write fails before it computes the new value, so a rejected value is still here.
-        let mut held: Option<K> = Some(value);
-        let written: Result<(), Ghosted> =
-            self.inner.place.write(false, |_: &K| -> K { held.take().expect("a write computes its value once") });
-        written.map_err(|_: Ghosted| Rejected(held.take().expect("a rejected write keeps its value")))
+    pub fn get(&self) -> Ref<<T::Inner as Readable>::Value>
+    where
+        T::Inner: Readable,
+    {
+        Readable::get(&self.inner)
+    }
+
+    /// The node's current value, or `Err(DisposedError)` where `get` would panic.
+    #[must_use = "a read has no effect; use the value or drop the call"]
+    pub fn try_get(&self) -> Result<Ref<<T::Inner as Readable>::Value>, DisposedError>
+    where
+        T::Inner: Readable,
+    {
+        Readable::try_get(&self.inner)
+    }
+
+    /// Calls `f` with the current value, borrowed; `f` may not write nodes. Panics like `get`.
+    /// `let label: String = name.node.with(|name: &String| name.to_uppercase());`
+    #[track_caller]
+    pub fn with<R>(&self, f: impl FnOnce(&<T::Inner as Readable>::Value) -> R) -> R
+    where
+        T::Inner: Readable,
+    {
+        Readable::with(&self.inner, f)
+    }
+
+    /// Stream of the node's values from now on: the current value first, then each change.
+    #[must_use = "a stream does nothing unless polled"]
+    pub fn changes(&self) -> Changes<<T::Inner as Readable>::Value>
+    where
+        T::Inner: Readable,
+    {
+        Readable::changes(&self.inner)
+    }
+
+    /// Replaces the node's value; every read sees it immediately. Panics on a ghost.
+    #[track_caller]
+    pub fn set(&self, value: <T::Inner as Writable>::Value)
+    where
+        T::Inner: Writable,
+    {
+        Writable::set(&self.inner, value);
+    }
+
+    /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
+    #[track_caller]
+    pub fn try_set(&self, value: <T::Inner as Writable>::Value) -> Result<(), SetError<<T::Inner as Writable>::Value>>
+    where
+        T::Inner: Writable,
+    {
+        Writable::try_set(&self.inner, value)
     }
 
     /// Replaces the node's value with `f(&old)` under its write lock. Panics on a ghost.
     #[track_caller]
-    pub fn update(&self, f: impl FnOnce(&K) -> K) {
-        if self.try_update(f).is_err() {
-            self.inner.place.ghost_write_panic();
-        }
-    }
-
-    /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
-    #[track_caller]
-    pub fn try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), Ghosted> {
-        self.inner.place.write(true, f)
-    }
-
-    /// Mutates a copy of the node's value in place and publishes it. Panics on a ghost.
-    /// `history.node.modify(|v: &mut Vec<u32>| v.push(1));`
-    #[track_caller]
-    pub fn modify(&self, f: impl FnOnce(&mut K))
+    pub fn update(&self, f: impl FnOnce(&<T::Inner as Writable>::Value) -> <T::Inner as Writable>::Value)
     where
-        K: Clone,
+        T::Inner: Update,
     {
-        self.update(move |old: &K| modified(old, f));
-    }
-
-    /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
-    #[track_caller]
-    pub fn try_modify(&self, f: impl FnOnce(&mut K)) -> Result<(), Ghosted>
-    where
-        K: Clone,
-    {
-        self.try_update(move |old: &K| modified(old, f))
-    }
-
-    /// Lets the node live by its handles alone, for every holder and for good, as the handle's `scoped` does.
-    pub fn scoped(&self) {
-        crate::engine::lifetime::support::edges::scope(&self.inner.place.erased());
-    }
-}
-
-impl<K: NodeValue> NodeOf<DerivedNode<K>> {
-    /// Lets the node live by its handles alone, for every holder and for good, as the handle's `scoped` does.
-    pub fn scoped(&self) {
-        crate::engine::lifetime::support::edges::scope(&self.inner.place.erased());
-    }
-}
-
-// A sub-graph's or a named type's `node` is its host-node, which reads and writes as its handle does; the
-// sub-graph keeps its own methods for its sub-nodes (spec §3.7).
-impl<T: HasNode> NodeOf<T>
-where
-    T::Inner: Readable,
-{
-    /// The host-node's state, as a reader that reruns a child only when it changes (spec §3.4).
-    /// `node!(|rect.node.state() as state| *state.get() == State::Ready)`
-    #[must_use = "a reader dropped at once anchors and lets go of the node for nothing"]
-    pub fn state(&self) -> StateReader {
-        StateReader::of(&Readable::__lithia_node(&self.inner))
-    }
-
-    /// The host-node's error, its latest failure until its next success, as a reader (spec §3.4).
-    #[must_use = "a reader dropped at once anchors and lets go of the node for nothing"]
-    pub fn error(&self) -> ErrorReader {
-        ErrorReader::of(&Readable::__lithia_node(&self.inner))
-    }
-
-    /// Where the host-node was created, with the sub-graph's name and node path (spec §4.3).
-    /// `assert_eq!(pos.node.site().path, <Pos as Generated>::PATH);`
-    pub fn site(&self) -> &'static Site {
-        Readable::__lithia_node(&self.inner).0.header().site
-    }
-
-    /// The host-node's current value. Panics if it is a ghost under `disposed: FAIL`.
-    #[track_caller]
-    pub fn get(&self) -> Ref<<T::Inner as Readable>::Value> {
-        Readable::get(&self.inner)
-    }
-
-    /// The host-node's current value, or `Err(Ghosted)` where `get` would panic.
-    #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(&self) -> Result<Ref<<T::Inner as Readable>::Value>, Ghosted> {
-        Readable::try_get(&self.inner)
-    }
-
-    /// Calls `f` with the host-node's value, borrowed; `f` may not write nodes. Panics like `get`.
-    /// `let label: String = person.node.with(|name: &String| name.to_uppercase());`
-    #[track_caller]
-    pub fn with<R>(&self, f: impl FnOnce(&<T::Inner as Readable>::Value) -> R) -> R {
-        Readable::with(&self.inner, f)
-    }
-
-    /// Stream of the host-node's own values from now on.
-    #[must_use = "a stream does nothing unless polled"]
-    pub fn changes(&self) -> Changes<<T::Inner as Readable>::Value> {
-        Readable::changes(&self.inner)
-    }
-}
-
-impl<T: HasNode> NodeOf<T>
-where
-    T::Inner: Writable,
-{
-    /// Replaces the host-node's value; every read sees it immediately. Panics on a ghost.
-    #[track_caller]
-    pub fn set(&self, value: <T::Inner as Writable>::Value) {
-        Writable::set(&self.inner, value);
-    }
-
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-    #[track_caller]
-    pub fn try_set(&self, value: <T::Inner as Writable>::Value) -> Result<(), Rejected<<T::Inner as Writable>::Value>> {
-        Writable::try_set(&self.inner, value)
-    }
-}
-
-impl<T: HasNode> NodeOf<T>
-where
-    T::Inner: HandleId,
-{
-    /// The host-node's identity, as its handle's `id()` gives it (spec §5.1).
-    /// `assert_eq!(rect.node.id(), rect.node.handle().id());`
-    pub fn id(&self) -> NodeId {
-        self.inner.__lithia_node_id()
-    }
-
-    /// The host-node's handle, which this node holds: a `DerivedNode<T>` for a derived host-node (spec §3.7).
-    /// `let host: DerivedNode<u32> = split.node.handle().clone();`
-    pub fn handle(&self) -> &T::Inner {
-        &self.inner
-    }
-}
-
-impl<T: HasNode> NodeOf<T>
-where
-    T::Inner: Update,
-{
-    /// Replaces the host-node's value with `f` of the current one. Panics on a ghost.
-    #[track_caller]
-    pub fn update(&self, f: impl FnOnce(&<T::Inner as Writable>::Value) -> <T::Inner as Writable>::Value) {
         if self.inner.__lithia_try_update(f).is_err() {
             self.inner.__lithia_ghost_write();
         }
     }
 
-    /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
+    /// Like `update`, but returns `Err(DisposedError)` instead of panicking.
     #[track_caller]
     pub fn try_update(
         &self,
         f: impl FnOnce(&<T::Inner as Writable>::Value) -> <T::Inner as Writable>::Value,
-    ) -> Result<(), Ghosted> {
+    ) -> Result<(), DisposedError>
+    where
+        T::Inner: Update,
+    {
         self.inner.__lithia_try_update(f)
     }
 
-    /// Mutates a copy of the host-node's value in place and publishes it. Panics on a ghost.
+    /// Mutates a copy of the node's value in place and publishes it. Panics on a ghost.
+    /// `history.node.modify(|v: &mut Vec<u32>| v.push(1));`
     #[track_caller]
     pub fn modify(&self, f: impl FnOnce(&mut <T::Inner as Writable>::Value))
     where
+        T::Inner: Update,
         <T::Inner as Writable>::Value: Clone,
     {
         self.update(move |old: &<T::Inner as Writable>::Value| modified(old, f));
     }
 
-    /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
+    /// Like `modify`, but returns `Err(DisposedError)` instead of panicking.
     #[track_caller]
-    pub fn try_modify(&self, f: impl FnOnce(&mut <T::Inner as Writable>::Value)) -> Result<(), Ghosted>
+    pub fn try_modify(&self, f: impl FnOnce(&mut <T::Inner as Writable>::Value)) -> Result<(), DisposedError>
     where
+        T::Inner: Update,
         <T::Inner as Writable>::Value: Clone,
     {
         self.try_update(move |old: &<T::Inner as Writable>::Value| modified(old, f))
     }
-}
 
-impl<T: HasNode> NodeOf<T>
-where
-    T::Inner: ScopeByHandles,
-{
-    /// Lets the host-node live by its handles alone, its sub-nodes' included, for every holder and for good
-    /// (spec §10.2). `let rect = node!(w: 2u32, h: 3u32); rect.node.scoped();`
-    pub fn scoped(&self) {
+    /// Lets the node live by its handles alone, its sub-nodes' included, for every holder and for good, as the
+    /// handle's `scoped()` does, borrowing it (spec §10.2). `let rect = node!(w: 2u32, h: 3u32); rect.node.scope();`
+    pub fn scope(&self)
+    where
+        T::Inner: ScopeByHandles,
+    {
         self.inner.__lithia_scope();
+    }
+
+    /// The host-node's handle, which this node holds: a `DerivedNode<T>` for a derived host-node (spec §3.7).
+    /// `let host: DerivedNode<u32> = split.node.handle().clone();`
+    pub fn handle(&self) -> &T::Inner
+    where
+        T: Generated,
+    {
+        &self.inner
     }
 }
 
@@ -391,7 +401,29 @@ impl<T: HasNode + Generated> NodeOf<T> {
     }
 }
 
-impl<K: NodeValue> fmt::Debug for Leaf<K> {
+impl<T: HasNode> sealed::Sealed for NodeOf<T> {}
+
+/// A `node` reflows as the handle it holds does: `lithia::reflow(&count.node)` (spec §3.5).
+impl<T: HasNode> Reflow for NodeOf<T>
+where
+    T::Inner: Reflow,
+{
+    fn __lithia_reflow_node(&self) -> NodeHandle {
+        self.inner.__lithia_reflow_node()
+    }
+}
+
+/// A `node` is disposed of as the handle it holds is: `lithia::dispose(&count.node)` (spec §3.5).
+impl<T: HasNode> Dispose for NodeOf<T>
+where
+    T::Inner: Dispose,
+{
+    fn __lithia_dispose_node(&self) -> NodeHandle {
+        self.inner.__lithia_dispose_node()
+    }
+}
+
+impl<H: LeafKind> fmt::Debug for Leaf<H> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         crate::api::handle::debug_node(f, "NodeOf", &self.place)
     }

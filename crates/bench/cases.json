@@ -1,0 +1,220 @@
+{
+  "cases": [
+    {
+      "name": "parallel",
+      "what": "Write a source, then read the 64 nodes that each do the same fixed CPU work on it (20 000 xorshift rounds). lithia runs them on its worker threads; the others run them on the reading thread."
+    },
+    {
+      "name": "deep",
+      "what": "Write a source, then read the end of a chain of 100 nodes."
+    },
+    {
+      "name": "broad",
+      "what": "Write a source, then read the 1 000 nodes that read it."
+    },
+    {
+      "name": "diamonds",
+      "what": "Write a source, then read the end of 10 diamonds in a row."
+    },
+    {
+      "name": "tree",
+      "what": "Write one of 256 sources, then read the root of the binary tree that sums them."
+    },
+    {
+      "name": "avoidable",
+      "what": "Write a source whose reader keeps its value, then read the end of the 100 nodes below that reader."
+    },
+    {
+      "name": "create",
+      "what": "Create a source and a chain of 1 000 nodes, read its end, and drop it all."
+    },
+    {
+      "name": "store",
+      "what": "Write one of a store's 32 fields, a different one each time, then read the 128 nodes that each read one field (4 per field). Each library's own store: lithia's sub-nodes, Leptos's and Dioxus's stores indexed by field, Sycamore's selectors, Solid's store of an array."
+    },
+    {
+      "name": "store-all",
+      "what": "Write all 32 fields of the store at once, then read the 128 nodes that each read one field."
+    },
+    {
+      "name": "store-split",
+      "what": "As store, with a source for each of the 32 fields instead of one store."
+    },
+    {
+      "name": "store-projections",
+      "what": "As store, with the 32 fields in one plain source and a node projecting each field, which the readers read."
+    },
+    {
+      "name": "store-create",
+      "what": "Create a store of 32 fields and the 128 nodes that read them, read them all, and drop it all."
+    },
+    {
+      "name": "cell",
+      "what": "Write a source, then read the 128 readers of a node computing 32 outputs from it, of which one changes per write. lithia's outputs are sub-nodes; the others project each output of a memo."
+    },
+    {
+      "name": "store-outputs",
+      "what": "As store, the store being a source node with 32 source outputs (lithia's spec §3.7), one written per iteration. The others run their store."
+    },
+    {
+      "name": "cell-outputs",
+      "what": "As cell, the node computing the 32 outputs being a derived node with 32 derived outputs that it emits (lithia's spec §3.7), and for Solid a projection, its derived store. The others run their cell."
+    }
+  ],
+  "series": [
+    {
+      "axis": "nodes",
+      "name": "width",
+      "points": [
+        {
+          "nodes": 10,
+          "rounds": 20000,
+          "x": 10
+        },
+        {
+          "nodes": 30,
+          "rounds": 20000,
+          "x": 30
+        },
+        {
+          "nodes": 100,
+          "rounds": 20000,
+          "x": 100
+        },
+        {
+          "nodes": 300,
+          "rounds": 20000,
+          "x": 300
+        },
+        {
+          "nodes": 1000,
+          "rounds": 20000,
+          "x": 1000
+        },
+        {
+          "nodes": 3000,
+          "rounds": 20000,
+          "x": 3000
+        },
+        {
+          "nodes": 10000,
+          "rounds": 20000,
+          "x": 10000
+        }
+      ],
+      "what": "Write a source, then read the nodes that each do 20 000 xorshift rounds on it, for more and more nodes."
+    },
+    {
+      "axis": "rounds of work per node",
+      "name": "work",
+      "points": [
+        {
+          "nodes": 64,
+          "rounds": 0,
+          "x": 0
+        },
+        {
+          "nodes": 64,
+          "rounds": 2500,
+          "x": 2500
+        },
+        {
+          "nodes": 64,
+          "rounds": 5000,
+          "x": 5000
+        },
+        {
+          "nodes": 64,
+          "rounds": 7500,
+          "x": 7500
+        },
+        {
+          "nodes": 64,
+          "rounds": 10000,
+          "x": 10000
+        },
+        {
+          "nodes": 64,
+          "rounds": 12500,
+          "x": 12500
+        },
+        {
+          "nodes": 64,
+          "rounds": 15000,
+          "x": 15000
+        },
+        {
+          "nodes": 64,
+          "rounds": 17500,
+          "x": 17500
+        },
+        {
+          "nodes": 64,
+          "rounds": 20000,
+          "x": 20000
+        }
+      ],
+      "what": "Write a source, then read the 64 nodes that each do that many xorshift rounds on it."
+    },
+    {
+      "axis": "fields",
+      "name": "fields",
+      "points": [
+        {
+          "nodes": 1,
+          "rounds": 0,
+          "x": 1
+        },
+        {
+          "nodes": 2,
+          "rounds": 0,
+          "x": 2
+        },
+        {
+          "nodes": 4,
+          "rounds": 0,
+          "x": 4
+        },
+        {
+          "nodes": 8,
+          "rounds": 0,
+          "x": 8
+        },
+        {
+          "nodes": 16,
+          "rounds": 0,
+          "x": 16
+        },
+        {
+          "nodes": 32,
+          "rounds": 0,
+          "x": 32
+        },
+        {
+          "nodes": 62,
+          "rounds": 0,
+          "x": 62
+        }
+      ],
+      "what": "Write one of a store's fields, a different one each time, then read the nodes that each read one field, for stores of more and more fields."
+    }
+  ],
+  "sizes": {
+    "broad": 1000,
+    "create": 1000,
+    "deep": 100,
+    "diamonds": 10,
+    "fields": 32,
+    "parallel": 64,
+    "readers": 4,
+    "tree": 256,
+    "work": 20000
+  },
+  "timing": {
+    "sample": 10,
+    "samples": 21,
+    "tail": 2000,
+    "tailTime": 300,
+    "warmUp": 100
+  }
+}

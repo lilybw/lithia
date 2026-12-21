@@ -426,7 +426,7 @@ impl Handles<'_> {
                     ::lithia::Readable::get(#host_ref)
                 }
 
-                fn try_get(&self) -> ::core::result::Result<::lithia::Ref<#value>, ::lithia::Ghosted> {
+                fn try_get(&self) -> ::core::result::Result<::lithia::Ref<#value>, ::lithia::DisposedError> {
                     ::lithia::Readable::try_get(#host_ref)
                 }
 
@@ -463,7 +463,7 @@ impl Handles<'_> {
                 }
 
                 #[track_caller]
-                fn try_set(&self, value: #value) -> ::core::result::Result<(), ::lithia::Rejected<#value>> {
+                fn try_set(&self, value: #value) -> ::core::result::Result<(), ::lithia::SetError<#value>> {
                     ::lithia::Writable::try_set(#host_ref, value)
                 }
             }

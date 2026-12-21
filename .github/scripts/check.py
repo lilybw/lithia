@@ -13,8 +13,8 @@ features, the harness tools, the profiling suite's tests, the spec citations, th
 Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, doc, test, features-off (the compile errors
 of lithia without its features), loom, loom-slow, tools, profiling, spec-refs, access, mutations (each kept
 mutation still finds its code). `tools` adds mypy
-where it is installed, and `solid`, tsc on the Solid runner, where `npm ci --prefix crates/compare/solid`
-has installed its packages. Exits 1 if any fails.
+where it is installed, and `solid`, tsc on the Solid runner, and `solid-cases`, the runner reading lithia-bench's
+cases.json, where `npm ci --prefix crates/compare/solid` has installed its packages. Exits 1 if any fails.
 """
 
 from __future__ import annotations
@@ -58,8 +58,9 @@ STEPS: list[Step] = [
                            "tokio-full,counters", "--locked", "--", "-D", "warnings"]),
     Step("clippy-loom", ["cargo", "clippy", "-p", "lithia-core", "-p", "lithia-test", "--all-targets", "--locked", "--",
                          "-D", "warnings"], LOOM),
+    # With `test-util`, so `lithia::testing` is documented as docs.rs shows it.
     Step("doc", ["cargo", "doc", "--no-deps", "-p", "lithia-core", "-p", "lithia-macro", "-p", "lithia-parsing",
-                  "-p", "lithia-ecosystem", "--locked"],
+                  "-p", "lithia-ecosystem", "--features", "lithia-core/test-util", "--locked"],
          {"RUSTDOCFLAGS": "-D warnings"}),
     Step("test", ["cargo", "test", "--workspace", "--features", "lithia-bench/counters", "--locked"]),
     # lithia without its features, from a workspace of its own, where lithia-test cannot turn them on (spec §4.6).
@@ -146,7 +147,8 @@ def main(argv: list[str]) -> int:
     tsc: str | None = shutil.which("tsc", path=str(SOLID / "node_modules/.bin"))
     if "tools" in names and tsc is not None:
         STEPS.append(Step("solid", [tsc, "-p", str(SOLID)]))
-        names = [*names, "solid"]
+        STEPS.append(Step("solid-cases", ["node", str(SOLID / "src/main.ts"), "--check"]))
+        names = [*names, "solid", "solid-cases"]
     ok: bool = True
     for step in STEPS:
         if step.name in names:

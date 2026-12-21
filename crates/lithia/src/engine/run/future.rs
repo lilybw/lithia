@@ -566,8 +566,9 @@ mod tests {
             });
             node.code.lock().body = Some(Body::Async(body));
             input.set(1);
-            // A suspended run's item comes after `flush` returns; this waits for the run to end.
-            crate::testing::settled::settled(&second).await;
+            // A suspended run's item comes after `flush` returns; this waits for it.
+            let mut items: crate::Changes<u32> = second.changes();
+            while items.next().await.is_some_and(|item: crate::Ref<u32>| *item != 7) {}
             assert_eq!(*runs.lock(), 2, "`first` ran at creation and on the write");
             assert_eq!(*second.get(), 7, "the suspended body's item was published");
         });

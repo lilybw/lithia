@@ -382,7 +382,7 @@ async fn rewrite(sources: &[SourceNode<u64>]) {
 async fn settle(sources: &[SourceNode<u64>]) {
     lithia::flush().await;
     for source in sources {
-        lithia::test::settled(source).await;
+        lithia::testing::settled(source).await;
     }
 }
 
@@ -397,7 +397,7 @@ fn seeds() -> Vec<u64> {
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn random_graphs_settle_on_their_definition_and_free_everything() {
     for seed in seeds() {
-        let base: usize = lithia::test::live_nodes().await;
+        let base: usize = lithia::testing::live_nodes().await;
         let mut rng: Rng = Rng::new(seed);
         let mut graph: Graph = Graph::build(&mut rng);
         let alive: Arc<AtomicUsize> = graph.alive.clone();
@@ -424,7 +424,7 @@ async fn random_graphs_settle_on_their_definition_and_free_everything() {
         expect_bodies(&alive, graph.bodies(), seed, "leaves without handles").await;
 
         drop(graph);
-        assert_eq!(lithia::test::live_nodes().await, base, "seed {seed}: nodes outlived every handle");
+        assert_eq!(lithia::testing::live_nodes().await, base, "seed {seed}: nodes outlived every handle");
         expect_bodies(&alive, 0, seed, "dropped").await;
     }
 }

@@ -21,8 +21,9 @@ pub(crate) struct Scope {
     /// Root epochs with open work, plus deferred functions not yet delivered.
     open: AtomicUsize,
     notify: Notify,
-    /// Live nodes created in this scope.
-    pub(crate) live: AtomicUsize,
+    /// Live nodes created in this scope, which only `lithia::testing` reads.
+    #[cfg(feature = "test-util")]
+    live: AtomicUsize,
     /// Most recent root epoch, which `defer` attaches to outside lithia tasks.
     last: Mutex<Weak<Epoch>>,
 }
@@ -33,6 +34,7 @@ impl Scope {
             id: next_scope_id(),
             open: AtomicUsize::new(0),
             notify: Notify::new(),
+            #[cfg(feature = "test-util")]
             live: AtomicUsize::new(0),
             last: Mutex::new(Weak::new()),
         })
@@ -65,6 +67,26 @@ impl Scope {
             }
             notified.await;
         }
+    }
+
+    /// Counts a node created in this scope, for `lithia::testing::live_nodes`; nothing without `test-util`.
+    #[inline]
+    pub(crate) fn node_created(&self) {
+        #[cfg(feature = "test-util")]
+        self.live.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Takes a freed node created in this scope off its count.
+    #[cfg(feature = "test-util")]
+    pub(crate) fn node_freed(&self) {
+        let before: usize = self.live.fetch_sub(1, Ordering::SeqCst);
+        debug_assert!(before > 0, "lithia: scope {} counted fewer live nodes than it holds", self.id);
+    }
+
+    /// The live nodes created in this scope.
+    #[cfg(feature = "test-util")]
+    pub(crate) fn live(&self) -> usize {
+        self.live.load(Ordering::SeqCst)
     }
 
     pub(crate) fn set_last(&self, epoch: &Arc<Epoch>) {

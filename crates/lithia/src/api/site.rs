@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 pub(crate) type SiteKey = usize;
 
 /// Where a node was created, recorded at compile time for diagnostics.
-/// `eprintln!("{}:{} in {}", site.file, site.line, (site.function)());`
+/// `eprintln!("{}:{} in {}", site.file, site.line, site.function());`
 #[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct Site {
@@ -22,8 +22,8 @@ pub struct Site {
     pub column: u32,
     /// Module path of the `node!` call.
     pub module: &'static str,
-    /// Path of the enclosing function, resolved on first call.
-    pub function: fn() -> &'static str,
+    /// Resolves the path of the enclosing function, which `function()` gives.
+    pub(crate) function: fn() -> &'static str,
     /// The start of the macro input, stringified; empty in builds without debug assertions.
     pub tokens: &'static str,
     /// The call's stable name, from where it stands in its file: `MakeStoreTodos` for `let todos` in `fn make_store`.
@@ -89,6 +89,12 @@ impl Site {
 }
 
 impl Site {
+    /// Path of the function the `node!` call stands in, resolved on first call.
+    /// `assert!(count.node.site().function().ends_with("make_store"));`
+    pub fn function(&self) -> &'static str {
+        (self.function)()
+    }
+
     /// Whether the node path is the fallback's, `app::shop@L3C9`, which holds only while nothing above the call moves:
     /// its site could not be read from its file, and code keying state by node paths may refuse it (spec §4.3).
     pub fn is_positional(&self) -> bool {
@@ -110,7 +116,7 @@ impl fmt::Debug for Site {
             .field("line", &self.line)
             .field("column", &self.column)
             .field("module", &self.module)
-            .field("function", &(self.function)())
+            .field("function", &self.function())
             .field("tokens", &self.tokens)
             .field("name", &self.name)
             .field("path", &self.path)
@@ -138,7 +144,7 @@ impl Hash for Site {
 
 impl fmt::Display for Site {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}:{} in {}", self.file, self.line, self.column, (self.function)())
+        write!(f, "{}:{}:{} in {}", self.file, self.line, self.column, self.function())
     }
 }
 

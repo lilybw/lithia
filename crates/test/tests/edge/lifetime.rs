@@ -103,37 +103,37 @@ async fn a_failing_ghost_fails_non_resilient_children() {
 
 #[lithia::test]
 async fn live_nodes_counts_disposals_and_drops() {
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let root: SourceNode<u32> = node!(1);
     let a: DerivedNode<u32> = node!(|root| *root.get());
     let b: DerivedNode<u32> = node!(|a| *a.get());
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base + 3);
+    assert_eq!(lithia::testing::live_nodes().await, base + 3);
     lithia::dispose(&root);
     lithia::dispose(&root);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
     assert!(b.node.state().get() == State::Ghost);
     drop((a, b));
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
 async fn a_node_created_in_a_body_is_freed_when_the_value_lets_go() {
     let n: SourceNode<u32> = node!(1);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let holder: DerivedNode<Option<SourceNode<u32>>> = node!(|n| {
         let inner: SourceNode<u32> = node!(*n.get());
         if *n.get() == 1 { Some(inner) } else { None }
     });
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base + 2, "the holder and the node its value keeps");
+    assert_eq!(lithia::testing::live_nodes().await, base + 2, "the holder and the node its value keeps");
     n.set(2);
     lithia::flush().await;
     // The replaced value is dropped, and its node with it; the source the second run
     // discarded stays in that run's generation until the holder's next run is decided.
-    assert_eq!(lithia::test::live_nodes().await, base + 2, "the holder and its current generation");
+    assert_eq!(lithia::testing::live_nodes().await, base + 2, "the holder and its current generation");
     lithia::dispose(&holder);
-    assert_eq!(lithia::test::live_nodes().await, base, "disposal releases the generation");
+    assert_eq!(lithia::testing::live_nodes().await, base, "disposal releases the generation");
 }
 
 #[lithia::test]
@@ -158,7 +158,7 @@ async fn effects_held_in_a_value_stop_with_it() {
     assert_eq!(*printed.get(), 1);
     rows.set(Vec::new()); // the old effects are dropped with the old value
     lithia::flush().await;
-    let _ = lithia::test::live_nodes().await; // waits for the replaced value's drop
+    let _ = lithia::testing::live_nodes().await; // waits for the replaced value's drop
     first.set("b".to_string());
     lithia::flush().await;
     assert_eq!(*printed.get(), 1, "the dropped effect no longer reacts");
@@ -189,7 +189,7 @@ async fn a_creator_decides_its_children_before_they_run() {
         input.set(value);
         lithia::flush().await;
     }
-    lithia::test::settled(&input).await;
+    lithia::testing::settled(&input).await;
     let runs: Vec<(u32, u32)> = seen.lock().unwrap().clone();
     assert!(runs.iter().all(|(made_at, value): &(u32, u32)| made_at == value), "{runs:?}");
 }
@@ -207,7 +207,7 @@ async fn a_keyed_child_never_runs_with_the_captures_its_creator_replaces() {
         input.set(value);
         lithia::flush().await;
     }
-    lithia::test::settled(&input).await;
+    lithia::testing::settled(&input).await;
     let runs: Vec<(u32, u32)> = seen.lock().unwrap().clone();
     assert!(runs.iter().all(|(label, value): &(u32, u32)| label == value), "{runs:?}");
 }
@@ -235,11 +235,11 @@ async fn replaced_values_from_one_step_all_drop_once() {
         tick.set(round);
         lithia::flush().await;
     }
-    let _ = lithia::test::live_nodes().await; // waits for queued drops
+    let _ = lithia::testing::live_nodes().await; // waits for queued drops
     assert_eq!(dropped.load(Ordering::SeqCst), 3 * NODES, "each replaced value dropped once");
     drop(nodes);
     drop(tick); // support held the nodes through their parent until now
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     assert_eq!(dropped.load(Ordering::SeqCst), 4 * NODES, "the last values go with their nodes");
 }
 
@@ -254,11 +254,11 @@ async fn values_equals_discards_drop_once() {
     for _ in 0..100 {
         plain.set(5); // no drop glue: dropped at once
     }
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     assert_eq!(dropped.load(Ordering::SeqCst), 100);
     assert_eq!(*plain.get(), 5);
     drop(kept);
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     assert_eq!(dropped.load(Ordering::SeqCst), 101);
 }
 
@@ -282,7 +282,7 @@ async fn a_stream_started_late_or_across_disposal_sees_the_right_values() {
 
 #[lithia::test]
 async fn disposal_ends_a_run_parked_on_a_future_that_never_wakes_it() {
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let a: SourceNode<u32> = node!(1);
     let waiting: DerivedNode<u32> = node!(async |a| {
         let value: u32 = *a.get();
@@ -294,7 +294,7 @@ async fn disposal_ends_a_run_parked_on_a_future_that_never_wakes_it() {
     drop((a, waiting));
     lithia::flush().await;
     let left: Result<(), tokio::time::error::Elapsed> = tokio::time::timeout(Duration::from_secs(2), async {
-        while lithia::test::live_nodes().await > base {
+        while lithia::testing::live_nodes().await > base {
             tokio::task::yield_now().await;
         }
     })
@@ -313,7 +313,7 @@ async fn a_ghost_reports_the_state_its_disposed_option_names() {
     assert!(failing.node.state().get() == State::Ghost);
     assert!(masked.node.state().get() == State::Ready);
     assert!(pending.node.state().get() == State::Pending);
-    assert_eq!((masked.try_set(4), pending.try_set(5)), (Err(lithia::Rejected(4)), Err(lithia::Rejected(5))));
+    assert_eq!((masked.try_set(4), pending.try_set(5)), (Err(lithia::SetError(4)), Err(lithia::SetError(5))));
     assert_eq!((*masked.get(), *pending.get()), (2, 3));
 }
 
@@ -348,7 +348,7 @@ async fn a_replaced_value_drops_on_the_thread_that_let_it_go() {
     lithia::flush().await;
     input.set(1); // the run's item replaces the first one, on this thread: the only worker
     lithia::flush().await;
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let here: std::thread::ThreadId = std::thread::current().id();
     let dropped: Vec<std::thread::ThreadId> = threads.lock().unwrap().clone();
     assert_eq!(dropped.len(), 4, "the written-over and the discarded value, the init value and the first item");

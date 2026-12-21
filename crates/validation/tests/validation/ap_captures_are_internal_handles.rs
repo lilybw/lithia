@@ -27,28 +27,28 @@ fn watch_generic<R: lithia::Readable<Value = u32> + Clone + Send + Sync + 'stati
 #[lithia::test]
 async fn case_ap_captures_are_internal_handles() {
     let seen: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     {
         let items: Vec<SourceNode<u32>> = vec![node!(1), node!(2)];
         let a: SourceNode<u32> = node!(0);
         node!(|a| seen.set(*a.get() + items.iter().map(|item: &SourceNode<u32>| *item.get()).sum::<u32>()));
         lithia::flush().await;
-        assert_eq!((*seen.get(), lithia::test::live_nodes().await), (3, base + 4));
+        assert_eq!((*seen.get(), lithia::testing::live_nodes().await), (3, base + 4));
     }
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
     {
         let panel: Panel = Panel { count: node!(7), total: node!(0) };
         panel.watch();
         lithia::flush().await;
-        assert_eq!((*panel.total.get(), lithia::test::live_nodes().await), (7, base + 3));
+        assert_eq!((*panel.total.get(), lithia::testing::live_nodes().await), (7, base + 3));
     }
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
     {
         let n: SourceNode<u32> = node!(9);
         watch_generic(&n, &seen);
         watch_generic(&n.accessor(), &seen);
         lithia::flush().await;
-        assert_eq!((*seen.get(), lithia::test::live_nodes().await), (9, base + 3));
+        assert_eq!((*seen.get(), lithia::testing::live_nodes().await), (9, base + 3));
     }
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }

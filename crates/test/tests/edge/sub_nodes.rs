@@ -398,7 +398,7 @@ async fn a_reader_of_the_state_sees_an_async_cell_pending_then_ready() {
         },
         { __layer: state_stamp },
     );
-    lithia::test::settled(&cell).await;
+    lithia::testing::settled(&cell).await;
     lithia::flush().await;
     let before: u32 = count(&runs);
     n.set(1); // the run suspends: the cell is pending, and its state's reader is told so
@@ -407,7 +407,7 @@ async fn a_reader_of_the_state_sees_an_async_cell_pending_then_ready() {
     gate.notify_one(); // the item: ready again
     lithia_test::until(|| count(&runs) == before + 2).await;
     assert_eq!((last.load(Ordering::SeqCst), *cell.get()), (0, (1, 0)), "ready");
-    lithia::test::settled(&cell).await;
+    lithia::testing::settled(&cell).await;
     lithia::flush().await;
     assert_eq!(count(&runs), before + 2, "no more than the two changes");
 }
