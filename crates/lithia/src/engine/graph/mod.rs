@@ -30,3 +30,25 @@ pub(crate) mod scope;
 pub(crate) mod sets;
 pub(crate) mod sub_nodes;
 pub(crate) mod told;
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_allocation_of_a_plain_source_node_holds_its_record_and_an_arcs_two_counts() {
+        let counts: usize = 2 * std::mem::size_of::<usize>();
+        let sizes: [usize; 2] = [
+            std::mem::size_of::<node::Node<u64>>(),
+            std::mem::size_of::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 4]>>(),
+        ];
+        assert_eq!(NODE_ALLOCATIONS.len(), 2);
+        for (asked, size) in NODE_ALLOCATIONS.iter().zip(sizes) {
+            assert!(*asked >= size + counts, "{asked} bytes cannot hold {size} and the counts");
+            assert!(
+                *asked < size + counts + std::mem::align_of::<usize>().max(64),
+                "{asked} bytes is more than needed"
+            );
+        }
+    }
+}
