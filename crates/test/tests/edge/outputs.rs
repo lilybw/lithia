@@ -354,6 +354,7 @@ async fn a_write_to_a_feeds_own_value_never_stops_it() {
         }
     });
     let mut stream: Changes<u32> = fed.last.changes();
+    lithia::flush().await; // the body is waiting on its channel
     fed.node.set(()); // the host-node's own value, written from outside
     tx.send(7).expect("the body still receives");
     while let Some(value) = stream.next().await {
