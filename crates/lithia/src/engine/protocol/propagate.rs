@@ -765,6 +765,13 @@ mod tests {
 
     /// A node reading `input`, under a runtime that lives while the guard does.
     fn reader_of(input: &SourceNode<u32>) -> (DerivedNode<u32>, tokio::runtime::Runtime) {
+        reader_with(input, crate::api::options::resilience::NONE)
+    }
+
+    fn reader_with(
+        input: &SourceNode<u32>,
+        resilience: crate::api::options::resilience::Resilience,
+    ) -> (DerivedNode<u32>, tokio::runtime::Runtime) {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         let reader: DerivedNode<u32> = {
@@ -775,10 +782,15 @@ mod tests {
                 &Captured::default(),
                 0,
                 || 0,
-                Options::new(Shape::new().resilience(crate::api::options::resilience::NONE)),
+                Options::new(Shape::new().resilience(resilience)),
                 |_: Implicit<u32>| None,
             )
         };
+        // Its seed is not delivered here: it is decided as any node is.
+        let erased: NodeRef = reader.node.erased();
+        let mut sched: SchedGuard<'_> = erased.header().lock_sched();
+        (sched.unseeded, sched.queued) = (false, false);
+        drop(sched);
         (reader, runtime)
     }
 
@@ -891,5 +903,136 @@ mod tests {
         sched.run = Some(a_run(&node));
         assert_eq!(decided(&mut sched), (false, 0));
         assert_eq!(sched.whole_deferred, 0);
+    }
+
+    #[test]
+    fn a_failure_by_a_ghost_parent_is_the_one_its_error_names_for_that_parents_site_alone() {
+        let node: SourceNode<u32> = source();
+        let erased: NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let (site, other): (&'static Site, &'static Site) = (&SITE, &crate::engine::fixtures::OTHER_SITE);
+        let first: Arc<Failure> = disposed(header, site);
+        assert_eq!((first.message.as_str(), first.site), (DISPOSED, *site));
+        assert!(!Arc::ptr_eq(&first, &disposed(header, site)), "its error names none yet");
+        let nested: Arc<Failure> = Arc::new(Failure { causes: vec![cause("deeper")], ..Failure::new(DISPOSED, *site) });
+        let other_message: Arc<Failure> = Arc::new(Failure::new("another", *site));
+        let other_site: Arc<Failure> = Arc::new(Failure::new(DISPOSED, *other));
+        header.fail(Failure {
+            causes: vec![nested, other_message, other_site, first.clone()],
+            ..Failure::new("parent failed", *header.site)
+        });
+        assert!(Arc::ptr_eq(&first, &disposed(header, site)), "the failure its error names");
+        let again: Arc<Failure> = disposed(header, other);
+        assert_eq!(again.site, *other, "the one of the other site");
+        header.fail(Failure {
+            causes: vec![Arc::new(Failure { causes: vec![cause("deeper")], ..Failure::new(DISPOSED, *site) })],
+            ..Failure::new("parent failed", *header.site)
+        });
+        assert!(!Arc::ptr_eq(&first, &disposed(header, site)), "a cause with causes of its own is no ghost's");
+        header.fail(Failure {
+            causes: vec![Arc::new(Failure::new("another", *site))],
+            ..Failure::new("parent failed", *header.site)
+        });
+        assert_eq!(disposed(header, site).message, DISPOSED, "a cause with another message is no ghost's");
+    }
+
+    #[test]
+    fn framing_opens_an_entry_in_a_child_of_the_parent_unless_either_is_a_ghost() {
+        let epoch: Arc<Epoch> = Epoch::root(&Scope::new());
+        for (ghost_parent, ghost_child) in [(false, false), (true, false), (false, true), (true, true)] {
+            let input: SourceNode<u32> = source();
+            let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_of(&input);
+            let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+            if ghost_parent {
+                parent.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
+            }
+            if ghost_child {
+                child.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
+            }
+            let framed: Option<Children> = frame_child(parent.header(), &child, &epoch);
+            let opened: bool = child.header().lock_sched().entries.get(&epoch.id).is_some();
+            assert_eq!(opened, !ghost_parent && !ghost_child, "parent a ghost: {ghost_parent}, child: {ghost_child}");
+            assert_eq!(framed.is_some(), opened);
+            // Not a parent of the other way round.
+            assert!(frame_child(child.header(), &parent, &epoch).is_none());
+            drop(framed);
+        }
+    }
+
+    /// Releases `parent`'s children in `epoch` with `stamp`, counted or not, and says what started and what opened.
+    fn release(parent: &NodeRef, child: &NodeRef, epoch: &Arc<Epoch>, stamp: Stamp, counted: bool) -> (usize, bool) {
+        let mut work: Work = Work::default();
+        let carry: Carry<'_> = Carry { stamp, uncounted: (!counted).then_some(epoch) };
+        release_children(
+            parent.header().id,
+            parent.header().subscribers(),
+            epoch.id,
+            carry,
+            &WriterSet::new(),
+            None,
+            &mut work,
+        );
+        let started: usize = work.spawns.len();
+        work.spawns.clear();
+        drain(work);
+        (started, child.header().lock_sched().entries.get(&epoch.id).is_some())
+    }
+
+    #[test]
+    fn an_uncounted_release_opens_an_entry_only_for_a_change_the_child_has_not_seen_or_a_failure_it_sees() {
+        use crate::api::options::resilience;
+        let epoch = || -> Arc<Epoch> { Epoch::root(&Scope::new()) };
+        // A change newer than the child's last run starts it.
+        let input: SourceNode<u32> = source();
+        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_with(&input, resilience::COMPLETE);
+        let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+        input.set(1);
+        let newer: Stamp = parent.header().version.load(Ordering::SeqCst);
+        child.header().lock_sched().queued = false; // the write queued it
+        assert_eq!(release(&parent, &child, &epoch(), newer, false), (1, true));
+        // One its last run saw already opens nothing, and nor does no change at all.
+        child.header().lock_sched().ran_at = ids::stamp();
+        assert_eq!(release(&parent, &child, &epoch(), newer, false), (0, false));
+        assert_eq!(release(&parent, &child, &epoch(), Stamp::NONE, false), (0, false));
+        // A ghost is left to its disposal.
+        child.header().lock_sched().ran_at = Stamp::NONE;
+        child.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
+        assert_eq!(release(&parent, &child, &epoch(), newer, false), (0, false));
+        drop(reader);
+        // A child that fails through its parents sees a parent's failure with no change to carry.
+        for (resilience, fails) in [(resilience::COMPLETE, false), (resilience::NONE, true)] {
+            let input: SourceNode<u32> = source();
+            let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_with(&input, resilience);
+            let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+            parent.header().fail(Failure::new("parent", SITE));
+            assert!(parent.header().tell().is_some());
+            release(&parent, &child, &epoch(), Stamp::NONE, false);
+            assert_eq!(child.header().phase() & phase::FAILED != 0, fails);
+        }
+    }
+
+    #[test]
+    fn an_uncounted_release_takes_the_entry_framing_opened_and_keeps_what_it_waits_for() {
+        let epoch: Arc<Epoch> = Epoch::root(&Scope::new());
+        let input: SourceNode<u32> = source();
+        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_of(&input);
+        let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+        drop(frame_child(parent.header(), &child, &epoch));
+        input.set(1);
+        let newer: Stamp = parent.header().version.load(Ordering::SeqCst);
+        child.header().lock_sched().queued = false; // the write queued it
+        assert_eq!(release(&parent, &child, &epoch, newer, false), (0, true), "it still waits for the counted release");
+        let entry_newest: Stamp = child.header().lock_sched().entries.get(&epoch.id).expect("kept").newest;
+        assert_eq!(entry_newest, newer, "and took the change");
+        // Its writers join the entry's, though no change comes with them.
+        let writer: crate::engine::graph::ids::WriterId = crate::engine::graph::ids::WriterId::node(parent.header().id);
+        let mut work: Work = Work::default();
+        let carry: Carry<'_> = Carry { stamp: Stamp::NONE, uncounted: Some(&epoch) };
+        let writers: WriterSet = WriterSet::new().with(Some(writer));
+        release_children(parent.header().id, parent.header().subscribers(), epoch.id, carry, &writers, None, &mut work);
+        work.spawns.clear();
+        drain(work);
+        assert!(child.header().lock_sched().entries.get(&epoch.id).expect("kept").writers.contains(writer));
+        assert_eq!(release(&parent, &child, &epoch, newer, true), (1, true), "the counted release starts it");
     }
 }

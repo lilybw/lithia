@@ -18,6 +18,10 @@ static HELD: SiteCounter = SiteCounter::new();
 pub(crate) static SITE: crate::Site =
     crate::Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
 
+/// A second site, apart from `SITE`.
+pub(crate) static OTHER_SITE: crate::Site =
+    crate::Site::__new(file!(), line!(), column!(), module_path!(), here, "other", "", "", &HELD);
+
 /// A source node, anchored by its handle.
 pub(crate) fn source() -> SourceNode<u32> {
     crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None)
