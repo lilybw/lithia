@@ -193,9 +193,24 @@ and times stages may be added; their figures are incidental.
 
 ## The baseline
 
-The base `d9373ff`, from [survey/profile/cloud-renamed](../survey/profile/cloud-renamed/report.md):
+From the survey of `2571147` ([profile/cloud](../survey/profile/cloud/report.md),
+[cloud-self](../survey/profile/cloud-self/diff.md)); `d9373ff` only renamed identifiers, so its sizes are
+the same ([README](../README.md#the-maintainers-decisions-2026-12-21)). The layout stage's run on `d9373ff`,
+which also measures the four kinds added at `24c1392`, is still to be taken, and the experiment's own
+`--against d9373ff` runs measure the base again in any case.
 
-BASELINE
+| kind | bytes | allocations | the record's allocation | served by glibc | served by mimalloc |
+|---|---:|---:|---:|---:|---:|
+| a source | 1 128 | 2 | 1 040 | 1 152 | 1 376 |
+| a derived node, run once | 1 384 | 7 | 1 040 | 1 488 | 1 640 |
+| the same, run again | 1 384 | 7 | 1 040 | 1 488 | 1 640 |
+| an effect held by support | 1 400 | 8 | 1 040 | 1 520 | 1 656 |
+| a host-node with two outputs | 1 664 | 11 | 1 040 | 1 824 | 1 928 |
+| a sub-graph of three fields | 4 872 | 15 | 4 × 1 040 | 5 072 | 5 872 |
+| a keyed source created in a run; a derived node created in a run; a finished async block; a writer | to be measured on `d9373ff` | | | | |
+
+Per node created and freed (allocations stage): `create` 13.0 allocations and 1 793 bytes, `hub-drop` 12.0
+and 1 941, `store-create` 11.3 and 1 861.
 
 ## Procedure (protocol step 6)
 

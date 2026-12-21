@@ -37,8 +37,10 @@ made and freed.
 
 - **Timing:** the round waits for the rename pass, merged as `d9373ff`. It renamed types only (`Lifetime` to
   `Sustainers`, `Shape` to `Policies`, `Code` to `BodyAndComparator`, the told protocol to flicker
-  suppression); `BASE` moves there once the layout stage on it gives every kind the same bytes and every
-  type the same size as on `2571147`.
+  suppression): comparing the engine's, the macro's and the parser's code token by token, without comments
+  and strings, 87 identifiers were renamed one to one, and nothing else changed but imports, module names
+  and rustfmt's punctuation, so no size can have moved. `BASE` moves there once the layout stage on it
+  confirms that every kind keeps the same bytes and every type the same size as on `2571147`.
 - **Goal:** the structure and the bytes each kind of node keeps; performance is incidental, and many-core
   effects are not a priority.
 - **One role per field:** each field of the record has one role. Hypothesis 1, which had the run slot and
