@@ -1541,6 +1541,13 @@ MUTATIONS: list[Mutation] = [
         "            std::thread::sleep(limit);\n            if ended.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty) {\n",
         "lib", "a_tests_timer_thread_ends_with_the_test_not_with_its_limit",
     ),
+    Mutation(
+        "N102", "`Identified` left unsealed, so another crate implements it for a type of its own",
+        "crates/lithia/src/api/handle/mod.rs",
+        "pub trait Identified: sealed::Sealed {\n",
+        "pub trait Identified {\n",
+        "compile", "compile_errors",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
