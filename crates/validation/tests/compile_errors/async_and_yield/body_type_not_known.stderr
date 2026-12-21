@@ -1,0 +1,13 @@
+error[E0283]: type annotations needed
+ --> tests/compile_errors/async_and_yield/body_type_not_known.rs:9:89
+  |
+9 |     let _doubled: DerivedNode<Vec<u32>> = node!(|n| n.get().iter().map(|x: &u32| x * 2).collect());
+  |                                                                                         ^^^^^^^ cannot infer type of the type parameter `B` declared on the method `collect`
+  |
+  = note: the type must implement `FromIterator<u32>`
+note: required by a bound in `collect`
+ --> $RUST/core/src/iter/traits/iterator.rs
+help: consider specifying the generic argument
+  |
+9 |     let _doubled: DerivedNode<Vec<u32>> = node!(|n| n.get().iter().map(|x: &u32| x * 2).collect::<Vec<_>>());
+  |                                                                                                ++++++++++

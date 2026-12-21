@@ -36,6 +36,15 @@ const CASES: &[(&str, &str)] = &[
         "async |n| loop { tokio::select! { v = rx.recv() => return *n.get() + v, else => {} } }",
     ),
     ("derived_async_select_try", "async |n| loop { tokio::select! { v = fetch(*n.get()) => { v?; }, else => {} } }"),
+    // A body that awaits is async, an `.await` in `select!`'s arms or the macro itself too, and one that is an async
+    // block; a nested closure's await is its own, so the value's type decides, as for a body whose value is a future,
+    // unless the body is in parentheses (spec §3.1).
+    ("derived_awaits", "|n| fetch(*n.get()).await"),
+    ("derived_awaits_in_select", "|n| tokio::select! { v = rx.recv() => v.unwrap_or(*n.get()), _ = tick.tick() => 0 }"),
+    ("derived_async_block", "|n| async move { *n.get() + 1 }"),
+    ("derived_nested_await", "|n| { let later = async |x: u32| fetch(x).await; later(*n.get()) }"),
+    ("derived_returns_future", "|n| fetch(*n.get())"),
+    ("derived_parenthesized_future", "|n| (fetch(*n.get()))"),
     ("derived_keyed", "|n| *n.get() * factor, { key: id }"),
     ("derived_options", "|n| *n.get(), { batches: WHOLE, resilience: NONE }"),
     ("outputs_typed", "|n| (pub low: u32 { init: 0 }, high) { emit { low: *n.get() % 10, high: *n.get() / 10 } }"),

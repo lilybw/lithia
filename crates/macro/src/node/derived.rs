@@ -14,10 +14,12 @@ use syn::{Expr, ExprClosure, Ident, Pat, Type};
 
 use lithia_parsing::diagnostics::PARAM;
 use lithia_parsing::hosted::{DepPath, OutputSpec};
-use lithia_parsing::syntax::{YieldScan, body_stmts, combine, never_completes, scan_yields, ungroup_all};
+use lithia_parsing::syntax::{YieldScan, awaits, body_stmts, combine, never_completes, scan_yields, ungroup_all};
 
 use super::emit::{Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack};
-use super::hosted::{declarations, never_pending, out_tokens, output_sub_graph, top_stmts, typed_value};
+use super::hosted::{
+    declarations, declarations_by_kind, never_pending, out_tokens, output_sub_graph, top_stmts, typed_value,
+};
 use super::keyed::{KeyArg, lookup_or_create, probes};
 use super::lower_emits_expr;
 use super::options::Chains;
@@ -121,13 +123,31 @@ fn dependencies(closure: &ExprClosure, paths: &[DepPath], plain: Option<&Vec<Str
 /// and the captures it takes, with whether it is async, a generator, `move` and never pending where it emits.
 struct Body {
     tokens: TokenStream,
+    /// The body as written, an async block's own block where the body is one.
+    written: Expr,
     is_async: bool,
+    /// Whether nothing written says if it is async, so its value's type decides (spec §3.1).
+    by_type: bool,
     generator: bool,
     moved: bool,
     never: HashSet<String>,
     captured: Vec<Ident>,
     classes: Vec<CaptureClass>,
     self_class: Option<CaptureClass>,
+}
+
+/// The body a closure writes, an async block's own block where it is one, and whether it is async: written
+/// `async |…|`, an async block, or a body that awaits (spec §3.1).
+fn written_body(closure: &ExprClosure) -> (Expr, bool) {
+    if closure.asyncness.is_some() {
+        return ((*closure.body).clone(), true);
+    }
+    if let Expr::Async(block) = ungroup_all(&closure.body) {
+        let block: syn::ExprBlock = syn::ExprBlock { attrs: Vec::new(), label: None, block: block.block.clone() };
+        return (Expr::Block(block), true);
+    }
+    let awaited: bool = awaits(&closure.body).is_some();
+    ((*closure.body).clone(), awaited)
 }
 
 /// Rewrites a closure's body for its node: `host` its own type, `outputs` those it emits to (spec §3.1, §3.7, §16).
@@ -141,23 +161,31 @@ fn body(
     key: Option<&KeyArg>,
     target: &Target,
 ) -> syn::Result<Body> {
-    let is_async: bool = closure.asyncness.is_some();
+    let (written, is_async): (Expr, bool) = written_body(closure);
     let moved: bool = closure.capture.is_some();
-    let yielded: Option<Span> = scan_yields(|scan: &mut YieldScan| scan.visit_expr(&closure.body))?;
+    let yielded: Option<Span> = scan_yields(|scan: &mut YieldScan| scan.visit_expr(&written))?;
     let generator: bool = yielded.is_some();
+    let parenthesized: bool = matches!(ungroup_all(&written), Expr::Paren(_));
+    // Where neither `async`, an async block nor an `.await` says, and no type is written, the value's type decides
+    // whether the body is async; a body in parentheses keeps its value as it is (spec §3.1).
+    let by_type: bool = !is_async
+        && !generator
+        && !parenthesized
+        && host.is_none()
+        && matches!(closure.output, syn::ReturnType::Default);
     // A body in parentheses, as a struct literal must be (spec §3.7), is spliced without them.
-    let mut body: Expr = match ungroup_all(&closure.body) {
+    let mut body: Expr = match ungroup_all(&written) {
         Expr::Paren(paren) => (*paren.expr).clone(),
-        _ => (*closure.body).clone(),
+        _ => written.clone(),
     };
     DerefReads::new(&deps.plain, paths).visit_expr_mut(&mut body);
     if generator {
         LowerYield.visit_expr_mut(&mut body);
     }
     let never: HashSet<String> =
-        if is_async || generator { HashSet::new() } else { never_pending(&top_stmts(&closure.body)) };
+        if is_async || generator { HashSet::new() } else { never_pending(&top_stmts(&written)) };
     lower_emits_expr(&mut body, outputs, yielded, key)?;
-    let Analysis { names: captured, classes, self_class }: Analysis = analyse(&closure.body);
+    let Analysis { names: captured, classes, self_class }: Analysis = analyse(&written);
     if self_class.is_some() && !moved {
         RewriteSelf.visit_expr_mut(&mut body);
     }
@@ -179,7 +207,7 @@ fn body(
         }
         _ => body.to_token_stream(),
     };
-    Ok(Body { tokens, is_async, generator, moved, never, captured, classes, self_class })
+    Ok(Body { tokens, written, is_async, by_type, generator, moved, never, captured, classes, self_class })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -193,6 +221,7 @@ pub(super) fn expand_derived(
     plain: Option<&Vec<String>>,
     host: Option<&Type>,
     outputs: Option<&[OutputSpec]>,
+    holds: Option<&Expr>,
     target: &Target,
 ) -> syn::Result<TokenStream> {
     let deps: Dependencies = dependencies(closure, paths, plain)?;
@@ -218,7 +247,7 @@ pub(super) fn expand_derived(
     }
     let (begin, end): (TokenStream, TokenStream) = (session_begin(), session_end());
     let create: TokenStream = if !body.is_async && !body.generator {
-        let call: TokenStream = sync_call(closure, &body, &kept, host, outputs, init, &chains.create, target);
+        let call: TokenStream = sync_call(closure, &body, &kept, host, outputs, holds, init, &chains.create, target);
         quote! {
             #begin
             #(#takes)*
@@ -292,6 +321,7 @@ fn sync_call(
     kept: &[Ident],
     host: Option<&Type>,
     outputs: Option<&[OutputSpec]>,
+    holds: Option<&Expr>,
     init: &TokenStream,
     options: &TokenStream,
     target: &Target,
@@ -305,6 +335,9 @@ fn sync_call(
         (syn::ReturnType::Default, Some(ty)) => quote!(move || -> #ty { #rebind #body_tokens }),
         (syn::ReturnType::Default, None) => quote!(move || { #rebind #body_tokens }),
     };
+    if body.by_type {
+        return by_type_call(&closure_tokens, body, outputs, holds, init, options, target);
+    }
     match outputs {
         Some(outputs) => {
             let tokens: TokenStream = out_tokens(outputs);
@@ -321,6 +354,71 @@ fn sync_call(
         None => quote! {
             #lithia::__private::derived(&__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options)
         },
+    }
+}
+
+/// The creation call of a body nothing written says is async: its closure's value is probed through layered
+/// references, a future to await in an async body, any other value to keep in a synchronous one; a typed field's
+/// type, `holds`, is taken first by a value whose type is still open (spec §3.1, §3.7, §4.5).
+#[allow(clippy::too_many_arguments)]
+fn by_type_call(
+    closure_tokens: &TokenStream,
+    body: &Body,
+    outputs: Option<&[OutputSpec]>,
+    holds: Option<&Expr>,
+    init: &TokenStream,
+    options: &TokenStream,
+    target: &Target,
+) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    // Errors of the kind the value gives, as a future that is not `Send`, point at the body.
+    let span: Span = body.written.span();
+    let kind: TokenStream = match holds {
+        Some(holds) => quote! {{
+            #[allow(unused_imports)]
+            use #lithia::__private::{
+                TypedDerivedBodyViaFuture as _, TypedDerivedBodyViaOther as _, TypedDerivedBodyViaValue as _,
+            };
+            (&&&#lithia::__private::TypedDerivedBodyTarget(&__lithia_body, #holds)).__lithia_body_kind()
+        }},
+        None => quote! {{
+            #[allow(unused_imports)]
+            use #lithia::__private::{DerivedBodyViaFuture as _, DerivedBodyViaValue as _};
+            (&&#lithia::__private::DerivedBodyTarget(&__lithia_body)).__lithia_body_kind()
+        }},
+    };
+    let probe: TokenStream = quote! {
+        let __lithia_body = #lithia::__private::as_fn_body(#closure_tokens);
+        let __lithia_kind = #kind;
+    };
+    match outputs {
+        Some(outputs) => {
+            let tokens: TokenStream = out_tokens(outputs);
+            let decls: TokenStream = declarations_by_kind(outputs, &body.never);
+            let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
+            let create: TokenStream = quote_spanned! {span=>
+                __lithia_kind.__lithia_derived_host(
+                    &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, __lithia_body, #options, #decls,
+                )
+            };
+            quote! {
+                #tokens
+                let __lithia_host = {
+                    #probe
+                    #create
+                };
+                #sub_graph
+            }
+        }
+        None => {
+            let create: TokenStream = quote_spanned! {span=>
+                __lithia_kind.__lithia_derived(&__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, __lithia_body, #options)
+            };
+            quote! {{
+                #probe
+                #create
+            }}
+        }
     }
 }
 
@@ -366,7 +464,7 @@ fn async_call(
     if let Some(outputs) = outputs {
         let ty: Option<TokenStream> = match host {
             Some(ty) => Some(ty.to_token_stream()),
-            None => never_completes(&body_stmts(&closure.body)).then(|| quote!(())),
+            None => never_completes(&body_stmts(&body.written)).then(|| quote!(())),
         };
         let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
         let tokens: TokenStream = out_tokens(outputs);
@@ -392,7 +490,7 @@ fn async_call(
     let ty: Option<TokenStream> = match (&closure.output, host) {
         (syn::ReturnType::Type(_, ty), _) => Some(ty.to_token_stream()),
         (syn::ReturnType::Default, Some(ty)) => Some(ty.to_token_stream()),
-        (syn::ReturnType::Default, None) => never_completes(&body_stmts(&closure.body)).then(|| quote!(())),
+        (syn::ReturnType::Default, None) => never_completes(&body_stmts(&body.written)).then(|| quote!(())),
     };
     let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
     quote! {

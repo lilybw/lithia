@@ -24,8 +24,8 @@ async fn main() {
 
 [`node!`] makes every node. A closure with parameters makes a derived node that reruns when a
 parameter changes; anything else makes a source node you write to. A closure that returns `()` is an
-effect, one that `yield`s several values in turn is a generator, and one that is `async` may
-`.await`. Options follow in braces, `node!(|a, b| a.get() + b.get(), { init: 0 })`. A node
+effect, one that `yield`s several values in turn is a generator, and one that `.await`s, or whose value
+is a future, is async, with or without `async`. Options follow in braces, `node!(|a, b| a.get() + b.get(), { init: 0 })`. A node
 with outputs, `|x| (a, b) { emit { a: …, b: … } }`, or fields, `node!(w: 2, h: 3)`, is a sub-graph
 whose sub-nodes are its struct's fields, and [`types!`] gives such a sub-graph a name to write in a
 signature. Every form and option is on the page of [`node!`]. A derived node needs a tokio runtime

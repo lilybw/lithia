@@ -11,6 +11,7 @@ mod diagnostics;
 mod drops;
 mod formatting;
 mod generated;
+mod inferred_async;
 mod interop;
 mod keyed;
 mod lifetime;

@@ -1591,6 +1591,62 @@ MUTATIONS: list[Mutation] = [
         "pub trait Identified {\n",
         "compile", "compile_errors",
     ),
+    Mutation(
+        "N103", "An `.await` in a derived body not seen, so a body that awaits is taken for a synchronous one",
+        "crates/parsing/src/syntax/awaits.rs",
+        "        self.found(node.await_token.span);\n        syn::visit::visit_expr_await(self, node);\n",
+        "        syn::visit::visit_expr_await(self, node);\n",
+        "parsing", "a_body_awaits_where_it_awaits_itself",
+    ),
+    Mutation(
+        "N104", "An `.await` inside a nested closure taken for the body's, so the body is made async for it",
+        "crates/parsing/src/syntax/awaits.rs",
+        "    fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}\n",
+        "",
+        "parsing", "a_body_awaits_where_it_awaits_itself",
+    ),
+    Mutation(
+        "N105", "`select!` and `join!` not taken to await, so a body around one is left synchronous",
+        "crates/parsing/src/syntax/awaits.rs",
+        "        if AWAITING_MACROS.contains(&macro_name(&mac.path).as_str()) && !blocking {\n",
+        "        if macro_name(&mac.path).is_empty() && !blocking {\n",
+        "parsing", "a_body_awaits_where_it_awaits_itself",
+    ),
+    Mutation(
+        "N106", "A body that is an async block not taken for an async body, so its future borrows the run's captures",
+        "crates/macro/src/node/derived.rs",
+        "    if let Expr::Async(block) = ungroup_all(&closure.body) {\n",
+        "    if false && let Expr::Async(block) = ungroup_all(&closure.body) {\n",
+        "macro", "expansions_match_their_snapshots",
+    ),
+    Mutation(
+        "N107", "A body in parentheses probed for a future, so a future it returns is awaited, not kept",
+        "crates/macro/src/node/derived.rs",
+        "    let parenthesized: bool = matches!(ungroup_all(&written), Expr::Paren(_));\n",
+        "    let parenthesized: bool = false;\n",
+        "macro", "expansions_match_their_snapshots",
+    ),
+    Mutation(
+        "N108", "A body nothing marks async created as a synchronous one, so the future it returns is its value",
+        "crates/macro/src/node/derived.rs",
+        "    if body.by_type {\n        return by_type_call(",
+        "    if false {\n        return by_type_call(",
+        "macro", "expansions_match_their_snapshots",
+    ),
+    Mutation(
+        "N109", "The outputs of a body whose value is a future never pending, as only a synchronous body's may be",
+        "crates/lithia/src/expand/inferred.rs",
+        "move || outputs(false))",
+        "move || outputs(true))",
+        "edge", "an_output_of_a_body_whose_value_is_a_future_stays_pending_when_emitted_its_init",
+    ),
+    Mutation(
+        "N110", "The outputs a synchronous body nothing marks emits on every path left pending until emitted anew",
+        "crates/lithia/src/expand/inferred.rs",
+        "move || outputs(true))",
+        "move || outputs(false))",
+        "validation", "case_cg_an_output_is_pending_until_first_emitted",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
