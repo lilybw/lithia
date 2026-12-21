@@ -26,6 +26,11 @@ The record's allocation is 1 040 bytes ([survey](../survey/README.md#the-record)
   buckets too
   ([buckets.md](https://chromium.googlesource.com/chromium/src/+/HEAD/base/allocator/partition_allocator/buckets.md),
   read 2026-12-21).
+- glibc adds 8 bytes of overhead to each chunk, and its smallest chunk on 64-bit targets is 32 bytes
+  ("8-byte ptrs: 24/32 bytes (including, 4/8 overhead)", the header comment of
+  [`malloc.c`](https://codebrowser.dev/glibc/glibc/malloc/malloc.c.html), read 2026-12-21), with chunk sizes
+  in steps of 16 on x86-64. A node's allocations of 8 and 16 bytes each take 32 there, where mimalloc's
+  exact small classes serve them at 8 and 16.
 - So below 1 033 bytes the record would go through glibc's per-thread cache, and at 1 024 bytes or less it
   would take mimalloc's 1 024-byte class, saving 256 bytes a node there. With glibc the
   bytes saved are only those cut, rounded to 16. lithia doesn't choose the allocator (spec §15 measures

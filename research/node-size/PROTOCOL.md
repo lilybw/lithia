@@ -32,7 +32,7 @@ change belongs on `research-and-development`.
   create,store-create,create-writer,mesh-create,hub-drop,store --cpus 1,2 --repeats 5 --publish
   research/node-size/<name>/profile/cloud`, and `run.py --against <BASE> --stages trace --cases
   deep,broad,avoidable,create,store,cell-outputs,hub-drop,mesh-create` for its instructions. An experiment
-  that moves fields a run reads (hypotheses 3, 4 and 7) runs the trace stage on every case.
+  that moves fields a run reads (hypotheses 1, 3, 4 and 7) runs the trace stage on every case.
 - The machine, `cloud`: an Intel Xeon at 2.30 GHz with two cores that other work shares, Ubuntu 24.04.5,
   glibc 2.39, rustc 1.97.0, the system allocator. glibc 2.39 keeps requests up to 1 032 bytes in a
   per-thread cache of 7 blocks for each size (`glibc.malloc.tcache_max`, `tcache_count`).
@@ -94,3 +94,6 @@ lithia's, as the optimization protocol lists them, and these of the round's own:
 
 | experiment | status | verdict | hypothesis |
 |---|---|---|---|
+| `record-under-1k` | planned, wave 1; waits for the cull's approval | | 1, 2 |
+| `fewer-allocations` | planned, wave 1; waits for the cull's approval | | 6 |
+| `cold-parts` | planned, wave 2, after wave 1 reports | | 3 |
