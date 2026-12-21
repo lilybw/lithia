@@ -8,7 +8,7 @@ use syn::ext::IdentExt;
 use syn::visit::{self, Visit};
 use syn::{Ident, Visibility};
 
-use lithia_ecosystem::View;
+use lithia_ecosystem::ViewKind;
 use lithia_parsing::diagnostics::{self, Speaker};
 use lithia_parsing::layout::{Layout, Sub};
 use lithia_parsing::names::{VIEWS, module_name, nested_name, trait_name, view_name};
@@ -165,7 +165,7 @@ pub(super) fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &s
         let of: Option<String> = Some(nested.to_string());
         for view in VIEWS {
             let what: String = format!("{} the sub-graph `{field}`", view_what(view));
-            let of: Option<String> = of.clone().filter(|_: &String| view != View::Own);
+            let of: Option<String> = of.clone().filter(|_: &String| view != ViewKind::Own);
             names.push((view_name(&nested.to_string(), view), what, of));
         }
         names.push((trait_name(&nested.to_string()), format!("the trait of the sub-graph `{field}`"), of));

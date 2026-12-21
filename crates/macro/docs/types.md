@@ -48,9 +48,14 @@ For each site, in a module of its own, `lithia_types`, which `types!()` brings i
   `accessor()` and `setter()` of a `Pos` give, and `PosDto`, the values of its `pub` sub-nodes. Each field
   has the sub-node's name, its visibility and the handle that view holds: `x: SourceNode<u32>` in `Pos`,
   `x: Accessor<u32>` in `PosAccessor`, `x: u32` in `PosDto`. A sub-node that is not `pub` is left out of
-  `PosDto`. A nested sub-graph gets types of its own, `pos::Size` and its views.
-- A trait, `PosView`, that the four views implement, with an associated type and a getter for each `pub`
-  sub-node, so `fn width<V: PosView>(pos: &V) -> &V::X { pos.x() }` takes any of them.
+  `PosDto`. A nested sub-graph gets types of its own, `pos::Size` and its views. Only `node!` builds the views
+  of handles: their fields are read, `pos.x.get()`, and never assigned, so a sub-node stays with its host-node;
+  `pos.size.clone()` takes one out.
+- `pos.values()` and `pos.accessor().values()`, which clone each `pub` sub-node's value into a `PosDto` where
+  all of them are `Clone`, and `pos.setter().set_values(dto)`, which writes the `pub` source sub-nodes back in
+  one batch.
+- A trait, `PosFields`, that the four views implement, with an associated type and a getter for each `pub`
+  sub-node, so `fn width<V: PosFields>(pos: &V) -> &V::X { pos.x() }` takes any of them.
 - For a leaf, as `let count: Count = node!(start as u32)`, an alias of its handle, `Count`, beside an alias of
   each of its views and of its value: `CountAccessor`, `CountSetter` and `CountDto`. A leaf's value must say
   its type, by a literal's suffix, a cast or a written type.
@@ -59,9 +64,34 @@ A site is read from its file, so its type must resolve at module level: a generi
 type declared inside a function does not. A field given a name, `y: doubled`, takes the handle that name
 was bound to, which the file says if the binding's type is written or its value says it.
 
+# Visibility
+
+The types are `pub` unless `types!(…)` names another visibility first, as written for its module and before
+any attribute: `types!(pub(crate), Dto: #[derive(PartialEq)])`. The structs, their traits, a leaf's aliases,
+the modules of nested types and the glob that brings them in all take it, so a library's own named sub-graph
+need not be part of its API.
+
+```rust
+mod shop {
+    # use lithia::node;
+    lithia::types!(pub(crate));
+
+    pub(crate) fn make() -> Pos {
+        let pos: Pos = node!(pub x: u32 = 1);
+        pos
+    }
+}
+
+# #[lithia::main]
+# async fn main() {
+let pos: shop::Pos = shop::make();
+assert_eq!(*pos.x.get(), 1);
+# }
+```
+
 # Attributes
 
-`types!(…)` takes groups of outer attributes, separated by commas, each labelled by the view it goes on,
+After the visibility, if any, `types!(…)` takes groups of outer attributes, separated by commas, each labelled by the view it goes on,
 `Own:`, `Accessor:`, `Setter:` or `Dto:`, or by none for every view. Each view's structs, nested ones
 too, carry the attributes of the unlabelled groups and of their label's. An alias takes none.
 

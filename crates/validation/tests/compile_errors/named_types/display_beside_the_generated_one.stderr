@@ -7,4 +7,4 @@ error[E0119]: conflicting implementations of trait `std::fmt::Display` for type 
 18 | impl fmt::Display for Till {
    | -------------------------- first implementation here
    |
-   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the macro `::lithia::__private::named_view` which comes from the expansion of the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)

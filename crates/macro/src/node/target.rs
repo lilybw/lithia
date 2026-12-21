@@ -21,7 +21,7 @@ use super::{Ecosystem, NameOf};
 
 /// What a call's sub-graph is built as (spec §4.3).
 pub(crate) enum Target {
-    /// A struct local to the call, implementing `Generated` with this naming and carrying these attributes, the
+    /// A struct local to the call, implementing `SubGraphType` with this naming and carrying these attributes, the
     /// ecosystem's; a leaf's naming, with none, builds no struct.
     Local(Naming, TokenStream),
     /// The named type `types!()` defines, by its path from the call's module; `unit` where its
@@ -221,7 +221,10 @@ pub(super) fn unit_tail(stmts: &mut [syn::Stmt]) {
     }
     // The check's own tokens are the macro's, placed at the tail, so lints of the user's code pass them by.
     let at: Span = Span::mixed_site().located_at(tail.span());
-    let check: TokenStream = quote_spanned!(at=> ::lithia::__private::unit_host);
+    let check: TokenStream = {
+        let lithia: TokenStream = crate::krate::lithia_at(at);
+        quote_spanned!(at=> #lithia::__private::unit_host)
+    };
     *tail = Expr::Verbatim(quote_spanned!(at=> {
         #[allow(unreachable_code)]
         #check(#tail);

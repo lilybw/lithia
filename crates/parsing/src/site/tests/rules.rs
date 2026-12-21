@@ -527,7 +527,7 @@ fn a_named_sites_views_and_trait_take_their_names_too() {
     let source: &str = r#"
 types!();
 
-struct RectView;
+struct RectFields;
 use other::LeafDto;
 
 fn a() {
@@ -535,7 +535,7 @@ fn a() {
     let p: Pos = node!(a: 2);
     let d: PosDto = node!(a: 3);
     let l: Leaf = node!(4u8);
-    let v: LeafView = node!(5u8);
+    let v: LeafFields = node!(5u8);
     let s: PosSetter = node!(6u8);
 }
 "#;
@@ -544,9 +544,9 @@ fn a() {
     let collision = |name: &str, site: usize, rival: Rival| -> Collision {
         Collision { name: name.to_owned(), site: calls[site], rival }
     };
-    // A leaf has no trait, so `LeafView` is free; a leaf's views take their names as a sub-graph's do.
+    // A leaf has no trait, so `LeafFields` is free; a leaf's views take their names as a sub-graph's do.
     let expected: [Collision; 4] = [
-        collision("RectView", 0, Rival::Item(first(source, "RectView;"))),
+        collision("RectFields", 0, Rival::Item(first(source, "RectFields;"))),
         collision("PosDto", 2, Rival::Site(calls[1])),
         collision("LeafDto", 3, Rival::Import(first(source, "LeafDto;"))),
         collision("PosSetter", 5, Rival::Site(calls[1])),
@@ -563,7 +563,7 @@ fn a() {
     };
     assert_eq!(sites.taken(&site), Some(expected));
     let names: Vec<String> = site.type_names();
-    assert_eq!(names, ["PosDto", "PosDtoAccessor", "PosDtoSetter", "PosDtoDto", "PosDtoView"]);
+    assert_eq!(names, ["PosDto", "PosDtoAccessor", "PosDtoSetter", "PosDtoDto", "PosDtoFields"]);
     let leaf: Site = sites.locate(calls[3].line, calls[3].column).expect("a site");
     assert_eq!(leaf.type_names(), ["Leaf", "LeafAccessor", "LeafSetter", "LeafDto"]);
 }

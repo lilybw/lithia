@@ -1,0 +1,40 @@
+error[E0560]: struct `lithia_types::Pos` has no field named `node`
+  --> tests/compile_errors/named_types/built_only_by_node.rs:18:19
+   |
+18 |     let _ = Pos { node: b.node, x, size: b.size };
+   |                   ^^^^ `lithia_types::Pos` does not have this field
+   |
+   = note: available fields are: `__lithia_nodes`
+
+error[E0560]: struct `lithia_types::Pos` has no field named `x`
+  --> tests/compile_errors/named_types/built_only_by_node.rs:18:33
+   |
+18 |     let _ = Pos { node: b.node, x, size: b.size };
+   |                                 ^ `lithia_types::Pos` does not have this field
+   |
+   = note: available fields are: `__lithia_nodes`
+
+error[E0560]: struct `lithia_types::Pos` has no field named `size`
+  --> tests/compile_errors/named_types/built_only_by_node.rs:18:36
+   |
+18 |     let _ = Pos { node: b.node, x, size: b.size };
+   |                                    ^^^^ `lithia_types::Pos` does not have this field
+   |
+   = note: available fields are: `__lithia_nodes`
+
+error[E0560]: struct `lithia_types::Pos` has no field named `x`
+  --> tests/compile_errors/named_types/built_only_by_node.rs:19:19
+   |
+19 |     let _ = Pos { x: node!(8u32), ..make() };
+   |                   ^ `lithia_types::Pos` does not have this field
+   |
+   = note: available fields are: `__lithia_nodes`
+
+error[E0026]: struct `lithia_types::PosSetter` does not have a field named `x`
+  --> tests/compile_errors/named_types/built_only_by_node.rs:20:21
+   |
+20 |     let PosSetter { x: _, .. } = make().setter();
+   |                     ^
+   |                     |
+   |                     struct `lithia_types::PosSetter` does not have this field
+   |                     help: `lithia_types::PosSetter` has a field named `__lithia_nodes`

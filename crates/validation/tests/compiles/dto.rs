@@ -8,7 +8,7 @@
 
 use std::fmt::Debug;
 
-use lithia::{Generated, SourceNode, Views, node};
+use lithia::{SubGraphType, SourceNode, Views, node};
 
 lithia::types!();
 
@@ -70,5 +70,5 @@ async fn main() {
     clone_and_debug::<order::LabelSetter>();
     let _: Order = order.clone();
     let site: &lithia::Site = order.node.site();
-    assert_eq!((<OrderDto as Generated>::NAME, <OrderDto as Generated>::PATH), (site.name, site.path));
+    assert_eq!((<OrderDto as SubGraphType>::NAME, <OrderDto as SubGraphType>::PATH), (site.name, site.path));
 }

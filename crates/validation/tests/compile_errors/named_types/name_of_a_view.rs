@@ -8,7 +8,7 @@ use lithia::node;
 lithia::types!();
 
 #[allow(dead_code)]
-struct RectView;
+struct RectFields;
 
 fn main() {
     let rect: Rect = node!(w: u32 = 1);

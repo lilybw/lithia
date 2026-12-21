@@ -451,7 +451,7 @@ async fn a_sub_graphs_accessor_and_setter_are_views_of_its_own_nodes() {
     let graph = node!(x: 1u32, y: 2u32, sum: |x, y| *x.get() + *y.get(), inner: node!(z: 5u32));
     let read = graph.accessor();
     let x: &Accessor<u32> = &read.x;
-    let sum: &DerivedNode<u32> = &read.sum;
+    let sum: &Accessor<u32> = &read.sum;
     let z: &Accessor<u32> = &read.inner.z;
     let set = graph.setter();
     let set_x: &Setter<u32> = &set.x;
@@ -470,7 +470,7 @@ async fn a_sub_graphs_accessor_and_setter_are_views_of_its_own_nodes() {
     let split = node!(|n| (low, high) {
         emit { low: *n.get() % 10, high: *n.get() / 10 };
     });
-    let low: DerivedNode<u32> = split.accessor().low.clone();
+    let low: Accessor<u32> = split.accessor().low.clone();
     let no_low: Unsettable<u32> = split.setter().low;
     let _ = no_low;
     lithia::testing::settled(&low).await;

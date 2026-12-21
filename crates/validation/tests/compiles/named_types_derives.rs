@@ -15,7 +15,7 @@ use lithia::{SourceNode, node};
 lithia::types!(
     #[derive(Debug)] #[derive(Clone)],
     Dto: #[derive(PartialEq, Eq, Hash, Default)] #[cfg_attr(test, derive(PartialOrd))],
-    Accessor: #[doc(alias = "OrderView")],
+    Accessor: #[doc(alias = "OrderFields")],
 );
 
 /// A value that has none of the traits, which a node holds all the same.

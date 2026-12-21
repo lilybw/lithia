@@ -21,5 +21,5 @@ fn main() {
     let _ = (pos.x.get(), pos.size.w.get());
     let _ = pos.y.get();
     let _ = pos.size.h.get();
-    let _ = (<shapes::Pos as shapes::PosView>::x(&pos), <shapes::Pos as shapes::PosView>::y(&pos));
+    let _ = (<shapes::Pos as shapes::PosFields>::x(&pos), <shapes::Pos as shapes::PosFields>::y(&pos));
 }

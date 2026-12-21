@@ -11,7 +11,7 @@ use quote::quote;
 use syn::Ident;
 use syn::ext::IdentExt;
 
-use lithia_ecosystem::View;
+use lithia_ecosystem::ViewKind;
 use lithia_parsing::diagnostics;
 use lithia_parsing::input::NodeInput;
 use lithia_parsing::layout::Layout;
@@ -115,7 +115,8 @@ pub(crate) fn of_sites(
     let mut defined: Vec<Defined> = Vec::new();
     for (site, owner) in &named {
         if !site.sub_graph {
-            let leaf: Option<TokenStream> = leaf(site, &owner.place(site.position), &mut defined, &mut out);
+            let place: String = owner.place(site.position);
+            let leaf: Option<TokenStream> = leaf(site, &place, attributes.vis(), &mut defined, &mut out);
             items.extend(leaf);
             continue;
         }
@@ -131,7 +132,7 @@ pub(crate) fn of_sites(
         refusals.extend(view_refusals(&layout, &name, &name, &place));
         let mut names: Vec<Defined> = VIEWS
             .into_iter()
-            .map(|view: View| Defined {
+            .map(|view: ViewKind| Defined {
                 name: view_name(&name, view),
                 cfgs: site.cfgs.clone(),
                 what: format!("{} the sub-graph at {place}", view_what(view)),
@@ -164,6 +165,7 @@ pub(crate) fn of_sites(
     // another type of its name makes the name ambiguous where it is used, rather than hide that type
     // (spec §4.3); `use super::*` lets the types they spell resolve as the module's do.
     let module: Ident = Ident::new(TYPES_MODULE, Span::call_site());
+    let vis: &syn::Visibility = attributes.vis();
     out.extend(quote! {
         #[doc = "The types lithia::types!() defines for this module, which it brings in by a glob."]
         mod #module {
@@ -172,7 +174,7 @@ pub(crate) fn of_sites(
             #items
         }
         #[allow(unused_imports)]
-        pub use self::#module::*;
+        #vis use self::#module::*;
         #impls
     });
     out

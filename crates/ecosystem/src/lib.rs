@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The crates of lithia's ecosystem, and the attributes each adds to the types lithia generates in a crate
-//! that depends on it, read from that crate's `Cargo.toml` (spec §4.3). lithia-macro reads it.
+//! The crates of lithia's ecosystem, the attributes each adds to the types lithia generates in a crate that
+//! depends on it, and the path that crate reaches lithia by, read from its `Cargo.toml` (spec §4.3).
 
 #![warn(missing_docs)]
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use toml::{Table, Value};
@@ -19,7 +19,7 @@ mod tests;
 /// One of the views `types!()` defines for a named sub-graph, `Pos`: the nodes, `Pos`, or `PosAccessor`,
 /// `PosSetter` or `PosDto`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum View {
+pub enum ViewKind {
     /// The type that holds the nodes, `Pos`.
     Own,
     /// The read-only view, `PosAccessor`.
@@ -30,14 +30,14 @@ pub enum View {
     Dto,
 }
 
-impl View {
+impl ViewKind {
     /// The name of its struct after its type's, `Pos`: none for its own, `Accessor`, `Setter` or `Dto` (spec §4.3).
     pub fn suffix(self) -> &'static str {
         match self {
-            View::Own => "",
-            View::Accessor => "Accessor",
-            View::Setter => "Setter",
-            View::Dto => "Dto",
+            ViewKind::Own => "",
+            ViewKind::Accessor => "Accessor",
+            ViewKind::Setter => "Setter",
+            ViewKind::Dto => "Dto",
         }
     }
 
@@ -45,10 +45,10 @@ impl View {
     /// `Accessor`, `Setter` or `Dto` (spec §4.3).
     pub fn label(self) -> &'static str {
         match self {
-            View::Own => "Own",
-            View::Accessor => "Accessor",
-            View::Setter => "Setter",
-            View::Dto => "Dto",
+            ViewKind::Own => "Own",
+            ViewKind::Accessor => "Accessor",
+            ViewKind::Setter => "Setter",
+            ViewKind::Dto => "Dto",
         }
     }
 }
@@ -60,22 +60,57 @@ pub struct Member {
     /// Its package's name, as a dependency's `package = "…"` gives it.
     pub package: &'static str,
     /// The attributes, each with the view it goes on or `None` for every view:
-    /// `(Some(View::Dto), "derive($crate::Schema)")`.
-    pub attributes: &'static [(Option<View>, &'static str)],
+    /// `(Some(ViewKind::Dto), "derive($crate::Schema)")`.
+    pub attributes: &'static [(Option<ViewKind>, &'static str)],
+    /// Where it re-exports lithia-core whole, `$crate::lithia`, if it is a facade that re-exports lithia's macros:
+    /// a crate that depends on it and not on lithia-core reaches lithia there (spec §4.3).
+    pub lithia: Option<&'static str>,
 }
 
 /// The crates of lithia's ecosystem: linbo, whose `Schema` each named type's values derive, and lita.
 pub const MEMBERS: &[Member] = &[
-    Member { package: "linbo", attributes: &[(Some(View::Dto), "derive($crate::Schema)")] },
-    Member { package: "lita", attributes: &[] },
+    Member { package: "linbo", attributes: &[(Some(ViewKind::Dto), "derive($crate::Schema)")], lithia: None },
+    Member { package: "lita", attributes: &[], lithia: None },
 ];
+
+/// lithia-core's package, whose library is named `lithia`.
+pub const LITHIA_PACKAGE: &str = "lithia-core";
+
+/// How a crate reaches lithia-core: the path lithia's expansions there start with, `::lithia`, and the names of the
+/// crates whose `node!` and `types!` are lithia's, `lithia` among them (spec §4.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lithia {
+    path: String,
+    names: Vec<String>,
+}
+
+impl Lithia {
+    /// The path expansions name lithia by: `::lithia`, `::reactive` for a renamed dependency, `::lita::lithia`
+    /// through a facade.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The crate names a path to lithia's `node!` or `types!` may start with: `lithia`, then the dependency's own
+    /// name, and each facade's.
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+}
+
+/// `::lithia`, as a crate that depends on lithia-core by its library's name reaches it.
+impl Default for Lithia {
+    fn default() -> Lithia {
+        Lithia { path: "::lithia".to_owned(), names: vec!["lithia".to_owned()] }
+    }
+}
 
 /// An attribute a member adds to a crate's generated types, as written inside `#[…]`: `derive(::linbo::Schema)`,
 /// or under the `cfg` that builds the dependency, `cfg_attr(feature = "schema", derive(::linbo::Schema))`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Attribute {
     package: &'static str,
-    view: Option<View>,
+    view: Option<ViewKind>,
     text: String,
 }
 
@@ -85,8 +120,8 @@ impl Attribute {
         self.package
     }
 
-    /// The view it goes on, `Some(View::Dto)`, or `None` for every view and an unnamed sub-graph's struct.
-    pub fn view(&self) -> Option<View> {
+    /// The view it goes on, `Some(ViewKind::Dto)`, or `None` for every view and an unnamed sub-graph's struct.
+    pub fn view(&self) -> Option<ViewKind> {
         self.view
     }
 
@@ -128,47 +163,75 @@ pub fn attributes(manifest: &str, workspace: Option<&str>) -> Result<Vec<Attribu
     Ok(of_tables(&manifest, workspace.as_ref()))
 }
 
+/// How the crate whose `Cargo.toml` is `manifest` reaches lithia-core, `workspace` being its workspace root's:
+/// `lithia("[dependencies]\nreactive = { package = \"lithia-core\" }", None)?.path()` is `::reactive`.
+pub fn lithia(manifest: &str, workspace: Option<&str>) -> Result<Lithia, Error> {
+    let parse = |text: &str| -> Result<Table, Error> {
+        text.parse::<Table>()
+            .map_err(|why: toml::de::Error| Error { message: format!("a manifest is not TOML: {why}") })
+    };
+    let manifest: Table = parse(manifest)?;
+    let workspace: Option<Table> = workspace.map(parse).transpose()?;
+    Ok(lithia_of_tables(&manifest, workspace.as_ref(), MEMBERS))
+}
+
 /// The attributes the package whose `Cargo.toml` is in `dir` asks of the ecosystem, its workspace root found
 /// as Cargo finds it: by `package.workspace`, else the nearest directory above with a `[workspace]`.
 pub fn read(dir: &Path) -> Result<Vec<Attribute>, Error> {
-    read_from(dir).map(|(attributes, _): (Vec<Attribute>, Vec<PathBuf>)| attributes)
+    read_from(dir).map(|(read, _): (Read, Vec<PathBuf>)| read.attributes)
 }
 
 /// The attributes the crate being compiled asks of the ecosystem, by `CARGO_MANIFEST_DIR`, read again when a
 /// manifest read for them changes; none where it is not set or its manifest cannot be read.
 pub fn compiled() -> Vec<Attribute> {
     match std::env::var_os("CARGO_MANIFEST_DIR") {
-        Some(dir) => cached(Path::new(&dir)),
+        Some(dir) => cached(Path::new(&dir)).attributes,
         None => Vec::new(),
     }
 }
 
-/// What `compiled` found for a package's directory: its attributes, and the manifests read for them, each
-/// with when it was last modified.
+/// How the crate being compiled reaches lithia-core, by `CARGO_MANIFEST_DIR`, read again when a manifest read for
+/// it changes; `::lithia` where it is not set, its manifest cannot be read or names no way to lithia (spec §4.3).
+pub fn compiled_lithia() -> Lithia {
+    match std::env::var_os("CARGO_MANIFEST_DIR") {
+        Some(dir) => cached(Path::new(&dir)).lithia,
+        None => Lithia::default(),
+    }
+}
+
+/// What a package's manifests ask: the ecosystem's attributes, and the path to lithia.
+#[derive(Clone, Default)]
+struct Read {
+    attributes: Vec<Attribute>,
+    lithia: Lithia,
+}
+
+/// What `compiled` found for a package's directory, and the manifests read for it, each with when it was last
+/// modified.
 struct Found {
     dir: PathBuf,
     read: Vec<(PathBuf, Option<SystemTime>)>,
-    attributes: Vec<Attribute>,
+    found: Read,
 }
 
 /// `compiled`'s findings: rustc expands every call of a crate in one process, and rust-analyzer those of many.
 static FOUND: Mutex<Vec<Found>> = Mutex::new(Vec::new());
 
-/// `read`'s attributes for `dir`, found again only where a manifest they were read from has changed; none
-/// where its manifest cannot be read.
-fn cached(dir: &Path) -> Vec<Attribute> {
-    let mut found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+/// What `dir`'s manifests ask, found again only where a manifest it was read from has changed; no attributes and
+/// `::lithia` where its manifest cannot be read.
+fn cached(dir: &Path) -> Read {
+    let mut found: MutexGuard<'_, Vec<Found>> = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
     let current = |read: &[(PathBuf, Option<SystemTime>)]| -> bool {
         read.iter().all(|(path, at): &(PathBuf, Option<SystemTime>)| modified(path) == *at)
     };
     if let Some(entry) = found.iter().find(|entry: &&Found| entry.dir == dir)
         && current(&entry.read)
     {
-        return entry.attributes.clone();
+        return entry.found.clone();
     }
     let manifest: PathBuf = dir.join("Cargo.toml");
-    let (attributes, paths): (Vec<Attribute>, Vec<PathBuf>) =
-        read_from(dir).unwrap_or_else(|_: Error| (Vec::new(), vec![manifest]));
+    let (asked, paths): (Read, Vec<PathBuf>) =
+        read_from(dir).unwrap_or_else(|_: Error| (Read::default(), vec![manifest]));
     let read: Vec<(PathBuf, Option<SystemTime>)> = paths
         .into_iter()
         .map(|path: PathBuf| {
@@ -177,8 +240,8 @@ fn cached(dir: &Path) -> Vec<Attribute> {
         })
         .collect();
     found.retain(|entry: &Found| entry.dir != dir);
-    found.push(Found { dir: dir.to_owned(), read, attributes: attributes.clone() });
-    attributes
+    found.push(Found { dir: dir.to_owned(), read, found: asked.clone() });
+    asked
 }
 
 /// When the file at `path` was last modified, if it exists.
@@ -186,9 +249,9 @@ fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|metadata: std::fs::Metadata| metadata.modified()).ok()
 }
 
-/// `read`'s attributes, and the manifests read for them: the package's, and its workspace root's where a
+/// What the manifests ask, and the manifests read for it: the package's, and its workspace root's where a
 /// dependency inherits from it.
-fn read_from(dir: &Path) -> Result<(Vec<Attribute>, Vec<PathBuf>), Error> {
+fn read_from(dir: &Path) -> Result<(Read, Vec<PathBuf>), Error> {
     let path: PathBuf = dir.join("Cargo.toml");
     let manifest: Table = parsed(&path)?;
     let mut paths: Vec<PathBuf> = vec![path];
@@ -200,7 +263,11 @@ fn read_from(dir: &Path) -> Result<(Vec<Attribute>, Vec<PathBuf>), Error> {
             root
         })
     };
-    Ok((of_tables(&manifest, workspace.as_ref()), paths))
+    let read: Read = Read {
+        attributes: of_tables(&manifest, workspace.as_ref()),
+        lithia: lithia_of_tables(&manifest, workspace.as_ref(), MEMBERS),
+    };
+    Ok((read, paths))
 }
 
 /// The manifest at `path`, parsed.
@@ -226,10 +293,11 @@ fn root(dir: &Path, manifest: &Table) -> Option<(PathBuf, Table)> {
     })
 }
 
-/// Whether a dependency `manifest` builds inherits from its workspace, `workspace = true`.
+/// Whether a dependency `manifest` builds or tests with inherits from its workspace, `workspace = true`.
 fn inherits(manifest: &Table) -> bool {
     dependency_tables(manifest)
         .into_iter()
+        .chain(tables_named(manifest, "dev-dependencies"))
         .flat_map(|(_, dependencies): (Option<&str>, &Table)| dependencies.values())
         .any(|spec: &Value| spec.get("workspace").and_then(Value::as_bool) == Some(true))
 }
@@ -264,16 +332,87 @@ fn of_tables(manifest: &Table, workspace: Option<&Table>) -> Vec<Attribute> {
 /// The tables of dependencies a manifest builds, each with its target's `cfg`: `[dependencies]` and
 /// `[target.'cfg(…)'.dependencies]`; dev- and build-dependencies, and a target named by its triple, are not read.
 fn dependency_tables(manifest: &Table) -> Vec<(Option<&str>, &Table)> {
+    tables_named(manifest, "dependencies")
+}
+
+/// The tables `name` of a manifest, `dependencies` or `dev-dependencies`, and those of its targets named by a
+/// `cfg`, each with that `cfg`.
+fn tables_named<'a>(manifest: &'a Table, name: &str) -> Vec<(Option<&'a str>, &'a Table)> {
     let mut tables: Vec<(Option<&str>, &Table)> =
-        table(manifest, "dependencies").map(|dependencies: &Table| (None, dependencies)).into_iter().collect();
+        table(manifest, name).map(|dependencies: &Table| (None, dependencies)).into_iter().collect();
     for (spec, target) in table(manifest, "target").into_iter().flatten() {
         let cfg: Option<&str> = spec.trim().strip_prefix("cfg(").and_then(|rest: &str| rest.strip_suffix(')'));
-        let dependencies: Option<&Table> = target.as_table().and_then(|target: &Table| table(target, "dependencies"));
+        let dependencies: Option<&Table> = target.as_table().and_then(|target: &Table| table(target, name));
         if let (Some(cfg), Some(dependencies)) = (cfg, dependencies) {
             tables.push((Some(cfg.trim()), dependencies));
         }
     }
     tables
+}
+
+/// The package a dependency `key` of `spec` names, as written or inherited from `shared`,
+/// `[workspace.dependencies]`: its `package` where it is renamed, else its key.
+fn package_of<'a>(key: &'a str, spec: &'a Value, shared: Option<&'a Table>) -> &'a str {
+    let detail: Option<&Table> = spec.as_table();
+    let inherited: Option<&Table> = match detail.and_then(|detail: &Table| detail.get("workspace")) {
+        Some(Value::Boolean(true)) => shared.and_then(|shared: &Table| table(shared, key)),
+        _ => None,
+    };
+    [detail, inherited]
+        .into_iter()
+        .flatten()
+        .find_map(|spec: &Table| spec.get("package").and_then(Value::as_str))
+        .unwrap_or(key)
+}
+
+/// How `manifest`, with its root's `workspace`, reaches lithia-core: by its dependency on it, in `[dependencies]`,
+/// `[dev-dependencies]` or a target's, else as the package itself, else through a facade of `members`.
+fn lithia_of_tables(manifest: &Table, workspace: Option<&Table>, members: &[Member]) -> Lithia {
+    let root: &Table = workspace.unwrap_or(manifest);
+    let shared: Option<&Table> =
+        table(root, "workspace").and_then(|workspace: &Table| table(workspace, "dependencies"));
+    let mut direct: Option<String> = None;
+    let mut facades: Vec<(String, String)> = Vec::new();
+    let tables: Vec<(Option<&str>, &Table)> =
+        dependency_tables(manifest).into_iter().chain(tables_named(manifest, "dev-dependencies")).collect();
+    for (_, dependencies) in tables {
+        for (key, spec) in dependencies {
+            let package: &str = package_of(key, spec, shared);
+            let name: String = key.replace('-', "_");
+            if package == LITHIA_PACKAGE {
+                // Unrenamed, the dependency is named by its library's name.
+                direct.get_or_insert(if key == LITHIA_PACKAGE { "lithia".to_owned() } else { name });
+                continue;
+            }
+            let facade: Option<&str> = members
+                .iter()
+                .find(|member: &&Member| member.package == package)
+                .and_then(|member: &Member| member.lithia);
+            if let Some(at) = facade
+                && !facades.iter().any(|(known, _): &(String, String)| *known == name)
+            {
+                let path: String = at.replace("$crate", &format!("::{name}"));
+                facades.push((name, path));
+            }
+        }
+    }
+    let own: bool = table(manifest, "package").and_then(|package: &Table| package.get("name")).and_then(Value::as_str)
+        == Some(LITHIA_PACKAGE);
+    if own {
+        direct.get_or_insert_with(|| "lithia".to_owned());
+    }
+    let path: String = match (&direct, facades.first()) {
+        (Some(name), _) => format!("::{name}"),
+        (None, Some((_, path))) => path.clone(),
+        (None, None) => return Lithia::default(),
+    };
+    let mut names: Vec<String> = vec!["lithia".to_owned()];
+    for name in direct.into_iter().chain(facades.into_iter().map(|(name, _): (String, String)| name)) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Lithia { path, names }
 }
 
 /// Adds to `out` each dependency on a member in `dependencies`, the table of `target`'s `cfg` if any, its package
@@ -287,15 +426,7 @@ fn declare(
 ) {
     for (key, spec) in dependencies {
         let detail: Option<&Table> = spec.as_table();
-        let inherited: Option<&Table> = match detail.and_then(|detail: &Table| detail.get("workspace")) {
-            Some(Value::Boolean(true)) => shared.and_then(|shared: &Table| table(shared, key)),
-            _ => None,
-        };
-        let package: &str = [detail, inherited]
-            .into_iter()
-            .flatten()
-            .find_map(|spec: &Table| spec.get("package").and_then(Value::as_str))
-            .unwrap_or(key);
+        let package: &str = package_of(key, spec, shared);
         let Some(member) = MEMBERS.iter().find(|member: &&Member| member.package == package) else { continue };
         let optional: bool =
             detail.and_then(|detail: &Table| detail.get("optional")).and_then(Value::as_bool) == Some(true);

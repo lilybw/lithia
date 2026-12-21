@@ -295,7 +295,7 @@ fn a_named_leaf_is_an_alias_of_its_handle_and_of_each_views() {
         ["::lithia::SourceNode<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"];
     assert!(aliases("Bar", source_views), "{defined}");
     let derived: [&str; 4] =
-        ["::lithia::DerivedNode<Vec<K>>", "::lithia::DerivedNode<Vec<K>>", "::lithia::Unsettable<Vec<K>>", "Vec<K>"];
+        ["::lithia::DerivedNode<Vec<K>>", "::lithia::Accessor<Vec<K>>", "::lithia::Unsettable<Vec<K>>", "Vec<K>"];
     assert!(aliases("Doubled", derived), "{defined}");
     let seen: [&str; 4] = ["::lithia::Accessor<u32>", "::lithia::Accessor<u32>", "::lithia::Unsettable<u32>", "u32"];
     assert!(aliases("Seen", seen), "{defined}");
@@ -315,12 +315,12 @@ fn only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_displa
     let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
     // A `Display` that never applies would still conflict with a user's own (spec §4.3).
     let display =
-        |name: &str| -> bool { defined.contains(&format!("::core::fmt::Displayforself::lithia_types::{name}where")) };
-    assert_eq!((display("Rect"), display("Till"), display("Unit")), (false, true, false), "{defined}");
+        |name: &str| -> bool { defined.contains(&format!("named_view!{{displayself::lithia_types::{name},")) };
+    assert_eq!((display("Rect"), display("Till"), display("Unit")), (false, true, false));
     // It holds where the host-node's handle is `Display`, which a set-only view's never is, nor the values'.
     let views: [bool; 3] = [display("TillAccessor"), display("TillSetter"), display("TillDto")];
-    assert_eq!(views, [true, false, false], "{defined}");
-    assert!(defined.contains("for<'__lithia>::lithia::DerivedNode<u32>:::core::fmt::Display"), "{defined}");
+    assert_eq!(views, [true, false, false]);
+    assert!(defined.contains("{displayself::lithia_types::Till,::lithia::DerivedNode<u32>}"));
 }
 
 #[test]
@@ -337,7 +337,7 @@ fn a_field_of_another_modules_named_type_is_held_by_its_path_in_each_view() {
     assert!(defined.contains("pub(super)l:::lithia::SourceNode<u16>,"), "{defined}");
     assert!(defined.contains("pub(super)s:::lithia::Accessor<super::super::x::Y>,"), "{defined}");
     // The trait's associated type is bound by the other type's trait.
-    assert!(defined.contains("typeM:other::ElsewhereView;"), "{defined}");
+    assert!(defined.contains("typeM:other::ElsewhereFields;"), "{defined}");
     assert!(defined.contains("typeM=other::ElsewhereSetter;"), "{defined}");
 }
 
@@ -372,7 +372,7 @@ fn every_view_holds_each_sub_node_as_its_role_takes_it_there() {
     let table: [(&str, [&str; 4]); 6] = [
         ("pubnode", ["::lithia::NodeOf<Pos>", "::lithia::NodeOf<PosAccessor>", "::lithia::NodeOf<PosSetter>", ""]),
         ("pubx", ["::lithia::SourceNode<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"]),
-        ("pubd", ["::lithia::DerivedNode<u8>", "::lithia::DerivedNode<u8>", "::lithia::Unsettable<u8>", "u8"]),
+        ("pubd", ["::lithia::DerivedNode<u8>", "::lithia::Accessor<u8>", "::lithia::Unsettable<u8>", "u8"]),
         ("puba", ["::lithia::Accessor<u8>", "::lithia::Accessor<u8>", "::lithia::Unsettable<u8>", "u8"]),
         ("pubn", ["__lithia_Pos__N", "__lithia_Pos__NAccessor", "__lithia_Pos__NSetter", "__lithia_Pos__NDto"]),
         ("pubs", ["Size", "SizeAccessor", "SizeSetter", "SizeDto"]),
@@ -383,11 +383,16 @@ fn every_view_holds_each_sub_node_as_its_role_takes_it_there() {
             .filter(|(_, types): &&(&str, [&str; 4])| !types[at].is_empty())
             .map(|(field, types): &(&str, [&str; 4])| format!("{field}:{}", types[at]))
             .collect();
-        assert_eq!(fields_of(&expanded, &format!("Pos{view}")), held, "Pos{view} in {expanded}");
+        // A view of handles holds its nodes in the struct it derefs to.
+        let holder: String = if view == "Dto" { "PosDto".to_owned() } else { format!("Pos{view}__lithia_Nodes") };
+        assert_eq!(fields_of(&expanded, &holder), held, "{holder}");
+        if view != "Dto" {
+            assert_eq!(fields_of(&expanded, &format!("Pos{view}")), [format!("pub(super)__lithia_nodes:{holder}")]);
+        }
     }
     // A nested type, its views and trait are re-exported.
     let defined: String = expanded.to_string().replace(' ', "");
-    for name in ["N", "NAccessor", "NSetter", "NDto", "NView"] {
+    for name in ["N", "NAccessor", "NSetter", "NDto", "NFields"] {
         assert!(defined.contains(&format!("pubusesuper::__lithia_Pos__{name}as{name};")), "{name} in {defined}");
     }
 }
@@ -404,7 +409,7 @@ fn the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value() {
     let till: [&str; 3] =
         ["pubnode:::lithia::NodeOf<Till>", "pubc:::lithia::DerivedNode<u32>", "pub(super)d:::lithia::DerivedNode<u32>"];
     assert_eq!(
-        (fields_of(&expanded, "Till"), fields_of(&expanded, "TillDto")),
+        (fields_of(&expanded, "Till__lithia_Nodes"), fields_of(&expanded, "TillDto")),
         (till.map(String::from).to_vec(), vec!["pubc:u32".to_owned()])
     );
     // Whatever is not `pub` is left out, a nested sub-graph with all it holds, whose own values hold its `pub` ones.
@@ -414,9 +419,9 @@ fn the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value() {
         ("__lithia_Pos__MDto", vec!["pubk:u8"]),
     ];
     for (name, held) in values {
-        assert_eq!(fields_of(&expanded, name), held, "{name} in {expanded}");
+        assert_eq!(fields_of(&expanded, name), held, "{name}");
     }
-    assert_eq!(fields_of(&expanded, "Pos").len(), 9, "{expanded}");
+    assert_eq!(fields_of(&expanded, "Pos__lithia_Nodes").len(), 9);
 }
 
 #[test]
@@ -427,21 +432,19 @@ fn each_view_links_to_the_others_and_has_the_types_trait_of_its_pub_sub_nodes() 
     let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
     let types: &str = "self::lithia_types::";
     for view in ["Pos", "PosAccessor", "PosSetter", "PosDto"] {
-        let links: String = format!(
-            "impl::lithia::Viewsfor{types}{view}{{typeOwn={types}Pos;typeAccessor={types}PosAccessor;\
-             typeSetter={types}PosSetter;typeDto={types}PosDto;}}"
-        );
-        assert!(defined.contains(&links), "{view} in {defined}");
-        assert!(defined.contains(&format!("impl{types}PosViewfor{types}{view}{{")), "{view} in {defined}");
+        let links: String = format!("{types}Pos,{types}PosAccessor,{types}PosSetter,{types}PosDto}}");
+        assert!(defined.contains(&format!("named_view!{{shared{types}{view},\"Pos\"")), "{view}");
+        assert!(defined.matches(&links).count() == 4, "{view}");
+        assert!(defined.contains(&format!("impl{types}PosFieldsfor{types}{view}{{")), "{view}");
     }
-    assert!(defined.contains("pubtraitPosView:::lithia::Views+::lithia::Generated{"), "{defined}");
+    assert!(defined.contains("pubtraitPosFields:::lithia::Views+::lithia::SubGraphType{"), "{defined}");
     // A getter for each `pub` sub-node only, a nested one's type bound by its own trait.
-    assert!(defined.contains("typeX;") && defined.contains("typeN:__lithia_Pos__NView;"), "{defined}");
-    assert!(defined.contains("fnx(&self)->&<SelfasPosView>::X;"), "{defined}");
+    assert!(defined.contains("typeX;") && defined.contains("typeN:__lithia_Pos__NFields;"), "{defined}");
+    assert!(defined.contains("fnx(&self)->&<SelfasPosFields>::X;"), "{defined}");
     assert!(!defined.contains("typeY") && !defined.contains("typeZ"), "{defined}");
     assert!(defined.contains("typeX=::lithia::Setter<u32>;fnx(&self)->&::lithia::Setter<u32>{&self.x}"), "{defined}");
     assert!(defined.contains("typeN=self::lithia_types::__lithia_Pos__NDto;"), "{defined}");
-    assert!(defined.contains("pubtrait__lithia_Pos__NView:::lithia::Views+::lithia::Generated{"), "{defined}");
+    assert!(defined.contains("pubtrait__lithia_Pos__NFields:::lithia::Views+::lithia::SubGraphType{"), "{defined}");
 }
 
 #[test]
@@ -452,11 +455,11 @@ fn pub_sub_nodes_whose_names_make_no_associated_type_or_one_alike_are_refused() 
     assert_eq!(
         errors_of(source),
         [
-            "the `pub` sub-node `self_` of `Pos` at src/a.rs:4:18 has no associated type in `PosView`: `self_` is \
+            "the `pub` sub-node `self_` of `Pos` at src/a.rs:4:18 has no associated type in `PosFields`: `self_` is \
              `Self` in PascalCase, which Rust reserves; name the field apart",
-            "`PosView` takes the associated type `AB` twice in `Pos` at src/a.rs:4:18: for the `pub` sub-nodes \
+            "`PosFields` takes the associated type `AB` twice in `Pos` at src/a.rs:4:18: for the `pub` sub-nodes \
              `a_b` and `a__b`; name one of the fields apart",
-            "`pos::NView` takes the associated type `CD` twice in `Pos` at src/a.rs:4:18: for the `pub` sub-nodes \
+            "`pos::NFields` takes the associated type `CD` twice in `Pos` at src/a.rs:4:18: for the `pub` sub-nodes \
              `c_d` and `c__d`; name one of the fields apart",
         ]
     );
@@ -466,14 +469,14 @@ fn pub_sub_nodes_whose_names_make_no_associated_type_or_one_alike_are_refused() 
 #[test]
 fn a_nested_types_views_and_trait_take_their_names_in_its_module() {
     let source: &str = "lithia::types!();\n\nfn a() {\n    let p: Pos = node!(size: node!(x: u8 = 1), \
-                        size_dto: node!(y: u8 = 1), size_view: node!(z: u8 = 1));\n}\n";
+                        size_dto: node!(y: u8 = 1), size_fields: node!(z: u8 = 1));\n}\n";
     assert_eq!(
         errors_of(source),
         [
             "`pos::SizeDto` is defined twice in `Pos` at src/a.rs:4:18: as the values of the sub-graph `size` and \
              as the type of the sub-graph `size_dto`; name one of the fields apart",
-            "`pos::SizeView` is defined twice in `Pos` at src/a.rs:4:18: as the trait of the sub-graph `size` and \
-             as the type of the sub-graph `size_view`; name one of the fields apart",
+            "`pos::SizeFields` is defined twice in `Pos` at src/a.rs:4:18: as the trait of the sub-graph `size` and \
+             as the type of the sub-graph `size_fields`; name one of the fields apart",
         ]
     );
 }
@@ -511,4 +514,41 @@ fn attributes_go_on_the_views_they_name_and_the_ecosystems_on_its_view_and_no_al
     assert!(defined.contains("pubtypeBar=::lithia::SourceNode<u32>;"), "{defined}");
     // An alias carries its doc and no attribute given or the ecosystem's.
     assert!(defined.contains("\"]#[allow(dead_code)]pubtypeBarDto=u32;"), "{defined}");
+}
+
+#[test]
+fn a_visibility_given_goes_on_every_type_trait_module_and_re_export_as_spelled_where_each_stands() {
+    let source: &str = "lithia::types!();\nfn a() {\n    let p: Pos = node!(pub x: u32 = 1, pub n: node!(pub w: u16 = 3, \
+                        pub i: node!(pub z: u8 = 1)));\n    let c: Count = node!(1u8);\n}\n";
+    let sites: FileSites = FileSites::parse_file(source, "src/a.rs").expect("the file parses");
+    let given = |input: TokenStream| -> String {
+        let (carried, errors): (Carried, TokenStream) = carried::given(input);
+        assert!(errors.is_empty(), "{errors}");
+        of_sites(&sites, &[], 1, 1, &carried).to_string().replace(' ', "")
+    };
+    let restricted: String = given(quote!(pub(super), #[doc(hidden)]));
+    for item in ["structPos{", "structPosDto{", "trait__lithia_Pos__NFields", "typeCount=", "typeCountDto="] {
+        assert!(restricted.contains(&format!("pub(insuper::super){item}")), "{item}");
+    }
+    // A nested type's module stands in the types' module, and its re-exports, and the module nested in it, below.
+    assert!(restricted.contains("pub(insuper::super)modpos{"));
+    assert!(restricted.contains("pub(insuper::super::super)usesuper::__lithia_Pos__NasN;"));
+    assert!(restricted.contains("pub(insuper::super::super)modn{"));
+    assert!(restricted.contains("pub(insuper::super::super::super)usesuper::super::__lithia_Pos__N_IasI;"));
+    assert!(restricted.contains("pub(super)useself::lithia_types::*;"));
+    assert!(!restricted.contains("pubstruct") && !restricted.contains("pubtrait"));
+    let crate_wide: String = given(quote!(pub(crate)));
+    assert!(crate_wide.contains("pub(crate)structPosAccessor{") && crate_wide.contains("pub(crate)modpos{"));
+    assert!(crate_wide.contains("pub(crate)useself::lithia_types::*;"));
+    // None given is `pub`, and a field keeps its own visibility.
+    let public: String = given(TokenStream::new());
+    assert!(public.contains("pubstructPos{") && public.contains("pubuseself::lithia_types::*;"));
+}
+
+#[test]
+fn a_visibility_takes_a_comma_before_the_attributes_after_it() {
+    let refused = |input: TokenStream| -> String { carried::given(input).1.to_string() };
+    assert!(refused(quote!(pub(crate) #[doc(hidden)])).contains("takes a comma after its types' visibility"));
+    assert!(refused(quote!(pub(crate),)).is_empty() && refused(quote!(pub)).is_empty());
+    assert!(refused(quote!(#[doc(hidden)], pub(crate))).contains("takes its types' visibility first"));
 }

@@ -69,7 +69,7 @@ const READ_METHODS: &[&str] = &["get", "try_get", "changes", "accessor"];
 
 /// Methods of a handle's `node` that only read the handle: `x.node.state()` reads `x`; `handle()` lends what may
 /// write (spec §3.3).
-const NODE_READS: &[&str] = &["get", "try_get", "changes", "site", "state", "error", "id", "subtles"];
+const NODE_READS: &[&str] = &["get", "try_get", "changes", "site", "state", "error", "id", "subtle_names"];
 
 /// Whether a name is lowercase in the capture rule's sense: not a constant, type or variant. Leading
 /// underscores are skipped, so `_LIMIT` is a constant and `_count` a variable.
@@ -879,7 +879,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            classes("(a.node.try_get(), b.node.changes(), c.node.id(), d.node.subtles())"),
+            classes("(a.node.try_get(), b.node.changes(), c.node.id(), d.node.subtle_names())"),
             vec![
                 ("a".into(), Class::ReadOnly),
                 ("b".into(), Class::ReadOnly),

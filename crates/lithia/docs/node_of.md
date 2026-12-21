@@ -8,7 +8,7 @@ It holds the node itself, so it has everything about the node: its state, error,
 value. It is borrowed, never cloned or built outside lithia. What `T` holds decides which methods it has
 ([spec §3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)):
 
-| `T` | `get`, `try_get`, `with`, `changes`, `state`, `error`, `site` | `id` | `set`, `try_set` | `update`, `modify` and their `try_` forms | `scope` | `handle`, `subtles` | `lithia::reflow` | `lithia::dispose` |
+| `T` | `get`, `try_get`, `with`, `changes`, `state`, `error`, `site` | `id` | `set`, `try_set` | `update`, `modify` and their `try_` forms | `scope` | `handle`, `subtle_names` | `lithia::reflow` | `lithia::dispose` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [`SourceNode<K>`](crate::SourceNode) | yes | yes | yes | yes | yes | no | yes | yes |
 | [`DerivedNode<K>`](crate::DerivedNode) | yes | yes | no | no | yes | no | yes | yes |
@@ -39,6 +39,6 @@ async fn main() {
 
     let rect = node!(w: 2u32, h: 3u32);
     rect.node.scope();
-    assert_eq!(rect.node.subtles(), ["w", "h"]);
+    assert_eq!(rect.node.subtle_names(), ["w", "h"]);
 }
 ```

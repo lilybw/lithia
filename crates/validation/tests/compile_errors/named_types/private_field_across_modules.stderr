@@ -1,25 +1,25 @@
-error[E0576]: cannot find method or associated constant `y` in trait `shapes::PosView`
-  --> tests/compile_errors/named_types/private_field_across_modules.rs:24:91
+error[E0576]: cannot find method or associated constant `y` in trait `shapes::PosFields`
+  --> tests/compile_errors/named_types/private_field_across_modules.rs:24:95
    |
 10 |     lithia::types!();
    |     ---------------- similarly named associated function `x` defined here
 ...
-24 |     let _ = (<shapes::Pos as shapes::PosView>::x(&pos), <shapes::Pos as shapes::PosView>::y(&pos));
-   |                                                                                           ^
+24 |     let _ = (<shapes::Pos as shapes::PosFields>::x(&pos), <shapes::Pos as shapes::PosFields>::y(&pos));
+   |                                                                                               ^
    |
 help: an associated function with a similar name exists
    |
-24 -     let _ = (<shapes::Pos as shapes::PosView>::x(&pos), <shapes::Pos as shapes::PosView>::y(&pos));
-24 +     let _ = (<shapes::Pos as shapes::PosView>::x(&pos), <shapes::Pos as shapes::PosView>::x(&pos));
+24 -     let _ = (<shapes::Pos as shapes::PosFields>::x(&pos), <shapes::Pos as shapes::PosFields>::y(&pos));
+24 +     let _ = (<shapes::Pos as shapes::PosFields>::x(&pos), <shapes::Pos as shapes::PosFields>::x(&pos));
    |
 
-error[E0616]: field `y` of struct `lithia_types::Pos` is private
+error[E0616]: field `y` of struct `Pos__lithia_Nodes` is private
   --> tests/compile_errors/named_types/private_field_across_modules.rs:22:17
    |
 22 |     let _ = pos.y.get();
    |                 ^ private field
 
-error[E0616]: field `h` of struct `__lithia_Pos__Size` is private
+error[E0616]: field `h` of struct `__lithia_Pos__Size__lithia_Nodes` is private
   --> tests/compile_errors/named_types/private_field_across_modules.rs:23:22
    |
 23 |     let _ = pos.size.h.get();

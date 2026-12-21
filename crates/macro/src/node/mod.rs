@@ -52,6 +52,7 @@ pub(crate) type Ecosystem = fn() -> TokenStream;
 /// Expands `input`; `name` gives its sub-graph type's naming from the input's tokens, if it makes one, and
 /// `ecosystem` the attributes of a struct of its own.
 pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> syn::Result<TokenStream> {
+    let lithia: TokenStream = crate::krate::lithia();
     let form: Form<'_> = input.form()?;
     let resolved: Resolved = resolve_options(&input, &form)?;
     // A leaf builds no type: its naming names its site, and checks a type its `let` names.
@@ -71,7 +72,7 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> sy
     // Without `init`, `K::default()`, or a compile error naming `init` when `K` has none (spec §4.4).
     let init: TokenStream = match &resolved.init {
         Some(init) => init.to_token_stream(),
-        None => quote!(<_ as ::lithia::__private::InitDefault>::__lithia_init()),
+        None => quote!(<_ as #lithia::__private::InitDefault>::__lithia_init()),
     };
     let key: Option<&KeyArg> = resolved.key.as_ref();
     let expansion: TokenStream = match (form, key) {

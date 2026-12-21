@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Another crate's named types: `lithia_validation`'s library names them, and this crate writes them, their views
-//! and their nested types in its signatures, reads `Generated` of them, and depends on them.
+//! and their nested types in its signatures, reads `SubGraphType` of them, and depends on them.
 
-use lithia::{DerivedNode, Generated, SourceNode, Views, node};
-use lithia_validation::{Count, CountAccessor, Plot, PlotAccessor, PlotDto, PlotSetter, PlotView, Till};
+use lithia::{DerivedNode, SourceNode, SubGraphType, Views, node};
+use lithia_validation::{Count, CountAccessor, Plot, PlotAccessor, PlotDto, PlotFields, PlotSetter, Till};
 
-/// `Generated`'s name and node path of a type, through a bound.
-fn named<G: Generated>(_: &G) -> (&'static str, &'static str) {
+/// `SubGraphType`'s name and node path of a type, through a bound.
+fn named<G: SubGraphType>(_: &G) -> (&'static str, &'static str) {
     (G::NAME, G::PATH)
 }
 
@@ -50,7 +50,7 @@ async fn another_crate_writes_named_types_their_views_and_nested_types() {
     assert_eq!(named(&plot), ("Plot", "lithia_validation::plot@plot"));
     assert_eq!(named(&plot.size), ("plot::Size", "lithia_validation::plot@plot.size"));
     assert_eq!(named(&plot.accessor()), named(&plot));
-    assert_eq!(plot.node.subtles(), ["x", "y", "hidden", "size"]);
+    assert_eq!(plot.node.subtle_names(), ["x", "y", "hidden", "size"]);
     // The other crate's trait and values: its `pub` sub-nodes, read through any view.
     assert_eq!((*x_of(&plot).get(), *x_of(&plot.accessor()).get()), (1, 1));
     let values: <Plot as Views>::Dto = lithia_validation::values(1);
@@ -61,6 +61,6 @@ async fn another_crate_writes_named_types_their_views_and_nested_types() {
 }
 
 /// The sub-node `x` of any view of the other crate's type.
-fn x_of<V: PlotView>(view: &V) -> &V::X {
+fn x_of<V: PlotFields>(view: &V) -> &V::X {
     view.x()
 }

@@ -9,32 +9,36 @@ use quote::format_ident;
 use syn::Ident;
 use syn::ext::IdentExt;
 
-use lithia_ecosystem::View;
+use lithia_ecosystem::ViewKind;
 
 /// The module `types!()` defines its types in, which `pub use self::lithia_types::*;` brings into its own
 /// (spec §4.3).
 pub const TYPES_MODULE: &str = "lithia_types";
 
 /// The views, in the order a named type's structs are defined.
-pub const VIEWS: [View; 4] = [View::Own, View::Accessor, View::Setter, View::Dto];
+pub const VIEWS: [ViewKind; 4] = [ViewKind::Own, ViewKind::Accessor, ViewKind::Setter, ViewKind::Dto];
 
-/// The name of a named sub-graph's trait after its type's, `PosView` (spec §4.3).
-pub const TRAIT_SUFFIX: &str = "View";
+/// The name of a named sub-graph's trait after its type's, `PosFields` (spec §4.3).
+pub const TRAIT_SUFFIX: &str = "Fields";
+
+/// The name of the hidden struct a named type's view of handles holds its nodes in, `Pos__lithia_Nodes` after
+/// `Pos`, which the view derefs to (spec §4.3).
+pub const NODES_SUFFIX: &str = "__lithia_Nodes";
 
 /// The name of the struct of the named type `ty` in `view`: `Pos`, `PosAccessor`, `PosSetter` or `PosDto`.
-pub fn view_name(ty: &str, view: View) -> String {
+pub fn view_name(ty: &str, view: ViewKind) -> String {
     format!("{ty}{}", view.suffix())
 }
 
-/// The name of the named sub-graph `ty`'s trait, `PosView`.
+/// The name of the named sub-graph `ty`'s trait, `PosFields`.
 pub fn trait_name(ty: &str) -> String {
     format!("{ty}{TRAIT_SUFFIX}")
 }
 
 /// The names the types of a site named `ty` take in its module: its type's and its views', and a sub-graph's trait's.
-/// `type_names("Pos", true)` is `Pos`, `PosAccessor`, `PosSetter`, `PosDto` and `PosView` (spec §4.3).
+/// `type_names("Pos", true)` is `Pos`, `PosAccessor`, `PosSetter`, `PosDto` and `PosFields` (spec §4.3).
 pub fn type_names(ty: &str, sub_graph: bool) -> Vec<String> {
-    let mut names: Vec<String> = VIEWS.into_iter().map(|view: View| view_name(ty, view)).collect();
+    let mut names: Vec<String> = VIEWS.into_iter().map(|view: ViewKind| view_name(ty, view)).collect();
     if sub_graph {
         names.push(trait_name(ty));
     }

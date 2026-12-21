@@ -7,12 +7,13 @@ use std::any::{Any, TypeId};
 use std::hash::Hash;
 use std::sync::Arc;
 
+use crate::access::sub_nodes::SubNodeSet;
 use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
 use crate::api::options::{Options, Shape};
 use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::keyed::{
-    DynKey, Inputs, Key, KeyProbe, Probe, ReadMasks, StoredInput, parent_ids, read_masks,
+    DynKey, Inputs, Key, KeyProbe, Probe, ReadMasks, StoredInput, parent_ids, read_masks, same_reads,
 };
 use crate::engine::graph::node::{Node, NodeRef, TypedNodeRef};
 use crate::engine::graph::place::Place;
@@ -254,6 +255,11 @@ fn reclaim_or_create<K: NodeValue>(
         return Reclaim::Fresh;
     };
     let node: TypedNodeRef<K> = typed(node);
+    // A node a crate gave masks passes the lookup without them; where they differ from these, the refresh lets it
+    // go and makes the node anew, whatever its captures (spec §7.6, Access; §10.1, Keyed nodes).
+    if node.header.keyed.reads_given && !same_reads(&node.header, masks) {
+        return Reclaim::Changed(Reclaimed(node));
+    }
     let same: bool = if kind == Kind::Source {
         node.value
             .load()
@@ -264,17 +270,18 @@ fn reclaim_or_create<K: NodeValue>(
     if same { Reclaim::Same(Reclaimed(node)) } else { Reclaim::Changed(Reclaimed(node)) }
 }
 
-/// Looks up a keyed derived node; `probes` are its captures. Called by `node!`.
+/// Looks up a keyed derived node; `probes` are its captures, `reads` the masks its layer gives. Called by `node!`.
 #[doc(hidden)]
 pub fn reclaim_derived<K: NodeValue>(
     key: &KeyRef<'_>,
     shape: &Shape,
     deps: &[NodeHandle],
     probes: &[&dyn Probe],
+    reads: Option<&[SubNodeSet]>,
 ) -> Reclaim<K> {
     let parent_ids: smallvec::SmallVec<[NodeId; 4]> = parent_ids(deps);
-    // What the dependencies read of each parent; a crate's masks are not known until creation (spec §7.6, Access).
-    let masks: ReadMasks<'_> = read_masks(&parent_ids, deps, None);
+    // What the dependencies read of each parent, or the masks a crate's layer gives (spec §7.6, Access).
+    let masks: ReadMasks<'_> = read_masks(&parent_ids, deps, reads);
     reclaim_or_create(key, Kind::Derived, shape, &parent_ids, &masks, probes)
 }
 

@@ -4,7 +4,7 @@
 // A `let` may name its node's type by a raw identifier, a keyword's, which the type then takes raw (spec §4.3).
 #![allow(non_camel_case_types)]
 
-use lithia::{Generated, node};
+use lithia::{SubGraphType, node};
 
 lithia::types!();
 

@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use lithia::{
-    Accessor, Changes, DerivedNode, DisposedError, ErrorReader, Failure, Generated, SetError, Site, SourceNode, State,
-    StateReader, node,
+    Accessor, Changes, DerivedNode, DisposedError, ErrorReader, Failure, SetError, Site, SourceNode, State,
+    StateReader, SubGraphType, node,
 };
 
 /// The runs counted by `runs`.
@@ -17,8 +17,8 @@ fn count(runs: &AtomicU32) -> u32 {
     runs.load(Ordering::SeqCst)
 }
 
-/// A sub-graph's name and node path, as its type's `Generated` tells them.
-fn named<G: Generated>(_: &G) -> (&'static str, &'static str) {
+/// A sub-graph's name and node path, as its type's `SubGraphType` tells them.
+fn named<G: SubGraphType>(_: &G) -> (&'static str, &'static str) {
     (G::NAME, G::PATH)
 }
 
@@ -92,7 +92,7 @@ async fn a_sub_graphs_node_has_everything_about_its_host_node() {
     );
     assert_ne!(split.node.id(), split.low.id());
     // Its sub-graph's subtles, and where its call stands, its name and node path among it.
-    assert_eq!((rect.node.subtles(), split.setter().node.subtles()), (&["w", "h"][..], &["low"][..]));
+    assert_eq!((rect.node.subtle_names(), split.setter().node.subtle_names()), (&["w", "h"][..], &["low"][..]));
     assert_eq!((rect.node.site().name, rect.node.site().path), named(&rect));
     // A ghost's: `try_` forms hand the value or the error back.
     lithia::dispose(&source);

@@ -4,7 +4,7 @@
 lithia is a thread-safe, fine-grained reactive engine for Rust on tokio, after Solid 2.0's signals.
 A node holds a value, a node with dependencies computes its value from them, and a write to a
 node reruns exactly the nodes that depend on it, on tokio's worker threads. The package is `lithia-core`;
-code names it `lithia`.
+code names it `lithia`, or whatever name a crate's `Cargo.toml` gives it, which the macros' expansions follow.
 
 ```rust
 use lithia::{DerivedNode, SourceNode, node};
@@ -46,7 +46,7 @@ use lithia from inside any tokio runtime.
 - Each handle's `node` field is the node itself: its [`State`], its [`Failure`], its [`Site`], its
   [`NodeId`] and its [`Changes`] stream, with [`StateReader`] and [`ErrorReader`] to depend on the first two.
 - [`NodeOf`] is the type of that field, whose page tabulates what each handle's `node` offers, and
-  [`SubGraph`], with [`Unsettable`] and [`Generated`], those of a node with outputs or fields.
+  [`SubGraph`], with [`Unsettable`] and [`SubGraphType`], those of a node with outputs or fields.
 
 # Options
 

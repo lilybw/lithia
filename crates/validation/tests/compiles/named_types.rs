@@ -78,9 +78,9 @@ macro_rules! exercise {
         let _: lithia::Ref<u64> = $graph.node.get();
         let _ = ($graph.node.try_get(), $graph.node.changes(), $graph.node.with(|v: &u64| *v));
         let _: (&DerivedNode<u64>, lithia::NodeId) = ($graph.node.handle(), $graph.node.id());
-        let _ = ($graph.node.site().name, $graph.node.site().path, $graph.node.subtles());
+        let _ = ($graph.node.site().name, $graph.node.site().path, $graph.node.subtle_names());
         let low: &DerivedNode<u32> = &$graph.low;
-        let _: &DerivedNode<u32> = &$graph.accessor().low;
+        let _: &Accessor<u32> = &$graph.accessor().low;
         let doubled: DerivedNode<u64> = node!(|$graph| *$graph.node.get() * 2);
         let from_low: DerivedNode<u32> = node!(|$graph.low as low| *low.get() + 1);
         let _ = (low, doubled, from_low, format!("{}", $graph), $graph.node.state(), $graph.node.error());
@@ -103,7 +103,7 @@ async fn main() {
     let (fields, derived, later, source, fed): (forms::Fields, forms::Derived, forms::Later, forms::Source, forms::Fed) =
         forms::all(&n);
     let view: forms::FieldsAccessor = fields.accessor();
-    let _: (&Accessor<u32>, &DerivedNode<u32>, &Accessor<u32>) = (&view.w, &view.h, &view.r);
+    let _: (&Accessor<u32>, &Accessor<u32>, &Accessor<u32>) = (&view.w, &view.h, &view.r);
     let _: (&DerivedNode<u32>, &SourceNode<u32>, &SourceNode<u32>) = (&later.low, &source.low, &fed.low);
     let _ = derived;
     let (logged, endless): (forms::Logged, forms::Endless) = forms::unit_ends(&n);

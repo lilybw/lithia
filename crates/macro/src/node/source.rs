@@ -33,6 +33,7 @@ pub(super) fn expand_async_source(
     outputs: Option<&[OutputSpec]>,
     target: &Target,
 ) -> syn::Result<TokenStream> {
+    let lithia: TokenStream = crate::krate::lithia();
     let options: &TokenStream = &chains.create;
     let yielded: Option<Span> = scan_yields(|scan: &mut YieldScan| scan.visit_block(&block.block))?;
     let generator: bool = yielded.is_some();
@@ -79,7 +80,7 @@ pub(super) fn expand_async_source(
         let sub_graph: TokenStream = output_sub_graph(outputs, true, target);
         quote! {
             #tokens
-            let __lithia_host = ::lithia::__private::source_host_async(
+            let __lithia_host = #lithia::__private::source_host_async(
                 &__LITHIA_SITE,
                 &__lithia_captured,
                 #init,
@@ -91,11 +92,11 @@ pub(super) fn expand_async_source(
         }
     } else if generator {
         quote! {
-            ::lithia::__private::source_gen(
+            #lithia::__private::source_gen(
                 &__LITHIA_SITE,
                 &__lithia_captured,
                 #init,
-                move |__lithia_y: ::lithia::__private::Yielder<_>| async move { #rebind #body_tokens },
+                move |__lithia_y: #lithia::__private::Yielder<_>| async move { #rebind #body_tokens },
                 #options,
             )
         }
@@ -103,7 +104,7 @@ pub(super) fn expand_async_source(
         let ty: Option<TokenStream> = never_completes(&block.block.stmts).then(|| quote!(()));
         let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
         quote! {
-            ::lithia::__private::source_async(
+            #lithia::__private::source_async(
                 &__LITHIA_SITE,
                 &__lithia_captured,
                 #init,
@@ -128,7 +129,7 @@ pub(super) fn expand_async_source(
     let key_value: TokenStream = key.value();
     let key_ref: TokenStream = key.lookup();
     let body: TokenStream = lookup_or_create(
-        quote!(::lithia::__private::reclaim_source_async(#key_ref, &__lithia_shape, &__lithia_probes)),
+        quote!(#lithia::__private::reclaim_source_async(#key_ref, &__lithia_shape, &__lithia_probes)),
         quote!(source),
         &chains.same,
         create,
@@ -153,24 +154,25 @@ pub(super) fn expand_source(
     site: &TokenStream,
     chains: &Chains,
 ) -> TokenStream {
-    let Chains { bind, create: options, same: same_options }: &Chains = chains;
+    let lithia: TokenStream = crate::krate::lithia();
+    let Chains { bind, create: options, same: same_options, .. }: &Chains = chains;
     // The value's type decides between a function and a future (spec §3.1).
     let probe: Option<TokenStream> = match ungroup_all(value) {
         Expr::Paren(_) => None,
-        Expr::Path(_) => Some(quote!(::lithia::__private::Named)),
-        _ => Some(quote!(::lithia::__private::Valued)),
+        Expr::Path(_) => Some(quote!(#lithia::__private::Named)),
+        _ => Some(quote!(#lithia::__private::Valued)),
     };
     // A node given as the value keeps its own options, so giving it options is refused (spec §3.1); the name and the
     // type a field's node is given by its outer `node!` are none of them.
     let outer = |option: &OptionArg| -> bool { option.name == "__lithia_name" || option.name == "__lithia_holds" };
     let given: TokenStream = if input.options.iter().all(outer) {
-        quote!(::lithia::__private::NoOptions)
+        quote!(#lithia::__private::NoOptions)
     } else {
-        quote!(::lithia::__private::GivenOptions)
+        quote!(#lithia::__private::GivenOptions)
     };
     let kind: TokenStream = quote! {{
         #[allow(unused_imports)]
-        use ::lithia::__private::{
+        use #lithia::__private::{
             SourceViaAwait as _, SourceViaCall as _, SourceViaCallAwait as _, SourceViaNode as _, SourceViaValue as _,
         };
         (&&&&&#probe(&__lithia_raw)).__lithia_kind()
@@ -180,8 +182,8 @@ pub(super) fn expand_source(
     let holds: TokenStream = match &resolved.holds {
         Some(holds) => quote! {{
             #[allow(unused_imports)]
-            use ::lithia::__private::{HoldsViaOther as _, HoldsViaSame as _};
-            (&&::lithia::__private::Holds(&__lithia_raw, #holds)).__lithia_holds();
+            use #lithia::__private::{HoldsViaOther as _, HoldsViaSame as _};
+            (&&#lithia::__private::Holds(&__lithia_raw, #holds)).__lithia_holds();
         }},
         None => TokenStream::new(),
     };
@@ -190,13 +192,13 @@ pub(super) fn expand_source(
             let value: &Expr = unparen_one(value);
             quote! {{
                 #site
-                ::lithia::__private::source(&__LITHIA_SITE, #value, #options)
+                #lithia::__private::source(&__LITHIA_SITE, #value, #options)
             }}
         }
         None => {
             let init_arg: TokenStream = match &resolved.init {
-                Some(init) => quote!(::lithia::__private::GivenInit(|| #init)),
-                None => quote!(::lithia::__private::NoInit),
+                Some(init) => quote!(#lithia::__private::GivenInit(|| #init)),
+                None => quote!(#lithia::__private::NoInit),
             };
             quote! {{
                 #site
@@ -211,17 +213,17 @@ pub(super) fn expand_source(
                 Some(_) => quote!({
                     let __lithia_raw = #value;
                     #holds
-                    ::lithia::__private::KeyedSource::__lithia_keyed(#kind, __lithia_raw)
+                    #lithia::__private::KeyedSource::__lithia_keyed(#kind, __lithia_raw)
                 }),
                 None => unparen_one(value).to_token_stream(),
             };
             let key_value: TokenStream = key.value();
             let key_ref: TokenStream = key.lookup();
             let body: TokenStream = lookup_or_create(
-                quote!(::lithia::__private::reclaim_source(#key_ref, &__lithia_shape, &__lithia_probe)),
+                quote!(#lithia::__private::reclaim_source(#key_ref, &__lithia_shape, &__lithia_probe)),
                 quote!(source),
                 same_options,
-                quote!(::lithia::__private::source(&__LITHIA_SITE, __lithia_value, #options)),
+                quote!(#lithia::__private::source(&__LITHIA_SITE, __lithia_value, #options)),
             );
             quote! {{
                 #site
@@ -230,10 +232,10 @@ pub(super) fn expand_source(
                 let __lithia_value = #value;
                 let __lithia_probe = {
                     #[allow(unused_imports)]
-                    use ::lithia::__private::{ProbeViaArc as _, ProbeViaEq as _, ProbeViaHandle as _, ProbeViaOpaque as _};
-                    (&&&&::lithia::__private::Probed(&__lithia_value)).__lithia_probe()
+                    use #lithia::__private::{ProbeViaArc as _, ProbeViaEq as _, ProbeViaHandle as _, ProbeViaOpaque as _};
+                    (&&&&#lithia::__private::Probed(&__lithia_value)).__lithia_probe()
                 };
-                let __lithia_probes: [&dyn ::lithia::__private::Probe; 0] = [];
+                let __lithia_probes: [&dyn #lithia::__private::Probe; 0] = [];
                 #body
             }}
         }

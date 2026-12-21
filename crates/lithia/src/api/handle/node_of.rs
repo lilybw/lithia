@@ -12,7 +12,7 @@ use crate::api::handle::{
     DerivedNode, Dispose, Identified, NodeHandle, Observable, Readable, Reflow, SourceNode, Writable, sealed, set_at,
     try_set_at,
 };
-use crate::api::sub_graph::Generated;
+use crate::api::sub_graph::SubGraphType;
 use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::place::Place;
@@ -386,18 +386,18 @@ impl<T: HasNode> NodeOf<T> {
     /// `let host: DerivedNode<u32> = split.node.handle().clone();`
     pub fn handle(&self) -> &T::Inner
     where
-        T: Generated,
+        T: SubGraphType,
     {
         &self.inner
     }
 }
 
-/// A sub-graph's subtles, which its struct's `Generated` names (spec §4.3).
-impl<T: HasNode + Generated> NodeOf<T> {
-    /// The names of the sub-graph's subtles, its sub-nodes, in the order they are declared: `Generated::SUBTLES`.
-    /// `assert_eq!(node!(w: 2u32, h: 3u32).node.subtles(), ["w", "h"]);`
-    pub fn subtles(&self) -> &'static [&'static str] {
-        T::SUBTLES
+/// A sub-graph's subtles, which its struct's `SubGraphType` names (spec §4.3).
+impl<T: HasNode + SubGraphType> NodeOf<T> {
+    /// The names of the sub-graph's subtles, its sub-nodes, in the order they are declared: `SubGraphType::SUBTLE_NAMES`.
+    /// `assert_eq!(node!(w: 2u32, h: 3u32).node.subtle_names(), ["w", "h"]);`
+    pub fn subtle_names(&self) -> &'static [&'static str] {
+        T::SUBTLE_NAMES
     }
 }
 

@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! What `node!` tells of a sub-graph through `Generated` and its host-node's `node`: the name and node path its call's
+//! What `node!` tells of a sub-graph through `SubGraphType` and its host-node's `node`: the name and node path its call's
 //! place gives, where it is written, and its sub-nodes; and the name and node path every site carries (spec §4.3).
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedNode, ErrorReader, Generated, Readable, Site, SourceNode, SubGraph, node};
+use lithia::{DerivedNode, ErrorReader, Readable, Site, SourceNode, SubGraph, SubGraphType, node};
 
-/// A sub-graph's `Generated` constants, read through its `node`, and where its call is written.
+/// A sub-graph's `SubGraphType` constants, read through its `node`, and where its call is written.
 #[derive(Debug, PartialEq, Eq)]
 struct Told {
     name: &'static str,
@@ -17,15 +17,20 @@ struct Told {
     subtles: &'static [&'static str],
 }
 
-fn told<N: Readable, F: Generated>(sub: &SubGraph<N, F>) -> Told {
+fn told<N: Readable, F: SubGraphType>(sub: &SubGraph<N, F>) -> Told {
     let site: &Site = sub.node.site();
-    assert_eq!((F::NAME, F::PATH, F::SUBTLES), (site.name, site.path, sub.node.subtles()));
-    Told { name: site.name, path: site.path, site: (site.file, site.line, site.column), subtles: sub.node.subtles() }
+    assert_eq!((F::NAME, F::PATH, F::SUBTLE_NAMES), (site.name, site.path, sub.node.subtle_names()));
+    Told {
+        name: site.name,
+        path: site.path,
+        site: (site.file, site.line, site.column),
+        subtles: sub.node.subtle_names(),
+    }
 }
 
-/// What a sub-graph's type tells of it, `Generated`'s constants, without a value.
-fn generated<G: Generated>(_: &G) -> (&'static str, &'static str, &'static [&'static str]) {
-    (G::NAME, G::PATH, G::SUBTLES)
+/// What a sub-graph's type tells of it, `SubGraphType`'s constants, without a value.
+fn generated<G: SubGraphType>(_: &G) -> (&'static str, &'static str, &'static [&'static str]) {
+    (G::NAME, G::PATH, G::SUBTLE_NAMES)
 }
 
 mod store {
@@ -118,7 +123,7 @@ async fn views_and_forms_tell_the_same() {
     // The set-only view's host-node reads nothing, so its type tells its name; its `node` tells its subtles.
     let set = rect.setter();
     assert_eq!(generated(&set), (written.name, written.path, written.subtles));
-    assert_eq!(set.node.subtles(), written.subtles);
+    assert_eq!(set.node.subtle_names(), written.subtles);
 
     let source = node!((a { init: 0u8 }, b) { emit { a: 1, b: 2u8 } });
     let later = node!((c: u8 { init: 0 }) async { emit { c: 3 } });
@@ -137,7 +142,7 @@ async fn a_fields_sub_graph_is_named_by_its_outer_and_its_field() {
     // A field's form is read by a `node!` the outer one writes, which gives it the outer's name and node path
     // with the field's, in either form; lines above it do not move them.
     let rect = node!(w: 2u32, split: |w| (low, high) { emit { low: *w.get(), high: 0u32 } }, pair: node!(a: 1u8));
-    assert_eq!(rect.node.subtles(), ["w", "split", "pair"]);
+    assert_eq!(rect.node.subtle_names(), ["w", "split", "pair"]);
     let (split, pair): (Told, Told) = (told(&rect.split), told(&rect.pair));
     let outer: &str = "AFieldsSubGraphIsNamedByItsOuterAndItsFieldRect";
     assert_eq!((split.name, pair.name), (&*format!("{outer}Split"), &*format!("{outer}Pair")));
@@ -190,7 +195,7 @@ async fn every_site_carries_its_name_and_node_path() {
     let module: &str = module_path!();
     let item: &str = "every_site_carries_its_name_and_node_path";
     let named = |site: &Site| -> (&'static str, &'static str) { (site.name, site.path) };
-    // A sub-graph's host-node: its site's name and node path are its struct's `Generated` ones.
+    // A sub-graph's host-node: its site's name and node path are its struct's `SubGraphType` ones.
     let rect = node!(|n|: u32 (low) {
         emit { low: 0u32 };
         fails(*n.get())

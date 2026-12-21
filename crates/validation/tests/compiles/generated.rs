@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Each sub-graph's struct implements `Generated` beside itself, inside the call's block, so the
+//! Each sub-graph's struct implements `SubGraphType` beside itself, inside the call's block, so the
 //! impl is local wherever the call stands; and a node may write its own type after its parameters (spec §3.7, §4.3).
 #![deny(warnings, non_local_definitions)]
 
-use lithia::{DerivedNode, Generated, SourceNode, SubGraph, node};
+use lithia::{DerivedNode, SubGraphType, SourceNode, SubGraph, node};
 
-fn name_of<N, F: Generated>(_: &SubGraph<N, F>) -> &'static str {
+fn name_of<N, F: SubGraphType>(_: &SubGraph<N, F>) -> &'static str {
     F::NAME
 }
 
@@ -43,5 +43,5 @@ async fn main() {
     assert_eq!(name_of(&typed), "MainTyped");
     assert_eq!(name_of(&inside()), "MainNode1");
     assert_eq!(Shop.open(&n), "ShopOpenTill");
-    assert_eq!(rect.node.subtles(), ["w", "h"]);
+    assert_eq!(rect.node.subtle_names(), ["w", "h"]);
 }

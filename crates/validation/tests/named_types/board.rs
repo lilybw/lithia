@@ -3,15 +3,15 @@
 
 //! Another module, which names the types of `shapes` in its signatures.
 
-use lithia::{Accessor, DerivedNode, SourceNode, Unsettable};
+use lithia::{Accessor, SourceNode, Unsettable};
 
 use crate::leaves::{BarAccessor, BarDto};
-use crate::shapes::{PosAccessor, PosDto, PosSetter, PosView, Rect, rect};
+use crate::shapes::{PosAccessor, PosDto, PosFields, PosSetter, Rect, rect};
 
 /// Reads a position through its read-only view.
 pub fn sum(pos: &PosAccessor) -> u32 {
     let x: &Accessor<u32> = &pos.x;
-    let y: &DerivedNode<u32> = &pos.y;
+    let y: &Accessor<u32> = &pos.y;
     *x.get() + *y.get()
 }
 
@@ -23,7 +23,7 @@ pub fn move_to(pos: &PosSetter, x: u32) {
 }
 
 /// A field of any view of the type, by its trait.
-pub fn x_of<V: PosView>(pos: &V) -> &V::X {
+pub fn x_of<V: PosFields>(pos: &V) -> &V::X {
     pos.x()
 }
 
@@ -32,7 +32,7 @@ pub fn size() -> crate::shapes::rect::Size {
     let rect: Rect = rect();
     let w: &SourceNode<u32> = &rect.size.w;
     assert_eq!(*w.get(), 3);
-    rect.size
+    rect.size.clone()
 }
 
 /// A named leaf's read-only view, `leaves::BarAccessor`, from another module.

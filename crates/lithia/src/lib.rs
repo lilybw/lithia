@@ -27,7 +27,7 @@ pub use api::handle::{
 pub use api::site::Site;
 pub use api::state::{DisposedError, Failure, SetError, State};
 pub use api::sub_graph::named::Views;
-pub use api::sub_graph::{Generated, SubGraph, Unsettable};
+pub use api::sub_graph::{SubGraph, SubGraphType, Unsettable};
 pub use api::task::{JoinError, JoinHandle};
 pub use api::value::NodeValue;
 pub use engine::graph::ids::NodeId;
@@ -54,10 +54,11 @@ pub mod node {
     pub use crate::api::site::Site;
 }
 
-/// Nodes with sub-nodes: the sub-graph `node!` returns for outputs and fields, and what its set-only view holds.
+/// Nodes with sub-nodes: the sub-graph `node!` returns, its type's trait, a named type's views, and `Unsettable`.
 /// `let area: lithia::graph::Unsettable<u32> = node!(w: 2u32, area: |w| *w.get() * 2).setter().area;`
 pub mod graph {
-    pub use crate::api::sub_graph::{SubGraph, Unsettable};
+    pub use crate::api::sub_graph::named::Views;
+    pub use crate::api::sub_graph::{SubGraph, SubGraphType, Unsettable};
 }
 
 /// The sealed traits that say what a handle may do, and the bound on every value (spec §3.3, §11.1).
@@ -114,7 +115,7 @@ pub mod __private {
 #[doc = "```standalone_crate\nlet pos = lithia::node!(x: 0u32, y: 1u32);\nlet site: &lithia::Site = pos.node.site();\n\
          assert!(site.name.starts_with(\"NodeL\"), \"{}\", site.name);\n\
          assert!(site.path.ends_with(&format!(\"@{}\", &site.name[4..])), \"{}\", site.path);\n\
-         assert_eq!(pos.node.subtles(), [\"x\", \"y\"]);\n```"]
+         assert_eq!(pos.node.subtle_names(), [\"x\", \"y\"]);\n```"]
 struct GeneratedInDoctest;
 
 /// The `node!` page's examples, compiled and run as doctests; the macro crate cannot run them.

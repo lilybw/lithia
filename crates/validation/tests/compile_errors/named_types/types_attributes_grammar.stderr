@@ -1,23 +1,35 @@
 error: `Values` names no view of the types lithia::types!() defines; label attributes `Own:`, `Accessor:`, `Setter:` or `Dto:`, or none for every view
- --> tests/compile_errors/named_types/types_attributes_grammar.rs:8:20
+ --> tests/compile_errors/named_types/types_attributes_grammar.rs:9:20
   |
-8 |     lithia::types!(Values: #[derive(Debug)]);
+9 |     lithia::types!(Values: #[derive(Debug)]);
   |                    ^^^^^^
 
 error: `Dto:` labels no attribute; write those of that view after it, as `Dto: #[derive(PartialEq)]`
-  --> tests/compile_errors/named_types/types_attributes_grammar.rs:12:36
+  --> tests/compile_errors/named_types/types_attributes_grammar.rs:13:36
    |
-12 |     lithia::types!(#[doc(hidden)], Dto:);
+13 |     lithia::types!(#[doc(hidden)], Dto:);
    |                                    ^^^
 
 error: lithia::types!() takes a comma before a label, which starts a group of attributes of its own, as `#[doc(hidden)], Dto: #[derive(PartialEq)]`
-  --> tests/compile_errors/named_types/types_attributes_grammar.rs:16:35
+  --> tests/compile_errors/named_types/types_attributes_grammar.rs:17:35
    |
-16 |     lithia::types!(#[doc(hidden)] Dto: #[derive(Debug)]);
+17 |     lithia::types!(#[doc(hidden)] Dto: #[derive(Debug)]);
    |                                   ^^^
 
-error: lithia::types!() takes only attributes, which it puts on every type it defines, as `#[doc(hidden)]`, or on one view's where a label names it, as `Dto: #[derive(PartialEq)]`; it reads the module it stands in
-  --> tests/compile_errors/named_types/types_attributes_grammar.rs:20:43
+error: lithia::types!() takes its types' visibility first, as `pub(crate)`, then only attributes, which it puts on every type it defines, as `#[doc(hidden)]`, or on one view's where a label names it, as `Dto: #[derive(PartialEq)]`; it reads the module it stands in
+  --> tests/compile_errors/named_types/types_attributes_grammar.rs:21:43
    |
-20 |     lithia::types!(Dto: #[derive(Debug)], derive(Debug));
+21 |     lithia::types!(Dto: #[derive(Debug)], derive(Debug));
    |                                           ^^^^^^
+
+error: lithia::types!() takes a comma after its types' visibility, before their attributes, as `pub(crate), #[doc(hidden)]`
+  --> tests/compile_errors/named_types/types_attributes_grammar.rs:25:31
+   |
+25 |     lithia::types!(pub(crate) #[doc(hidden)]);
+   |                               ^
+
+error: lithia::types!() takes its types' visibility first, as `pub(crate)`, then only attributes, which it puts on every type it defines, as `#[doc(hidden)]`, or on one view's where a label names it, as `Dto: #[derive(PartialEq)]`; it reads the module it stands in
+  --> tests/compile_errors/named_types/types_attributes_grammar.rs:29:36
+   |
+29 |     lithia::types!(#[doc(hidden)], pub(crate));
+   |                                    ^^^

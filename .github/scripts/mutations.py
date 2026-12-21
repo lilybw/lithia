@@ -668,7 +668,7 @@ MUTATIONS: list[Mutation] = [
         "compile", "compile_errors",
     ),
     Mutation(
-        "N16", "An unnamed sub-graph's `Generated` constants not its struct's",
+        "N16", "An unnamed sub-graph's `SubGraphType` constants not its struct's",
         "crates/lithia/src/api/sub_graph/mod.rs",
         "    const PATH: &'static str = F::PATH;\n",
         "    const PATH: &'static str = F::NAME;\n",
@@ -751,8 +751,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N28", "A named site's field given a reference to a handle keeps the reference, which its type cannot hold",
         "crates/macro/src/node/hosted.rs",
-        "Target::Named { .. } => quote_spanned!(span=> ::lithia::__private::owned(#made)),",
-        "Target::Named { .. } => made,",
+        "                        quote_spanned!(span=> #lithia::__private::owned(#made))\n",
+        "                        { let _ = lithia; made }\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -779,8 +779,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N32", "A named type's private field private to the types' module, which the module it was written in cannot reach",
         "crates/macro/src/types/define.rs",
-        "        Visibility::Inherited => quote!(pub(super)),\n",
-        "        Visibility::Inherited => TokenStream::new(),\n",
+        "        Visibility::Inherited => syn::parse_quote!(self),\n",
+        "        Visibility::Inherited => return TokenStream::new(),\n",
         # The validation crate's own `hidden` reads such a field, so none of its suites builds under this mutation.
         "macro", "types_and_visibilities_are_spelled_for_the_types_module_inside_the_site_module",
     ),
@@ -866,8 +866,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N44", "`Display` generated for a host-node of `()`, which a user's own `Display` then conflicts with",
         "crates/macro/src/types/impls.rs",
-        "        if !host.reads() || matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {\n",
-        "        if !host.reads() {\n",
+        "        if !matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {\n",
+        "        if true {\n",
         "macro", "only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_display",
     ),
     Mutation(
@@ -894,8 +894,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N48", "The values' view holding a derived sub-node as its node, as the read-only view does, not as its value",
         "crates/macro/src/types/define.rs",
-        "        (View::Dto, _) => value.clone(),\n",
-        "        (View::Dto, Role::Derived) => quote!(::lithia::DerivedNode<#value>),\n        (View::Dto, _) => value.clone(),\n",
+        "        (ViewKind::Dto, _) => value.clone(),\n",
+        "        (ViewKind::Dto, Role::Derived) => quote!(::lithia::DerivedNode<#value>),\n        (ViewKind::Dto, _) => value.clone(),\n",
         "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
     ),
     Mutation(
@@ -915,10 +915,10 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N51", "A named type's `Display` bound where it is written, so one whose host-node's value is not `Display` fails "
         "to compile",
-        "crates/macro/src/types/impls.rs",
-        "                for<'__lithia> #handle: ::core::fmt::Display,\n",
-        "                #handle: ::core::fmt::Display,\n",
-        "macro", "only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_display",
+        "crates/lithia/src/expand/views.rs",
+        "            for<'__lithia> $handle: ::core::fmt::Display,\n",
+        "            $handle: ::core::fmt::Display,\n",
+        "compile", "compile_errors",
     ),
     Mutation(
         "N52", "A nested sub-graph held as its own type in every view, not as that view's",
@@ -967,8 +967,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N58", "The values' view refusing a derive of `Default` and leaving out `Clone` and `Debug`, as a view of handles does",
         "crates/macro/src/carried.rs",
-        "                Some(View::Dto) => kept.add(Some(View::Dto), &attribute(carried(meta, Handles::None, &mut refused))),\n",
-        "                Some(View::Dto) => kept.add(Some(View::Dto), &attribute(carried(meta, Handles::Labelled, &mut refused))),\n",
+        "                    kept.add(Some(ViewKind::Dto), &attribute(carried(meta, Handles::None, &mut refused)))\n",
+        "                    kept.add(Some(ViewKind::Dto), &attribute(carried(meta, Handles::Labelled, &mut refused)))\n",
         "macro", "a_label_puts_its_attributes_on_its_view_alone_in_the_order_given",
     ),
     Mutation(
@@ -982,16 +982,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N60", "A named site's views taking no name in its module, so an item of a view's name hides it unreported",
         "crates/parsing/src/names.rs",
-        "    let mut names: Vec<String> = VIEWS.into_iter().map(|view: View| view_name(ty, view)).collect();\n",
+        "    let mut names: Vec<String> = VIEWS.into_iter().map(|view: ViewKind| view_name(ty, view)).collect();\n",
         "    let mut names: Vec<String> = vec![ty.to_owned()];\n",
         "parsing", "a_named_sites_views_and_trait_take_their_names_too",
-    ),
-    Mutation(
-        "N61", "A view linked to itself as the values, so `<PosAccessor as Views>::Dto` is `PosAccessor`",
-        "crates/macro/src/types/impls.rs",
-        "            type Dto = #dto;\n",
-        "            type Dto = #this;\n",
-        "macro", "each_view_links_to_the_others_and_has_the_types_trait_of_its_pub_sub_nodes",
     ),
     Mutation(
         "N62", "Two nested fields whose types coincide reported again for each of their views and traits",
@@ -1004,21 +997,21 @@ MUTATIONS: list[Mutation] = [
         "N63", "The values' view keeping a sub-node that is `pub(crate)`, `pub(super)` or `pub(in …)`, which is never "
         "networked",
         "crates/macro/src/types/define.rs",
-        "view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)) };\n",
-        "view != View::Dto || !matches!(field.sub.vis, Visibility::Inherited) };\n",
+        "view != ViewKind::Dto || matches!(field.sub.vis, Visibility::Public(_)) };\n",
+        "view != ViewKind::Dto || !matches!(field.sub.vis, Visibility::Inherited) };\n",
         "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
     ),
     Mutation(
         "N64", "The values' view holding its host-node's value, which has no visibility of its own",
         "crates/macro/src/types/define.rs",
-        "            View::Dto => TokenStream::new(),\n            View::Own | View::Accessor | View::Setter => quote! {\n",
-        "            View::Own | View::Accessor | View::Setter | View::Dto => quote! {\n",
+        "            ViewKind::Dto => TokenStream::new(),\n            ViewKind::Own | ViewKind::Accessor | ViewKind::Setter => quote! {\n",
+        "            ViewKind::Own | ViewKind::Accessor | ViewKind::Setter | ViewKind::Dto => quote! {\n",
         "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
     ),
     Mutation(
         "N65", "The values' view naming among its subtles the sub-nodes that are not `pub`, which it does not hold",
         "crates/macro/src/types/impls.rs",
-        "        .filter(|field: &&Field<'_>| view != View::Dto || matches!(field.sub.vis, Visibility::Public(_)))\n",
+        "        .filter(|field: &&Field<'_>| view != ViewKind::Dto || matches!(field.sub.vis, Visibility::Public(_)))\n",
         "        .filter(|_: &&Field<'_>| true)\n",
         "named", "a_named_type_tells_its_name_node_path_and_sub_nodes",
     ),
@@ -1110,12 +1103,15 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N78", "A named type's set-only view given its own `set` beside its `node`, so a getter `set` of its trait is hidden",
         "crates/macro/src/types/impls.rs",
-        "        let Handles { view, host_ref, names, .. }: &Handles<'_> = self;\n        if *view != View::Own {\n",
-        "        let Handles { view, host, host_ref, value, names, .. }: &Handles<'_> = self;\n"
-        "        if *view == View::Setter && host.writes() {\n"
-        "            return quote!(pub fn set(&self, value: #value) { ::lithia::Writable::set(#host_ref, value); });\n"
-        "        }\n"
-        "        if *view != View::Own {\n",
+        "    let subtles: TokenStream = subtles_of(fields, &this, cfgs);\n    quote! {\n",
+        "    let subtles: TokenStream = subtles_of(fields, &this, cfgs);\n"
+        "    let set: TokenStream = match view == ViewKind::Setter && host.writes() {\n"
+        "        true => quote!(impl #this { pub fn set(&self, value: #value) {\n"
+        "            #lithia::Writable::set(#lithia::NodeOf::__lithia_inner(&self.node), value);\n"
+        "        } }),\n"
+        "        false => TokenStream::new(),\n"
+        "    };\n"
+        "    quote! {\n        #set\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1128,16 +1124,16 @@ MUTATIONS: list[Mutation] = [
         "compile", "compile_errors",
     ),
     Mutation(
-        "N80", "A sub-graph's `node.subtles()` naming none of its sub-nodes",
+        "N80", "A sub-graph's `node.subtle_names()` naming none of its sub-nodes",
         "crates/lithia/src/api/handle/node_of.rs",
-        "        T::SUBTLES\n",
+        "        T::SUBTLE_NAMES\n",
         "        &[]\n",
         "edge", "a_sub_graphs_node_has_everything_about_its_host_node",
     ),
     Mutation(
-        "N81", "A capture's `node.try_get()`, `changes()`, `id()` or `subtles()` taken for a write, so its body gets a writer edge",
+        "N81", "A capture's `node.try_get()`, `changes()`, `id()` or `subtle_names()` taken for a write, so its body gets a writer edge",
         "crates/macro/src/captures/mod.rs",
-        'const NODE_READS: &[&str] = &["get", "try_get", "changes", "site", "state", "error", "id", "subtles"];\n',
+        'const NODE_READS: &[&str] = &["get", "try_get", "changes", "site", "state", "error", "id", "subtle_names"];\n',
         'const NODE_READS: &[&str] = &["get", "site", "state", "error"];\n',
         "macro", "a_method_of_a_handles_node_is_a_use_of_the_handle",
     ),
@@ -1173,8 +1169,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "M3", "A `workspace = true` dependency not read from the workspace root, so its rename is missed",
         "crates/ecosystem/src/lib.rs",
-        "            Some(Value::Boolean(true)) => shared.and_then(|shared: &Table| table(shared, key)),\n",
-        "            Some(Value::Boolean(true)) => shared.and(None),\n",
+        "        Some(Value::Boolean(true)) => shared.and_then(|shared: &Table| table(shared, key)),\n",
+        "        Some(Value::Boolean(true)) => shared.and(None),\n",
         "ecosystem", "a_workspace_dependency_is_read_from_its_root",
     ),
     Mutation(
@@ -1350,22 +1346,22 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "T1", "`#[lithia::main]`'s body run as a plain future, so the entry task's writes are batched one by one",
         "crates/macro/src/attrs.rs",
-        "        Entry::Main => quote_spanned!(span=> ::lithia::__private::entry(async move #body).await),\n",
+        "        Entry::Main => quote_spanned!(span=> #lithia::__private::entry(async move #body).await),\n",
         "        Entry::Main => quote_spanned!(span=> (async move #body).await),\n",
         "validation", "case_ck_main_batches_on_the_runtime_tokio_starts",
     ),
     Mutation(
         "T2", "`#[lithia::test]`'s body run as a plain future, so the entry task's writes are batched one by one",
         "crates/macro/src/attrs.rs",
-        "            quote_spanned!(span=> ::lithia::__private::entry_test(#name, async move #body).await)\n",
+        "            quote_spanned!(span=> #lithia::__private::entry_test(#name, async move #body).await)\n",
         "            quote_spanned!(span=> { let _ = #name; (async move #body).await })\n",
         "validation", "case_ck_batches_on_a_multi_threaded_runtime",
     ),
     Mutation(
         "T3", "A bare attribute's tokio named by the crate's own `tokio`, which a crate need not have",
         "crates/macro/src/attrs.rs",
-        "        Entry::Main => syn::parse_quote!(::lithia::__private::tokio::main(crate = \"::lithia::__private::tokio\")),\n",
-        "        Entry::Main => syn::parse_quote!(::lithia::__private::tokio::main),\n",
+        "        Entry::Main => syn::parse_quote!(#lithia::__private::tokio::main(crate = #tokio)),\n",
+        "        Entry::Main => syn::parse_quote!(#lithia::__private::tokio::main),\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1392,8 +1388,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "T7", "A bare `#[lithia::test]` on tokio's current-thread default, so lithia's tests no longer run threaded",
         "crates/macro/src/attrs.rs",
-        "            crate = \"::lithia::__private::tokio\",\n            flavor = \"multi_thread\"\n",
-        "            crate = \"::lithia::__private::tokio\"\n",
+        "syn::parse_quote!(#lithia::__private::tokio::test(crate = #tokio, flavor = \"multi_thread\")),\n",
+        "syn::parse_quote!(#lithia::__private::tokio::test(crate = #tokio)),\n",
         "validation", "case_ck_a_bare_test_runs_threaded",
     ),
     Mutation(
@@ -1492,6 +1488,51 @@ MUTATIONS: list[Mutation] = [
         ".and_then(|rest: &str| rest.strip_prefix(\"@L\"))",
         ".and_then(|rest: &str| rest.strip_prefix(\"L\"))",
         "lib", "only_the_fallbacks_node_path_is_positional",
+    ),
+    Mutation(
+        "N96", "The glob that brings a module's named types in always `pub`, whatever visibility `types!(…)` gives",
+        "crates/macro/src/types/mod.rs",
+        "        #vis use self::#module::*;\n",
+        "        pub use self::#module::*;\n",
+        "macro", "a_visibility_given_goes_on_every_type_trait_module_and_re_export_as_spelled_where_each_stands",
+    ),
+    Mutation(
+        "N97", "A named type's read-only view holding a derived sub-node as its `DerivedNode`, which disposes, reflows "
+        "and scopes it", "crates/macro/src/types/define.rs",
+        "        (ViewKind::Own, Role::Derived) => quote!(#lithia::DerivedNode<#value>),\n",
+        "        (ViewKind::Own | ViewKind::Accessor, Role::Derived) => quote!(#lithia::DerivedNode<#value>),\n",
+        "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
+    ),
+    Mutation(
+        "N98", "A named type's views of handles deref to their nodes mutably, so an assignment or swap parts a sub-node "
+        "from its host", "crates/lithia/src/expand/views.rs",
+        "            fn deref(&self) -> &$($nodes)::+ {\n                &self.__lithia_nodes\n            }\n        }\n",
+        "            fn deref(&self) -> &$($nodes)::+ {\n                &self.__lithia_nodes\n            }\n        }\n"
+        "        impl ::core::ops::DerefMut for $this {\n"
+        "            fn deref_mut(&mut self) -> &mut $($nodes)::+ {\n                &mut self.__lithia_nodes\n"
+        "            }\n        }\n",
+        "compile", "compile_errors",
+    ),
+    Mutation(
+        "N99", "A named type's `set_values()` writing each sub-node in a batch of its own outside a lithia task",
+        "crates/lithia/src/expand/named.rs",
+        "    if context::with_frame(|frame: Option<&Frame>| frame.is_some()) {\n",
+        "    if true {\n",
+        "lib", "one_batch_collects_the_writes_made_outside_a_task_into_one_batch",
+    ),
+    Mutation(
+        "N100", "An unnamed sub-graph's `Debug` showing its host-node alone, none of its subtles' ids",
+        "crates/lithia/src/api/sub_graph/mod.rs",
+        "        self.subs.__lithia_ids(&mut |name: &'static str, id: NodeId| {\n",
+        "        let _ = &self.subs;\n        (|_: &mut dyn FnMut(&'static str, NodeId)| {})(&mut |name: &'static str, id: NodeId| {\n",
+        "named", "a_sub_graphs_debug_shows_its_name_and_its_nodes_ids_and_no_value",
+    ),
+    Mutation(
+        "N101", "A keyed node a crate gave masks reclaimed unchanged when its captures are equal and its masks are not",
+        "crates/lithia/src/expand/keyed.rs",
+        "    if node.header.keyed.reads_given && !same_reads(&node.header, masks) {\n",
+        "    if false && node.header.keyed.reads_given && !same_reads(&node.header, masks) {\n",
+        "edge", "a_keyed_node_with_equal_captures_a_crate_gives_other_masks_is_made_anew",
     ),
     Mutation(
         "T8", "A test's timer thread sleeping out its whole limit, one sleeping thread kept per test that ended",

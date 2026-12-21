@@ -375,7 +375,7 @@ impl Site {
     }
 
     /// The names a named site's types take in its module: its type's, `Pos`, its views', `PosAccessor`, `PosSetter`
-    /// and `PosDto`, and a sub-graph's trait's, `PosView`; none for an unnamed site (spec §4.3).
+    /// and `PosDto`, and a sub-graph's trait's, `PosFields`; none for an unnamed site (spec §4.3).
     pub fn type_names(&self) -> Vec<String> {
         self.named.as_deref().map_or_else(Vec::new, |name: &str| names::type_names(name, self.sub_graph))
     }

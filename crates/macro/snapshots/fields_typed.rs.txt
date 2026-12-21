@@ -43,22 +43,28 @@
             :: lithia :: __private :: field_of (& self . h ) ;
             :: lithia :: __private :: field_of (& self . area ) ;
         }
-    } impl < __lithia_T0 : :: lithia :: __private :: View , __lithia_T1 : :: lithia :: __private :: View , __lithia_T2 : :: lithia :: __private :: View > :: lithia :: __private :: SubViews for __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
-        type Accessors = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: View > :: Accessor , < __lithia_T1 as :: lithia :: __private :: View > :: Accessor , < __lithia_T2 as :: lithia :: __private :: View > :: Accessor > ;
-        type Setters = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: View > :: Setter , < __lithia_T1 as :: lithia :: __private :: View > :: Setter , < __lithia_T2 as :: lithia :: __private :: View > :: Setter > ;
+    } impl < __lithia_T0 : :: lithia :: __private :: HandleViews , __lithia_T1 : :: lithia :: __private :: HandleViews , __lithia_T2 : :: lithia :: __private :: HandleViews > :: lithia :: __private :: SubViews for __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
+        type Accessors = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: HandleViews > :: Accessor , < __lithia_T1 as :: lithia :: __private :: HandleViews > :: Accessor , < __lithia_T2 as :: lithia :: __private :: HandleViews > :: Accessor > ;
+        type Setters = __lithia_Subs < < __lithia_T0 as :: lithia :: __private :: HandleViews > :: Setter , < __lithia_T1 as :: lithia :: __private :: HandleViews > :: Setter , < __lithia_T2 as :: lithia :: __private :: HandleViews > :: Setter > ;
         fn accessors (& self ) -> Self :: Accessors {
             __lithia_Subs {
-                w : :: lithia :: __private :: View :: accessor_view (& self . w ) , h : :: lithia :: __private :: View :: accessor_view (& self . h ) , area : :: lithia :: __private :: View :: accessor_view (& self . area ) ,
+                w : :: lithia :: __private :: HandleViews :: accessor_view (& self . w ) , h : :: lithia :: __private :: HandleViews :: accessor_view (& self . h ) , area : :: lithia :: __private :: HandleViews :: accessor_view (& self . area ) ,
             }
         } fn setters (& self ) -> Self :: Setters {
             __lithia_Subs {
-                w : :: lithia :: __private :: View :: setter_view (& self . w ) , h : :: lithia :: __private :: View :: setter_view (& self . h ) , area : :: lithia :: __private :: View :: setter_view (& self . area ) ,
+                w : :: lithia :: __private :: HandleViews :: setter_view (& self . w ) , h : :: lithia :: __private :: HandleViews :: setter_view (& self . h ) , area : :: lithia :: __private :: HandleViews :: setter_view (& self . area ) ,
             }
         }
-    } impl < __lithia_T0 , __lithia_T1 , __lithia_T2 > :: lithia :: Generated for __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
+    } impl < __lithia_T0 : :: lithia :: __private :: HandleId , __lithia_T1 : :: lithia :: __private :: HandleId , __lithia_T2 : :: lithia :: __private :: HandleId > :: lithia :: __private :: SubtleIds for __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
+        fn __lithia_ids (& self , each : & mut dyn :: core :: ops :: FnMut (& 'static str , :: lithia :: NodeId ) ) {
+            each ("w" , :: lithia :: __private :: HandleId :: __lithia_node_id (& self . w ) ) ;
+            each ("h" , :: lithia :: __private :: HandleId :: __lithia_node_id (& self . h ) ) ;
+            each ("area" , :: lithia :: __private :: HandleId :: __lithia_node_id (& self . area ) ) ;
+        }
+    } impl < __lithia_T0 , __lithia_T1 , __lithia_T2 > :: lithia :: SubGraphType for __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
         const NAME : & 'static str = "NodeL1C1" ;
         const PATH : & 'static str = :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) ;
-        const SUBTLES : & 'static [& 'static str ] = & ["w" , "h" , "area" ] ;
+        const SUBTLE_NAMES : & 'static [& 'static str ] = & ["w" , "h" , "area" ] ;
     } let __lithia_subs = __lithia_Subs {
         w : w , h : h , area : area ,
     } ;

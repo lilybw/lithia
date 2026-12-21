@@ -26,6 +26,8 @@
         (&& __lithia_p ) . __lithia_implicit ()
     } ) ;
     self :: lithia_types :: Pos {
-        x : x , y : y , size : size , node : :: lithia :: NodeOf :: __lithia_new (__lithia_host )
+        __lithia_nodes : self :: lithia_types :: Pos__lithia_Nodes {
+            x : x , y : y , size : size , node : :: lithia :: NodeOf :: __lithia_new (__lithia_host )
+        } ,
     }
 }

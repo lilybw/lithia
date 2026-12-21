@@ -4,11 +4,11 @@
 //! Sites in files the library `include!`s, one of the crate's and two its build script writes: names and node paths
 //! from the file, below the including module's, whose `types!()` defines the named ones unless the file calls its own.
 
-use lithia::{Generated, SourceNode};
+use lithia::{SourceNode, SubGraphType};
 use lithia_validation::{generated, generated_own, included};
 
-/// `Generated`'s name and node path of a type, through a bound.
-fn named<G: Generated>(_: &G) -> (&'static str, &'static str) {
+/// `SubGraphType`'s name and node path of a type, through a bound.
+fn named<G: SubGraphType>(_: &G) -> (&'static str, &'static str) {
     (G::NAME, G::PATH)
 }
 

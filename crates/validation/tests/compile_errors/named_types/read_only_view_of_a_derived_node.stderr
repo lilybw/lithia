@@ -1,0 +1,122 @@
+error[E0277]: the trait bound `Accessor<u64>: Dispose` is not satisfied
+  --> tests/compile_errors/named_types/read_only_view_of_a_derived_node.rs:24:21
+   |
+24 |     lithia::dispose(&view.total);
+   |     --------------- ^^^^^^^^^^^ the trait `Dispose` is not implemented for `Accessor<u64>`
+   |     |
+   |     required by a bound introduced by this call
+   |
+   = help: the following other types implement trait `Dispose`:
+             DerivedNode<K>
+             NodeOf<T>
+             SourceNode<K>
+             SubGraph<N, F>
+             lithia_types::Order
+             lithia_types::Till
+note: required by a bound in `dispose`
+  --> $WORKSPACE/crates/lithia/src/api/free.rs
+   |
+   | pub fn dispose<N: Dispose>(node: &N) {
+   |                   ^^^^^^^ required by this bound in `dispose`
+
+error[E0277]: the trait bound `Accessor<u64>: Reflow` is not satisfied
+  --> tests/compile_errors/named_types/read_only_view_of_a_derived_node.rs:25:20
+   |
+25 |     lithia::reflow(&view.total);
+   |     -------------- ^^^^^^^^^^^ the trait `Reflow` is not implemented for `Accessor<u64>`
+   |     |
+   |     required by a bound introduced by this call
+   |
+   = help: the following other types implement trait `Reflow`:
+             DerivedNode<K>
+             NodeOf<T>
+             OrderSetter
+             Setter<K>
+             SourceNode<K>
+             SubGraph<N, F>
+             SubGraph<Setter<K>, F>
+             lithia_types::Order
+             lithia_types::Till
+note: required by a bound in `reflow`
+  --> $WORKSPACE/crates/lithia/src/api/free.rs
+   |
+   | pub fn reflow<N: Reflow>(node: &N) {
+   |                  ^^^^^^ required by this bound in `reflow`
+
+error[E0599]: no method named `scoped` found for struct `Accessor<K>` in the current scope
+  --> tests/compile_errors/named_types/read_only_view_of_a_derived_node.rs:26:50
+   |
+26 |     let _: DerivedNode<u64> = view.total.clone().scoped();
+   |                                                  ^^^^^^ method not found in `Accessor<u64>`
+
+error[E0277]: the trait bound `Accessor<u32>: Dispose` is not satisfied
+  --> tests/compile_errors/named_types/read_only_view_of_a_derived_node.rs:28:21
+   |
+28 |     lithia::dispose(&rect.accessor().area);
+   |     --------------- ^^^^^^^^^^^^^^^^^^^^^ the trait `Dispose` is not implemented for `Accessor<u32>`
+   |     |
+   |     required by a bound introduced by this call
+   |
+   = help: the following other types implement trait `Dispose`:
+             DerivedNode<K>
+             NodeOf<T>
+             SourceNode<K>
+             SubGraph<N, F>
+             lithia_types::Order
+             lithia_types::Till
+note: required by a bound in `dispose`
+  --> $WORKSPACE/crates/lithia/src/api/free.rs
+   |
+   | pub fn dispose<N: Dispose>(node: &N) {
+   |                   ^^^^^^^ required by this bound in `dispose`
+
+error[E0277]: the trait bound `lithia_types::TillAccessor: Dispose` is not satisfied
+  --> tests/compile_errors/named_types/read_only_view_of_a_derived_node.rs:31:21
+   |
+31 |     lithia::dispose(&till_view);
+   |     --------------- ^^^^^^^^^^ unsatisfied trait bound
+   |     |
+   |     required by a bound introduced by this call
+   |
+help: the trait `Dispose` is not implemented for `lithia_types::TillAccessor`
+  --> tests/compile_errors/named_types/read_only_view_of_a_derived_node.rs:9:1
+   |
+ 9 | lithia::types!();
+   | ^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `Dispose`:
+             DerivedNode<K>
+             NodeOf<T>
+             SourceNode<K>
+             SubGraph<N, F>
+             lithia_types::Order
+             lithia_types::Till
+note: required by a bound in `dispose`
+  --> $WORKSPACE/crates/lithia/src/api/free.rs
+   |
+   | pub fn dispose<N: Dispose>(node: &N) {
+   |                   ^^^^^^^ required by this bound in `dispose`
+   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `Accessor<u32>: Reflow` is not satisfied
+  --> tests/compile_errors/named_types/read_only_view_of_a_derived_node.rs:32:20
+   |
+32 |     lithia::reflow(&till_view.coins);
+   |     -------------- ^^^^^^^^^^^^^^^^ the trait `Reflow` is not implemented for `Accessor<u32>`
+   |     |
+   |     required by a bound introduced by this call
+   |
+   = help: the following other types implement trait `Reflow`:
+             DerivedNode<K>
+             NodeOf<T>
+             OrderSetter
+             Setter<K>
+             SourceNode<K>
+             SubGraph<N, F>
+             SubGraph<Setter<K>, F>
+             lithia_types::Order
+             lithia_types::Till
+note: required by a bound in `reflow`
+  --> $WORKSPACE/crates/lithia/src/api/free.rs
+   |
+   | pub fn reflow<N: Reflow>(node: &N) {
+   |                  ^^^^^^ required by this bound in `reflow`

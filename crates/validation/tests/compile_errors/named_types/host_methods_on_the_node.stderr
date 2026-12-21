@@ -18,6 +18,10 @@ help: there is a method `set` with a similar name, but with different arguments
    |
    |     fn set(&self, value: Self::Value);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: one of the expressions' fields has a method of the same name
+   |
+17 |     let _ = (pos.__lithia_nodes.node.get(), pos.accessor().get());
+   |                  ++++++++++++++++++++
 help: some of the expressions' fields have a method of the same name
    |
 17 |     let _ = (pos.name.get(), pos.accessor().get());
@@ -46,6 +50,10 @@ error[E0599]: no method named `get` found for struct `PosAccessor` in the curren
    |        --- the method is available for `PosAccessor` here
    |
    = help: items from traits can only be used if the trait is in scope
+help: one of the expressions' fields has a method of the same name
+   |
+17 |     let _ = (pos.get(), pos.accessor().__lithia_nodes.node.get());
+   |                                        ++++++++++++++++++++
 help: some of the expressions' fields have a method of the same name
    |
 17 |     let _ = (pos.get(), pos.accessor().name.get());
@@ -79,6 +87,10 @@ help: there is a method `get` with a similar name, but with different arguments
    |
    |     fn get(&self) -> Ref<Self::Value>;
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: one of the expressions' fields has a method of the same name
+   |
+18 |     pos.__lithia_nodes.node.set(());
+   |         ++++++++++++++++++++
 help: some of the expressions' fields have a method of the same name
    |
 18 |     pos.name.set(());
@@ -107,6 +119,10 @@ error[E0599]: no method named `id` found for struct `lithia_types::Pos` in the c
    |        -- the method is available for `lithia_types::Pos` here
    |
    = help: items from traits can only be used if the trait is in scope
+help: one of the expressions' fields has a method of the same name
+   |
+20 |     let _ = (pos.__lithia_nodes.node.id(), pos.path());
+   |                  ++++++++++++++++++++
 help: some of the expressions' fields have a method of the same name
    |
 20 |     let _ = (pos.name.id(), pos.path());
@@ -144,6 +160,10 @@ error[E0599]: no method named `set` found for struct `lithia_types::PosSetter` i
    |        --- the method is available for `lithia_types::PosSetter` here
    |
    = help: items from traits can only be used if the trait is in scope
+help: one of the expressions' fields has a method of the same name
+   |
+22 |     set.__lithia_nodes.node.set(());
+   |         ++++++++++++++++++++
 help: some of the expressions' fields have a method of the same name
    |
 22 |     set.name.set(());
@@ -172,6 +192,10 @@ error[E0599]: no method named `id` found for struct `lithia_types::PosSetter` in
    |        -- the method is available for `lithia_types::PosSetter` here
    |
    = help: items from traits can only be used if the trait is in scope
+help: one of the expressions' fields has a method of the same name
+   |
+23 |     let _ = set.__lithia_nodes.node.id();
+   |                 ++++++++++++++++++++
 help: some of the expressions' fields have a method of the same name
    |
 23 |     let _ = set.name.id();

@@ -4,7 +4,6 @@
 //! What `node!` returns for a host-node: its handle, with its sub-nodes as fields (spec §3.7).
 
 pub(crate) mod named;
-pub(crate) mod subtles;
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -40,8 +39,8 @@ pub trait SubNodes: Clone + Send + Sync + 'static {
 
 /// A handle's read-only and set-only views, as a sub-graph's `accessor()` and `setter()` map it (spec §3.7).
 #[doc(hidden)]
-pub trait View {
-    /// The read-only view: an `Accessor` for a source node, the handle itself otherwise.
+pub trait HandleViews {
+    /// The read-only view: an `Accessor` for a node, the handle itself for a sub-graph's view of it.
     type Accessor;
     /// The set-only view: a `Setter` for a source node, an `Unsettable` otherwise.
     type Setter;
@@ -51,7 +50,7 @@ pub trait View {
     fn setter_view(&self) -> Self::Setter;
 }
 
-/// The views of a sub-graph's sub-nodes, each field mapped by `View`; implemented by `node!`'s expansion.
+/// The views of a sub-graph's sub-nodes, each field mapped by `HandleViews`; implemented by `node!`'s expansion.
 #[doc(hidden)]
 pub trait SubViews {
     /// The sub-nodes, read-only.
@@ -103,7 +102,7 @@ impl<K> crate::expand::keyed::HandleId for Unsettable<K> {
     }
 }
 
-impl<K: NodeValue> View for SourceNode<K> {
+impl<K: NodeValue> HandleViews for SourceNode<K> {
     type Accessor = Accessor<K>;
     type Setter = Setter<K>;
     fn accessor_view(&self) -> Accessor<K> {
@@ -114,18 +113,19 @@ impl<K: NodeValue> View for SourceNode<K> {
     }
 }
 
-impl<K: NodeValue> View for DerivedNode<K> {
-    type Accessor = DerivedNode<K>;
+// A read-only view holds a derived node as its `Accessor`, which neither disposes, reflows nor scopes it (spec §3.3).
+impl<K: NodeValue> HandleViews for DerivedNode<K> {
+    type Accessor = Accessor<K>;
     type Setter = Unsettable<K>;
-    fn accessor_view(&self) -> DerivedNode<K> {
-        self.clone()
+    fn accessor_view(&self) -> Accessor<K> {
+        self.accessor()
     }
     fn setter_view(&self) -> Unsettable<K> {
         Unsettable::new(self.id())
     }
 }
 
-impl<K: NodeValue> View for Accessor<K> {
+impl<K: NodeValue> HandleViews for Accessor<K> {
     type Accessor = Accessor<K>;
     type Setter = Unsettable<K>;
     fn accessor_view(&self) -> Accessor<K> {
@@ -136,7 +136,7 @@ impl<K: NodeValue> View for Accessor<K> {
     }
 }
 
-impl<N: View, F: SubViews> View for SubGraph<N, F> {
+impl<N: HandleViews, F: SubViews> HandleViews for SubGraph<N, F> {
     type Accessor = SubGraph<N::Accessor, F::Accessors>;
     type Setter = SubGraph<N::Setter, F::Setters>;
     fn accessor_view(&self) -> Self::Accessor {
@@ -148,23 +148,23 @@ impl<N: View, F: SubViews> View for SubGraph<N, F> {
 }
 
 /// What `node!`, or `types!()` for a named type, tells of a sub-graph's struct: its name, node path and subtles.
-/// `fn path<G: Generated>(_: &G) -> &'static str { G::PATH }` reads it for any sub-graph (spec §4.3).
-pub trait Generated {
+/// `fn path<G: SubGraphType>(_: &G) -> &'static str { G::PATH }` reads it for any sub-graph (spec §4.3).
+pub trait SubGraphType {
     /// The struct's stable name, from where its call stands: `MakeStorePos` for `let pos` in `fn make_store`.
     const NAME: &'static str;
     /// The node path, lithia's variant of a URL for nodes: the call, then each field below it, as
     /// `app::store::make_store@pos.size.w`.
     const PATH: &'static str;
     /// The names of the subtles, the sub-graph's sub-nodes, in the order they are declared.
-    const SUBTLES: &'static [&'static str];
+    const SUBTLE_NAMES: &'static [&'static str];
 }
 
-/// A sub-graph tells what its struct does, so code generic over `Generated` takes a named sub-graph and
+/// A sub-graph tells what its struct does, so code generic over `SubGraphType` takes a named sub-graph and
 /// an unnamed one alike: `path(&node!(w: 2u32))` and `path(&pos)` (spec §4.3).
-impl<N, F: Generated> Generated for SubGraph<N, F> {
+impl<N, F: SubGraphType> SubGraphType for SubGraph<N, F> {
     const NAME: &'static str = F::NAME;
     const PATH: &'static str = F::PATH;
-    const SUBTLES: &'static [&'static str] = F::SUBTLES;
+    const SUBTLE_NAMES: &'static [&'static str] = F::SUBTLE_NAMES;
 }
 
 // Everything about the host-node itself is its `node`'s; the sub-graph's own methods are about all its nodes
@@ -181,8 +181,8 @@ impl<N, F> SubGraph<N, F> {
     }
 }
 
-impl<N: View, F: SubViews> SubGraph<N, F> {
-    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike (spec §3.7).
+impl<N: HandleViews, F: SubViews> SubGraph<N, F> {
+    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike (spec §3.7).
     /// `let view = node!(w: 2u32, h: 3u32).accessor(); let w: &Accessor<u32> = &view.w;`
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> SubGraph<N::Accessor, F::Accessors> {
@@ -211,9 +211,31 @@ impl<N: Clone, F: Clone> Clone for SubGraph<N, F> {
     }
 }
 
-impl<N: fmt::Debug, F> fmt::Debug for SubGraph<N, F> {
+/// The ids of a sub-graph's subtles, each by its name, as its `Debug` shows them; implemented by `node!`'s expansion.
+#[doc(hidden)]
+pub trait SubtleIds {
+    /// Calls `each` with each subtle's name and id, in the order they are declared.
+    fn __lithia_ids(&self, each: &mut dyn FnMut(&'static str, NodeId));
+}
+
+/// Shows the sub-graph's name, its host-node's id and each subtle's, and no value (spec §4.3):
+/// `MakeRect { node: NodeId(3), w: NodeId(4), h: NodeId(5) }`.
+impl<N: crate::expand::keyed::HandleId, F: SubGraphType + SubtleIds> fmt::Debug for SubGraph<N, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SubGraph").field("node", &self.node.inner).finish_non_exhaustive()
+        let mut shown: fmt::DebugStruct<'_, '_> = f.debug_struct(F::NAME);
+        shown.field("node", &self.node.inner.__lithia_node_id());
+        self.subs.__lithia_ids(&mut |name: &'static str, id: NodeId| {
+            shown.field(name, &id);
+        });
+        shown.finish()
+    }
+}
+
+/// A sub-graph's read-only view from the sub-graph, as its `accessor()` makes it (spec §3.7).
+/// `let view: SubGraph<_, _> = (&rect).into();` is `rect.accessor()`.
+impl<N: HandleViews, F: SubViews> From<&SubGraph<N, F>> for SubGraph<N::Accessor, F::Accessors> {
+    fn from(graph: &SubGraph<N, F>) -> Self {
+        graph.accessor()
     }
 }
 
