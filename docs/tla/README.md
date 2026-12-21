@@ -42,12 +42,12 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
 - cut reruns, started when their epoch settles;
 - framing, seeding reflowed nodes, releases, deciding and settling entries, counted waits, and the
   epoch tree's token accounting;
-- a seed's hold (`Due::FRAMING` in `graph/sched.rs`): a seed that frames its node's children marks the
+- a seed's hold (`Due::FRAMING` in `engine/graph/sched/entries.rs`): a seed that frames its node's children marks the
   node's entry (`hd`), which no step decides (`Undecided`) until the seeding process evaluates the node
   and lifts the holds its seeds took on it (`Lifted`); a delivery or a cut rerun frames after the
   node's lock, so without the hold another step's evaluation could start a run that releases the
   children first;
-- a node reflowed from its own body (spec 7.4, Case W; `reruns_on_reflow` in `protocol/deliver.rs`): its
+- a node reflowed from its own body (spec 7.4, Case W; `reruns_on_reflow` in `engine/protocol/deliver.rs`): its
   run's delivery takes the reflow as a source's write, framing the node's children and releasing them
   with the reflow's stamp, beside the poll's item if it has one (one release, with the newer stamp, in a
   later poll's child epochs); the node is neither seeded nor evaluated, so it is not cut and does not
@@ -673,7 +673,7 @@ settles: H2 seeds it in epoch 4, opening the entry under the writer's lock, and 
 next. H1 evaluates the writer and decides every ready entry, epoch 4's among them; the run started for
 both ends at its first poll and releases the child in 3 and 4; in 4 the child has no entry yet, so that
 release is ignored. H2 then frames the child in 4, waiting on a release that has gone: epoch 4 never
-settles. The engine takes these steps: `rerun_cut` (`protocol/propagate.rs`) calls `seed`, which opens
+settles. The engine takes these steps: `rerun_cut` (`engine/protocol/propagate.rs`) calls `seed`, which opens
 the entry in one section of the node's lock and calls `frame` after releasing it, then `evaluate`, which
 decides every entry with no waits that is not runnable; `decide` queues a run, `start_run` takes the
 runnable entries, `end_first_poll` releases the subscribers, and `release_children` ignores a counted
@@ -1000,8 +1000,8 @@ catch them, at two to three minutes each); and for the same reason L12, L13, L16
 rules; `MCCutKeyed/33` and `MCCreatorFramed/30` are the deepest. With the merged steps a row reaches
 further at the same depth and most rows hold fewer states; `MCCutKeyed`, which grew from 78 011 to
 117 187 states at depth 40, is searched to 33 (30 843 states, 16 s), where it still catches S27 at
-the same 27 852 states. The tier takes 7 minutes on one worker here (24 before the performance
-round of 2026-12-03), less on GitHub's four-core runners with `--jobs 4`.
+the same 27 852 states. On 2026-12-03 the tier took 7 minutes on one worker here (24 before the performance
+round of that day), less on GitHub's four-core runners with `--jobs 4`; `docs/VERIFICATION.md` gives its time now.
 
 `Lifetimes.tla` computes the set of live, referenced nodes once per step: TLC evaluates a definition
 again at every use, and `Next` named it for every pair of threads and nodes. Every lifetimes model

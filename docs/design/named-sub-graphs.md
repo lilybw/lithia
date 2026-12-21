@@ -10,9 +10,9 @@ passed to another function or kept in a struct
 needs a generic or `impl` type. The aim is a name for it, written only at the `node!` statement, that any
 function or struct can use. Prototypes below ran on rustc 1.97.
 
-Implemented in 1.0.0-rc.4: the scanning macro is `lithia::types!()`, and nested sub-graphs are named in a
-module of their outer type's name, `pos::Size`. Spec §4.3 states the result; this study stays as the record
-of how it was chosen.
+Status: implemented in 1.0.0-rc.4, and kept as the record of how the design was chosen. The scanning macro is
+`lithia::types!()`, which the sections below call `nodes!()`, its first name, and nested sub-graphs are named in
+a module of their outer type's name, `pos::Size`. Spec §4.3 states the result.
 
 ## What stands in the way
 
@@ -95,9 +95,8 @@ fields without spelling their types, and how the hidden type shows in errors and
   caches a macro's expansion until its call changes, so it can show stale types until a reload. That is
   accepted, and to be documented.
 - Types live in the site's module. One `lithia::nodes!();` in each module that names nodes; names
-  only need to be unique within the module. How nested sub-graphs are named (a module `pos` with `X`, or
-  `PosX` beside `Pos`) is still to settle.
+  only need to be unique within the module. Nested sub-graphs are named in a module `pos` with `X`, as `pos::X`.
 
-To do: the grammar above, nested names, the scanner and `node!`'s named path, an end-to-end suite of
-fixture crates driven by a harness (trybuild cannot express a crate of several modules), and the spec
-(§3.7, §4.6, §13, §16), README, CONTRIBUTING and CHANGELOG.
+Done in 1.0.0-rc.4: the grammar above, nested names, the scanner and `node!`'s named path, an end-to-end suite
+(`crates/validation/tests/named_types`, a test binary of its own, since trybuild cannot express a crate of
+several modules), and the spec (§3.7, §4.3, §4.6, §13), README, CONTRIBUTING and CHANGELOG.

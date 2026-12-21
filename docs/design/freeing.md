@@ -3,6 +3,11 @@
 
 # Creating and freeing nodes on many threads
 
+Status: a survey, kept as a record of the measurements and the options weighed. What it calls done was done
+against the sweep lock: approach 7 became counted support in 1.0.0-rc.3 (spec §10.1), and approach 4's drop
+threads were replaced by drops on the thread that let the value go (spec §10.3). The other approaches are not
+implemented.
+
 A survey for discussion, on `optimizations/locking`, after the sweep lock stopped being taken where
 nothing changes (`locking.md`). Nothing here is implemented except where it says so. Approach 7 became
 1.0.0-rc.3's counted support (spec §10.1), which replaced the sweeps that approaches 2 and 8 speak of.

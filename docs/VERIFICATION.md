@@ -8,7 +8,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 
 | Check | Where | Runs |
 | --- | --- | --- |
-| Validation cases A–CL (spec §13): one file per case, named for its letter and subject, but CI, whose programs compile or fail to compile, and CJ, whose named types span real modules and a library | `crates/validation/tests/validation_cases`; `crates/validation/tests/compiles`, `compile_errors` and `named_types` | `ci.yml`, on every platform |
+| Validation cases A–CM (spec §13): one file per case, named for its letter and subject, but AH and CI, whose programs compile or fail to compile, CJ, whose named types span real modules and a library, and CM, a crate that names lithia-core `reactive` | `crates/validation/tests/validation`; `crates/validation/tests/compiles`, `compile_errors` and `named_types`; `crates/validation/renamed` | `ci.yml`, on every platform |
 | Compile errors (spec §4.6), one case per row, grouped by what the error is about; `node!`'s expansions, one snapshot per body form | `crates/validation/tests/compile_errors`; `crates/macro/snapshots` | `ci.yml` |
 | Compile errors of lithia without its features (spec §4.6), from a workspace of their own, where no other crate turns them on | `crates/validation/features-off` | `ci.yml` on Linux, `check.py` |
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
@@ -41,17 +41,13 @@ each still fails its own model.
   and the rest of the sweeps it replaced, each with its distinct states and depth in
   `docs/tla/models/counts.tsv` and a tier. The quick tier (90 rows, the small models whole and every
   larger one to a depth bound) takes about 16 minutes of one worker; the 63 models of the ci tier hold 6.5 million
-  states in all; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
-  minutes).
-- Termination: each model checks the spec without fairness (`Unfair`), the invariant `Progress` (every
-  state is quiet or has a step weak fairness would force) and the property `Acyclic` (the state graph
-  has no cycle). Together they imply `Terminates`, that every fair behaviour ends with no work left,
-  which TLC checked directly until 2026-12-03 at two to three times the cost.
-- Merged steps: three bookkeeping steps of `Scheduling.tla` (the close loop's end, the drain's end, an
-  empty first-poll delivery) are taken inside the step before them, a reduction that keeps every
-  property and leaves about a fifth of each scheduling model's states.
+  states in all; `extended.yml` runs the largest, `MCCutKeyed`.
+- Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
+  bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
+  fairness, Merged steps).
 - Mutations: 105 rules (S1–S73 but S56, L1–L35 but L24 and L25), each failing its own model by a named
-  property; 77 of the 97 models have at least one. When last counted, at 82 rules, the quick tier caught 70.
+  property; 77 of the 97 models have at least one. The quick tier caught 70 of the first 78, as
+  `docs/tla/README.md` records; `tla_mutations.py --tier quick` counts it anew.
 
 ## Loom
 
@@ -186,7 +182,7 @@ the test named for it, which must fail; `--list` names them.
   before its stamp, the successes and shutdowns it tells and the streams it wakes after the scheduling
   lock, a failure through the parents kept while its causes are the same, an output's first emit told to
   the readers of its state, and the `Pending` a phase shows.
-- N1–N83, `node!` and named types:
+- N1–N101 but N61, `node!` and named types:
   - N1–N2, what `node!` keeps of a value and its field paths; N3–N5, the reads it leaves undereferenced;
     N6, a field's value;
   - N7–N33, how sites are named and how the names and types written at them resolve: raw names, `cfg`
@@ -207,16 +203,25 @@ the test named for it, which must fail; `--list` names them.
   - N76–N81, everything about a node on its `node`: scoping in place, `modify`'s copy, a sub-graph's
     subtles, none of a host-node's methods beside it on a sub-graph or a named type, the set-only view's
     included, and the reads a capture's `node` takes;
-  - N82–N83, a typed field's type given to its node's value ahead of the probes that read its kind.
+  - N82–N83, a typed field's type given to its node's value ahead of the probes that read its kind;
+  - N84–N86, which macros `node!` takes for its own and how the macros of a body's last loop and a `select!`'s
+    arms are read; N87, hidden options written in code;
+  - N88–N90, the cost of reading a file: its calls, its names and their bindings; N91–N94, doctests that wrap
+    their own `fn main`, an included file's includer, a type named by a keyword and syn's reason for a file it
+    cannot read; N95, the node path of the positional fallback;
+  - N96–N99, the visibility of the glob that brings named types in, the read-only view's `Accessor` for a derived
+    sub-node, the handles' views that deref to their nodes without `DerefMut`, and `set_values` in one batch;
+  - N100–N101, an unnamed sub-graph's `Debug` and a keyed node whose crate gave masks.
 - M1–M6, the reading of a manifest for the ecosystem's attributes.
 - A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
   run's writes pruned by a floor.
 - E1–E7, outputs, their emits and their streams; V1–V3, the word cell's count and fences.
-- I1–I6, the standard traits: outputs' own ids and the keyed probes that compare them, a `Ref` built from
-  a primitive, sites' equality, a stream's end and the order of an operator's operands.
-- T1–T7, the entry attributes: the batched task they wrap a body in, the tokio a bare one reaches and a
-  bare test's threaded runtime, and their errors for tokio's attribute beside them and for arguments
-  written as their own.
+- I1–I8, the standard traits and the keyed lookup: outputs' own ids and the keyed probes that compare them, a
+  `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
+  lookup and a refresh compare of the sub-nodes a node reads.
+- T1–T8, the entry attributes: the batched task they wrap a body in, the tokio a bare one reaches and a
+  bare test's threaded runtime, their errors for tokio's attribute beside them and for arguments
+  written as their own, and a test's timer, which keeps no thread after the test ends.
 
 Three survive. W3 and F5 are equivalent to the original. W3 releases a write to a child linked after the
 write's framing, which waits on the written node only through an entry, run or handover of that node that
