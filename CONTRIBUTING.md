@@ -82,9 +82,9 @@ Cargo picks only when asked for it.
 | `crates/validation/features-off` | `lithia-features-off` | The compile errors of lithia built without its features (§4.6), from a workspace of its own, where lithia-test cannot turn them on; `check.py` runs them |
 | `crates/validation/renamed` | `lithia-renamed` | Case CM: a crate that depends on lithia-core as `reactive`, so every path an expansion writes must be the one its `Cargo.toml` gives (§4.3, §4.5) |
 | `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |
-| `crates/bench` | `lithia-bench` | lithia's workloads (`src/workloads`, by what they exercise) and how they are measured (`src/measure`, `src/cpus.rs`): the spec's benchmarks (§15, `benches/`, with `scaling` and `cut_short` run only on request), and the comparison harness's cases, which its runner `lithia-bench` writes as lithia-compare does and the profiling suite runs |
+| `crates/bench` | `lithia-bench` | lithia's workloads (`src/workloads`, by what they exercise) and how they are measured (`src/measure`, `src/cpus.rs`): the spec's benchmarks (§15, `benches/`, with `scaling` and `cut_short` run only on request), and the comparison harness's cases, which its runner `lithia-bench` writes as lithia-compare does and the profiling suite runs, and which `cases.json` lists for the Solid runner (`LITHIA_CASES=overwrite cargo test -p lithia-bench --test cases_json` writes it anew) |
 | `crates/compare` | `lithia-compare` | Leptos, Dioxus and Sycamore in the harness's cases, beside lithia's from lithia-bench, each measured by lithia-bench; a workspace of its own, so other builds never compile those libraries |
-| `crates/compare/solid` | `lithia-compare-solid` (npm) | Solid 2.0 in the same cases, in TypeScript that Node 22.18+ runs as it is: it reads the cases, sizes and timing from lithia-bench's sources, measures as lithia-bench does, and writes results in lithia-compare's format; `package-lock.json` pins its packages, and `check.py` runs `tsc` on it once `npm ci --prefix crates/compare/solid` has installed them |
+| `crates/compare/solid` | `lithia-compare-solid` (npm) | Solid 2.0 in the same cases, in TypeScript that Node 22.18+ runs as it is: it reads the cases, sizes and timing from lithia-bench's `cases.json`, measures as lithia-bench does, and writes results in lithia-compare's format; `package-lock.json` pins its packages, and `check.py` runs `tsc` on it, and `main.ts --check` to read the cases, once `npm ci --prefix crates/compare/solid` has installed them |
 | `docs/spec` | | The design spec; on `research-and-development`, the version in development |
 | `docs/tla` | | The TLA+ models of the scheduling protocol and of node lifetimes, and their TLC models |
 | `docs/comparative` | | Each machine's comparison results and charts, and their index |
@@ -105,7 +105,7 @@ Inside `crates/lithia/src`:
 | `engine/exec/` | Spawning, the fast path, and the loom executor |
 | `engine/context.rs`, `diag.rs`, `sync.rs`, `word.rs` | The thread's frame and closure guards, diagnostics, the lock and atomic types every module uses, and the value cells: a primitive of up to eight bytes in one atomic word, any other in an `Arc` |
 | `expand/` | Only what the macro's expansions call: creation, keyed lookups, captures, outputs and sub-graphs as `node!` declares them, the hidden traits, the entry points; `exports.rs` is `__private` |
-| `testing/` | What `lithia::test` reads: settledness, its trace of created and written nodes, progress |
+| `testing/` | `lithia::testing`, built with `test-util`: settledness, its trace of created and written nodes, progress; without the feature the trace and progress are empty |
 | `access/` | What crates built on lithia reach of it (spec §7.6) |
 
 ## Commands

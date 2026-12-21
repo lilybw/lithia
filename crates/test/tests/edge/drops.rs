@@ -77,12 +77,12 @@ async fn live_nodes_waits_for_a_drop_gathered_on_another_thread() {
     });
     until(|| queued.load(Ordering::SeqCst)).await;
     let waited: Result<usize, tokio::time::error::Elapsed> =
-        tokio::time::timeout(Duration::from_millis(100), lithia::test::live_nodes()).await;
+        tokio::time::timeout(Duration::from_millis(100), lithia::testing::live_nodes()).await;
     let dropped_early: bool = dropped.load(Ordering::SeqCst);
     open.store(true, Ordering::SeqCst);
     holding.join().unwrap();
     assert!(waited.is_err() && !dropped_early, "live_nodes returned while a drop was still queued");
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     assert!(dropped.load(Ordering::SeqCst));
 }
 
@@ -103,7 +103,7 @@ async fn a_drop_gathered_in_a_run_waits_for_the_end_of_its_poll() {
         }
     });
     lithia::flush().await;
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     assert_eq!(early.load(Ordering::SeqCst), 1, "the value dropped while the body that let it go still ran");
     assert!(dropped.load(Ordering::SeqCst));
     drop(body);
@@ -124,7 +124,7 @@ fn drops_gathered_together_run_on_their_nodes_runtimes() {
             drop(held.take()); // both values wait for the closure's end, in one gather
             *v + 1
         });
-        let _ = lithia::test::live_nodes().await;
+        let _ = lithia::testing::live_nodes().await;
     });
     assert_eq!((seen_a.lock().unwrap().clone(), seen_b.lock().unwrap().clone()), (vec![Some(a_id)], vec![Some(b_id)]));
 }
@@ -139,7 +139,7 @@ fn a_discarded_value_drops_on_its_nodes_runtime() {
         rt_b.block_on(async { node!(DropsOn(seen.clone()), { equals: |_: &DropsOn, _: &DropsOn| true }) });
     rt_a.block_on(async {
         source.set(DropsOn(seen.clone())); // equal: this value is discarded
-        let _ = lithia::test::live_nodes().await;
+        let _ = lithia::testing::live_nodes().await;
     });
     assert_eq!(*seen.lock().unwrap(), vec![Some(b_id)]);
 }
@@ -166,7 +166,7 @@ fn values_of_outputs_drop_on_their_host_nodes_runtime() {
         source.x.set(DropsOn(equal.clone())); // equal: discarded
         trigger.set(1); // the run's emit replaces the creation run's
         lithia::flush().await;
-        let _ = lithia::test::live_nodes().await;
+        let _ = lithia::testing::live_nodes().await;
     });
     assert_eq!(*equal.lock().unwrap(), vec![Some(b_id)]);
     assert_eq!(*replaced.lock().unwrap(), vec![Some(b_id)]);
@@ -195,7 +195,7 @@ async fn a_drop_that_lets_go_of_a_value_does_not_run_that_drop_inside_itself() {
     let outer: SourceNode<LetsGo> =
         node!(LetsGo { inner: Some(inner), inner_dropped: inner_dropped.clone(), seen: seen.clone() }, { no_equals });
     drop(outer);
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     assert!(inner_dropped.load(Ordering::SeqCst), "the inner value drops in the end");
     assert!(!seen.load(Ordering::SeqCst), "the inner value dropped inside the drop that let it go");
 }
@@ -213,7 +213,7 @@ async fn a_chain_a_body_made_frees_without_recursion() {
         }
     });
     lithia::flush().await;
-    let made: usize = lithia::test::live_nodes().await;
+    let made: usize = lithia::testing::live_nodes().await;
     // The last handle goes on a thread with a small stack: freeing the chain recursively would overflow it.
     let runtime: tokio::runtime::Handle = tokio::runtime::Handle::current();
     std::thread::Builder::new()
@@ -227,10 +227,10 @@ async fn a_chain_a_body_made_frees_without_recursion() {
         .join()
         .expect("the chain is let go of without overflowing the stack");
     let freed: Result<(), tokio::time::error::Elapsed> = tokio::time::timeout(Duration::from_secs(15), async {
-        while lithia::test::live_nodes().await > made - LENGTH {
+        while lithia::testing::live_nodes().await > made - LENGTH {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await;
-    assert!(freed.is_ok(), "live nodes: {} of {made}", lithia::test::live_nodes().await);
+    assert!(freed.is_ok(), "live nodes: {} of {made}", lithia::testing::live_nodes().await);
 }

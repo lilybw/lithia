@@ -8,6 +8,7 @@ error[E0277]: the trait bound `Accessor<u64>: Dispose` is not satisfied
    |
    = help: the following other types implement trait `Dispose`:
              DerivedNode<K>
+             NodeOf<T>
              SourceNode<K>
              SubGraph<N, F>
              lithia_types::Order
@@ -28,6 +29,7 @@ error[E0277]: the trait bound `Accessor<u64>: Reflow` is not satisfied
    |
    = help: the following other types implement trait `Reflow`:
              DerivedNode<K>
+             NodeOf<T>
              OrderSetter
              Setter<K>
              SourceNode<K>
@@ -57,6 +59,7 @@ error[E0277]: the trait bound `Accessor<u32>: Dispose` is not satisfied
    |
    = help: the following other types implement trait `Dispose`:
              DerivedNode<K>
+             NodeOf<T>
              SourceNode<K>
              SubGraph<N, F>
              lithia_types::Order
@@ -82,6 +85,7 @@ help: the trait `Dispose` is not implemented for `lithia_types::TillAccessor`
    | ^^^^^^^^^^^^^^^^
    = help: the following other types implement trait `Dispose`:
              DerivedNode<K>
+             NodeOf<T>
              SourceNode<K>
              SubGraph<N, F>
              lithia_types::Order
@@ -103,6 +107,7 @@ error[E0277]: the trait bound `Accessor<u32>: Reflow` is not satisfied
    |
    = help: the following other types implement trait `Reflow`:
              DerivedNode<K>
+             NodeOf<T>
              OrderSetter
              Setter<K>
              SourceNode<K>

@@ -26,6 +26,10 @@ lita-access = []
 # linbo only (spec §4.3, §7.6).
 linbo-access = []
 
+# docs.rs documents `lithia::testing`, which only `test-util` builds.
+[package.metadata.docs.rs]
+features = ["test-util"]
+
 [dependencies]
 lithia-macro = { workspace = true }
 tokio = { workspace = true }

@@ -73,7 +73,8 @@ pub(crate) fn new_ref<P: Held>(node: &P, writes: bool) -> bool {
     anchor_outside(node, writes)
 }
 
-fn anchor_outside<P: Held>(node: &P, writes: bool) -> bool {
+/// Counts an outside handle, which anchors its node unless it only reads a plain source node; returns false.
+pub(crate) fn anchor_outside<P: Held>(node: &P, writes: bool) -> bool {
     // `writes` is false only for `Accessor` and a state or error reader, which anchor only a node with a body.
     if writes || node.header().kind != Kind::Source {
         support::rise::add_anchors(node.header(), 1, || node.erased());

@@ -119,7 +119,7 @@ async fn flush_inside_a_body_waits_for_what_it_caused() {
     });
     lithia::flush().await;
     trigger.set(21);
-    lithia::test::settled(&trigger).await;
+    lithia::testing::settled(&trigger).await;
     assert_eq!(*seen.get(), 42);
 }
 
@@ -301,9 +301,9 @@ async fn concurrent_writers_reach_eventual_consistency() {
     for task in tasks {
         task.await.unwrap();
     }
-    lithia::test::settled(&s0).await;
+    lithia::testing::settled(&s0).await;
     for source in &sources {
-        lithia::test::settled(source).await;
+        lithia::testing::settled(source).await;
     }
     let expected: u64 = (1..=8u64).map(|k: u64| 200 * k).sum();
     assert_eq!(*total.get(), expected, "once writes stop, every value matches its inputs");
@@ -329,7 +329,7 @@ async fn siblings_from_one_site_write_as_separate_lineages() {
     });
     lithia::flush().await;
     go.set(5);
-    lithia::test::settled(&go).await;
+    lithia::testing::settled(&go).await;
     assert_eq!((*shared.get(), *out.get()), (6, 60));
 }
 
@@ -495,7 +495,7 @@ async fn a_node_written_twice_in_one_batch_carries_its_newest_stamp() {
     });
     writes.await.unwrap();
     poke.join().unwrap();
-    lithia::test::settled(&c).await;
+    lithia::testing::settled(&c).await;
     assert_eq!(*c.get(), (3, 1));
 }
 
@@ -514,7 +514,7 @@ async fn a_cut_rerun_leaves_alone_what_its_run_recorded_after_the_cut() {
         std::thread::sleep(Duration::from_millis(100)); // the poll goes on while the write lands
         blocking.await.unwrap();
     });
-    lithia::test::settled(&work).await;
+    lithia::testing::settled(&work).await;
     assert_eq!((*result.get(), *runs.get()), (9, 1));
 }
 
@@ -541,9 +541,9 @@ async fn settled_follows_every_node_a_run_writes() {
         tokio::time::sleep(Duration::from_millis(1)).await;
         value
     });
-    lithia::test::settled(&input).await;
+    lithia::testing::settled(&input).await;
     input.set(5);
-    lithia::test::settled(&input).await; // both written nodes, not only the last one noted
+    lithia::testing::settled(&input).await; // both written nodes, not only the last one noted
     assert_eq!((*slow.get(), *quick.get()), (5, 5));
 }
 
@@ -557,12 +557,12 @@ async fn tasks_lithia_did_not_start_keep_scopes_of_their_own() {
         let nodes: Vec<SourceNode<u32>> = (0..3).map(|i: u32| node!(i)).collect();
         made.send(()).unwrap();
         let _ = done_rx.await;
-        let live: usize = lithia::test::live_nodes().await;
+        let live: usize = lithia::testing::live_nodes().await;
         drop(nodes);
         live
     });
     made_rx.await.unwrap();
-    let other: usize = tokio::spawn(async { lithia::test::live_nodes().await }).await.unwrap();
+    let other: usize = tokio::spawn(async { lithia::testing::live_nodes().await }).await.unwrap();
     // More tasks than the scope map keeps before it prunes the scopes that are gone.
     for _ in 0..70 {
         tokio::spawn(async {
@@ -622,7 +622,7 @@ async fn settled_follows_every_node_a_run_creates() {
             })
             .collect::<Vec<DerivedNode<u64>>>()
     });
-    lithia::test::settled(&creator).await;
+    lithia::testing::settled(&creator).await;
     let values: Vec<u64> = creator.get().iter().map(|child: &DerivedNode<u64>| *child.get()).collect();
     assert_eq!(values, (0..MADE).map(|i: u64| 10 + i).collect::<Vec<u64>>());
 }
@@ -692,10 +692,10 @@ async fn the_run_after_a_superseded_one_publishes() {
     });
     lithia::flush().await;
     n.set(1);
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     assert_eq!(*slow.get(), 20);
     n.set(3);
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     assert_eq!(*slow.get(), 30);
 }
 
@@ -709,12 +709,12 @@ async fn settled_waits_for_an_unframed_write_still_above_the_node() {
     let c: DerivedNode<u32> = node!(|b| *b.get() + 1);
     lithia::flush().await;
     s.set(1);
-    lithia::test::settled(&c).await;
+    lithia::testing::settled(&c).await;
     assert_eq!(*c.get(), 4, "settled before the write reached it");
     // Delivered by a plain thread, before the call, it is waited for too.
     let writer: SourceNode<u32> = s.clone();
     std::thread::spawn(move || writer.set(2)).join().expect("the writing thread panicked");
-    lithia::test::settled(&c).await;
+    lithia::testing::settled(&c).await;
     assert_eq!(*c.get(), 5, "settled before the detached write reached it");
 }
 
@@ -745,7 +745,7 @@ async fn a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends() {
     let reflowed: DerivedNode<u32> = slow.clone();
     std::thread::spawn(move || lithia::reflow(&reflowed)).join().expect("the reflowing thread panicked");
     release.store(true, Ordering::SeqCst);
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     assert_eq!(runs.load(Ordering::SeqCst), 3, "the reflow runs once the run in flight has ended");
     assert_eq!(*slow.get(), 10);
 }

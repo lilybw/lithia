@@ -58,7 +58,7 @@ async fn panel_case(start: fn(&Themed, &SourceNode<u32>), theme_kept: bool) {
     let (shown, styled): (SourceNode<u32>, SourceNode<u32>) = (node!(0), node!(0));
     let (tx, _rx): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
     let count: SourceNode<u32> = node!(1); // global state
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     {
         let panel: Themed = Themed { total: node!(0), theme: node!("dark".to_string()), tx };
         start(&panel, &count);
@@ -69,15 +69,15 @@ async fn panel_case(start: fn(&Themed, &SourceNode<u32>), theme_kept: bool) {
             styled.update(bump);
         });
         lithia::flush().await;
-        assert_eq!(lithia::test::live_nodes().await, base + 5);
+        assert_eq!(lithia::testing::live_nodes().await, base + 5);
     } // the panel drops
     // The effect keeps `total`, `theme` and `total`'s watcher; `theme`'s watcher only if it may write `theme`.
-    assert_eq!(lithia::test::live_nodes().await, base + 4 + usize::from(theme_kept));
+    assert_eq!(lithia::testing::live_nodes().await, base + 4 + usize::from(theme_kept));
     count.set(2);
     lithia::flush().await;
     assert_eq!(*shown.get(), 2, "`total`'s watcher lives as long as the effect");
     drop(count);
-    assert_eq!(lithia::test::live_nodes().await, base - 1);
+    assert_eq!(lithia::testing::live_nodes().await, base - 1);
 }
 
 // Field paths into `self` keep the capture precise.

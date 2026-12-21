@@ -86,23 +86,24 @@ impl fmt::Display for JoinError {
 
 impl std::error::Error for JoinError {}
 
-/// A task started by `lithia::spawn`, `#[lithia::main]` or `#[lithia::test]`: each poll is a batch.
-pub struct TaskFuture<F> {
+/// A future run as a lithia task, rooting a scope of its own: each poll is a batch (spec §3.5, §6.2).
+/// `lithia::spawn`, `#[lithia::main]` and `#[lithia::test]` run one; `lithia::task::scope` makes one.
+pub struct Task<F> {
     scope: Arc<Scope>,
     future: Pin<Box<F>>,
 }
 
-impl<F: Future> TaskFuture<F> {
-    pub(crate) fn new(scope: Arc<Scope>, future: F) -> TaskFuture<F> {
-        TaskFuture { scope, future: Box::pin(future) }
+impl<F: Future> Task<F> {
+    pub(crate) fn new(scope: Arc<Scope>, future: F) -> Task<F> {
+        Task { scope, future: Box::pin(future) }
     }
 }
 
-impl<F: Future> Future for TaskFuture<F> {
+impl<F: Future> Future for Task<F> {
     type Output = F::Output;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
-        let this: &mut TaskFuture<F> = self.get_mut();
+        let this: &mut Task<F> = self.get_mut();
         let frame: Frame = Frame::new(Target::Scope(this.scope.clone()));
         struct Deliver<'a> {
             frame: &'a Frame,
@@ -121,14 +122,14 @@ impl<F: Future> Future for TaskFuture<F> {
     }
 }
 
-/// Starts a lithia task in a new scope; its polls form batches (spec §3.5).
-pub(crate) fn scoped<F: Future>(future: F) -> TaskFuture<F> {
-    TaskFuture::new(Scope::new(), future)
+/// Runs `future` in place as a lithia task, in a scope of its own whose polls form batches, as `#[lithia::main]`
+/// runs its body; for code already inside a runtime. `lithia::task::scope(async { count.set(1); }).await;`
+pub fn scope<F: Future>(future: F) -> Task<F> {
+    Task::new(Scope::new(), future)
 }
 
-#[doc(hidden)]
-impl<F> std::fmt::Debug for TaskFuture<F> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TaskFuture").field("scope", &self.scope.id).finish()
+impl<F> fmt::Debug for Task<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Task").field("scope", &self.scope.id).finish()
     }
 }

@@ -360,7 +360,7 @@ async fn held_behind_a_blocked_body(write: Write) {
                 .await
                 .unwrap();
                 for sibling in &siblings {
-                    lithia::test::settled(sibling).await;
+                    lithia::testing::settled(sibling).await;
                 }
             }
         }
@@ -432,7 +432,7 @@ async fn a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs() {
     let mut dropped: Flush = Box::pin(lithia::flush());
     assert!(poll_once(&mut dropped).await.is_pending());
     drop(dropped);
-    lithia::test::settled(&tail).await;
+    lithia::testing::settled(&tail).await;
     assert_eq!(*tail.get(), 302);
 }
 
@@ -469,7 +469,7 @@ fn runs_a_runner_task_under_main_holds_behind_a_blocked_body_run_once_it_returns
 #[lithia::test]
 async fn a_test_may_return_a_result() -> Result<(), String> {
     let n: SourceNode<u32> = node!(1);
-    lithia::test::settled(&n).await;
+    lithia::testing::settled(&n).await;
     if *n.get() == 1 { Ok(()) } else { Err(format!("read {}", n.get())) }
 }
 
@@ -559,7 +559,7 @@ fn values_drop_on_their_own_nodes_runtime() {
     rt_b.block_on(async { lithia::flush().await });
     rt_a.block_on(async {
         drop(hub); // the hub's fall lets go of every watcher, on both runtimes
-        let _ = lithia::test::live_nodes().await;
+        let _ = lithia::testing::live_nodes().await;
     });
     let seen: Vec<(bool, Option<tokio::runtime::Id>)> = seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 3 * 16, "the init value, the first item and the last of each watcher");
@@ -591,7 +591,7 @@ fn plain_sources_drop_their_values_on_their_own_runtime() {
     rt_a.block_on(async {
         source.set(DropsOn(seen.clone())); // the first value drops on the source's runtime, B
         drop(source); // and so does the second
-        let _ = lithia::test::live_nodes().await;
+        let _ = lithia::testing::live_nodes().await;
     });
     let seen: Vec<Option<tokio::runtime::Id>> = seen.lock().unwrap().clone();
     assert_eq!(seen, vec![Some(b_id), Some(b_id)]);

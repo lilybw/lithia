@@ -18,7 +18,7 @@ async fn the_holdover_keeps_a_handleless_child_until_its_creator_stops_making_it
     let make: SourceNode<bool> = node!(true);
     let tick: SourceNode<u32> = node!(0);
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let _creator: DerivedNode<()> = node!(|make| {
         if *make.get() {
             node!(
@@ -31,17 +31,17 @@ async fn the_holdover_keeps_a_handleless_child_until_its_creator_stops_making_it
         }
     });
     lithia::flush().await;
-    assert_eq!((count(&runs), lithia::test::live_nodes().await), (1, base + 2));
+    assert_eq!((count(&runs), lithia::testing::live_nodes().await), (1, base + 2));
     make.set(true);
     lithia::flush().await;
     // Reclaimed with equal captures: no rerun, no new node.
-    assert_eq!((count(&runs), lithia::test::live_nodes().await), (1, base + 2));
+    assert_eq!((count(&runs), lithia::testing::live_nodes().await), (1, base + 2));
     tick.set(1);
     lithia::flush().await;
     assert_eq!(count(&runs), 2);
     make.set(false);
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base + 1);
+    assert_eq!(lithia::testing::live_nodes().await, base + 1);
     tick.set(2);
     lithia::flush().await;
     assert_eq!(count(&runs), 2);
@@ -50,16 +50,16 @@ async fn the_holdover_keeps_a_handleless_child_until_its_creator_stops_making_it
 #[lithia::test]
 async fn disposing_the_creator_frees_its_keyed_children() {
     let rows: SourceNode<Vec<u32>> = node!(vec![1, 2, 3]);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let list: DerivedNode<Vec<SourceNode<u32>>> =
         node!(|rows| rows.get().iter().map(|id: &u32| node!(*id * 10, { key: *id })).collect::<Vec<SourceNode<u32>>>());
     lithia::flush().await;
     rows.set(vec![3, 1]);
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base + 3);
+    assert_eq!(lithia::testing::live_nodes().await, base + 3);
     lithia::dispose(&list);
     drop(list);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
@@ -67,7 +67,7 @@ async fn disposing_a_creator_mid_run_frees_its_holdover() {
     let make: SourceNode<bool> = node!(true);
     let gate: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
     let parked: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let creator: DerivedNode<()> = node!(async |make| {
         if *make.get() {
             node!(1u32, { key: 0u8 });
@@ -77,17 +77,17 @@ async fn disposing_a_creator_mid_run_frees_its_holdover() {
         }
     });
     lithia::flush().await;
-    lithia::test::settled(&creator).await;
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    lithia::testing::settled(&creator).await;
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
     make.set(false);
     lithia::flush().await;
     while count(&parked) == 0 {
         tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     }
     // The parked run did not reclaim the child, which waits in the holdover.
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
     lithia::dispose(&creator);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
@@ -325,14 +325,14 @@ async fn a_keyed_generator_is_reclaimed() {
     });
     lithia::flush().await;
     let generator: DerivedNode<u32> = (*made.get()).clone().expect("made");
-    lithia::test::settled(&generator).await;
+    lithia::testing::settled(&generator).await;
     rerun.set(1);
     lithia::flush().await;
-    lithia::test::settled(&made).await;
+    lithia::testing::settled(&made).await;
     assert_eq!((count(&runs), *generator.get()), (1, 1));
     tick.set(5);
     lithia::flush().await;
-    lithia::test::settled(&generator).await;
+    lithia::testing::settled(&generator).await;
     assert_eq!((count(&runs), *generator.get()), (2, 6));
 }
 
@@ -463,7 +463,7 @@ async fn a_key_comparison_runs_outside_the_creators_lock() {
     let flushed: Result<(), tokio::time::error::Elapsed> =
         tokio::time::timeout(std::time::Duration::from_secs(5), lithia::flush()).await;
     assert!(flushed.is_ok(), "a write waited on by a key comparison deadlocked against the creator's lock");
-    lithia::test::settled(&creator).await;
+    lithia::testing::settled(&creator).await;
     assert_eq!(*creator.get(), 11);
     assert_eq!(count(&child_runs), 1, "the child was reclaimed each time");
 }
@@ -500,7 +500,7 @@ async fn keys_that_hash_alike_name_lineages_of_their_own() {
     });
     lithia::flush().await;
     go.set(5);
-    lithia::test::settled(&go).await;
+    lithia::testing::settled(&go).await;
     assert_eq!((*shared.get(), *out.get()), (6, 60));
     let here: &str = "keys_that_hash_alike_name_lineages_of_their_own";
     let cut: Option<lithia_test::Captured> =
@@ -557,7 +557,7 @@ async fn keys_a_creator_stops_making_are_let_go_of() {
         keys.set(number); // a key the creator never made before; the one before it is made no more
         lithia::flush().await;
     }
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let live: u32 = counts.0.load(Ordering::SeqCst) - counts.1.load(Ordering::SeqCst);
     assert!(live <= 4, "{live} of {} keys still held", counts.0.load(Ordering::SeqCst));
 }
@@ -635,7 +635,7 @@ async fn keys_drop_on_the_thread_that_runs_their_creator() {
         keys.set(number); // the creator runs here, on the only worker, and lets go of the key before
         lithia::flush().await;
     }
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let here: std::thread::ThreadId = std::thread::current().id();
     let dropped: Vec<std::thread::ThreadId> = threads.lock().unwrap().clone();
     assert!(dropped.len() >= 5, "{dropped:?}");

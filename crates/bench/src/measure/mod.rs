@@ -26,6 +26,17 @@ const TAIL_TIME: Duration = Duration::from_millis(300);
 const COUNTED: u64 = 50;
 static FIXED: AtomicU64 = AtomicU64::new(0);
 
+/// How a case is timed, as other runners read it: samples, warm-up and sample time, tail iterations and tail time.
+pub fn timing() -> serde_json::Value {
+    serde_json::json!({
+        "samples": SAMPLES,
+        "warmUp": WARM_UP.as_millis() as u64,
+        "sample": SAMPLE.as_millis() as u64,
+        "tail": TAIL,
+        "tailTime": TAIL_TIME.as_millis() as u64,
+    })
+}
+
 /// Makes every case run one warm-up iteration and one sample of exactly `n`, for counting instructions.
 pub fn fix(n: u64) {
     FIXED.store(n, Ordering::Relaxed);

@@ -12,7 +12,6 @@ pub use crate::api::handle::sealed::Sealed;
 pub use crate::api::options::{Options, Shape};
 pub use crate::api::site::SiteCounter;
 pub use crate::api::sub_graph::{HandleViews, SubNodes, SubViews, SubtleIds};
-pub use crate::api::task::TaskFuture;
 pub use crate::engine::graph::NODE_ALLOCATIONS;
 pub use crate::engine::graph::ids::NodeId;
 pub use crate::engine::graph::keyed::{Inputs, Probe};

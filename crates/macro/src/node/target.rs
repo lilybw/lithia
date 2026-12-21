@@ -21,7 +21,7 @@ use super::{Ecosystem, NameOf};
 
 /// What a call's sub-graph is built as (spec §4.3).
 pub(crate) enum Target {
-    /// A struct local to the call, implementing `Generated` with this naming and carrying these attributes, the
+    /// A struct local to the call, implementing `SubGraphType` with this naming and carrying these attributes, the
     /// ecosystem's; a leaf's naming, with none, builds no struct.
     Local(Naming, TokenStream),
     /// The named type `types!()` defines, by its path from the call's module; `unit` where its

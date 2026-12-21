@@ -8,7 +8,7 @@ use lithia::{Accessor, SourceNode, node};
 #[lithia::test]
 async fn case_az_an_escaping_accessor_anchors_nothing() {
     let seen: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let view: Accessor<u32> = {
         let local: SourceNode<u32> = node!(5);
         node!(|local| seen.set(*local.get()));
@@ -16,5 +16,5 @@ async fn case_az_an_escaping_accessor_anchors_nothing() {
         local.accessor()
     };
     assert_eq!((*seen.get(), *view.get()), (5, 5));
-    assert_eq!(lithia::test::live_nodes().await, base + 1); // the watcher is freed; `local` is still readable
+    assert_eq!(lithia::testing::live_nodes().await, base + 1); // the watcher is freed; `local` is still readable
 }

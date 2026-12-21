@@ -36,8 +36,8 @@ None.
 - A creation costs seven to ten times as much on each of 32 threads as on one (3.3 µs against 0.47 µs
   with the system allocator, 4.5 against 0.45 with mimalloc, on a 16-core desktop), though it takes no
   lithia lock. It is not profiled yet (`docs/BENCHMARKS.md`).
-- A node's record is 1 048 bytes with its `Arc` counts on a 64-bit target, past the 1 000 that glibc's
-  allocator serves as a small request. The test that holds it to that
+- A node's record is 1 040 bytes with its `Arc` counts on a 64-bit target, 1 048 with `test-util`, past
+  the 1 000 that glibc's allocator serves as a small request. The test that holds it to that
   (`a_node_record_stays_below_the_allocators_large_requests`, in `graph/node.rs`) is ignored.
 
 ## Gaps in verification

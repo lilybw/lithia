@@ -85,7 +85,7 @@ macro_rules! exercise {
         let from_low: DerivedNode<u32> = node!(|$graph.low as low| *low.get() + 1);
         let _ = (low, doubled, from_low, format!("{}", $graph), $graph.node.state(), $graph.node.error());
         lithia::reflow(&$graph);
-        $graph.node.scoped();
+        $graph.node.scope();
         $graph
     }};
 }

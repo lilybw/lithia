@@ -5,7 +5,6 @@
 
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use tokio::runtime::Handle;
 
@@ -127,7 +126,7 @@ pub(super) fn new_node<K: NodeValue>(
     let top_level: bool = run.is_none();
     let supportable: bool = top_level && !parents.is_empty() && kind != Kind::Source;
     let warn_first_run: bool = kind != Kind::Source && (top_level || (!held && !closed));
-    scope.live.fetch_add(1, Ordering::SeqCst);
+    scope.node_created();
     let node: TypedNodeRef<K> = Arc::new(Node {
         header: Header::new(HeaderInit {
             id,

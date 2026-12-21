@@ -8,7 +8,7 @@ use lithia::{SourceNode, node};
 #[lithia::test]
 async fn case_as_move_bodies_take_internal_handles() {
     let seen: SourceNode<i32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let a: SourceNode<i32> = node!(0, { equals: lithia::eq });
     let b: SourceNode<i32> = node!(0, { equals: lithia::eq });
     let (from_a, to_b): (SourceNode<i32>, SourceNode<i32>) = (a.clone(), b.clone());
@@ -23,7 +23,7 @@ async fn case_as_move_bodies_take_internal_handles() {
     lithia::flush().await;
     assert_eq!(*a.get(), 4);
     drop((a, b));
-    assert_eq!(lithia::test::live_nodes().await, base); // the cycle supports nothing
+    assert_eq!(lithia::testing::live_nodes().await, base); // the cycle supports nothing
 
     // A `move` body that takes the only handle to `b` keeps `b`'s watcher alive.
     let a: SourceNode<i32> = node!(1);
@@ -34,7 +34,7 @@ async fn case_as_move_bodies_take_internal_handles() {
     lithia::flush().await;
     a.set(3);
     lithia::flush().await;
-    assert_eq!((*seen.get(), lithia::test::live_nodes().await), (6, base + 4));
+    assert_eq!((*seen.get(), lithia::testing::live_nodes().await), (6, base + 4));
     drop(a);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }

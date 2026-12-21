@@ -48,27 +48,27 @@ async fn case_bh_keyed_async_nodes() {
     lithia::flush().await;
     let block: SourceNode<String> = blocks.get()[0].clone();
     let item: DerivedNode<String> = derived.get()[0].clone();
-    lithia::test::settled(&block).await;
-    lithia::test::settled(&item).await;
+    lithia::testing::settled(&block).await;
+    lithia::testing::settled(&item).await;
     assert_eq!((block.get().as_str(), item.get().as_str(), starts.load(Ordering::SeqCst)), ("A", "a0", 1));
 
     // An equal row: the block is not restarted and the derived node does not rerun.
     let value: Ref<String> = item.get();
     rows.set(vec![row(1, "a")]);
     lithia::flush().await;
-    lithia::test::settled(&blocks).await;
-    lithia::test::settled(&derived).await;
+    lithia::testing::settled(&blocks).await;
+    lithia::testing::settled(&derived).await;
     assert_eq!(starts.load(Ordering::SeqCst), 1);
     assert!(Ref::ptr_eq(&value, &derived.get()[0].get()));
 
     // A changed row restarts the block and reruns the derived node, both in place.
     rows.set(vec![row(1, "b")]);
     lithia::flush().await;
-    lithia::test::settled(&block).await;
-    lithia::test::settled(&item).await;
+    lithia::testing::settled(&block).await;
+    lithia::testing::settled(&item).await;
     assert_eq!((block.get().as_str(), item.get().as_str(), starts.load(Ordering::SeqCst)), ("B", "b0", 2));
     tick.set(1);
     lithia::flush().await;
-    lithia::test::settled(&item).await;
+    lithia::testing::settled(&item).await;
     assert_eq!(*item.get(), "b1");
 }

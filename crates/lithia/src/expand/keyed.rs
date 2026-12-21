@@ -128,11 +128,8 @@ impl Probe for OpaqueProbe {
     }
 }
 
-/// Implemented by every handle type; a probe compares handles by node.
-#[doc(hidden)]
-pub trait HandleId {
-    fn __lithia_node_id(&self) -> NodeId;
-}
+/// Implemented by every handle type; a probe compares handles by node. Generated types implement it by this name.
+pub use crate::api::handle::Identified as HandleId;
 
 /// First choice: a handle.
 #[doc(hidden)]

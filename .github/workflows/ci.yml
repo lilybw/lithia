@@ -74,11 +74,12 @@ jobs:
           python3 .github/scripts/spec_refs.py --check
           python3 .github/scripts/mutations.py --check
 
-      - name: The Solid runner's TypeScript
+      - name: The Solid runner's TypeScript, and the cases it reads
         if: matrix.suite == 'tests' && matrix.os == 'ubuntu-latest'
         run: |
           npm ci --prefix crates/compare/solid
           crates/compare/solid/node_modules/.bin/tsc -p crates/compare/solid
+          node crates/compare/solid/src/main.ts --check
 
       - name: Lint
         if: matrix.suite == 'tests'
@@ -89,7 +90,7 @@ jobs:
 
       - name: Docs
         if: matrix.suite == 'tests'
-        run: cargo doc --no-deps -p lithia-core -p lithia-macro -p lithia-parsing -p lithia-ecosystem --locked
+        run: cargo doc --no-deps -p lithia-core -p lithia-macro -p lithia-parsing -p lithia-ecosystem --features lithia-core/test-util --locked
         env:
           RUSTDOCFLAGS: -D warnings
 

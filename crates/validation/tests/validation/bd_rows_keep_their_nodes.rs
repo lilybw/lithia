@@ -19,7 +19,7 @@ async fn case_bd_rows_keep_their_nodes() {
     let rows: SourceNode<Vec<Row>> = node!(vec![row(1, "a"), row(2, "b")]);
     let suffix: SourceNode<&'static str> = node!("!");
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let list: DerivedNode<Vec<DerivedNode<String>>> = node!(|rows| {
         rows.get()
             .iter()
@@ -52,13 +52,13 @@ async fn case_bd_rows_keep_their_nodes() {
     lithia::flush().await;
     assert_eq!(texts(&list), ["B!", "a!", "c!"]);
     assert_eq!(runs.load(Ordering::SeqCst), 4);
-    assert_eq!(lithia::test::live_nodes().await, base + 4);
+    assert_eq!(lithia::testing::live_nodes().await, base + 4);
 
     // Removed rows are let go of when the list's run ends; the one left reacts alone.
     rows.set(vec![row(3, "c")]);
     lithia::flush().await;
     assert_eq!(texts(&list), ["c!"]);
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
     suffix.set("?");
     lithia::flush().await;
     assert_eq!(texts(&list), ["c?"]);

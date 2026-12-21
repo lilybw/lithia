@@ -11,19 +11,21 @@ include!("access/generated.rs");
 mod api;
 mod engine;
 mod expand;
+#[cfg(feature = "test-util")]
+pub mod testing;
+#[cfg(not(feature = "test-util"))]
 mod testing;
-
-// Option modules keep a crate path of their own, which lita's access surface names (spec §7.6).
-use api::options;
 
 pub use api::free::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, try_reflow};
 pub use api::handle::changes::Changes;
 pub use api::handle::node_of::NodeOf;
 pub use api::handle::readers::{ErrorReader, StateReader};
 pub use api::handle::reference::Ref;
-pub use api::handle::{Accessor, DerivedNode, Dispose, Readable, Reflow, Setter, SourceNode, Writable};
+pub use api::handle::{
+    Accessor, DerivedNode, Dispose, Identified, Observable, Readable, Reflow, Setter, SourceNode, Writable,
+};
 pub use api::site::Site;
-pub use api::state::{Failure, Ghosted, Rejected, State};
+pub use api::state::{DisposedError, Failure, SetError, State};
 pub use api::sub_graph::named::Views;
 pub use api::sub_graph::{SubGraph, SubGraphType, Unsettable};
 pub use api::task::{JoinError, JoinHandle};
@@ -31,6 +33,64 @@ pub use api::value::NodeValue;
 pub use engine::graph::ids::NodeId;
 pub use lithia_macro::{main, node, test, types};
 pub use options::{batches, disposed, resilience};
+
+/// The values of `node!`'s options, one module per option, and the comparator `eq` (spec §3.2).
+/// `node!(|a, b| a.get() + b.get(), { resilience: lithia::options::resilience::NONE })`
+pub mod options {
+    pub use crate::api::free::eq;
+    pub use crate::api::options::{batches, disposed, resilience};
+    // lita's access surface names the options by this path (spec §7.6).
+    #[doc(hidden)]
+    pub use crate::api::options::Options;
+}
+
+/// What a handle's `node` is and gives: the node, its readers, its site, its stream and the traits that reach them.
+/// `fn report(n: &impl lithia::node::Observable) { eprintln!("{:?} at {}", n.state().get(), n.site()); }`
+pub mod node {
+    pub use crate::api::handle::changes::Changes;
+    pub use crate::api::handle::node_of::NodeOf;
+    pub use crate::api::handle::readers::{ErrorReader, StateReader};
+    pub use crate::api::handle::{Identified, Observable};
+    pub use crate::api::site::Site;
+}
+
+/// Nodes with sub-nodes: the sub-graph `node!` returns, its type's trait, a named type's views, and `Unsettable`.
+/// `let area: lithia::graph::Unsettable<u32> = node!(w: 2u32, area: |w| *w.get() * 2).setter().area;`
+pub mod graph {
+    pub use crate::api::sub_graph::named::Views;
+    pub use crate::api::sub_graph::{SubGraph, SubGraphType, Unsettable};
+}
+
+/// The sealed traits that say what a handle may do, and the bound on every value (spec §3.3, §11.1).
+/// `fn show(n: &impl lithia::traits::Readable<Value = u32>) { println!("{}", n.get()); }`
+pub mod traits {
+    pub use crate::api::handle::{Dispose, Identified, Observable, Readable, Reflow, Writable};
+    pub use crate::api::value::NodeValue;
+}
+
+/// The errors lithia returns: a node's failure, a disposed node's, a rejected write's and a task's.
+/// `fn read(n: &SourceNode<u32>) -> Result<u32, lithia::error::DisposedError> { Ok(*n.try_get()?) }`
+pub mod error {
+    pub use crate::api::state::{DisposedError, Failure, SetError};
+    pub use crate::api::task::JoinError;
+}
+
+/// Tasks whose polls form batches: spawned, blocking, or run in place in a scope of their own (spec §3.5).
+/// `let total: u64 = lithia::task::scope(async { sum().await }).await;`
+pub mod task {
+    pub use crate::api::free::{spawn, spawn_blocking};
+    pub use crate::api::task::{JoinError, JoinHandle, Task, scope};
+}
+
+/// The macros, the handles, the traits generic code takes, `Ref` and `State`: `use lithia::prelude::*;`.
+pub mod prelude {
+    pub use crate::api::handle::reference::Ref;
+    pub use crate::api::handle::{
+        Accessor, DerivedNode, Dispose, Identified, Observable, Readable, Reflow, Setter, SourceNode, Writable,
+    };
+    pub use crate::api::state::State;
+    pub use lithia_macro::{node, types};
+}
 
 /// `emit` writes a host-node's outputs, and works only inside the body of a `node!` that
 /// declares them; written anywhere else, this macro says so.
@@ -41,11 +101,6 @@ macro_rules! emit {
             "`emit` writes a node's outputs and works only in the body of a node! that declares them"
         )
     };
-}
-
-/// Test utilities: `settled` and `live_nodes`. Unstable: may change in any release.
-pub mod test {
-    pub use crate::testing::settled::{live_nodes, settled};
 }
 
 /// Items used by the macro expansions; not part of the public API.

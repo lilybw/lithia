@@ -23,12 +23,12 @@ async fn case_cc_fields_are_nodes_naming_the_fields_before_them() {
         given: shared.clone(),
     );
     assert_eq!(w, 100);
-    lithia::test::settled(&rect.area).await;
+    lithia::testing::settled(&rect.area).await;
     assert_eq!(*rect.area.get(), 6);
     rect.w.set(4);
     lithia::flush().await;
     assert_eq!(*rect.area.get(), 12);
-    lithia::test::settled(&rect.loaded).await;
+    lithia::testing::settled(&rect.loaded).await;
     assert_eq!(*rect.loaded.get(), 40);
     shared.set(10); // a field that is a node already is that node
     assert_eq!(*rect.given.get(), 10);
@@ -47,8 +47,8 @@ async fn case_cc_fields_are_nodes_naming_the_fields_before_them() {
         },
         kept: (|n: u32| n + 1),
     );
-    lithia::test::settled(&bare.both).await;
-    lithia::test::settled(&bare.split).await;
+    lithia::testing::settled(&bare.both).await;
+    lithia::testing::settled(&bare.split).await;
     assert_eq!((*bare.x1.get(), *bare.y2.get(), *bare.both.get()), (13, 4, 17));
     assert_eq!((*bare.split.low.get(), *bare.split.high.get()), (2, 1));
     assert_eq!((*bare.kept.get())(1), 2); // parentheses store the closure, as `node!((f))` does

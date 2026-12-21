@@ -26,6 +26,6 @@ async fn case_q_cut_scoped_to_its_item() {
     let _sync: DerivedNode<()> = node!(|login, tick| if *tick.get() == 2 {
         prefs.set(42);
     });
-    lithia::test::settled(&tick).await;
+    lithia::testing::settled(&tick).await;
     assert_eq!(*login.get(), 42); // item 2's epoch inherits tick's empty writer set, not item 1's
 }

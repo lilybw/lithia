@@ -209,6 +209,8 @@ the test named for it, which must fail; `--list` names them.
     included, and the reads a capture's `node` takes;
   - N82–N83, a typed field's type given to its node's value ahead of the probes that read its kind.
 - M1–M6, the reading of a manifest for the ecosystem's attributes.
+- A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
+  run's writes pruned by a floor.
 - E1–E7, outputs, their emits and their streams; V1–V3, the word cell's count and fences.
 - I1–I6, the standard traits: outputs' own ids and the keyed probes that compare them, a `Ref` built from
   a primitive, sites' equality, a stream's end and the order of an operator's operands.

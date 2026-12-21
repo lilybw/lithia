@@ -18,17 +18,17 @@ use crate::engine::graph::place::Place;
 use crate::engine::lifetime::drops;
 use crate::engine::protocol::batch::{self, ClosureCreations};
 use crate::engine::sync::MutexGuard;
-use crate::{Ghosted, NodeValue, Ref, engine::diag, engine::protocol};
+use crate::{DisposedError, NodeValue, Ref, engine::diag, engine::protocol};
 
 impl<K: NodeValue> Place<K> {
     /// Current value, honouring the `disposed` option (spec §10.5).
     // Inlined into `get()`; an output's read stays out of line.
     #[inline]
-    pub(crate) fn read(&self) -> Result<Ref<K>, Ghosted> {
+    pub(crate) fn read(&self) -> Result<Ref<K>, DisposedError> {
         match self {
             Place::Node(node) => {
                 ghost_check(&node.header)?;
-                node.value.load().ok_or(Ghosted)
+                node.value.load().ok_or(DisposedError)
             }
             Place::Output(host, cell) => read_output(host, cell),
         }
@@ -39,7 +39,7 @@ impl<K: NodeValue> Place<K> {
     pub(crate) fn read_or_panic(&self) -> Ref<K> {
         match self.read() {
             Ok(value) => value,
-            Err(Ghosted) => ghost_read_panic(self.header()),
+            Err(DisposedError) => ghost_read_panic(self.header()),
         }
     }
 
@@ -70,21 +70,21 @@ impl<K: NodeValue> Place<K> {
     /// Applies a write: to a source node, a run whose only item is the new value (spec §6.1); to a
     /// source output, a change of that output alone, which stops nothing (spec §3.7 rule 4).
     #[track_caller]
-    pub(crate) fn write(&self, guarded: bool, compute: impl FnOnce(&K) -> K) -> Result<(), Ghosted> {
+    pub(crate) fn write(&self, guarded: bool, compute: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
         let header: &Header = self.header();
         if context::begin_write(header.id, "a lithia write") {
             // A cut writer's rerun: it wrote this node already in the epoch it was cut in.
-            return if header.is_ghost() { Err(Ghosted) } else { Ok(()) };
+            return if header.is_ghost() { Err(DisposedError) } else { Ok(()) };
         }
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
         let change: Option<(Stamp, SubNodeSet)> = {
             let _write: MutexGuard<'_, ()> = header.write.lock();
             if header.is_ghost() {
-                return Err(Ghosted);
+                return Err(DisposedError);
             }
             let Some(current) = self.cell().load() else {
-                return Err(Ghosted);
+                return Err(DisposedError);
             };
             let next: K = if guarded {
                 let _guard: ClosureGuard = ClosureGuard::enter();
@@ -158,9 +158,9 @@ impl<K: NodeValue> Place<K> {
 
 /// Current value of output `cell` of `host`, honouring the host-node's `disposed` option (spec §10.5).
 #[inline(never)]
-fn read_output<K: NodeValue>(host: &NodeRef, cell: &OutputCell<K>) -> Result<Ref<K>, Ghosted> {
+fn read_output<K: NodeValue>(host: &NodeRef, cell: &OutputCell<K>) -> Result<Ref<K>, DisposedError> {
     ghost_check(host.header())?;
-    cell.value.load().ok_or(Ghosted)
+    cell.value.load().ok_or(DisposedError)
 }
 
 /// Panics for a read of a disposed node under `disposed: FAIL` (spec §10.5).
@@ -171,12 +171,12 @@ fn ghost_read_panic(header: &Header) -> ! {
     panic!("lithia: read of a disposed node under `disposed: FAIL` ({})", header.site)
 }
 
-/// `Err(Ghosted)` where a disposed node's `disposed` option makes reads fail (spec §10.5).
+/// `Err(DisposedError)` where a disposed node's `disposed` option makes reads fail (spec §10.5).
 #[inline]
-fn ghost_check(header: &Header) -> Result<(), Ghosted> {
+fn ghost_check(header: &Header) -> Result<(), DisposedError> {
     if header.is_ghost() {
         if header.shape.ghost_fails() {
-            return Err(Ghosted);
+            return Err(DisposedError);
         }
         diag::ghost_read(header.site, header.shape.disposed);
     }

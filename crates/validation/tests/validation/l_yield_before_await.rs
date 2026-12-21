@@ -26,6 +26,6 @@ async fn case_l_yield() {
     assert_eq!(status.get().as_str(), "loading"); // the first yield published
     assert!(status.node.state().get() == State::Ready); // Ready, though the run continues
     tx.send(()).unwrap();
-    lithia::test::settled(&status).await;
+    lithia::testing::settled(&status).await;
     assert_eq!(status.get().as_str(), "done: a");
 }

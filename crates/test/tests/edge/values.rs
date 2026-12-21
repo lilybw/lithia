@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use lithia::{Changes, DerivedNode, Failure, Ghosted, Ref, Rejected, SourceNode, State, node};
+use lithia::{Changes, DerivedNode, DisposedError, Failure, Ref, SetError, SourceNode, State, node};
 
 #[lithia::test]
 async fn writes_are_visible_immediately() {
@@ -233,26 +233,26 @@ async fn units_no_equals_and_generic_code_propagate_every_value() {
 
 #[lithia::test]
 async fn a_rejected_write_hands_its_value_back() {
-    // The value is moved into the write, so only `Rejected` can return it.
+    // The value is moved into the write, so only `SetError` can return it.
     let n: SourceNode<Vec<String>> = node!(Vec::new());
     lithia::dispose(&n);
     let order: Vec<String> = vec!["first".to_string()];
-    let Err(Rejected(back)) = n.try_set(order) else { panic!("a write to a ghost is rejected") };
+    let Err(SetError(back)) = n.try_set(order) else { panic!("a write to a ghost is rejected") };
     assert_eq!(back, ["first"]);
-    assert_eq!(Rejected(1u8).to_string(), "the node was disposed, so the value was not written");
+    assert_eq!(SetError(1u8).to_string(), "the node was disposed, so the value was not written");
 }
 
 #[lithia::test]
 async fn try_operations_report_ghosts() {
     let n: SourceNode<u32> = node!(1);
     lithia::dispose(&n);
-    assert_eq!(n.try_get(), Err(Ghosted));
+    assert_eq!(n.try_get(), Err(DisposedError));
     assert_eq!(n.try_get().unwrap_err().to_string(), "the node was disposed");
-    assert_eq!(n.try_set(2), Err(Rejected(2)));
-    assert_eq!(Ghosted::from(Rejected(2)), Ghosted); // `?` turns a rejected write into `Ghosted`
-    assert_eq!(n.try_update(|v: &u32| v + 1), Err(Ghosted));
-    assert_eq!(n.try_modify(|v: &mut u32| *v += 1), Err(Ghosted));
-    assert_eq!(lithia::try_reflow(&n), Err(Ghosted));
+    assert_eq!(n.try_set(2), Err(SetError(2)));
+    assert_eq!(DisposedError::from(SetError(2)), DisposedError); // `?` turns a rejected write into `DisposedError`
+    assert_eq!(n.try_update(|v: &u32| v + 1), Err(DisposedError));
+    assert_eq!(n.try_modify(|v: &mut u32| *v += 1), Err(DisposedError));
+    assert_eq!(lithia::try_reflow(&n), Err(DisposedError));
     let read: std::thread::Result<Ref<u32>> = catch_unwind(AssertUnwindSafe(|| n.get()));
     let message: String = match read {
         Ok(_) => panic!("reading a ghost under `disposed: FAIL` must panic"),
@@ -279,7 +279,7 @@ async fn equal_writes_do_not_reach_changes() {
 
 #[lithia::test]
 async fn an_option_value_may_be_any_expression_of_its_type() {
-    let mask: lithia::disposed::Disposal = lithia::disposed::MASK;
+    let mask: lithia::disposed::Disposed = lithia::disposed::MASK;
     let literal: SourceNode<u32> = node!(1, { disposed: MASK });
     let computed: SourceNode<u32> = node!(2, { disposed: mask });
     lithia::dispose(&literal);
@@ -321,7 +321,7 @@ async fn state_follows_runs_failures_and_writes() {
         tokio::time::sleep(Duration::from_millis(5)).await;
         panic!("async source failed")
     });
-    lithia::test::settled(&broken).await;
+    lithia::testing::settled(&broken).await;
     assert_eq!(broken.node.state().get(), State::Failed);
     match &*broken.node.error().get() {
         Some(failure) => assert_eq!(failure.message, "async source failed"),
@@ -356,7 +356,7 @@ async fn a_rerun_in_flight_is_pending_and_clears_a_failure_as_it_starts() {
     lithia::flush().await;
     assert_eq!(slow.node.state().get(), State::Pending);
     gate.notify_one();
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     assert!(slow.node.state().get() == State::Ready);
     assert_eq!(*slow.get(), 2);
 }
@@ -449,7 +449,7 @@ async fn a_write_before_the_first_item_keeps_the_block_from_running() {
         1
     });
     slow.set(2);
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert!(!ran.load(Ordering::SeqCst), "a superseded block never starts");
     assert_eq!(*slow.get(), 2);

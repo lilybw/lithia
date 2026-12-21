@@ -15,6 +15,6 @@ async fn case_aa_spawn_blocking_from_a_body() {
         let (n, out): (u32, SourceNode<u32>) = (*input.get(), result.clone());
         lithia::spawn_blocking(move || out.set(n * n)).await.unwrap(); // one of this run's deliveries (spec §7.1)
     });
-    lithia::test::settled(&work).await;
+    lithia::testing::settled(&work).await;
     assert_eq!((*result.get(), *runs.get()), (9, 1)); // the write-back is attributed, so `work` is cut
 }

@@ -121,16 +121,20 @@ On crates.io the package is `lithia-core`; code names it `lithia`. To follow dev
 
 It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithia::main]` and
 `#[lithia::test]`, which take tokio's own attribute with any of its settings,
-`#[lithia::main(tokio::main(flavor = "current_thread"))]`, or use it from inside any tokio runtime.
+`#[lithia::main(tokio::main(flavor = "current_thread"))]`, or use it from inside any tokio runtime, where
+`lithia::task::scope(future).await` runs a future as `#[lithia::main]` runs its body. `use lithia::prelude::*;`
+brings the macros, the handles and the traits generic code takes.
 
 <details>
 <summary>Versioning</summary>
 lithia follows semantic versioning, with three exceptions: `lithia::__private`, which only the macros'
-expansions use; `lithia::test`, whose test utilities may change in any release; and the access modules
-for crates built on lithia, each behind its own Cargo feature (`lita-access`, `linbo-access`), which is
-renamed whenever its surface changes (spec 7.6). `lithia-macro` is pinned to the exact version of `lithia-core`
-it belongs to, so depend on `lithia-core` alone, by any name: the macros' expansions follow the name your
-`Cargo.toml` gives it, as `reactive = { package = "lithia-core" }`, or a facade's that re-exports it (spec 4.5). Raising the minimum Rust version is a minor release, never a patch.
+expansions use; `lithia::testing`, whose test utilities, built with the `test-util` feature
+(`lithia-core = { version = "…", features = ["test-util"] }` under `[dev-dependencies]`), may change in any
+release; and the access modules for crates built on lithia, each behind its own Cargo feature (`lita-access`,
+`linbo-access`), which is renamed whenever its surface changes (spec 7.6). `lithia-macro` is pinned to the exact
+version of `lithia-core` it belongs to, so depend on `lithia-core` alone, by any name: the macros' expansions
+follow the name your `Cargo.toml` gives it, as `reactive = { package = "lithia-core" }`, or a facade's that
+re-exports it (spec 4.5). Raising the minimum Rust version is a minor release, never a patch.
 One rise is expected: once Rust stabilizes `async gen` blocks and `yield`, `node!` will lower its
 generator bodies to them instead of by hand.
 </details>

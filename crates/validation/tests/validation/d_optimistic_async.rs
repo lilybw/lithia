@@ -31,6 +31,6 @@ async fn case_d_optimistic_async() {
     });
     lithia::flush().await; // `name` waits on the gate; `_view` ran on the prior value
     tx.send(()).unwrap(); // only now let the fetch finish
-    lithia::test::settled(&name).await; // the async result, and the rerun it caused
+    lithia::testing::settled(&name).await; // the async result, and the rerun it caused
     assert_eq!(*seen.get(), vec![String::new(), "user-7".to_string()]); // prior value, then the async result
 }

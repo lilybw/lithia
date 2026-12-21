@@ -9,30 +9,30 @@ use lithia::{DerivedNode, SourceNode, node};
 async fn case_bc_both_kinds_of_source_alike() {
     let seen: SourceNode<u32> = node!(0);
     let tick: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     node!(1u32);
     node!(async { 1u32 });
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base, "discarded at the top level, both are freed");
+    assert_eq!(lithia::testing::live_nodes().await, base, "discarded at the top level, both are freed");
     {
         let plain: SourceNode<u32> = node!(2);
         let block: SourceNode<u32> = node!(async { 3u32 });
         node!(|plain| seen.set(*plain.get()));
         node!(|block| seen.set(*block.get()));
-        lithia::test::settled(&block).await;
-        assert_eq!(lithia::test::live_nodes().await, base + 4);
+        lithia::testing::settled(&block).await;
+        assert_eq!(lithia::testing::live_nodes().await, base + 4);
     }
-    assert_eq!(lithia::test::live_nodes().await, base, "their handles gone, both free their watchers");
+    assert_eq!(lithia::testing::live_nodes().await, base, "their handles gone, both free their watchers");
     let creator: DerivedNode<()> = node!(|tick| {
         let _ = tick.get();
         node!(4u32);
         node!(async { 5u32 });
     });
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base + 3, "created in a body, both are held");
+    assert_eq!(lithia::testing::live_nodes().await, base + 3, "created in a body, both are held");
     tick.set(1);
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base + 3, "until the creator's next run is decided");
+    assert_eq!(lithia::testing::live_nodes().await, base + 3, "until the creator's next run is decided");
     lithia::dispose(&creator);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }

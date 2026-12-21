@@ -246,7 +246,7 @@ async fn a_named_type_has_its_host_nodes_operations() {
     counter.low.set(5);
     let low: &SourceNode<u32> = &counter.low;
     assert_eq!(*low.get(), 5);
-    counter.node.scoped();
+    counter.node.scope();
     assert_eq!(*counter.high.get(), 2);
 }
 

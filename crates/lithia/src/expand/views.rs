@@ -96,7 +96,7 @@ macro_rules! __lithia_named_view {
                 $crate::Readable::get($crate::NodeOf::__lithia_inner(&self.node))
             }
 
-            fn try_get(&self) -> ::core::result::Result<$crate::Ref<$value>, $crate::Ghosted> {
+            fn try_get(&self) -> ::core::result::Result<$crate::Ref<$value>, $crate::DisposedError> {
                 $crate::Readable::try_get($crate::NodeOf::__lithia_inner(&self.node))
             }
 
@@ -172,7 +172,7 @@ macro_rules! __lithia_named_view {
             }
 
             #[track_caller]
-            fn try_set(&self, value: $value) -> ::core::result::Result<(), $crate::Rejected<$value>> {
+            fn try_set(&self, value: $value) -> ::core::result::Result<(), $crate::SetError<$value>> {
                 $crate::Writable::try_set($crate::NodeOf::__lithia_inner(&self.node), value)
             }
         }

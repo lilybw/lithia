@@ -36,19 +36,19 @@ async fn an_emit_equal_to_the_output_changes_nothing() {
         counted.fetch_add(1, Ordering::SeqCst);
         *fed.last.get()
     });
-    lithia::test::settled(&reader).await;
+    lithia::testing::settled(&reader).await;
     tx.send(5).unwrap();
     until(|| count(&emitted) == 1).await;
-    lithia::test::settled(&reader).await;
+    lithia::testing::settled(&reader).await;
     assert_eq!(*reader.get(), 5);
     let before: u32 = count(&runs);
     tx.send(5).unwrap(); // equal: nothing changes
     until(|| count(&emitted) == 2).await;
-    lithia::test::settled(&reader).await;
+    lithia::testing::settled(&reader).await;
     assert_eq!(count(&runs), before, "the reader ran on an emit that changed nothing");
     tx.send(6).unwrap();
     until(|| count(&emitted) == 3).await;
-    lithia::test::settled(&reader).await;
+    lithia::testing::settled(&reader).await;
     assert_eq!((*reader.get(), count(&runs)), (6, before + 1));
 }
 
@@ -63,13 +63,13 @@ async fn a_write_equal_to_the_output_changes_nothing() {
         *host.x.get()
     });
     host.x.set(7); // the first write lands whatever it holds
-    lithia::test::settled(&reader).await;
+    lithia::testing::settled(&reader).await;
     let before: u32 = count(&runs);
     host.x.set(7);
-    lithia::test::settled(&reader).await;
+    lithia::testing::settled(&reader).await;
     assert_eq!(count(&runs), before, "the reader ran on a write that changed nothing");
     host.x.set(8);
-    lithia::test::settled(&reader).await;
+    lithia::testing::settled(&reader).await;
     assert_eq!((*reader.get(), count(&runs)), (8, before + 1));
 }
 
@@ -83,7 +83,7 @@ async fn disposing_a_host_node_ends_its_outputs_streams_and_drops_their_values()
     let ended: Result<Option<lithia::Ref<Flags>>, tokio::time::error::Elapsed> =
         tokio::time::timeout(Duration::from_secs(5), stream.next()).await;
     assert!(matches!(ended, Ok(None)), "the output's stream outlived its host-node's disposal");
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     assert!(dropped.load(Ordering::SeqCst), "the output's value outlived its host-node's disposal");
 }
 

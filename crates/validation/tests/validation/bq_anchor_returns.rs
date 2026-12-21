@@ -11,7 +11,7 @@ use lithia::{Accessor, DerivedNode, SourceNode, node};
 async fn case_bq_an_anchor_returns() {
     let go: SourceNode<u32> = node!(0);
     let slot: Arc<Mutex<Option<Accessor<u32>>>> = Arc::new(Mutex::new(None));
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let p: SourceNode<u32> = node!(1);
     let d: DerivedNode<u32> = node!(|p| *p.get());
     let e: DerivedNode<()> = node!(|d| {
@@ -30,7 +30,7 @@ async fn case_bq_an_anchor_returns() {
     go.set(1); // `d` is an anchor again: support holds `d` and `e` again
     lithia::flush().await;
     drop(w);
-    assert_eq!(lithia::test::live_nodes().await, base + 3);
+    assert_eq!(lithia::testing::live_nodes().await, base + 3);
     slot.lock().unwrap().take();
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }

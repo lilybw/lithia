@@ -29,13 +29,13 @@ fn bump(n: &u32) -> u32 {
 async fn keeps_watcher(make: impl FnOnce(&SourceNode<u32>, &SourceNode<u32>)) -> bool {
     let k: SourceNode<u32> = node!(0);
     let seen: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let t: SourceNode<u32> = node!(1);
     node!(|t| seen.set(*t.get()));
     make(&k, &t);
     lithia::flush().await;
     drop(t);
-    let live: usize = lithia::test::live_nodes().await;
+    let live: usize = lithia::testing::live_nodes().await;
     assert!(live == base + 2 || live == base + 3, "live {live}, base {base}");
     lithia::dispose(&k);
     live == base + 3
@@ -247,7 +247,7 @@ async fn handles_cloned_out_of_a_body_are_outside_handles() {
     let k: SourceNode<u32> = node!(0);
     let seen: SourceNode<u32> = node!(0);
     let slot: Arc<Mutex<Option<SourceNode<u32>>>> = Arc::new(Mutex::new(None));
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let t: SourceNode<u32> = node!(4);
     node!(|t| seen.set(*t.get()));
     let copier: DerivedNode<()> = node!(|k| {
@@ -258,15 +258,15 @@ async fn handles_cloned_out_of_a_body_are_outside_handles() {
     drop(t);
     lithia::dispose(&copier);
     // The copy in the slot anchors `t`, so its watcher lives on after the copier is gone.
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
     slot.lock().unwrap().take();
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
 async fn a_handle_moved_out_of_an_async_move_block_counts_once_the_block_ends() {
     let seen: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let (tx, rx): (oneshot::Sender<SourceNode<u32>>, oneshot::Receiver<SourceNode<u32>>) = oneshot::channel();
     let t: SourceNode<u32> = node!(3);
     let block: SourceNode<()> = node!(async move {
@@ -278,12 +278,12 @@ async fn a_handle_moved_out_of_an_async_move_block_counts_once_the_block_ends() 
     assert_eq!(*seen.get(), 3);
     drop(block);
     drop(watcher); // `moved` anchors `t` now, so support keeps the watcher
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
     moved.set(4);
     lithia::flush().await;
     assert_eq!(*seen.get(), 4);
     drop(moved);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
@@ -296,7 +296,7 @@ async fn a_handle_moved_out_of_a_finished_move_block_anchors_a_scoped_node() {
         let _ = tx.send(t);
     });
     let back: SourceNode<u32> = rx.await.unwrap();
-    lithia::test::settled(&block).await;
+    lithia::testing::settled(&block).await;
     node!(|back| seen.set(*back.get()));
     lithia::flush().await;
     // `t` falls if its anchor count crosses zero; `back` keeps it above.
@@ -311,7 +311,7 @@ async fn a_handle_moved_out_of_a_finished_move_block_anchors_a_scoped_node() {
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn a_handle_moved_out_of_a_disposed_move_block_counts_at_once() {
     let seen: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let (tx, rx): (oneshot::Sender<SourceNode<u32>>, oneshot::Receiver<SourceNode<u32>>) = oneshot::channel();
     let t: SourceNode<u32> = node!(3);
     let block: SourceNode<()> = node!(async move {
@@ -327,9 +327,9 @@ async fn a_handle_moved_out_of_a_disposed_move_block_counts_at_once() {
     lithia::flush().await;
     assert_eq!(*seen.get(), 5);
     drop(block);
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
     drop(moved);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
@@ -337,7 +337,7 @@ async fn an_anchor_that_returns_holds_again_what_support_let_go_of() {
     let go: SourceNode<u32> = node!(0);
     let slot: Arc<Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(Mutex::new(None));
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let p: SourceNode<u32> = node!(1);
     let d: DerivedNode<u32> = node!(|p| *p.get());
     let e: DerivedNode<()> = node!(|d| {
@@ -355,20 +355,20 @@ async fn an_anchor_that_returns_holds_again_what_support_let_go_of() {
     .scoped();
     lithia::flush().await;
     drop((e, d, p)); // nothing anchors `p` or `d` now: support lets go of `d` and `e`
-    assert_eq!(lithia::test::live_nodes().await, base + 4);
+    assert_eq!(lithia::testing::live_nodes().await, base + 4);
     go.set(1); // `d` is an anchor again
     lithia::flush().await;
     drop(w); // what kept `d` and `e` alive goes; support holds them again
-    assert_eq!(lithia::test::live_nodes().await, base + 3);
+    assert_eq!(lithia::testing::live_nodes().await, base + 3);
     let reader: lithia::Accessor<u32> = slot.lock().unwrap().take().unwrap();
     assert_eq!((*reader.get(), runs.load(Ordering::SeqCst)), (1, 1));
     drop(reader);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
 async fn a_new_writer_holds_again_what_support_let_go_of() {
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let go: SourceNode<u32> = node!(2);
     let x: SourceNode<u32> = node!(0);
     let seen: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
@@ -392,22 +392,22 @@ async fn a_new_writer_holds_again_what_support_let_go_of() {
     .scoped();
     lithia::flush().await;
     drop((e, block)); // nothing anchors `x` or its writer: support lets go of `e`
-    assert_eq!(lithia::test::live_nodes().await, base + 6);
+    assert_eq!(lithia::testing::live_nodes().await, base + 6);
     tx.send(()).unwrap();
     until(|| seen.load(Ordering::SeqCst) == 20).await; // the block's run goes on outside any flush
-    assert_eq!(lithia::test::live_nodes().await, base + 7);
+    assert_eq!(lithia::testing::live_nodes().await, base + 7);
     drop(keep_e); // the new writer, on the anchored `go`, keeps `e`
-    assert_eq!(lithia::test::live_nodes().await, base + 6);
+    assert_eq!(lithia::testing::live_nodes().await, base + 6);
     go.set(3);
     lithia::flush().await;
     assert_eq!(seen.load(Ordering::SeqCst), 30);
     drop(keep_block);
-    assert_eq!(lithia::test::live_nodes().await, base + 1);
+    assert_eq!(lithia::testing::live_nodes().await, base + 1);
 }
 
 #[lithia::test]
 async fn a_writer_cycle_is_let_go_once_its_source_loses_its_last_handle() {
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let x: SourceNode<u32> = node!(0);
     let d: DerivedNode<u32> = node!(|x| *x.get() + 1);
     // Writes `x`: support flows round `x`, `d`, `w`, so the check at `x` meets `w`, which `x` supports.
@@ -418,14 +418,14 @@ async fn a_writer_cycle_is_let_go_once_its_source_loses_its_last_handle() {
     });
     lithia::flush().await;
     drop((d, w));
-    assert_eq!(lithia::test::live_nodes().await, base + 3, "support let go of what the source reaches");
+    assert_eq!(lithia::testing::live_nodes().await, base + 3, "support let go of what the source reaches");
     drop(x); // nothing anchors the cycle: support lets go of `d` and `w`, which frees them all (spec §10.1)
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
 async fn a_scoped_node_that_is_an_anchor_again_holds_what_depends_on_it() {
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let a: SourceNode<u32> = node!(1);
     let s: DerivedNode<u32> = node!(|a| *a.get()).scoped();
     let seen: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
@@ -441,21 +441,21 @@ async fn a_scoped_node_that_is_an_anchor_again_holds_what_depends_on_it() {
     .scoped();
     lithia::flush().await;
     drop((d, s)); // `s` has no handle now, so support lets go of `d`
-    assert_eq!(lithia::test::live_nodes().await, base + 4);
+    assert_eq!(lithia::testing::live_nodes().await, base + 4);
     a.set(2); // `s` is an anchor again
     lithia::flush().await;
     drop(w); // what kept `d` alive goes; support holds it again
-    assert_eq!(lithia::test::live_nodes().await, base + 3);
+    assert_eq!(lithia::testing::live_nodes().await, base + 3);
     a.set(3);
     lithia::flush().await;
     assert_eq!(seen.load(Ordering::SeqCst), 3);
     slot.lock().unwrap().take();
-    assert_eq!(lithia::test::live_nodes().await, base + 1);
+    assert_eq!(lithia::testing::live_nodes().await, base + 1);
 }
 
 #[lithia::test]
 async fn scoped_on_a_node_support_let_go_of() {
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let x: SourceNode<u32> = node!(1);
     let m: DerivedNode<u32> = node!(|x| *x.get() * 2);
     let (tx, rx): (oneshot::Sender<DerivedNode<u32>>, oneshot::Receiver<DerivedNode<u32>>) = oneshot::channel();
@@ -466,18 +466,18 @@ async fn scoped_on_a_node_support_let_go_of() {
     drop(block);
     lithia::flush().await;
     drop(x); // support lets go of `m`; the internal handle still holds it
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
     let m: DerivedNode<u32> = m.scoped();
     assert_eq!(*m.get(), 2);
     drop(m);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
 async fn a_let_go_inside_an_update_closure() {
     let x: SourceNode<u32> = node!(0);
     let seen: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let t: SourceNode<u32> = node!(1);
     let watch_x: DerivedNode<()> = node!(|x| {
         let _ = x.get();
@@ -490,7 +490,7 @@ async fn a_let_go_inside_an_update_closure() {
         v + 1
     });
     lithia::flush().await;
-    assert_eq!((*x.get(), lithia::test::live_nodes().await), (1, base + 1)); // only `watch_x` lives, on `x`
+    assert_eq!((*x.get(), lithia::testing::live_nodes().await), (1, base + 1)); // only `watch_x` lives, on `x`
 }
 
 #[lithia::test]
@@ -578,7 +578,7 @@ async fn the_growth_warning_names_the_site() {
 async fn live_nodes_drains_the_drops_it_raised() {
     let rows: SourceNode<Vec<DerivedNode<()>>> = node!(Vec::new());
     let n: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     rows.set(
         (0..20)
             .map(|_| {
@@ -591,14 +591,14 @@ async fn live_nodes_drains_the_drops_it_raised() {
             .collect(),
     );
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base + 20);
+    assert_eq!(lithia::testing::live_nodes().await, base + 20);
     rows.set(Vec::new()); // the old value drops, and its nodes with it
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_last_handle_drop_races_a_creation_on_the_same_node() {
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let seen: SourceNode<u32> = node!(0);
     for _ in 0..200 {
         let n: SourceNode<u32> = node!(1);
@@ -616,28 +616,28 @@ async fn a_last_handle_drop_races_a_creation_on_the_same_node() {
     }
     lithia::flush().await;
     tokio::time::sleep(Duration::from_millis(20)).await;
-    assert_eq!(lithia::test::live_nodes().await, base + 1); // only `seen`
+    assert_eq!(lithia::testing::live_nodes().await, base + 1); // only `seen`
 }
 
 #[lithia::test]
 async fn a_setter_anchors_what_its_node_feeds_until_it_drops() {
     let seen: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let t: SourceNode<u32> = node!(1);
     node!(|t| seen.set(*t.get()));
     let writer: Setter<u32> = t.setter();
     let debug: String = format!("{writer:?}");
     assert!(debug.starts_with("Setter { id: ") && debug.contains("support.rs:"), "{debug}");
     drop(t);
-    assert_eq!(lithia::test::live_nodes().await, base + 2, "the setter can still change `t`");
+    assert_eq!(lithia::testing::live_nodes().await, base + 2, "the setter can still change `t`");
     writer.set(5);
     lithia::flush().await;
     assert_eq!(*seen.get(), 5);
     let copy: Setter<u32> = writer.clone();
     drop(writer);
-    assert_eq!(lithia::test::live_nodes().await, base + 2, "its clone anchors as well");
+    assert_eq!(lithia::testing::live_nodes().await, base + 2, "its clone anchors as well");
     drop(copy);
-    assert_eq!(lithia::test::live_nodes().await, base, "with the last setter gone, nothing can change `t`");
+    assert_eq!(lithia::testing::live_nodes().await, base, "with the last setter gone, nothing can change `t`");
 }
 
 #[derive(Clone)]
@@ -683,7 +683,7 @@ async fn a_static_reference_as_a_moved_dependency_leaves_its_handle_outside() {
     let child: DerivedNode<u32> = node!(move |leaked| *leaked.get() + 1);
     lithia::flush().await;
     assert_eq!(*child.get(), 2);
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     leaked.set(7);
     lithia::flush().await;
     assert_eq!((*seen.get(), *child.get()), (7, 8), "the handle outside still reaches every reader");
@@ -722,7 +722,7 @@ async fn the_growth_warning_counts_what_support_holds_at_one_site() {
     }
     lithia::flush().await;
     drop(first); // support lets go of all 600: the site's count falls back to 0
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let second: SourceNode<u32> = node!(0);
     for _ in 0..400 {
         held_watcher(&second);
@@ -748,7 +748,7 @@ async fn the_growth_warning_counts_what_support_holds_at_one_site() {
 async fn two_handles_of_one_node_moved_into_a_block_are_counted_apart() {
     let seen: SourceNode<u32> = node!(0);
     let other_seen: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let (tx, rx): (
         oneshot::Sender<(SourceNode<u32>, SourceNode<u32>)>,
         oneshot::Receiver<(SourceNode<u32>, SourceNode<u32>)>,
@@ -764,16 +764,16 @@ async fn two_handles_of_one_node_moved_into_a_block_are_counted_apart() {
         let _ = tx.send((kept, also));
     });
     let (moved, moved_other): (SourceNode<u32>, SourceNode<u32>) = rx.await.unwrap();
-    lithia::test::settled(&block).await;
+    lithia::testing::settled(&block).await;
     drop(block);
     // The block has ended: the handles it moved out anchor their nodes, once each.
-    assert_eq!(lithia::test::live_nodes().await, base + 4);
+    assert_eq!(lithia::testing::live_nodes().await, base + 4);
     moved.set(4);
     moved_other.set(40);
     lithia::flush().await;
     assert_eq!((*seen.get(), *other_seen.get()), (4, 40));
     drop((moved, moved_other));
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
@@ -783,11 +783,11 @@ async fn the_last_anchor_moved_into_a_body_that_only_reads_lets_go_at_once() {
     let t: SourceNode<u32> = node!(1);
     node!(|t| seen.set(*t.get()));
     lithia::flush().await;
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     // `t`'s only handle moves into a body that only reads it: nothing outside can change `t` now.
     let reader: DerivedNode<u32> = node!(move |k| *k.get() + *t.get());
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base, "the reader came, `t`'s watcher went");
+    assert_eq!(lithia::testing::live_nodes().await, base, "the reader came, `t`'s watcher went");
     assert_eq!(*reader.get(), 1);
     drop(reader);
 }
@@ -828,7 +828,7 @@ async fn a_capture_that_panics_while_cloned_leaves_later_handles_outside() {
 async fn a_scoped_writer_without_handles_supports_none_of_its_targets() {
     let input: SourceNode<u32> = node!(0);
     let held: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let target: SourceNode<u32> = node!(0);
     node!(|target| {
         let _ = target.get();
@@ -840,7 +840,7 @@ async fn a_scoped_writer_without_handles_supports_none_of_its_targets() {
         let _ = (held.get(), writer.get());
     });
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base + 4);
+    assert_eq!(lithia::testing::live_nodes().await, base + 4);
     drop((target, written, writer)); // the writer is scoped with no handle: support stops at it
-    assert_eq!(lithia::test::live_nodes().await, base + 3);
+    assert_eq!(lithia::testing::live_nodes().await, base + 3);
 }

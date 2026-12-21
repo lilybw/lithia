@@ -9,7 +9,7 @@ use tokio::sync::oneshot;
 #[lithia::test]
 async fn case_bp_a_handle_moved_out_of_a_block() {
     let seen: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let (tx, rx): (oneshot::Sender<SourceNode<u32>>, oneshot::Receiver<SourceNode<u32>>) = oneshot::channel();
     let t: SourceNode<u32> = node!(3);
     let block: SourceNode<()> = node!(async move {
@@ -19,10 +19,10 @@ async fn case_bp_a_handle_moved_out_of_a_block() {
     let watcher: DerivedNode<()> = node!(|moved| seen.set(*moved.get()));
     lithia::flush().await;
     drop((block, watcher)); // `moved` anchors `t`, so support keeps the watcher
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
     moved.set(4);
     lithia::flush().await;
     assert_eq!(*seen.get(), 4);
     drop(moved);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }

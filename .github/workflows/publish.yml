@@ -94,7 +94,7 @@ jobs:
       - name: Docs, warnings denied
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps -p lithia-core -p lithia-macro -p lithia-parsing -p lithia-ecosystem --locked
+        run: cargo doc --no-deps -p lithia-core -p lithia-macro -p lithia-parsing -p lithia-ecosystem --features lithia-core/test-util --locked
 
       - name: Install pandoc
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends pandoc

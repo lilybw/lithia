@@ -20,7 +20,7 @@ async fn case_n_created_mid_propagation() {
     let (make_tx, make_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
     let slow_rx: Arc<Mutex<mpsc::Receiver<()>>> = Arc::new(Mutex::new(slow_rx));
     let make_rx: Arc<Mutex<mpsc::Receiver<()>>> = Arc::new(Mutex::new(make_rx));
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let a: SourceNode<i32> = node!(1);
     let slow: DerivedNode<i32> = {
         let _entered: tokio::runtime::EnterGuard<'_> = other.0.as_ref().unwrap().enter();
@@ -51,7 +51,7 @@ async fn case_n_created_mid_propagation() {
     assert_eq!(*m.get(), 2);
     assert_eq!(*m_runs.get(), 1, "`m`'s entry waited on `slow`'s in-flight run, so `m` ran once, after it");
     drop((a, slow, holder, m_runs, _maker, m));
-    assert_eq!(lithia::test::live_nodes().await, base); // nothing holds itself
+    assert_eq!(lithia::testing::live_nodes().await, base); // nothing holds itself
 }
 
 /// A second runtime, shut down without blocking when dropped within the test's own.

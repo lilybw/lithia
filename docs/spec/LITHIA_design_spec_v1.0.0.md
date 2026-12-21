@@ -34,7 +34,7 @@ lithia is the general-purpose core of a family of engines: what only a restricte
 
 What Loud Failures cannot see, since no check can tell these mistakes from intent:
 
-- a value cycle, a source node whose value holds a handle to one of its own subscribers, which only `lithia::test::live_nodes` catches (10.1, Case AF);
+- a value cycle, a source node whose value holds a handle to one of its own subscribers, which only `lithia::testing::live_nodes` catches (10.1, Case AF);
 - self-support, a top-level node holding an outside handle to a node upstream of it, which `live_nodes` and the growth warning catch (10.1, Case AW);
 - interior mutability that changes a value behind lithia's back (6.1);
 - an epsilon `equals` that swallows a series of small changes (6.4);
@@ -155,14 +155,16 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 The whole surface is:
 
 - `node!`, two node types and two views;
-- the `Ref`, `NodeId`, `NodeOf`, `State`, `Failure`, `Site`, `Ghosted`, `Rejected` and `Unsettable` types, the `Changes` stream, and the `StateReader` and `ErrorReader` readers;
+- the `Ref`, `NodeId`, `NodeOf`, `State`, `Failure`, `Site`, `DisposedError`, `SetError` and `Unsettable` types, the `Changes` stream, and the `StateReader` and `ErrorReader` readers;
 - typed option constants (3.2);
-- eight free functions, and the `JoinHandle` and `JoinError` types of the two that spawn;
+- eight free functions, the `JoinHandle` and `JoinError` types of the two that spawn, and `lithia::task::scope`, which runs a future in place as a lithia task, a `Task` (3.5);
 - the `#[lithia::main]` and `#[lithia::test]` attributes;
 - the `emit!` macro, which exists to give a clear error where `emit` stands outside a body (4.6);
-- the `lithia::test` module (3.5).
+- the `lithia::testing` module, built only with the `test-util` feature (3.5).
 
-A node with outputs or fields comes as a sub-graph of its handle and its outputs' (3.7). Four sealed traits state what each handle may do, and `NodeValue` bounds every value (11.1). The validation cases of section 13 live in the `lithia-validation` crate, not in a public module.
+A node with outputs or fields comes as a sub-graph of its handle and its outputs' (3.7). Six sealed traits state what a handle may do and reach: four its capabilities, `Identified` its node's identity and `Observable` its node's state, error and site (3.3); and `NodeValue` bounds every value (11.1). The validation cases of section 13 live in the `lithia-validation` crate, not in a public module.
+
+The crate root holds all of it, and public modules group it by what it is: `lithia::options`, the option values and `eq` (3.2); `lithia::node`, `NodeOf`, the readers, `Site`, `Changes`, `Identified` and `Observable`; `lithia::graph`, `SubGraph`, `Unsettable`, `SubGraphType` and a named type's `Views` (3.7, 4.3); `lithia::traits`, the six traits and `NodeValue`; `lithia::error`, `Failure`, `DisposedError`, `SetError` and `JoinError`; `lithia::task`, `spawn`, `spawn_blocking`, `scope`, `JoinHandle`, `JoinError` and `Task`; and `lithia::prelude`, the macros `node!` and `types!`, the four handles, the six traits, `Ref` and `State`, for `use lithia::prelude::*;`. A path at the root and its path in a module name one item. `use lithia::node;` imports the module beside the macro, as they share the name in different namespaces.
 
 ### 3.1 node!
 
@@ -230,7 +232,7 @@ let total: DerivedNode<i32> = node!(|a, b| a.get() + b.get(),
 
 The group is the last argument. Inside it options are written `name: value`, separated by commas, and a flag is its bare name, `{ no_equals }`. An output takes `init`, `equals` and `no_equals` in braces after its name and type, in the same form, and no visibility (3.7). `node!` also takes a hidden `__layer` option, for crates built on lithia (7.6); it is not part of this API. The options an outer `node!` gives the `node!`s it writes for its fields, `__lithia_type`, `__lithia_name` and `__lithia_holds`, a field's type, its name and node path, and its value's type (4.3), pass only where an expansion writes them: written in code or by a `macro_rules!`, each is refused as every name starting with `__lithia` is (4.6). The reserved slot lets options be added later without a breaking change. Each option may appear once. These are compile errors (4.6): options outside braces, written `name = value` or as a bare name; a group that is not last, or a second group; `=` in place of `:` inside the braces; an unknown name; a repeated option; `equals` together with `no_equals`; a value given to `no_equals`, or none to another option; `init` on a plain source node; and `batches` or `resilience` on any source node.
 
-Each option's constants live in a module of its name: `batches` takes a `lithia::batches::Batches`, `resilience` a `lithia::resilience::Resilience` and `disposed` a `lithia::disposed::Disposal`. The types are opaque, so their constants are their only values, and each prints as its path, such as `resilience::NONE`. Inside an option, that option's constants resolve without an import and no other option's do, so `{ resilience: WHOLE }` does not compile; any other expression of the right type works too, such as `{ resilience: my_policy }` (Case BM).
+Each option's constants live in a module of its name, at the crate root and in `lithia::options` beside `eq`: `batches` takes a `lithia::batches::Batches`, `resilience` a `lithia::resilience::Resilience` and `disposed` a `lithia::disposed::Disposed`. The types are opaque, so their constants are their only values, and each prints as its path, such as `resilience::NONE`. Inside an option, that option's constants resolve without an import and no other option's do, so `{ resilience: WHOLE }` does not compile; any other expression of the right type works too, such as `{ resilience: my_policy }` (Case BM).
 
 `key` is evaluated once, at creation, before the value and before any capture is taken. In the closure form, `{ key: |row| row.id }`, the parameters name the variables the key reads: each is bound by reference to the variable of that name in scope, and the body is evaluated at once, never stored or called later, so the closure is written without `async` or `move` (4.6). The key's type must implement the private trait `KeyValue`, which every `Hash + Eq + Send + Sync + 'static` type does. A key is hashed together with its site and its type, so keys of different sites, or of different types at one site, never meet. Outside a body there is nothing to reclaim: the node is created as usual, with a debug event (12).
 
@@ -241,14 +243,17 @@ Each node is created as a `SourceNode<K>` or a `DerivedNode<K>`, and so is each 
 ```rust
 /// Node with no dependencies whose value is set directly; cheap to clone, `Send + Sync`.
 /// `let count: SourceNode<u32> = node!(0); count.set(3);`
+#[non_exhaustive]
 pub struct SourceNode<K: NodeValue> { pub node: NodeOf<SourceNode<K>>, … }
 
 /// Node whose body produces its value from its dependencies; `DerivedNode<()>` is an effect.
 /// `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);`
+#[non_exhaustive]
 pub struct DerivedNode<K: NodeValue> { pub node: NodeOf<DerivedNode<K>>, … }
 
 /// Read-only view of a node, as a named sub-graph's `PosAccessor` is of its nodes (4.3).
 /// `let reader: Accessor<u32> = count.accessor(); let view: PosAccessor = pos.accessor();`
+#[non_exhaustive]
 pub struct Accessor<K: NodeValue> { pub node: NodeOf<Accessor<K>>, … }
 
 /// Write-only view of a source node, without `Display`, since printing the value would read it, as a named
@@ -274,18 +279,18 @@ pub struct NodeOf<T> { … }
 
 impl<T> NodeOf<T> {   // where `T` reads: `SourceNode`, `DerivedNode`, `Accessor`, a sub-graph, a named type's `Pos`, `PosAccessor`
     /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
-    #[must_use = "a reader dropped at once anchors and lets go of the node for nothing"]
+    #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     pub fn state(&self) -> StateReader;
     /// The node's error, its latest failure until its next success, as a reader as `state()` gives.
-    #[must_use = "a reader dropped at once anchors and lets go of the node for nothing"]
+    #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     pub fn error(&self) -> ErrorReader;
     /// Where the node was created, with its name and node path; an output's is its host-node's (4.3).
     pub fn site(&self) -> &'static Site;
     /// The node's current value. Panics if it is a ghost under `disposed: FAIL`.
     pub fn get(&self) -> Ref<K>;
-    /// The node's current value, or `Err(Ghosted)` where `get` would panic.
+    /// The node's current value, or `Err(DisposedError)` where `get` would panic.
     #[must_use = "a read has no effect; use the value or drop the call"]
-    pub fn try_get(&self) -> Result<Ref<K>, Ghosted>;
+    pub fn try_get(&self) -> Result<Ref<K>, DisposedError>;
     /// Calls `f` with the current value, borrowed; `f` may not write nodes. Panics like `get`.
     pub fn with<R>(&self, f: impl FnOnce(&K) -> R) -> R;
     /// Stream of the node's values from now on, as a handle's `changes()` gives it (3.6).
@@ -301,8 +306,8 @@ impl<T> NodeOf<T> {   // every `node`: a handle's that reads, and the set-only v
 impl<T> NodeOf<T> {   // where `T` writes: `SourceNode`, a sub-graph or `Pos` of a source host-node, its `setter()` or `PosSetter`
     /// Replaces the node's value; every read sees it immediately. Panics on a ghost.
     pub fn set(&self, value: K);
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-    pub fn try_set(&self, value: K) -> Result<(), Rejected<K>>;
+    /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
+    pub fn try_set(&self, value: K) -> Result<(), SetError<K>>;
 }
 
 impl<T> NodeOf<T> {   // where `T` holds a source node itself: `SourceNode`, a sub-graph or `Pos` of a source host-node
@@ -312,8 +317,11 @@ impl<T> NodeOf<T> {   // where `T` holds a source node itself: `SourceNode`, a s
 
 impl<T> NodeOf<T> {   // where `T` holds a node itself: `SourceNode`, `DerivedNode`, a sub-graph or `Pos` of either
     /// Lets the node live by its handles alone, borrowing it; marks the node for every holder, for good (10.2).
-    pub fn scoped(&self);
+    pub fn scope(&self);
 }
+
+impl<T> Reflow for NodeOf<T> { … }    // where its handle is: `lithia::reflow(&count.node)`, `lithia::reflow(&rect.node)`
+impl<T> Dispose for NodeOf<T> { … }   // where its handle is: `lithia::dispose(&count.node)`
 
 impl<T> NodeOf<T> {   // where `T` is a sub-graph, its views and a named type's `Pos`, `PosAccessor` and `PosSetter`
     /// The host-node's handle, which this node holds: a `&DerivedNode<u32>` for `node!(|n|: u32 (low) { … })`.
@@ -329,13 +337,13 @@ pub struct Unsettable<K> { … }
 impl<K: NodeValue> SourceNode<K> {
     /// Replaces the value with `f(&old)` under the node's write lock. Panics on a ghost.
     pub fn update(&self, f: impl FnOnce(&K) -> K);
-    /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
-    pub fn try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), Ghosted>;
+    /// Like `update`, but returns `Err(DisposedError)` instead of panicking.
+    pub fn try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), DisposedError>;
     /// Mutates a copy of the value in place and publishes it; requires `K: Clone` only here.
     /// `history.modify(|v: &mut Vec<u32>| v.push(1));`
     pub fn modify(&self, f: impl FnOnce(&mut K)) where K: Clone;
-    /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
-    pub fn try_modify(&self, f: impl FnOnce(&mut K)) -> Result<(), Ghosted> where K: Clone;
+    /// Like `modify`, but returns `Err(DisposedError)` instead of panicking.
+    pub fn try_modify(&self, f: impl FnOnce(&mut K)) -> Result<(), DisposedError> where K: Clone;
     /// Read-only view of this node.
     #[must_use = "an accessor dropped at once anchors and lets go of the node for nothing"]
     pub fn accessor(&self) -> Accessor<K>;
@@ -378,8 +386,8 @@ pub trait Readable: Sealed + Send + Sync {
     type Value: NodeValue;
     /// Current value. Panics if the node is a ghost under `disposed: FAIL`.
     fn get(&self) -> Ref<Self::Value>;
-    /// Current value, or `Err(Ghosted)` where the node's `disposed` option would make `get` panic.
-    fn try_get(&self) -> Result<Ref<Self::Value>, Ghosted>;
+    /// Current value, or `Err(DisposedError)` where the node's `disposed` option would make `get` panic.
+    fn try_get(&self) -> Result<Ref<Self::Value>, DisposedError>;
     /// Stream of this node's values from now on; like `tokio::sync::watch`, it may skip values.
     fn changes(&self) -> Changes<Self::Value>;
     /// Calls `f` with the current value, borrowed; `f` may not write nodes. Panics like `get`.
@@ -392,8 +400,8 @@ pub trait Writable: Sealed + Send + Sync {
     type Value: NodeValue;
     /// Replaces the value; every read sees it immediately. Panics on a ghost.
     fn set(&self, value: Self::Value);
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-    fn try_set(&self, value: Self::Value) -> Result<(), Rejected<Self::Value>>;
+    /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
+    fn try_set(&self, value: Self::Value) -> Result<(), SetError<Self::Value>>;
 }
 
 /// May be passed to `lithia::reflow`; implemented by `SourceNode`, `DerivedNode`, `Setter` and a `SubGraph` whose host-node is one.
@@ -402,18 +410,44 @@ pub trait Reflow: Sealed + Send + Sync { … }
 /// May be passed to `lithia::dispose`; implemented by `SourceNode`, `DerivedNode` and a `SubGraph` whose host-node is one.
 pub trait Dispose: Sealed + Send + Sync { … }
 
+/// The node's identity, through any handle, view, reader or sub-graph of it (5.1); implemented by every handle and
+/// view, `Setter` and `Unsettable` included, the readers, every sub-graph and a named type and its views.
+/// `fn same<A: Identified, B: Identified>(a: &A, b: &B) -> bool { a.id() == b.id() }`
+pub trait Identified {
+    /// The node's identity, the same through every handle and view of it; an output has its own.
+    fn id(&self) -> NodeId;
+}
+
+/// A readable node's state, error and site, for code generic over handles; implemented by every `Readable` (3.4).
+/// `fn failed(n: &impl Observable) -> bool { n.state().get() == State::Failed }`
+pub trait Observable: Readable {
+    /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
+    #[must_use = "a reader does nothing unless it is read, depended on or polled"]
+    fn state(&self) -> StateReader;
+    /// The node's error, its latest failure until its next success, as a reader as `state()` gives.
+    #[must_use = "a reader does nothing unless it is read, depended on or polled"]
+    fn error(&self) -> ErrorReader;
+    /// Where the node was created, with its name and node path; an output's is its host-node's (4.3).
+    fn site(&self) -> &'static Site;
+}
+
 /// Error returned by the `try_` operations on a node freed by `lithia::dispose`; implements `Error`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Ghosted;
+pub struct DisposedError;
 
 /// Error returned by `try_set` on a node freed by `lithia::dispose`, holding the value it was not given.
-/// `if let Err(lithia::Rejected(order)) = queue.try_set(order) { retry.push(order); }`
+/// `if let Err(lithia::SetError(order)) = queue.try_set(order) { retry.push(order); }`
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Rejected<K>(pub K);
-impl<K> Debug for Rejected<K> { … }                 // prints `Rejected { .. }`, never the value
-impl<K> Display for Rejected<K> { … }               // "the node was disposed, so the value was not written"
-impl<K> Error for Rejected<K> {}
-impl<K> From<Rejected<K>> for Ghosted { … }
+pub struct SetError<K>(pub K);
+impl<K> SetError<K> {
+    /// The value that was not written.
+    /// `if let Err(order) = queue.try_set(order).map_err(SetError::into_inner) { retry.push(order); }`
+    pub fn into_inner(self) -> K;
+}
+impl<K> Debug for SetError<K> { … }                 // prints `SetError { .. }`, never the value
+impl<K> Display for SetError<K> { … }               // "the node was disposed, so the value was not written"
+impl<K> Error for SetError<K> {}
+impl<K> From<SetError<K>> for DisposedError { … }
 
 /// `Unpin` `Stream<Item = Ref<K>>` of a node's values, current value first; holds the node weakly.
 /// `while let Some(v) = changes.next().await { println!("{v}"); }`
@@ -449,19 +483,21 @@ A named sub-graph's type, `Pos`, holds its nodes, and comes with three more stru
 
 **The node.** Every handle that reads has a reserved sub-node, `node`: a public field holding the node the handle stands for. It holds everything about the node itself, its state and error (3.4), its site, its identity and its own value: `count.node.state()`, `count.node.error()`, `count.node.site()`, `count.node.id()`, `count.node.get()` and, where the handle writes, `count.node.set(4)`. A `SourceNode`, a `DerivedNode` and an `Accessor` hold their node in it, at no cost beyond what the handle held already. A sub-graph holds its host-node's handle in it, so its `node` is its host-node (3.7), and so do a named type's `Pos`, `PosAccessor` and `PosSetter` (4.3).
 
-`node` is a `NodeOf<T>`, `T` the handle's type, which decides which of its methods it has. Everything on it is a method, and it is neither `Clone` nor built outside lithia: it is borrowed, and moving it out of a handle fails to compile, as handles implement `Drop` (E0509). Its reads and writes are the node's own value's, as the handle's are: `get`, `try_get`, `with` and `changes`, `set` and `try_set`, a source node's `update`, `modify` and their `try_` forms, and `scoped()`, which marks the node in place, borrowing it (10.2). A sub-graph's and a named type's are its host-node's, whose handle `node.handle()` lends, and `node.subtle_names()` names the sub-graph's subtles (4.3).
+`node` is a `NodeOf<T>`, `T` the handle's type, which decides which of its methods it has. Everything on it is a method, and it is neither `Clone` nor built outside lithia: it is borrowed, and moving it out of a handle fails to compile, as handles implement `Drop` (E0509). Its reads and writes are the node's own value's, as the handle's are: `get`, `try_get`, `with` and `changes`, `set` and `try_set`, a source node's `update`, `modify` and their `try_` forms, and `scope()`, which marks the node in place, borrowing it (10.2). It is reflowed and disposed of as its handle is, `lithia::reflow(&count.node)` and `lithia::dispose(&rect.node)`. One impl declares all of these, each method bounded by what the handle it holds can do, and `NodeOf`'s page tabulates which each handle's `node` has. A sub-graph's and a named type's are its host-node's, whose handle `node.handle()` lends, and `node.subtle_names()` names the sub-graph's subtles (4.3).
 
 A plain node's handle, a `SourceNode`, a `DerivedNode` or an `Accessor`, keeps these as its own methods too: `count.get()` beside `count.node.get()`. A sub-graph and a named type keep none of them, as a node with sub-nodes keeps its own names for its subtles. Everything about its host-node is its `node`'s, and the sub-graph's own methods, `accessor()`, `setter()` and `into_parts()`, concern all its nodes (3.7, 4.3), so a subtle named `get`, `name` or `id` is never hidden.
 
 A `Setter`, which reads nothing, an `Unsettable` and a named type's `PosDto` have no `node`, so a `Setter` and an `Unsettable` keep their own `id()`, and a `Setter` its `set` and `try_set`. The set-only view of a node with sub-nodes, a sub-graph's `setter()` view and a named type's `PosSetter`, has a `node` that only sets and names, as the view does: `set` and `try_set` where its host-node is a source, `id()`, `handle()`, which lends the host-node's `Setter` or `Unsettable`, and `subtle_names()`, so `pos.setter().node.set(())`. Like every view of a node with sub-nodes, it keeps none of them as its own.
 
-`node` is the only reserved name: a field or an output named `node` or `r#node`, in every form that declares one, is a compile error (4.6). Rust keeps a struct's fields apart from its methods, so neither the methods of a sub-graph or a view, `accessor()`, `setter()` and `into_parts()` included, nor those of the traits it implements, `Readable`, `Writable`, `Reflow` and `Dispose`, take a name from its subtles. A subtle may be called `get`, `set`, `id` or `setter`, and `rect.get` is that subtle where `Readable::get(&rect)` reads the host-node. Only a named type's getters share names with methods, as `PosFields` names each by its `pub` subtle: one named like a trait's method is called through its trait's path where both traits are in scope, `PosFields::get(&pos)` beside `Readable::get(&pos)` (4.3).
+`node` is the only reserved name: a field or an output named `node` or `r#node`, in every form that declares one, is a compile error (4.6). Rust keeps a struct's fields apart from its methods, so neither the methods of a sub-graph or a view, `accessor()`, `setter()` and `into_parts()` included, nor those of the traits it implements, `Readable`, `Writable`, `Reflow`, `Dispose`, `Identified` and `Observable`, take a name from its subtles. A subtle may be called `get`, `set`, `id` or `setter`, and `rect.get` is that subtle where `Readable::get(&rect)` reads the host-node. Only a named type's getters share names with methods, as `PosFields` names each by its `pub` subtle: one named like a trait's method is called through its trait's path where both traits are in scope, `PosFields::get(&pos)` beside `Readable::get(&pos)` (4.3).
 
-Handles state how a node is reached, not how long it lives: a node with a body needs no handle to keep running (10.1), and `.scoped()` makes one live by its handles alone (10.2). `get`, `set` and the other trait methods are also inherent on each plain node's handle and on every `node`, so calling them needs no trait import; a sub-graph's are its `node`'s (3.7). `Changes` likewise has an inherent `async fn next`, so a loop over it needs no `StreamExt`. The inherent `try_get` is `#[must_use]` ("a read has no effect; use the value or drop the call") and so is `changes` ("a stream does nothing unless polled"), a `node`'s too; so are `accessor()` and `setter()`, since a view dropped at once anchors and lets go of its node for nothing, and a sub-graph's carry the same attributes (3.7). The four traits are sealed: only lithia's handles implement them, which keeps the capability table below closed. `Ghosted` displays as "the node was disposed".
+Handles state how a node is reached, not how long it lives: a node with a body needs no handle to keep running (10.1), and `.scoped()` makes one live by its handles alone (10.2). `get`, `set` and the other trait methods are also inherent on each plain node's handle and on every `node`, so calling them needs no trait import; a sub-graph's are its `node`'s (3.7). `Changes` likewise has an inherent `async fn next`, so a loop over it needs no `StreamExt`. The inherent `try_get` is `#[must_use]` ("a read has no effect; use the value or drop the call") and so is `changes` ("a stream does nothing unless polled"), a `node`'s too; so are `accessor()` and `setter()`, since a view dropped at once anchors and lets go of its node for nothing, and a sub-graph's carry the same attributes (3.7). The traits are sealed: only lithia's types implement them, which keeps the capability table below closed.
+
+Generic code reaches a node's identity through `Identified` and its state, error and site through `Observable`, `fn failed(n: &impl Observable) -> bool`. Every handle, view, reader and sub-graph is `Identified`, a `Setter` and an `Unsettable` too, and whatever is `Readable` is `Observable`, a reader included, which observes the node it reads. Their methods are the `node`'s (above): a sub-graph's are its host-node's. Imported, as the prelude imports them, they reach a sub-graph's host-node from the sub-graph itself, `rect.id()` and `rect.site()`, though it keeps no such method of its own; a subtle's field of the same name is still the field. `DisposedError` displays as "the node was disposed".
 
 Handles have no `==`; `id()` tells whether two reach one node. Every handle and view has it, inherent or through its `node`. It returns its node's `NodeId` (5.1), the same through each handle and view of one node. A sub-graph's and a named type's `node.id()` is its host-node's; an `Unsettable`'s is the node it stands for, though it holds no handle of it; and an output's is its own, since an output is a node to whoever uses it (3.7). `NodeId` is `Copy`, `Eq`, `Ord` and `Hash`, so ids are map keys, and displays as its number. A view converts from the handle that grants it, by value or by reference, as its `accessor()` or `setter()` makes it: `Accessor<K>` from a `SourceNode<K>` or a `DerivedNode<K>`, and `Setter<K>` from a `SourceNode<K>`, so `let reader: Accessor<u32> = (&count).into();`; a named type's views convert from a reference to it, `PosAccessor::from(&pos)` and `PosSetter::from(&pos)`, and an unnamed sub-graph's read-only view from a reference to it, `let view: SubGraph<_, _> = (&rect).into();`, whose set-only view, a type rustc cannot tell apart from it, has no such conversion. No conversion runs the other way (No upgrades, below).
 
-A handle's `Debug` names its node, by its id and site, and for a handle that reads its creator and state too, never by its value; a `NodeOf`'s is its handle's. `Display` prints the value: `SourceNode`, `DerivedNode`, `Accessor` and a sub-graph whose host-node's handle reads (3.7) implement it when `K` does, reading once as `try_get` does and handing the formatter on, so `println!("{count}")` prints the count and `{count:>4}` pads it. A ghost under `disposed: FAIL` prints `Ghosted`'s message instead, since formatting must not panic (10.5); under `MASK` and `PEND` it prints the last value.
+A handle's `Debug` names its node, by its id and site, and for a handle that reads its creator and state too, never by its value; a `NodeOf`'s is its handle's. `Display` prints the value: `SourceNode`, `DerivedNode`, `Accessor` and a sub-graph whose host-node's handle reads (3.7) implement it when `K` does, reading once as `try_get` does and handing the formatter on, so `println!("{count}")` prints the count and `{count:>4}` pads it. A ghost under `disposed: FAIL` prints `DisposedError`'s message instead, since formatting must not panic (10.5); under `MASK` and `PEND` it prints the last value.
 
 **Capabilities**
 
@@ -516,15 +552,17 @@ impl Stream for StateReader { type Item = Ref<State>; }          // and `FusedSt
 pub struct Failure { pub message: String, pub site: Site, pub causes: Vec<Arc<Failure>> }
 
 /// Where a node was created, recorded at compile time; displays as `file:line:column in function`.
-/// `eprintln!("{}:{} in {}", site.file, site.line, (site.function)());`
+/// `eprintln!("{}:{} in {}", site.file, site.line, site.function());`
 #[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct Site {
     pub file: &'static str, pub line: u32, pub column: u32, pub module: &'static str,
-    pub function: fn() -> &'static str, pub tokens: &'static str, pub name: &'static str, pub path: &'static str,
+    pub tokens: &'static str, pub name: &'static str, pub path: &'static str, …
 }
 
 impl Site {
+    /// Path of the function the `node!` call stands in, resolved on first call.
+    pub fn function(&self) -> &'static str;
     /// Whether the node path is the fallback's, `app::shop@L3C9`, given where the call's site could not be read
     /// from its file, which holds only while nothing above the call moves (4.3).
     pub fn is_positional(&self) -> bool;
@@ -533,7 +571,7 @@ impl Site {
 
 A node's state and its error are apart. The state says where the node stands, by its phase (5.3): `Ready`, `Pending`, `Failed` or, once disposed, what its `disposed` option names (10.5). The error is the node's latest failure, `Option<Arc<Failure>>`. A failure sets it, and the node's next success clears it, whether or not the value then changes. A success is an item of a run, a run that ends without one, a write to a node a write can clear (3.7 rule 4, 6.1), or a restore after its parents recover (9.2). So a node rerunning after a failure is `Pending` with its error still set, once the rerun is told as under way (7.6), until it succeeds or fails anew; while `Failed`, a node holds its error, and while `Ready`, none.
 
-`node.state()` and `node.error()` (3.3) each return a reader: a handle of the node's state or error, as an `Accessor` is of its value. A reader reads and anchors as an `Accessor` does (10.1), without being a node.
+`node.state()` and `node.error()` (3.3) each return a reader: a handle of the node's state or error, as an `Accessor` is of its value. A reader reads and anchors as an `Accessor` does (10.1), without being a node, once it is kept: polled, cloned, or taken by a body as a capture. One that is only read counts nothing, so `count.node.state().get()` takes no count and gives none back; and one taken while a body's captures are recorded is a capture from the start (4.2). A reader that is only ever read and outlives every other handle of its node does not keep the node running.
 
 `get()` returns the one its children were last told, in a `Ref`, as a read of a value does (3.3): `*state.get() == State::Ready` or `state.get() == State::Ready`, and `error.get().is_some()`. That is the current one once the node has released its children, by a write's delivery (which in a batch comes at its end), a run's release or end, or its disposal. It is never one the node passes through untold, such as a synchronous rerun's `Pending`, so a body that read one is rerun whenever what it read changes. A child's resilience reads its parents' state and error the same way (9.2). A value is read as it is written (6.1), so a write's change of state or error shows only once delivered, while its value shows at once; the two rules differ, which is tolerated for now (14).
 
@@ -541,22 +579,22 @@ A reader is a dependency (4.1), written as in Rust, `node!(|count.node.state()| 
 
 `State` is `Copy`, `Eq` and `Hash`, and non-exhaustive: a match needs a wildcard arm, so a later version can add a state, such as one for children waiting on pending parents (16), without breaking it. A reader's `Debug` names its node and what it reads; `Clone` gives a reader whose stream starts anew.
 
-`Site`'s `Debug` output resolves `function` to its path rather than printing a pointer (4.3). Two sites are equal, and hash alike, where their calls are: by `file`, `line`, `column`, `name` and `path`, not by `function`, a pointer one build may hold copies of, so a site is a map key, as in `HashMap<Site, u32>` counting failures by where their nodes were created.
+`Site::function()` resolves the enclosing function's path when first called, and `Site`'s `Debug` output shows that path rather than a pointer (4.3). Two sites are equal, and hash alike, where their calls are: by `file`, `line`, `column`, `name` and `path`, not by the function, which a site holds as a pointer one build may hold copies of, so a site is a map key, as in `HashMap<Site, u32>` counting failures by where their nodes were created.
 
 ### 3.5 Free functions
 
 ```rust
 /// Delivers the pending batch, then waits until every run in the caller's scope has ended or suspended.
-/// `lithia::flush().await;` never waits for async results; tests use `lithia::test::settled`.
+/// `lithia::flush().await;` never waits for async results; tests use `lithia::testing::settled`.
 pub async fn flush();
 
 /// Raises the node's version and reruns it after any run in flight; its children rerun even on an equal value.
 /// `lithia::reflow(&doubled);` from the node's own body reruns only its children.
 pub fn reflow<N: Reflow>(node: &N);
 
-/// Like `reflow`, but returns `Err(Ghosted)` instead of panicking on a ghost.
-/// `assert_eq!(lithia::try_reflow(&disposed), Err(lithia::Ghosted));`
-pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), Ghosted>;
+/// Like `reflow`, but returns `Err(DisposedError)` instead of panicking on a ghost.
+/// `assert_eq!(lithia::try_reflow(&disposed), Err(lithia::DisposedError));`
+pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError>;
 
 /// Frees the node and every descendant with no live parent outside the freed branch, regardless of handles.
 /// ⚠ Use-after-free hazard: remaining handles become ghosts. `lithia::dispose(&cache);`
@@ -571,8 +609,8 @@ pub fn defer(f: impl FnOnce() + Send + 'static);
 pub fn eq<K: PartialEq>(old: &K, new: &K) -> bool;
 
 /// Spawns a task that roots its own scope and whose polls form batches; it starts with an empty writer set.
-/// `lithia::spawn(async move { count.set(1); });`
-pub fn spawn<F: Future<Output = ()> + Send + 'static>(fut: F) -> JoinHandle<()>;
+/// `let total: u64 = lithia::spawn(async move { count.set(1); sum().await }).await?;`
+pub fn spawn<F>(fut: F) -> JoinHandle<F::Output> where F: Future + Send + 'static, F::Output: Send + 'static;
 
 /// Runs blocking work on the runtime's blocking pool in the caller's scope; from a body, its writes count as the run's.
 /// `lithia::spawn_blocking(move || count.set(heavy())).await?;`
@@ -598,24 +636,34 @@ impl JoinError {
     pub fn try_into_panic(self) -> Result<Box<dyn Any + Send + 'static>, JoinError>;
 }
 
-/// Test utilities; unstable, and exempt from stability guarantees.
-pub mod test {
+/// Runs `future` in place as a lithia task, in a scope of its own whose polls form batches, as `#[lithia::main]`
+/// runs its body; for code already inside a runtime. `lithia::task::scope(async { count.set(1); }).await;`
+pub fn task::scope<F: Future>(future: F) -> Task<F>;
+
+/// A future run as a lithia task, rooting a scope of its own: each poll is a batch (6.2).
+pub struct Task<F> { … }
+impl<F: Future> Future for Task<F> { type Output = F::Output; }   // and `Unpin`, `Debug`
+
+/// What tests wait on and count, with lithia's `test-util` feature; unstable, and exempt from stability guarantees.
+pub mod testing {
     /// Delivers the pending batch, then waits until no write is on its way to the node's subtree and every run started in it has ended.
-    /// Unstable: may change in any release. `lithia::test::settled(&user).await;`
+    /// Unstable: may change in any release. `lithia::testing::settled(&user).await;`
     pub async fn settled<N: Readable>(node: &N);
     /// Number of live nodes created in the caller's scope, once pending payload drops have run.
-    /// Exact once the scope has settled. `assert_eq!(lithia::test::live_nodes().await, before);`
+    /// Exact once the scope has settled. `assert_eq!(lithia::testing::live_nodes().await, before);`
     pub async fn live_nodes() -> usize;
 }
 ```
 
-`#[lithia::main]` and `#[lithia::test]` are optional, and wrap `#[tokio::main]` and `#[tokio::test]`: each takes the attribute that starts the runtime as its argument and runs the function's body as a lithia task under it, so the entry task forms batches and `flush()` is scoped to it. Without them everything works, but the entry task's writes are batched one by one (6.2).
+`#[lithia::main]` and `#[lithia::test]` are optional, and wrap `#[tokio::main]` and `#[tokio::test]`: each takes the attribute that starts the runtime as its argument and runs the function's body as a lithia task under it, so the entry task forms batches and `flush()` is scoped to it. Without them everything works, but the entry task's writes are batched one by one (6.2). Code already running in a runtime gets the same with `lithia::task::scope(future)`, which runs the future in place as a lithia task, rooting a scope of its own (11.3), and gives its output when awaited; `lithia::spawn` runs one as a task of its own and gives its output through its `JoinHandle`.
+
+`lithia::testing` exists only with lithia's `test-util` feature, which also turns on tokio's. The trace of what runs created and wrote that `settled` follows, the live-node counts `live_nodes` reads and the count of payload drops not yet run exist only with it too, so a build without the feature pays for none of them on any node.
 
 Both require an `async fn`. The attribute given goes on the function as written, arguments and all, and only the body is wrapped: `#[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]` is `#[tokio::test(flavor = "current_thread", start_paused = true)]` around a lithia task. So every argument tokio has or adds, such as `name`, `crate` or `unhandled_panic`, works unchanged and tokio checks it, and the defaults of the attribute given hold: `tokio::main`'s runtime is multi-threaded, `tokio::test`'s current-thread. Any path to the attribute works, such as a re-export, `#[lithia::main(my::rt::main)]`; it must name an attribute that starts a tokio runtime and blocks on the function's body. Bare, `#[lithia::main]` is `#[lithia::main(tokio::main)]` and `#[lithia::test]` is `#[lithia::test(tokio::test(flavor = "multi_thread"))]`, since lithia is a thread-safe engine whose tests run threaded unless they say otherwise. Bare, both reach tokio through lithia's own dependency, so a crate need not depend on tokio to use them. A crate that names tokio's attribute depends on tokio, and lithia's dependency turns on the features both attributes need. `start_paused = true` needs tokio's `test-util` feature, which lithia's `test-util` feature turns on; where it is off, the error names lithia's feature.
 
 Arguments written as lithia's own, `#[lithia::test(flavor = "current_thread")]`, are a compile error that spells them inside tokio's attribute, `#[lithia::test(tokio::test(flavor = "current_thread"))]`. tokio's attribute written beside lithia's, above or below it, is a compile error that says to pass it inside. Every error is reported, and the function is emitted beside them, under tokio's attribute where only the arguments are wrong, so it still exists for the rest of the crate. A test may return what a `#[test]` may, such as `Result<(), E>`. `#[lithia::test]` fails a test that runs longer than `LITHIA_TEST_TIMEOUT_MS` milliseconds of real time, whatever its runtime's clock does, panicking with the test's name; unset or 0 means no limit, and the workspace sets 20 000 in .cargo/config.toml.
 
-`flush()` never waits for async results, but a loop that never settles, like Case S, keeps it waiting; a test that needs an async result uses `lithia::test::settled`, ideally inside `tokio::time::timeout`.
+`flush()` never waits for async results, but a loop that never settles, like Case S, keeps it waiting; a test that needs an async result uses `lithia::testing::settled`, ideally inside `tokio::time::timeout`.
 
 `JoinHandle` and `JoinError` are lithia's own, so no tokio type is part of the API and the runtime under lithia can change without breaking it. `JoinError` displays as "the task was cancelled" or "the task panicked" and implements `Error`.
 
@@ -906,7 +954,7 @@ Each of these inputs gets a dedicated message instead of a generic parse or trai
 | A handle's `node` itself as a dependency, `\|count.node\|`, or another method of it, `\|count.node.get()\|` | "a handle's `node` is the node itself: depend on the handle for its value, or on `.node.state()` or `.node.error()` after it for its state or its error" |
 | A path that names no output | rustc's "no field `c`" at the path |
 | `init` missing where `K` has no `Default` | "`T` has no `Default`, so this node needs an initial value", labelled "add `init: …` to the node! options". rustc shows this `InitDefault` message. |
-| A `Setter` as a dependency | "`Setter<K>` cannot be read, so it cannot be a dependency", noting that dependencies are nodes, `Accessor`s and a node's `node.state()` or `node.error()` |
+| A `Setter` as a dependency | "`Setter<K>` cannot be read: it is not `Readable`", noting that a dependency must be `Readable`, as nodes, `Accessor`s and a node's `node.state()` or `node.error()` are |
 | An operator on a `Ref` that a reference to its value lacks, as `name.get() + 1` for a `Ref<String>` or `-count.get()` for a `Ref<u32>` | rustc's "cannot add `{integer}` to `Ref<String>`" or "cannot apply unary operator `-`" at the operator (3.3) |
 | A view converted from a handle that does not grant it, as `Setter::from(&doubled)` for a derived node, or a node from a view | rustc's "the trait bound `Setter<_>: From<&DerivedNode<u32>>` is not satisfied", listing the handles it converts from, or its mismatched-types error (3.3) |
 | A `Setter`, or a handle whose value has no `Display`, formatted with `{}` | rustc's "`T` doesn't implement `std::fmt::Display`" at the argument, `T` being the `Setter` or the value's type (3.3) |
@@ -1064,7 +1112,7 @@ The state derives from the phase bits in priority order: `GHOST`, then `FAILED`,
 | `Ready` | the latest item | a synchronous source node is created, a run produces an item or ends without one, the node is restored after its parents recover (9.2), or the node is disposed under `disposed: MASK`, for good | a new run starts, a run panics, its parents fail it (9.2), its runtime shuts down (11.3), or the node is disposed |
 | `Pending` | the latest item | a derived or async source node is created, a run starts, including on a failed node, or the node is disposed under `disposed: PEND`, for good | the run produces an item, ends or panics, or the node is disposed |
 | `Failed` | the latest item before the failure | a run panics, its parents fail it (9.2), or the node's runtime has shut down (11.3) | a new run starts, a write to a source node clears it (6.1), its parents recover without a run (9.2), or the node is disposed |
-| `Ghost` | panics; `try_get` returns `Err(Ghosted)` | the node is disposed under `disposed: FAIL` | never |
+| `Ghost` | panics; `try_get` returns `Err(DisposedError)` | the node is disposed under `disposed: FAIL` | never |
 
 An output reports its host-node's state, except that an output of a host-node otherwise `Ready` is `Pending` until it is first emitted a value its `equals` finds different from its `init` (3.7).
 
@@ -1149,7 +1197,7 @@ A node seeded several ways runs once.
 
 A new node does not run until the batch that records its creation is delivered: until then it is unseeded. It links to its parents at once (11.4), and may already open entries in epochs a parent still owes, but those entries wait for the seed. If a write is still under way at a parent's source without having been framed (7.2), the link frames it first. A node created mid-propagation therefore runs once, with its parents settled (Case N).
 
-Epochs form a tree. An outside batch starts a root epoch. A run's first poll delivers into the epochs that started it, and every other delivery from the run opens one child epoch per epoch the run serves: a later poll, a `flush()` inside its body, or a `lithia::spawn_blocking` from its body completing while the run is in flight. An epoch settles when it has no open entries left (7.2). `flush` waits for the caller's subtree to settle (11.3), `defer` for its own epochs alone (6.3), and `lithia::test::settled` until every run in a node's subtree, which follows its runs' creations and writes, has ended and no write that can reach the subtree is still on its way to it (11.3).
+Epochs form a tree. An outside batch starts a root epoch. A run's first poll delivers into the epochs that started it, and every other delivery from the run opens one child epoch per epoch the run serves: a later poll, a `flush()` inside its body, or a `lithia::spawn_blocking` from its body completing while the run is in flight. An epoch settles when it has no open entries left (7.2). `flush` waits for the caller's subtree to settle (11.3), `defer` for its own epochs alone (6.3), and `lithia::testing::settled` until every run in a node's subtree, which follows its runs' creations and writes, has ended and no write that can reach the subtree is still on its way to it (11.3).
 
 A run is in flight from the moment it starts until it ends or is superseded. While in flight it is either active, meaning it is being polled or lithia has rescheduled it after a `yield`, or suspended, meaning it is pending for any other reason, including awaiting another node's `changes()`. A run releases its children at its first `yield` or suspension, whichever comes first (7.3), and closes its entries once it has ended or is suspended.
 
@@ -1248,7 +1296,7 @@ Every run is asynchronous; a synchronous body is one that resolves at once. A pe
 - A body or async source block that contains `yield` is a generator (3.6). Each `yield` publishes an item and ends the run's current poll, so an item may get its own propagation; items arriving mid-propagation coalesce.
 - The node is `Pending` until the first item and `Ready` from then on, even while the run continues: the `State` describes the current value, not whether work is in flight. When the generator ends, the latest item stays; a panic marks it `Failed`.
 - On a derived node, a rerun drops the current generator and starts a new one. On a source node, a write starts a new run, which supersedes it.
-- `flush()` waits through a generator's `yield`s but not past any other pending poll, so an async generator may still be running when it returns, and a synchronous generator that never ends keeps it waiting. `lithia::test::settled` waits until it ends, so an endless generator needs a timeout in tests.
+- `flush()` waits through a generator's `yield`s but not past any other pending poll, so an async generator may still be running when it returns, and a synchronous generator that never ends keeps it waiting. `lithia::testing::settled` waits until it ends, so an endless generator needs a timeout in tests.
 - A `Stream` returned without `yield` is an ordinary value; most streams are not `Sync`, so storing one needs a wrapper such as `Mutex<Option<S>>`.
 
 **Eventual consistency**
@@ -1316,7 +1364,7 @@ node!(|parent| println!("Value is: {}", parent.get())); // runs for as long as `
 
 - A parent's list of subscribers.
 - Scheduled, queued and running runs, which hold their node weakly, so an unused node can be freed before its first run. A run task upgrades its reference only while it polls or updates the node, and drops every strong reference before it closes its epoch tokens, so once a scope has settled no node is kept alive by lithia's own bookkeeping (Case J).
-- The nodes a run created, recorded beside the generation for `lithia::test::settled` (11.3), so `settled` still sees a released node that something else holds.
+- The nodes a run created, recorded beside the generation for `lithia::testing::settled` (11.3), so `settled` still sees a released node that something else holds.
 - A node's writer and target lists: the nodes whose bodies may write it, and the nodes its own body may write (10.1, Support).
 
 #### Which nodes have which holder
@@ -1340,7 +1388,7 @@ Letting go drops one reference. The node is freed only if nothing else holds it:
 
 #### Generations
 
-A node's runs list what they create in its scheduler record. Held strongly, that list is the generation; a weak list beside it serves `lithia::test::settled`. The generation's keyed nodes are kept apart, by key, and a release hands them to the holdover instead of letting go of them (Keyed nodes, below). A new node is seeded with the delivering run's writer set minus that run's node (7.4); top-level nodes are seeded from an outside batch.
+A node's runs list what they create in its scheduler record. Held strongly, that list is the generation; a weak list beside it serves `lithia::testing::settled`. The generation's keyed nodes are kept apart, by key, and a release hands them to the holdover instead of letting go of them (Keyed nodes, below). A new node is seeded with the delivering run's writer set minus that run's node (7.4); top-level nodes are seeded from an outside batch.
 
 A generation is released:
 
@@ -1420,8 +1468,8 @@ For example:
 #### Cycles and self-support
 
 - Write cycles, such as clamps and two-way bindings, live while an anchor reaches them and are freed once none does (Case AS). So are a creator and a child that may write the creator's input (Case AX), since a generation is an edge, not an anchor.
-- Self-support: a top-level node whose own value, or an `Arc` its body captured, holds an outside handle to a node upstream of it supports itself until it is scoped or disposed. Two patterns hit it: a selector memo that returns one of its parents' handles, such as `node!(|a, b| if a.get() > 0 { a.clone() } else { b.clone() })`, and a captured `Arc` of a struct that holds the effect's parent, such as a connection. `.scoped()` on the node avoids it; `lithia::test::live_nodes` and the growth warning catch it (Case AW). A task or channel a body hands a handle to holds only while it lives.
-- Value cycles: a source node whose value holds a handle to one of its own subscribers is a leak that only `lithia::test::live_nodes` catches (Case AF).
+- Self-support: a top-level node whose own value, or an `Arc` its body captured, holds an outside handle to a node upstream of it supports itself until it is scoped or disposed. Two patterns hit it: a selector memo that returns one of its parents' handles, such as `node!(|a, b| if a.get() > 0 { a.clone() } else { b.clone() })`, and a captured `Arc` of a struct that holds the effect's parent, such as a connection. `.scoped()` on the node avoids it; `lithia::testing::live_nodes` and the growth warning catch it (Case AW). A task or channel a body hands a handle to holds only while it lives.
+- Value cycles: a source node whose value holds a handle to one of its own subscribers is a leak that only `lithia::testing::live_nodes` catches (Case AF).
 
 **Consequences**
 
@@ -1453,7 +1501,7 @@ node!(|rows| {
 - Loops and loaders: an async block that should run without a binding takes the state it serves as a parent, `node!(async |cfg| loop { … })`, and restarts when that state changes (Case AN). A discarded async source block is freed before it runs.
 - Precise captures: a body that uses a value through field paths only, such as `self.total` and `self.theme`, gets an edge only to the handles it may write. Calling a method on the value whole, such as `self.notify(…)`, makes every handle in it a possible write; binding the fields first, `let (total, theme, tx) = (&self.total, &self.theme, &self.tx);`, keeps it precise (Case AY). A helper that only reads takes `&x.accessor()`.
 
-**`.scoped()`.** `SourceNode::scoped` and `DerivedNode::scoped` take the handle and return it, `fn scoped(self) -> Self`, marked `#[must_use]` with "a scoped node lives only while its handles do; bind this one", since `node!(…).scoped();` frees the node at once. A node's `node.scoped()` (3.3) marks it in place, borrowing the handle, `fn scoped(&self)`. It is the form for a node already bound, and for a sub-graph or a named type, which has no `scoped` of its own: `rect.node.scoped()` scopes the host-node and so its sub-nodes. As it borrows, nothing warns where it scopes a temporary: `node!(w: 2u32).node.scoped();` frees the node at the end of the statement, so a node to be scoped is kept in a binding first, `let rect = node!(w: 2u32); rect.node.scoped();`. A form that takes the sub-graph and returns it would take one more name from its subtles, so there is none. From then on:
+**`.scoped()`.** `SourceNode::scoped` and `DerivedNode::scoped` take the handle and return it, `fn scoped(self) -> Self`, marked `#[must_use]` with "a scoped node lives only while its handles do; bind this one", since `node!(…).scoped();` frees the node at once. A node's `node.scope()` (3.3) marks it in place, borrowing the handle, `fn scope(&self)`, and is named apart from the form that takes the handle. It is the form for a node already bound, and for a sub-graph or a named type, which has no `scoped` of its own: `rect.node.scope()` scopes the host-node and so its sub-nodes. As it borrows, nothing warns where it scopes a temporary: `node!(w: 2u32).node.scope();` frees the node at the end of the statement, so a node to be scoped is kept in a binding first, `let rect = node!(w: 2u32); rect.node.scope();`. A form that takes the sub-graph and returns it would take one more name from its subtles, so there is none. From then on:
 
 - the node lives by its handles, children and captures alone: support, any run's generation and any holdover let go of it at once;
 - support from upstream stops at it: it is supported only while it has outside handles itself;
@@ -1508,13 +1556,13 @@ The `disposed` option of the freed node decides what readers and children see:
 
 | `disposed: …` | `get()` | Children see | Value memory |
 | --- | --- | --- | --- |
-| `FAIL` (default) | panics; `try_get` returns `Err(Ghosted)` | a failed parent | dropped at disposal |
+| `FAIL` (default) | panics; `try_get` returns `Err(DisposedError)` | a failed parent | dropped at disposal |
 | `MASK` | the last value | a ready parent, frozen | kept until the last handle drops |
 | `PEND` | the last value | a parent pending forever | kept until the last handle drops |
 
 `node.state()` reports what the option names: `Ghost` under `FAIL`, `Ready` under `MASK` and `Pending` under `PEND`; a write still fails under all three. A ghost keeps the error it held; its state's and error's streams end once it is torn down (3.4). Neither `MASK` nor `PEND` fails a child, whatever its resilience (Case AD). Children keep using a pending parent's latest item (8), so the scheduler treats `MASK` and `PEND` alike until a child can wait for pending parents (16).
 
-Writes always fail on a ghost, whatever its `disposed` option. `set`, `update`, `modify` and `reflow` panic, and their `try_` forms return an error: `try_set` returns `Err(Rejected(value))` with the value it was given, which moves into the write and could not otherwise come back, and the others `Err(Ghosted)`. `Rejected` implements `Error` whatever `K`, prints no value in `Debug`, and converts into `Ghosted`, so `?` works where `Ghosted` is the error. Inside a body, any of these panics puts that body's node into `Failed`. A ghost's body is dropped at disposal under all three.
+Writes always fail on a ghost, whatever its `disposed` option. `set`, `update`, `modify` and `reflow` panic, and their `try_` forms return an error: `try_set` returns `Err(SetError(value))` with the value it was given, which moves into the write and could not otherwise come back, and the others `Err(DisposedError)`. `SetError` implements `Error` whatever `K`, prints no value in `Debug`, and converts into `DisposedError`, so `?` works where `DisposedError` is the error. Inside a body, any of these panics puts that body's node into `Failed`. A ghost's body is dropped at disposal under all three.
 
 When a node becomes a ghost, its surviving children rerun, so resilience and the `disposed` option take effect at once (Case F). A node created later with a ghost among its parents behaves as such a surviving child: it is linked to every parent and sees each ghost through that ghost's `disposed` option, at its first run and after. A node created with only ghosts for parents is disposed at once, as disposal would have done to it, and is a ghost under its own `disposed` option (Case BO). Creation and disposal may race: disposal hands back the children linked by the time each disposed node closes, and handles them as it handles the rest, while a child linked later finds the node closed and handles itself. A node disposed of while it is still being created is let go of before its creation returns; support may hold it for a moment first.
 
@@ -1573,8 +1621,8 @@ lithia allocates for every node it creates and frees, so the program's allocator
 - Bodies need no scope of their own, since their polls already sit in the tree.
 - A write from one part of the program into another stays in the writer's subtree, because the epoch it lands in is the writer's epoch or a child of it.
 - `flush()` returns once every run in the caller's scope has finished or suspended, and every `defer` it issued has delivered (6.3). While it waits for the write it delivered, it runs the synchronous runs that write readies on its own thread, within tokio's cooperative budget; once the budget is spent it yields and keeps them (11.4, step 4). Called from a body, it delivers the body's pending batch as one child epoch per epoch the run serves and waits for those subtrees, which hold exactly what the body has caused so far. It never waits for async results. A suspended run holds no open entry, so `flush()` ignores runs suspended in `flush()` themselves, and two bodies flushing at once cannot deadlock.
-- `lithia::test::settled(&node)` delivers the pending batch, then waits until the node, its descendants, every node their runs created and every node their runs write hold no open entry and no run, queued or in flight (Case U). It also waits while an unframed write (7.2) may still reach one of those nodes, that is, while the source its chain of single parents begins at holds a wave whose epoch has not settled. That epoch keeps a token open from the write's delivery until the last release the write causes has opened its child's entry (11.4, step 6), so `settled` waits for a node the write has yet to reach as if the write had been framed. It checks nodes parents first, in `NodeId` order, so a parent found idle has already delivered everything its children will see, and repeats the check whenever the scheduler signals progress. The subtree follows writes: it holds the nodes a body may write (its write edges), the nodes its runs wrote or reflowed without an edge, which each run notes, and everything downstream of them (Case BW). It may wait forever on an endless run, and is exempt from stability guarantees.
-- `lithia::test::live_nodes().await` counts the live nodes created in the caller's scope; a node leaves the count when it is freed or disposed. It first waits until the payload drops raised so far, and the drops they cause, have run, so the count is exact once the scope has settled; call it after `flush`. A `Drop` that blocks on the test itself can stall it.
+- `lithia::testing::settled(&node)`, with the `test-util` feature (3.5), delivers the pending batch, then waits until the node, its descendants, every node their runs created and every node their runs write hold no open entry and no run, queued or in flight (Case U). It also waits while an unframed write (7.2) may still reach one of those nodes, that is, while the source its chain of single parents begins at holds a wave whose epoch has not settled. That epoch keeps a token open from the write's delivery until the last release the write causes has opened its child's entry (11.4, step 6), so `settled` waits for a node the write has yet to reach as if the write had been framed. It checks nodes parents first, in `NodeId` order, so a parent found idle has already delivered everything its children will see, and repeats the check whenever the scheduler signals progress. The subtree follows writes: it holds the nodes a body may write (its write edges), the nodes its runs wrote or reflowed without an edge, which each run notes, and everything downstream of them (Case BW). It may wait forever on an endless run, and is exempt from stability guarantees.
+- `lithia::testing::live_nodes().await`, with the same feature, counts the live nodes created in the caller's scope; a node leaves the count when it is freed or disposed. It first waits until the payload drops raised so far, and the drops they cause, have run, so the count is exact once the scope has settled; call it after `flush`. A `Drop` that blocks on the test itself can stall it.
 - Bodies run on the runtime where their node was created, in the tasks and threads section 11 lists, so a body's `tokio::task::id()` may be another run's. A run whose runtime has shut down marks its node `Failed` with "runtime shut down", whichever task it waited in.
 - Creating a derived node or an async source block with no runtime at all panics, as `tokio::spawn` itself would, so a thread outside tokio enters a runtime first (`Handle::enter`). A plain source node needs no runtime.
 
@@ -1647,7 +1695,7 @@ Case A is the agreed acceptance case. Cases B to CL pin down the rules above, an
 
 Each case is a test in the `lithia-validation` crate (`crates/validation`), written as the rules require, in a file of its own in `tests/validation_cases` named for its letter and subject; together they build one test binary, `tests/validation.rs`. `tests/compile.rs` compiles the programs of Cases AH and CI and Case CF's refused form, beside the compile errors of 4.6. Case CJ is a test binary of its own, `tests/named_types`, with its programs in `compiles` and `compile_errors/named_types`; the crate's library is the other crate whose types it names, with sites in files it includes, one its build script writes, and doctests of its own.
 
-All 90 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every test of the cases but five runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it. The five run without it on purpose: Case AG is a plain `#[test]`, `case_ai_under_a_plain_tokio_runtime` and `case_an_an_aborted_async_block_warns` are `#[tokio::test]`s, and Case CK's two tests of `#[lithia::main]` call it from plain `#[test]`s. Test utilities such as `settled` and `live_nodes` live in `lithia::test`; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
+All 90 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every test of the cases but five runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it. The five run without it on purpose: Case AG is a plain `#[test]`, `case_ai_under_a_plain_tokio_runtime` and `case_an_an_aborted_async_block_warns` are `#[tokio::test]`s, and Case CK's two tests of `#[lithia::main]` call it from plain `#[test]`s. Test utilities such as `settled` and `live_nodes` live in `lithia::testing`, which lithia's `test-util` feature builds; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
 
 | Case | What it pins down | File |
 | --- | --- | --- |
@@ -1725,7 +1773,7 @@ All 90 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in d
 | BT | A child failed through a parent that recovers unchanged is restored without running | `bt_resilience_recovers_by_state.rs` |
 | BU | A cut writer reruns once its epoch has settled | `bu_cut_writer_reruns.rs` |
 | BV | A `batches: WHOLE` join waits for every epoch that has reached it | `bv_batches_whole.rs` |
-| BW | `lithia::test::settled` follows the subtree's writes | `bw_settled_follows_writes.rs` |
+| BW | `lithia::testing::settled` follows the subtree's writes | `bw_settled_follows_writes.rs` |
 | BX | A reader of one sub-node of a node reruns only when that sub-node changes, and a reader of its state stamp when its state does | `bx_sub_node_readers.rs` |
 | BY | A function named by `node!` is called and an async one awaited, a future value is awaited, and a value in parentheses or of a generic type is kept | `by_functions_and_futures_make_sources.rs` |
 | BZ | A derived node's `emit` changes only the outputs it names: readers of outputs not emitted do not run, and a reader of two outputs settles on each run whole | `bz_emit_changes_only_named_outputs.rs` |
@@ -1758,7 +1806,7 @@ The benchmarks live in the `lithia-bench` crate: `cargo bench -p lithia-bench` p
 - clones and drops a handle in about 25 ns, against 13 ns for a bare `Arc`, and reads a `u64` in about 11 ns;
 - creates a bound effect in about 1.1 µs, and one held by support in about 1.1 µs; dropping a hub's handle lets go of its 10 000 handle-less watchers and frees them on that thread in about 9 ms;
 - reruns one node about 720 000 times a second when driven as fast as `flush` allows;
-- makes under 0.05 allocations per run on a chain or a fan-out of synchronous runs, 2 per detached write with one child, and 9 per node it creates. A plain source node is two allocations, its record and its stamp record (7.6), 1 136 bytes in all on a 64-bit target.
+- makes under 0.05 allocations per run on a chain or a fan-out of synchronous runs, 2 per detached write with one child, and 9 per node it creates. A plain source node is two allocations, its record and its stamp record (7.6), 1 128 bytes in all on a 64-bit target, and 8 more with the `test-util` feature, for the flag by which a record counts towards its scope's live nodes (3.5).
 
 They show orders of magnitude and relative costs only. `cargo bench -p lithia-bench --bench scaling`, run only on request, measures letting go of hubs, creating nodes beside the same allocations made without lithia, the version clock, value cells and the scheduling locks at 1 to N threads. On a 16-core desktop (`docs/BENCHMARKS.md`), a last-handle drop on a supported node, which takes no lock (10.1), costs about 70 ns on each of one to eight threads at once and 150 ns on each of 32; a write to a node of each thread's own, which shares the version clock, about 270 ns and 690 ns. Letting go of nodes takes no process-wide lock either (10.1); how it scales on many cores is still to be measured (16). Creating nodes on 32 threads at once costs several times what it costs on one; on one thread, with the system allocator, half of a creation on a fresh heap is the first touch of the node's 1 136 bytes, and whether the many-core cost is that memory or state the creations share is still to be measured there. Letting go of a feedback mesh costs more than with the sweeps counted support replaced: on lithia-bench's `mesh-create` case, 49.7% more instructions (6.20 million against 4.14) and 1.49 times the time on one CPU, since each node let go of runs a trial of its own (10.1); this is being looked at for rc.4.
 
