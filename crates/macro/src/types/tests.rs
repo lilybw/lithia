@@ -315,12 +315,12 @@ fn only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_displa
     let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
     // A `Display` that never applies would still conflict with a user's own (spec §4.3).
     let display =
-        |name: &str| -> bool { defined.contains(&format!("::core::fmt::Displayforself::lithia_types::{name}where")) };
-    assert_eq!((display("Rect"), display("Till"), display("Unit")), (false, true, false), "{defined}");
+        |name: &str| -> bool { defined.contains(&format!("named_view!{{displayself::lithia_types::{name},")) };
+    assert_eq!((display("Rect"), display("Till"), display("Unit")), (false, true, false));
     // It holds where the host-node's handle is `Display`, which a set-only view's never is, nor the values'.
     let views: [bool; 3] = [display("TillAccessor"), display("TillSetter"), display("TillDto")];
-    assert_eq!(views, [true, false, false], "{defined}");
-    assert!(defined.contains("for<'__lithia>::lithia::DerivedNode<u32>:::core::fmt::Display"), "{defined}");
+    assert_eq!(views, [true, false, false]);
+    assert!(defined.contains("{displayself::lithia_types::Till,::lithia::DerivedNode<u32>}"));
 }
 
 #[test]
@@ -432,12 +432,10 @@ fn each_view_links_to_the_others_and_has_the_types_trait_of_its_pub_sub_nodes() 
     let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
     let types: &str = "self::lithia_types::";
     for view in ["Pos", "PosAccessor", "PosSetter", "PosDto"] {
-        let links: String = format!(
-            "impl::lithia::Viewsfor{types}{view}{{typeOwn={types}Pos;typeAccessor={types}PosAccessor;\
-             typeSetter={types}PosSetter;typeDto={types}PosDto;}}"
-        );
-        assert!(defined.contains(&links), "{view} in {defined}");
-        assert!(defined.contains(&format!("impl{types}PosFieldsfor{types}{view}{{")), "{view} in {defined}");
+        let links: String = format!("{types}Pos,{types}PosAccessor,{types}PosSetter,{types}PosDto}}");
+        assert!(defined.contains(&format!("named_view!{{shared{types}{view},\"Pos\"")), "{view}");
+        assert!(defined.matches(&links).count() == 4, "{view}");
+        assert!(defined.contains(&format!("impl{types}PosFieldsfor{types}{view}{{")), "{view}");
     }
     assert!(defined.contains("pubtraitPosFields:::lithia::Views+::lithia::SubGraphType{"), "{defined}");
     // A getter for each `pub` sub-node only, a nested one's type bound by its own trait.

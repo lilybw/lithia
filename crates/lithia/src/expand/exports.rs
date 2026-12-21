@@ -4,6 +4,7 @@
 //! What `node!`, `types!`, `#[lithia::main]` and `#[lithia::test]` expansions name, as `::lithia::__private`; not
 //! part of the public API.
 
+pub use crate::__lithia_named_view as named_view;
 pub use crate::api::handle::NodeHandle;
 pub use crate::api::handle::node_of::{HasNode, Leaf};
 pub use crate::api::handle::sealed::Sealed;

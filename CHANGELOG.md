@@ -19,6 +19,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 4.5 | `types!()` writes the impls every view shares as one call each of a hidden `macro_rules!` of lithia's, so its output for the three named types of its snapshot is 56 KB, where it was 97 KB with fewer impls | review |
 | 3.3, 3.7, 4.3 | A sub-graph's and a named type's `Debug` shows its name, its host-node's id and each subtle's id by name, and no value, where it showed `SubGraph` or the name with the host-node's handle; `PosAccessor` and `PosSetter` convert `From<&Pos>`, and an unnamed sub-graph's read-only view from a reference to it | review |
 | 4.3, 6.2 | A named type's `values()`, of `Pos` and `PosAccessor`, clones each `pub` sub-node's value into a `PosDto` where every one is `Clone`, and `PosSetter::set_values(dto)` writes the `pub` source sub-nodes back in one batch, where lithia neither filled the values nor wrote them back | review |
 | 4.3 | Only `node!` builds a named type's views of handles: each holds its `node` and sub-nodes in a hidden struct it derefs to, so `pos.x` still reads as a field while a struct literal, record update, pattern, `pos.x = node!(5)` or a swap of `node`, which parted a sub-node from its host, no longer compile; a sub-node is taken out by `clone()` | review |

@@ -483,6 +483,16 @@ mod lithia_types {
 }
 #[allow(unused_imports)]
 pub use self::lithia_types::*;
+::lithia::__private::named_view! {
+    shared self::lithia_types::__lithia_Pos__Size_Inner, "pos::size::Inner",
+    ::core::concat!(::core::module_path!(), "::", "make@pos.size.inner"), ["d"],
+    self::lithia_types::__lithia_Pos__Size_Inner,
+    self::lithia_types::__lithia_Pos__Size_InnerAccessor,
+    self::lithia_types::__lithia_Pos__Size_InnerSetter,
+    self::lithia_types::__lithia_Pos__Size_InnerDto
+}
+impl self::lithia_types::__lithia_Pos__Size_InnerFields
+for self::lithia_types::__lithia_Pos__Size_Inner {}
 impl ::lithia::__private::Values for self::lithia_types::__lithia_Pos__Size_Inner {
     fn __lithia_values(&self) -> self::lithia_types::__lithia_Pos__Size_InnerDto {
         self::lithia_types::__lithia_Pos__Size_InnerDto {
@@ -499,204 +509,29 @@ impl self::lithia_types::__lithia_Pos__Size_Inner {
         ::lithia::__private::Values::__lithia_values(self)
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__Size_Inner {
-    const NAME: &'static str = "pos::size::Inner";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "make@pos.size.inner"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["d"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::__lithia_Pos__Size_Inner,
+    self::lithia_types::__lithia_Pos__Size_Inner__lithia_Nodes, ::lithia::SourceNode < ()
+    >, "pos::size::Inner", [d "d"]
 }
-impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_Inner {
-    type Own = self::lithia_types::__lithia_Pos__Size_Inner;
-    type Accessor = self::lithia_types::__lithia_Pos__Size_InnerAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__Size_InnerSetter;
-    type Dto = self::lithia_types::__lithia_Pos__Size_InnerDto;
+::lithia::__private::named_view! {
+    reads self::lithia_types::__lithia_Pos__Size_Inner, (), [d]
 }
-impl self::lithia_types::__lithia_Pos__Size_InnerFields
-for self::lithia_types::__lithia_Pos__Size_Inner {}
-impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__Size_Inner {
-    type Target = self::lithia_types::__lithia_Pos__Size_Inner__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::__lithia_Pos__Size_Inner__lithia_Nodes {
-        &self.__lithia_nodes
-    }
+::lithia::__private::named_view! {
+    writes self::lithia_types::__lithia_Pos__Size_Inner, ()
 }
-impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size_Inner {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__Size_Inner__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                d: ::core::clone::Clone::clone(&self.d),
-            },
-        }
-    }
+::lithia::__private::named_view! {
+    reflow self::lithia_types::__lithia_Pos__Size_Inner
 }
-impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size_Inner {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("pos::size::Inner")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field("d", &::lithia::__private::HandleId::__lithia_node_id(&self.d))
-            .finish()
-    }
+::lithia::__private::named_view! {
+    dispose self::lithia_types::__lithia_Pos__Size_Inner
 }
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__Size_Inner {
-    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
-        ::lithia::__private::read_only_clone(self)
-    }
-    /// Flags the handles a `move` body is about to take as internal.
-    #[doc(hidden)]
-    pub fn __lithia_move(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, false);
-    }
-    /// Like `__lithia_move`, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_move_ro(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, true);
-    }
-    /// A field path whose value is this sub-graph.
-    #[doc(hidden)]
-    pub fn __lithia_is_handle(&self) -> bool {
-        true
-    }
-    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
-    #[doc(hidden)]
-    pub fn __lithia_field(&self) {
-        ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
-        ::lithia::__private::field_of(&self.d);
-    }
-    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike.
-    #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn accessor(&self) -> self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-        self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__Size_InnerAccessor__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::lithia::__private::HandleViews::accessor_view(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                d: ::lithia::__private::HandleViews::accessor_view(&self.d),
-            },
-        }
-    }
-    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
-    #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn setter(&self) -> self::lithia_types::__lithia_Pos__Size_InnerSetter {
-        self::lithia_types::__lithia_Pos__Size_InnerSetter {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__Size_InnerSetter__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::lithia::__private::HandleViews::setter_view(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                d: ::lithia::__private::HandleViews::setter_view(&self.d),
-            },
-        }
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__Size_Inner {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle for self::lithia_types::__lithia_Pos__Size_Inner {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::__lithia_Pos__Size_Inner {
-    type Inner = ::lithia::SourceNode<()>;
-}
-impl ::lithia::Readable for self::lithia_types::__lithia_Pos__Size_Inner {
-    type Value = ();
-    #[track_caller]
-    fn get(&self) -> ::lithia::Ref<()> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn changes(&self) -> ::lithia::Changes<()> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Readable::__lithia_node(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_move_dep(&self, read_only: bool) {
-        ::lithia::Readable::__lithia_move_dep(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-            read_only,
-        );
-        ::lithia::Readable::__lithia_move_dep(&self.d, read_only);
-    }
-}
-impl ::lithia::Writable for self::lithia_types::__lithia_Pos__Size_Inner {
-    type Value = ();
-    #[track_caller]
-    fn set(&self, value: ()) {
-        ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
-    }
-    #[track_caller]
-    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
-    }
-}
-impl ::lithia::Reflow for self::lithia_types::__lithia_Pos__Size_Inner {
-    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::Dispose for self::lithia_types::__lithia_Pos__Size_Inner {
-    fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Dispose::__lithia_dispose_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__Size_Inner {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleViews for self::lithia_types::__lithia_Pos__Size_Inner {
-    type Accessor = self::lithia_types::__lithia_Pos__Size_InnerAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__Size_InnerSetter;
-    fn accessor_view(&self) -> Self::Accessor {
-        self.accessor()
-    }
-    fn setter_view(&self) -> Self::Setter {
-        self.setter()
-    }
-}
-/// The read-only view, as `accessor()` makes it.
-impl ::core::convert::From<&self::lithia_types::__lithia_Pos__Size_Inner>
-for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    fn from(
-        own: &self::lithia_types::__lithia_Pos__Size_Inner,
-    ) -> self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-        own.accessor()
-    }
-}
-/// The set-only view, as `setter()` makes it.
-impl ::core::convert::From<&self::lithia_types::__lithia_Pos__Size_Inner>
-for self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    fn from(
-        own: &self::lithia_types::__lithia_Pos__Size_Inner,
-    ) -> self::lithia_types::__lithia_Pos__Size_InnerSetter {
-        own.setter()
-    }
+::lithia::__private::named_view! {
+    own self::lithia_types::__lithia_Pos__Size_Inner,
+    self::lithia_types::__lithia_Pos__Size_InnerAccessor,
+    self::lithia_types::__lithia_Pos__Size_InnerAccessor__lithia_Nodes,
+    self::lithia_types::__lithia_Pos__Size_InnerSetter,
+    self::lithia_types::__lithia_Pos__Size_InnerSetter__lithia_Nodes, [d]
 }
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Size_Inner {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -705,6 +540,16 @@ impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Size_Inn
         __lithia_visitor: &mut __V,
     ) {}
 }
+::lithia::__private::named_view! {
+    shared self::lithia_types::__lithia_Pos__Size_InnerAccessor, "pos::size::Inner",
+    ::core::concat!(::core::module_path!(), "::", "make@pos.size.inner"), ["d"],
+    self::lithia_types::__lithia_Pos__Size_Inner,
+    self::lithia_types::__lithia_Pos__Size_InnerAccessor,
+    self::lithia_types::__lithia_Pos__Size_InnerSetter,
+    self::lithia_types::__lithia_Pos__Size_InnerDto
+}
+impl self::lithia_types::__lithia_Pos__Size_InnerFields
+for self::lithia_types::__lithia_Pos__Size_InnerAccessor {}
 impl ::lithia::__private::Values
 for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
     fn __lithia_values(&self) -> self::lithia_types::__lithia_Pos__Size_InnerDto {
@@ -722,129 +567,13 @@ impl self::lithia_types::__lithia_Pos__Size_InnerAccessor {
         ::lithia::__private::Values::__lithia_values(self)
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    const NAME: &'static str = "pos::size::Inner";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "make@pos.size.inner"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["d"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::__lithia_Pos__Size_InnerAccessor,
+    self::lithia_types::__lithia_Pos__Size_InnerAccessor__lithia_Nodes,
+    ::lithia::Accessor < () >, "pos::size::Inner", [d "d"]
 }
-impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    type Own = self::lithia_types::__lithia_Pos__Size_Inner;
-    type Accessor = self::lithia_types::__lithia_Pos__Size_InnerAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__Size_InnerSetter;
-    type Dto = self::lithia_types::__lithia_Pos__Size_InnerDto;
-}
-impl self::lithia_types::__lithia_Pos__Size_InnerFields
-for self::lithia_types::__lithia_Pos__Size_InnerAccessor {}
-impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    type Target = self::lithia_types::__lithia_Pos__Size_InnerAccessor__lithia_Nodes;
-    fn deref(
-        &self,
-    ) -> &self::lithia_types::__lithia_Pos__Size_InnerAccessor__lithia_Nodes {
-        &self.__lithia_nodes
-    }
-}
-impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__Size_InnerAccessor__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                d: ::core::clone::Clone::clone(&self.d),
-            },
-        }
-    }
-}
-impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("pos::size::Inner")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field("d", &::lithia::__private::HandleId::__lithia_node_id(&self.d))
-            .finish()
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
-        ::lithia::__private::read_only_clone(self)
-    }
-    /// Flags the handles a `move` body is about to take as internal.
-    #[doc(hidden)]
-    pub fn __lithia_move(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, false);
-    }
-    /// Like `__lithia_move`, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_move_ro(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, true);
-    }
-    /// A field path whose value is this sub-graph.
-    #[doc(hidden)]
-    pub fn __lithia_is_handle(&self) -> bool {
-        true
-    }
-    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
-    #[doc(hidden)]
-    pub fn __lithia_field(&self) {
-        ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
-        ::lithia::__private::field_of(&self.d);
-    }
-}
-impl ::lithia::__private::Sealed
-for self::lithia_types::__lithia_Pos__Size_InnerAccessor {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle
-for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode
-for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    type Inner = ::lithia::Accessor<()>;
-}
-impl ::lithia::Readable for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    type Value = ();
-    #[track_caller]
-    fn get(&self) -> ::lithia::Ref<()> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn changes(&self) -> ::lithia::Changes<()> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Readable::__lithia_node(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_move_dep(&self, read_only: bool) {
-        ::lithia::Readable::__lithia_move_dep(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-            read_only,
-        );
-        ::lithia::Readable::__lithia_move_dep(&self.d, read_only);
-    }
-}
-impl ::lithia::__private::HandleId
-for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
+::lithia::__private::named_view! {
+    reads self::lithia_types::__lithia_Pos__Size_InnerAccessor, (), [d]
 }
 impl ::lithia::__private::Subtles
 for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
@@ -854,6 +583,16 @@ for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
         __lithia_visitor: &mut __V,
     ) {}
 }
+::lithia::__private::named_view! {
+    shared self::lithia_types::__lithia_Pos__Size_InnerSetter, "pos::size::Inner",
+    ::core::concat!(::core::module_path!(), "::", "make@pos.size.inner"), ["d"],
+    self::lithia_types::__lithia_Pos__Size_Inner,
+    self::lithia_types::__lithia_Pos__Size_InnerAccessor,
+    self::lithia_types::__lithia_Pos__Size_InnerSetter,
+    self::lithia_types::__lithia_Pos__Size_InnerDto
+}
+impl self::lithia_types::__lithia_Pos__Size_InnerFields
+for self::lithia_types::__lithia_Pos__Size_InnerSetter {}
 impl ::lithia::__private::SetValues
 for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     fn __lithia_set_values(
@@ -871,94 +610,16 @@ impl self::lithia_types::__lithia_Pos__Size_InnerSetter {
         ));
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    const NAME: &'static str = "pos::size::Inner";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "make@pos.size.inner"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["d"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::__lithia_Pos__Size_InnerSetter,
+    self::lithia_types::__lithia_Pos__Size_InnerSetter__lithia_Nodes, ::lithia::Setter <
+    () >, "pos::size::Inner", [d "d"]
 }
-impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    type Own = self::lithia_types::__lithia_Pos__Size_Inner;
-    type Accessor = self::lithia_types::__lithia_Pos__Size_InnerAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__Size_InnerSetter;
-    type Dto = self::lithia_types::__lithia_Pos__Size_InnerDto;
+::lithia::__private::named_view! {
+    writes self::lithia_types::__lithia_Pos__Size_InnerSetter, ()
 }
-impl self::lithia_types::__lithia_Pos__Size_InnerFields
-for self::lithia_types::__lithia_Pos__Size_InnerSetter {}
-impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    type Target = self::lithia_types::__lithia_Pos__Size_InnerSetter__lithia_Nodes;
-    fn deref(
-        &self,
-    ) -> &self::lithia_types::__lithia_Pos__Size_InnerSetter__lithia_Nodes {
-        &self.__lithia_nodes
-    }
-}
-impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__Size_InnerSetter__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                d: ::core::clone::Clone::clone(&self.d),
-            },
-        }
-    }
-}
-impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("pos::size::Inner")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field("d", &::lithia::__private::HandleId::__lithia_node_id(&self.d))
-            .finish()
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__Size_InnerSetter {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle
-for self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode
-for self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    type Inner = ::lithia::Setter<()>;
-}
-impl ::lithia::Writable for self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    type Value = ();
-    #[track_caller]
-    fn set(&self, value: ()) {
-        ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
-    }
-    #[track_caller]
-    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
-    }
-}
-impl ::lithia::Reflow for self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleId
-for self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
+::lithia::__private::named_view! {
+    reflow self::lithia_types::__lithia_Pos__Size_InnerSetter
 }
 impl ::lithia::__private::Subtles
 for self::lithia_types::__lithia_Pos__Size_InnerSetter {
@@ -968,21 +629,31 @@ for self::lithia_types::__lithia_Pos__Size_InnerSetter {
         __lithia_visitor: &mut __V,
     ) {}
 }
-impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__Size_InnerDto {
-    const NAME: &'static str = "pos::size::Inner";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "make@pos.size.inner"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &[];
-}
-impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_InnerDto {
-    type Own = self::lithia_types::__lithia_Pos__Size_Inner;
-    type Accessor = self::lithia_types::__lithia_Pos__Size_InnerAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__Size_InnerSetter;
-    type Dto = self::lithia_types::__lithia_Pos__Size_InnerDto;
+::lithia::__private::named_view! {
+    shared self::lithia_types::__lithia_Pos__Size_InnerDto, "pos::size::Inner",
+    ::core::concat!(::core::module_path!(), "::", "make@pos.size.inner"), [],
+    self::lithia_types::__lithia_Pos__Size_Inner,
+    self::lithia_types::__lithia_Pos__Size_InnerAccessor,
+    self::lithia_types::__lithia_Pos__Size_InnerSetter,
+    self::lithia_types::__lithia_Pos__Size_InnerDto
 }
 impl self::lithia_types::__lithia_Pos__Size_InnerFields
 for self::lithia_types::__lithia_Pos__Size_InnerDto {}
+::lithia::__private::named_view! {
+    shared self::lithia_types::__lithia_Pos__Size, "pos::Size",
+    ::core::concat!(::core::module_path!(), "::", "make@pos.size"), ["w", "inner"],
+    self::lithia_types::__lithia_Pos__Size,
+    self::lithia_types::__lithia_Pos__SizeAccessor,
+    self::lithia_types::__lithia_Pos__SizeSetter,
+    self::lithia_types::__lithia_Pos__SizeDto
+}
+impl self::lithia_types::__lithia_Pos__SizeFields
+for self::lithia_types::__lithia_Pos__Size {
+    type W = ::lithia::SourceNode<u32>;
+    fn w(&self) -> &::lithia::SourceNode<u32> {
+        &self.w
+    }
+}
 impl ::lithia::__private::Values for self::lithia_types::__lithia_Pos__Size
 where
     for<'__lithia> u32: ::core::clone::Clone,
@@ -1003,218 +674,29 @@ impl self::lithia_types::__lithia_Pos__Size {
         ::lithia::__private::Values::__lithia_values(self)
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__Size {
-    const NAME: &'static str = "pos::Size";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "make@pos.size"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["w", "inner"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::__lithia_Pos__Size,
+    self::lithia_types::__lithia_Pos__Size__lithia_Nodes, ::lithia::SourceNode < () >,
+    "pos::Size", [w "w", inner "inner"]
 }
-impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size {
-    type Own = self::lithia_types::__lithia_Pos__Size;
-    type Accessor = self::lithia_types::__lithia_Pos__SizeAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__SizeSetter;
-    type Dto = self::lithia_types::__lithia_Pos__SizeDto;
+::lithia::__private::named_view! {
+    reads self::lithia_types::__lithia_Pos__Size, (), [w, inner]
 }
-impl self::lithia_types::__lithia_Pos__SizeFields
-for self::lithia_types::__lithia_Pos__Size {
-    type W = ::lithia::SourceNode<u32>;
-    fn w(&self) -> &::lithia::SourceNode<u32> {
-        &self.w
-    }
+::lithia::__private::named_view! {
+    writes self::lithia_types::__lithia_Pos__Size, ()
 }
-impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__Size {
-    type Target = self::lithia_types::__lithia_Pos__Size__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::__lithia_Pos__Size__lithia_Nodes {
-        &self.__lithia_nodes
-    }
+::lithia::__private::named_view! {
+    reflow self::lithia_types::__lithia_Pos__Size
 }
-impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__Size__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                w: ::core::clone::Clone::clone(&self.w),
-                inner: ::core::clone::Clone::clone(&self.inner),
-            },
-        }
-    }
+::lithia::__private::named_view! {
+    dispose self::lithia_types::__lithia_Pos__Size
 }
-impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("pos::Size")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field("w", &::lithia::__private::HandleId::__lithia_node_id(&self.w))
-            .field(
-                "inner",
-                &::lithia::__private::HandleId::__lithia_node_id(&self.inner),
-            )
-            .finish()
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__Size {
-    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
-        ::lithia::__private::read_only_clone(self)
-    }
-    /// Flags the handles a `move` body is about to take as internal.
-    #[doc(hidden)]
-    pub fn __lithia_move(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, false);
-    }
-    /// Like `__lithia_move`, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_move_ro(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, true);
-    }
-    /// A field path whose value is this sub-graph.
-    #[doc(hidden)]
-    pub fn __lithia_is_handle(&self) -> bool {
-        true
-    }
-    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
-    #[doc(hidden)]
-    pub fn __lithia_field(&self) {
-        ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
-        ::lithia::__private::field_of(&self.w);
-        ::lithia::__private::field_of(&self.inner);
-    }
-    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike.
-    #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn accessor(&self) -> self::lithia_types::__lithia_Pos__SizeAccessor {
-        self::lithia_types::__lithia_Pos__SizeAccessor {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__SizeAccessor__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::lithia::__private::HandleViews::accessor_view(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                w: ::lithia::__private::HandleViews::accessor_view(&self.w),
-                inner: ::lithia::__private::HandleViews::accessor_view(&self.inner),
-            },
-        }
-    }
-    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
-    #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn setter(&self) -> self::lithia_types::__lithia_Pos__SizeSetter {
-        self::lithia_types::__lithia_Pos__SizeSetter {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__SizeSetter__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::lithia::__private::HandleViews::setter_view(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                w: ::lithia::__private::HandleViews::setter_view(&self.w),
-                inner: ::lithia::__private::HandleViews::setter_view(&self.inner),
-            },
-        }
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__Size {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle for self::lithia_types::__lithia_Pos__Size {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::__lithia_Pos__Size {
-    type Inner = ::lithia::SourceNode<()>;
-}
-impl ::lithia::Readable for self::lithia_types::__lithia_Pos__Size {
-    type Value = ();
-    #[track_caller]
-    fn get(&self) -> ::lithia::Ref<()> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn changes(&self) -> ::lithia::Changes<()> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Readable::__lithia_node(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_move_dep(&self, read_only: bool) {
-        ::lithia::Readable::__lithia_move_dep(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-            read_only,
-        );
-        ::lithia::Readable::__lithia_move_dep(&self.w, read_only);
-        ::lithia::Readable::__lithia_move_dep(&self.inner, read_only);
-    }
-}
-impl ::lithia::Writable for self::lithia_types::__lithia_Pos__Size {
-    type Value = ();
-    #[track_caller]
-    fn set(&self, value: ()) {
-        ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
-    }
-    #[track_caller]
-    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
-    }
-}
-impl ::lithia::Reflow for self::lithia_types::__lithia_Pos__Size {
-    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::Dispose for self::lithia_types::__lithia_Pos__Size {
-    fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Dispose::__lithia_dispose_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__Size {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleViews for self::lithia_types::__lithia_Pos__Size {
-    type Accessor = self::lithia_types::__lithia_Pos__SizeAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__SizeSetter;
-    fn accessor_view(&self) -> Self::Accessor {
-        self.accessor()
-    }
-    fn setter_view(&self) -> Self::Setter {
-        self.setter()
-    }
-}
-/// The read-only view, as `accessor()` makes it.
-impl ::core::convert::From<&self::lithia_types::__lithia_Pos__Size>
-for self::lithia_types::__lithia_Pos__SizeAccessor {
-    fn from(
-        own: &self::lithia_types::__lithia_Pos__Size,
-    ) -> self::lithia_types::__lithia_Pos__SizeAccessor {
-        own.accessor()
-    }
-}
-/// The set-only view, as `setter()` makes it.
-impl ::core::convert::From<&self::lithia_types::__lithia_Pos__Size>
-for self::lithia_types::__lithia_Pos__SizeSetter {
-    fn from(
-        own: &self::lithia_types::__lithia_Pos__Size,
-    ) -> self::lithia_types::__lithia_Pos__SizeSetter {
-        own.setter()
-    }
+::lithia::__private::named_view! {
+    own self::lithia_types::__lithia_Pos__Size,
+    self::lithia_types::__lithia_Pos__SizeAccessor,
+    self::lithia_types::__lithia_Pos__SizeAccessor__lithia_Nodes,
+    self::lithia_types::__lithia_Pos__SizeSetter,
+    self::lithia_types::__lithia_Pos__SizeSetter__lithia_Nodes, [w, inner]
 }
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Size {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -1230,6 +712,21 @@ impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Size {
             __lithia_visitor,
         );
         __lithia_path.pop();
+    }
+}
+::lithia::__private::named_view! {
+    shared self::lithia_types::__lithia_Pos__SizeAccessor, "pos::Size",
+    ::core::concat!(::core::module_path!(), "::", "make@pos.size"), ["w", "inner"],
+    self::lithia_types::__lithia_Pos__Size,
+    self::lithia_types::__lithia_Pos__SizeAccessor,
+    self::lithia_types::__lithia_Pos__SizeSetter,
+    self::lithia_types::__lithia_Pos__SizeDto
+}
+impl self::lithia_types::__lithia_Pos__SizeFields
+for self::lithia_types::__lithia_Pos__SizeAccessor {
+    type W = ::lithia::Accessor<u32>;
+    fn w(&self) -> &::lithia::Accessor<u32> {
+        &self.w
     }
 }
 impl ::lithia::__private::Values for self::lithia_types::__lithia_Pos__SizeAccessor
@@ -1252,136 +749,13 @@ impl self::lithia_types::__lithia_Pos__SizeAccessor {
         ::lithia::__private::Values::__lithia_values(self)
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__SizeAccessor {
-    const NAME: &'static str = "pos::Size";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "make@pos.size"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["w", "inner"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::__lithia_Pos__SizeAccessor,
+    self::lithia_types::__lithia_Pos__SizeAccessor__lithia_Nodes, ::lithia::Accessor < ()
+    >, "pos::Size", [w "w", inner "inner"]
 }
-impl ::lithia::Views for self::lithia_types::__lithia_Pos__SizeAccessor {
-    type Own = self::lithia_types::__lithia_Pos__Size;
-    type Accessor = self::lithia_types::__lithia_Pos__SizeAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__SizeSetter;
-    type Dto = self::lithia_types::__lithia_Pos__SizeDto;
-}
-impl self::lithia_types::__lithia_Pos__SizeFields
-for self::lithia_types::__lithia_Pos__SizeAccessor {
-    type W = ::lithia::Accessor<u32>;
-    fn w(&self) -> &::lithia::Accessor<u32> {
-        &self.w
-    }
-}
-impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__SizeAccessor {
-    type Target = self::lithia_types::__lithia_Pos__SizeAccessor__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::__lithia_Pos__SizeAccessor__lithia_Nodes {
-        &self.__lithia_nodes
-    }
-}
-impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__SizeAccessor {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__SizeAccessor__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                w: ::core::clone::Clone::clone(&self.w),
-                inner: ::core::clone::Clone::clone(&self.inner),
-            },
-        }
-    }
-}
-impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__SizeAccessor {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("pos::Size")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field("w", &::lithia::__private::HandleId::__lithia_node_id(&self.w))
-            .field(
-                "inner",
-                &::lithia::__private::HandleId::__lithia_node_id(&self.inner),
-            )
-            .finish()
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__SizeAccessor {
-    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
-        ::lithia::__private::read_only_clone(self)
-    }
-    /// Flags the handles a `move` body is about to take as internal.
-    #[doc(hidden)]
-    pub fn __lithia_move(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, false);
-    }
-    /// Like `__lithia_move`, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_move_ro(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, true);
-    }
-    /// A field path whose value is this sub-graph.
-    #[doc(hidden)]
-    pub fn __lithia_is_handle(&self) -> bool {
-        true
-    }
-    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
-    #[doc(hidden)]
-    pub fn __lithia_field(&self) {
-        ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
-        ::lithia::__private::field_of(&self.w);
-        ::lithia::__private::field_of(&self.inner);
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__SizeAccessor {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle
-for self::lithia_types::__lithia_Pos__SizeAccessor {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::__lithia_Pos__SizeAccessor {
-    type Inner = ::lithia::Accessor<()>;
-}
-impl ::lithia::Readable for self::lithia_types::__lithia_Pos__SizeAccessor {
-    type Value = ();
-    #[track_caller]
-    fn get(&self) -> ::lithia::Ref<()> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn changes(&self) -> ::lithia::Changes<()> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Readable::__lithia_node(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_move_dep(&self, read_only: bool) {
-        ::lithia::Readable::__lithia_move_dep(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-            read_only,
-        );
-        ::lithia::Readable::__lithia_move_dep(&self.w, read_only);
-        ::lithia::Readable::__lithia_move_dep(&self.inner, read_only);
-    }
-}
-impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__SizeAccessor {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
+::lithia::__private::named_view! {
+    reads self::lithia_types::__lithia_Pos__SizeAccessor, (), [w, inner]
 }
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__SizeAccessor {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -1399,6 +773,21 @@ impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__SizeAcce
         __lithia_path.pop();
     }
 }
+::lithia::__private::named_view! {
+    shared self::lithia_types::__lithia_Pos__SizeSetter, "pos::Size",
+    ::core::concat!(::core::module_path!(), "::", "make@pos.size"), ["w", "inner"],
+    self::lithia_types::__lithia_Pos__Size,
+    self::lithia_types::__lithia_Pos__SizeAccessor,
+    self::lithia_types::__lithia_Pos__SizeSetter,
+    self::lithia_types::__lithia_Pos__SizeDto
+}
+impl self::lithia_types::__lithia_Pos__SizeFields
+for self::lithia_types::__lithia_Pos__SizeSetter {
+    type W = ::lithia::Setter<u32>;
+    fn w(&self) -> &::lithia::Setter<u32> {
+        &self.w
+    }
+}
 impl ::lithia::__private::SetValues for self::lithia_types::__lithia_Pos__SizeSetter {
     fn __lithia_set_values(&self, values: self::lithia_types::__lithia_Pos__SizeDto) {
         ::lithia::Writable::set(&self.w, values.w);
@@ -1414,99 +803,16 @@ impl self::lithia_types::__lithia_Pos__SizeSetter {
         ));
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__SizeSetter {
-    const NAME: &'static str = "pos::Size";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "make@pos.size"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["w", "inner"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::__lithia_Pos__SizeSetter,
+    self::lithia_types::__lithia_Pos__SizeSetter__lithia_Nodes, ::lithia::Setter < () >,
+    "pos::Size", [w "w", inner "inner"]
 }
-impl ::lithia::Views for self::lithia_types::__lithia_Pos__SizeSetter {
-    type Own = self::lithia_types::__lithia_Pos__Size;
-    type Accessor = self::lithia_types::__lithia_Pos__SizeAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__SizeSetter;
-    type Dto = self::lithia_types::__lithia_Pos__SizeDto;
+::lithia::__private::named_view! {
+    writes self::lithia_types::__lithia_Pos__SizeSetter, ()
 }
-impl self::lithia_types::__lithia_Pos__SizeFields
-for self::lithia_types::__lithia_Pos__SizeSetter {
-    type W = ::lithia::Setter<u32>;
-    fn w(&self) -> &::lithia::Setter<u32> {
-        &self.w
-    }
-}
-impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__SizeSetter {
-    type Target = self::lithia_types::__lithia_Pos__SizeSetter__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::__lithia_Pos__SizeSetter__lithia_Nodes {
-        &self.__lithia_nodes
-    }
-}
-impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__SizeSetter {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__SizeSetter__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                w: ::core::clone::Clone::clone(&self.w),
-                inner: ::core::clone::Clone::clone(&self.inner),
-            },
-        }
-    }
-}
-impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__SizeSetter {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("pos::Size")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field("w", &::lithia::__private::HandleId::__lithia_node_id(&self.w))
-            .field(
-                "inner",
-                &::lithia::__private::HandleId::__lithia_node_id(&self.inner),
-            )
-            .finish()
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__SizeSetter {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle for self::lithia_types::__lithia_Pos__SizeSetter {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::__lithia_Pos__SizeSetter {
-    type Inner = ::lithia::Setter<()>;
-}
-impl ::lithia::Writable for self::lithia_types::__lithia_Pos__SizeSetter {
-    type Value = ();
-    #[track_caller]
-    fn set(&self, value: ()) {
-        ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
-    }
-    #[track_caller]
-    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
-    }
-}
-impl ::lithia::Reflow for self::lithia_types::__lithia_Pos__SizeSetter {
-    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__SizeSetter {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
+::lithia::__private::named_view! {
+    reflow self::lithia_types::__lithia_Pos__SizeSetter
 }
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__SizeSetter {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -1524,18 +830,13 @@ impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__SizeSett
         __lithia_path.pop();
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__SizeDto {
-    const NAME: &'static str = "pos::Size";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "make@pos.size"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["w"];
-}
-impl ::lithia::Views for self::lithia_types::__lithia_Pos__SizeDto {
-    type Own = self::lithia_types::__lithia_Pos__Size;
-    type Accessor = self::lithia_types::__lithia_Pos__SizeAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__SizeSetter;
-    type Dto = self::lithia_types::__lithia_Pos__SizeDto;
+::lithia::__private::named_view! {
+    shared self::lithia_types::__lithia_Pos__SizeDto, "pos::Size",
+    ::core::concat!(::core::module_path!(), "::", "make@pos.size"), ["w"],
+    self::lithia_types::__lithia_Pos__Size,
+    self::lithia_types::__lithia_Pos__SizeAccessor,
+    self::lithia_types::__lithia_Pos__SizeSetter,
+    self::lithia_types::__lithia_Pos__SizeDto
 }
 impl self::lithia_types::__lithia_Pos__SizeFields
 for self::lithia_types::__lithia_Pos__SizeDto {
@@ -1544,6 +845,16 @@ for self::lithia_types::__lithia_Pos__SizeDto {
         &self.w
     }
 }
+::lithia::__private::named_view! {
+    shared self::lithia_types::__lithia_Pos__Label, "pos::Label",
+    ::core::concat!(::core::module_path!(), "::", "make@pos.label"), ["upper"],
+    self::lithia_types::__lithia_Pos__Label,
+    self::lithia_types::__lithia_Pos__LabelAccessor,
+    self::lithia_types::__lithia_Pos__LabelSetter,
+    self::lithia_types::__lithia_Pos__LabelDto
+}
+impl self::lithia_types::__lithia_Pos__LabelFields
+for self::lithia_types::__lithia_Pos__Label {}
 impl ::lithia::__private::Values for self::lithia_types::__lithia_Pos__Label {
     fn __lithia_values(&self) -> self::lithia_types::__lithia_Pos__LabelDto {
         self::lithia_types::__lithia_Pos__LabelDto {
@@ -1560,207 +871,29 @@ impl self::lithia_types::__lithia_Pos__Label {
         ::lithia::__private::Values::__lithia_values(self)
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__Label {
-    const NAME: &'static str = "pos::Label";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "make@pos.label"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["upper"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::__lithia_Pos__Label,
+    self::lithia_types::__lithia_Pos__Label__lithia_Nodes, ::lithia::DerivedNode < Label
+    >, "pos::Label", [upper "upper"]
 }
-impl ::lithia::Views for self::lithia_types::__lithia_Pos__Label {
-    type Own = self::lithia_types::__lithia_Pos__Label;
-    type Accessor = self::lithia_types::__lithia_Pos__LabelAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__LabelSetter;
-    type Dto = self::lithia_types::__lithia_Pos__LabelDto;
+::lithia::__private::named_view! {
+    reads self::lithia_types::__lithia_Pos__Label, Label, [upper]
 }
-impl self::lithia_types::__lithia_Pos__LabelFields
-for self::lithia_types::__lithia_Pos__Label {}
-impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__Label {
-    type Target = self::lithia_types::__lithia_Pos__Label__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::__lithia_Pos__Label__lithia_Nodes {
-        &self.__lithia_nodes
-    }
+::lithia::__private::named_view! {
+    display self::lithia_types::__lithia_Pos__Label, ::lithia::DerivedNode < Label >
 }
-impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Label {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__Label__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                upper: ::core::clone::Clone::clone(&self.upper),
-            },
-        }
-    }
+::lithia::__private::named_view! {
+    reflow self::lithia_types::__lithia_Pos__Label
 }
-impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Label {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("pos::Label")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field(
-                "upper",
-                &::lithia::__private::HandleId::__lithia_node_id(&self.upper),
-            )
-            .finish()
-    }
+::lithia::__private::named_view! {
+    dispose self::lithia_types::__lithia_Pos__Label
 }
-/// Formats the host-node's value as its handle does.
-impl ::core::fmt::Display for self::lithia_types::__lithia_Pos__Label
-where
-    for<'__lithia> ::lithia::DerivedNode<Label>: ::core::fmt::Display,
-{
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        ::core::fmt::Display::fmt(::lithia::NodeOf::__lithia_inner(&self.node), f)
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__Label {
-    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
-        ::lithia::__private::read_only_clone(self)
-    }
-    /// Flags the handles a `move` body is about to take as internal.
-    #[doc(hidden)]
-    pub fn __lithia_move(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, false);
-    }
-    /// Like `__lithia_move`, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_move_ro(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, true);
-    }
-    /// A field path whose value is this sub-graph.
-    #[doc(hidden)]
-    pub fn __lithia_is_handle(&self) -> bool {
-        true
-    }
-    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
-    #[doc(hidden)]
-    pub fn __lithia_field(&self) {
-        ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
-        ::lithia::__private::field_of(&self.upper);
-    }
-    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike.
-    #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn accessor(&self) -> self::lithia_types::__lithia_Pos__LabelAccessor {
-        self::lithia_types::__lithia_Pos__LabelAccessor {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__LabelAccessor__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::lithia::__private::HandleViews::accessor_view(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                upper: ::lithia::__private::HandleViews::accessor_view(&self.upper),
-            },
-        }
-    }
-    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
-    #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn setter(&self) -> self::lithia_types::__lithia_Pos__LabelSetter {
-        self::lithia_types::__lithia_Pos__LabelSetter {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__LabelSetter__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::lithia::__private::HandleViews::setter_view(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                upper: ::lithia::__private::HandleViews::setter_view(&self.upper),
-            },
-        }
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__Label {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle for self::lithia_types::__lithia_Pos__Label {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::__lithia_Pos__Label {
-    type Inner = ::lithia::DerivedNode<Label>;
-}
-impl ::lithia::Readable for self::lithia_types::__lithia_Pos__Label {
-    type Value = Label;
-    #[track_caller]
-    fn get(&self) -> ::lithia::Ref<Label> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn try_get(
-        &self,
-    ) -> ::core::result::Result<::lithia::Ref<Label>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn changes(&self) -> ::lithia::Changes<Label> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Readable::__lithia_node(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_move_dep(&self, read_only: bool) {
-        ::lithia::Readable::__lithia_move_dep(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-            read_only,
-        );
-        ::lithia::Readable::__lithia_move_dep(&self.upper, read_only);
-    }
-}
-impl ::lithia::Reflow for self::lithia_types::__lithia_Pos__Label {
-    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::Dispose for self::lithia_types::__lithia_Pos__Label {
-    fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Dispose::__lithia_dispose_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__Label {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleViews for self::lithia_types::__lithia_Pos__Label {
-    type Accessor = self::lithia_types::__lithia_Pos__LabelAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__LabelSetter;
-    fn accessor_view(&self) -> Self::Accessor {
-        self.accessor()
-    }
-    fn setter_view(&self) -> Self::Setter {
-        self.setter()
-    }
-}
-/// The read-only view, as `accessor()` makes it.
-impl ::core::convert::From<&self::lithia_types::__lithia_Pos__Label>
-for self::lithia_types::__lithia_Pos__LabelAccessor {
-    fn from(
-        own: &self::lithia_types::__lithia_Pos__Label,
-    ) -> self::lithia_types::__lithia_Pos__LabelAccessor {
-        own.accessor()
-    }
-}
-/// The set-only view, as `setter()` makes it.
-impl ::core::convert::From<&self::lithia_types::__lithia_Pos__Label>
-for self::lithia_types::__lithia_Pos__LabelSetter {
-    fn from(
-        own: &self::lithia_types::__lithia_Pos__Label,
-    ) -> self::lithia_types::__lithia_Pos__LabelSetter {
-        own.setter()
-    }
+::lithia::__private::named_view! {
+    own self::lithia_types::__lithia_Pos__Label,
+    self::lithia_types::__lithia_Pos__LabelAccessor,
+    self::lithia_types::__lithia_Pos__LabelAccessor__lithia_Nodes,
+    self::lithia_types::__lithia_Pos__LabelSetter,
+    self::lithia_types::__lithia_Pos__LabelSetter__lithia_Nodes, [upper]
 }
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Label {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -1769,6 +902,16 @@ impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Label {
         __lithia_visitor: &mut __V,
     ) {}
 }
+::lithia::__private::named_view! {
+    shared self::lithia_types::__lithia_Pos__LabelAccessor, "pos::Label",
+    ::core::concat!(::core::module_path!(), "::", "make@pos.label"), ["upper"],
+    self::lithia_types::__lithia_Pos__Label,
+    self::lithia_types::__lithia_Pos__LabelAccessor,
+    self::lithia_types::__lithia_Pos__LabelSetter,
+    self::lithia_types::__lithia_Pos__LabelDto
+}
+impl self::lithia_types::__lithia_Pos__LabelFields
+for self::lithia_types::__lithia_Pos__LabelAccessor {}
 impl ::lithia::__private::Values for self::lithia_types::__lithia_Pos__LabelAccessor {
     fn __lithia_values(&self) -> self::lithia_types::__lithia_Pos__LabelDto {
         self::lithia_types::__lithia_Pos__LabelDto {
@@ -1785,138 +928,16 @@ impl self::lithia_types::__lithia_Pos__LabelAccessor {
         ::lithia::__private::Values::__lithia_values(self)
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__LabelAccessor {
-    const NAME: &'static str = "pos::Label";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "make@pos.label"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["upper"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::__lithia_Pos__LabelAccessor,
+    self::lithia_types::__lithia_Pos__LabelAccessor__lithia_Nodes, ::lithia::Accessor <
+    Label >, "pos::Label", [upper "upper"]
 }
-impl ::lithia::Views for self::lithia_types::__lithia_Pos__LabelAccessor {
-    type Own = self::lithia_types::__lithia_Pos__Label;
-    type Accessor = self::lithia_types::__lithia_Pos__LabelAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__LabelSetter;
-    type Dto = self::lithia_types::__lithia_Pos__LabelDto;
+::lithia::__private::named_view! {
+    reads self::lithia_types::__lithia_Pos__LabelAccessor, Label, [upper]
 }
-impl self::lithia_types::__lithia_Pos__LabelFields
-for self::lithia_types::__lithia_Pos__LabelAccessor {}
-impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__LabelAccessor {
-    type Target = self::lithia_types::__lithia_Pos__LabelAccessor__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::__lithia_Pos__LabelAccessor__lithia_Nodes {
-        &self.__lithia_nodes
-    }
-}
-impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__LabelAccessor {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__LabelAccessor__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                upper: ::core::clone::Clone::clone(&self.upper),
-            },
-        }
-    }
-}
-impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__LabelAccessor {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("pos::Label")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field(
-                "upper",
-                &::lithia::__private::HandleId::__lithia_node_id(&self.upper),
-            )
-            .finish()
-    }
-}
-/// Formats the host-node's value as its handle does.
-impl ::core::fmt::Display for self::lithia_types::__lithia_Pos__LabelAccessor
-where
-    for<'__lithia> ::lithia::Accessor<Label>: ::core::fmt::Display,
-{
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        ::core::fmt::Display::fmt(::lithia::NodeOf::__lithia_inner(&self.node), f)
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::__lithia_Pos__LabelAccessor {
-    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
-        ::lithia::__private::read_only_clone(self)
-    }
-    /// Flags the handles a `move` body is about to take as internal.
-    #[doc(hidden)]
-    pub fn __lithia_move(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, false);
-    }
-    /// Like `__lithia_move`, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_move_ro(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, true);
-    }
-    /// A field path whose value is this sub-graph.
-    #[doc(hidden)]
-    pub fn __lithia_is_handle(&self) -> bool {
-        true
-    }
-    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
-    #[doc(hidden)]
-    pub fn __lithia_field(&self) {
-        ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
-        ::lithia::__private::field_of(&self.upper);
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__LabelAccessor {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle
-for self::lithia_types::__lithia_Pos__LabelAccessor {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::__lithia_Pos__LabelAccessor {
-    type Inner = ::lithia::Accessor<Label>;
-}
-impl ::lithia::Readable for self::lithia_types::__lithia_Pos__LabelAccessor {
-    type Value = Label;
-    #[track_caller]
-    fn get(&self) -> ::lithia::Ref<Label> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn try_get(
-        &self,
-    ) -> ::core::result::Result<::lithia::Ref<Label>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn changes(&self) -> ::lithia::Changes<Label> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Readable::__lithia_node(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_move_dep(&self, read_only: bool) {
-        ::lithia::Readable::__lithia_move_dep(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-            read_only,
-        );
-        ::lithia::Readable::__lithia_move_dep(&self.upper, read_only);
-    }
-}
-impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__LabelAccessor {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
+::lithia::__private::named_view! {
+    display self::lithia_types::__lithia_Pos__LabelAccessor, ::lithia::Accessor < Label >
 }
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__LabelAccessor {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -1925,6 +946,16 @@ impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__LabelAcc
         __lithia_visitor: &mut __V,
     ) {}
 }
+::lithia::__private::named_view! {
+    shared self::lithia_types::__lithia_Pos__LabelSetter, "pos::Label",
+    ::core::concat!(::core::module_path!(), "::", "make@pos.label"), ["upper"],
+    self::lithia_types::__lithia_Pos__Label,
+    self::lithia_types::__lithia_Pos__LabelAccessor,
+    self::lithia_types::__lithia_Pos__LabelSetter,
+    self::lithia_types::__lithia_Pos__LabelDto
+}
+impl self::lithia_types::__lithia_Pos__LabelFields
+for self::lithia_types::__lithia_Pos__LabelSetter {}
 impl ::lithia::__private::SetValues for self::lithia_types::__lithia_Pos__LabelSetter {
     fn __lithia_set_values(&self, values: self::lithia_types::__lithia_Pos__LabelDto) {}
 }
@@ -1938,74 +969,10 @@ impl self::lithia_types::__lithia_Pos__LabelSetter {
         ));
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__LabelSetter {
-    const NAME: &'static str = "pos::Label";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "make@pos.label"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["upper"];
-}
-impl ::lithia::Views for self::lithia_types::__lithia_Pos__LabelSetter {
-    type Own = self::lithia_types::__lithia_Pos__Label;
-    type Accessor = self::lithia_types::__lithia_Pos__LabelAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__LabelSetter;
-    type Dto = self::lithia_types::__lithia_Pos__LabelDto;
-}
-impl self::lithia_types::__lithia_Pos__LabelFields
-for self::lithia_types::__lithia_Pos__LabelSetter {}
-impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__LabelSetter {
-    type Target = self::lithia_types::__lithia_Pos__LabelSetter__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::__lithia_Pos__LabelSetter__lithia_Nodes {
-        &self.__lithia_nodes
-    }
-}
-impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__LabelSetter {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::__lithia_Pos__LabelSetter__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                upper: ::core::clone::Clone::clone(&self.upper),
-            },
-        }
-    }
-}
-impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__LabelSetter {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("pos::Label")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field(
-                "upper",
-                &::lithia::__private::HandleId::__lithia_node_id(&self.upper),
-            )
-            .finish()
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__LabelSetter {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle for self::lithia_types::__lithia_Pos__LabelSetter {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::__lithia_Pos__LabelSetter {
-    type Inner = ::lithia::Unsettable<Label>;
-}
-impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__LabelSetter {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
+::lithia::__private::named_view! {
+    handles self::lithia_types::__lithia_Pos__LabelSetter,
+    self::lithia_types::__lithia_Pos__LabelSetter__lithia_Nodes, ::lithia::Unsettable <
+    Label >, "pos::Label", [upper "upper"]
 }
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__LabelSetter {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -2014,21 +981,28 @@ impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__LabelSet
         __lithia_visitor: &mut __V,
     ) {}
 }
-impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__LabelDto {
-    const NAME: &'static str = "pos::Label";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "make@pos.label"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &[];
-}
-impl ::lithia::Views for self::lithia_types::__lithia_Pos__LabelDto {
-    type Own = self::lithia_types::__lithia_Pos__Label;
-    type Accessor = self::lithia_types::__lithia_Pos__LabelAccessor;
-    type Setter = self::lithia_types::__lithia_Pos__LabelSetter;
-    type Dto = self::lithia_types::__lithia_Pos__LabelDto;
+::lithia::__private::named_view! {
+    shared self::lithia_types::__lithia_Pos__LabelDto, "pos::Label",
+    ::core::concat!(::core::module_path!(), "::", "make@pos.label"), [],
+    self::lithia_types::__lithia_Pos__Label,
+    self::lithia_types::__lithia_Pos__LabelAccessor,
+    self::lithia_types::__lithia_Pos__LabelSetter,
+    self::lithia_types::__lithia_Pos__LabelDto
 }
 impl self::lithia_types::__lithia_Pos__LabelFields
 for self::lithia_types::__lithia_Pos__LabelDto {}
+::lithia::__private::named_view! {
+    shared self::lithia_types::Pos, "Pos", ::core::concat!(::core::module_path!(), "::",
+    "make@pos"), ["x", "y", "size", "label"], self::lithia_types::Pos,
+    self::lithia_types::PosAccessor, self::lithia_types::PosSetter,
+    self::lithia_types::PosDto
+}
+impl self::lithia_types::PosFields for self::lithia_types::Pos {
+    type X = ::lithia::SourceNode<u32>;
+    fn x(&self) -> &::lithia::SourceNode<u32> {
+        &self.x
+    }
+}
 impl ::lithia::__private::Values for self::lithia_types::Pos
 where
     for<'__lithia> u32: ::core::clone::Clone,
@@ -2049,222 +1023,26 @@ impl self::lithia_types::Pos {
         ::lithia::__private::Values::__lithia_values(self)
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::Pos {
-    const NAME: &'static str = "Pos";
-    const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
-    const SUBTLE_NAMES: &'static [&'static str] = &["x", "y", "size", "label"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::Pos, self::lithia_types::Pos__lithia_Nodes,
+    ::lithia::SourceNode < () >, "Pos", [x "x", y "y", size "size", label "label"]
 }
-impl ::lithia::Views for self::lithia_types::Pos {
-    type Own = self::lithia_types::Pos;
-    type Accessor = self::lithia_types::PosAccessor;
-    type Setter = self::lithia_types::PosSetter;
-    type Dto = self::lithia_types::PosDto;
+::lithia::__private::named_view! {
+    reads self::lithia_types::Pos, (), [x, y, size, label]
 }
-impl self::lithia_types::PosFields for self::lithia_types::Pos {
-    type X = ::lithia::SourceNode<u32>;
-    fn x(&self) -> &::lithia::SourceNode<u32> {
-        &self.x
-    }
+::lithia::__private::named_view! {
+    writes self::lithia_types::Pos, ()
 }
-impl ::core::ops::Deref for self::lithia_types::Pos {
-    type Target = self::lithia_types::Pos__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::Pos__lithia_Nodes {
-        &self.__lithia_nodes
-    }
+::lithia::__private::named_view! {
+    reflow self::lithia_types::Pos
 }
-impl ::core::clone::Clone for self::lithia_types::Pos {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::Pos__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                x: ::core::clone::Clone::clone(&self.x),
-                y: ::core::clone::Clone::clone(&self.y),
-                size: ::core::clone::Clone::clone(&self.size),
-                label: ::core::clone::Clone::clone(&self.label),
-            },
-        }
-    }
+::lithia::__private::named_view! {
+    dispose self::lithia_types::Pos
 }
-impl ::core::fmt::Debug for self::lithia_types::Pos {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("Pos")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field("x", &::lithia::__private::HandleId::__lithia_node_id(&self.x))
-            .field("y", &::lithia::__private::HandleId::__lithia_node_id(&self.y))
-            .field("size", &::lithia::__private::HandleId::__lithia_node_id(&self.size))
-            .field(
-                "label",
-                &::lithia::__private::HandleId::__lithia_node_id(&self.label),
-            )
-            .finish()
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::Pos {
-    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
-        ::lithia::__private::read_only_clone(self)
-    }
-    /// Flags the handles a `move` body is about to take as internal.
-    #[doc(hidden)]
-    pub fn __lithia_move(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, false);
-    }
-    /// Like `__lithia_move`, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_move_ro(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, true);
-    }
-    /// A field path whose value is this sub-graph.
-    #[doc(hidden)]
-    pub fn __lithia_is_handle(&self) -> bool {
-        true
-    }
-    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
-    #[doc(hidden)]
-    pub fn __lithia_field(&self) {
-        ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
-        ::lithia::__private::field_of(&self.x);
-        ::lithia::__private::field_of(&self.y);
-        ::lithia::__private::field_of(&self.size);
-        ::lithia::__private::field_of(&self.label);
-    }
-    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike.
-    #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn accessor(&self) -> self::lithia_types::PosAccessor {
-        self::lithia_types::PosAccessor {
-            __lithia_nodes: self::lithia_types::PosAccessor__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::lithia::__private::HandleViews::accessor_view(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                x: ::lithia::__private::HandleViews::accessor_view(&self.x),
-                y: ::lithia::__private::HandleViews::accessor_view(&self.y),
-                size: ::lithia::__private::HandleViews::accessor_view(&self.size),
-                label: ::lithia::__private::HandleViews::accessor_view(&self.label),
-            },
-        }
-    }
-    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
-    #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn setter(&self) -> self::lithia_types::PosSetter {
-        self::lithia_types::PosSetter {
-            __lithia_nodes: self::lithia_types::PosSetter__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::lithia::__private::HandleViews::setter_view(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                x: ::lithia::__private::HandleViews::setter_view(&self.x),
-                y: ::lithia::__private::HandleViews::setter_view(&self.y),
-                size: ::lithia::__private::HandleViews::setter_view(&self.size),
-                label: ::lithia::__private::HandleViews::setter_view(&self.label),
-            },
-        }
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::Pos {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle for self::lithia_types::Pos {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::Pos {
-    type Inner = ::lithia::SourceNode<()>;
-}
-impl ::lithia::Readable for self::lithia_types::Pos {
-    type Value = ();
-    #[track_caller]
-    fn get(&self) -> ::lithia::Ref<()> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn changes(&self) -> ::lithia::Changes<()> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Readable::__lithia_node(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_move_dep(&self, read_only: bool) {
-        ::lithia::Readable::__lithia_move_dep(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-            read_only,
-        );
-        ::lithia::Readable::__lithia_move_dep(&self.x, read_only);
-        ::lithia::Readable::__lithia_move_dep(&self.y, read_only);
-        ::lithia::Readable::__lithia_move_dep(&self.size, read_only);
-        ::lithia::Readable::__lithia_move_dep(&self.label, read_only);
-    }
-}
-impl ::lithia::Writable for self::lithia_types::Pos {
-    type Value = ();
-    #[track_caller]
-    fn set(&self, value: ()) {
-        ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
-    }
-    #[track_caller]
-    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
-    }
-}
-impl ::lithia::Reflow for self::lithia_types::Pos {
-    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::Dispose for self::lithia_types::Pos {
-    fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Dispose::__lithia_dispose_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleId for self::lithia_types::Pos {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleViews for self::lithia_types::Pos {
-    type Accessor = self::lithia_types::PosAccessor;
-    type Setter = self::lithia_types::PosSetter;
-    fn accessor_view(&self) -> Self::Accessor {
-        self.accessor()
-    }
-    fn setter_view(&self) -> Self::Setter {
-        self.setter()
-    }
-}
-/// The read-only view, as `accessor()` makes it.
-impl ::core::convert::From<&self::lithia_types::Pos>
-for self::lithia_types::PosAccessor {
-    fn from(own: &self::lithia_types::Pos) -> self::lithia_types::PosAccessor {
-        own.accessor()
-    }
-}
-/// The set-only view, as `setter()` makes it.
-impl ::core::convert::From<&self::lithia_types::Pos> for self::lithia_types::PosSetter {
-    fn from(own: &self::lithia_types::Pos) -> self::lithia_types::PosSetter {
-        own.setter()
-    }
+::lithia::__private::named_view! {
+    own self::lithia_types::Pos, self::lithia_types::PosAccessor,
+    self::lithia_types::PosAccessor__lithia_Nodes, self::lithia_types::PosSetter,
+    self::lithia_types::PosSetter__lithia_Nodes, [x, y, size, label]
 }
 impl ::lithia::__private::Subtles for self::lithia_types::Pos {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -2280,6 +1058,18 @@ impl ::lithia::__private::Subtles for self::lithia_types::Pos {
             __lithia_visitor,
         );
         __lithia_path.pop();
+    }
+}
+::lithia::__private::named_view! {
+    shared self::lithia_types::PosAccessor, "Pos",
+    ::core::concat!(::core::module_path!(), "::", "make@pos"), ["x", "y", "size",
+    "label"], self::lithia_types::Pos, self::lithia_types::PosAccessor,
+    self::lithia_types::PosSetter, self::lithia_types::PosDto
+}
+impl self::lithia_types::PosFields for self::lithia_types::PosAccessor {
+    type X = ::lithia::Accessor<u32>;
+    fn x(&self) -> &::lithia::Accessor<u32> {
+        &self.x
     }
 }
 impl ::lithia::__private::Values for self::lithia_types::PosAccessor
@@ -2302,140 +1092,13 @@ impl self::lithia_types::PosAccessor {
         ::lithia::__private::Values::__lithia_values(self)
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::PosAccessor {
-    const NAME: &'static str = "Pos";
-    const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
-    const SUBTLE_NAMES: &'static [&'static str] = &["x", "y", "size", "label"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::PosAccessor,
+    self::lithia_types::PosAccessor__lithia_Nodes, ::lithia::Accessor < () >, "Pos", [x
+    "x", y "y", size "size", label "label"]
 }
-impl ::lithia::Views for self::lithia_types::PosAccessor {
-    type Own = self::lithia_types::Pos;
-    type Accessor = self::lithia_types::PosAccessor;
-    type Setter = self::lithia_types::PosSetter;
-    type Dto = self::lithia_types::PosDto;
-}
-impl self::lithia_types::PosFields for self::lithia_types::PosAccessor {
-    type X = ::lithia::Accessor<u32>;
-    fn x(&self) -> &::lithia::Accessor<u32> {
-        &self.x
-    }
-}
-impl ::core::ops::Deref for self::lithia_types::PosAccessor {
-    type Target = self::lithia_types::PosAccessor__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::PosAccessor__lithia_Nodes {
-        &self.__lithia_nodes
-    }
-}
-impl ::core::clone::Clone for self::lithia_types::PosAccessor {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::PosAccessor__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                x: ::core::clone::Clone::clone(&self.x),
-                y: ::core::clone::Clone::clone(&self.y),
-                size: ::core::clone::Clone::clone(&self.size),
-                label: ::core::clone::Clone::clone(&self.label),
-            },
-        }
-    }
-}
-impl ::core::fmt::Debug for self::lithia_types::PosAccessor {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("Pos")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field("x", &::lithia::__private::HandleId::__lithia_node_id(&self.x))
-            .field("y", &::lithia::__private::HandleId::__lithia_node_id(&self.y))
-            .field("size", &::lithia::__private::HandleId::__lithia_node_id(&self.size))
-            .field(
-                "label",
-                &::lithia::__private::HandleId::__lithia_node_id(&self.label),
-            )
-            .finish()
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::PosAccessor {
-    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
-        ::lithia::__private::read_only_clone(self)
-    }
-    /// Flags the handles a `move` body is about to take as internal.
-    #[doc(hidden)]
-    pub fn __lithia_move(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, false);
-    }
-    /// Like `__lithia_move`, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_move_ro(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, true);
-    }
-    /// A field path whose value is this sub-graph.
-    #[doc(hidden)]
-    pub fn __lithia_is_handle(&self) -> bool {
-        true
-    }
-    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
-    #[doc(hidden)]
-    pub fn __lithia_field(&self) {
-        ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
-        ::lithia::__private::field_of(&self.x);
-        ::lithia::__private::field_of(&self.y);
-        ::lithia::__private::field_of(&self.size);
-        ::lithia::__private::field_of(&self.label);
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::PosAccessor {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle for self::lithia_types::PosAccessor {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::PosAccessor {
-    type Inner = ::lithia::Accessor<()>;
-}
-impl ::lithia::Readable for self::lithia_types::PosAccessor {
-    type Value = ();
-    #[track_caller]
-    fn get(&self) -> ::lithia::Ref<()> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn changes(&self) -> ::lithia::Changes<()> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Readable::__lithia_node(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_move_dep(&self, read_only: bool) {
-        ::lithia::Readable::__lithia_move_dep(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-            read_only,
-        );
-        ::lithia::Readable::__lithia_move_dep(&self.x, read_only);
-        ::lithia::Readable::__lithia_move_dep(&self.y, read_only);
-        ::lithia::Readable::__lithia_move_dep(&self.size, read_only);
-        ::lithia::Readable::__lithia_move_dep(&self.label, read_only);
-    }
-}
-impl ::lithia::__private::HandleId for self::lithia_types::PosAccessor {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
+::lithia::__private::named_view! {
+    reads self::lithia_types::PosAccessor, (), [x, y, size, label]
 }
 impl ::lithia::__private::Subtles for self::lithia_types::PosAccessor {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -2453,6 +1116,18 @@ impl ::lithia::__private::Subtles for self::lithia_types::PosAccessor {
         __lithia_path.pop();
     }
 }
+::lithia::__private::named_view! {
+    shared self::lithia_types::PosSetter, "Pos", ::core::concat!(::core::module_path!(),
+    "::", "make@pos"), ["x", "y", "size", "label"], self::lithia_types::Pos,
+    self::lithia_types::PosAccessor, self::lithia_types::PosSetter,
+    self::lithia_types::PosDto
+}
+impl self::lithia_types::PosFields for self::lithia_types::PosSetter {
+    type X = ::lithia::Setter<u32>;
+    fn x(&self) -> &::lithia::Setter<u32> {
+        &self.x
+    }
+}
 impl ::lithia::__private::SetValues for self::lithia_types::PosSetter {
     fn __lithia_set_values(&self, values: self::lithia_types::PosDto) {
         ::lithia::Writable::set(&self.x, values.x);
@@ -2468,100 +1143,15 @@ impl self::lithia_types::PosSetter {
         ));
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::PosSetter {
-    const NAME: &'static str = "Pos";
-    const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
-    const SUBTLE_NAMES: &'static [&'static str] = &["x", "y", "size", "label"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::PosSetter, self::lithia_types::PosSetter__lithia_Nodes,
+    ::lithia::Setter < () >, "Pos", [x "x", y "y", size "size", label "label"]
 }
-impl ::lithia::Views for self::lithia_types::PosSetter {
-    type Own = self::lithia_types::Pos;
-    type Accessor = self::lithia_types::PosAccessor;
-    type Setter = self::lithia_types::PosSetter;
-    type Dto = self::lithia_types::PosDto;
+::lithia::__private::named_view! {
+    writes self::lithia_types::PosSetter, ()
 }
-impl self::lithia_types::PosFields for self::lithia_types::PosSetter {
-    type X = ::lithia::Setter<u32>;
-    fn x(&self) -> &::lithia::Setter<u32> {
-        &self.x
-    }
-}
-impl ::core::ops::Deref for self::lithia_types::PosSetter {
-    type Target = self::lithia_types::PosSetter__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::PosSetter__lithia_Nodes {
-        &self.__lithia_nodes
-    }
-}
-impl ::core::clone::Clone for self::lithia_types::PosSetter {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::PosSetter__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                x: ::core::clone::Clone::clone(&self.x),
-                y: ::core::clone::Clone::clone(&self.y),
-                size: ::core::clone::Clone::clone(&self.size),
-                label: ::core::clone::Clone::clone(&self.label),
-            },
-        }
-    }
-}
-impl ::core::fmt::Debug for self::lithia_types::PosSetter {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("Pos")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field("x", &::lithia::__private::HandleId::__lithia_node_id(&self.x))
-            .field("y", &::lithia::__private::HandleId::__lithia_node_id(&self.y))
-            .field("size", &::lithia::__private::HandleId::__lithia_node_id(&self.size))
-            .field(
-                "label",
-                &::lithia::__private::HandleId::__lithia_node_id(&self.label),
-            )
-            .finish()
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::PosSetter {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle for self::lithia_types::PosSetter {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::PosSetter {
-    type Inner = ::lithia::Setter<()>;
-}
-impl ::lithia::Writable for self::lithia_types::PosSetter {
-    type Value = ();
-    #[track_caller]
-    fn set(&self, value: ()) {
-        ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
-    }
-    #[track_caller]
-    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
-        ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
-    }
-}
-impl ::lithia::Reflow for self::lithia_types::PosSetter {
-    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleId for self::lithia_types::PosSetter {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
+::lithia::__private::named_view! {
+    reflow self::lithia_types::PosSetter
 }
 impl ::lithia::__private::Subtles for self::lithia_types::PosSetter {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -2579,21 +1169,27 @@ impl ::lithia::__private::Subtles for self::lithia_types::PosSetter {
         __lithia_path.pop();
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::PosDto {
-    const NAME: &'static str = "Pos";
-    const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
-    const SUBTLE_NAMES: &'static [&'static str] = &["x"];
-}
-impl ::lithia::Views for self::lithia_types::PosDto {
-    type Own = self::lithia_types::Pos;
-    type Accessor = self::lithia_types::PosAccessor;
-    type Setter = self::lithia_types::PosSetter;
-    type Dto = self::lithia_types::PosDto;
+::lithia::__private::named_view! {
+    shared self::lithia_types::PosDto, "Pos", ::core::concat!(::core::module_path!(),
+    "::", "make@pos"), ["x"], self::lithia_types::Pos, self::lithia_types::PosAccessor,
+    self::lithia_types::PosSetter, self::lithia_types::PosDto
 }
 impl self::lithia_types::PosFields for self::lithia_types::PosDto {
     type X = u32;
     fn x(&self) -> &u32 {
         &self.x
+    }
+}
+::lithia::__private::named_view! {
+    shared self::lithia_types::Till, "Till", ::core::concat!(::core::module_path!(),
+    "::", "till@till"), ["coins"], self::lithia_types::Till,
+    self::lithia_types::TillAccessor, self::lithia_types::TillSetter,
+    self::lithia_types::TillDto
+}
+impl self::lithia_types::TillFields for self::lithia_types::Till {
+    type Coins = ::lithia::DerivedNode<u32>;
+    fn coins(&self) -> &::lithia::DerivedNode<u32> {
+        &self.coins
     }
 }
 impl ::lithia::__private::Values for self::lithia_types::Till
@@ -2616,205 +1212,26 @@ impl self::lithia_types::Till {
         ::lithia::__private::Values::__lithia_values(self)
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::Till {
-    const NAME: &'static str = "Till";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "till@till"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["coins"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::Till, self::lithia_types::Till__lithia_Nodes,
+    ::lithia::DerivedNode < u64 >, "Till", [coins "coins"]
 }
-impl ::lithia::Views for self::lithia_types::Till {
-    type Own = self::lithia_types::Till;
-    type Accessor = self::lithia_types::TillAccessor;
-    type Setter = self::lithia_types::TillSetter;
-    type Dto = self::lithia_types::TillDto;
+::lithia::__private::named_view! {
+    reads self::lithia_types::Till, u64, [coins]
 }
-impl self::lithia_types::TillFields for self::lithia_types::Till {
-    type Coins = ::lithia::DerivedNode<u32>;
-    fn coins(&self) -> &::lithia::DerivedNode<u32> {
-        &self.coins
-    }
+::lithia::__private::named_view! {
+    display self::lithia_types::Till, ::lithia::DerivedNode < u64 >
 }
-impl ::core::ops::Deref for self::lithia_types::Till {
-    type Target = self::lithia_types::Till__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::Till__lithia_Nodes {
-        &self.__lithia_nodes
-    }
+::lithia::__private::named_view! {
+    reflow self::lithia_types::Till
 }
-impl ::core::clone::Clone for self::lithia_types::Till {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::Till__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                coins: ::core::clone::Clone::clone(&self.coins),
-            },
-        }
-    }
+::lithia::__private::named_view! {
+    dispose self::lithia_types::Till
 }
-impl ::core::fmt::Debug for self::lithia_types::Till {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("Till")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field(
-                "coins",
-                &::lithia::__private::HandleId::__lithia_node_id(&self.coins),
-            )
-            .finish()
-    }
-}
-/// Formats the host-node's value as its handle does.
-impl ::core::fmt::Display for self::lithia_types::Till
-where
-    for<'__lithia> ::lithia::DerivedNode<u64>: ::core::fmt::Display,
-{
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        ::core::fmt::Display::fmt(::lithia::NodeOf::__lithia_inner(&self.node), f)
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::Till {
-    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
-        ::lithia::__private::read_only_clone(self)
-    }
-    /// Flags the handles a `move` body is about to take as internal.
-    #[doc(hidden)]
-    pub fn __lithia_move(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, false);
-    }
-    /// Like `__lithia_move`, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_move_ro(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, true);
-    }
-    /// A field path whose value is this sub-graph.
-    #[doc(hidden)]
-    pub fn __lithia_is_handle(&self) -> bool {
-        true
-    }
-    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
-    #[doc(hidden)]
-    pub fn __lithia_field(&self) {
-        ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
-        ::lithia::__private::field_of(&self.coins);
-    }
-    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike.
-    #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn accessor(&self) -> self::lithia_types::TillAccessor {
-        self::lithia_types::TillAccessor {
-            __lithia_nodes: self::lithia_types::TillAccessor__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::lithia::__private::HandleViews::accessor_view(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                coins: ::lithia::__private::HandleViews::accessor_view(&self.coins),
-            },
-        }
-    }
-    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
-    #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
-    pub fn setter(&self) -> self::lithia_types::TillSetter {
-        self::lithia_types::TillSetter {
-            __lithia_nodes: self::lithia_types::TillSetter__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::lithia::__private::HandleViews::setter_view(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                coins: ::lithia::__private::HandleViews::setter_view(&self.coins),
-            },
-        }
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::Till {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle for self::lithia_types::Till {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::Till {
-    type Inner = ::lithia::DerivedNode<u64>;
-}
-impl ::lithia::Readable for self::lithia_types::Till {
-    type Value = u64;
-    #[track_caller]
-    fn get(&self) -> ::lithia::Ref<u64> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<u64>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn changes(&self) -> ::lithia::Changes<u64> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Readable::__lithia_node(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_move_dep(&self, read_only: bool) {
-        ::lithia::Readable::__lithia_move_dep(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-            read_only,
-        );
-        ::lithia::Readable::__lithia_move_dep(&self.coins, read_only);
-    }
-}
-impl ::lithia::Reflow for self::lithia_types::Till {
-    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::Dispose for self::lithia_types::Till {
-    fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Dispose::__lithia_dispose_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleId for self::lithia_types::Till {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::__private::HandleViews for self::lithia_types::Till {
-    type Accessor = self::lithia_types::TillAccessor;
-    type Setter = self::lithia_types::TillSetter;
-    fn accessor_view(&self) -> Self::Accessor {
-        self.accessor()
-    }
-    fn setter_view(&self) -> Self::Setter {
-        self.setter()
-    }
-}
-/// The read-only view, as `accessor()` makes it.
-impl ::core::convert::From<&self::lithia_types::Till>
-for self::lithia_types::TillAccessor {
-    fn from(own: &self::lithia_types::Till) -> self::lithia_types::TillAccessor {
-        own.accessor()
-    }
-}
-/// The set-only view, as `setter()` makes it.
-impl ::core::convert::From<&self::lithia_types::Till>
-for self::lithia_types::TillSetter {
-    fn from(own: &self::lithia_types::Till) -> self::lithia_types::TillSetter {
-        own.setter()
-    }
+::lithia::__private::named_view! {
+    own self::lithia_types::Till, self::lithia_types::TillAccessor,
+    self::lithia_types::TillAccessor__lithia_Nodes, self::lithia_types::TillSetter,
+    self::lithia_types::TillSetter__lithia_Nodes, [coins]
 }
 impl ::lithia::__private::Subtles for self::lithia_types::Till {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -2830,6 +1247,18 @@ impl ::lithia::__private::Subtles for self::lithia_types::Till {
             __lithia_visitor,
         );
         __lithia_path.pop();
+    }
+}
+::lithia::__private::named_view! {
+    shared self::lithia_types::TillAccessor, "Till",
+    ::core::concat!(::core::module_path!(), "::", "till@till"), ["coins"],
+    self::lithia_types::Till, self::lithia_types::TillAccessor,
+    self::lithia_types::TillSetter, self::lithia_types::TillDto
+}
+impl self::lithia_types::TillFields for self::lithia_types::TillAccessor {
+    type Coins = ::lithia::Accessor<u32>;
+    fn coins(&self) -> &::lithia::Accessor<u32> {
+        &self.coins
     }
 }
 impl ::lithia::__private::Values for self::lithia_types::TillAccessor
@@ -2852,139 +1281,16 @@ impl self::lithia_types::TillAccessor {
         ::lithia::__private::Values::__lithia_values(self)
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::TillAccessor {
-    const NAME: &'static str = "Till";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "till@till"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["coins"];
+::lithia::__private::named_view! {
+    handles self::lithia_types::TillAccessor,
+    self::lithia_types::TillAccessor__lithia_Nodes, ::lithia::Accessor < u64 >, "Till",
+    [coins "coins"]
 }
-impl ::lithia::Views for self::lithia_types::TillAccessor {
-    type Own = self::lithia_types::Till;
-    type Accessor = self::lithia_types::TillAccessor;
-    type Setter = self::lithia_types::TillSetter;
-    type Dto = self::lithia_types::TillDto;
+::lithia::__private::named_view! {
+    reads self::lithia_types::TillAccessor, u64, [coins]
 }
-impl self::lithia_types::TillFields for self::lithia_types::TillAccessor {
-    type Coins = ::lithia::Accessor<u32>;
-    fn coins(&self) -> &::lithia::Accessor<u32> {
-        &self.coins
-    }
-}
-impl ::core::ops::Deref for self::lithia_types::TillAccessor {
-    type Target = self::lithia_types::TillAccessor__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::TillAccessor__lithia_Nodes {
-        &self.__lithia_nodes
-    }
-}
-impl ::core::clone::Clone for self::lithia_types::TillAccessor {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::TillAccessor__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                coins: ::core::clone::Clone::clone(&self.coins),
-            },
-        }
-    }
-}
-impl ::core::fmt::Debug for self::lithia_types::TillAccessor {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("Till")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field(
-                "coins",
-                &::lithia::__private::HandleId::__lithia_node_id(&self.coins),
-            )
-            .finish()
-    }
-}
-/// Formats the host-node's value as its handle does.
-impl ::core::fmt::Display for self::lithia_types::TillAccessor
-where
-    for<'__lithia> ::lithia::Accessor<u64>: ::core::fmt::Display,
-{
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        ::core::fmt::Display::fmt(::lithia::NodeOf::__lithia_inner(&self.node), f)
-    }
-}
-#[allow(dead_code)]
-impl self::lithia_types::TillAccessor {
-    /// Clones the sub-graph for a body, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_capture_ro(&self) -> Self {
-        ::lithia::__private::read_only_clone(self)
-    }
-    /// Flags the handles a `move` body is about to take as internal.
-    #[doc(hidden)]
-    pub fn __lithia_move(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, false);
-    }
-    /// Like `__lithia_move`, recorded as a capture its body only reads.
-    #[doc(hidden)]
-    pub fn __lithia_move_ro(&self) {
-        ::lithia::Readable::__lithia_move_dep(self, true);
-    }
-    /// A field path whose value is this sub-graph.
-    #[doc(hidden)]
-    pub fn __lithia_is_handle(&self) -> bool {
-        true
-    }
-    /// Records the host-node and its sub-nodes as ones a body reaching them by a field path may write.
-    #[doc(hidden)]
-    pub fn __lithia_field(&self) {
-        ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
-        ::lithia::__private::field_of(&self.coins);
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::TillAccessor {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle for self::lithia_types::TillAccessor {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::TillAccessor {
-    type Inner = ::lithia::Accessor<u64>;
-}
-impl ::lithia::Readable for self::lithia_types::TillAccessor {
-    type Value = u64;
-    #[track_caller]
-    fn get(&self) -> ::lithia::Ref<u64> {
-        ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<u64>, ::lithia::Ghosted> {
-        ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn changes(&self) -> ::lithia::Changes<u64> {
-        ::lithia::Readable::changes(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Readable::__lithia_node(::lithia::NodeOf::__lithia_inner(&self.node))
-    }
-    fn __lithia_move_dep(&self, read_only: bool) {
-        ::lithia::Readable::__lithia_move_dep(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-            read_only,
-        );
-        ::lithia::Readable::__lithia_move_dep(&self.coins, read_only);
-    }
-}
-impl ::lithia::__private::HandleId for self::lithia_types::TillAccessor {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
+::lithia::__private::named_view! {
+    display self::lithia_types::TillAccessor, ::lithia::Accessor < u64 >
 }
 impl ::lithia::__private::Subtles for self::lithia_types::TillAccessor {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -3002,6 +1308,18 @@ impl ::lithia::__private::Subtles for self::lithia_types::TillAccessor {
         __lithia_path.pop();
     }
 }
+::lithia::__private::named_view! {
+    shared self::lithia_types::TillSetter, "Till",
+    ::core::concat!(::core::module_path!(), "::", "till@till"), ["coins"],
+    self::lithia_types::Till, self::lithia_types::TillAccessor,
+    self::lithia_types::TillSetter, self::lithia_types::TillDto
+}
+impl self::lithia_types::TillFields for self::lithia_types::TillSetter {
+    type Coins = ::lithia::Unsettable<u32>;
+    fn coins(&self) -> &::lithia::Unsettable<u32> {
+        &self.coins
+    }
+}
 impl ::lithia::__private::SetValues for self::lithia_types::TillSetter {
     fn __lithia_set_values(&self, values: self::lithia_types::TillDto) {
         let _ = values.coins;
@@ -3017,78 +1335,9 @@ impl self::lithia_types::TillSetter {
         ));
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::TillSetter {
-    const NAME: &'static str = "Till";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "till@till"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["coins"];
-}
-impl ::lithia::Views for self::lithia_types::TillSetter {
-    type Own = self::lithia_types::Till;
-    type Accessor = self::lithia_types::TillAccessor;
-    type Setter = self::lithia_types::TillSetter;
-    type Dto = self::lithia_types::TillDto;
-}
-impl self::lithia_types::TillFields for self::lithia_types::TillSetter {
-    type Coins = ::lithia::Unsettable<u32>;
-    fn coins(&self) -> &::lithia::Unsettable<u32> {
-        &self.coins
-    }
-}
-impl ::core::ops::Deref for self::lithia_types::TillSetter {
-    type Target = self::lithia_types::TillSetter__lithia_Nodes;
-    fn deref(&self) -> &self::lithia_types::TillSetter__lithia_Nodes {
-        &self.__lithia_nodes
-    }
-}
-impl ::core::clone::Clone for self::lithia_types::TillSetter {
-    fn clone(&self) -> Self {
-        Self {
-            __lithia_nodes: self::lithia_types::TillSetter__lithia_Nodes {
-                node: ::lithia::NodeOf::__lithia_new(
-                    ::core::clone::Clone::clone(
-                        ::lithia::NodeOf::__lithia_inner(&self.node),
-                    ),
-                ),
-                coins: ::core::clone::Clone::clone(&self.coins),
-            },
-        }
-    }
-}
-impl ::core::fmt::Debug for self::lithia_types::TillSetter {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("Till")
-            .field(
-                "node",
-                &::lithia::__private::HandleId::__lithia_node_id(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
-                ),
-            )
-            .field(
-                "coins",
-                &::lithia::__private::HandleId::__lithia_node_id(&self.coins),
-            )
-            .finish()
-    }
-}
-impl ::lithia::__private::Sealed for self::lithia_types::TillSetter {}
-#[diagnostic::do_not_recommend]
-impl ::lithia::__private::OwnedHandle for self::lithia_types::TillSetter {
-    type Handle = Self;
-    fn __lithia_owned(self) -> Self {
-        self
-    }
-}
-impl ::lithia::__private::HasNode for self::lithia_types::TillSetter {
-    type Inner = ::lithia::Unsettable<u64>;
-}
-impl ::lithia::__private::HandleId for self::lithia_types::TillSetter {
-    fn __lithia_node_id(&self) -> ::lithia::__private::NodeId {
-        ::lithia::__private::HandleId::__lithia_node_id(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
+::lithia::__private::named_view! {
+    handles self::lithia_types::TillSetter, self::lithia_types::TillSetter__lithia_Nodes,
+    ::lithia::Unsettable < u64 >, "Till", [coins "coins"]
 }
 impl ::lithia::__private::Subtles for self::lithia_types::TillSetter {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
@@ -3106,18 +1355,11 @@ impl ::lithia::__private::Subtles for self::lithia_types::TillSetter {
         __lithia_path.pop();
     }
 }
-impl ::lithia::SubGraphType for self::lithia_types::TillDto {
-    const NAME: &'static str = "Till";
-    const PATH: &'static str = ::core::concat!(
-        ::core::module_path!(), "::", "till@till"
-    );
-    const SUBTLE_NAMES: &'static [&'static str] = &["coins"];
-}
-impl ::lithia::Views for self::lithia_types::TillDto {
-    type Own = self::lithia_types::Till;
-    type Accessor = self::lithia_types::TillAccessor;
-    type Setter = self::lithia_types::TillSetter;
-    type Dto = self::lithia_types::TillDto;
+::lithia::__private::named_view! {
+    shared self::lithia_types::TillDto, "Till", ::core::concat!(::core::module_path!(),
+    "::", "till@till"), ["coins"], self::lithia_types::Till,
+    self::lithia_types::TillAccessor, self::lithia_types::TillSetter,
+    self::lithia_types::TillDto
 }
 impl self::lithia_types::TillFields for self::lithia_types::TillDto {
     type Coins = u32;

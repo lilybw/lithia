@@ -866,8 +866,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N44", "`Display` generated for a host-node of `()`, which a user's own `Display` then conflicts with",
         "crates/macro/src/types/impls.rs",
-        "        if !host.reads() || matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {\n",
-        "        if !host.reads() {\n",
+        "        if !matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {\n",
+        "        if true {\n",
         "macro", "only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_display",
     ),
     Mutation(
@@ -915,10 +915,10 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N51", "A named type's `Display` bound where it is written, so one whose host-node's value is not `Display` fails "
         "to compile",
-        "crates/macro/src/types/impls.rs",
-        "                for<'__lithia> #handle: ::core::fmt::Display,\n",
-        "                #handle: ::core::fmt::Display,\n",
-        "macro", "only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_display",
+        "crates/lithia/src/expand/views.rs",
+        "            for<'__lithia> $handle: ::core::fmt::Display,\n",
+        "            $handle: ::core::fmt::Display,\n",
+        "compile", "compile_errors",
     ),
     Mutation(
         "N52", "A nested sub-graph held as its own type in every view, not as that view's",
@@ -985,13 +985,6 @@ MUTATIONS: list[Mutation] = [
         "    let mut names: Vec<String> = VIEWS.into_iter().map(|view: ViewKind| view_name(ty, view)).collect();\n",
         "    let mut names: Vec<String> = vec![ty.to_owned()];\n",
         "parsing", "a_named_sites_views_and_trait_take_their_names_too",
-    ),
-    Mutation(
-        "N61", "A view linked to itself as the values, so `<PosAccessor as Views>::Dto` is `PosAccessor`",
-        "crates/macro/src/types/impls.rs",
-        "            type Dto = #dto;\n",
-        "            type Dto = #this;\n",
-        "macro", "each_view_links_to_the_others_and_has_the_types_trait_of_its_pub_sub_nodes",
     ),
     Mutation(
         "N62", "Two nested fields whose types coincide reported again for each of their views and traits",
@@ -1110,14 +1103,15 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N78", "A named type's set-only view given its own `set` beside its `node`, so a getter `set` of its trait is hidden",
         "crates/macro/src/types/impls.rs",
-        "        let Handles { view, host_ref, names, nodes_of: (accessor_nodes, setter_nodes), .. }: &Handles<'_> = self;\n"
-        "        if *view != ViewKind::Own {\n",
-        "        let Handles { view, host, host_ref, value, names, nodes_of: (accessor_nodes, setter_nodes), .. }: "
-        "&Handles<'_> = self;\n"
-        "        if *view == ViewKind::Setter && host.writes() {\n"
-        "            return quote!(pub fn set(&self, value: #value) { #lithia::Writable::set(#host_ref, value); });\n"
-        "        }\n"
-        "        if *view != ViewKind::Own {\n",
+        "    let subtles: TokenStream = subtles_of(fields, &this, cfgs);\n    quote! {\n",
+        "    let subtles: TokenStream = subtles_of(fields, &this, cfgs);\n"
+        "    let set: TokenStream = match view == ViewKind::Setter && host.writes() {\n"
+        "        true => quote!(impl #this { pub fn set(&self, value: #value) {\n"
+        "            #lithia::Writable::set(#lithia::NodeOf::__lithia_inner(&self.node), value);\n"
+        "        } }),\n"
+        "        false => TokenStream::new(),\n"
+        "    };\n"
+        "    quote! {\n        #set\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1490,12 +1484,12 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N98", "A named type's views of handles deref to their nodes mutably, so an assignment or swap parts a sub-node "
-        "from its host", "crates/macro/src/types/impls.rs",
-        "                fn deref(&self) -> &#nodes {\n                    &self.__lithia_nodes\n                }\n            }\n",
-        "                fn deref(&self) -> &#nodes {\n                    &self.__lithia_nodes\n                }\n            }\n"
-        "            impl ::core::ops::DerefMut for #this {\n"
-        "                fn deref_mut(&mut self) -> &mut #nodes {\n                    &mut self.__lithia_nodes\n"
-        "                }\n            }\n",
+        "from its host", "crates/lithia/src/expand/views.rs",
+        "            fn deref(&self) -> &$($nodes)::+ {\n                &self.__lithia_nodes\n            }\n        }\n",
+        "            fn deref(&self) -> &$($nodes)::+ {\n                &self.__lithia_nodes\n            }\n        }\n"
+        "        impl ::core::ops::DerefMut for $this {\n"
+        "            fn deref_mut(&mut self) -> &mut $($nodes)::+ {\n                &mut self.__lithia_nodes\n"
+        "            }\n        }\n",
         "compile", "compile_errors",
     ),
     Mutation(

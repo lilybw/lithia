@@ -16,3 +16,4 @@ pub(crate) mod outputs;
 pub(crate) mod site;
 pub(crate) mod sub_graph;
 pub(crate) mod traits;
+pub(crate) mod views;
