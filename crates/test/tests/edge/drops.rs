@@ -234,3 +234,25 @@ async fn a_chain_a_body_made_frees_without_recursion() {
     .await;
     assert!(freed.is_ok(), "live nodes: {} of {made}", lithia::testing::live_nodes().await);
 }
+
+/// A value a node's body captures is dropped when the node is freed (spec §10.3).
+#[lithia::test]
+async fn a_value_a_nodes_body_captures_is_dropped_with_the_node() {
+    let dropped: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let input: SourceNode<u32> = node!(1);
+    let flags: Arc<Flags> = Arc::new(Flags(dropped.clone()));
+    let child: DerivedNode<u32> = node!(|input| {
+        let _held: &Arc<Flags> = &flags;
+        *input.get() + 1
+    });
+    lithia::flush().await;
+    assert_eq!(*child.get(), 2);
+    assert!(!dropped.load(Ordering::SeqCst), "the node still holds its body");
+    drop(flags);
+    assert!(!dropped.load(Ordering::SeqCst), "the node's body holds the last reference");
+    lithia::dispose(&child);
+    drop(child);
+    lithia::testing::live_nodes().await;
+    until(|| dropped.load(Ordering::SeqCst)).await;
+    drop(input);
+}
