@@ -20,10 +20,10 @@ use crate::engine::graph::scope;
 use crate::engine::graph::scope::{Scope, ScopeToken};
 use crate::engine::protocol::batch::{self, Batch, Deferred};
 use crate::engine::sync::MutexGuard;
-use crate::{Dispose, Ghosted, JoinHandle, Reflow, engine::lifetime::dispose as disposal, engine::protocol};
+use crate::{Dispose, DisposedError, JoinHandle, Reflow, engine::lifetime::dispose as disposal, engine::protocol};
 
 /// Delivers the pending batch, then waits until every run in the caller's scope has ended or suspended.
-/// `lithia::flush().await;` never waits for async results; tests use `lithia::test::settled`.
+/// `lithia::flush().await;` never waits for async results; tests use `lithia::testing::settled`.
 pub async fn flush() {
     let pending: Option<(Batch, Target)> = protocol::deliver::take_pending();
     let (scope, epochs): (Option<Arc<Scope>>, Epochs) = match pending {
@@ -53,21 +53,21 @@ pub fn reflow<N: Reflow>(node: &N) {
     }
 }
 
-/// Like `reflow`, but returns `Err(Ghosted)` instead of panicking on a ghost.
-/// `assert_eq!(lithia::try_reflow(&disposed), Err(lithia::Ghosted));`
+/// Like `reflow`, but returns `Err(DisposedError)` instead of panicking on a ghost.
+/// `assert_eq!(lithia::try_reflow(&disposed), Err(lithia::DisposedError));`
 #[track_caller]
-pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), Ghosted> {
+pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError> {
     context::assert_not_in_closure("lithia::reflow");
     let handle: NodeHandle = node.__lithia_reflow_node();
     let header: &Header = handle.0.header();
     if context::suppressed(header.id) {
         // A cut writer's rerun: it reflowed this node already in the epoch it was cut in.
-        return if header.is_ghost() { Err(Ghosted) } else { Ok(()) };
+        return if header.is_ghost() { Err(DisposedError) } else { Ok(()) };
     }
     let stamp: Stamp = {
         let _write: MutexGuard<'_, ()> = header.write.lock();
         if header.is_ghost() {
-            return Err(Ghosted);
+            return Err(DisposedError);
         }
         let stamp: Stamp = ids::stamp();
         debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
@@ -103,9 +103,13 @@ pub fn eq<K: PartialEq>(old: &K, new: &K) -> bool {
 }
 
 /// Spawns a task that roots its own scope and whose polls form batches; it starts with an empty writer set.
-/// `lithia::spawn(async move { count.set(1); });`
-pub fn spawn<F: Future<Output = ()> + Send + 'static>(fut: F) -> JoinHandle<()> {
-    JoinHandle::new(tokio::spawn(task::scoped(fut)))
+/// `let total: u64 = lithia::spawn(async move { count.set(1); sum().await }).await?;`
+pub fn spawn<F>(fut: F) -> JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    JoinHandle::new(tokio::spawn(task::scope(fut)))
 }
 
 /// Runs blocking work on the runtime's blocking pool in the caller's scope; from a body, its writes count as the run's.

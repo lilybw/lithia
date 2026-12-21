@@ -11,7 +11,7 @@ use crate::common::bump;
 async fn case_am_a_stored_child_outlives_the_rerun() {
     let other: SourceNode<u32> = node!(0);
     let runs: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let tick: SourceNode<u32> = node!(0);
     let slot: SourceNode<Option<DerivedNode<()>>> = node!(None);
     let maker: DerivedNode<()> = node!(|tick| {
@@ -23,15 +23,15 @@ async fn case_am_a_stored_child_outlives_the_rerun() {
         }
     });
     lithia::flush().await;
-    assert_eq!((*runs.get(), lithia::test::live_nodes().await), (1, base + 4));
+    assert_eq!((*runs.get(), lithia::testing::live_nodes().await), (1, base + 4));
     tick.set(1); // the rerun releases the child; the slot still holds it
     lithia::flush().await;
     other.set(1);
     lithia::flush().await;
-    assert_eq!((*runs.get(), lithia::test::live_nodes().await), (2, base + 4));
+    assert_eq!((*runs.get(), lithia::testing::live_nodes().await), (2, base + 4));
     slot.set(None);
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base + 3);
+    assert_eq!(lithia::testing::live_nodes().await, base + 3);
     drop((tick, slot, maker));
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }

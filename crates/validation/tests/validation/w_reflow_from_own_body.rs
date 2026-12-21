@@ -10,7 +10,7 @@ use lithia::{DerivedNode, SourceNode, node};
 
 #[lithia::test]
 async fn case_w_reflow_from_its_own_body() {
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let me: SourceNode<Option<DerivedNode<u32>>> = node!(None);
     let tick: SourceNode<u32> = node!(0, { no_equals });
     // Counted outside lithia: a node the body wrote could not show a rerun that leaves its writes alone.
@@ -38,5 +38,5 @@ async fn case_w_reflow_from_its_own_body() {
     me.set(None);
     lithia::flush().await;
     drop((me, tick, node, _child));
-    assert_eq!(lithia::test::live_nodes().await, base); // nothing holds itself
+    assert_eq!(lithia::testing::live_nodes().await, base); // nothing holds itself
 }

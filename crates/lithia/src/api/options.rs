@@ -85,7 +85,7 @@ policy! {
     /// (spec §10.5). `node!(0, { disposed: MASK })`
     mod disposed;
     /// What a disposed node shows; one of the constants beside it.
-    struct Disposal(Ghost) default FAIL;
+    struct Disposed(Ghost) default FAIL;
     /// `get` panics, children see a failed parent, and the value is dropped at disposal. The default.
     const FAIL = Fail;
     /// `get` returns the last value, and children see a ready parent, frozen.
@@ -165,7 +165,7 @@ impl<K: 'static> Equals<K> {
 pub struct Shape {
     pub(crate) batches: batches::Batches,
     pub(crate) resilience: resilience::Resilience,
-    pub(crate) disposed: disposed::Disposal,
+    pub(crate) disposed: disposed::Disposed,
 }
 
 impl Shape {
@@ -187,7 +187,7 @@ impl Shape {
     }
 
     /// Sets the `disposed` option.
-    pub fn disposed(mut self, disposed: disposed::Disposal) -> Self {
+    pub fn disposed(mut self, disposed: disposed::Disposed) -> Self {
         self.disposed = disposed;
         self
     }

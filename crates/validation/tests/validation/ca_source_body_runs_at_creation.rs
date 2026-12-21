@@ -27,7 +27,7 @@ async fn case_ca_a_source_body_runs_at_creation() {
     assert_eq!(*later.x.get(), 1);
     assert!(later.x.node.state().get() == State::Pending);
     GATE.notify_one();
-    lithia::test::settled(&later.x).await;
+    lithia::testing::settled(&later.x).await;
     assert_eq!(*later.x.get(), 2);
     assert!(later.x.node.state().get() == State::Ready);
 }

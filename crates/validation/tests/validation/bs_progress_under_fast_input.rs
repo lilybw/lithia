@@ -24,6 +24,6 @@ async fn case_bs_progress_under_fast_input() {
     }
     published.dedup();
     assert!(published.len() > 2, "{published:?}"); // a replacement run finishes before it is replaced
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     assert_eq!(*slow.get(), 40);
 }

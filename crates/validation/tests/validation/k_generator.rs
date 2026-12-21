@@ -22,11 +22,11 @@ async fn case_k_generator() {
             v
         });
     });
-    lithia::test::settled(&tick).await; // waits for the generator to end
+    lithia::testing::settled(&tick).await; // waits for the generator to end
     assert_eq!(*tick.get(), 3);
     assert_eq!(seen.get().last(), Some(&3)); // a slow child may skip items, but the last one always lands
 
     count_to.set(2);
-    lithia::test::settled(&tick).await;
+    lithia::testing::settled(&tick).await;
     assert_eq!(*tick.get(), 2); // the rerun replaced the generator
 }

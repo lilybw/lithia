@@ -30,8 +30,8 @@ async fn case_ai_under_a_plain_tokio_runtime() {
         println!("Value is: {}", parent.get());
         printed.update(bump);
     });
-    lithia::test::settled(&parent).await;
+    lithia::testing::settled(&parent).await;
     parent.set(6);
-    lithia::test::settled(&parent).await;
+    lithia::testing::settled(&parent).await;
     assert_eq!(*printed.get(), 2);
 }

@@ -16,6 +16,6 @@ async fn case_bl_captures_by_reference() {
     let _block: SourceNode<()> = node!(async move {
         let _ = tx.send(offset); // runs once, so it owns what it moved in and can consume it
     });
-    lithia::test::settled(&n).await;
+    lithia::testing::settled(&n).await;
     assert_eq!((*sync_body.get(), *async_body.get(), rx.await.unwrap()), (11, 11, 10));
 }

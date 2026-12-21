@@ -10,7 +10,7 @@ async fn case_bf_new_parents_make_a_new_node() {
     let a: SourceNode<u32> = node!(1);
     let b: SourceNode<u32> = node!(10);
     let use_a: SourceNode<bool> = node!(true);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let made: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_a| {
         let dep: SourceNode<u32> = if *use_a.get() { a.clone() } else { b.clone() };
         Some(node!(|dep| *dep.get(), { key: 0u8 }))
@@ -27,5 +27,5 @@ async fn case_bf_new_parents_make_a_new_node() {
     lithia::flush().await;
     assert_eq!((*first.get(), *current().get()), (2, 10));
     drop(first);
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
 }

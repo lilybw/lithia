@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use lithia::{
-    Accessor, Changes, DerivedNode, ErrorReader, Failure, Generated, Ghosted, Rejected, Site, SourceNode, State,
+    Accessor, Changes, DerivedNode, DisposedError, ErrorReader, Failure, Generated, SetError, Site, SourceNode, State,
     StateReader, node,
 };
 
@@ -96,26 +96,26 @@ async fn a_sub_graphs_node_has_everything_about_its_host_node() {
     assert_eq!((rect.node.site().name, rect.node.site().path), named(&rect));
     // A ghost's: `try_` forms hand the value or the error back.
     lithia::dispose(&source);
-    assert_eq!(source.node.try_set(3), Err(Rejected(3)));
-    assert_eq!(source.node.try_update(|v: &u32| *v), Err(Ghosted));
+    assert_eq!(source.node.try_set(3), Err(SetError(3)));
+    assert_eq!(source.node.try_update(|v: &u32| *v), Err(DisposedError));
 }
 
 #[lithia::test]
 async fn a_node_scopes_in_place_and_a_plain_handle_keeps_its_own_methods_beside_its_nodes() {
     let n: SourceNode<u32> = node!(1);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     // A sub-graph's host-node scoped by its `node`: it lives by its handles alone, its sub-nodes with it.
     let split = node!(|n| (low) { emit { low: *n.get() } });
-    split.node.scoped();
+    split.node.scope();
     lithia::flush().await;
     assert_eq!(*split.low.get(), 1);
     drop(split);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
     // A plain derived node's `node` scopes it as `scoped()` does, borrowing the handle.
     let doubled: DerivedNode<u32> = node!(|n| *n.get() * 2);
-    doubled.node.scoped();
+    doubled.node.scope();
     drop(doubled);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
     // A plain node's handle has its node's methods as its own too.
     let count: SourceNode<u32> = node!(3);
     count.node.update(|v: &u32| v + 1);
@@ -222,10 +222,10 @@ async fn the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success()
     let _errors: DerivedNode<()> = node!(|cell.node.error()| {
         errors.fetch_add(1, Ordering::SeqCst);
     });
-    lithia::test::settled(&cell).await;
+    lithia::testing::settled(&cell).await;
     let base: [u32; 2] = [count(&states), count(&errors)];
     n.set(1);
-    lithia::test::settled(&cell).await;
+    lithia::testing::settled(&cell).await;
     assert_eq!((*cell.node.state().get(), cell.node.error().get().is_some()), (State::Failed, true));
     assert_eq!([count(&states), count(&errors)], [base[0] + 1, base[1] + 1]);
     // The rerun suspends: `Pending`, its error still held, so the error's reader does not rerun.
@@ -238,7 +238,7 @@ async fn the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success()
     assert_eq!([count(&states), count(&errors)], [base[0] + 2, base[1] + 1]);
     // Its success clears the error, with its state.
     gate.notify_one();
-    lithia::test::settled(&cell).await;
+    lithia::testing::settled(&cell).await;
     lithia_test::until(|| *seen.get() == (State::Ready, false)).await;
     assert_eq!((*cell.get(), [count(&states), count(&errors)]), (2, [base[0] + 3, base[1] + 2]));
 }
@@ -266,7 +266,7 @@ async fn an_equal_item_and_a_write_are_successes_that_clear_the_error() {
     assert_eq!(count(&children), 1, "the equal item reran no reader of the value");
     // An async source block that panics fails its node; a write is a success, which clears its error.
     let fed: SourceNode<u32> = node!(async { panic!("the feed broke") }, { init: 3 });
-    lithia::test::settled(&fed).await;
+    lithia::testing::settled(&fed).await;
     assert_eq!((*fed.node.state().get(), fed.node.error().get().is_some()), (State::Failed, true));
     fed.set(4);
     lithia::flush().await;
@@ -278,7 +278,7 @@ async fn a_writes_change_of_state_shows_once_delivered_and_its_value_at_once() {
     // Tolerated for now (spec §14): the state and the error read what the children were last told, the value what
     // was written, so within the batch that writes it a failed source reads its new value and its old state.
     let fed: SourceNode<u32> = node!(async { panic!("the feed broke") }, { init: 3 });
-    lithia::test::settled(&fed).await;
+    lithia::testing::settled(&fed).await;
     fed.set(4);
     assert_eq!((*fed.node.get(), *fed.node.state().get(), fed.node.error().get().is_some()), (4, State::Failed, true));
     lithia::flush().await;

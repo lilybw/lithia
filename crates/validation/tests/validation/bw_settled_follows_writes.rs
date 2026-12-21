@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case BW: `lithia::test::settled` follows the subtree's writes (spec §11.3).
+//! Case BW: `lithia::testing::settled` follows the subtree's writes (spec §11.3).
 
 use std::time::Duration;
 
@@ -17,8 +17,8 @@ async fn case_bw_settled_follows_writes() {
         tokio::time::sleep(Duration::from_millis(30)).await;
         value
     });
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     input.set(5);
-    lithia::test::settled(&input).await; // `slow` is downstream of a node the writer writes
+    lithia::testing::settled(&input).await; // `slow` is downstream of a node the writer writes
     assert_eq!(*slow.get(), 5);
 }

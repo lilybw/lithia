@@ -193,8 +193,15 @@ impl FanIn {
         for task in tasks {
             task.await.unwrap();
         }
-        lithia::test::settled(&self.join).await;
-        assert_eq!(*self.join.get(), self.parents.len() as u64 * writes);
+        // Waits for the join's last value on its stream: the engine measured is built without lithia's test support.
+        let total: u64 = self.parents.len() as u64 * writes;
+        let mut values: lithia::Changes<u64> = self.join.changes();
+        while let Some(value) = values.next().await {
+            if *value == total {
+                break;
+            }
+        }
+        assert_eq!(*self.join.get(), total);
     }
 }
 

@@ -16,21 +16,44 @@ use crate::api::handle::changes::Changes;
 use crate::api::handle::{NodeHandle, Part, Readable};
 use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::lifetime::handles::{HandleCount, drop_ref, new_ref, record_field, take_moved};
-use crate::{Failure, Ghosted, Ref, State};
+use crate::engine::lifetime::handles::{HandleCount, anchor_outside, drop_ref, new_ref, record_field, take_moved};
+use crate::{DisposedError, Failure, Ref, State};
 
 /// What a reader holds: its node, the output its handle named, and how it counts, as an `Accessor` does (spec §10.1).
 struct Watch {
     handle: NodeHandle,
     internal: HandleCount,
+    /// Whether it counts towards its node's life yet: one taken outside a capture counts once it is kept (spec §3.4).
+    // The reader's own state: two threads keeping one reader at once count it once, whichever does.
+    #[allow(clippy::disallowed_types)]
+    counted: std::sync::atomic::AtomicBool,
 }
 
 impl Watch {
     /// A reader of `part` of `handle`'s node, counted as a new handle is.
+    #[allow(clippy::disallowed_types)]
     fn new(handle: &NodeHandle, part: Part) -> Watch {
         let handle: NodeHandle = NodeHandle(handle.0.clone(), handle.1, part);
         let internal: bool = new_ref(&handle, false);
-        Watch { handle, internal: HandleCount::new(internal) }
+        Watch { handle, internal: HandleCount::new(internal), counted: std::sync::atomic::AtomicBool::new(true) }
+    }
+
+    /// A reader of `part` of `handle`'s node that counts once kept, so a read at once counts nothing; in a body's
+    /// capture session it is a capture, counted at once.
+    #[allow(clippy::disallowed_types)]
+    fn lazy(handle: NodeHandle, part: Part) -> Watch {
+        let handle: NodeHandle = NodeHandle(handle.0, handle.1, part);
+        let counted: bool = crate::expand::capture::active();
+        let internal: bool = counted && new_ref(&handle, false);
+        Watch { handle, internal: HandleCount::new(internal), counted: std::sync::atomic::AtomicBool::new(counted) }
+    }
+
+    /// Counts the reader as the outside handle it was taken as, if it does not count yet: once it is polled or a
+    /// body takes it over.
+    fn keep(&self) {
+        if !self.counted.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            anchor_outside(&self.handle, false);
+        }
     }
 
     /// Whether it anchors its node: a reader reads, so it anchors only a node with a body, as an `Accessor` does.
@@ -55,8 +78,10 @@ impl Clone for Watch {
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        let anchoring: bool = self.anchoring();
-        drop_ref(&self.handle, &self.internal, anchoring);
+        if self.counted.load(std::sync::atomic::Ordering::Relaxed) {
+            let anchoring: bool = self.anchoring();
+            drop_ref(&self.handle, &self.internal, anchoring);
+        }
     }
 }
 
@@ -94,9 +119,9 @@ macro_rules! reader {
         }
 
         impl $ty {
-            /// A reader of `handle`'s node, counted as a new handle is.
-            pub(crate) fn of(handle: &NodeHandle) -> $ty {
-                $ty { watch: Watch::new(handle, $part), stream: None }
+            /// A reader of `handle`'s node, which counts as a new handle does once it is kept (spec §3.4).
+            pub(crate) fn of(handle: NodeHandle) -> $ty {
+                $ty { watch: Watch::lazy(handle, $part), stream: None }
             }
 
             /// The one its children were last told, current once they are released; an output's is its host-node's
@@ -124,6 +149,7 @@ macro_rules! reader {
             /// Flags the reader a `move` body is about to take as internal.
             #[doc(hidden)]
             pub fn __lithia_move(&self) {
+                self.watch.keep();
                 take_moved(&self.watch.handle, &self.watch.internal, false, self.watch.anchoring());
             }
 
@@ -161,7 +187,7 @@ macro_rules! reader {
             fn get(&self) -> Ref<$value> {
                 $read(&self.watch.handle)
             }
-            fn try_get(&self) -> Result<Ref<$value>, Ghosted> {
+            fn try_get(&self) -> Result<Ref<$value>, DisposedError> {
                 Ok($read(&self.watch.handle))
             }
             fn changes(&self) -> Changes<$value> {
@@ -181,6 +207,7 @@ macro_rules! reader {
 
             fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Ref<$value>>> {
                 let this: &mut $ty = self.get_mut();
+                this.watch.keep();
                 let stream: &mut Changes<$value> =
                     this.stream.get_or_insert_with(|| Changes::told(&this.watch.handle, $read));
                 Pin::new(stream).poll_next(cx)
@@ -194,7 +221,7 @@ macro_rules! reader {
             }
         }
 
-        impl crate::expand::keyed::HandleId for $ty {
+        impl crate::api::handle::Identified for $ty {
             fn __lithia_node_id(&self) -> NodeId {
                 self.watch.id()
             }
@@ -230,5 +257,65 @@ impl fmt::Debug for ErrorReader {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let error: Option<String> = self.watch.handle.error().map(|failure: Arc<Failure>| failure.to_string());
         f.debug_struct("ErrorReader").field("id", &self.id()).field("error", &error).finish()
+    }
+}
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use std::sync::atomic::Ordering;
+
+    use crate::api::handle::{DerivedNode, Observable, SourceNode};
+    use crate::api::options::{Options, Shape};
+    use crate::api::site::{Site, SiteCounter};
+    use crate::engine::graph::header::Header;
+    use crate::expand::capture::Captured;
+    use crate::expand::create::{derived, node_ref, source};
+    use crate::expand::options::Implicit;
+    use crate::{State, StateReader};
+
+    fn here() -> &'static str {
+        "tests"
+    }
+
+    static HELD: SiteCounter = SiteCounter::new();
+    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", "", "", &HELD);
+
+    fn anchors(header: &Header) -> usize {
+        header.lifetime.anchors.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn a_reader_read_at_once_counts_nothing_and_one_kept_counts_as_an_outside_handle() {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        runtime.block_on(async {
+            let input: SourceNode<u32> = source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None);
+            let node: DerivedNode<u32> = derived(
+                &SITE,
+                &[node_ref(&input)],
+                &Captured::default(),
+                0,
+                || 1,
+                Options::new(Shape::new()),
+                |_: Implicit<u32>| None,
+            );
+            crate::api::free::flush().await;
+            let header: &Header = node.node.header();
+            let before: usize = anchors(header);
+            // `node.state().get()` takes no count, and its drop gives none back.
+            assert_eq!(node.node.state().get(), State::Ready);
+            assert_eq!(node.state().get(), State::Ready);
+            assert!(node.node.error().get().is_none());
+            assert_eq!(anchors(header), before, "a reader read at once counted");
+            let mut kept: StateReader = node.node.state();
+            assert_eq!(anchors(header), before, "a reader counted before it was kept");
+            // Polled, it counts as the outside handle it was taken as, and its drop takes the count back.
+            assert_eq!(kept.next().await.as_deref(), Some(&State::Ready));
+            assert_eq!(anchors(header), before + 1, "a polled reader counts");
+            let clone: StateReader = node.node.state().clone();
+            assert_eq!(anchors(header), before + 2, "a clone counts at once");
+            drop((kept, clone));
+            assert_eq!(anchors(header), before);
+        });
     }
 }

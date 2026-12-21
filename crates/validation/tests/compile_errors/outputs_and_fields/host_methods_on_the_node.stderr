@@ -68,6 +68,12 @@ error[E0599]: no method named `id` found for struct `SubGraph<SourceNode<()>, __
 12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtles());
    |                   ^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
    |
+  ::: $WORKSPACE/crates/lithia/src/api/handle/mod.rs
+   |
+   |     fn id(&self) -> NodeId {
+   |        -- the method is available for `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` here
+   |
+   = help: items from traits can only be used if the trait is in scope
 help: one of the expressions' fields has a method of the same name
    |
 12 |     let _ = (rect.node.id(), rect.host(), rect.site(), rect.subtles());
@@ -78,6 +84,10 @@ help: some of the expressions' fields have a method of the same name
    |                   ++
 12 |     let _ = (rect.w.id(), rect.host(), rect.site(), rect.subtles());
    |                   ++
+help: trait `Identified` which provides `id` is implemented but not in scope; perhaps you want to import it
+   |
+ 6 + use lithia::Identified;
+   |
 
 error[E0599]: no method named `host` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
   --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:30
@@ -91,6 +101,12 @@ error[E0599]: no method named `site` found for struct `SubGraph<SourceNode<()>, 
 12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtles());
    |                                           ^^^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
    |
+  ::: $WORKSPACE/crates/lithia/src/api/handle/mod.rs
+   |
+   |     fn site(&self) -> &'static Site;
+   |        ---- the method is available for `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` here
+   |
+   = help: items from traits can only be used if the trait is in scope
 help: one of the expressions' fields has a method of the same name
    |
 12 |     let _ = (rect.id(), rect.host(), rect.node.site(), rect.subtles());
@@ -101,6 +117,10 @@ help: some of the expressions' fields have a method of the same name
    |                                           +++++++
 12 |     let _ = (rect.id(), rect.host(), rect.w.node.site(), rect.subtles());
    |                                           +++++++
+help: trait `Observable` which provides `site` is implemented but not in scope; perhaps you want to import it
+   |
+ 6 + use lithia::Observable;
+   |
 
 error[E0599]: no method named `subtles` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
   --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:56

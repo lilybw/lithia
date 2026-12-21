@@ -13,6 +13,7 @@ use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::scope::{self, ScopeToken};
+#[cfg(feature = "test-util")]
 use crate::engine::run::control::RunControl;
 
 /// A function deferred until an epoch settles.
@@ -88,14 +89,16 @@ impl Drop for ClosureCreations {
 pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodeSet) {
     let write: (WeakNodeRef, NodeId, Stamp, SubNodeSet) = (Arc::downgrade(node), node.header().id, stamp, sub_nodes);
     let detached: Option<Batch> = context::with_here(|here: Here<'_>| {
+        #[cfg(feature = "test-util")]
         note_written(here, node);
         record_in(here.frame, |batch: &mut Batch| batch.writes.push(write))
     });
     deliver_detached(detached);
 }
 
-/// Notes, on the running node, a node it writes without an edge, so `lithia::test::settled`
+/// Notes, on the running node, a node it writes without an edge, so `lithia::testing::settled`
 /// follows the write (spec §11.3).
+#[cfg(feature = "test-util")]
 fn note_written(here: Here<'_>, node: &NodeRef) {
     let Some(writer) = here.run().and_then(|run: &Arc<RunControl>| run.node.upgrade()) else {
         return;
@@ -119,6 +122,7 @@ pub(crate) fn record_refresh(node: &NodeRef) {
 /// Records a reflow in the current batch, or delivers it at once.
 pub(crate) fn record_reflow(node: &NodeRef, stamp: Stamp) {
     let detached: Option<Batch> = context::with_here(|here: Here<'_>| {
+        #[cfg(feature = "test-util")]
         note_written(here, node);
         record_in(here.frame, |batch: &mut Batch| batch.reflows.push((Arc::downgrade(node), node.header().id, stamp)))
     });

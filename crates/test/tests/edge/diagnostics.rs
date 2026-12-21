@@ -30,7 +30,7 @@ async fn a_site_records_where_the_node_was_created() {
     assert!(site.file.ends_with("diagnostics.rs"), "{}", site.file);
     assert_eq!(site.line, line);
     assert!(site.module.ends_with("diagnostics"), "{}", site.module);
-    assert!((site.function)().contains("a_site_records_where_the_node_was_created"), "{}", (site.function)());
+    assert!(site.function().contains("a_site_records_where_the_node_was_created"), "{}", site.function());
     // Its name and node path are where it stands in its file: the item and the binding.
     assert_eq!(site.name, "ASiteRecordsWhereTheNodeWasCreatedFailing");
     assert_eq!(site.path, format!("{}::a_site_records_where_the_node_was_created@failing", site.module));
@@ -345,7 +345,7 @@ async fn superseded_runs_and_falls_of_support_report_at_trace() {
     input.set(1);
     lithia::flush().await;
     input.set(2); // supersedes the run still sleeping on 1
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     assert_eq!(*slow.get(), 2);
     let event: Captured = find(Level::TRACE, &["run superseded or aborted", &line], Duration::from_secs(2))
         .await
@@ -363,7 +363,7 @@ async fn superseded_runs_and_falls_of_support_report_at_trace() {
     lithia::flush().await;
     let before: usize = events().lock().unwrap().len();
     drop(hub); // the last anchor goes: the hub's support falls, and each watcher's with it
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let falls: Vec<usize> = events().lock().unwrap()[before..]
         .iter()
         .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: falls"))
@@ -479,7 +479,7 @@ async fn a_memo_whose_last_reader_was_a_finished_block_warns_that_nothing_reads_
         let _ = done.send(*held.get());
     });
     let _ = finished.await.unwrap();
-    lithia::test::settled(&block).await;
+    lithia::testing::settled(&block).await;
     assert!(find(Level::WARN, &[UNREAD, &line], Duration::from_secs(2)).await.is_some());
     drop((block, input));
 }
@@ -500,7 +500,7 @@ async fn a_block_polled_twice_or_yielding_was_under_way_and_never_warns_when_fre
     });
     tokio::time::sleep(Duration::from_millis(40)).await;
     drop((twice, yielding));
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     assert!(find(Level::WARN, &["freed before its first run", &line], Duration::from_millis(100)).await.is_none());
     assert!(find(Level::WARN, &["freed before its first run", &yield_line], Duration::from_millis(50)).await.is_none());
 }

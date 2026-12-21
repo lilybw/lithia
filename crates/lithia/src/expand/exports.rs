@@ -11,7 +11,6 @@ pub use crate::api::options::{Options, Shape};
 pub use crate::api::site::SiteCounter;
 pub use crate::api::sub_graph::subtles::{SubtleHandle, SubtleRole, SubtleVisitor, Subtles};
 pub use crate::api::sub_graph::{SubNodes, SubViews, View};
-pub use crate::api::task::TaskFuture;
 pub use crate::engine::graph::NODE_ALLOCATIONS;
 pub use crate::engine::graph::ids::NodeId;
 pub use crate::engine::graph::keyed::{Inputs, Probe};

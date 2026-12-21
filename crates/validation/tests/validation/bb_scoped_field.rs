@@ -28,7 +28,7 @@ impl Widget {
 async fn case_bb_a_scoped_field() {
     let count: SourceNode<u32> = node!(0);
     let runs: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let widget: Widget = Widget::new(&count, &runs);
     lithia::flush().await;
     count.set(1);
@@ -37,7 +37,7 @@ async fn case_bb_a_scoped_field() {
     drop(widget); // stops the effect
     count.set(2);
     lithia::flush().await;
-    assert_eq!((*runs.get(), lithia::test::live_nodes().await), (2, base));
+    assert_eq!((*runs.get(), lithia::testing::live_nodes().await), (2, base));
     let widget: Widget = Widget::new(&count, &runs);
     lithia::flush().await;
     let kept: DerivedNode<()> = widget.watch.clone();
@@ -47,5 +47,5 @@ async fn case_bb_a_scoped_field() {
     assert_eq!(*runs.get(), 4); // the clone keeps it running
     assert!(kept.node.state().get() == State::Ready, "no ghost");
     drop(kept);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }

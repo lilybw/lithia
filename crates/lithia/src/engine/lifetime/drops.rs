@@ -20,12 +20,14 @@ crate::engine::sync::thread_local! {
         const { RefCell::new(Bag { depth: 0, parcels: smallvec::SmallVec::new_const(), dropping: false }) };
 }
 
-/// Payload drops gathered and not yet run, on any thread.
+/// Payload drops gathered and not yet run, on any thread, which only `lithia::testing::live_nodes` reads.
+#[cfg(feature = "test-util")]
 #[allow(clippy::disallowed_types)] // counts for test support only
 static QUEUED: crate::engine::sync::Padded<std::sync::atomic::AtomicUsize> =
     crate::engine::sync::Padded(std::sync::atomic::AtomicUsize::new(0));
 
 /// Number of payload drops gathered and not yet run.
+#[cfg(feature = "test-util")]
 pub(crate) fn queued() -> usize {
     QUEUED.load(std::sync::atomic::Ordering::SeqCst)
 }
@@ -102,6 +104,7 @@ pub(crate) fn drop_later_taking<T: Send + 'static>(payload: T, runtime: Option<H
 
 /// Puts `payload` in this thread's parcel for the runtime `id`, which `handle` gives if there is none yet.
 fn defer<F: FnOnce() -> Option<Handle>>(payload: Payload, id: Option<tokio::runtime::Id>, handle: F) {
+    #[cfg(feature = "test-util")]
     QUEUED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let mut loose: Option<Payload> = Some(payload);
     let mut handle: Option<F> = Some(handle);
@@ -204,8 +207,11 @@ impl Parcel {
         for payload in self.payloads {
             // Outside any run's batch: a `Drop` that writes nodes is detached work (spec §7.4).
             crate::engine::context::unframed(|| run_drop(Some(payload)));
-            let before: usize = QUEUED.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-            debug_assert!(before > 0, "lithia: more deferred drops ran than were gathered");
+            #[cfg(feature = "test-util")]
+            {
+                let before: usize = QUEUED.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                debug_assert!(before > 0, "lithia: more deferred drops ran than were gathered");
+            }
         }
     }
 }

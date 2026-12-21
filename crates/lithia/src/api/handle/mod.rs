@@ -11,13 +11,13 @@ pub(crate) mod reference;
 use std::fmt;
 
 use crate::api::handle::changes::Changes;
-use crate::api::handle::node_of::{HasNode, Leaf, NodeOf};
-use crate::engine::graph::header::Kind;
+use crate::api::handle::node_of::{HasNode, Leaf, LeafKind, NodeOf};
+use crate::api::handle::readers::{ErrorReader, StateReader};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
 use crate::engine::graph::place::Place;
 use crate::engine::lifetime::handles::{HandleCount, drop_ref, new_ref, record_field, take_moved};
-use crate::{Ghosted, NodeValue, Ref, Rejected};
+use crate::{DisposedError, NodeValue, Ref, SetError, Site};
 
 /// Type-erased reference to a node, used by `node!` and the free functions: the node, the output named, and what
 /// a dependency on it reads.
@@ -49,18 +49,18 @@ pub(crate) mod sealed {
 /// Read access, required of every dependency; implemented by the nodes, `Accessor`, and a node's state and error readers.
 /// `fn show(n: &impl Readable<Value = u32>) { println!("{}", n.get()); }`
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` cannot be read, so it cannot be a dependency",
+    message = "`{Self}` cannot be read: it is not `Readable`",
     label = "not `Readable`",
-    note = "dependencies are nodes, `Accessor`s and a node's `node.state()` or `node.error()`; a `Setter` is \
-            write-only, and being notified of changes would read it"
+    note = "a dependency must be `Readable`: nodes, `Accessor`s and a node's `node.state()` or `node.error()` are; a \
+            `Setter` is write-only, and being notified of changes would read it"
 )]
 pub trait Readable: sealed::Sealed + Send + Sync {
     /// The node's value type.
     type Value: NodeValue;
     /// Current value. Panics if the node is a ghost under `disposed: FAIL`.
     fn get(&self) -> Ref<Self::Value>;
-    /// Current value, or `Err(Ghosted)` where the node's `disposed` option would make `get` panic.
-    fn try_get(&self) -> Result<Ref<Self::Value>, Ghosted>;
+    /// Current value, or `Err(DisposedError)` where the node's `disposed` option would make `get` panic.
+    fn try_get(&self) -> Result<Ref<Self::Value>, DisposedError>;
     /// Stream of this node's values from now on; like `tokio::sync::watch`, it may skip values.
     fn changes(&self) -> Changes<Self::Value>;
     /// Calls `f` with the current value, borrowed, taking no reference; `f` may not write nodes. Panics like `get`.
@@ -76,6 +76,11 @@ pub trait Readable: sealed::Sealed + Send + Sync {
     fn __lithia_node(&self) -> NodeHandle;
     #[doc(hidden)]
     fn __lithia_move_dep(&self, read_only: bool);
+    /// Where the node was created, read without cloning a handle where the type can.
+    #[doc(hidden)]
+    fn __lithia_site(&self) -> &'static Site {
+        self.__lithia_node().0.header().site
+    }
 }
 
 impl<T: Readable + ?Sized> sealed::Sealed for &T {}
@@ -89,7 +94,7 @@ impl<T: Readable + ?Sized> Readable for &T {
     fn get(&self) -> Ref<T::Value> {
         (**self).get()
     }
-    fn try_get(&self) -> Result<Ref<T::Value>, Ghosted> {
+    fn try_get(&self) -> Result<Ref<T::Value>, DisposedError> {
         (**self).try_get()
     }
     fn changes(&self) -> Changes<T::Value> {
@@ -100,6 +105,47 @@ impl<T: Readable + ?Sized> Readable for &T {
     }
     /// A body that moves a reference moves no handle: the one it points to stays outside, an anchor.
     fn __lithia_move_dep(&self, _read_only: bool) {}
+    fn __lithia_site(&self) -> &'static Site {
+        (**self).__lithia_site()
+    }
+}
+
+/// The node's identity, through any handle, view, reader or sub-graph of it (spec §3.3, §5.1).
+/// `fn same<A: Identified, B: Identified>(a: &A, b: &B) -> bool { a.id() == b.id() }`
+pub trait Identified {
+    /// The node's identity, the same through every handle and view of it; an output has its own.
+    fn id(&self) -> NodeId {
+        self.__lithia_node_id()
+    }
+    #[doc(hidden)]
+    fn __lithia_node_id(&self) -> NodeId;
+}
+
+/// A readable node's state, error and site, for code generic over handles; implemented by every `Readable` (spec §3.4).
+/// `fn failed(n: &impl Observable) -> bool { n.state().get() == State::Failed }`
+pub trait Observable: Readable {
+    /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
+    #[must_use = "a reader does nothing unless it is read, depended on or polled"]
+    fn state(&self) -> StateReader;
+    /// The node's error, its latest failure until its next success, as a reader as `state()` gives.
+    #[must_use = "a reader does nothing unless it is read, depended on or polled"]
+    fn error(&self) -> ErrorReader;
+    /// Where the node was created, with its name and node path; an output's is its host-node's (spec §4.3).
+    fn site(&self) -> &'static Site;
+}
+
+impl<T: Readable + ?Sized> Observable for T {
+    fn state(&self) -> StateReader {
+        StateReader::of(self.__lithia_node())
+    }
+
+    fn error(&self) -> ErrorReader {
+        ErrorReader::of(self.__lithia_node())
+    }
+
+    fn site(&self) -> &'static Site {
+        self.__lithia_site()
+    }
 }
 
 /// Write access; implemented by `SourceNode` and `Setter`.
@@ -109,8 +155,8 @@ pub trait Writable: sealed::Sealed + Send + Sync {
     type Value: NodeValue;
     /// Replaces the value; every read sees it immediately. Panics on a ghost.
     fn set(&self, value: Self::Value);
-    /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
-    fn try_set(&self, value: Self::Value) -> Result<(), Rejected<Self::Value>>;
+    /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
+    fn try_set(&self, value: Self::Value) -> Result<(), SetError<Self::Value>>;
 }
 
 /// May be passed to `lithia::reflow`; implemented by `SourceNode`, `DerivedNode` and `Setter`.
@@ -129,27 +175,31 @@ macro_rules! readable {
     ($ty:ident) => {
         impl<K: NodeValue> sealed::Sealed for $ty<K> {}
 
+        // A node's own handle reads as its `node` does (spec §3.3).
         impl<K: NodeValue> Readable for $ty<K> {
             type Value = K;
             #[track_caller]
             fn get(&self) -> Ref<K> {
-                self.place().read_or_panic()
+                self.node.inner.get()
             }
-            fn try_get(&self) -> Result<Ref<K>, Ghosted> {
-                self.place().read()
+            fn try_get(&self) -> Result<Ref<K>, DisposedError> {
+                self.node.inner.try_get()
             }
             fn changes(&self) -> Changes<K> {
-                self.place().changes()
+                self.node.inner.changes()
             }
             #[track_caller]
             fn with<R>(&self, f: impl FnOnce(&K) -> R) -> R {
-                self.place().read_with(f)
+                self.node.inner.with(f)
             }
             fn __lithia_node(&self) -> NodeHandle {
-                self.place().handle()
+                self.node.inner.__lithia_node()
             }
             fn __lithia_move_dep(&self, read_only: bool) {
-                if read_only { self.__lithia_move_ro() } else { self.__lithia_move() }
+                self.node.inner.__lithia_move_dep(read_only)
+            }
+            fn __lithia_site(&self) -> &'static Site {
+                self.node.inner.__lithia_site()
             }
         }
 
@@ -157,38 +207,38 @@ macro_rules! readable {
             /// Current value. Panics if the node is a ghost under `disposed: FAIL`.
             #[track_caller]
             pub fn get(&self) -> Ref<K> {
-                self.place().read_or_panic()
+                self.node.inner.get()
             }
 
             /// Calls `f` with the current value, borrowed; `f` may not write nodes. Panics like `get`.
             #[track_caller]
             pub fn with<R>(&self, f: impl FnOnce(&K) -> R) -> R {
-                self.place().read_with(f)
+                self.node.inner.with(f)
             }
 
-            /// Current value, or `Err(Ghosted)` where the `disposed` option would make `get` panic.
+            /// Current value, or `Err(DisposedError)` where the `disposed` option would make `get` panic.
             #[must_use = "a read has no effect; use the value or drop the call"]
-            pub fn try_get(&self) -> Result<Ref<K>, Ghosted> {
-                self.place().read()
+            pub fn try_get(&self) -> Result<Ref<K>, DisposedError> {
+                self.node.inner.try_get()
             }
 
             /// Stream of this node's values from now on: the current value first, then each change.
             #[must_use = "a stream does nothing unless polled"]
             pub fn changes(&self) -> Changes<K> {
-                self.place().changes()
+                self.node.inner.changes()
             }
         }
 
         impl<K: NodeValue> Clone for $ty<K> {
             fn clone(&self) -> Self {
-                let internal: HandleCount = HandleCount::new(new_ref(self.place(), $ty::<K>::writes()));
+                let internal: HandleCount = HandleCount::new(new_ref(self.place(), <$ty<K> as LeafKind>::WRITES));
                 $ty { node: NodeOf { inner: Leaf::new(self.place().clone(), internal) } }
             }
         }
 
         impl<K: NodeValue> Drop for $ty<K> {
             fn drop(&mut self) {
-                drop_ref(self.place(), self.count(), $ty::<K>::anchoring(self.place()));
+                drop_ref(self.place(), self.count(), Leaf::<$ty<K>>::anchoring(self.place()));
             }
         }
 
@@ -196,7 +246,7 @@ macro_rules! readable {
             /// A new outside handle; anchors the node unless it is an `Accessor` to a plain source node.
             #[allow(dead_code)]
             pub(crate) fn outside(node: &Place<K>) -> Self {
-                if $ty::<K>::anchoring(node) {
+                if Leaf::<$ty<K>>::anchoring(node) {
                     crate::engine::lifetime::support::rise::add_anchors(node.header(), 1, || node.erased());
                 }
                 $ty { node: NodeOf { inner: Leaf::new(node.clone(), HandleCount::new(false)) } }
@@ -211,13 +261,13 @@ macro_rules! readable {
             /// Flags the handle a `move` body is about to take as internal.
             #[doc(hidden)]
             pub fn __lithia_move(&self) {
-                take_moved(self.place(), self.count(), $ty::<K>::writes(), $ty::<K>::anchoring(self.place()));
+                self.node.inner.__lithia_move_dep(false)
             }
 
             /// Like `__lithia_move`, recorded as a capture its body only reads.
             #[doc(hidden)]
             pub fn __lithia_move_ro(&self) {
-                crate::expand::capture::read_only(|| self.__lithia_move())
+                self.node.inner.__lithia_move_dep(true)
             }
 
             /// A field path whose value is this handle.
@@ -229,7 +279,7 @@ macro_rules! readable {
             /// Records this handle's node as one a body reaching it by a field path may write.
             #[doc(hidden)]
             pub fn __lithia_field(&self) {
-                record_field(self.place(), $ty::<K>::writes());
+                record_field(self.place(), <$ty<K> as LeafKind>::WRITES);
             }
         }
 
@@ -239,15 +289,15 @@ macro_rules! readable {
             }
         }
 
-        /// Formats the value as `try_get` reads it, or the `Ghosted` error where it returns one.
+        /// Formats the value as `try_get` reads it, or the `DisposedError` where it returns one.
         /// `let count: SourceNode<u32> = node!(3); assert_eq!(format!("{count:>3}"), "  3");`
         impl<K: NodeValue + fmt::Display> fmt::Display for $ty<K> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 // One read, as `try_get`'s: a ghost under `disposed: FAIL` formats, not panics (spec §3.3, §10.5).
-                let read: Result<Ref<K>, Ghosted> = self.place().read();
+                let read: Result<Ref<K>, DisposedError> = self.place().read();
                 match read {
                     Ok(value) => fmt::Display::fmt(&*value, f),
-                    Err(ghosted) => fmt::Display::fmt(&ghosted, f),
+                    Err(disposed) => fmt::Display::fmt(&disposed, f),
                 }
             }
         }
@@ -256,6 +306,7 @@ macro_rules! readable {
 
 /// Node with no dependencies whose value is set directly; cheap to clone, `Send + Sync`.
 /// `let count: SourceNode<u32> = node!(0); count.set(3);`
+#[non_exhaustive]
 pub struct SourceNode<K: NodeValue> {
     /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value (spec §3.3).
     pub node: NodeOf<SourceNode<K>>,
@@ -263,6 +314,7 @@ pub struct SourceNode<K: NodeValue> {
 
 /// Node whose body produces its value from its dependencies; `DerivedNode<()>` is an effect.
 /// `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);`
+#[non_exhaustive]
 pub struct DerivedNode<K: NodeValue> {
     /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value (spec §3.3).
     pub node: NodeOf<DerivedNode<K>>,
@@ -270,6 +322,7 @@ pub struct DerivedNode<K: NodeValue> {
 
 /// Read-only view of a node, as a named sub-graph's `PosAccessor` is of its nodes.
 /// `let reader: Accessor<u32> = count.accessor(); let view: PosAccessor = pos.accessor();`
+#[non_exhaustive]
 pub struct Accessor<K: NodeValue> {
     /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value (spec §3.3).
     pub node: NodeOf<Accessor<K>>,
@@ -283,9 +336,14 @@ pub struct Setter<K: NodeValue> {
 }
 
 macro_rules! leaf_handle {
-    ($($ty:ident),+) => {$(
+    ($($ty:ident: $writes:expr),+) => {$(
         impl<K: NodeValue> HasNode for $ty<K> {
-            type Inner = Leaf<K>;
+            type Inner = Leaf<$ty<K>>;
+        }
+
+        impl<K: NodeValue> LeafKind for $ty<K> {
+            type Value = K;
+            const WRITES: bool = $writes;
         }
 
         impl<K: NodeValue> $ty<K> {
@@ -298,11 +356,24 @@ macro_rules! leaf_handle {
             fn count(&self) -> &HandleCount {
                 &self.node.inner.internal
             }
+
+            /// The node's identity, the same through every handle and view of it; an output has its own (spec §5.1).
+            /// `assert_eq!(count.accessor().id(), count.id());`
+            pub fn id(&self) -> NodeId {
+                self.place().id()
+            }
+        }
+
+        /// A probe compares by `id()`, so two outputs of one host-node are two inputs (spec §4.7).
+        impl<K: NodeValue> Identified for $ty<K> {
+            fn __lithia_node_id(&self) -> NodeId {
+                self.place().id()
+            }
         }
     )+};
 }
 
-leaf_handle!(SourceNode, DerivedNode, Accessor);
+leaf_handle!(SourceNode: true, DerivedNode: true, Accessor: false);
 
 impl<K: NodeValue> Setter<K> {
     /// Where the value lives.
@@ -326,47 +397,19 @@ pub(crate) fn debug_node<K: NodeValue>(f: &mut fmt::Formatter<'_>, name: &str, p
         .finish()
 }
 
-macro_rules! kind_of {
-    ($ty:ident, $writes:expr) => {
-        impl<K: NodeValue> $ty<K> {
-            fn writes() -> bool {
-                $writes
-            }
-
-            fn anchoring(node: &Place<K>) -> bool {
-                $writes || node.header().kind != Kind::Source
-            }
-        }
-    };
+impl<K: NodeValue> Setter<K> {
+    /// The node's identity, the same through every handle and view of it (spec §5.1).
+    /// `assert_eq!(count.setter().id(), count.id());`
+    pub fn id(&self) -> NodeId {
+        self.place().id()
+    }
 }
 
-kind_of!(SourceNode, true);
-kind_of!(DerivedNode, true);
-kind_of!(Accessor, false);
-
-macro_rules! handle_id {
-    ($ty:ident) => {
-        impl<K: NodeValue> $ty<K> {
-            /// The node's identity, the same through every handle and view of it; an output has its own (spec §5.1).
-            /// `assert_eq!(count.accessor().id(), count.id());`
-            pub fn id(&self) -> NodeId {
-                self.place().id()
-            }
-        }
-
-        /// A probe compares by `id()`, so two outputs of one host-node are two inputs (spec §4.7).
-        impl<K: NodeValue> crate::expand::keyed::HandleId for $ty<K> {
-            fn __lithia_node_id(&self) -> NodeId {
-                self.place().id()
-            }
-        }
-    };
+impl<K: NodeValue> Identified for Setter<K> {
+    fn __lithia_node_id(&self) -> NodeId {
+        self.place().id()
+    }
 }
-
-handle_id!(SourceNode);
-handle_id!(DerivedNode);
-handle_id!(Accessor);
-handle_id!(Setter);
 
 readable!(SourceNode);
 readable!(DerivedNode);
@@ -427,23 +470,35 @@ impl<K: NodeValue> fmt::Debug for Setter<K> {
     }
 }
 
+/// Replaces the value at `place`, panicking on a ghost: `set` of every handle that writes.
+#[track_caller]
+pub(crate) fn set_at<K: NodeValue>(place: &Place<K>, value: K) {
+    if place.write(false, move |_: &K| value).is_err() {
+        place.ghost_write_panic();
+    }
+}
+
+/// Replaces the value at `place`, or hands it back on a ghost: `try_set` of every handle that writes.
+#[track_caller]
+pub(crate) fn try_set_at<K: NodeValue>(place: &Place<K>, value: K) -> Result<(), SetError<K>> {
+    // A write fails before it computes the new value, so a rejected value is still here.
+    let mut held: Option<K> = Some(value);
+    let written: Result<(), DisposedError> =
+        place.write(false, |_: &K| -> K { held.take().expect("a write computes its value once") });
+    written.map_err(|_: DisposedError| SetError(held.take().expect("a rejected write keeps its value")))
+}
+
 macro_rules! writable {
     ($ty:ident) => {
         impl<K: NodeValue> Writable for $ty<K> {
             type Value = K;
             #[track_caller]
             fn set(&self, value: K) {
-                if self.place().write(false, move |_: &K| value).is_err() {
-                    self.place().ghost_write_panic();
-                }
+                set_at(self.place(), value)
             }
             #[track_caller]
-            fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
-                // A write fails before it computes the new value, so a rejected value is still here.
-                let mut held: Option<K> = Some(value);
-                let written: Result<(), Ghosted> =
-                    self.place().write(false, |_: &K| -> K { held.take().expect("a write computes its value once") });
-                written.map_err(|_: Ghosted| Rejected(held.take().expect("a rejected write keeps its value")))
+            fn try_set(&self, value: K) -> Result<(), SetError<K>> {
+                try_set_at(self.place(), value)
             }
         }
 
@@ -451,13 +506,13 @@ macro_rules! writable {
             /// Replaces the value; every read sees it immediately. Panics on a ghost.
             #[track_caller]
             pub fn set(&self, value: K) {
-                Writable::set(self, value)
+                set_at(self.place(), value)
             }
 
-            /// Like `set`, but hands the value back in `Err(Rejected(value))` instead of panicking.
+            /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
             #[track_caller]
-            pub fn try_set(&self, value: K) -> Result<(), Rejected<K>> {
-                Writable::try_set(self, value)
+            pub fn try_set(&self, value: K) -> Result<(), SetError<K>> {
+                try_set_at(self.place(), value)
             }
         }
     };
@@ -475,9 +530,9 @@ impl<K: NodeValue> SourceNode<K> {
         }
     }
 
-    /// Like `update`, but returns `Err(Ghosted)` instead of panicking.
+    /// Like `update`, but returns `Err(DisposedError)` instead of panicking.
     #[track_caller]
-    pub fn try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), Ghosted> {
+    pub fn try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
         self.place().write(true, f)
     }
 
@@ -493,9 +548,9 @@ impl<K: NodeValue> SourceNode<K> {
         }
     }
 
-    /// Like `modify`, but returns `Err(Ghosted)` instead of panicking.
+    /// Like `modify`, but returns `Err(DisposedError)` instead of panicking.
     #[track_caller]
-    pub fn try_modify(&self, f: impl FnOnce(&mut K)) -> Result<(), Ghosted>
+    pub fn try_modify(&self, f: impl FnOnce(&mut K)) -> Result<(), DisposedError>
     where
         K: Clone,
     {

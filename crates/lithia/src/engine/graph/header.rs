@@ -145,6 +145,7 @@ pub(crate) fn chain_root(node: &NodeRef) -> Option<NodeRef> {
 
 /// Whether an unframed write may still be on its way to `node`: its chain root holds a wave whose
 /// epoch has not settled. Framed, the write would show as `node`'s entry (spec §7.2, Framing).
+#[cfg_attr(not(any(feature = "test-util", lithia_loom)), allow(dead_code))]
 pub(crate) fn wave_under_way(node: &NodeRef) -> bool {
     // The wave's epoch keeps a token open from the write's delivery until the last release it
     // causes has opened its child's entry (spec §11.4 step 6), so no part of the write is missed.
@@ -159,7 +160,8 @@ pub(crate) fn wave_under_way(node: &NodeRef) -> bool {
 
 /// What decides how long a node lives (spec §10.1).
 pub(crate) struct Lifetime {
-    /// Whether the node still counts towards its scope's live nodes.
+    /// Whether the node still counts towards its scope's live nodes, which only `lithia::testing` reads.
+    #[cfg(feature = "test-util")]
     pub(crate) counted: AtomicBool,
     /// Outside handles that anchor the node.
     pub(crate) anchors: AtomicUsize,
@@ -293,6 +295,7 @@ impl Header {
             changes: Mutex::new(None),
             streamed: AtomicBool::new(false),
             lifetime: Lifetime {
+                #[cfg(feature = "test-util")]
                 counted: AtomicBool::new(true),
                 anchors: AtomicUsize::new(1),
                 captured: AtomicUsize::new(0),

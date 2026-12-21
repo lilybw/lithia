@@ -7,16 +7,16 @@ use lithia::{DerivedNode, SourceNode, node};
 
 #[lithia::test]
 async fn case_af_live_nodes_catch_a_value_cycle() {
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     {
         let _tmp: SourceNode<i32> = node!(0);
     }
-    assert_eq!(lithia::test::live_nodes().await, base); // freed when its last handle dropped
+    assert_eq!(lithia::testing::live_nodes().await, base); // freed when its last handle dropped
     {
         let holder: SourceNode<Option<DerivedNode<bool>>> = node!(None);
         let child: DerivedNode<bool> = node!(|holder| holder.get().is_some());
         holder.set(Some(child.clone())); // the holder's value holds its own subscriber (spec §10.1)
         lithia::flush().await;
     }
-    assert_eq!(lithia::test::live_nodes().await, base + 2); // the cycle leaked, and the count shows it
+    assert_eq!(lithia::testing::live_nodes().await, base + 2); // the cycle leaked, and the count shows it
 }

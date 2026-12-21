@@ -48,7 +48,7 @@ impl Scaler {
 async fn self_in_a_format_string_is_the_clone_and_nested_items_keep_theirs() {
     let n: SourceNode<u32> = node!(2);
     let described: DerivedNode<String> = Scaler { factor: 10 }.describe(&n);
-    lithia::test::settled(&n).await;
+    lithia::testing::settled(&n).await;
     assert_eq!(*described.get(), "Scaler { factor: 10 } 4");
 }
 
@@ -59,7 +59,7 @@ async fn self_is_captured_as_a_clone() {
     let now: DerivedNode<u32> = scaler.scale(&n);
     let later: DerivedNode<u32> = scaler.scale_later(&n);
     let _done_with: Scaler = scaler; // the nodes hold their own clones
-    lithia::test::settled(&n).await;
+    lithia::testing::settled(&n).await;
     assert_eq!((*now.get(), *later.get()), (20, 20));
 }
 
@@ -125,9 +125,9 @@ async fn every_body_sees_its_captures_by_reference() {
         let owned: u32 = offset; // a block that runs once owns what it moved in
         owned
     });
-    lithia::test::settled(&n).await; // every derived node here hangs off `n`
-    lithia::test::settled(&block).await;
-    lithia::test::settled(&moved_block).await;
+    lithia::testing::settled(&n).await; // every derived node here hangs off `n`
+    lithia::testing::settled(&block).await;
+    lithia::testing::settled(&moved_block).await;
     let values: [u32; 6] =
         [*sync_body.get(), *sync_move.get(), *async_body.get(), *generator.get(), *block.get(), *moved_block.get()];
     assert_eq!(values, [11, 11, 11, 11, 10, 10]);
@@ -186,7 +186,7 @@ async fn bodies_with_constants_use_items_and_statement_macros_compile() {
         tracing::trace!(value = %n.get(), seen = ?n.get(), "{} seen", n.get());
         *n.get()
     });
-    lithia::test::settled(&n).await;
+    lithia::testing::settled(&n).await;
     assert_eq!(*limited.get(), 7);
     assert!((*circle.get() - 9.0 * std::f64::consts::PI).abs() < 1e-9);
     assert_eq!((*pinned.get(), *checked.get()), (10, 9));
@@ -226,7 +226,7 @@ async fn a_body_passed_through_a_macro_captures_and_yields() {
         yield *n.get() * factor;
         yield *n.get() * factor + 1;
     });
-    lithia::test::settled(&n).await;
+    lithia::testing::settled(&n).await;
     assert_eq!(*items.get(), 21);
 }
 
@@ -235,7 +235,7 @@ async fn a_body_passed_through_a_macro_captures_and_yields() {
 #[lithia::test]
 async fn a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes() {
     let other: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let user = node!(id: 1u32, name: 0u32);
     node!(|user.id, other| {
         let _ = other.get();
@@ -246,11 +246,11 @@ async fn a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes() {
     });
     lithia::flush().await;
     assert_eq!(*user.name.get(), 2);
-    let watcher_and_store: usize = lithia::test::live_nodes().await - base;
+    let watcher_and_store: usize = lithia::testing::live_nodes().await - base;
     drop(user);
     // The synchronizer, which `other` keeps, still holds the fields it captured; the watcher of `id`,
     // which nothing can change now, is let go and freed.
-    assert_eq!(lithia::test::live_nodes().await, base + watcher_and_store - 1);
+    assert_eq!(lithia::testing::live_nodes().await, base + watcher_and_store - 1);
 }
 
 /// A node of fields inside a body: its fields name the fields before them, which the body does not
@@ -262,6 +262,6 @@ async fn a_node_of_fields_in_a_body_sees_its_own_fields() {
         let rect = node!(w: *n.get(), h: 2u32, area: |w, h| *w.get() * *h.get());
         *rect.w.get() * 2
     });
-    lithia::test::settled(&outer).await;
+    lithia::testing::settled(&outer).await;
     assert_eq!(*outer.get(), 6);
 }

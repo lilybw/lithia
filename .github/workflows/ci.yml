@@ -89,7 +89,7 @@ jobs:
 
       - name: Docs
         if: matrix.suite == 'tests'
-        run: cargo doc --no-deps -p lithia-core -p lithia-macro -p lithia-parsing -p lithia-ecosystem --locked
+        run: cargo doc --no-deps -p lithia-core -p lithia-macro -p lithia-parsing -p lithia-ecosystem --features lithia-core/test-util --locked
         env:
           RUSTDOCFLAGS: -D warnings
 

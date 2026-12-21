@@ -10,14 +10,14 @@ async fn case_j_an_effect_lives_while_its_parent_can_change() {
     let count: SourceNode<i32> = node!(0);
     let runs: SourceNode<u32> = node!(0);
     node!(|count| runs.update(|n: &u32| n + 1)); // lives while `count` is held
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     {
         let local: SourceNode<i32> = node!(0);
         node!(|local| runs.update(|n: &u32| n + 1)); // writing `runs` does not keep it alive
         lithia::flush().await;
-        assert_eq!(lithia::test::live_nodes().await, base + 2);
+        assert_eq!(lithia::testing::live_nodes().await, base + 2);
     } // `local` drops here, and its effect is freed with it
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
     count.set(1);
     lithia::flush().await;
     assert_eq!(*runs.get(), 3);

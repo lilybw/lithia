@@ -59,7 +59,7 @@ the last three live in the modules [`batches`], [`resilience`] and [`disposed`]:
   suspended; it never waits for async results.
 - [`reflow`] and [`try_reflow`] rerun a node and its children even on an equal value.
 - [`dispose`] frees a node and the descendants nothing outside holds up; its other handles become ghosts,
-  and [`Ghosted`] is what a read of one says.
+  and [`DisposedError`] is what a read of one says.
 - [`defer`] runs a closure once the current batch has settled.
 - [`spawn`] and [`spawn_blocking`] start tasks whose writes form batches, and return a [`JoinHandle`];
   [`JoinError`] is its error.

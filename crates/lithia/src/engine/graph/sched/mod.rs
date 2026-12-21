@@ -42,7 +42,7 @@ pub(crate) struct Sched {
     pub(crate) ran_at: Stamp,
     /// Children by id, held weakly; a freed child removes itself, without a scan of the others.
     pub(crate) subscribers: Subscribers,
-    /// What `lithia::test::settled` follows from this node; only `testing::trace` touches it.
+    /// What `lithia::testing::settled` follows from this node; only `testing::trace` touches it.
     pub(crate) trace: crate::testing::trace::Trace,
     /// The generation: nodes the runs created without a key, held until the next run is decided.
     pub(crate) generation: Vec<NodeRef>,
@@ -257,11 +257,13 @@ impl Sched {
     }
 
     /// Whether any run work is pending or in flight.
+    #[cfg_attr(not(any(feature = "test-util", lithia_loom, test)), allow(dead_code))]
     pub(crate) fn busy(&self) -> bool {
         self.run.is_some() || self.queued || !self.handover.is_empty() || self.releasing
     }
 
     /// No run work pending or in flight, no first run still to seed, and no entry open.
+    #[cfg_attr(not(any(feature = "test-util", lithia_loom, test)), allow(dead_code))]
     pub(crate) fn is_quiet(&self) -> bool {
         !(self.busy() || self.unseeded || !self.entries.is_empty())
     }

@@ -39,11 +39,11 @@ async fn case_by_functions_and_futures_make_sources() {
     assert!(user.node.state().get() == State::Pending);
     assert_eq!(user.get().as_str(), "guest"); // the initial value while pending
     GATE.notify_one();
-    lithia::test::settled(&user).await;
+    lithia::testing::settled(&user).await;
     assert_eq!(user.get().as_str(), "loaded");
 
     let awaited: SourceNode<u32> = node!(doubled(7));
-    lithia::test::settled(&awaited).await;
+    lithia::testing::settled(&awaited).await;
     assert_eq!(*awaited.get(), 14);
 
     let stored: SourceNode<fn() -> u32> = node!((answer));

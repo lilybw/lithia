@@ -9,7 +9,7 @@ use lithia::{DerivedNode, SourceNode, node};
 
 #[lithia::test]
 async fn case_u_loader_feeds_its_creator() {
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let id: SourceNode<u32> = node!(1);
     let cache: SourceNode<Option<String>> = node!(None, { equals: lithia::eq });
     let view: DerivedNode<(String, Option<DerivedNode<()>>)> = node!(|id, cache| {
@@ -23,8 +23,8 @@ async fn case_u_loader_feeds_its_creator() {
         };
         (current.unwrap_or_else(|| "loading".to_string()), loader)
     });
-    lithia::test::settled(&view).await;
+    lithia::testing::settled(&view).await;
     assert_eq!(view.get().0, "user-1"); // the loader's write reruns `view`: a creator is not in its child's writer set
     drop((id, cache, view));
-    assert_eq!(lithia::test::live_nodes().await, base); // nothing holds itself
+    assert_eq!(lithia::testing::live_nodes().await, base); // nothing holds itself
 }

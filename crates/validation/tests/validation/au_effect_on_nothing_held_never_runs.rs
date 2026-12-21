@@ -21,9 +21,9 @@ fn apply_once(cfg: u32, applied: &SourceNode<u32>) -> u32 {
 async fn case_au_an_effect_on_nothing_held_never_runs() {
     let _ = lithia_test::events(); // collect from the start
     let applied: SourceNode<u32> = node!(0);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let line: u32 = apply_once(7, &applied);
     lithia::flush().await;
-    assert_eq!((*applied.get(), lithia::test::live_nodes().await), (0, base));
+    assert_eq!((*applied.get(), lithia::testing::live_nodes().await), (0, base));
     assert!(lithia_test::warned(file!(), FIRST_RUN, line, Duration::from_secs(2)).await);
 }

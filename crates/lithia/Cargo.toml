@@ -23,6 +23,10 @@ test-util = ["tokio/test-util"]
 # lita's access module and the `__lita_access!` macro that names it; for lita only (spec §7.6).
 lita-access = []
 
+# docs.rs documents `lithia::testing`, which only `test-util` builds.
+[package.metadata.docs.rs]
+features = ["test-util"]
+
 [dependencies]
 lithia-macro = { workspace = true }
 tokio = { workspace = true }

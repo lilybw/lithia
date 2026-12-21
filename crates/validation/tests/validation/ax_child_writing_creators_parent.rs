@@ -11,7 +11,7 @@ fn reset(n: &SourceNode<u32>) {
 
 #[lithia::test]
 async fn case_ax_a_child_writing_its_creators_parent() {
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     {
         let p: SourceNode<u32> = node!(1);
         node!(|p| {
@@ -25,7 +25,7 @@ async fn case_ax_a_child_writing_its_creators_parent() {
         lithia::flush().await;
         p.set(200);
         lithia::flush().await;
-        assert_eq!((*p.get(), lithia::test::live_nodes().await), (0, base + 3));
+        assert_eq!((*p.get(), lithia::testing::live_nodes().await), (0, base + 3));
     }
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }

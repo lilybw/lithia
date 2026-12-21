@@ -1,11 +1,11 @@
-error[E0277]: `Setter<i32>` cannot be read, so it cannot be a dependency
+error[E0277]: `Setter<i32>` cannot be read: it is not `Readable`
  --> tests/compile_errors/dependencies_and_captures/setter_dependency.rs:9:43
   |
 9 |     let _child: DerivedNode<i32> = node!(|writer| 0);
   |                                           ^^^^^^ not `Readable`
   |
   = help: the trait `Readable` is not implemented for `Setter<i32>`
-  = note: dependencies are nodes, `Accessor`s and a node's `node.state()` or `node.error()`; a `Setter` is write-only, and being notified of changes would read it
+  = note: a dependency must be `Readable`: nodes, `Accessor`s and a node's `node.state()` or `node.error()` are; a `Setter` is write-only, and being notified of changes would read it
   = help: the following other types implement trait `Readable`:
             Accessor<K>
             DerivedNode<K>

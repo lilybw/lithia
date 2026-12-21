@@ -58,8 +58,9 @@ STEPS: list[Step] = [
                            "tokio-full,counters", "--locked", "--", "-D", "warnings"]),
     Step("clippy-loom", ["cargo", "clippy", "-p", "lithia-core", "-p", "lithia-test", "--all-targets", "--locked", "--",
                          "-D", "warnings"], LOOM),
+    # With `test-util`, so `lithia::testing` is documented as docs.rs shows it.
     Step("doc", ["cargo", "doc", "--no-deps", "-p", "lithia-core", "-p", "lithia-macro", "-p", "lithia-parsing",
-                  "-p", "lithia-ecosystem", "--locked"],
+                  "-p", "lithia-ecosystem", "--features", "lithia-core/test-util", "--locked"],
          {"RUSTDOCFLAGS": "-D warnings"}),
     Step("test", ["cargo", "test", "--workspace", "--features", "lithia-bench/counters", "--locked"]),
     # lithia without its features, from a workspace of its own, where lithia-test cannot turn them on (spec §4.6).

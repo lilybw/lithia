@@ -462,7 +462,9 @@ impl ::lithia::Readable for self::lithia_types::__lithia_Pos__Size_Inner {
     fn get(&self) -> ::lithia::Ref<()> {
         ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
+    fn try_get(
+        &self,
+    ) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::DisposedError> {
         ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
     fn changes(&self) -> ::lithia::Changes<()> {
@@ -486,7 +488,7 @@ impl ::lithia::Writable for self::lithia_types::__lithia_Pos__Size_Inner {
         ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
     }
     #[track_caller]
-    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
+    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::SetError<()>> {
         ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
     }
 }
@@ -609,7 +611,9 @@ impl ::lithia::Readable for self::lithia_types::__lithia_Pos__Size_InnerAccessor
     fn get(&self) -> ::lithia::Ref<()> {
         ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
+    fn try_get(
+        &self,
+    ) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::DisposedError> {
         ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
     fn changes(&self) -> ::lithia::Changes<()> {
@@ -694,7 +698,7 @@ impl ::lithia::Writable for self::lithia_types::__lithia_Pos__Size_InnerSetter {
         ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
     }
     #[track_caller]
-    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
+    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::SetError<()>> {
         ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
     }
 }
@@ -847,7 +851,9 @@ impl ::lithia::Readable for self::lithia_types::__lithia_Pos__Size {
     fn get(&self) -> ::lithia::Ref<()> {
         ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
+    fn try_get(
+        &self,
+    ) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::DisposedError> {
         ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
     fn changes(&self) -> ::lithia::Changes<()> {
@@ -872,7 +878,7 @@ impl ::lithia::Writable for self::lithia_types::__lithia_Pos__Size {
         ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
     }
     #[track_caller]
-    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
+    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::SetError<()>> {
         ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
     }
 }
@@ -1009,7 +1015,9 @@ impl ::lithia::Readable for self::lithia_types::__lithia_Pos__SizeAccessor {
     fn get(&self) -> ::lithia::Ref<()> {
         ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
+    fn try_get(
+        &self,
+    ) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::DisposedError> {
         ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
     fn changes(&self) -> ::lithia::Changes<()> {
@@ -1106,7 +1114,7 @@ impl ::lithia::Writable for self::lithia_types::__lithia_Pos__SizeSetter {
         ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
     }
     #[track_caller]
-    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
+    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::SetError<()>> {
         ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
     }
 }
@@ -1273,7 +1281,7 @@ impl ::lithia::Readable for self::lithia_types::__lithia_Pos__Label {
     }
     fn try_get(
         &self,
-    ) -> ::core::result::Result<::lithia::Ref<Label>, ::lithia::Ghosted> {
+    ) -> ::core::result::Result<::lithia::Ref<Label>, ::lithia::DisposedError> {
         ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
     fn changes(&self) -> ::lithia::Changes<Label> {
@@ -1418,7 +1426,7 @@ impl ::lithia::Readable for self::lithia_types::__lithia_Pos__LabelAccessor {
     }
     fn try_get(
         &self,
-    ) -> ::core::result::Result<::lithia::Ref<Label>, ::lithia::Ghosted> {
+    ) -> ::core::result::Result<::lithia::Ref<Label>, ::lithia::DisposedError> {
         ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
     fn changes(&self) -> ::lithia::Changes<Label> {
@@ -1651,7 +1659,9 @@ impl ::lithia::Readable for self::lithia_types::Pos {
     fn get(&self) -> ::lithia::Ref<()> {
         ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
+    fn try_get(
+        &self,
+    ) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::DisposedError> {
         ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
     fn changes(&self) -> ::lithia::Changes<()> {
@@ -1678,7 +1688,7 @@ impl ::lithia::Writable for self::lithia_types::Pos {
         ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
     }
     #[track_caller]
-    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
+    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::SetError<()>> {
         ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
     }
 }
@@ -1815,7 +1825,9 @@ impl ::lithia::Readable for self::lithia_types::PosAccessor {
     fn get(&self) -> ::lithia::Ref<()> {
         ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::Ghosted> {
+    fn try_get(
+        &self,
+    ) -> ::core::result::Result<::lithia::Ref<()>, ::lithia::DisposedError> {
         ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
     fn changes(&self) -> ::lithia::Changes<()> {
@@ -1913,7 +1925,7 @@ impl ::lithia::Writable for self::lithia_types::PosSetter {
         ::lithia::Writable::set(::lithia::NodeOf::__lithia_inner(&self.node), value);
     }
     #[track_caller]
-    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::Rejected<()>> {
+    fn try_set(&self, value: ()) -> ::core::result::Result<(), ::lithia::SetError<()>> {
         ::lithia::Writable::try_set(::lithia::NodeOf::__lithia_inner(&self.node), value)
     }
 }
@@ -2079,7 +2091,9 @@ impl ::lithia::Readable for self::lithia_types::Till {
     fn get(&self) -> ::lithia::Ref<u64> {
         ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<u64>, ::lithia::Ghosted> {
+    fn try_get(
+        &self,
+    ) -> ::core::result::Result<::lithia::Ref<u64>, ::lithia::DisposedError> {
         ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
     fn changes(&self) -> ::lithia::Changes<u64> {
@@ -2234,7 +2248,9 @@ impl ::lithia::Readable for self::lithia_types::TillAccessor {
     fn get(&self) -> ::lithia::Ref<u64> {
         ::lithia::Readable::get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
-    fn try_get(&self) -> ::core::result::Result<::lithia::Ref<u64>, ::lithia::Ghosted> {
+    fn try_get(
+        &self,
+    ) -> ::core::result::Result<::lithia::Ref<u64>, ::lithia::DisposedError> {
         ::lithia::Readable::try_get(::lithia::NodeOf::__lithia_inner(&self.node))
     }
     fn changes(&self) -> ::lithia::Changes<u64> {
