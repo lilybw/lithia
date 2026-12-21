@@ -51,6 +51,10 @@ KINDS: dict[str, str] = {
     "effect": "an effect of one parent, run once and held by support",
     "outputs": "a derived host-node with two outputs it emits, run once, kept",
     "fields": "a sub-graph of two source fields and a derived one, run once, kept",
+    "keyed": "a keyed source created in a run, kept by its creator",
+    "created": "a derived node of one parent created in a run, run once, kept by its creator",
+    "async": "an async source block that has finished, its handle kept",
+    "writer": "an effect of one parent whose body writes a source, run once, held by support",
 }
 # Nodes made under DHAT, short and long; powers of two, so lists that double, such as a parent's
 # subscribers, are full at both and add no slack of their own to the difference.
@@ -79,6 +83,10 @@ pub fn probe() {
 OURS: str = r"lithia|\bhold::"
 HOLD: str = """#![allow(warnings)]
 use lithia::{SourceNode, node};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// How many nodes a creator's run makes, read in its body rather than captured.
+static COUNT: AtomicU64 = AtomicU64::new(0);
 
 /// Makes `--nodes` nodes of one kind, lets them settle and exits with every one alive: `hold derived 1024`.
 #[lithia::main]
@@ -86,9 +94,30 @@ async fn main() {
     let args: Vec<String> = std::env::args().collect();
     let kind: String = args[1].clone();
     let count: u64 = args[2].parse::<u64>().unwrap();
+    COUNT.store(count, Ordering::SeqCst);
     let parent: SourceNode<u64> = node!(0u64);
+    let target: SourceNode<u64> = node!(0u64);
+    // One creator whose run makes every node, for the kinds that only a run creates.
+    match kind.as_str() {
+        "keyed" => std::mem::forget(node!(|parent| {
+            let _ = parent.get();
+            for key in 0..COUNT.load(Ordering::SeqCst) {
+                std::mem::forget(node!(key, { key: key }));
+            }
+        })),
+        "created" => std::mem::forget(node!(|parent| {
+            let _ = parent.get();
+            for _ in 0..COUNT.load(Ordering::SeqCst) {
+                std::mem::forget(node!(|parent| *parent.get()));
+            }
+        })),
+        _ => {}
+    }
     for value in 0..count {
         match kind.as_str() {
+            "keyed" | "created" => break,
+            "async" => std::mem::forget(node!(async { 1u64 })),
+            "writer" => drop(node!(|parent| target.set(*parent.get()))),
             "source" => std::mem::forget(node!(value)),
             "derived" | "rerun" => std::mem::forget(node!(|parent| *parent.get())),
             "effect" => drop(node!(|parent| {
