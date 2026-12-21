@@ -15,8 +15,7 @@ use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::keyed::{
     DynKey, Inputs, Key, KeyDetector, KeyedChangeDetector, ReadMasks, StoredInput, parent_ids, read_masks, same_reads,
 };
-use crate::engine::graph::node::{Node, NodeRef, TypedNodeRef};
-use crate::engine::graph::parts::{AsyncSourceParts, DerivedParts, PlainSourceParts};
+use crate::engine::graph::node::{NodeRef, TypedNodeRef};
 use crate::engine::graph::place::Place;
 use crate::engine::protocol::reclaim::{decided, reclaim};
 use crate::expand::options::PickEquals;
@@ -238,18 +237,13 @@ impl Keyed {
     }
 }
 
+/// A reclaimed node, typed: the lookup matched its value type.
 pub(crate) fn typed<K: NodeValue>(node: NodeRef) -> TypedNodeRef<K> {
-    let node: Arc<dyn Any + Send + Sync> = match node.into_any().downcast::<Node<K, PlainSourceParts>>() {
-        Ok(node) => return node,
-        Err(other) => other,
-    };
-    let node: Arc<dyn Any + Send + Sync> = match node.downcast::<Node<K, AsyncSourceParts>>() {
-        Ok(node) => return node,
-        Err(other) => other,
-    };
-    match node.downcast::<Node<K, DerivedParts>>() {
-        Ok(node) => node,
-        Err(_) => unreachable!("lithia: a reclaimed node of the wrong value type"),
+    let mut slot: Option<TypedNodeRef<K>> = None;
+    node.into_typed_slot(&mut slot);
+    match slot {
+        Some(node) => node,
+        None => unreachable!("lithia: a reclaimed node of the wrong value type"),
     }
 }
 

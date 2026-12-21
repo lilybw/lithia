@@ -17,10 +17,14 @@ use tokio::sync::watch;
 use crate::access::sub_nodes::SubNodeSet;
 use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
+use crate::engine::exec::fast_path::SlowRunHint;
 use crate::engine::graph::header::{Header, HeaderRecord, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::outputs::{AnyOutput, Emits};
-use crate::engine::graph::parts::{CodePart, KindTail, PartsOfKind};
+use crate::engine::graph::parts::{
+    AsyncBlock, CodePart, KindTail, OptionalPart, ParentEdges, PartAbsent, WriteTargets,
+};
+use crate::engine::graph::sched::RunSchedule;
 use crate::engine::run::yielder::Yielder;
 use crate::{NodeValue, Ref};
 
@@ -87,12 +91,20 @@ pub(crate) struct Typed<K: NodeValue, C> {
 /// What a node with a body keeps of its value type; its runs reach it through `AnyNode::typed_any`.
 pub(crate) type RunnableTyped<K> = Typed<K, Mutex<BodyAndComparator<K>>>;
 
-/// Internal record of one node, composed of the parts its kind, `P`, has; type-erased behind every handle. Its
-/// `Drop`, which frees it, is `lifetime::teardown`'s.
-pub(crate) struct Node<K: NodeValue, P: PartsOfKind> {
-    pub(crate) typed: Typed<K, P::Code<K>>,
+/// Internal record of any node whatsoever: its value type, `K`, and one parameter per part, each `PartPresent` or
+/// `PartAbsent`; type-erased behind every handle. Its `Drop`, which frees it, is `lifetime::teardown`'s (spec §5).
+pub(crate) struct Node<
+    K: NodeValue,
+    Code: CodePart<K>,
+    Parents: OptionalPart<ParentEdges> + Sync = PartAbsent,
+    Run: OptionalPart<RunSchedule> = PartAbsent,
+    FastPathHint: OptionalPart<SlowRunHint> + Sync = PartAbsent,
+    Writes: OptionalPart<WriteTargets> + Sync = PartAbsent,
+    Block: OptionalPart<AsyncBlock> + Sync = PartAbsent,
+> {
+    pub(crate) typed: Typed<K, Code>,
     /// The state every kind shares, ending in the parts of its own kind (spec §5).
-    pub(crate) header: HeaderRecord<KindTail<P>>,
+    pub(crate) header: HeaderRecord<KindTail<Parents, Run, FastPathHint, Writes, Block>>,
 }
 
 /// Operations the scheduler needs on a node of any value type and kind.
@@ -113,8 +125,9 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     fn typed_any(&self) -> &(dyn std::any::Any + Send + Sync);
     /// Drops the value where the `disposed` option says so, and the body.
     fn release_payload(&self);
-    /// The node as `Any`, to recover its value type.
-    fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync>;
+    /// Puts the node, typed, into `slot` if `slot` is an `Option<TypedNodeRef<K>>` of its value type `K`; a keyed
+    /// creation's reclaim recovers the value type so, whatever the node's parts.
+    fn into_typed_slot(self: Arc<Self>, slot: &mut dyn std::any::Any);
 }
 
 /// A node of value type `K`, of any kind: what a handle holds.
@@ -124,7 +137,7 @@ pub(crate) trait TypedNode<K: NodeValue>: AnyNode {
     fn code(&self) -> &dyn CodePart<K>;
 }
 
-impl<K: NodeValue, P: PartsOfKind> TypedNode<K> for Node<K, P> {
+crate::engine::graph::parts::impl_for_every_record!(impl TypedNode<K> {
     #[inline]
     fn value(&self) -> &ValueCell<K> {
         &self.typed.value
@@ -134,7 +147,7 @@ impl<K: NodeValue, P: PartsOfKind> TypedNode<K> for Node<K, P> {
     fn code(&self) -> &dyn CodePart<K> {
         &self.typed.code
     }
-}
+});
 
 impl<K: NodeValue> dyn TypedNode<K> {
     /// The current comparator, if the node has one.
@@ -149,14 +162,16 @@ impl<K: NodeValue> dyn TypedNode<K> {
     }
 }
 
-impl<K: NodeValue, P: PartsOfKind> AnyNode for Node<K, P> {
+crate::engine::graph::parts::impl_for_every_record!(impl AnyNode {
     #[inline]
     fn header(&self) -> &Header {
         &self.header
     }
 
-    fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync> {
-        self
+    fn into_typed_slot(self: Arc<Self>, slot: &mut dyn std::any::Any) {
+        if let Some(slot) = slot.downcast_mut::<Option<TypedNodeRef<K>>>() {
+            *slot = Some(self);
+        }
     }
 
     #[inline]
@@ -166,7 +181,7 @@ impl<K: NodeValue, P: PartsOfKind> AnyNode for Node<K, P> {
 
     fn spawn_run(self: Arc<Self>) {
         let runtime: Option<Handle> = self.header.runtime.clone();
-        let weak: Weak<Node<K, P>> = Arc::downgrade(&self);
+        let weak: Weak<Self> = Arc::downgrade(&self);
         let weak: WeakNodeRef = weak;
         let future: crate::engine::run::future::RunFuture<K> =
             crate::engine::run::future::RunFuture::new(weak, &self.header, None);
@@ -213,7 +228,7 @@ impl<K: NodeValue, P: PartsOfKind> AnyNode for Node<K, P> {
             output.release(header.shape.ghost_fails(), header.runtime.as_ref());
         }
     }
-}
+});
 
 /// Whose value a commit lands: a source write, which is a run of its own, or an item of a run.
 pub(crate) enum CommitOrigin<'a> {
@@ -462,18 +477,27 @@ pub(crate) fn is_unit<K: NodeValue>() -> bool {
 
 #[cfg(all(test, target_pointer_width = "64", not(lithia_loom)))]
 mod tests {
-    use crate::engine::graph::parts::{AsyncSourceParts, DerivedParts, PlainSourceParts};
+    use crate::engine::graph::parts::{AsyncDerivedRecord, AsyncSourceRecord, PlainSourceRecord, SyncDerivedRecord};
+    use std::mem::size_of;
 
-    /// A node's record is a small request to glibc's allocator only at 1 000 bytes or less with the `Arc`'s
-    /// counts, a chunk of 1 008; 1 024 and up are large, served slowly.
+    /// What a record of type `R` asks the allocator for: the record and its `Arc`'s two counts.
+    fn allocation<R>() -> usize {
+        size_of::<R>() + 2 * size_of::<usize>()
+    }
+
+    /// Every kind of node's record is a small request to glibc's allocator, which keeps requests of 1 032 bytes or
+    /// less in its per-thread cache: at most 1 040 bytes with the `Arc`'s counts, for now (research/node-size).
     #[test]
-    #[ignore = "the record's limits per kind are research/node-size's question"]
-    fn a_node_record_stays_below_the_allocators_large_requests() {
-        let record: usize = std::mem::size_of::<super::Node<u64, DerivedParts>>() + 2 * std::mem::size_of::<usize>();
-        assert!(
-            record <= 1_000,
-            "a node's allocation is {record} bytes; above 1 000 glibc serves it as a large request"
-        );
+    fn every_record_stays_within_the_allocators_cached_requests() {
+        let records: [(&str, usize); 4] = [
+            ("PlainSourceRecord", allocation::<PlainSourceRecord<u64>>()),
+            ("AsyncSourceRecord", allocation::<AsyncSourceRecord<u64>>()),
+            ("SyncDerivedRecord", allocation::<SyncDerivedRecord<u64>>()),
+            ("AsyncDerivedRecord", allocation::<AsyncDerivedRecord<u64>>()),
+        ];
+        for (name, bytes) in records {
+            assert!(bytes <= 1_040, "a {name}'s allocation is {bytes} bytes, above the 1 040 allowed");
+        }
     }
 
     /// Prints each kind's record and its parts, for the layout stage's supporting figures:
@@ -481,24 +505,21 @@ mod tests {
     #[test]
     #[ignore = "prints sizes; asserts nothing"]
     fn record_sizes() {
-        use crate::engine::graph::header::{CreatedInRun, HeaderRecord, KeyedIdentity, Sustainers};
-        use crate::engine::graph::parts::{AsyncBlock, BodyState, KindTail, ParentEdges, PartAbsent, PartPresent};
+        use crate::engine::exec::fast_path::SlowRunHint;
+        use crate::engine::graph::header::{CreatedInRun, KeyedIdentity, Sustainers};
+        use crate::engine::graph::parts::{AsyncBlock, ParentEdges, PartAbsent, PartPresent, WriteTargets};
         use crate::engine::graph::sched::{CreatorState, RunSchedule, SchedRecord};
-        use std::mem::size_of;
         let arc: usize = 2 * size_of::<usize>();
-        println!("Node<u64, PlainSourceParts> {} (+{arc})", size_of::<super::Node<u64, PlainSourceParts>>());
-        println!("Node<u64, AsyncSourceParts> {} (+{arc})", size_of::<super::Node<u64, AsyncSourceParts>>());
-        println!("Node<u64, DerivedParts> {} (+{arc})", size_of::<super::Node<u64, DerivedParts>>());
-        println!("HeaderRecord<KindTail<PlainSourceParts>> {}", size_of::<HeaderRecord<KindTail<PlainSourceParts>>>());
-        println!("HeaderRecord<KindTail<DerivedParts>> {}", size_of::<HeaderRecord<KindTail<DerivedParts>>>());
-        println!("KindTail<PlainSourceParts> {}", size_of::<KindTail<PlainSourceParts>>());
-        println!("KindTail<AsyncSourceParts> {}", size_of::<KindTail<AsyncSourceParts>>());
-        println!("KindTail<DerivedParts> {}", size_of::<KindTail<DerivedParts>>());
+        println!("PlainSourceRecord<u64> {} (+{arc})", size_of::<PlainSourceRecord<u64>>());
+        println!("AsyncSourceRecord<u64> {} (+{arc})", size_of::<AsyncSourceRecord<u64>>());
+        println!("SyncDerivedRecord<u64> {} (+{arc})", size_of::<SyncDerivedRecord<u64>>());
+        println!("AsyncDerivedRecord<u64> {} (+{arc})", size_of::<AsyncDerivedRecord<u64>>());
         println!("SchedRecord<PartAbsent> {}", size_of::<SchedRecord<PartAbsent>>());
         println!("SchedRecord<PartPresent<RunSchedule>> {}", size_of::<SchedRecord<PartPresent<RunSchedule>>>());
         println!("RunSchedule {}", size_of::<RunSchedule>());
         println!("ParentEdges {}", size_of::<ParentEdges>());
-        println!("BodyState {}", size_of::<BodyState>());
+        println!("SlowRunHint {}", size_of::<SlowRunHint>());
+        println!("WriteTargets {}", size_of::<WriteTargets>());
         println!("AsyncBlock {}", size_of::<AsyncBlock>());
         println!("Sustainers {}", size_of::<Sustainers>());
         println!("CreatedInRun {}", size_of::<CreatedInRun>());
@@ -516,12 +537,9 @@ mod tests {
     /// A node's value lives outside its record, so every value type's record of one kind is the same size.
     #[test]
     fn a_node_record_is_the_same_size_for_every_value_type() {
-        fn same<P: crate::engine::graph::parts::PartsOfKind>() {
-            let record: usize = std::mem::size_of::<super::Node<u64, P>>();
-            assert_eq!(record, std::mem::size_of::<super::Node<[u8; 4096], P>>());
-        }
-        same::<PlainSourceParts>();
-        same::<AsyncSourceParts>();
-        same::<DerivedParts>();
+        assert_eq!(size_of::<PlainSourceRecord<u64>>(), size_of::<PlainSourceRecord<[u8; 4096]>>());
+        assert_eq!(size_of::<AsyncSourceRecord<u64>>(), size_of::<AsyncSourceRecord<[u8; 4096]>>());
+        assert_eq!(size_of::<SyncDerivedRecord<u64>>(), size_of::<SyncDerivedRecord<[u8; 4096]>>());
+        assert_eq!(size_of::<AsyncDerivedRecord<u64>>(), size_of::<AsyncDerivedRecord<[u8; 4096]>>());
     }
 }

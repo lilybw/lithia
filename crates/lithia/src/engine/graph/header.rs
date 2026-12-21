@@ -16,7 +16,7 @@ use crate::engine::graph::keyed::{Inputs, Key};
 use crate::engine::graph::lineage::Lineage;
 #[allow(unused_imports)]
 use crate::engine::graph::node::{ChangeSender, ChangeSeq, Children, NodeRef, Parents, WeakNodeRef};
-use crate::engine::graph::parts::{AsyncBlock, BodyState, HeaderTail, ParentEdges};
+use crate::engine::graph::parts::{AsyncBlock, HeaderTail, ParentEdges};
 use crate::engine::graph::sched::{Sched, SchedGuard};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::{SubNodeRecord, SubNodeStamps};
@@ -324,16 +324,16 @@ impl Header {
         self.parent_edges().map_or(&OWN, |edges: &ParentEdges| &edges.chain_root)
     }
 
-    /// The nodes its body may write; none for a kind without a body (spec §7.4).
+    /// The nodes its body may write; none for a kind whose body writes nothing (spec §7.4).
     #[inline]
     pub(crate) fn targets(&self) -> &[WeakNodeRef] {
-        self.parts.body().map_or(&[], |body: &BodyState| &body.targets)
+        self.parts.write_targets()
     }
 
     /// Whether its body is synchronous, so its runs may take the fast path (spec §11.4, step 4).
     #[inline]
     pub(crate) fn sync_body(&self) -> bool {
-        self.parts.body().is_some_and(|body: &BodyState| body.sync_body)
+        self.parts.body_is_sync()
     }
 
     /// An async source block's run id and lease, for that kind alone.

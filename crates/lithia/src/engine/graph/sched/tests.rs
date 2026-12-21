@@ -92,8 +92,7 @@ fn settled_waves_behind_one_under_way_go() {
 }
 
 fn dangling() -> WeakNodeRef {
-    let weak: std::sync::Weak<crate::engine::graph::node::Node<u32, crate::engine::graph::parts::DerivedParts>> =
-        std::sync::Weak::new();
+    let weak: std::sync::Weak<crate::engine::graph::parts::SyncDerivedRecord<u32>> = std::sync::Weak::new();
     weak
 }
 

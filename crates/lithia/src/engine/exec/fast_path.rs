@@ -52,7 +52,7 @@ pub(crate) struct SlowRunHint(std::sync::atomic::AtomicBool);
 
 /// Whether a node's runs proved heavy on the fast path; a node without a body never runs.
 fn is_heavy(header: &crate::engine::graph::header::Header) -> bool {
-    header.parts.body().is_some_and(|body: &crate::engine::graph::parts::BodyState| body.heavy.get())
+    header.parts.slow_run_hint().is_some_and(SlowRunHint::get)
 }
 
 impl SlowRunHint {
@@ -215,9 +215,9 @@ impl FastPathOpen {
             }
             #[cfg(not(lithia_loom))]
             if let Some(at) = timed
-                && let Some(body) = node.header().parts.body()
+                && let Some(hint) = node.header().parts.slow_run_hint()
             {
-                body.heavy.set(at.elapsed() >= HEAVY);
+                hint.set(at.elapsed() >= HEAVY);
             }
             drop(node);
         }

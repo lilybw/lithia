@@ -15,7 +15,7 @@ pub const NODE_ALLOCATIONS: &[usize] = {
         }
     }
     &[
-        in_arc(Layout::new::<node::Node<u64, parts::PlainSourceParts>>()),
+        in_arc(Layout::new::<parts::PlainSourceRecord<u64>>()),
         in_arc(Layout::new::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 4]>>()),
     ]
 };

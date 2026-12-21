@@ -20,12 +20,12 @@ use crate::engine::graph::keyed::{
 };
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{
-    Body, BodySlot, BoxFut, Node, NodeRef, Parents, Typed, TypedNodeRef, WeakNodeRef, is_unit,
+    Body, BodySlot, BoxFut, NodeRef, Parents, TypedNode, TypedNodeRef, WeakNodeRef, is_unit,
 };
 use crate::engine::graph::outputs::Outputs;
 use crate::engine::graph::parts::{
-    AsyncBlock, AsyncSourceParts, BodyState, CodePart, DerivedParts, KindTail, OptionalPart, ParentEdges, PartsOfKind,
-    PlainSourceParts,
+    AsyncBlock, AsyncDerivedRecord, AsyncSourceRecord, KindTail, ParentEdges, PlainSourceRecord, SyncDerivedRecord,
+    WriteTargets,
 };
 use crate::engine::graph::sched::{RunSchedule, SchedGuard, SchedRecord};
 use crate::engine::graph::scope::Scope;
@@ -80,7 +80,7 @@ fn runtime_for(kind: Kind, site: &Site) -> Option<Handle> {
 /// Creates a node, or hands a keyed creation the node it reclaimed: its header and record, its edges to its parents,
 /// creator and targets, and its first run, recorded for delivery (spec §4.5, §11.4 step 7).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn new_node<K: NodeValue, P: PartsOfKind>(
+pub(super) fn new_node<K: NodeValue, R: AssembledRecord<K>>(
     site: &'static Site,
     deps: &[NodeHandle],
     captured: &Captured,
@@ -89,7 +89,7 @@ pub(super) fn new_node<K: NodeValue, P: PartsOfKind>(
     mut options: Options<K>,
     outputs: Outputs,
 ) -> TypedNodeRef<K> {
-    let kind: Kind = P::KIND;
+    let kind: Kind = R::kind();
     let parents: smallvec::SmallVec<[&NodeRef; 4]> = sorted_parents(deps);
     let parent_ids: Box<[NodeId]> = parents.iter().map(|p: &&NodeRef| p.header().id).collect();
     let masks: ReadMasks<'_> = read_masks(&parent_ids, deps, options.reads.as_deref());
@@ -115,7 +115,6 @@ pub(super) fn new_node<K: NodeValue, P: PartsOfKind>(
     } else {
         None
     };
-    let sync_body: bool = matches!(body, Some(Body::Sync(_)));
     let (stamps, sub_nodes): (Arc<SubNodeStamps>, Option<Box<SubNodeRecord>>) =
         stamps_of(kind, masks, outputs, options.sub_nodes);
     let owned: Parents = parents.iter().map(|p: &&NodeRef| (*p).clone()).collect();
@@ -167,34 +166,15 @@ pub(super) fn new_node<K: NodeValue, P: PartsOfKind>(
         created,
         keyed,
     };
-    let parts: KindTail<P> = KindTail {
-        parents: <P::Parents as OptionalPart<ParentEdges>>::made(|| ParentEdges {
-            parents: Mutex::new(Some(owned)),
-            parent_ids,
-            chain_root,
-        }),
-        body: <P::Body as OptionalPart<BodyState>>::made(|| BodyState {
-            targets: targets.iter().map(Arc::downgrade).collect(),
-            sync_body,
-            heavy: Default::default(),
-        }),
-        block: <P::Block as OptionalPart<AsyncBlock>>::made(|| AsyncBlock {
-            block_run: Atomic::new(RunId::FIRST),
-            lease: Mutex::new(captured.2.clone()),
-        }),
-        sched: Mutex::new(SchedRecord::new(
-            kind != Kind::Source,
-            <P::Run as OptionalPart<RunSchedule>>::made(RunSchedule::new),
-        )),
+    let made: PartsMadeOf<K> = PartsMadeOf {
+        value,
+        body,
+        equals: options.equals,
+        parents: ParentEdges { parents: Mutex::new(Some(owned)), parent_ids, chain_root },
+        targets: targets.iter().map(Arc::downgrade).collect(),
+        lease: captured.2.clone(),
     };
-    let node: Arc<Node<K, P>> = Arc::new(Node {
-        typed: Typed {
-            value: crate::engine::word::ValueCell::new(Some(value)),
-            code: <P::Code<K> as CodePart<K>>::new(body, options.equals),
-        },
-        header: HeaderRecord::new(init, parts),
-    });
-    let node: TypedNodeRef<K> = node;
+    let node: TypedNodeRef<K> = R::assemble(init, made);
     let erased: NodeRef = node.clone();
     // A new child of ghosts is linked as disposal leaves a surviving one; with only ghosts for
     // parents, it is disposed as disposal would have (spec §10.5).
@@ -223,6 +203,59 @@ pub(super) fn new_node<K: NodeValue, P: PartsOfKind>(
     }
     node
 }
+
+/// What a new record's parts are made of; a part the record lacks is dropped unmade (spec §5).
+pub(crate) struct PartsMadeOf<K: NodeValue> {
+    pub(crate) value: K,
+    pub(crate) body: BodySlot<K>,
+    pub(crate) equals: Option<Equals<K>>,
+    pub(crate) parents: ParentEdges,
+    pub(crate) targets: Box<[WeakNodeRef]>,
+    /// The lease of an async source block's `move` captures.
+    pub(crate) lease: Option<SharedLease>,
+}
+
+/// A record `new_node` makes: any `Node`, whose parts say what created it (spec §4.5, §5).
+/// `let node: TypedNodeRef<u32> = SyncDerivedRecord::<u32>::assemble(init, made);`
+pub(crate) trait AssembledRecord<K: NodeValue>: TypedNode<K> + Sized {
+    /// What created the node: an async source block, a derived node, or a source.
+    fn kind() -> Kind;
+    /// The record made of `init` and `made`, behind its handle's pointer.
+    fn assemble(init: HeaderInit, made: PartsMadeOf<K>) -> TypedNodeRef<K>;
+}
+
+crate::engine::graph::parts::impl_for_every_record!(impl AssembledRecord<K> {
+    #[inline]
+    fn kind() -> Kind {
+        if Block::is_present() {
+            Kind::AsyncSource
+        } else if Run::is_present() {
+            Kind::Derived
+        } else {
+            Kind::Source
+        }
+    }
+
+    #[inline]
+    fn assemble(init: HeaderInit, made: PartsMadeOf<K>) -> TypedNodeRef<K> {
+        let PartsMadeOf { value, body, equals, parents, targets, lease }: PartsMadeOf<K> = made;
+        let parts: KindTail<Parents, Run, FastPathHint, Writes, Block> = KindTail {
+            parents: Parents::made(|| parents),
+            fast_path_hint: FastPathHint::made(Default::default),
+            writes: Writes::made(|| WriteTargets(targets)),
+            block: Block::made(|| AsyncBlock { block_run: Atomic::new(RunId::FIRST), lease: Mutex::new(lease) }),
+            sched: Mutex::new(SchedRecord::new(Self::kind() != Kind::Source, Run::made(RunSchedule::new))),
+        };
+        let node: Arc<Self> = Arc::new(crate::engine::graph::node::Node {
+            typed: crate::engine::graph::node::Typed {
+                value: crate::engine::word::ValueCell::new(Some(value)),
+                code: Code::new(body, equals),
+            },
+            header: HeaderRecord::new(init, parts),
+        });
+        node
+    }
+});
 
 #[cfg(test)]
 std::thread_local! {
@@ -420,10 +453,10 @@ impl Drop for EndsLease {
     }
 }
 
-/// A source node with a new outside handle; generic over its value only, so every `node!` shares it.
+/// A source node with a new outside handle; generic over its value and record only, so every `node!` shares it.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(super) fn source_node<K: NodeValue, P: PartsOfKind>(
+pub(super) fn source_node<K: NodeValue, R: AssembledRecord<K>>(
     site: &'static Site,
     captured: &Captured,
     value: K,
@@ -432,7 +465,7 @@ pub(super) fn source_node<K: NodeValue, P: PartsOfKind>(
     implicit: PickEquals<K>,
     outputs: Outputs,
 ) -> SourceNode<K> {
-    let place: crate::engine::graph::place::Place<K> = crate::engine::graph::place::Place::Node(new_node::<K, P>(
+    let place: crate::engine::graph::place::Place<K> = crate::engine::graph::place::Place::Node(new_node::<K, R>(
         site,
         &[],
         captured,
@@ -448,10 +481,10 @@ pub(super) fn source_node<K: NodeValue, P: PartsOfKind>(
     }
 }
 
-/// A derived node with a new outside handle; generic over its value only, so every `node!` shares it.
+/// A derived node with a new outside handle; generic over its value and record only, so every `node!` shares it.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(super) fn derived_node<K: NodeValue>(
+pub(super) fn derived_node<K: NodeValue, R: AssembledRecord<K>>(
     site: &'static Site,
     deps: &[NodeHandle],
     captured: &Captured,
@@ -461,16 +494,15 @@ pub(super) fn derived_node<K: NodeValue>(
     implicit: PickEquals<K>,
     outputs: Outputs,
 ) -> DerivedNode<K> {
-    let place: crate::engine::graph::place::Place<K> =
-        crate::engine::graph::place::Place::Node(new_node::<K, DerivedParts>(
-            site,
-            deps,
-            captured,
-            init,
-            Some(body),
-            options.or_implicit(implicit),
-            outputs,
-        ));
+    let place: crate::engine::graph::place::Place<K> = crate::engine::graph::place::Place::Node(new_node::<K, R>(
+        site,
+        deps,
+        captured,
+        init,
+        Some(body),
+        options.or_implicit(implicit),
+        outputs,
+    ));
     DerivedNode {
         node: crate::api::handle::node_of::NodeOf {
             inner: crate::api::handle::node_of::PlainNode::new(place, HandleCount::new(false)),
@@ -486,7 +518,7 @@ pub fn source<K: NodeValue>(
     options: Options<K>,
     implicit: PickEquals<K>,
 ) -> SourceNode<K> {
-    source_node::<K, PlainSourceParts>(site, &Captured::default(), value, None, options, implicit, Box::new([]))
+    source_node::<K, PlainSourceRecord<K>>(site, &Captured::default(), value, None, options, implicit, Box::new([]))
 }
 
 /// A source node whose body may write `targets`, for the tests of support's counts.
@@ -494,7 +526,7 @@ pub fn source<K: NodeValue>(
 pub(crate) fn source_writing(site: &'static Site, targets: &[NodeRef]) -> SourceNode<u32> {
     let mut captured: Captured = Captured::default();
     captured.0.extend(targets.iter().cloned());
-    source_node::<u32, crate::engine::graph::parts::WritingSourceParts>(
+    source_node::<u32, crate::engine::graph::parts::WritingSourceRecord<u32>>(
         site,
         &captured,
         0,
@@ -521,7 +553,7 @@ where
     F: Future<Output = K> + Send + 'static,
 {
     let body: Body<K> = Body::Once(leased(captured, block));
-    source_node::<K, AsyncSourceParts>(site, captured, init, Some(body), options, implicit, Box::new([]))
+    source_node::<K, AsyncSourceRecord<K>>(site, captured, init, Some(body), options, implicit, Box::new([]))
 }
 
 /// Creates a source node fed by an async block that yields (spec §3.6).
@@ -548,7 +580,7 @@ where
         }
     });
     let body: Body<K> = Body::OnceGen(start);
-    source_node::<K, AsyncSourceParts>(site, captured, init, Some(body), options, implicit, Box::new([]))
+    source_node::<K, AsyncSourceRecord<K>>(site, captured, init, Some(body), options, implicit, Box::new([]))
 }
 
 /// Creates a derived node with a synchronous body (spec §3.1).
@@ -568,7 +600,7 @@ where
     B: Fn() -> K + Send + Sync + 'static,
 {
     let body: Body<K> = Body::Sync(Arc::new(body));
-    derived_node(site, deps, captured, init, body, options, implicit, Box::new([]))
+    derived_node::<K, SyncDerivedRecord<K>>(site, deps, captured, init, body, options, implicit, Box::new([]))
 }
 
 /// Creates a derived node with an async body (spec §8).
@@ -589,7 +621,7 @@ where
     F: Future<Output = K> + Send + 'static,
 {
     let body: Body<K> = Body::Async(Arc::new(move || -> BoxFut<K> { Box::pin(body()) }));
-    derived_node(site, deps, captured, init, body, options, implicit, Box::new([]))
+    derived_node::<K, AsyncDerivedRecord<K>>(site, deps, captured, init, body, options, implicit, Box::new([]))
 }
 
 /// Creates a derived node with a generator body (spec §3.6).
@@ -610,5 +642,5 @@ where
     F: Future<Output = ()> + Send + 'static,
 {
     let body: Body<K> = Body::Gen(Arc::new(move |yielder: Yielder<K>| -> BoxFut<()> { Box::pin(body(yielder)) }));
-    derived_node(site, deps, captured, init, body, options, implicit, Box::new([]))
+    derived_node::<K, AsyncDerivedRecord<K>>(site, deps, captured, init, body, options, implicit, Box::new([]))
 }

@@ -349,7 +349,7 @@ mod tests {
     use crate::api::options::{Options, Policies};
     use crate::api::site::SiteCounter;
     use crate::engine::graph::ids::RunId;
-    use crate::engine::graph::node::{Node, WeakNodeRef};
+    use crate::engine::graph::node::WeakNodeRef;
     use crate::engine::graph::scope::Scope;
     use crate::expand::options::DefaultComparator;
     use std::panic::AssertUnwindSafe;
@@ -368,7 +368,7 @@ mod tests {
 
     /// A run's control for no node, whose references the tests count.
     fn control() -> Arc<RunControl> {
-        let node: WeakNodeRef = std::sync::Weak::<Node<u32, crate::engine::graph::parts::DerivedParts>>::new();
+        let node: WeakNodeRef = std::sync::Weak::<crate::engine::graph::parts::SyncDerivedRecord<u32>>::new();
         Arc::new(RunControl::new(node, None, Scope::new(), RunId::NONE))
     }
 
