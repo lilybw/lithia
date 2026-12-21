@@ -31,7 +31,7 @@ pub trait TraceableOrigin {
     type Inner;
 }
 
-/// A node's own handle, whose `node` holds a `Leaf`: a `SourceNode`, a `DerivedNode` or an `Accessor`.
+/// A node's own handle, whose `node` holds a `PlainNode`: a `SourceNode`, a `DerivedNode` or an `Accessor`.
 #[doc(hidden)]
 pub trait PlainHostHandle {
     /// The node's value type.
@@ -43,15 +43,15 @@ pub trait PlainHostHandle {
 /// What a node's own handle holds in its `node`: where the value lives, and how the handle counts (spec §4.2,
 /// §10.1); its capabilities are its handle's, `H`.
 #[doc(hidden)]
-pub struct Leaf<H: PlainHostHandle> {
+pub struct PlainNode<H: PlainHostHandle> {
     pub(crate) place: Place<H::Value>,
     pub(crate) internal: HandleCount,
     handle: PhantomData<fn() -> H>,
 }
 
-impl<H: PlainHostHandle> Leaf<H> {
-    pub(crate) fn new(place: Place<H::Value>, internal: HandleCount) -> Leaf<H> {
-        Leaf { place, internal, handle: PhantomData }
+impl<H: PlainHostHandle> PlainNode<H> {
+    pub(crate) fn new(place: Place<H::Value>, internal: HandleCount) -> PlainNode<H> {
+        PlainNode { place, internal, handle: PhantomData }
     }
 
     /// Whether a handle of this kind anchors the node at `place`: all but an `Accessor` to a plain source node.
@@ -76,10 +76,10 @@ pub trait InPlaceMutable: Writable {
     fn __lithia_ghost_write(&self) -> !;
 }
 
-impl<H: PlainHostHandle> sealed::Sealed for Leaf<H> {}
+impl<H: PlainHostHandle> sealed::Sealed for PlainNode<H> {}
 
 // A node's own `node` reads as its handle does, and is what the handle's own methods read (spec §3.3).
-impl<H: PlainHostHandle> Readable for Leaf<H> {
+impl<H: PlainHostHandle> Readable for PlainNode<H> {
     type Value = H::Value;
 
     #[track_caller]
@@ -105,7 +105,7 @@ impl<H: PlainHostHandle> Readable for Leaf<H> {
     }
 
     fn __lithia_move_dep(&self, read_only: bool) {
-        let anchoring: bool = Leaf::<H>::anchoring(&self.place);
+        let anchoring: bool = PlainNode::<H>::anchoring(&self.place);
         if read_only {
             crate::expand::capture::read_only(|| take_moved(&self.place, &self.internal, H::WRITES, anchoring))
         } else {
@@ -118,13 +118,13 @@ impl<H: PlainHostHandle> Readable for Leaf<H> {
     }
 }
 
-impl<H: PlainHostHandle> Identified for Leaf<H> {
+impl<H: PlainHostHandle> Identified for PlainNode<H> {
     fn __lithia_node_id(&self) -> NodeId {
         self.place.id()
     }
 }
 
-impl<K: NodeValue> Writable for Leaf<SourceNode<K>> {
+impl<K: NodeValue> Writable for PlainNode<SourceNode<K>> {
     type Value = K;
 
     #[track_caller]
@@ -138,7 +138,7 @@ impl<K: NodeValue> Writable for Leaf<SourceNode<K>> {
     }
 }
 
-impl<K: NodeValue> InPlaceMutable for Leaf<SourceNode<K>> {
+impl<K: NodeValue> InPlaceMutable for PlainNode<SourceNode<K>> {
     #[track_caller]
     fn __lithia_try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
         self.place.write(true, f)
@@ -164,19 +164,19 @@ impl<K: NodeValue> InPlaceMutable for SourceNode<K> {
 
 macro_rules! node_capabilities {
     ($($ty:ident),+) => {$(
-        impl<K: NodeValue> Reflow for Leaf<$ty<K>> {
+        impl<K: NodeValue> Reflow for PlainNode<$ty<K>> {
             fn __lithia_reflow_node(&self) -> NodeHandle {
                 self.place.handle()
             }
         }
 
-        impl<K: NodeValue> Dispose for Leaf<$ty<K>> {
+        impl<K: NodeValue> Dispose for PlainNode<$ty<K>> {
             fn __lithia_dispose_node(&self) -> NodeHandle {
                 self.place.handle()
             }
         }
 
-        impl<K: NodeValue> Scopable for Leaf<$ty<K>> {
+        impl<K: NodeValue> Scopable for PlainNode<$ty<K>> {
             fn __lithia_scope(&self) {
                 crate::engine::lifetime::support::edges::scope(&self.place.erased());
             }
@@ -208,7 +208,7 @@ impl<T: TraceableOrigin> NodeOf<T> {
 
 // What the crate's own tests reach of a handle's node.
 #[cfg(test)]
-impl<T: TraceableOrigin<Inner = Leaf<T>> + PlainHostHandle> NodeOf<T> {
+impl<T: TraceableOrigin<Inner = PlainNode<T>> + PlainHostHandle> NodeOf<T> {
     /// The header of the node that schedules it: the node, or an output's host-node.
     pub(crate) fn header(&self) -> &crate::engine::graph::header::Header {
         self.inner.place.header()
@@ -430,7 +430,7 @@ where
     }
 }
 
-impl<H: PlainHostHandle> fmt::Debug for Leaf<H> {
+impl<H: PlainHostHandle> fmt::Debug for PlainNode<H> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         crate::api::handle::debug_node(f, "NodeOf", &self.place)
     }

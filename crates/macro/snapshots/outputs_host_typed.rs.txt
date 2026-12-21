@@ -27,13 +27,13 @@
             :: lithia :: __private :: emit (__lithia_out_0 , * n . get () % 10 ) ;
         } ;
         u64 :: from (* n . get () )
-    } , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+    } , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             ImplicitViaEq as _ , ImplicitViaNone as _
         } ;
         (&& __lithia_p ) . __lithia_implicit ()
     } , || -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
-        :: std :: vec ! [:: lithia :: __private :: output_decl (__lithia_out_0 , :: core :: option :: Option :: Some (< _ as :: lithia :: __private :: OutputDefault > :: __lithia_output_init () ) , true , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+        :: std :: vec ! [:: lithia :: __private :: output_decl (__lithia_out_0 , :: core :: option :: Option :: Some (< _ as :: lithia :: __private :: OutputDefault > :: __lithia_output_init () ) , true , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
             # [allow (unused_imports ) ] use :: lithia :: __private :: {
                 ImplicitViaEq as _ , ImplicitViaNone as _
             } ;

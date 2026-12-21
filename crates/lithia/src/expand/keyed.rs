@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use crate::access::sub_nodes::SubNodeSet;
 use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
-use crate::api::options::{Options, Shape};
+use crate::api::options::{Options, Policies};
 use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::keyed::{
-    DynKey, Inputs, Key, KeyProbe, KeyedChangeDetector, ReadMasks, StoredInput, parent_ids, read_masks, same_reads,
+    DynKey, Inputs, Key, KeyDetector, KeyedChangeDetector, ReadMasks, StoredInput, parent_ids, read_masks, same_reads,
 };
 use crate::engine::graph::node::{Node, NodeRef, TypedNodeRef};
 use crate::engine::graph::place::Place;
@@ -58,19 +58,19 @@ impl<T> KeyArg<T> {
 /// A key looked up before anything is created; borrows the key value.
 /// `KeyRef::new(&__LITHIA_SITE, &__lithia_key)`
 #[doc(hidden)]
-pub struct KeyRef<'a>(KeyProbe<'a>);
+pub struct KeyRef<'a>(KeyDetector<'a>);
 
 impl<'a> KeyRef<'a> {
     /// Hashes the key with its site.
     pub fn new<T>(site: &'static Site, key: &'a KeyArg<T>) -> KeyRef<'a> {
         let value: &'a dyn DynKey = (key.erase)(&key.value);
-        KeyRef(KeyProbe { site, hash: value.hash_at(site), value })
+        KeyRef(KeyDetector { site, hash: value.hash_at(site), value })
     }
 }
 
-/// A captured value borrowed for change detection. `(&&&&Probed(&row)).__lithia_probe()`
+/// A captured value borrowed for change detection. `(&&&&DetectTarget(&row)).__lithia_probe()`
 #[doc(hidden)]
-pub struct Probed<'a, T: ?Sized>(pub &'a T);
+pub struct DetectTarget<'a, T: ?Sized>(pub &'a T);
 
 /// A handle compares by its node.
 #[doc(hidden)]
@@ -138,7 +138,7 @@ pub trait DetectViaHandle {
     fn __lithia_probe(&self) -> HandleDetector;
 }
 
-impl<T: HandleId> DetectViaHandle for &&&Probed<'_, T> {
+impl<T: HandleId> DetectViaHandle for &&&DetectTarget<'_, T> {
     fn __lithia_probe(&self) -> HandleDetector {
         HandleDetector(self.0.__lithia_node_id())
     }
@@ -150,7 +150,7 @@ pub trait DetectViaEq<'a, T> {
     fn __lithia_probe(&self) -> EqDetector<'a, T>;
 }
 
-impl<'a, T: PartialEq + Clone + Send + Sync + 'static> DetectViaEq<'a, T> for &&Probed<'a, T> {
+impl<'a, T: PartialEq + Clone + Send + Sync + 'static> DetectViaEq<'a, T> for &&DetectTarget<'a, T> {
     fn __lithia_probe(&self) -> EqDetector<'a, T> {
         EqDetector(self.0)
     }
@@ -162,7 +162,7 @@ pub trait DetectViaArc<'a, T: ?Sized> {
     fn __lithia_probe(&self) -> ArcDetector<'a, T>;
 }
 
-impl<'a, T: ?Sized + Send + Sync + 'static> DetectViaArc<'a, T> for &Probed<'a, Arc<T>> {
+impl<'a, T: ?Sized + Send + Sync + 'static> DetectViaArc<'a, T> for &DetectTarget<'a, Arc<T>> {
     fn __lithia_probe(&self) -> ArcDetector<'a, T> {
         ArcDetector(self.0)
     }
@@ -174,7 +174,7 @@ pub trait DetectViaOpaque {
     fn __lithia_probe(&self) -> OpaqueDetector;
 }
 
-impl<T: ?Sized> DetectViaOpaque for Probed<'_, T> {
+impl<T: ?Sized> DetectViaOpaque for DetectTarget<'_, T> {
     fn __lithia_probe(&self) -> OpaqueDetector {
         OpaqueDetector
     }
@@ -247,7 +247,7 @@ pub(crate) fn typed<K: NodeValue>(node: NodeRef) -> TypedNodeRef<K> {
 fn reclaim_or_create<K: NodeValue>(
     key: &KeyRef<'_>,
     kind: Kind,
-    shape: &Shape,
+    shape: &Policies,
     parent_ids: &[NodeId],
     masks: &ReadMasks<'_>,
     probes: &[&dyn KeyedChangeDetector],
@@ -275,7 +275,7 @@ fn reclaim_or_create<K: NodeValue>(
 #[doc(hidden)]
 pub fn reclaim_derived<K: NodeValue>(
     key: &KeyRef<'_>,
-    shape: &Shape,
+    shape: &Policies,
     deps: &[NodeHandle],
     probes: &[&dyn KeyedChangeDetector],
     reads: Option<&[SubNodeSet]>,
@@ -290,7 +290,7 @@ pub fn reclaim_derived<K: NodeValue>(
 #[doc(hidden)]
 pub fn reclaim_source_async<K: NodeValue>(
     key: &KeyRef<'_>,
-    shape: &Shape,
+    shape: &Policies,
     probes: &[&dyn KeyedChangeDetector],
 ) -> Reclaim<K> {
     reclaim_or_create(key, Kind::AsyncSource, shape, &[], &ReadMasks::new(), probes)
@@ -298,6 +298,6 @@ pub fn reclaim_source_async<K: NodeValue>(
 
 /// Looks up a keyed source node; `probe` is its new value. Called by `node!`.
 #[doc(hidden)]
-pub fn reclaim_source<K: NodeValue>(key: &KeyRef<'_>, shape: &Shape, probe: &dyn KeyedChangeDetector) -> Reclaim<K> {
+pub fn reclaim_source<K: NodeValue>(key: &KeyRef<'_>, shape: &Policies, probe: &dyn KeyedChangeDetector) -> Reclaim<K> {
     reclaim_or_create(key, Kind::Source, shape, &[], &ReadMasks::new(), &[probe])
 }

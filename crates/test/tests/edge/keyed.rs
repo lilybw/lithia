@@ -370,7 +370,7 @@ async fn a_different_shape_makes_a_new_node() {
     assert_eq!(count(&runs), 1);
     rerun.set(1);
     lithia::flush().await;
-    // Same captures, same shape: reclaimed without a run.
+    // Same captures, same policies: reclaimed without a run.
     assert_eq!(count(&runs), 1);
     strict.set(false);
     lithia::flush().await;

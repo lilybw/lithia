@@ -10,7 +10,7 @@ use syn::{
     Expr, GenericArgument, ItemImpl, Lit, Pat, PatIdent, PatType, Path, PathArguments, Stmt, Type, TypeParamBound,
 };
 
-use super::{Binding, Collision, Declared, Local, Position, Rival, Site};
+use super::{Binding, CollidingSite, Collision, Declared, Local, Position, Site};
 use crate::input::NodeInput;
 use crate::macros::is_node_macro;
 use crate::names;
@@ -483,7 +483,7 @@ pub struct Named {
     /// Where `types!()` is missing, where it is.
     pub missing: Missing,
     /// What takes one of its types before the site: an item the module declares, or an earlier named site.
-    pub taken: Option<Taken>,
+    pub taken: Option<TakenName>,
     /// What each of its fields holds, as its file says ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     pub fields: Vec<super::Inferred>,
     /// Where the site shares its `let` with an earlier one whose type differs: the first difference.
@@ -499,11 +499,11 @@ pub struct Named {
 
 /// One of a named site's types, which something takes before it ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Taken {
+pub struct TakenName {
     /// The type taken: the site's own, `Pos`, or one of its views' or its trait's, `PosDto`.
     pub name: String,
     /// What takes it.
-    pub rival: Rival,
+    pub rival: CollidingSite,
     /// The type a rival site's `let` names, which takes it among its own.
     pub by: Option<String>,
     /// What names a rival site's type, as a message says it after "whose": "`let`" or "function's return type".
@@ -725,18 +725,18 @@ pub(super) fn collisions(sites: &[&Site], declared: &[&Declared]) -> Vec<Collisi
     for (at, site) in sites.iter().enumerate() {
         let together = |other: usize| -> bool { built_together(&sites[other].cfgs, &site.cfgs) };
         // Only a sub-graph's node path is compared; a leaf's `let` names its type, and nothing else names it.
-        let path: Option<Rival> = match site.sub_graph {
+        let path: Option<CollidingSite> = match site.sub_graph {
             true => by_path
                 .get(paths[at].as_str())
                 .and_then(|earlier: &Vec<usize>| earlier.iter().find(|other: &&usize| together(**other)))
-                .map(|other: &usize| Rival::Path(sites[*other].position)),
+                .map(|other: &usize| CollidingSite::Path(sites[*other].position)),
             false => None,
         };
         if site.sub_graph {
             by_path.entry(paths[at].as_str()).or_default().push(at);
         }
         if site.named.is_none() {
-            collisions.extend(path.map(|rival: Rival| Collision {
+            collisions.extend(path.map(|rival: CollidingSite| Collision {
                 name: paths[at].clone(),
                 site: site.position,
                 rival,
@@ -744,21 +744,21 @@ pub(super) fn collisions(sites: &[&Site], declared: &[&Declared]) -> Vec<Collisi
             continue;
         }
         // The first of its names an item or an import takes, else an earlier site.
-        let taken: Option<(&String, Rival)> = names[at].iter().find_map(|name: &String| {
-            let earlier: Option<Rival> = by_name
+        let taken: Option<(&String, CollidingSite)> = names[at].iter().find_map(|name: &String| {
+            let earlier: Option<CollidingSite> = by_name
                 .get(name.as_str())
                 .and_then(|earlier: &Vec<usize>| earlier.iter().find(|other: &&usize| together(**other)))
-                .map(|other: &usize| Rival::Site(sites[*other].position));
-            let item: Option<Rival> = items
+                .map(|other: &usize| CollidingSite::Site(sites[*other].position));
+            let item: Option<CollidingSite> = items
                 .get(name.as_str())
                 .and_then(|found: &Vec<&Declared>| {
                     found.iter().find(|item: &&&Declared| built_together(&item.cfgs, &site.cfgs))
                 })
                 .map(|item: &&Declared| match item.declaration {
-                    Declaration::Import(_) => Rival::Import(item.position),
-                    _ => Rival::Item(item.position),
+                    Declaration::Import(_) => CollidingSite::Import(item.position),
+                    _ => CollidingSite::Item(item.position),
                 });
-            item.or(earlier).map(|rival: Rival| (name, rival))
+            item.or(earlier).map(|rival: CollidingSite| (name, rival))
         });
         for name in &names[at] {
             by_name.entry(name.as_str()).or_default().push(at);

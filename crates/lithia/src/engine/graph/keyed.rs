@@ -58,7 +58,7 @@ fn key_hash<T: Hash + 'static>(site: &'static Site, value: &T) -> KeyHash {
 
 /// A key looked up before anything is created: its site, its hash there, and its value, borrowed.
 #[derive(Clone, Copy)]
-pub(crate) struct KeyProbe<'a> {
+pub(crate) struct KeyDetector<'a> {
     pub(crate) site: &'static Site,
     pub(crate) hash: KeyHash,
     pub(crate) value: &'a dyn DynKey,

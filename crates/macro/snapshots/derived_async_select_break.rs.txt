@@ -30,7 +30,7 @@
                 }
             }
         }
-    } , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+    } , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             ImplicitViaEq as _ , ImplicitViaNone as _
         } ;

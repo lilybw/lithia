@@ -78,12 +78,12 @@ struct ThreadState {
 
 /// A copy of where this thread stands, borrowed for one call.
 #[derive(Clone, Copy)]
-pub(crate) struct Here<'a> {
+pub(crate) struct ThreadContext<'a> {
     pub(crate) frame: Option<&'a Frame>,
     pub(crate) closure_depth: u32,
 }
 
-impl Here<'_> {
+impl ThreadContext<'_> {
     /// The run this frame belongs to, if it is a run's.
     pub(crate) fn run(&self) -> Option<&Arc<RunControl>> {
         match self.frame.map(|frame: &Frame| &frame.target) {
@@ -131,12 +131,12 @@ fn enter<R>(frame: *const Frame, f: impl FnOnce() -> R) -> R {
 
 /// Calls `f` with the current frame, if any.
 pub(crate) fn with_frame<R>(f: impl FnOnce(Option<&Frame>) -> R) -> R {
-    with_here(|here: Here<'_>| f(here.frame))
+    with_here(|here: ThreadContext<'_>| f(here.frame))
 }
 
 /// Calls `f` with where this thread stands, read in one lookup.
 #[allow(unsafe_code)]
-pub(crate) fn with_here<R>(f: impl FnOnce(Here<'_>) -> R) -> R {
+pub(crate) fn with_here<R>(f: impl FnOnce(ThreadContext<'_>) -> R) -> R {
     let (pointer, closure_depth): (*const Frame, u32) = THREAD
         .try_with(|state: &ThreadState| (state.frame.get(), state.closure_depth.get()))
         .unwrap_or((std::ptr::null(), 0));
@@ -144,17 +144,17 @@ pub(crate) fn with_here<R>(f: impl FnOnce(Here<'_>) -> R) -> R {
     // restores the previous pointer on return or unwind; its guard is private to it, so it can be
     // neither leaked nor dropped out of order, and the pointer belongs to this thread alone.
     let frame: Option<&Frame> = unsafe { pointer.as_ref() };
-    f(Here { frame, closure_depth })
+    f(ThreadContext { frame, closure_depth })
 }
 
 /// The run that creates here: the one being polled, or the one whose blocking work this is.
 pub(crate) fn creating_run() -> Option<Arc<RunControl>> {
-    with_here(|here: Here<'_>| here.run().cloned())
+    with_here(|here: ThreadContext<'_>| here.run().cloned())
 }
 
 /// The run that creates here, if any, and the scope a creation joins, read in one lookup (spec §11.3).
 pub(crate) fn creation() -> (Option<Arc<RunControl>>, Arc<Scope>) {
-    with_here(|here: Here<'_>| match here.frame {
+    with_here(|here: ThreadContext<'_>| match here.frame {
         Some(frame) => (here.run().cloned(), frame.scope()),
         None => (None, scope::detached()),
     })
@@ -213,7 +213,7 @@ fn refuse_in_closure(depth: u32, operation: &str) {
 
 /// Whether the running body's writes to `node` are left alone: a cut writer's rerun (spec §7.4).
 pub(crate) fn suppressed(node: NodeId) -> bool {
-    with_here(|here: Here<'_>| here.run().is_some_and(|run: &Arc<RunControl>| run.suppresses(node)))
+    with_here(|here: ThreadContext<'_>| here.run().is_some_and(|run: &Arc<RunControl>| run.suppresses(node)))
 }
 
 /// Starts a write to `node` here: panics inside an `update`, `modify` or `equals` closure, and returns whether the
@@ -221,7 +221,7 @@ pub(crate) fn suppressed(node: NodeId) -> bool {
 #[track_caller]
 pub(crate) fn begin_write(node: NodeId, operation: &str) -> bool {
     // The panic is raised out here, where it is reported at the caller's call site.
-    let (depth, suppressed): (u32, bool) = with_here(|here: Here<'_>| {
+    let (depth, suppressed): (u32, bool) = with_here(|here: ThreadContext<'_>| {
         (here.closure_depth, here.run().is_some_and(|run: &Arc<RunControl>| run.suppresses(node)))
     });
     refuse_in_closure(depth, operation);

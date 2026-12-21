@@ -11,7 +11,9 @@ use syn::punctuated::Punctuated;
 use syn::{Block, Expr, Macro, Pat, Stmt, Token};
 
 use lithia_parsing::input::NodeInput;
-use lithia_parsing::macros::{Known, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts};
+use lithia_parsing::macros::{
+    KnownMacro, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts,
+};
 
 mod self_;
 
@@ -55,7 +57,7 @@ struct Uses {
 
 /// How a capture's handles are classified for writer edges.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Class {
+pub(crate) enum CaptureClass {
     /// A handle the body only reads.
     ReadOnly,
     /// Everything recorded inside it may be written.
@@ -137,17 +139,17 @@ impl Captures {
     }
 
     /// How a captured name (or `self`) is classified.
-    pub(crate) fn class(&self, name: &str) -> Class {
+    pub(crate) fn class(&self, name: &str) -> CaptureClass {
         let Some(uses) = self.uses.get(name) else {
-            return Class::ReadOnly;
+            return CaptureClass::ReadOnly;
         };
         if uses.paths.is_empty() {
-            return if uses.written { Class::Write } else { Class::ReadOnly };
+            return if uses.written { CaptureClass::Write } else { CaptureClass::ReadOnly };
         }
         if uses.direct {
-            return Class::Write;
+            return CaptureClass::Write;
         }
-        Class::Paths {
+        CaptureClass::Paths {
             all: uses.paths.iter().map(|(fields, _): &(FieldPath, bool)| fields.clone()).collect(),
             written: uses
                 .paths
@@ -500,7 +502,7 @@ impl Captures {
     /// Visits a macro call; `statement` when it stands as a statement, whose bindings then reach the
     /// statements after it, as `tokio::pin!`'s do.
     fn mac(&mut self, mac: &Macro, statement: bool) {
-        let found: Option<&Known> = known(&mac.path);
+        let found: Option<&KnownMacro> = known(&mac.path);
         let read: bool = match macro_name(&mac.path).as_str() {
             _ if is_node_macro(&mac.path) => match syn::parse2::<NodeInput>(mac.tokens.clone()) {
                 Ok(nested) => {
@@ -512,15 +514,15 @@ impl Captures {
             "matches" => self.matches_mac(mac),
             "select" => self.select_mac(mac),
             _ => match found {
-                Some(Known { tracing: true, .. }) => self.tracing_mac(mac),
-                Some(Known { formats_at: Some(at), .. }) => self.format_mac(mac, Some(*at)),
+                Some(KnownMacro { tracing: true, .. }) => self.tracing_mac(mac),
+                Some(KnownMacro { formats_at: Some(at), .. }) => self.format_mac(mac, Some(*at)),
                 _ => false,
             },
         };
         if read {
             return;
         }
-        if found.is_some_and(|known: &Known| known.transparent) {
+        if found.is_some_and(|known: &KnownMacro| known.transparent) {
             return self.opaque_mac(mac, statement);
         }
         // Other macros: best effort, and every use inside may write.
@@ -746,7 +748,7 @@ mod tests {
     use proc_macro2::{Ident, Span};
     use syn::Expr;
 
-    use super::{Captures, Class, FieldPath, inline_args};
+    use super::{CaptureClass, Captures, FieldPath, inline_args};
 
     fn captured(src: &str) -> Vec<String> {
         let expr: Expr = syn::parse_str(src).expect("parses");
@@ -781,15 +783,15 @@ mod tests {
     #[test]
     fn reads_into_lithias_node_only() {
         // Another crate's `node!` is a macro it cannot read, where every use may write (spec §4.3).
-        assert_eq!(classes("lithia::node!(|a| *a.get() + 1)"), vec![("a".into(), Class::ReadOnly)]);
-        assert_eq!(classes("node!(count.get() + 1)"), vec![("count".into(), Class::ReadOnly)]);
-        assert_eq!(classes("other::node!(count.get() + 1)"), vec![("count".into(), Class::Write)]);
+        assert_eq!(classes("lithia::node!(|a| *a.get() + 1)"), vec![("a".into(), CaptureClass::ReadOnly)]);
+        assert_eq!(classes("node!(count.get() + 1)"), vec![("count".into(), CaptureClass::ReadOnly)]);
+        assert_eq!(classes("other::node!(count.get() + 1)"), vec![("count".into(), CaptureClass::Write)]);
     }
 
     #[test]
     fn sees_match_guards() {
         assert_eq!(captured("match x { Some(v) if v > limit.get() => v, w => w }"), vec!["x", "limit"]);
-        assert_eq!(classes("match 1 { _ if a.set(1) => 0, _ => 1 }"), vec![("a".into(), Class::Write)]);
+        assert_eq!(classes("match 1 { _ if a.set(1) => 0, _ => 1 }"), vec![("a".into(), CaptureClass::Write)]);
     }
 
     #[test]
@@ -802,7 +804,7 @@ mod tests {
         assert_eq!(captured("node!(title.clone(), { key: row.id })"), vec!["title", "row"]);
     }
 
-    fn classes(src: &str) -> Vec<(String, Class)> {
+    fn classes(src: &str) -> Vec<(String, CaptureClass)> {
         let expr: Expr = syn::parse_str(src).expect("parses");
         let mut captures: Captures = Captures::new();
         captures.expr(&expr);
@@ -822,8 +824,8 @@ mod tests {
 
     #[test]
     fn classifies_reads_and_writes() {
-        let read: Class = Class::ReadOnly;
-        let write: Class = Class::Write;
+        let read: CaptureClass = CaptureClass::ReadOnly;
+        let write: CaptureClass = CaptureClass::Write;
         assert_eq!(
             classes("(a.get(), b.try_get(), c.changes(), d.accessor())"),
             vec![
@@ -851,24 +853,24 @@ mod tests {
             classes("{ self.total.set(1); self.theme.get() }"),
             vec![(
                 "self".into(),
-                Class::Paths { all: fields(&[&["total"], &["theme"]]), written: fields(&[&["total"]]) }
+                CaptureClass::Paths { all: fields(&[&["total"], &["theme"]]), written: fields(&[&["total"]]) }
             )]
         );
         assert_eq!(
             classes("app.user.name.get()"),
-            vec![("app".into(), Class::Paths { all: fields(&[&["user", "name"]]), written: Vec::new() })]
+            vec![("app".into(), CaptureClass::Paths { all: fields(&[&["user", "name"]]), written: Vec::new() })]
         );
-        assert_eq!(classes("{ self.theme.get(); self.notify(1) }"), vec![("self".into(), Class::Write)]);
+        assert_eq!(classes("{ self.theme.get(); self.notify(1) }"), vec![("self".into(), CaptureClass::Write)]);
         assert_eq!(
             classes("pair.items[0].get()"),
-            vec![("pair".into(), Class::Paths { all: fields(&[&["items"]]), written: fields(&[&["items"]]) })]
+            vec![("pair".into(), CaptureClass::Paths { all: fields(&[&["items"]]), written: fields(&[&["items"]]) })]
         );
-        assert_eq!(classes("pair.0.get()"), vec![("pair".into(), Class::Write)]);
+        assert_eq!(classes("pair.0.get()"), vec![("pair".into(), CaptureClass::Write)]);
     }
 
     #[test]
     fn a_method_of_a_handles_node_is_a_use_of_the_handle() {
-        let read: Class = Class::ReadOnly;
+        let read: CaptureClass = CaptureClass::ReadOnly;
         assert_eq!(
             classes("(a.node.get(), b.node.site(), c.node.state().get(), d.node.error())"),
             vec![
@@ -881,24 +883,27 @@ mod tests {
         assert_eq!(
             classes("(a.node.try_get(), b.node.changes(), c.node.id(), d.node.subtle_names())"),
             vec![
-                ("a".into(), Class::ReadOnly),
-                ("b".into(), Class::ReadOnly),
-                ("c".into(), Class::ReadOnly),
-                ("d".into(), Class::ReadOnly)
+                ("a".into(), CaptureClass::ReadOnly),
+                ("b".into(), CaptureClass::ReadOnly),
+                ("c".into(), CaptureClass::ReadOnly),
+                ("d".into(), CaptureClass::ReadOnly)
             ]
         );
-        assert_eq!(classes("a.node.set(1)"), vec![("a".into(), Class::Write)]);
+        assert_eq!(classes("a.node.set(1)"), vec![("a".into(), CaptureClass::Write)]);
         // The host-node's handle it lends may be written through, as a sub-graph's `node.update(…)` writes.
-        assert_eq!(classes("a.node.handle().set(1)"), vec![("a".into(), Class::Write)]);
-        assert_eq!(classes("a.node.update(|v: &u32| v + 1)"), vec![("a".into(), Class::Write)]);
+        assert_eq!(classes("a.node.handle().set(1)"), vec![("a".into(), CaptureClass::Write)]);
+        assert_eq!(classes("a.node.update(|v: &u32| v + 1)"), vec![("a".into(), CaptureClass::Write)]);
         assert_eq!(
             classes("{ app.user.node.state(); app.cart.node.set(2) }"),
-            vec![("app".into(), Class::Paths { all: fields(&[&["user"], &["cart"]]), written: fields(&[&["cart"]]) })]
+            vec![(
+                "app".into(),
+                CaptureClass::Paths { all: fields(&[&["user"], &["cart"]]), written: fields(&[&["cart"]]) }
+            )]
         );
         // The `node` itself, passed on, is no handle: the capture may be written through it.
         assert_eq!(
             classes("helper(&a.node)"),
-            vec![("a".into(), Class::Paths { all: fields(&[&["node"]]), written: fields(&[&["node"]]) })]
+            vec![("a".into(), CaptureClass::Paths { all: fields(&[&["node"]]), written: fields(&[&["node"]]) })]
         );
     }
 
@@ -931,7 +936,7 @@ mod tests {
     fn sees_into_matches_select_and_tracing() {
         assert_eq!(
             classes("matches!(x, Some(v) if { t.set(v); true })"),
-            vec![("x".into(), Class::Write), ("t".into(), Class::Write)]
+            vec![("x".into(), CaptureClass::Write), ("t".into(), CaptureClass::Write)]
         );
         assert_eq!(captured("tokio::select! { biased; v = rx.recv() => out.set(v), else => {} }"), vec!["rx", "out"]);
         assert_eq!(
@@ -941,10 +946,10 @@ mod tests {
         assert_eq!(
             classes("tracing::info!(target: \"t\", c = %target.get(), ?other, \"{count:?} {}\", n.get())"),
             vec![
-                ("target".into(), Class::ReadOnly),
-                ("other".into(), Class::ReadOnly),
-                ("count".into(), Class::ReadOnly),
-                ("n".into(), Class::ReadOnly)
+                ("target".into(), CaptureClass::ReadOnly),
+                ("other".into(), CaptureClass::ReadOnly),
+                ("count".into(), CaptureClass::ReadOnly),
+                ("n".into(), CaptureClass::ReadOnly)
             ]
         );
     }
@@ -953,7 +958,7 @@ mod tests {
     fn unparsable_macros_capture_every_name_as_written() {
         assert_eq!(
             classes("weird!(@ a.b => c::D, 'l: { e } f: G)"),
-            vec![("a".into(), Class::Write), ("e".into(), Class::Write)]
+            vec![("a".into(), CaptureClass::Write), ("e".into(), CaptureClass::Write)]
         );
     }
 

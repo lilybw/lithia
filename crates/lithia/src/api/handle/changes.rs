@@ -217,7 +217,7 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use crate::SourceNode;
-    use crate::api::options::{Options, Shape};
+    use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SiteCounter};
     use crate::expand::hosts::{source_host, source_out};
     use crate::expand::options::no_implicit;
@@ -235,9 +235,10 @@ mod tests {
     #[test]
     fn a_stream_of_an_output_flags_only_the_output() {
         let out: Out<u32> = Out::new(0);
-        let outputs =
-            || -> Vec<OutputDecl> { vec![output_decl(out, Some(1), false, Options::new(Shape::new()), no_implicit)] };
-        let host: SourceNode<u32> = source_host(&SITE, || 0, Options::new(Shape::new()), no_implicit, outputs);
+        let outputs = || -> Vec<OutputDecl> {
+            vec![output_decl(out, Some(1), false, Options::new(Policies::new()), no_implicit)]
+        };
+        let host: SourceNode<u32> = source_host(&SITE, || 0, Options::new(Policies::new()), no_implicit, outputs);
         let output: SourceNode<u32> = source_out(&host, out);
         let streamed = |node: &SourceNode<u32>| -> bool { node.node.header().streamed.load(Ordering::Acquire) };
         let of_output: super::Changes<u32> = output.changes();

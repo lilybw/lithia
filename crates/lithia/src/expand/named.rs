@@ -89,9 +89,9 @@ pub fn one_batch(f: impl FnOnce()) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::options::{Options, Shape};
+    use crate::api::options::{Options, Policies};
     use crate::api::site::SiteCounter;
-    use crate::expand::options::Implicit;
+    use crate::expand::options::DefaultComparator;
     use crate::{Site, SourceNode};
 
     fn here() -> &'static str {
@@ -104,7 +104,7 @@ mod tests {
     #[test]
     fn one_batch_collects_the_writes_made_outside_a_task_into_one_batch() {
         let n: SourceNode<u32> =
-            crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None);
+            crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
         let pending = || -> Option<usize> {
             context::with_frame(|frame: Option<&Frame>| frame.map(|frame: &Frame| frame.batch_mut().writes.len()))
         };

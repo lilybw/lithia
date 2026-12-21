@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::NodeValue;
 use crate::engine::graph::keyed::Inputs;
 use crate::expand::keyed::{KeyArg, Keyed, Reclaim};
-use crate::expand::options::{Implicit, PickEquals};
+use crate::expand::options::{DefaultComparator, PickEquals};
 
 /// Defines an option's module: its opaque policy type, the constants that are its only values, and
 /// a `Debug` that prints the constant's path.
@@ -166,13 +166,13 @@ impl<K: 'static> Equals<K> {
 /// The options that shape how a node behaves: part of a keyed node's identity (spec §10.1).
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Shape {
+pub struct Policies {
     pub(crate) batches: batches::Batches,
     pub(crate) resilience: resilience::Resilience,
     pub(crate) disposed: disposed::Disposed,
 }
 
-impl Shape {
+impl Policies {
     /// Starts from the defaults.
     pub fn new() -> Self {
         Self::default()
@@ -211,7 +211,7 @@ impl Shape {
 #[doc(hidden)]
 pub struct Options<K> {
     pub(crate) equals: Option<Equals<K>>,
-    pub(crate) shape: Shape,
+    pub(crate) shape: Policies,
     pub(crate) keyed: Option<Keyed>,
     /// The node's sub-node count; its comparator tells them apart (spec §7.6).
     pub(crate) sub_nodes: Option<u8>,
@@ -222,7 +222,7 @@ pub struct Options<K> {
 
 impl<K> Options<K> {
     /// Starts from `shape`, with no comparator and no key.
-    pub fn new(shape: Shape) -> Self {
+    pub fn new(shape: Policies) -> Self {
         Options { equals: None, shape, keyed: None, sub_nodes: None, reads: None }
     }
 
@@ -262,7 +262,7 @@ impl<K> Options<K> {
 
     /// Takes the comparator `pick` chooses by type when no `equals` was given (spec §6.4).
     pub(crate) fn or_implicit(mut self, pick: PickEquals<K>) -> Self {
-        let implicit: Option<Equals<K>> = pick(Implicit(PhantomData));
+        let implicit: Option<Equals<K>> = pick(DefaultComparator(PhantomData));
         if self.equals.is_none() {
             self.equals = implicit;
         }
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn the_default_comparator_is_a_plain_function() {
         // A closure would cost every node an allocation, and every freed node a deferred drop.
-        let picked: Option<Equals<u64>> = (&&Implicit::<u64>(PhantomData)).__lithia_implicit();
+        let picked: Option<Equals<u64>> = (&&DefaultComparator::<u64>(PhantomData)).__lithia_implicit();
         assert!(matches!(picked, Some(Equals(Compare::Plain(_)))));
         assert!(picked.is_some_and(|eq: Equals<u64>| eq.changed(&1, &1).is_empty() && !eq.changed(&1, &2).is_empty()));
     }

@@ -22,7 +22,7 @@ use super::lower_emits;
 use super::options::{Chains, Resolved};
 use super::target::{Target, unit_tail};
 use super::yields::{LowerYield, typed_future};
-use crate::captures::{Class, RewriteSelf};
+use crate::captures::{CaptureClass, RewriteSelf};
 
 pub(super) fn expand_async_source(
     block: &ExprAsync,
@@ -45,12 +45,12 @@ pub(super) fn expand_async_source(
     lower_emits(&mut body, outputs, yielded, key)?;
     let Analysis { names, classes, self_class }: Analysis = analyse_block(&block.block);
     let probed: TokenStream = probes(&names, self_class.is_some());
-    let self_class: Option<Class> = self_class.filter(|_: &Class| !moved);
+    let self_class: Option<CaptureClass> = self_class.filter(|_: &CaptureClass| !moved);
     let uses_self: bool = self_class.is_some();
     let takes: Vec<TokenStream> = names
         .iter()
         .zip(&classes)
-        .map(|(ident, class): (&Ident, &Class)| capture_take(ident, class, moved, false))
+        .map(|(ident, class): (&Ident, &CaptureClass)| capture_take(ident, class, moved, false))
         .collect();
     let self_capture: TokenStream = self_class.as_ref().map(self_clone).unwrap_or_default();
     // The block's statements are spliced after the rebinding, so a one-expression block does not trip `unused_braces`.
@@ -160,7 +160,7 @@ pub(super) fn expand_source(
     let probe: Option<TokenStream> = match ungroup_all(value) {
         Expr::Paren(_) => None,
         Expr::Path(_) => Some(quote!(#lithia::__private::Named)),
-        _ => Some(quote!(#lithia::__private::Valued)),
+        _ => Some(quote!(#lithia::__private::LiteralCandidate)),
     };
     // A node given as the value keeps its own options, so giving it options is refused (spec §3.1); the name and the
     // type a field's node is given by its outer `node!` are none of them.
@@ -184,7 +184,7 @@ pub(super) fn expand_source(
         Some(holds) => quote! {{
             #[allow(unused_imports)]
             use #lithia::__private::{FieldInferenceOther as _, FieldInferenceSame as _};
-            (&&#lithia::__private::Holds(&__lithia_raw, #holds)).__lithia_holds();
+            (&&#lithia::__private::FieldInferenceTarget(&__lithia_raw, #holds)).__lithia_holds();
         }},
         None => TokenStream::new(),
     };
@@ -236,7 +236,7 @@ pub(super) fn expand_source(
                     use #lithia::__private::{
                         DetectViaArc as _, DetectViaEq as _, DetectViaHandle as _, DetectViaOpaque as _,
                     };
-                    (&&&&#lithia::__private::Probed(&__lithia_value)).__lithia_probe()
+                    (&&&&#lithia::__private::DetectTarget(&__lithia_value)).__lithia_probe()
                 };
                 let __lithia_probes: [&dyn #lithia::__private::KeyedChangeDetector; 0] = [];
                 #body

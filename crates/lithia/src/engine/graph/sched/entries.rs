@@ -111,7 +111,7 @@ pub(crate) struct Entry {
     /// Change stamp to hand on to the children when this entry settles.
     pub(crate) carry: Stamp,
     /// What makes the node due in this epoch besides a newer change, and whether it is runnable.
-    pub(crate) due: Due,
+    pub(crate) due: RunReason,
     /// The written node at the head of the chain, for cut diagnostics.
     pub(crate) origin: Option<&'static Site>,
     /// Its children were counted for its release: framing, a seed or a link opened it.
@@ -121,7 +121,7 @@ pub(crate) struct Entry {
 bitflags::bitflags! {
     /// Why an entry's node runs in its epoch besides a newer change, and how far deciding it got.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub(crate) struct Due: u8 {
+    pub(crate) struct RunReason: u8 {
         /// The node's first run is due in this epoch.
         const FIRST = 1;
         /// A `lithia::reflow` is due in this epoch.
@@ -145,7 +145,7 @@ impl Entry {
             writers: WriterSet::new(),
             newest: Stamp::NONE,
             carry: Stamp::NONE,
-            due: Due::empty(),
+            due: RunReason::empty(),
             origin: None,
             framed: true,
         }
@@ -153,17 +153,18 @@ impl Entry {
 
     /// Waiting on no parent and on no seed's framing, and not decided yet: `decide` may take it.
     pub(crate) fn is_undecided(&self) -> bool {
-        self.waiting.is_empty() && !self.due.intersects(Due::RUNNABLE | Due::FRAMING)
+        self.waiting.is_empty() && !self.due.intersects(RunReason::RUNNABLE | RunReason::FRAMING)
     }
 
     /// Runnable and waiting on no parent: the next run start takes it.
     pub(crate) fn is_ready(&self) -> bool {
-        self.due.contains(Due::RUNNABLE) && self.waiting.is_empty()
+        self.due.contains(RunReason::RUNNABLE) && self.waiting.is_empty()
     }
 
     /// Due only for a reflow: no first run, no forced rerun, no change newer than `ran_at`.
     pub(crate) fn reflow_only(&self, ran_at: Stamp) -> bool {
-        self.due.intersection(Due::FIRST | Due::REFLOW | Due::FORCE) == Due::REFLOW && self.newest <= ran_at
+        self.due.intersection(RunReason::FIRST | RunReason::REFLOW | RunReason::FORCE) == RunReason::REFLOW
+            && self.newest <= ran_at
     }
 }
 
@@ -191,7 +192,7 @@ impl Sched {
         let entry: &mut Entry = self.entries.get_or_insert_with(epoch.id, || Entry::new(epoch.clone()));
         if upgrade && !opened {
             // Decided again once its children are framed, so no run releases them before.
-            entry.due.remove(Due::RUNNABLE);
+            entry.due.remove(RunReason::RUNNABLE);
         }
         entry.framed = true;
         (entry, framed)

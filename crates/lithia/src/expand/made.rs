@@ -18,7 +18,7 @@ use crate::{NodeValue, Site};
 
 /// A source node's first value: ready now, or the output of a future, pending with an initial value.
 #[doc(hidden)]
-pub enum Made<K> {
+pub enum SourceStart<K> {
     Ready(K),
     Later(K, Pin<Box<dyn Future<Output = K> + Send>>),
 }
@@ -27,9 +27,9 @@ pub enum Made<K> {
 #[doc(hidden)]
 pub struct Named<'a, T>(pub &'a T);
 
-/// Any other value, which may be a future to await. `(&&&&&Valued(&v)).__lithia_kind()`
+/// Any other value, which may be a future to await. `(&&&&&LiteralCandidate(&v)).__lithia_kind()`
 #[doc(hidden)]
-pub struct Valued<'a, T>(pub &'a T);
+pub struct LiteralCandidate<'a, T>(pub &'a T);
 
 /// The kind of a node's handle or sub-graph: that node itself (spec §3.1).
 #[doc(hidden)]
@@ -60,7 +60,7 @@ pub trait SourceValueRetrieverViaNode {
 }
 
 impl<N: Readable + Clone> SourceValueRetrieverViaNode for &&&&Named<'_, N> {}
-impl<N: Readable + Clone> SourceValueRetrieverViaNode for &&&&Valued<'_, N> {}
+impl<N: Readable + Clone> SourceValueRetrieverViaNode for &&&&LiteralCandidate<'_, N> {}
 
 /// Second choice, for a name: a function without parameters returning a future.
 #[doc(hidden)]
@@ -96,7 +96,7 @@ pub trait SourceValueRetrieverViaAwait {
 }
 
 impl<T: Future> SourceValueRetrieverViaAwait for &Named<'_, T> {}
-impl<T: Future> SourceValueRetrieverViaAwait for &Valued<'_, T> {}
+impl<T: Future> SourceValueRetrieverViaAwait for &LiteralCandidate<'_, T> {}
 
 /// Last choice: the value itself.
 #[doc(hidden)]
@@ -107,12 +107,12 @@ pub trait SourceValueRetrieverViaLiteral {
 }
 
 impl<T> SourceValueRetrieverViaLiteral for Named<'_, T> {}
-impl<T> SourceValueRetrieverViaLiteral for Valued<'_, T> {}
+impl<T> SourceValueRetrieverViaLiteral for LiteralCandidate<'_, T> {}
 
 /// A typed field's value beside the type `T` its field writes, before the probes above read the value's type
-/// (spec §3.7). `(&&Holds(&v, PhantomData::<String>)).__lithia_holds()`
+/// (spec §3.7). `(&&FieldInferenceTarget(&v, PhantomData::<String>)).__lithia_holds()`
 #[doc(hidden)]
-pub struct Holds<'a, V, T>(pub &'a V, pub PhantomData<T>);
+pub struct FieldInferenceTarget<'a, V, T>(pub &'a V, pub PhantomData<T>);
 
 /// First choice: a value whose type may be `T` takes it, so `"a".into()` and `Default::default()` infer it.
 #[doc(hidden)]
@@ -120,7 +120,7 @@ pub trait FieldInferenceSame {
     fn __lithia_holds(&self) {}
 }
 
-impl<T> FieldInferenceSame for &Holds<'_, T, T> {}
+impl<T> FieldInferenceSame for &FieldInferenceTarget<'_, T, T> {}
 
 /// Otherwise the value's type is its own: a function, a future or a node, for the probes above.
 #[doc(hidden)]
@@ -128,7 +128,7 @@ pub trait FieldInferenceOther {
     fn __lithia_holds(&self) {}
 }
 
-impl<V, T> FieldInferenceOther for Holds<'_, V, T> {}
+impl<V, T> FieldInferenceOther for FieldInferenceTarget<'_, V, T> {}
 
 /// `init` was left out.
 #[doc(hidden)]
@@ -168,41 +168,41 @@ impl<K, F: FnOnce() -> K> InitFor<K> for GivenInit<F> {
 }
 
 impl CallAwait {
-    pub fn __lithia_make<F, O, I>(self, f: F, init: I) -> Made<O::Output>
+    pub fn __lithia_make<F, O, I>(self, f: F, init: I) -> SourceStart<O::Output>
     where
         F: FnOnce() -> O,
         O: Future + Send + 'static,
         I: InitFor<O::Output>,
     {
         let start: O::Output = init.__lithia_init();
-        Made::Later(start, Box::pin(f()))
+        SourceStart::Later(start, Box::pin(f()))
     }
 }
 
 impl Call {
-    pub fn __lithia_make<F, R, I>(self, f: F, _init: I) -> Made<R>
+    pub fn __lithia_make<F, R, I>(self, f: F, _init: I) -> SourceStart<R>
     where
         F: FnOnce() -> R,
         I: HasNoInitGiven,
     {
-        Made::Ready(f())
+        SourceStart::Ready(f())
     }
 }
 
 impl Await {
-    pub fn __lithia_make<T, I>(self, future: T, init: I) -> Made<T::Output>
+    pub fn __lithia_make<T, I>(self, future: T, init: I) -> SourceStart<T::Output>
     where
         T: Future + Send + 'static,
         I: InitFor<T::Output>,
     {
         let start: T::Output = init.__lithia_init();
-        Made::Later(start, Box::pin(future))
+        SourceStart::Later(start, Box::pin(future))
     }
 }
 
 impl Value {
-    pub fn __lithia_make<T, I: HasNoInitGiven>(self, value: T, _init: I) -> Made<T> {
-        Made::Ready(value)
+    pub fn __lithia_make<T, I: HasNoInitGiven>(self, value: T, _init: I) -> SourceStart<T> {
+        SourceStart::Ready(value)
     }
 }
 
@@ -235,7 +235,7 @@ pub trait HasNoNodeOptions {}
 
 impl HasNoNodeOptions for NoOptions {}
 
-impl<K> Made<K> {
+impl<K> SourceStart<K> {
     /// The new source node, ready or pending (spec §3.1, §8).
     pub fn __lithia_source<O>(
         self,
@@ -294,12 +294,12 @@ impl<F: FnOnce() -> R, R> HasKeyableSource<F> for Call {
 #[doc(hidden)]
 pub fn source_made<K: NodeValue>(
     site: &'static Site,
-    made: Made<K>,
+    made: SourceStart<K>,
     options: Options<K>,
     implicit: PickEquals<K>,
 ) -> SourceNode<K> {
     match made {
-        Made::Ready(value) => source(site, value, options, implicit),
-        Made::Later(start, future) => source_async(site, &Captured::default(), start, future, options, implicit),
+        SourceStart::Ready(value) => source(site, value, options, implicit),
+        SourceStart::Later(start, future) => source_async(site, &Captured::default(), start, future, options, implicit),
     }
 }

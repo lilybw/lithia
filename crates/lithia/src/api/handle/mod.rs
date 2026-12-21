@@ -11,7 +11,7 @@ pub(crate) mod reference;
 use std::fmt;
 
 use crate::api::handle::changes::Changes;
-use crate::api::handle::node_of::{Leaf, NodeOf, PlainHostHandle, TraceableOrigin};
+use crate::api::handle::node_of::{NodeOf, PlainHostHandle, PlainNode, TraceableOrigin};
 use crate::api::handle::readers::{ErrorReader, StateReader};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
@@ -241,13 +241,13 @@ macro_rules! readable {
             fn clone(&self) -> Self {
                 let internal: HandleCount =
                     HandleCount::new(new_ref(self.place(), <$ty<K> as PlainHostHandle>::WRITES));
-                $ty { node: NodeOf { inner: Leaf::new(self.place().clone(), internal) } }
+                $ty { node: NodeOf { inner: PlainNode::new(self.place().clone(), internal) } }
             }
         }
 
         impl<K: NodeValue> Drop for $ty<K> {
             fn drop(&mut self) {
-                drop_ref(self.place(), self.count(), Leaf::<$ty<K>>::anchoring(self.place()));
+                drop_ref(self.place(), self.count(), PlainNode::<$ty<K>>::anchoring(self.place()));
             }
         }
 
@@ -255,10 +255,10 @@ macro_rules! readable {
             /// A new outside handle; anchors the node unless it is an `Accessor` to a plain source node.
             #[allow(dead_code)]
             pub(crate) fn outside(node: &Place<K>) -> Self {
-                if Leaf::<$ty<K>>::anchoring(node) {
+                if PlainNode::<$ty<K>>::anchoring(node) {
                     crate::engine::lifetime::support::rise::add_anchors(node.header(), 1, || node.erased());
                 }
-                $ty { node: NodeOf { inner: Leaf::new(node.clone(), HandleCount::new(false)) } }
+                $ty { node: NodeOf { inner: PlainNode::new(node.clone(), HandleCount::new(false)) } }
             }
 
             /// Clones the handle for a body, recorded as a capture its body only reads.
@@ -350,7 +350,7 @@ pub struct Setter<K: NodeValue> {
 macro_rules! leaf_handle {
     ($($ty:ident: $writes:expr),+) => {$(
         impl<K: NodeValue> TraceableOrigin for $ty<K> {
-            type Inner = Leaf<$ty<K>>;
+            type Inner = PlainNode<$ty<K>>;
         }
 
         impl<K: NodeValue> PlainHostHandle for $ty<K> {

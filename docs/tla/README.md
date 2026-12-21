@@ -42,7 +42,7 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
 - cut reruns, started when their epoch settles;
 - framing, seeding reflowed nodes, releases, deciding and settling entries, counted waits, and the
   epoch tree's token accounting;
-- a seed's hold (`Due::FRAMING` in `engine/graph/sched/entries.rs`): a seed that frames its node's children marks the
+- a seed's hold (`RunReason::FRAMING` in `engine/graph/sched/entries.rs`): a seed that frames its node's children marks the
   node's entry (`hd`), which no step decides (`Undecided`) until the seeding process evaluates the node
   and lifts the holds its seeds took on it (`Lifted`); a delivery or a cut rerun frames after the
   node's lock, so without the hold another step's evaluation could start a run that releases the
@@ -707,7 +707,7 @@ same in 16 steps (`MCReflowTwice` without the fix, 1 418 states), as does any de
 another step evaluates, and the loom model `concurrent_reflows_of_one_node_settle` hangs the engine so
 (kept mutation W23).
 
-The engine now holds such an entry (`Due::FRAMING`): a seed that frames its node's children marks it,
+The engine now holds such an entry (`RunReason::FRAMING`): a seed that frames its node's children marks it,
 `decide`'s callers (`evaluate`, `release_children`) leave it alone (`Entry::is_undecided`), and the
 seeding step's own `evaluate` lifts the holds its seeds took, from the list `seed` and `seed_reflow`
 return to `deliver_framed` and `rerun_cut`, then decides. The model's entries carry `hd`, set by

@@ -95,7 +95,7 @@ pub(super) fn probe_binding(probe: &Ident, value: TokenStream) -> TokenStream {
                 MethodResolutionCapture as _, DetectViaArc as _, DetectViaEq as _, DetectViaHandle as _,
                 DetectViaOpaque as _,
             };
-            (&&&&#lithia::__private::Probed((#value).__lithia_capture_ref())).__lithia_probe()
+            (&&&&#lithia::__private::DetectTarget((#value).__lithia_capture_ref())).__lithia_probe()
         };
     }
 }

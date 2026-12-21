@@ -15,7 +15,9 @@ use syn::{Block, Expr, Ident, Pat, Stmt, Token};
 
 use lithia_parsing::hosted::DepPath;
 use lithia_parsing::macros::is_node_macro;
-use lithia_parsing::macros::{Known, Matches, Select, TracingPart, known, macro_name, tracing_parts, tracing_tokens};
+use lithia_parsing::macros::{
+    KnownMacro, Matches, Select, TracingPart, known, macro_name, tracing_parts, tracing_tokens,
+};
 use lithia_parsing::syntax::ungroup_all;
 
 /// Rewrites a read of a dependency, `count.get()`, as `*count.get()` where a `Ref` cannot stand: an
@@ -214,16 +216,15 @@ impl DerefReads {
                 }
                 select.to_token_stream()
             }),
-            _ if known(&mac.path).is_some_and(|known: &Known| known.tracing) => {
-                tracing_parts(mac.tokens.clone()).map(|mut parts: Vec<TracingPart>| {
+            _ if known(&mac.path).is_some_and(|known: &KnownMacro| known.tracing) => tracing_parts(mac.tokens.clone())
+                .map(|mut parts: Vec<TracingPart>| {
                     for part in &mut parts {
                         if let TracingPart::Value(_, value) = part {
                             self.visit_expr_mut(value);
                         }
                     }
                     tracing_tokens(&parts)
-                })
-            }
+                }),
             _ => None,
         };
         let tokens: Option<TokenStream> = match parsed {

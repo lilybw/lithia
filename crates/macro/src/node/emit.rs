@@ -9,7 +9,7 @@ use syn::{Expr, Ident};
 
 use lithia_parsing::site::Naming;
 
-use crate::captures::{Captures, Class, FieldPath};
+use crate::captures::{CaptureClass, Captures, FieldPath};
 
 /// How much of the macro input a site keeps, in characters.
 const SITE_TOKENS: usize = 80;
@@ -46,14 +46,14 @@ pub(super) fn site(tokens: &str, naming: &Naming) -> TokenStream {
 
 /// Binds `ident` to its capture: an internal clone, or, in a `move` body, the moved value
 /// flagged internal. `dependency` names are handles, so their whole capture can be read-only.
-pub(super) fn capture_take(ident: &Ident, class: &Class, moved: bool, dependency: bool) -> TokenStream {
+pub(super) fn capture_take(ident: &Ident, class: &CaptureClass, moved: bool, dependency: bool) -> TokenStream {
     // A `move` body is analysed by name only.
-    let read_only: bool = *class == Class::ReadOnly;
+    let read_only: bool = *class == CaptureClass::ReadOnly;
     // A dependency used only through field paths is classified by them too, as `|user.id|` is (spec §4.2).
-    if let (Class::Paths { all, written }, false) = (class, moved) {
+    if let (CaptureClass::Paths { all, written }, false) = (class, moved) {
         return path_take(&quote!(#ident), ident, all, written);
     }
-    if let (Class::Paths { all, written }, true, false) = (class, moved, dependency) {
+    if let (CaptureClass::Paths { all, written }, true, false) = (class, moved, dependency) {
         return moved_paths_take(ident, all, written);
     }
     if moved {
@@ -137,9 +137,9 @@ pub(super) fn moved_paths_take(ident: &Ident, all: &[FieldPath], written: &[Fiel
     }
 }
 
-pub(super) fn self_clone(class: &Class) -> TokenStream {
+pub(super) fn self_clone(class: &CaptureClass) -> TokenStream {
     let binding: Ident = format_ident!("__self");
-    if let Class::Paths { all, written } = class {
+    if let CaptureClass::Paths { all, written } = class {
         return path_take(&quote!(self), &binding, all, written);
     }
     quote! {
@@ -178,13 +178,14 @@ pub(super) fn by_reference(names: &[Ident]) -> TokenStream {
 /// What a body captures: each name with its class, and `self`'s class if it uses `self`.
 pub(super) struct Analysis {
     pub(super) names: Vec<Ident>,
-    pub(super) classes: Vec<Class>,
-    pub(super) self_class: Option<Class>,
+    pub(super) classes: Vec<CaptureClass>,
+    pub(super) self_class: Option<CaptureClass>,
 }
 
 pub(super) fn analysed(captures: Captures) -> Analysis {
-    let classes: Vec<Class> = captures.found.iter().map(|ident: &Ident| captures.class(&ident.to_string())).collect();
-    let self_class: Option<Class> = captures.uses_self.then(|| captures.class("self"));
+    let classes: Vec<CaptureClass> =
+        captures.found.iter().map(|ident: &Ident| captures.class(&ident.to_string())).collect();
+    let self_class: Option<CaptureClass> = captures.uses_self.then(|| captures.class("self"));
     Analysis { names: captures.found, classes, self_class }
 }
 

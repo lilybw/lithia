@@ -65,7 +65,8 @@ PHASES: list[tuple[str, str]] = [
     ("releases and decide", r"propagate::release_children|propagate::decide|propagate::settle|propagate::evaluate"
                             r"|propagate::join_run|parents_changed_since|address_releases|release_or_fold|deliver_children|entry_carry|carry_published"),
     ("delivery after a poll", r"lifecycle::after_poll"),
-    ("gathered work (Work)", r"protocol::work::|lithia::protocol::work::Work|drop_glue::<lithia::(engine::)?protocol::work"),
+    ("gathered work (AfterUnlock)", r"protocol::(work|after_unlock)::|lithia::protocol::work::Work"
+                                    r"|drop_glue::<lithia::(engine::)?protocol::(work|after_unlock)"),
     ("fast path and run tasks", r"exec::fast_path::|AnyNode>::run_here|AnyNode>::spawn_run|RunFuture<.*?>>::new"
                                 r"|drop_glue::<lithia::(engine::)?run::future::RunFuture"),
     ("run poll scaffolding", r"RunFuture<.*?> as core::future::future::Future>::poll|lithia::(engine::)?context::|RunFuture<.*?>>::prepare"

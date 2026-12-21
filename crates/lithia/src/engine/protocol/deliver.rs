@@ -18,11 +18,11 @@ use crate::engine::graph::sched::run_slot::Served;
 use crate::engine::graph::sched::waves::Wave;
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sets::WriterSet;
+use crate::engine::protocol::after_unlock::{AfterUnlock, drain};
 use crate::engine::protocol::batch::{Batch, Changed};
 use crate::engine::protocol::defer::attach_defers;
 use crate::engine::protocol::link::reframe_for_seed;
 use crate::engine::protocol::propagate::{Carry, Seed, evaluate, frame, release_children, seed, seed_reflow};
-use crate::engine::protocol::work::{Work, drain};
 use crate::engine::run::control::RunControl;
 
 /// Epochs a run serves, each with the writer set its entry carried.
@@ -173,7 +173,7 @@ fn deliver_framed(
     let creations: Vec<NodeRef> = upgrade_nodes(creations);
     let reruns: Vec<NodeRef> = upgrade_nodes(reruns);
     let refreshes: Vec<NodeRef> = upgrade_nodes(refreshes);
-    let mut work: Work = Work::default();
+    let mut work: AfterUnlock = AfterUnlock::default();
     if let Some(writer) = writer {
         for (epoch, _) in targets {
             for node in writes.iter().map(|(node, _, _): &(NodeRef, Stamp, SubNodeSet)| node) {
@@ -196,7 +196,7 @@ fn deliver_framed(
     for (epoch, base) in targets {
         let chain: WriterSet = base.with(writer);
         let seed_writers: WriterSet = base.without(writer);
-        let mut seeded = |node: &NodeRef, work: &mut Work| {
+        let mut seeded = |node: &NodeRef, work: &mut AfterUnlock| {
             // A seed under an unframed write waits for it as framing would have made it (Case N).
             if framing == Framing::Served {
                 for (root, children, stamp) in reframe_for_seed(node, epoch, work) {

@@ -12,18 +12,18 @@
     } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 1usize ] = [:: lithia :: __private :: node_ref (& n ) ] ;
     let __lithia_key = :: lithia :: __private :: KeyArg :: new (id ) ;
-    let __lithia_shape : :: lithia :: __private :: Shape = :: lithia :: __private :: Shape :: new () ;
+    let __lithia_shape : :: lithia :: __private :: Policies = :: lithia :: __private :: Policies :: new () ;
     let __lithia_p0 = {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             MethodResolutionCapture as _ , DetectViaArc as _ , DetectViaEq as _ , DetectViaHandle as _ , DetectViaOpaque as _ ,
         } ;
-        (&& && :: lithia :: __private :: Probed ((n ) . __lithia_capture_ref () ) ) . __lithia_probe ()
+        (&& && :: lithia :: __private :: DetectTarget ((n ) . __lithia_capture_ref () ) ) . __lithia_probe ()
     } ;
     let __lithia_p1 = {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             MethodResolutionCapture as _ , DetectViaArc as _ , DetectViaEq as _ , DetectViaHandle as _ , DetectViaOpaque as _ ,
         } ;
-        (&& && :: lithia :: __private :: Probed ((factor ) . __lithia_capture_ref () ) ) . __lithia_probe ()
+        (&& && :: lithia :: __private :: DetectTarget ((factor ) . __lithia_capture_ref () ) ) . __lithia_probe ()
     } ;
     let __lithia_probes : [& dyn :: lithia :: __private :: KeyedChangeDetector ; 2usize ] = [& __lithia_p0 , & __lithia_p1 ] ;
     let __lithia_reclaim = :: lithia :: __private :: reclaim_derived (& :: lithia :: __private :: KeyRef :: new (& __LITHIA_SITE , & __lithia_key ) , & __lithia_shape , & __lithia_deps , & __lithia_probes , :: core :: option :: Option :: None ) ;
@@ -44,13 +44,13 @@
                 # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let n = & n ;
                 # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let factor = & factor ;
                 * n . get () * factor
-            } , :: lithia :: __private :: Options :: new (__lithia_shape ) . keyed (__lithia_reclaim , __lithia_key , __lithia_inputs ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+            } , :: lithia :: __private :: Options :: new (__lithia_shape ) . keyed (__lithia_reclaim , __lithia_key , __lithia_inputs ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
                 # [allow (unused_imports ) ] use :: lithia :: __private :: {
                     ImplicitViaEq as _ , ImplicitViaNone as _
                 } ;
                 (&& __lithia_p ) . __lithia_implicit ()
             } )
-        } :: lithia :: __private :: Reclaim :: Same (__lithia_node ) => __lithia_node . derived (:: lithia :: __private :: Options :: new (__lithia_shape ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+        } :: lithia :: __private :: Reclaim :: Same (__lithia_node ) => __lithia_node . derived (:: lithia :: __private :: Options :: new (__lithia_shape ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
             # [allow (unused_imports ) ] use :: lithia :: __private :: {
                 ImplicitViaEq as _ , ImplicitViaNone as _
             } ;

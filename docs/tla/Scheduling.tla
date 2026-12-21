@@ -127,7 +127,7 @@ NoWait == [x \in Node |-> 0]
 Ready(w) == \A x \in Node : w[x] = 0
 \* fm: the children were counted for its release (framing, a seed or a link opened it); always
 \* TRUE without CutOff. hd: held by the seed that framed its children until that seed's process
-\* evaluates the node (Due::FRAMING); no step decides it before.
+\* evaluates the node (RunReason::FRAMING); no step decides it before.
 NewEntry(w, wr, fo) ==
     [w |-> w, wr |-> wr, nw |-> 0, ca |-> 0, fo |-> fo, rf |-> FALSE, cut |-> FALSE, rn |-> FALSE, fm |-> TRUE, hd |-> FALSE]
 \* Decidable: waiting on no parent, not runnable yet, and held by no seed (Entry::is_undecided).
@@ -756,7 +756,7 @@ ReleaseStep(p) ==
     /\ UNCHANGED <<timeV, epOn, epPar, settled, wlog, nextE, fr, plan, cd, sd, ev, lifeV, newV>>
     /\ UNCHANGED <<suppIn, undelivered, hookFree, glitch, uw>>
 
-\* drain's resumes (protocol/work.rs queue_if_runnable): a gated node with work left is queued again.
+\* drain's resumes (protocol/after_unlock.rs queue_if_runnable): a gated node with work left is queued again.
 ResumeStep(p) ==
     /\ pc[p] \in DrainPC /\ rl[p] = {}
     /\ \E n \in rs[p] :

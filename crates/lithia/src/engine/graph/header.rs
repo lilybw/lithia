@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! A node's header: its identity, shape and the state every value type shares (spec §5).
+//! A node's header: its identity, policies and the state every value type shares (spec §5).
 
 use std::any::TypeId;
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use crate::engine::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex};
 use tokio::runtime::Handle;
 
-use crate::api::options::Shape;
+use crate::api::options::Policies;
 use crate::engine::graph::ids::{Atomic, NodeId, RunId, Stamp, WriterId};
 use crate::engine::graph::keyed::{Inputs, Key};
 use crate::engine::graph::lineage::Lineage;
@@ -59,7 +59,7 @@ pub(crate) struct Header {
     /// The value type, for reclaiming a keyed node.
     pub(crate) value_type: TypeId,
     /// The options that shape its behaviour; part of a keyed node's identity.
-    pub(crate) shape: Shape,
+    pub(crate) shape: Policies,
     pub(crate) version: Atomic<Stamp>,
     pub(crate) phase: AtomicU32,
     /// Its latest failure, held until its next success, whatever its state; changed only under its lock, with
@@ -93,14 +93,14 @@ pub(crate) struct Header {
     /// Whether its body is synchronous, so its runs may take the fast path (spec §11.4, step 4).
     pub(crate) sync_body: bool,
     /// Whether its runs proved heavy on the fast path, so a step spreads them at once (spec §11.4, step 4).
-    pub(crate) heavy: crate::engine::exec::fast_path::Heavy,
+    pub(crate) heavy: crate::engine::exec::fast_path::SlowRunHint,
     pub(crate) scope: Arc<Scope>,
     /// The `changes()` channel, made by the first stream.
     pub(crate) changes: Mutex<Option<ChangeSender>>,
     /// Set once a change stream exists, so a change on a node without one takes no lock.
     pub(crate) streamed: AtomicBool,
     /// How long it lives: anchors, support, its generation and lease (spec §10.1).
-    pub(crate) lifetime: Lifetime,
+    pub(crate) lifetime: Sustainers,
     /// A keyed node's key and inputs (spec §10.1, Keyed nodes).
     pub(crate) keyed: KeyedState,
     /// What its diagnostics track (spec §12).
@@ -159,7 +159,7 @@ pub(crate) fn wave_under_way(node: &NodeRef) -> bool {
 }
 
 /// What decides how long a node lives (spec §10.1).
-pub(crate) struct Lifetime {
+pub(crate) struct Sustainers {
     /// Whether the node still counts towards its scope's live nodes, which only `lithia::testing` reads.
     #[cfg(feature = "test-util")]
     pub(crate) counted: AtomicBool,
@@ -189,7 +189,7 @@ pub(crate) struct Lifetime {
     pub(crate) lease: Mutex<Option<SharedLease>>,
 }
 
-/// A keyed node's identity beyond its shape, and the state its creator decides it by.
+/// A keyed node's identity beyond its policies, and the state its creator decides it by.
 pub(crate) struct KeyedState {
     /// The `key` option's value; set at creation, never changed.
     pub(crate) key: Option<Key>,
@@ -210,7 +210,7 @@ pub(crate) struct HeaderInit {
     pub(crate) kind: Kind,
     pub(crate) is_unit: bool,
     pub(crate) value_type: TypeId,
-    pub(crate) shape: Shape,
+    pub(crate) shape: Policies,
     pub(crate) stamps: Arc<SubNodeStamps>,
     pub(crate) sub_nodes: Option<Box<SubNodeRecord>>,
     pub(crate) parents: Parents,
@@ -294,7 +294,7 @@ impl Header {
             scope,
             changes: Mutex::new(None),
             streamed: AtomicBool::new(false),
-            lifetime: Lifetime {
+            lifetime: Sustainers {
                 #[cfg(feature = "test-util")]
                 counted: AtomicBool::new(true),
                 anchors: AtomicUsize::new(1),

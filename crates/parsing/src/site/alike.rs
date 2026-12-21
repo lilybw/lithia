@@ -10,7 +10,7 @@ use syn::ext::IdentExt;
 use super::{Binding, Inferred, Site};
 use crate::diagnostics::place;
 use crate::input::NodeInput;
-use crate::layout::{Layout, Role, Sub};
+use crate::layout::{Layout, Role, SubNodeSpec};
 use crate::site::Handle;
 
 /// The first way `site` makes another type than `head`, the earlier site of its `let`, naming both; `None` where
@@ -91,9 +91,9 @@ fn layouts(first: &Layout, this: &Layout, path: &str) -> Option<String> {
         return Some(format!("one's host-node holds `{a}` and the other's `{b}`"));
     }
     for at in 0..first.subs.len().max(this.subs.len()) {
-        let (a, b): (Option<&Sub>, Option<&Sub>) = (first.subs.get(at), this.subs.get(at));
+        let (a, b): (Option<&SubNodeSpec>, Option<&SubNodeSpec>) = (first.subs.get(at), this.subs.get(at));
         let what: &str = if first.fields { "field" } else { "output" };
-        let (a, b): (&Sub, &Sub) = match (a, b) {
+        let (a, b): (&SubNodeSpec, &SubNodeSpec) = match (a, b) {
             (Some(a), Some(b)) if a.name.unraw() == b.name.unraw() => (a, b),
             (Some(a), Some(b)) => {
                 let (a, b) = (a.name.unraw(), b.name.unraw());

@@ -11,7 +11,7 @@ use crate::NodeValue;
 use crate::engine::diag;
 use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::header::{Header, phase};
-use crate::engine::graph::node::{Code, Node, NodeRef, Parents};
+use crate::engine::graph::node::{BodyAndComparator, Node, NodeRef, Parents};
 use crate::engine::graph::sched::{LetGo, Sched};
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::op::{self, Operation};
@@ -95,7 +95,7 @@ impl<K: NodeValue> Drop for Node<K> {
         if let Some(value) = self.value.replace(None) {
             drops::drop_value(value, runtime.as_ref());
         }
-        let code: &mut Code<K> = self.code.get_mut();
+        let code: &mut BodyAndComparator<K> = self.code.get_mut();
         // Key, kept inputs and a closure comparator may carry user drop glue, which teardown never runs inline.
         if let Some(equals) = code.equals.take() {
             equals.release(runtime.as_ref());

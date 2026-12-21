@@ -273,12 +273,12 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use crate::api::handle::{DerivedNode, Metadata, SourceNode};
-    use crate::api::options::{Options, Shape};
+    use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SiteCounter};
     use crate::engine::graph::header::Header;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_ref, source};
-    use crate::expand::options::Implicit;
+    use crate::expand::options::DefaultComparator;
     use crate::{State, StateReader};
 
     fn here() -> &'static str {
@@ -297,15 +297,16 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
-            let input: SourceNode<u32> = source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None);
+            let input: SourceNode<u32> =
+                source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
             let node: DerivedNode<u32> = derived(
                 &SITE,
                 &[node_ref(&input)],
                 &Captured::default(),
                 0,
                 || 1,
-                Options::new(Shape::new()),
-                |_: Implicit<u32>| None,
+                Options::new(Policies::new()),
+                |_: DefaultComparator<u32>| None,
             );
             crate::api::free::flush().await;
             let header: &Header = node.node.header();

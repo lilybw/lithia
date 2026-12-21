@@ -122,7 +122,7 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 | Holdover | The keyed nodes of a creator's released generations, held until a run of the creator has had the chance to reclaim them (10.1, Keyed nodes). |
 | Inputs | What a keyed node keeps of its captures, to compare a later creation's against (4.7). |
 | Change detector | A capture borrowed by a keyed creation, with the comparison its type allows, and compared against a node's inputs before anything is cloned; comparing them is change detection (4.7). |
-| Shape | A node's `batches`, `resilience` and `disposed` options, which a reclaim must match (10.1, Keyed nodes). |
+| Policies | A node's `batches`, `resilience` and `disposed` options, which a reclaim must match (10.1, Keyed nodes). |
 | Lease | The hold an expansion keeps on the handles a `move` body took over, until its block ends (4.2). |
 
 ### Scheduling terms
@@ -929,7 +929,7 @@ An expansion names lithia by the path the compiled crate reaches it by, read fro
 
 The body, with a dependency's reads dereferenced where a `Ref` cannot stand (3.1), is a `move` closure that rebinds each capture by reference at the top of every run. An async or generator body gathers its captures into one `Arc` that each run clones, and a generator's direct `yield x` becomes an await on a yielder that publishes the item (3.6, 16).
 
-The options that shape how a node behaves, `batches`, `resilience` and `disposed`, build a `Shape`. Each value is wrapped in a block that glob-imports its own option's module (3.2), and `equals` is added to the options after it. The constructor's last argument is a closure that picks the default comparator, or `no_implicit` when `equals` or `no_equals` is given. Closures are type-checked after a call's other arguments, so the closure sees the value type the body or value fixed (6.4). A source node's value is bound once, and its type is probed through layered references, as for comparators (6.4), to call it, await it or keep it (3.1); a value in parentheses is passed on without the probe.
+The options that shape how a node behaves, `batches`, `resilience` and `disposed`, build its `Policies`. Each value is wrapped in a block that glob-imports its own option's module (3.2), and `equals` is added to the options after it. The constructor's last argument is a closure that picks the default comparator, or `no_implicit` when `equals` or `no_equals` is given. Closures are type-checked after a call's other arguments, so the closure sees the value type the body or value fixed (6.4). A source node's value is bound once, and its type is probed through layered references, as for comparators (6.4), to call it, await it or keep it (3.1); a value in parentheses is passed on without the probe.
 
 A node with outputs expands into a sub-graph type declared inside the expansion, generic over the outputs' types, which the emitted values fix. The type carries the attributes for every view that the ecosystem's crates the crate depends on add (4.3). Each `emit { … }` becomes a call that publishes a partial item naming the outputs it writes (7.6). A node of fields expands into one `node!` per field, in order, each binding its name for the fields after it. A field written as a `node!`, `x: node!(5u32)`, gives that call's input as the field's, so its node is built and named as the field's own (4.3).
 
@@ -1077,7 +1077,7 @@ A keyed `node!` looks its key up before it creates anything, and compares the ca
   - anything else is opaque, keeps nothing and always counts as changed, so a keyed node that captures one reruns whenever its creator does, as an unkeyed child is rebuilt (Case BK).
 
   A plain source node has one change detector, its new value, which is compared against the node's current value instead of kept inputs.
-- Lookup. The creation asks the creator's holdover for a node that meets the conditions of 10.1, Keyed nodes, its shape included. Candidates are chosen by key hash, site, kind, value type, shape, parents and the sub-nodes read of each under the creator's scheduling lock; their keys, which run the key type's `PartialEq`, are compared after it is released, and a candidate taken meanwhile is looked for again. The answer is `Same` when every change detector matches that node's inputs, `Changed` when one does not, and `Fresh` when no node was found.
+- Lookup. The creation asks the creator's holdover for a node that meets the conditions of 10.1, Keyed nodes, its policies included. Candidates are chosen by key hash, site, kind, value type, policies, parents and the sub-nodes read of each under the creator's scheduling lock; their keys, which run the key type's `PartialEq`, are compared after it is released, and a candidate taken meanwhile is looked for again. The answer is `Same` when every change detector matches that node's inputs, `Changed` when one does not, and `Fresh` when no node was found.
 - `Same` returns a new handle to the node as it is, which takes the creation's comparator. `Changed` and `Fresh` go on to create as in 4.5, with the lookup's result, the key and the change detectors' kept values; creation then refreshes a `Changed` node in place, or makes a new node that keeps the key (10.1). A plain source node's key is evaluated before its value.
 - Only the key's constructor requires `NodeKey`, so a key of the wrong type gets one error, on the key (4.6). A closure key `|row| row.id` is applied to the row's reference.
 
@@ -1089,7 +1089,7 @@ Every node holds exactly one value, plus a unique id, a phase word its state der
 - state: the stamp of its last change or reflow, the phase bits (`PENDING`, `FAILED`, `GHOST`, and `ERRORED` while it holds an error), its error, the id of its current run, and for an async source block the run id its block runs under; its change stamps and its state and error stamps, every node's (7.6);
 - edges: its parents, held strongly, with a sorted id list that numbers them; the writers that may write it and the targets its body may write, both weak; and the generation that holds it, by its creator, weakly;
 - lifetime: its anchor and capture counts, support's self-reference, the scoped flag, a block's lease, and whether support let go of it while it lives (10.1);
-- its shape (`batches`, `resilience`, `disposed`), its runtime and scope and its `changes()` channel;
+- its policies (`batches`, `resilience`, `disposed`), its runtime and scope and its `changes()` channel;
 - a write lock that serialises writers, and the scheduling lock (11.4).
 
 The scheduling lock guards the node's scheduler record:
@@ -1426,7 +1426,7 @@ A node created inside a body with `key` (3.2) is a keyed node. Its creator holds
 A keyed creation reclaims a node from its creator's holdover when both of these hold:
 
 - the creation runs in a body whose node is not closed, during a run's poll or in blocking work the run started;
-- the node was created at the same site with an equal key of the same type (3.2), is of the same kind (source, derived or async source) and value type, has the same shape (`batches`, `resilience` and `disposed`, Case BN) and the same parents as a set, reads the same sub-nodes of each (7.6), and is not a ghost (Case BF).
+- the node was created at the same site with an equal key of the same type (3.2), is of the same kind (source, derived or async source) and value type, has the same policies (`batches`, `resilience` and `disposed`, Case BN) and the same parents as a set, reads the same sub-nodes of each (7.6), and is not a ghost (Case BF).
 
 Outside any body a key has nothing to reclaim, and the node is created as usual, with a debug event (12, Case BJ). Nodes that share a key at one site are matched in creation order, and a key created twice at one site in one run warns (12, Case BG); two rows that swap places each refresh the other's node. A reclaimed node joins the current run's generation at once, so one run never reclaims a node twice.
 
@@ -1776,7 +1776,7 @@ All 91 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in d
 | BK | An `Arc` capture compares by pointer; a capture without `PartialEq` always counts as changed | `bk_captures_without_partial_eq.rs` |
 | BL | Every body form sees its captures by reference; a `move` block owns what it moved in | `bl_captures_by_reference.rs` |
 | BM | An option's value may be any expression of its type | `bm_computed_option_values.rs` |
-| BN | A reclaim needs the same shape, and takes the creation's comparator | `bn_reclaim_shape_and_comparator.rs` |
+| BN | A reclaim needs the same policies, and takes the creation's comparator | `bn_reclaim_shape_and_comparator.rs` |
 | BO | A new child of a ghost behaves as a surviving child; with only ghosts for parents, it is one | `bo_new_children_of_ghosts.rs` |
 | BP | A handle a `move` block moves out counts once the block has ended | `bp_handle_moved_out_of_block.rs` |
 | BQ | An anchor's return holds again what support let go of | `bq_anchor_returns.rs` |

@@ -14,8 +14,8 @@ use std::task::{Context, Poll};
 use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::scope::Scope;
+use crate::engine::protocol::after_unlock::Spawns;
 use crate::engine::protocol::batch::Batch;
-use crate::engine::protocol::work::Spawns;
 use crate::engine::run::control::RunControl;
 
 /// Ready synchronous runs grouped by runtime, to pack into runner tasks.
@@ -48,9 +48,9 @@ const QUEUE_KEPT: usize = 64;
 /// the protocol reads, so loom need not see it (spec §11.4, step 4).
 #[derive(Default)]
 #[allow(clippy::disallowed_types)] // a scheduling hint, never protocol state
-pub(crate) struct Heavy(std::sync::atomic::AtomicBool);
+pub(crate) struct SlowRunHint(std::sync::atomic::AtomicBool);
 
-impl Heavy {
+impl SlowRunHint {
     fn get(&self) -> bool {
         self.0.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -106,7 +106,7 @@ crate::engine::sync::thread_local! {
 type Aside = (VecDeque<WeakNodeRef>, Tokens);
 
 /// The fast path, open while a run or runner task is polled or a writer runs its own write; closes when dropped.
-pub(crate) struct Open {
+pub(crate) struct FastPathOpen {
     /// What a host paused while its body polls holds, set aside until this one closes; none unless
     /// this one opened inside such a body.
     aside: Option<Aside>,
@@ -114,7 +114,7 @@ pub(crate) struct Open {
 
 /// Opens the fast path for the task polled on this thread, which runs on `runtime`; `None`
 /// while one already is.
-pub(crate) fn open(runtime: RuntimeKey) -> Option<Open> {
+pub(crate) fn open(runtime: RuntimeKey) -> Option<FastPathOpen> {
     INLINE
         .try_with(|cell: &RefCell<Inline>| {
             let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
@@ -126,13 +126,13 @@ pub(crate) fn open(runtime: RuntimeKey) -> Option<Open> {
             // Opened inside a body whose host's fast path is paused (`pause`): what that host holds waits aside.
             let aside: Option<Aside> = (!(inline.next.is_empty() && inline.closes.is_empty()))
                 .then(|| (std::mem::take(&mut inline.next), std::mem::take(&mut inline.closes)));
-            Some(Open { aside })
+            Some(FastPathOpen { aside })
         })
         .ok()
         .flatten()
 }
 
-impl Open {
+impl FastPathOpen {
     /// Runs the runs handed to this thread, then those in `queue`, back to back within the budget,
     /// and hands the rest on; each takes the control the run before it left, the first `kept`.
     pub(crate) fn run(&self, cx: &mut Context<'_>, queue: &mut VecDeque<WeakNodeRef>, kept: Option<Arc<RunControl>>) {
@@ -339,7 +339,7 @@ fn spread(node: &NodeRef, held: usize, beats: usize) -> Option<usize> {
     (workers >= 2).then(|| beats.min(workers).min(held).max(2))
 }
 
-impl Drop for Open {
+impl Drop for FastPathOpen {
     fn drop(&mut self) {
         let mut aside: Option<Aside> = self.aside.take();
         let (mut next, mut closes): Aside = INLINE
@@ -378,7 +378,7 @@ impl Drop for Open {
 
 /// The fast path closed while user code polls, so a body that blocks until runs finish never waits
 /// for runs only its own poll's end would start; reopened as it was when dropped.
-pub(crate) struct Paused {
+pub(crate) struct FastPathPaused {
     /// The runtime of the host whose fast path it closed, if one was open.
     saved: Option<RuntimeKey>,
     _thread: std::marker::PhantomData<*const ()>,
@@ -386,7 +386,7 @@ pub(crate) struct Paused {
 
 /// Closes the fast path of this thread, if open, until the guard drops. The runs the host holds
 /// wait for the body: bodies never wait on each other outside the graph (spec §11).
-pub(crate) fn pause() -> Paused {
+pub(crate) fn pause() -> FastPathPaused {
     let saved: Option<RuntimeKey> = INLINE
         .try_with(|cell: &RefCell<Inline>| {
             let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
@@ -398,10 +398,10 @@ pub(crate) fn pause() -> Paused {
         })
         .ok()
         .flatten();
-    Paused { saved, _thread: std::marker::PhantomData }
+    FastPathPaused { saved, _thread: std::marker::PhantomData }
 }
 
-impl Drop for Paused {
+impl Drop for FastPathPaused {
     fn drop(&mut self) {
         if let Some(runtime) = self.saved.take() {
             let _ = INLINE.try_with(|cell: &RefCell<Inline>| {
@@ -437,9 +437,9 @@ impl Future for Writer {
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this: &mut Writer = self.get_mut();
         let here: Option<RuntimeKey> = current_runtime();
-        let open: Option<Open> = match this.batch.take() {
+        let open: Option<FastPathOpen> = match this.batch.take() {
             Some(batch) => {
-                let open: Option<Open> = if batch.is_empty() { None } else { here.and_then(open) };
+                let open: Option<FastPathOpen> = if batch.is_empty() { None } else { here.and_then(open) };
                 this.runtime = here;
                 crate::engine::protocol::deliver::deliver_outside(batch, &this.scope);
                 open
@@ -691,12 +691,12 @@ impl Drop for Runner {
 }
 
 fn spawn_task(runtime: Option<&tokio::runtime::Handle>, task: RunTask) {
-    crate::engine::exec::spawn::spawn(runtime, task, crate::engine::exec::spawn::Orphan::Drop);
+    crate::engine::exec::spawn::spawn(runtime, task, crate::engine::exec::spawn::RuntimeOrphan::Drop);
 }
 
 /// Spawns a runner as it is, so the runtime boxes it once.
 fn spawn_runner(runtime: Option<tokio::runtime::Handle>, runner: Runner) {
-    crate::engine::exec::spawn::spawn(runtime.as_ref(), runner, crate::engine::exec::spawn::Orphan::Drop);
+    crate::engine::exec::spawn::spawn(runtime.as_ref(), runner, crate::engine::exec::spawn::RuntimeOrphan::Drop);
 }
 
 /// Loom models take the fast path unless `LITHIA_LOOM_FAST_PATH=off`, so CI checks both paths.

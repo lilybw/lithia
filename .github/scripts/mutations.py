@@ -39,8 +39,8 @@ class Mutation:
 MUTATIONS: list[Mutation] = [
     Mutation(
         "W1", "A parent framed again before its release arrived counted once", "crates/lithia/src/engine/protocol/propagate.rs",
-        "            entry.waiting.add(index);\n            entry.due.remove(Due::RUNNABLE);",
-        "            entry.waiting.ensure(index);\n            entry.due.remove(Due::RUNNABLE);",
+        "            entry.waiting.add(index);\n            entry.due.remove(RunReason::RUNNABLE);",
+        "            entry.waiting.ensure(index);\n            entry.due.remove(RunReason::RUNNABLE);",
         "loom", "two_runs_write_one_source_in_one_epoch",
     ),
     Mutation(
@@ -247,7 +247,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W10", "A run ended in one section not queuing the run an entry waiting on it needs",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "    if end == End::Finished && follow_up && !sched.queued && !header.is_ghost() {\n",
+        "    if end == RunEnd::Finished && follow_up && !sched.queued && !header.is_ghost() {\n",
         "    if false && follow_up && !sched.queued && !header.is_ghost() {\n",
         "edge", "a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends",
     ),
@@ -259,7 +259,7 @@ MUTATIONS: list[Mutation] = [
         "edge", "the_run_after_a_superseded_one_publishes",
     ),
     Mutation(
-        "B1", "A drained step forgotten though its tokens, held inline, were never taken", "crates/lithia/src/engine/protocol/work.rs",
+        "B1", "A drained step forgotten though its tokens, held inline, were never taken", "crates/lithia/src/engine/protocol/after_unlock.rs",
         "            && closes.owns_nothing()\n",
         "            && { let _ = closes; true }\n",
         "lib", "only_a_step_that_holds_nothing_allocates_nothing",
@@ -365,7 +365,7 @@ MUTATIONS: list[Mutation] = [
         "W23", "A seed's entry left decidable before its children are framed, so a run another step started "
         "releases them before they wait",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "        entry.due.insert(Due::FRAMING);\n",
+        "        entry.due.insert(RunReason::FRAMING);\n",
         "        let _: &mut Entry = entry;\n",
         "loom", "concurrent_reflows_of_one_node_settle",
     ),
@@ -443,7 +443,7 @@ MUTATIONS: list[Mutation] = [
         "P8", "A suspended async run's pending never stabilized, so a reader of the state never sees an async cell "
         "pending",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                if matches!(outcome, Outcome::Yielded | Outcome::Suspended) {\n                    header.show_pending();\n",
+        "                if matches!(outcome, PollOutcome::Yielded | PollOutcome::Suspended) {\n                    header.show_pending();\n",
         "                if false {\n                    header.show_pending();\n",
         "edge", "a_reader_of_the_state_sees_an_async_cell_pending_then_ready",
     ),
@@ -465,8 +465,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P11", "An item ending `Pending` but keeping the error, so an equal item after a failure clears none (spec §3.4)",
         "crates/lithia/src/engine/graph/node.rs",
-        "        if let Commit::Item(_) = commit {\n            header.succeed(phase::PENDING);\n        }\n        if equal {",
-        "        if let Commit::Item(_) = commit {\n            header.clear_bits(phase::PENDING);\n        }\n        if equal {",
+        "        if let CommitOrigin::Item(_) = commit {\n            header.succeed(phase::PENDING);\n        }\n        if equal {",
+        "        if let CommitOrigin::Item(_) = commit {\n            header.clear_bits(phase::PENDING);\n        }\n        if equal {",
         "edge", "an_equal_item_and_a_write_are_successes_that_clear_the_error",
     ),
     Mutation(
@@ -508,9 +508,9 @@ MUTATIONS: list[Mutation] = [
         "P16", "A run that ends without an item ending `Pending` but keeping its error, so the error's readers are "
         "never see it cleared (spec §3.4)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "        End::Finished => {\n            if header.phase() & phase::PENDING != 0 {\n"
+        "        RunEnd::Finished => {\n            if header.phase() & phase::PENDING != 0 {\n"
         "                header.succeed(phase::PENDING);\n",
-        "        End::Finished => {\n            if header.phase() & phase::PENDING != 0 {\n"
+        "        RunEnd::Finished => {\n            if header.phase() & phase::PENDING != 0 {\n"
         "                header.clear_bits(phase::PENDING);\n",
         "edge", "a_run_that_ends_without_an_item_stabilizes_the_error_it_cleared",
     ),
@@ -614,8 +614,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N2", "A dependency used only through field paths captured whole, as if the body wrote every field",
         "crates/macro/src/node/emit.rs",
-        "    if let (Class::Paths { all, written }, false) = (class, moved) {\n",
-        "    if let (Class::Paths { all, written }, false, false) = (class, moved, dependency) {\n",
+        "    if let (CaptureClass::Paths { all, written }, false) = (class, moved) {\n",
+        "    if let (CaptureClass::Paths { all, written }, false, false) = (class, moved, dependency) {\n",
         "edge", "a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes",
     ),
     Mutation(
@@ -1240,8 +1240,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some())",
-        "matches!(outcome, Outcome::Yielded)",
+        "matches!(outcome, PollOutcome::Yielded) || (matches!(outcome, PollOutcome::Suspended) && own_stamp.is_some())",
+        "matches!(outcome, PollOutcome::Yielded)",
         "edge", "an_emit_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(

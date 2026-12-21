@@ -123,7 +123,7 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Not disposing a node created with only ghosts for parents | Case BO, the only-parent creation model |
 | Teardown not handing back the children linked when a node closes | the creation models |
 | Not checking failed parents again at a run start | the one-parent creation model |
-| Leaving the shape out of the reclaim conditions | Case BN |
+| Leaving the policies out of the reclaim conditions | Case BN |
 | Keeping the first creation's comparator | Case BN |
 | `settled` not following write edges, or writes without one | Case BW, the write edge tests |
 | Ending a lease only when its node goes | Case BP, the finished-block edge test |

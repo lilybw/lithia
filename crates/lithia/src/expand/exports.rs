@@ -7,9 +7,9 @@
 pub use crate::__lithia_linbo_subtles as linbo_subtles;
 pub use crate::__lithia_named_view as named_view;
 pub use crate::api::handle::NodeHandle;
-pub use crate::api::handle::node_of::{Leaf, TraceableOrigin};
+pub use crate::api::handle::node_of::{PlainNode, TraceableOrigin};
 pub use crate::api::handle::sealed::Sealed;
-pub use crate::api::options::{Options, Shape};
+pub use crate::api::options::{Options, Policies};
 pub use crate::api::site::SiteCounter;
 pub use crate::api::sub_graph::{HandleViews, SubNodes, SubViews, SubtleIds};
 pub use crate::engine::graph::NODE_ALLOCATIONS;
@@ -25,18 +25,18 @@ pub use crate::expand::hosts::{
     derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,
 };
 pub use crate::expand::keyed::{
-    DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, HandleId, KeyArg, KeyRef, NodeKey, Probed, Reclaim,
-    Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
+    DetectTarget, DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, HandleId, KeyArg, KeyRef, NodeKey,
+    Reclaim, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
 };
 pub use crate::expand::made::{
-    AsNode, Await, Call, CallAwait, FieldInferenceOther, FieldInferenceSame, GivenInit, GivenOptions, HasKeyableSource,
-    HasNoInitGiven, HasNoNodeOptions, Holds, InitFor, Made, Named, NoInit, NoOptions, NodeMade,
-    SourceValueRetrieverViaAwait, SourceValueRetrieverViaCall, SourceValueRetrieverViaCallAwait,
-    SourceValueRetrieverViaLiteral, SourceValueRetrieverViaNode, Value, Valued, source_made,
+    AsNode, Await, Call, CallAwait, FieldInferenceOther, FieldInferenceSame, FieldInferenceTarget, GivenInit,
+    GivenOptions, HasKeyableSource, HasNoInitGiven, HasNoNodeOptions, InitFor, LiteralCandidate, Named, NoInit,
+    NoOptions, NodeMade, SourceStart, SourceValueRetrieverViaAwait, SourceValueRetrieverViaCall,
+    SourceValueRetrieverViaCallAwait, SourceValueRetrieverViaLiteral, SourceValueRetrieverViaNode, Value, source_made,
 };
 pub use crate::expand::named::{HasUnitHost, SetValues, Untyped, Values, one_batch, read_only_clone, unit_host};
 pub use crate::expand::options::{
-    EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, layer, layer_reads, no_implicit,
+    DefaultComparator, EqualsByDefault, ImplicitViaEq, ImplicitViaNone, layer, layer_reads, no_implicit,
 };
 pub use crate::expand::outputs::{Out, OutputDecl, emit, output_decl};
 pub use crate::expand::site::fn_path;

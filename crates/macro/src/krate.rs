@@ -17,7 +17,7 @@ thread_local! {
 /// Reads how the crate being compiled reaches lithia-core, from its `Cargo.toml`, for the call this thread
 /// expands now; the analyses then take a call of `node!` by that name as lithia's too.
 pub(crate) fn enter() {
-    let found: lithia_ecosystem::Lithia = lithia_ecosystem::compiled_lithia();
+    let found: lithia_ecosystem::LithiaPath = lithia_ecosystem::compiled_lithia();
     lithia_parsing::macros::set_lithia_names(found.names());
     let segments: Vec<String> =
         found.path().split("::").filter(|segment: &&str| !segment.is_empty()).map(str::to_owned).collect();

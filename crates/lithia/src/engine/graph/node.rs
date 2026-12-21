@@ -68,7 +68,7 @@ pub(crate) enum Body<K: NodeValue> {
 }
 
 /// What a node runs and compares with, behind one lock that a run start takes once (spec §11.4 step 1).
-pub(crate) struct Code<K: NodeValue> {
+pub(crate) struct BodyAndComparator<K: NodeValue> {
     /// Empty for source nodes; taken on disposal; a reclaiming creation replaces it.
     pub(crate) body: BodySlot<K>,
     /// Empty without `equals`; a reclaiming creation replaces it (spec §10.1, Keyed nodes).
@@ -82,7 +82,7 @@ pub(crate) struct Node<K: NodeValue> {
     /// Emptied only by disposal under `disposed: FAIL` (spec §5.2, §10.5).
     pub(crate) value: ValueCell<K>,
     /// Its body and comparator; a run takes copies of both as it starts.
-    pub(crate) code: Mutex<Code<K>>,
+    pub(crate) code: Mutex<BodyAndComparator<K>>,
     // A host-node's outputs are in its header's sub-node box (`Header::outputs`), not here. With the
     // `Arc`'s counts the record is past 1 000 bytes, a large request to glibc's allocator; see the test below.
 }
@@ -97,7 +97,7 @@ impl<K: NodeValue> Node<K> {
     /// unused (spec §10.1, Keyed nodes).
     pub(crate) fn adopt_equals(&self, equals: Option<Equals<K>>) -> Option<Equals<K>> {
         let equals: Equals<K> = equals?;
-        let mut code: MutexGuard<'_, Code<K>> = self.code.lock();
+        let mut code: MutexGuard<'_, BodyAndComparator<K>> = self.code.lock();
         match code.equals.as_mut() {
             Some(current) => Some(std::mem::replace(current, equals)),
             None => Some(equals),
@@ -147,7 +147,7 @@ impl<K: NodeValue> AnyNode for Node<K> {
         let future: crate::engine::run::future::RunFuture<K> =
             crate::engine::run::future::RunFuture::new(weak, &self.header, None);
         drop(self);
-        crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::Orphan::Drop);
+        crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::RuntimeOrphan::Drop);
     }
 
     fn run_here(
@@ -190,7 +190,7 @@ impl<K: NodeValue> AnyNode for Node<K> {
 }
 
 /// Whose value a commit lands: a source write, which is a run of its own, or an item of a run.
-pub(crate) enum Commit<'a> {
+pub(crate) enum CommitOrigin<'a> {
     Write,
     Item(&'a crate::engine::run::control::RunControl),
 }
@@ -255,7 +255,7 @@ impl<K: NodeValue> Node<K> {
         &self,
         held: Option<Ref<K>>,
         next: K,
-        commit: Commit<'_>,
+        commit: CommitOrigin<'_>,
         equals: Option<&Equals<K>>,
         displaced: &mut Displaced<K>,
     ) -> Option<(Stamp, SubNodeSet)> {
@@ -279,7 +279,7 @@ impl<K: NodeValue> Node<K> {
             }
         };
         // An item is a success, equal or not: it ends `Pending` and clears the error (spec §3.4).
-        if let Commit::Item(_) = commit {
+        if let CommitOrigin::Item(_) = commit {
             header.succeed(phase::PENDING);
         }
         if equal {
@@ -289,7 +289,7 @@ impl<K: NodeValue> Node<K> {
         // A host-node's own value has a change stamp of its own, its outputs the others (spec §7.6).
         let host: bool = !header.outputs().is_empty();
         let changed: SubNodeSet = if host { crate::engine::graph::outputs::own_value() } else { changed };
-        if let Commit::Write = commit {
+        if let CommitOrigin::Write = commit {
             if !host {
                 // A write is a run whose only item is the new value: a success, which clears the error.
                 header.runs.advance(Ordering::SeqCst);
@@ -301,7 +301,7 @@ impl<K: NodeValue> Node<K> {
             }
         }
         let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, changed));
-        if let Commit::Item(run) = commit {
+        if let CommitOrigin::Item(run) = commit {
             run.note_stamp(stamp);
         }
         header.notify_changes();
@@ -354,7 +354,7 @@ impl<K: NodeValue> Node<K> {
         &self,
         own: Option<K>,
         emits: Emits,
-        commit: Commit<'_>,
+        commit: CommitOrigin<'_>,
         equals: Option<&Equals<K>>,
         displaced: &mut Displaced<K>,
         left: &mut crate::engine::graph::outputs::DisplacedOutputs,
@@ -380,7 +380,7 @@ impl<K: NodeValue> Node<K> {
                 shown |= first;
             }
         }
-        if let Commit::Item(_) = commit {
+        if let CommitOrigin::Item(_) = commit {
             header.succeed(phase::PENDING);
         }
         let stamp: Stamp = match own {
@@ -412,7 +412,7 @@ impl<K: NodeValue> Node<K> {
             None if changed.is_empty() => return None,
             None => newest,
         };
-        if let Commit::Item(run) = commit {
+        if let CommitOrigin::Item(run) = commit {
             run.note_stamp(stamp);
         }
         for index in touched {

@@ -86,12 +86,12 @@ pub const LITHIA_PACKAGE: &str = "lithia-core";
 ///
 /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Lithia {
+pub struct LithiaPath {
     path: String,
     names: Vec<String>,
 }
 
-impl Lithia {
+impl LithiaPath {
     /// The path expansions name lithia by: `::lithia`, `::reactive` for a renamed dependency, `::lita::lithia`
     /// through a facade.
     pub fn path(&self) -> &str {
@@ -106,9 +106,9 @@ impl Lithia {
 }
 
 /// `::lithia`, as a crate that depends on lithia-core by its library's name reaches it.
-impl Default for Lithia {
-    fn default() -> Lithia {
-        Lithia { path: "::lithia".to_owned(), names: vec!["lithia".to_owned()] }
+impl Default for LithiaPath {
+    fn default() -> LithiaPath {
+        LithiaPath { path: "::lithia".to_owned(), names: vec!["lithia".to_owned()] }
     }
 }
 
@@ -172,7 +172,7 @@ pub fn attributes(manifest: &str, workspace: Option<&str>) -> Result<Vec<Attribu
 
 /// How the crate whose `Cargo.toml` is `manifest` reaches lithia-core, `workspace` being its workspace root's:
 /// `lithia("[dependencies]\nreactive = { package = \"lithia-core\" }", None)?.path()` is `::reactive`.
-pub fn lithia(manifest: &str, workspace: Option<&str>) -> Result<Lithia, Error> {
+pub fn lithia(manifest: &str, workspace: Option<&str>) -> Result<LithiaPath, Error> {
     let parse = |text: &str| -> Result<Table, Error> {
         text.parse::<Table>()
             .map_err(|why: toml::de::Error| Error { message: format!("a manifest is not TOML: {why}") })
@@ -201,10 +201,10 @@ pub fn compiled() -> Vec<Attribute> {
 /// it changes; `::lithia` where it is not set, its manifest cannot be read or names no way to lithia ([spec §4.3]).
 ///
 /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
-pub fn compiled_lithia() -> Lithia {
+pub fn compiled_lithia() -> LithiaPath {
     match std::env::var_os("CARGO_MANIFEST_DIR") {
         Some(dir) => cached(Path::new(&dir)).lithia,
-        None => Lithia::default(),
+        None => LithiaPath::default(),
     }
 }
 
@@ -212,7 +212,7 @@ pub fn compiled_lithia() -> Lithia {
 #[derive(Clone, Default)]
 struct Read {
     attributes: Vec<Attribute>,
-    lithia: Lithia,
+    lithia: LithiaPath,
 }
 
 /// What `compiled` found for a package's directory, and the manifests read for it, each with when it was last
@@ -376,7 +376,7 @@ fn package_of<'a>(key: &'a str, spec: &'a Value, shared: Option<&'a Table>) -> &
 
 /// How `manifest`, with its root's `workspace`, reaches lithia-core: by its dependency on it, in `[dependencies]`,
 /// `[dev-dependencies]` or a target's, else as the package itself, else through a facade of `members`.
-fn lithia_of_tables(manifest: &Table, workspace: Option<&Table>, members: &[Member]) -> Lithia {
+fn lithia_of_tables(manifest: &Table, workspace: Option<&Table>, members: &[Member]) -> LithiaPath {
     let root: &Table = workspace.unwrap_or(manifest);
     let shared: Option<&Table> =
         table(root, "workspace").and_then(|workspace: &Table| table(workspace, "dependencies"));
@@ -413,7 +413,7 @@ fn lithia_of_tables(manifest: &Table, workspace: Option<&Table>, members: &[Memb
     let path: String = match (&direct, facades.first()) {
         (Some(name), _) => format!("::{name}"),
         (None, Some((_, path))) => path.clone(),
-        (None, None) => return Lithia::default(),
+        (None, None) => return LithiaPath::default(),
     };
     let mut names: Vec<String> = vec!["lithia".to_owned()];
     for name in direct.into_iter().chain(facades.into_iter().map(|(name, _): (String, String)| name)) {
@@ -421,7 +421,7 @@ fn lithia_of_tables(manifest: &Table, workspace: Option<&Table>, members: &[Memb
             names.push(name);
         }
     }
-    Lithia { path, names }
+    LithiaPath { path, names }
 }
 
 /// Adds to `out` each dependency on a member in `dependencies`, the table of `target`'s `cfg` if any, its package
