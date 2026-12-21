@@ -71,7 +71,7 @@ mod ch_any_number_of_outputs;
 mod ck_entry_takes_tokios_attribute;
 mod cl_state_and_error;
 mod cn_keyed_reclaim_by_read_masks;
-mod co_runtime_shutdown_told_failed;
+mod co_runtime_shutdown_fails_its_runs;
 mod cp_first_emit_moves_state;
 mod cq_failure_kept_while_causes_stay;
 mod d_optimistic_async;

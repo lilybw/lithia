@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case CO: a run its runtime drops while it waits is told as a failure, `Pending` then `Failed`, and never `Ready`
+//! Case CO: a run its runtime drops while it waits ends as a failure, `Pending` then `Failed`, and never `Ready`
 //! first, to a reader on another runtime (spec §7.3, §9.2).
 
 use std::sync::{Arc, Mutex};
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use lithia::{DerivedNode, SourceNode, State, node};
 
 #[test]
-fn case_co_runtime_shutdown_told_failed() {
+fn case_co_runtime_shutdown_fails_its_runs() {
     let rt_a: tokio::runtime::Runtime = tokio::runtime::Runtime::new().unwrap();
     let rt_b: tokio::runtime::Runtime = tokio::runtime::Runtime::new().unwrap();
     let input: SourceNode<u32> = rt_a.block_on(async { node!(1) });
@@ -32,7 +32,7 @@ fn case_co_runtime_shutdown_told_failed() {
     assert_eq!(*seen.lock().unwrap(), [State::Pending]);
     drop(rt_a);
     rt_b.block_on(lithia::flush());
-    assert_eq!(*seen.lock().unwrap(), [State::Pending, State::Failed], "the shutdown never told it ready");
+    assert_eq!(*seen.lock().unwrap(), [State::Pending, State::Failed], "the shutdown never showed it ready");
     assert_eq!(waiting.node.state().get(), State::Failed);
     drop((input, waiting, recorder));
 }

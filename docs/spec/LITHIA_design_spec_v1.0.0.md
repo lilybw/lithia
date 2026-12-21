@@ -1803,7 +1803,7 @@ All 91 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in d
 | CL | A node's state and error are read, depended on and streamed apart: a reader of either reruns only when it changes, a reader of the value for neither, and the error is kept while a rerun is pending | `cl_state_and_error.rs` |
 | CM | A crate that depends on lithia-core as `reactive`, with no crate named `lithia`, builds every form, named types, outputs, keyed and async nodes and the entry attributes, through `::reactive`, and its calls written `reactive::node!` are sites named by their `let`s | `crates/validation/renamed` |
 | CN | A keyed creation reclaims a node only if it reads the same sub-nodes of each parent: a dependency moved to another output of one host-node makes a new node, which reruns on the output it reads | `cn_keyed_reclaim_by_read_masks.rs` |
-| CO | A run its runtime drops while it waits is told as a failure, `Pending` then `Failed`, and never `Ready` first, to a reader on another runtime | `co_runtime_shutdown_told_failed.rs` |
+| CO | A run its runtime drops while it waits ends as a failure, `Pending` then `Failed`, and never `Ready` first, to a reader on another runtime | `co_runtime_shutdown_fails_its_runs.rs` |
 | CP | An output's first emit moves its state from `Pending` to `Ready` though its host-node stays `Ready`, and a reader of the output's state reruns then | `cp_first_emit_moves_state.rs` |
 | CQ | A node its parents keep failing keeps its failure while the causes stay the same failures: its error does not change and no reader of it reruns | `cq_failure_kept_while_causes_stay.rs` |
 
