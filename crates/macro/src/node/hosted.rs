@@ -262,7 +262,28 @@ pub(super) fn out_tokens(outputs: &[OutputSpec]) -> TokenStream {
 /// `init_needed` unless the body runs at creation and emits the never-pending ones then.
 pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init_needed: bool) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let decls: Vec<TokenStream> = outputs
+    let decls: Vec<TokenStream> = declared(outputs, never, init_needed, None);
+    quote!(|| -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
+}
+
+/// `declarations` for a derived body whose value's type decides whether it is async: the closure takes whether it
+/// is synchronous, as only a synchronous body's outputs are never pending (spec §3.7 rule 5).
+pub(super) fn declarations_by_kind(outputs: &[OutputSpec], never: &HashSet<String>) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    let sync: Ident = Ident::new("__lithia_sync", proc_macro2::Span::call_site());
+    let decls: Vec<TokenStream> = declared(outputs, never, true, Some(&sync));
+    quote!(|#sync: bool| -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
+}
+
+/// Each output's declaration; one the body emits on every path is never pending, where `sync` holds if given.
+fn declared(
+    outputs: &[OutputSpec],
+    never: &HashSet<String>,
+    init_needed: bool,
+    sync: Option<&Ident>,
+) -> Vec<TokenStream> {
+    let lithia: TokenStream = crate::krate::lithia();
+    outputs
         .iter()
         .enumerate()
         .map(|(index, output): (usize, &OutputSpec)| -> TokenStream {
@@ -295,6 +316,10 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
                     (&&__lithia_p).__lithia_implicit()
                 })
             };
+            let never_pending: TokenStream = match (never_pending, sync) {
+                (true, Some(sync)) => quote!(#sync),
+                (never_pending, _) => quote!(#never_pending),
+            };
             quote! {
                 #lithia::__private::output_decl(
                     #token,
@@ -305,8 +330,7 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
                 )
             }
         })
-        .collect();
-    quote!(|| -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
+        .collect()
 }
 
 /// The sub-graph of `__lithia_host`, whose sub-nodes `names`, of visibility `vis`, hold `values`: a struct

@@ -1,0 +1,11 @@
+error: lifetime may not live long enough
+  --> tests/compile_errors/async_and_yield/returned_future_borrows_capture.rs:20:46
+   |
+20 |     let _user: DerivedNode<u32> = node!(|id| client.fetch(*id.get()));
+   |                                   -----------^^^^^^^^^^^^^^^^^^^^^^^-
+   |                                   |          |                      |
+   |                                   |          |                      return type of closure `impl Future<Output = u32>` contains a lifetime `'2`
+   |                                   |          returning this value requires that `'1` must outlive `'2`
+   |                                   lifetime `'1` represents this closure's body
+   |
+   = note: closure implements `Fn`, so references to captured variables can't escape the closure

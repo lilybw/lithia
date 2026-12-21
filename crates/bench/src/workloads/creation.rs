@@ -113,7 +113,7 @@ impl Printers {
                         std::hint::black_box(row.get().len());
                     })
                 })
-                .collect()
+                .collect::<Vec<DerivedNode<()>>>()
         });
         Printers { version, _printers: printers }
     }
