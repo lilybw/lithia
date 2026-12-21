@@ -40,18 +40,20 @@ use lithia from inside any tokio runtime.
 - [`Accessor`] is a read-only view of a node and [`Setter`] a write-only view of a source node, made by
   `accessor()` and `setter()`. A named sub-graph has views of its own, `PosAccessor` and `PosSetter`.
 - [`Readable`], [`Writable`], [`Reflow`] and [`Dispose`] are the sealed traits that say what a handle may
-  do; generic code takes them, as in `fn show(n: &impl Readable<Value = u32>)`.
+  do, and [`Identified`] and [`Observable`] those that reach its node's identity, state, error and site;
+  generic code takes them, as in `fn show(n: &impl Readable<Value = u32>)`.
 - `get()` gives a [`Ref`], which shares the value without copying it, so values need no `Clone`.
 - Each handle's `node` field is the node itself: its [`State`], its [`Failure`], its [`Site`], its
   [`NodeId`] and its [`Changes`] stream, with [`StateReader`] and [`ErrorReader`] to depend on the first two.
-- [`NodeOf`] is the type of that field, and [`SubGraph`], with [`Unsettable`] and [`Generated`], those of
-  a node with outputs or fields.
+- [`NodeOf`] is the type of that field, whose page tabulates what each handle's `node` offers, and
+  [`SubGraph`], with [`Unsettable`] and [`Generated`], those of a node with outputs or fields.
 
 # Options
 
 The options are `init`, `equals`, `no_equals`, `key`, `batches`, `resilience` and `disposed`. The constants of
 the last three live in the modules [`batches`], [`resilience`] and [`disposed`]: `{ batches: WHOLE }`,
 `{ resilience: NONE }`, `{ disposed: MASK }`. [`eq`] is the comparator of `equals` that uses `PartialEq`.
+[`options`] holds the four together.
 
 # Free functions
 
@@ -59,12 +61,17 @@ the last three live in the modules [`batches`], [`resilience`] and [`disposed`]:
   suspended; it never waits for async results.
 - [`reflow`] and [`try_reflow`] rerun a node and its children even on an equal value.
 - [`dispose`] frees a node and the descendants nothing outside holds up; its other handles become ghosts,
-  and [`DisposedError`] is what a read of one says.
+  and [`DisposedError`] is what a read of one says, [`SetError`] a write's.
 - [`defer`] runs a closure once the current batch has settled.
-- [`spawn`] and [`spawn_blocking`] start tasks whose writes form batches, and return a [`JoinHandle`];
-  [`JoinError`] is its error.
+- [`spawn`] and [`spawn_blocking`] start tasks whose writes form batches, and return a [`JoinHandle`] that
+  gives the task's output; [`JoinError`] is its error. [`task::scope`] runs a future in place as such a task.
 
-The `lithia::test` module has `settled` and `live_nodes` for tests, and may change in any release.
+# Modules
+
+Everything is at the crate root, and grouped too: [`node`](mod@node) for what a handle's `node` gives, [`graph`] for
+sub-graphs, [`traits`], [`error`], [`task`], [`options`], and [`prelude`] for `use lithia::prelude::*;`.
+With the `test-util` feature, `lithia::testing` has `settled` and `live_nodes` for tests, and may change in
+any release.
 
 # Where to read more
 
