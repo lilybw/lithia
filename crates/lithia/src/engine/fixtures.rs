@@ -22,3 +22,8 @@ pub(crate) static SITE: crate::Site =
 pub(crate) fn source() -> SourceNode<u32> {
     crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None)
 }
+
+/// A source node with the shape `shape`, anchored by its handle.
+pub(crate) fn source_with(shape: Shape) -> SourceNode<u32> {
+    crate::expand::create::source(&SITE, 0, Options::new(shape), |_: Implicit<u32>| None)
+}

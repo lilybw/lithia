@@ -220,6 +220,27 @@ mod tests {
     }
 
     #[test]
+    fn an_error_that_comes_with_a_kind_told_without_one_is_told() {
+        let node: crate::api::handle::SourceNode<u32> = source();
+        let erased: crate::engine::graph::node::NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let error = |bits: u32| {
+            header.phase.store(bits, Ordering::SeqCst);
+            header.error.update(|slot: &mut Option<Arc<Failure>>| *slot = Some(Arc::new(Failure::new("error", SITE))));
+        };
+        header.phase.store(phase::PENDING | phase::SHOWN_PENDING, Ordering::SeqCst);
+        assert!(header.tell().is_some(), "pending, with no error");
+        error(phase::PENDING | phase::SHOWN_PENDING | phase::ERRORED);
+        assert!(header.tell().is_some(), "pending still, with an error");
+        assert!(!header.tell().is_some());
+        header.phase.store(0, Ordering::SeqCst);
+        header.error.update(|slot: &mut Option<Arc<Failure>>| *slot = None);
+        assert!(header.tell().is_some(), "ready, with no error");
+        error(phase::ERRORED);
+        assert!(header.tell().is_some(), "ready still, with an error");
+    }
+
+    #[test]
     fn a_node_is_told_the_kind_its_phase_names() {
         let node: crate::api::handle::SourceNode<u32> = source();
         let erased: crate::engine::graph::node::NodeRef = node.node.erased();
