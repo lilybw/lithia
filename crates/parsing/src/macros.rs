@@ -41,10 +41,10 @@ fn names_lithia(krate: &str) -> bool {
         || NAMES.with(|known: &RefCell<Vec<String>>| known.borrow().iter().any(|name: &String| name == krate))
 }
 
-/// Which of lithia's macros a path of `segments` calls, `::` before them if `leading`: `node` or `types`,
-/// written bare, as `lithia::node` or as `::lithia::node`, `lithia` or a name the crate reaches it by; any other
+/// Which of lithia's macros, `node` or `types`, a path of `segments` calls, `::` before them if `leading`; any other
 /// path calls neither (spec §4.3).
 pub(crate) fn lithia_macro(leading: bool, segments: &[String]) -> Option<&'static str> {
+    // Written bare, as `lithia::node` or as `::lithia::node`, `lithia` or a name the crate reaches it by.
     let name: &str = match segments {
         [name] if !leading => name,
         [krate, name] if names_lithia(krate) => name,

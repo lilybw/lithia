@@ -96,9 +96,8 @@ pub struct Site {
     ///
     /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub inferred: Vec<Inferred>,
-    /// The earlier site whose `let` this one's is, as the branches of
-    /// `let p: Pos = if c { node!(…) } else { node!(…) }`, or whose function's value it is too: it shares that site's
-    /// name, node path and type ([spec §4.3]).
+    /// The earlier site whose `let` this one's is, as the branches of `let p: Pos = if c { node!(…) } else { … }`, or
+    /// whose function's value it is too: it shares that site's name, node path and type ([spec §4.3]).
     ///
     /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub shared: Option<Position>,

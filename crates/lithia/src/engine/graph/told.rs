@@ -71,11 +71,11 @@ impl Header {
         self.stamps.last_told_error()
     }
 
-    /// For a node about to release its children: moves the state stamp or the error stamp where its state or error
-    /// changed since it last told them; the stamp to raise the release's carry to, or none (spec §7.6). The caller
-    /// wakes their streams, once it holds no scheduling lock (spec §11.4 step 1).
+    /// Moves the state or error stamp of a node about to release its children where either changed since it last
+    /// told them; the stamp to raise the release's carry to, or none (spec §7.6).
     #[inline(always)]
     pub(crate) fn tell(&self) -> Stamp {
+        // The caller wakes their streams, once it holds no scheduling lock (spec §11.4 step 1).
         let bits: u32 = self.phase();
         // A state of the kind last told, with no error now or then, is tested without the lock.
         if self.stamps.told_already(self.told_kind(bits), bits & phase::ERRORED != 0) {

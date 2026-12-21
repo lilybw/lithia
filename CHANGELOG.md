@@ -19,6 +19,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 3, 3.3 | `Identified` is sealed, as §3 states: it had no `Sealed` supertrait, so another crate could implement it for a type of its own; the traits' docs list their implementors as §3.3 does | review |
 | 3, 3.3 | Stated: the implementors of `Readable`, `Writable`, `Reflow` and `Dispose` leave out the state and error readers, sub-graphs and a named type's views, which implement them as the handle they hold their host-node by does; the capability table gains rows for readers, sub-graphs, named views and `Unsettable`, and the list of what the surface holds, `types!`, `SubGraph`, `SubGraphType` and `Views` | review |
 | 3.5 | Stated: `defer`'s doc quotes "a thin helper over the epoch tree"; it is "runs `f` once the current batch's epoch has settled" | review |
 | 3.7, 4.3 | Stated: a host-node's `node` has `scoped`; the in-place form is `scope` | review |

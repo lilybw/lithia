@@ -30,9 +30,8 @@ pub(crate) fn creator() -> Option<NodeRef> {
     run.node.upgrade()
 }
 
-/// Reclaims the creator's held-over node with this key, site, kind, value type, shape and parents, reading of each
-/// parent what `masks` name, into the current generation's keyed set (spec §10.1, Keyed nodes); a candidate gone
-/// meanwhile is looked for again.
+/// Reclaims the creator's held-over node with this key, site, kind, value type, shape, parents and reads of them
+/// (`masks`) into the current generation's keyed set (spec §10.1, Keyed nodes).
 pub(crate) fn reclaim(
     key: KeyProbe<'_>,
     kind: Kind,
@@ -72,6 +71,7 @@ pub(crate) fn reclaim(
                 if guard.closed {
                     return None;
                 }
+                // A candidate gone meanwhile is looked for again.
                 let Some(taken) = guard.holdover.take(hash, node.header().id) else {
                     continue;
                 };
