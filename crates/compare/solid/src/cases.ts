@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-// lithia-bench's cases, series, sizes and measuring constants, read from its Rust sources so this runner
-// never drifts from them, and the values a correct run observes, as `cases.rs` computes them.
+// lithia-bench's cases, series, sizes and measuring constants, read from the cases.json it writes so this
+// runner never drifts from them, and the values a correct run observes, as `cases.rs` computes them.
 
 import { readFileSync } from "node:fs";
 import { U64, work, wrap } from "./u64.ts";
 
-const BENCH: URL = new URL("../../../bench/src/", import.meta.url);
+const CASES: URL = new URL("../../../bench/cases.json", import.meta.url);
 
 /** What a step observes: a plain integer, or a u64 where the case wraps. */
 export type Observed = number | U64;
@@ -55,7 +55,7 @@ export interface Timing {
     readonly tailTime: number;
 }
 
-/** Everything read from lithia-bench. */
+/** Everything read from lithia-bench's cases.json. */
 export interface Bench {
     readonly cases: readonly Case[];
     readonly series: readonly Series[];
@@ -63,124 +63,78 @@ export interface Bench {
     readonly timing: Timing;
 }
 
-function source(file: string): string {
-    return readFileSync(new URL(file, BENCH), "utf-8");
-}
-
-/** The body of a Rust string literal, unescaped. */
-function unescape(body: string): string {
-    return body.replace(/\\(u\{([0-9a-fA-F]+)\}|.)/g, (_: string, escape: string, hex: string | undefined): string => {
-        if (hex !== undefined) {
-            return String.fromCodePoint(parseInt(hex, 16));
-        }
-        const simple: Record<string, string> = { n: "\n", t: "\t", r: "\r", "0": "\0", "\\": "\\", '"': '"', "'": "'" };
-        const out: string | undefined = simple[escape];
-        if (out === undefined) {
-            throw new Error(`cases.rs: unknown escape \\${escape}`);
-        }
-        return out;
-    });
-}
-
-const STRING: string = String.raw`"((?:[^"\\]|\\.)*)"`;
-
-/** The text of `static NAME: [...] = [ ... ];` in `text`. */
-function block(text: string, name: string): string {
-    const found: RegExpMatchArray | null = text.match(new RegExp(String.raw`static ${name}: \[\w+; \d+\] = \[([\s\S]*?)\n\];`));
-    if (found === null || found[1] === undefined) {
-        throw new Error(`cases.rs: no static ${name}`);
+/** A field of a JSON object, or a description of what the file lacks. */
+function field(value: unknown, name: string, at: string): unknown {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        throw new Error(`cases.json: ${at} is not an object`);
     }
-    return found[1];
+    if (!Object.hasOwn(value, name)) {
+        throw new Error(`cases.json: ${at} has no ${name}`);
+    }
+    return Reflect.get(value, name);
 }
 
-/** Every integer and integer-array constant in `text`. */
-function constants(text: string): Map<string, number | number[]> {
-    const found: Map<string, number | number[]> = new Map<string, number | number[]>();
-    Array.from(text.matchAll(/const (\w+): (?:u64|usize) = ([\d_]+);/g)).forEach((m: RegExpExecArray): void => {
-        found.set(m[1]!, Number(m[2]!.replaceAll("_", "")));
-    });
-    Array.from(text.matchAll(/const (\w+): \[u64; \d+\] = \[([^\]]*)\];/g)).forEach((m: RegExpExecArray): void => {
-        found.set(m[1]!, m[2]!.split(",").map((v: string): number => Number(v.trim().replaceAll("_", ""))));
-    });
+function text(value: unknown, name: string, at: string): string {
+    const found: unknown = field(value, name, at);
+    if (typeof found !== "string") {
+        throw new Error(`cases.json: ${at}.${name} is not a string`);
+    }
     return found;
 }
 
-function scalar(found: Map<string, number | number[]>, name: string): number {
-    const value: number | number[] | undefined = found.get(name);
-    if (typeof value !== "number" || !Number.isSafeInteger(value)) {
-        throw new Error(`lithia-bench: no integer constant ${name}`);
+function integer(value: unknown, name: string, at: string): number {
+    const found: unknown = field(value, name, at);
+    if (typeof found !== "number" || !Number.isSafeInteger(found)) {
+        throw new Error(`cases.json: ${at}.${name} is not an integer`);
     }
-    return value;
+    return found;
 }
 
-function list(found: Map<string, number | number[]>, name: string): number[] {
-    const value: number | number[] | undefined = found.get(name);
-    if (!Array.isArray(value) || !value.every((v: number): boolean => Number.isSafeInteger(v))) {
-        throw new Error(`lithia-bench: no integer array constant ${name}`);
+function items(value: unknown, name: string, at: string): readonly unknown[] {
+    const found: unknown = field(value, name, at);
+    if (!Array.isArray(found) || found.length === 0) {
+        throw new Error(`cases.json: ${at}.${name} is not a list of items`);
     }
-    return value;
+    return found;
 }
 
-/** A series' points, from its `points` closure: `LIST.iter().map(|v: &u64| (a, b, c))`. */
-function points(body: string, name: string, found: Map<string, number | number[]>): Point[] {
-    const m: RegExpMatchArray | null = body.match(
-        /\{\s*(\w+)\.iter\(\)\.map\(\|(\w+): &u64\|\s*\(([^()]*)\)\)\.collect\(\)\s*\}/,
-    );
-    if (m === null) {
-        throw new Error(`cases.rs: series ${name}'s points are not LIST.iter().map(|v: &u64| (x, nodes, rounds))`);
-    }
-    const values: number[] = list(found, m[1]!);
-    const terms: string[] = m[3]!.split(",").map((t: string): string => t.trim());
-    if (terms.length !== 3) {
-        throw new Error(`cases.rs: series ${name}'s points are not (x, nodes, rounds)`);
-    }
-    const term: (t: string, v: number) => number = (t: string, v: number): number =>
-        t === `*${m[2]!}` ? v : /^[\d_]+$/.test(t) ? Number(t.replaceAll("_", "")) : scalar(found, t);
-    return values.map((v: number): Point => ({ x: term(terms[0]!, v), nodes: term(terms[1]!, v), rounds: term(terms[2]!, v) }));
-}
-
-/** Reads the cases, series and sizes from `cases.rs` and the timing from `measure/mod.rs`. */
+/** Reads the cases, series, sizes and timing from the cases.json lithia-bench writes. */
 export function read(): Bench {
-    const text: string = source("cases.rs");
-    const found: Map<string, number | number[]> = constants(text);
-    const named: RegExp = new RegExp(String.raw`name: ${STRING},\s*what: ${STRING},`, "g");
-    const cases: Case[] = Array.from(block(text, "CASES").matchAll(named)).map(
-        (m: RegExpExecArray): Case => ({ name: unescape(m[1]!), what: unescape(m[2]!) }),
+    const document: unknown = JSON.parse(readFileSync(CASES, "utf-8"));
+    const cases: Case[] = items(document, "cases", "the file").map(
+        (c: unknown, k: number): Case => ({ name: text(c, "name", `cases[${k}]`), what: text(c, "what", `cases[${k}]`) }),
     );
-    const entry: RegExp = new RegExp(String.raw`name: ${STRING},\s*what: ${STRING},\s*axis: ${STRING},\s*points: ([^\n]*)`, "g");
-    const series: Series[] = Array.from(block(text, "SERIES").matchAll(entry)).map((m: RegExpExecArray): Series => {
-        const name: string = unescape(m[1]!);
-        return { name, what: unescape(m[2]!), axis: unescape(m[3]!), points: points(m[4]!, name, found) };
+    const series: Series[] = items(document, "series", "the file").map((s: unknown, k: number): Series => {
+        const at: string = `series[${k}]`;
+        const points: Point[] = items(s, "points", at).map(
+            (p: unknown, j: number): Point => ({
+                x: integer(p, "x", `${at}.points[${j}]`),
+                nodes: integer(p, "nodes", `${at}.points[${j}]`),
+                rounds: integer(p, "rounds", `${at}.points[${j}]`),
+            }),
+        );
+        return { name: text(s, "name", at), what: text(s, "what", at), axis: text(s, "axis", at), points };
     });
-    if (cases.length === 0 || series.length === 0) {
-        throw new Error("cases.rs: found no cases or no series");
-    }
+    const given: unknown = field(document, "sizes", "the file");
+    const size: (name: string) => number = (name: string): number => integer(given, name, "sizes");
     const sizes: Sizes = {
-        deep: scalar(found, "DEEP"),
-        broad: scalar(found, "BROAD"),
-        diamonds: scalar(found, "DIAMONDS"),
-        tree: scalar(found, "TREE"),
-        create: scalar(found, "CREATE"),
-        parallel: scalar(found, "PARALLEL"),
-        work: scalar(found, "WORK"),
-        fields: scalar(found, "FIELDS"),
-        readers: scalar(found, "READERS"),
+        deep: size("deep"),
+        broad: size("broad"),
+        diamonds: size("diamonds"),
+        tree: size("tree"),
+        create: size("create"),
+        parallel: size("parallel"),
+        work: size("work"),
+        fields: size("fields"),
+        readers: size("readers"),
     };
-    const measure: string = source("measure/mod.rs");
-    const counts: Map<string, number | number[]> = constants(measure);
-    const millis: (name: string) => number = (name: string): number => {
-        const m: RegExpMatchArray | null = measure.match(new RegExp(String.raw`const ${name}: Duration = Duration::from_millis\((\d+)\);`));
-        if (m === null) {
-            throw new Error(`measure/mod.rs: no Duration::from_millis constant ${name}`);
-        }
-        return Number(m[1]!);
-    };
+    const times: unknown = field(document, "timing", "the file");
     const timing: Timing = {
-        samples: scalar(counts, "SAMPLES"),
-        warmUp: millis("WARM_UP"),
-        sample: millis("SAMPLE"),
-        tail: scalar(counts, "TAIL"),
-        tailTime: millis("TAIL_TIME"),
+        samples: integer(times, "samples", "timing"),
+        warmUp: integer(times, "warmUp", "timing"),
+        sample: integer(times, "sample", "timing"),
+        tail: integer(times, "tail", "timing"),
+        tailTime: integer(times, "tailTime", "timing"),
     };
     return { cases, series, sizes, timing };
 }
