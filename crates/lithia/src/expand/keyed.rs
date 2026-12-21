@@ -13,7 +13,7 @@ use crate::api::options::{Options, Shape};
 use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::keyed::{
-    DynKey, Inputs, Key, KeyProbe, Probe, ReadMasks, StoredInput, parent_ids, read_masks, same_reads,
+    DynKey, Inputs, Key, KeyProbe, KeyedChangeDetector, ReadMasks, StoredInput, parent_ids, read_masks, same_reads,
 };
 use crate::engine::graph::node::{Node, NodeRef, TypedNodeRef};
 use crate::engine::graph::place::Place;
@@ -27,27 +27,27 @@ use crate::{NodeValue, Site};
     label = "used as `key` here",
     note = "a key must be `Hash + Eq + Send + Sync + 'static`, like a `HashMap` key shared across threads"
 )]
-pub trait KeyValue: Hash + Eq + Send + Sync + 'static {}
+pub trait NodeKey: Hash + Eq + Send + Sync + 'static {}
 
 #[diagnostic::do_not_recommend]
-impl<T: Hash + Eq + Send + Sync + 'static> KeyValue for T {}
+impl<T: Hash + Eq + Send + Sync + 'static> NodeKey for T {}
 
-/// A key value, checked against `KeyValue` once, where the key is written.
-/// `let key: NodeKey<u64> = NodeKey::new(row.id);`
+/// A key value, checked against `NodeKey` once, where the key is written.
+/// `let key: KeyArg<u64> = KeyArg::new(row.id);`
 #[doc(hidden)]
-pub struct NodeKey<T> {
+pub struct KeyArg<T> {
     value: T,
     erase: fn(&T) -> &dyn DynKey,
     shared: fn(T) -> Arc<dyn DynKey>,
 }
 
-impl<T> NodeKey<T> {
+impl<T> KeyArg<T> {
     /// Wraps a key value.
-    pub fn new(value: T) -> NodeKey<T>
+    pub fn new(value: T) -> KeyArg<T>
     where
-        T: KeyValue,
+        T: NodeKey,
     {
-        NodeKey { value, erase: |value: &T| value, shared: |value: T| Arc::new(value) }
+        KeyArg { value, erase: |value: &T| value, shared: |value: T| Arc::new(value) }
     }
 
     fn into_shared(self) -> Arc<dyn DynKey> {
@@ -62,33 +62,33 @@ pub struct KeyRef<'a>(KeyProbe<'a>);
 
 impl<'a> KeyRef<'a> {
     /// Hashes the key with its site.
-    pub fn new<T>(site: &'static Site, key: &'a NodeKey<T>) -> KeyRef<'a> {
+    pub fn new<T>(site: &'static Site, key: &'a KeyArg<T>) -> KeyRef<'a> {
         let value: &'a dyn DynKey = (key.erase)(&key.value);
         KeyRef(KeyProbe { site, hash: value.hash_at(site), value })
     }
 }
 
-/// A captured value borrowed for a probe. `(&&&&Probed(&row)).__lithia_probe()`
+/// A captured value borrowed for change detection. `(&&&&Probed(&row)).__lithia_probe()`
 #[doc(hidden)]
 pub struct Probed<'a, T: ?Sized>(pub &'a T);
 
 /// A handle compares by its node.
 #[doc(hidden)]
-pub struct HandleProbe(NodeId);
+pub struct HandleDetector(NodeId);
 
 /// A value compares with `PartialEq`.
 #[doc(hidden)]
-pub struct EqProbe<'a, T>(&'a T);
+pub struct EqDetector<'a, T>(&'a T);
 
 /// An `Arc` without `PartialEq` compares by pointer.
 #[doc(hidden)]
-pub struct ArcProbe<'a, T: ?Sized>(&'a Arc<T>);
+pub struct ArcDetector<'a, T: ?Sized>(&'a Arc<T>);
 
 /// A value with no `PartialEq` the macro can see never compares equal.
 #[doc(hidden)]
-pub struct OpaqueProbe;
+pub struct OpaqueDetector;
 
-impl Probe for HandleProbe {
+impl KeyedChangeDetector for HandleDetector {
     fn matches(&self, stored: &(dyn Any + Send + Sync)) -> bool {
         stored.downcast_ref::<NodeId>() == Some(&self.0)
     }
@@ -98,7 +98,7 @@ impl Probe for HandleProbe {
     }
 }
 
-impl<T: PartialEq + Clone + Send + Sync + 'static> Probe for EqProbe<'_, T> {
+impl<T: PartialEq + Clone + Send + Sync + 'static> KeyedChangeDetector for EqDetector<'_, T> {
     fn matches(&self, stored: &(dyn Any + Send + Sync)) -> bool {
         stored.downcast_ref::<T>() == Some(self.0)
     }
@@ -108,7 +108,7 @@ impl<T: PartialEq + Clone + Send + Sync + 'static> Probe for EqProbe<'_, T> {
     }
 }
 
-impl<T: ?Sized + Send + Sync + 'static> Probe for ArcProbe<'_, T> {
+impl<T: ?Sized + Send + Sync + 'static> KeyedChangeDetector for ArcDetector<'_, T> {
     fn matches(&self, stored: &(dyn Any + Send + Sync)) -> bool {
         stored.downcast_ref::<Arc<T>>().is_some_and(|stored: &Arc<T>| Arc::ptr_eq(stored, self.0))
     }
@@ -118,7 +118,7 @@ impl<T: ?Sized + Send + Sync + 'static> Probe for ArcProbe<'_, T> {
     }
 }
 
-impl Probe for OpaqueProbe {
+impl KeyedChangeDetector for OpaqueDetector {
     fn matches(&self, _stored: &(dyn Any + Send + Sync)) -> bool {
         false
     }
@@ -128,54 +128,55 @@ impl Probe for OpaqueProbe {
     }
 }
 
-/// Implemented by every handle type; a probe compares handles by node. Generated types implement it by this name.
+/// Implemented by every handle type; a change detector compares handles by node. Generated types implement it by this
+/// name.
 pub use crate::api::handle::Identified as HandleId;
 
 /// First choice: a handle.
 #[doc(hidden)]
-pub trait ProbeViaHandle {
-    fn __lithia_probe(&self) -> HandleProbe;
+pub trait DetectViaHandle {
+    fn __lithia_probe(&self) -> HandleDetector;
 }
 
-impl<T: HandleId> ProbeViaHandle for &&&Probed<'_, T> {
-    fn __lithia_probe(&self) -> HandleProbe {
-        HandleProbe(self.0.__lithia_node_id())
+impl<T: HandleId> DetectViaHandle for &&&Probed<'_, T> {
+    fn __lithia_probe(&self) -> HandleDetector {
+        HandleDetector(self.0.__lithia_node_id())
     }
 }
 
 /// Second choice: a value with `PartialEq`.
 #[doc(hidden)]
-pub trait ProbeViaEq<'a, T> {
-    fn __lithia_probe(&self) -> EqProbe<'a, T>;
+pub trait DetectViaEq<'a, T> {
+    fn __lithia_probe(&self) -> EqDetector<'a, T>;
 }
 
-impl<'a, T: PartialEq + Clone + Send + Sync + 'static> ProbeViaEq<'a, T> for &&Probed<'a, T> {
-    fn __lithia_probe(&self) -> EqProbe<'a, T> {
-        EqProbe(self.0)
+impl<'a, T: PartialEq + Clone + Send + Sync + 'static> DetectViaEq<'a, T> for &&Probed<'a, T> {
+    fn __lithia_probe(&self) -> EqDetector<'a, T> {
+        EqDetector(self.0)
     }
 }
 
 /// Third choice: an `Arc`, by pointer.
 #[doc(hidden)]
-pub trait ProbeViaArc<'a, T: ?Sized> {
-    fn __lithia_probe(&self) -> ArcProbe<'a, T>;
+pub trait DetectViaArc<'a, T: ?Sized> {
+    fn __lithia_probe(&self) -> ArcDetector<'a, T>;
 }
 
-impl<'a, T: ?Sized + Send + Sync + 'static> ProbeViaArc<'a, T> for &Probed<'a, Arc<T>> {
-    fn __lithia_probe(&self) -> ArcProbe<'a, T> {
-        ArcProbe(self.0)
+impl<'a, T: ?Sized + Send + Sync + 'static> DetectViaArc<'a, T> for &Probed<'a, Arc<T>> {
+    fn __lithia_probe(&self) -> ArcDetector<'a, T> {
+        ArcDetector(self.0)
     }
 }
 
 /// Last choice: anything else.
 #[doc(hidden)]
-pub trait ProbeViaOpaque {
-    fn __lithia_probe(&self) -> OpaqueProbe;
+pub trait DetectViaOpaque {
+    fn __lithia_probe(&self) -> OpaqueDetector;
 }
 
-impl<T: ?Sized> ProbeViaOpaque for Probed<'_, T> {
-    fn __lithia_probe(&self) -> OpaqueProbe {
-        OpaqueProbe
+impl<T: ?Sized> DetectViaOpaque for Probed<'_, T> {
+    fn __lithia_probe(&self) -> OpaqueDetector {
+        OpaqueDetector
     }
 }
 
@@ -223,7 +224,7 @@ pub(crate) struct Keyed {
 }
 
 impl Keyed {
-    pub(crate) fn new<K: NodeValue, T>(reclaim_or_create: Reclaim<K>, key: NodeKey<T>, inputs: Inputs) -> Keyed {
+    pub(crate) fn new<K: NodeValue, T>(reclaim_or_create: Reclaim<K>, key: KeyArg<T>, inputs: Inputs) -> Keyed {
         let reclaimed: Option<NodeRef> = match reclaim_or_create {
             Reclaim::Same(Reclaimed(node)) | Reclaim::Changed(Reclaimed(node)) => Some(node),
             Reclaim::Fresh => None,
@@ -249,7 +250,7 @@ fn reclaim_or_create<K: NodeValue>(
     shape: &Shape,
     parent_ids: &[NodeId],
     masks: &ReadMasks<'_>,
-    probes: &[&dyn Probe],
+    probes: &[&dyn KeyedChangeDetector],
 ) -> Reclaim<K> {
     let Some(node) = reclaim(key.0, kind, TypeId::of::<K>(), shape, parent_ids, masks) else {
         return Reclaim::Fresh;
@@ -261,9 +262,9 @@ fn reclaim_or_create<K: NodeValue>(
         return Reclaim::Changed(Reclaimed(node));
     }
     let same: bool = if kind == Kind::Source {
-        node.value
-            .load()
-            .is_some_and(|current: crate::Ref<K>| probes.iter().all(|probe: &&dyn Probe| probe.matches(&*current)))
+        node.value.load().is_some_and(|current: crate::Ref<K>| {
+            probes.iter().all(|probe: &&dyn KeyedChangeDetector| probe.matches(&*current))
+        })
     } else {
         node.header.keyed.inputs.lock().as_ref().is_some_and(|inputs: &Inputs| inputs.matches(probes))
     };
@@ -276,7 +277,7 @@ pub fn reclaim_derived<K: NodeValue>(
     key: &KeyRef<'_>,
     shape: &Shape,
     deps: &[NodeHandle],
-    probes: &[&dyn Probe],
+    probes: &[&dyn KeyedChangeDetector],
     reads: Option<&[SubNodeSet]>,
 ) -> Reclaim<K> {
     let parent_ids: smallvec::SmallVec<[NodeId; 4]> = parent_ids(deps);
@@ -287,12 +288,16 @@ pub fn reclaim_derived<K: NodeValue>(
 
 /// Looks up a keyed async source block; `probes` are its captures. Called by `node!`.
 #[doc(hidden)]
-pub fn reclaim_source_async<K: NodeValue>(key: &KeyRef<'_>, shape: &Shape, probes: &[&dyn Probe]) -> Reclaim<K> {
+pub fn reclaim_source_async<K: NodeValue>(
+    key: &KeyRef<'_>,
+    shape: &Shape,
+    probes: &[&dyn KeyedChangeDetector],
+) -> Reclaim<K> {
     reclaim_or_create(key, Kind::AsyncSource, shape, &[], &ReadMasks::new(), probes)
 }
 
 /// Looks up a keyed source node; `probe` is its new value. Called by `node!`.
 #[doc(hidden)]
-pub fn reclaim_source<K: NodeValue>(key: &KeyRef<'_>, shape: &Shape, probe: &dyn Probe) -> Reclaim<K> {
+pub fn reclaim_source<K: NodeValue>(key: &KeyRef<'_>, shape: &Shape, probe: &dyn KeyedChangeDetector) -> Reclaim<K> {
     reclaim_or_create(key, Kind::Source, shape, &[], &ReadMasks::new(), &[probe])
 }

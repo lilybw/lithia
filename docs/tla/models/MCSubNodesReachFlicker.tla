@@ -1,9 +1,10 @@
 \* SPDX-FileCopyrightText: 2026 lithia Authors
 \* SPDX-License-Identifier: MPL-2.0
----- MODULE MCSubNodesReachTold ----
-\* MCSubNodesReach with a source that tells: a reader of one sub-node and its state, a reader of the
+---- MODULE MCSubNodesReachFlicker ----
+\* MCSubNodesReach with a source that stabilizes: a reader of one sub-node and its state, a reader of the
 \* other sub-node, and their join, under a write and a second one its batch defers. A delivery that
-\* tells a state first reaches every child; one that tells nothing, only the readers of its sub-nodes.
+\* stabilizes a state first reaches every child; one that stabilizes nothing, only the readers of its
+\* sub-nodes.
 EXTENDS Scheduling
 MCParents == <<{}, {1}, {1}, {2, 3}>>
 MCTargets == <<{}, {}, {}, {}>>

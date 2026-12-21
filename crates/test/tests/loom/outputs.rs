@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Outputs: a reader settles on whole runs, writes to different outputs race as sub-nodes do, and a reader is
-//! told its host-node's last state (spec §3.7, §7.6).
+//! Outputs: a reader settles on whole runs, writes to different outputs race as sub-nodes do, and a reader reads
+//! its host-node's stabilized state (spec §3.7, §7.6).
 
 use super::*;
 use loom::sync::atomic::AtomicUsize;
@@ -121,21 +121,21 @@ fn a_write_to_an_output_races_its_feeds_emits() {
 }
 
 /// Two writers race a failing and a recovering input of a host-node: whichever lands last, the reader
-/// of its output's state is told the state the node ends with, through the state stamp (spec §7.6).
+/// of its output's state reads the state the node ends with, stabilized through the state stamp (spec §7.6).
 #[test]
-fn a_reader_of_an_outputs_state_is_told_its_hosts_last_state() {
+fn a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (n, out, told): (SourceNode<i32>, DerivedNode<i32>, DerivedNode<bool>) = scope.batch(|| {
+        let (n, out, stabilized): (SourceNode<i32>, DerivedNode<i32>, DerivedNode<bool>) = scope.batch(|| {
             let n: SourceNode<i32> = node!(0);
             // An odd input divides by zero: the node fails, and recovers at the next even one.
             let b = node!(|n| (value) { emit { value: 1 / (*n.get() % 2 - 1) } });
             let out: DerivedNode<i32> = b.value.clone();
-            let told: DerivedNode<bool> = node!(|b.value, b.value.node.state()| {
+            let stabilized: DerivedNode<bool> = node!(|b.value, b.value.node.state()| {
                 let _: i32 = *b.value.get();
                 b.value.node.state().get() == State::Failed
             });
-            (n, out, told)
+            (n, out, stabilized)
         });
         scope.flush();
         let other: loom::thread::JoinHandle<()> = {
@@ -148,14 +148,14 @@ fn a_reader_of_an_outputs_state_is_told_its_hosts_last_state() {
         scope.flush_batch(|| n.set(2));
         other.join().unwrap();
         scope.flush();
-        while !(model::quiet(&out) && model::quiet(&told)) {
+        while !(model::quiet(&out) && model::quiet(&stabilized)) {
             if !model::run_one() {
                 loom::thread::yield_now();
             }
         }
         let failed: bool = out.node.state().get() == State::Failed;
         assert_eq!(failed, *n.get() == 1);
-        assert_eq!(*told.get(), failed, "the reader was told a state the node no longer has");
+        assert_eq!(*stabilized.get(), failed, "the reader was stabilized on a state the node no longer has");
     });
 }
 

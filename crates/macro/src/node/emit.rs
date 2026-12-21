@@ -154,7 +154,7 @@ pub(super) fn session_begin() -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     quote! {
         #[allow(unused_imports)]
-        use #lithia::__private::{CaptureAny as _, FieldAny as _, MoveAny as _};
+        use #lithia::__private::{MethodResolutionCapture as _, MethodResolutionField as _, MethodResolutionMove as _};
         let __lithia_cap = #lithia::__private::Capturing::begin();
     }
 }

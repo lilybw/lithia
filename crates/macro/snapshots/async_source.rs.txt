@@ -11,7 +11,7 @@
         ""
     } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
     # [allow (unused_imports ) ] use :: lithia :: __private :: {
-        CaptureAny as _ , FieldAny as _ , MoveAny as _
+        MethodResolutionCapture as _ , MethodResolutionField as _ , MethodResolutionMove as _
     } ;
     let __lithia_cap = :: lithia :: __private :: Capturing :: begin () ;
     let __lithia_captured : :: lithia :: __private :: Captured = __lithia_cap . finish () ;

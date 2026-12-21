@@ -144,13 +144,13 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
 /// Releases unreleased records unchanged and closes their tokens; `sched` is the node's, locked.
 pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList, work: &mut Work) {
     let mut released: usize = 0;
-    // A node tells a changed state or error through the releases (spec §7.6, State and error stamps).
-    let told: Stamp = node.header().tell();
-    work.told(node.header(), told);
+    // A node stabilizes a changed state or error through the releases (spec §7.6, State and error stamps).
+    let stabilized: Stamp = node.header().stabilize();
+    work.stabilized(node.header(), stabilized);
     for mut record in served {
         if !record.released {
             released += 1;
-            record.carry = record.carry.max(told);
+            record.carry = record.carry.max(stabilized);
             work.release(Release::unaddressed(node, &record));
         }
         if record.tokens > 0 {
@@ -225,12 +225,13 @@ pub(crate) fn after_poll(
                 if matches!(outcome, Outcome::Yielded | Outcome::Suspended) {
                     header.show_pending();
                 }
-                // A node tells a changed state or error with its release, or through child epochs after its first
-                // poll; a run that fails after releasing its epochs tells its children through child epochs (spec §9.2).
-                let told: Stamp = header.tell();
-                let tells: bool = (failed || told.is_some()) && !first;
+                // A node stabilizes a changed state or error with its release, or through child epochs after its first
+                // poll; a run that fails after releasing its epochs reaches its children through child epochs (spec
+                // §9.2).
+                let stabilized: Stamp = header.stabilize();
+                let stabilizes: bool = (failed || stabilized.is_some()) && !first;
                 // The served epochs are copied only when there is something to deliver into them.
-                let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || tells));
+                let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || stabilizes));
                 let served: ServedEpochs = if delivers {
                     slot.served.iter().map(|s: &Served| (s.epoch.clone(), s.writers.clone())).collect()
                 } else {
@@ -246,19 +247,20 @@ pub(crate) fn after_poll(
                 } else {
                     Vec::new()
                 };
-                Some((served, released, slot.restart || shared.is_cancelled(), told, tells))
+                Some((served, released, slot.restart || shared.is_cancelled(), stabilized, stabilizes))
             }
             _ => None,
         }
     };
-    let Some((served, released, cancelled, told, tells)) = snapshot else {
-        // The run was torn down meanwhile; its writes are applied and still propagate, and what it changed is told.
-        if header.tell().is_some() {
+    let Some((served, released, cancelled, stabilized, stabilizes)) = snapshot else {
+        // The run was torn down meanwhile; its writes are applied and still propagate, and what it changed is
+        // stabilized.
+        if header.stabilize().is_some() {
             header.stamps.wake();
         }
         return deliver_outside_deferred(batch, &shared.scope());
     };
-    if told.is_some() {
+    if stabilized.is_some() {
         header.stamps.wake();
     }
     let mut pending: Tokens = Tokens::new();
@@ -271,7 +273,7 @@ pub(crate) fn after_poll(
         }
     } else {
         // A published item is delivered even if the run was superseded since it published.
-        pending.append(deliver_children(node, &served, batch, own_stamp.max(told), tells));
+        pending.append(deliver_children(node, &served, batch, own_stamp.max(stabilized), stabilizes));
     }
     // An item ends a run's protection whether it yields or publishes a suspending poll's emits
     // (spec §3.7 rule 2, §7.3 item 4).
@@ -300,7 +302,7 @@ pub(crate) fn after_poll(
             for record in slot.served.iter_mut() {
                 if first && !record.released {
                     record.released = true;
-                    record.carry = record.carry.max(own_stamp).max(told);
+                    record.carry = record.carry.max(own_stamp).max(stabilized);
                     released += usize::from(release_or_fold(entries, node, record, &mut work));
                 }
                 if closes_tokens && record.tokens > 0 {
@@ -355,8 +357,8 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
     Some(drain_end(header, work, let_go))
 }
 
-/// Ends, under its node's lock `sched`, a run with no successor: a success, or a failure for a shutdown, told with the
-/// releases of `served` raised to `own_stamp`; the places it let go of, to drop unlocked (spec §7.3, §7.4).
+/// Ends, under its node's lock `sched`, a run with no successor: a success, or a failure for a shutdown, stabilized
+/// with the releases of `served` raised to `own_stamp`; the places it let go of, to drop unlocked (spec §7.3, §7.4).
 fn end_unsuperseded(
     node: &NodeRef,
     sched: &mut Sched,
@@ -368,13 +370,14 @@ fn end_unsuperseded(
     let header: &Header = node.header();
     match end {
         // `commit` cleared it already unless the run published nothing; only a run start, under this lock, sets it,
-        // so it is tested first. The success clears the error before the release tells it (spec §3.4).
+        // so it is tested first. The success clears the error before the release stabilizes it (spec §3.4).
         End::Finished => {
             if header.phase() & phase::PENDING != 0 {
                 header.succeed(phase::PENDING);
             }
         }
-        // No success: the node fails before the release tells, so nothing sees it `Ready` first (spec §9.2, §11.3).
+        // No success: the node fails before the release stabilizes, so nothing sees it `Ready` first (spec §9.2,
+        // §11.3).
         End::Shutdown => {
             if !header.is_ghost() {
                 header.fail(Failure::new("runtime shut down", *header.site));
@@ -384,11 +387,11 @@ fn end_unsuperseded(
     // Each record not yet released is released, or folded into an entry opened meanwhile; a poll that did not yield
     // has closed its tokens already.
     let mut released: usize = 0;
-    let told: Stamp = header.tell();
-    work.told(header, told);
+    let stabilized: Stamp = header.stabilize();
+    work.stabilized(header, stabilized);
     for mut record in served {
         if !record.released {
-            record.carry = record.carry.max(own_stamp).max(told);
+            record.carry = record.carry.max(own_stamp).max(stabilized);
             released += usize::from(release_or_fold(&mut sched.entries, node, &record, work));
         }
         if record.tokens > 0 {
@@ -526,7 +529,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
             _ => Vec::new(),
         }
     };
-    // Ending the run fails the node, told with its releases.
+    // Ending the run fails the node, stabilized with its releases.
     let ended: Option<Tokens> = end_run(node, shared, End::Shutdown);
     let failed: bool = ended.is_some();
     let mut pending: Tokens = ended.unwrap_or_default();
@@ -538,7 +541,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
             return pending;
         }
         sched.queued = false;
-        // Failed before what is left settles, so each release tells the failure.
+        // Failed before what is left settles, so each release stabilizes the failure.
         if !failed && !header.is_ghost() {
             header.fail(Failure::new("runtime shut down", *header.site));
         }
@@ -556,19 +559,19 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     }
     let ghost: bool = header.is_ghost();
     pending.append(drain_deferred(work));
-    // Told whether or not a child is left to reach, so its readers see the failure (spec §3.4); the epochs released
-    // before it carry the stamp that told it, which their children's readers of the state test.
-    let told: Stamp = if ghost {
+    // Stabilized whether or not a child is left to reach, so its readers see the failure (spec §3.4); the epochs
+    // released before it carry the stamp that stabilized it, which their children's readers of the state test.
+    let stabilized: Stamp = if ghost {
         Stamp::NONE
     } else {
-        if header.tell().is_some() {
+        if header.stabilize().is_some() {
             header.stamps.wake();
         }
-        header.stamps.told_stamp()
+        header.stamps.stabilized_stamp()
     };
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
-        pending.append(deliver_children(node, &served, Batch::default(), told, true));
+        pending.append(deliver_children(node, &served, Batch::default(), stabilized, true));
     }
     pending
 }
@@ -674,7 +677,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_its_runtime_drops_is_told_failed_and_never_ready_first() {
+    fn a_run_its_runtime_drops_is_stabilized_failed_and_never_ready_first() {
         let doomed: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         let (input, node): (SourceNode<u32>, DerivedNode<u32>) = doomed.block_on(async {
@@ -694,22 +697,22 @@ mod tests {
         });
         let erased: NodeRef = node.node.erased();
         assert_eq!(erased.header().state(), State::Pending);
-        // Each tell that changes the state or the error wakes the streams' channel once.
-        let tells: tokio::sync::watch::Receiver<crate::engine::graph::node::ChangeSeq> = {
+        // Each stabilization that changes the state or the error wakes the streams' channel once.
+        let stabilizes: tokio::sync::watch::Receiver<crate::engine::graph::node::ChangeSeq> = {
             let mut slot: MutexGuard<'_, Option<crate::engine::graph::node::ChangeSender>> =
                 erased.header().stamps.watchers.lock();
             slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()
         };
         drop(doomed);
         assert_eq!(erased.header().state(), State::Failed);
-        let error: Option<Arc<Failure>> = erased.header().told_error();
+        let error: Option<Arc<Failure>> = erased.header().stabilized_error();
         assert_eq!(error.map(|failure: Arc<Failure>| failure.message.clone()).as_deref(), Some("runtime shut down"));
-        assert_eq!(*tells.borrow(), 1, "the shutdown told a state between `Pending` and `Failed`");
+        assert_eq!(*stabilizes.borrow(), 1, "the shutdown stabilized a state between `Pending` and `Failed`");
         drop((input, node));
     }
 
     #[test]
-    fn what_a_node_tells_follows_its_phase_alone() {
+    fn what_a_node_stabilizes_follows_its_phase_alone() {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
@@ -724,35 +727,35 @@ mod tests {
                 |_: Implicit<u32>| None,
             );
             // Not run yet, on a runtime of one thread this task holds: `Pending` from its creation, which its first
-            // run's passage leaves as told.
+            // run's passage leaves stabilized.
             let erased: NodeRef = node.node.erased();
             let header: &Header = erased.header();
             assert_eq!(header.state(), State::Pending);
             header.begin_run();
-            assert_eq!(header.tell(), Stamp::NONE);
+            assert_eq!(header.stabilize(), Stamp::NONE);
             header.succeed(phase::PENDING);
-            assert!(header.tell().is_some() && header.state() == State::Ready);
-            // A later run's `Pending` is told only once a poll shows it, and no longer once an item clears it.
+            assert!(header.stabilize().is_some() && header.state() == State::Ready);
+            // A later run's `Pending` is stabilized only once a poll lets it be, and no longer once an item clears it.
             header.begin_run();
-            assert_eq!(header.tell(), Stamp::NONE, "a synchronous run's passing `Pending` is never told");
+            assert_eq!(header.stabilize(), Stamp::NONE, "a synchronous run's passing `Pending` is never stabilized");
             header.show_pending();
-            assert!(header.tell().is_some() && header.state() == State::Pending);
+            assert!(header.stabilize().is_some() && header.state() == State::Pending);
             header.succeed(phase::PENDING);
-            assert!(header.tell().is_some() && header.state() == State::Ready);
-            // A node no longer pending shows no `Pending`.
+            assert!(header.stabilize().is_some() && header.state() == State::Ready);
+            // A node no longer pending stabilizes no `Pending`.
             header.show_pending();
-            assert_eq!(header.tell(), Stamp::NONE);
+            assert_eq!(header.stabilize(), Stamp::NONE);
         });
     }
 
     #[test]
-    fn a_tell_wakes_state_and_error_streams_with_no_scheduling_lock_held() {
+    fn a_stabilization_wakes_state_and_error_streams_with_no_scheduling_lock_held() {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
             let input: SourceNode<u32> = source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None);
             let read: SourceNode<u32> = input.clone();
-            // Fails on an odd input: its next run, which succeeds, ends in one section that tells under its lock.
+            // Fails on an odd input: its next run, which succeeds, ends in one section that stabilizes under its lock.
             let failing: DerivedNode<u32> = derived(
                 &SITE,
                 &[node_ref(&input)],
@@ -766,7 +769,7 @@ mod tests {
                 Options::new(Shape::new()),
                 |_: Implicit<u32>| None,
             );
-            // Fails through its parent as an entry settles, which tells under its lock too (spec §9.2).
+            // Fails through its parent as an entry settles, which stabilizes under its lock too (spec §9.2).
             let strict: DerivedNode<u32> = derived(
                 &SITE,
                 &[node_ref(&failing)],
@@ -792,7 +795,7 @@ mod tests {
             crate::api::free::flush().await;
             assert_eq!(*failing.node.state().get(), State::Ready);
             for probe in [&state, &error] {
-                assert!(probe.wakes.load(Ordering::SeqCst) > 0, "a tell woke no stream");
+                assert!(probe.wakes.load(Ordering::SeqCst) > 0, "a stabilization woke no stream");
                 assert_eq!(probe.locked.load(Ordering::SeqCst), 0, "a stream was woken under a scheduling lock");
             }
         });

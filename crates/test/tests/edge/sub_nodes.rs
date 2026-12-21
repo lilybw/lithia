@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use lithia::{DerivedNode, SourceNode, node};
 
-lithia::__lita_access!("3ea31c80");
+lithia::__lita_access!("a9db1e1b");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
 const FIRST: SubNode = SubNode::value(0);
@@ -401,7 +401,7 @@ async fn a_reader_of_the_state_sees_an_async_cell_pending_then_ready() {
     lithia::testing::settled(&cell).await;
     lithia::flush().await;
     let before: u32 = count(&runs);
-    n.set(1); // the run suspends: the cell is pending, and its state's reader is told so
+    n.set(1); // the run suspends: the cell is pending, stabilized for its state's reader
     lithia_test::until(|| count(&runs) == before + 1).await;
     assert_eq!(last.load(Ordering::SeqCst), 1, "pending");
     gate.notify_one(); // the item: ready again

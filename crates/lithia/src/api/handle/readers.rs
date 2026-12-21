@@ -124,7 +124,7 @@ macro_rules! reader {
                 $ty { watch: Watch::lazy(handle, $part), stream: None }
             }
 
-            /// The one its children were last told, current once they are released; an output's is its host-node's
+            /// The stabilized one, current once the node's children are released; an output's is its host-node's
             /// ([spec §3.4], [§3.7] rule 5).
             ///
             /// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error
@@ -198,7 +198,7 @@ macro_rules! reader {
                 Ok($read(&self.watch.handle))
             }
             fn changes(&self) -> Changes<$value> {
-                Changes::told(&self.watch.handle, $read)
+                Changes::stabilized(&self.watch.handle, $read)
             }
             fn __lithia_node(&self) -> NodeHandle {
                 self.watch.handle.clone()
@@ -216,7 +216,7 @@ macro_rules! reader {
                 let this: &mut $ty = self.get_mut();
                 this.watch.keep();
                 let stream: &mut Changes<$value> =
-                    this.stream.get_or_insert_with(|| Changes::told(&this.watch.handle, $read));
+                    this.stream.get_or_insert_with(|| Changes::stabilized(&this.watch.handle, $read));
                 Pin::new(stream).poll_next(cx)
             }
         }
@@ -272,7 +272,7 @@ impl fmt::Debug for ErrorReader {
 mod tests {
     use std::sync::atomic::Ordering;
 
-    use crate::api::handle::{DerivedNode, Observable, SourceNode};
+    use crate::api::handle::{DerivedNode, Metadata, SourceNode};
     use crate::api::options::{Options, Shape};
     use crate::api::site::{Site, SiteCounter};
     use crate::engine::graph::header::Header;

@@ -149,19 +149,20 @@ fn deliver_framed(
     let seeds: bool = !(reflows.is_empty() && creations.is_empty() && reruns.is_empty() && refreshes.is_empty());
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Written = upgrade_writes(writes);
-    // A written node tells a changed state or error with its release (spec §7.6, State and error stamps). A plain
-    // source is `Ready`, with no error, until its disposal, which tells it: its writes tell nothing and reach the
-    // readers of the values they changed alone, and of its state where an output's first write moved its state stamp
-    // (spec §3.7 rule 5). Any other node's write tells, and reaches every child.
+    // A written node stabilizes a changed state or error with its release (spec §7.6, State and error stamps). A plain
+    // source is `Ready`, with no error, until its disposal, which stabilizes it: its writes stabilize nothing and reach
+    // the readers of the values they changed alone, and of its state where an output's first write moved its state
+    // stamp (spec §3.7 rule 5). Any other node's write stabilizes, and reaches every child.
     for (node, stamp, sub_nodes) in writes.iter_mut() {
         let header: &Header = node.header();
         if header.kind != Kind::Source {
-            if header.tell().is_some() {
+            if header.stabilize().is_some() {
                 header.stamps.wake();
             }
-            // A tell on another thread, such as a run's end with nothing left to release, may have told the write's
-            // change first: the release carries the newest told stamp, which that tell set before letting go of it.
-            *stamp = (*stamp).max(header.stamps.told_stamp());
+            // A stabilization on another thread, such as a run's end with nothing left to release, may have stabilized
+            // the write's change first: the release carries the newest stabilized stamp, which that stabilization set
+            // before letting go of it.
+            *stamp = (*stamp).max(header.stamps.stabilized_stamp());
             *sub_nodes = SubNodeSet::ALL;
         } else {
             *sub_nodes = sub_nodes.intersection(SubNodeSet::VALUES.with(SubNode::STATE));

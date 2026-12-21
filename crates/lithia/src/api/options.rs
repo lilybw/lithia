@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::NodeValue;
 use crate::engine::graph::keyed::Inputs;
-use crate::expand::keyed::{Keyed, NodeKey, Reclaim};
+use crate::expand::keyed::{KeyArg, Keyed, Reclaim};
 use crate::expand::options::{Implicit, PickEquals};
 
 /// Defines an option's module: its opaque policy type, the constants that are its only values, and
@@ -252,7 +252,7 @@ impl<K> Options<K> {
     }
 
     /// Sets the key, with what the lookup by key found and the captures to keep (spec §4.7).
-    pub fn keyed<T>(mut self, reclaim: Reclaim<K>, key: NodeKey<T>, inputs: Inputs) -> Self
+    pub fn keyed<T>(mut self, reclaim: Reclaim<K>, key: KeyArg<T>, inputs: Inputs) -> Self
     where
         K: NodeValue,
     {

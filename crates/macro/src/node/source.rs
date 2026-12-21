@@ -173,7 +173,8 @@ pub(super) fn expand_source(
     let kind: TokenStream = quote! {{
         #[allow(unused_imports)]
         use #lithia::__private::{
-            SourceViaAwait as _, SourceViaCall as _, SourceViaCallAwait as _, SourceViaNode as _, SourceViaValue as _,
+            SourceValueRetrieverViaAwait as _, SourceValueRetrieverViaCall as _, SourceValueRetrieverViaCallAwait as _,
+            SourceValueRetrieverViaNode as _, SourceValueRetrieverViaLiteral as _,
         };
         (&&&&&#probe(&__lithia_raw)).__lithia_kind()
     }};
@@ -182,7 +183,7 @@ pub(super) fn expand_source(
     let holds: TokenStream = match &resolved.holds {
         Some(holds) => quote! {{
             #[allow(unused_imports)]
-            use #lithia::__private::{HoldsViaOther as _, HoldsViaSame as _};
+            use #lithia::__private::{FieldInferenceOther as _, FieldInferenceSame as _};
             (&&#lithia::__private::Holds(&__lithia_raw, #holds)).__lithia_holds();
         }},
         None => TokenStream::new(),
@@ -213,7 +214,7 @@ pub(super) fn expand_source(
                 Some(_) => quote!({
                     let __lithia_raw = #value;
                     #holds
-                    #lithia::__private::KeyedSource::__lithia_keyed(#kind, __lithia_raw)
+                    #lithia::__private::HasKeyableSource::__lithia_keyed(#kind, __lithia_raw)
                 }),
                 None => unparen_one(value).to_token_stream(),
             };
@@ -232,10 +233,12 @@ pub(super) fn expand_source(
                 let __lithia_value = #value;
                 let __lithia_probe = {
                     #[allow(unused_imports)]
-                    use #lithia::__private::{ProbeViaArc as _, ProbeViaEq as _, ProbeViaHandle as _, ProbeViaOpaque as _};
+                    use #lithia::__private::{
+                        DetectViaArc as _, DetectViaEq as _, DetectViaHandle as _, DetectViaOpaque as _,
+                    };
                     (&&&&#lithia::__private::Probed(&__lithia_value)).__lithia_probe()
                 };
-                let __lithia_probes: [&dyn #lithia::__private::Probe; 0] = [];
+                let __lithia_probes: [&dyn #lithia::__private::KeyedChangeDetector; 0] = [];
                 #body
             }}
         }

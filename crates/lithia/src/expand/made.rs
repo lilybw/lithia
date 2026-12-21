@@ -53,24 +53,24 @@ pub struct Value;
 
 /// First choice: a node, given as the value, is that node (spec §3.1).
 #[doc(hidden)]
-pub trait SourceViaNode {
+pub trait SourceValueRetrieverViaNode {
     fn __lithia_kind(&self) -> AsNode {
         AsNode
     }
 }
 
-impl<N: Readable + Clone> SourceViaNode for &&&&Named<'_, N> {}
-impl<N: Readable + Clone> SourceViaNode for &&&&Valued<'_, N> {}
+impl<N: Readable + Clone> SourceValueRetrieverViaNode for &&&&Named<'_, N> {}
+impl<N: Readable + Clone> SourceValueRetrieverViaNode for &&&&Valued<'_, N> {}
 
 /// Second choice, for a name: a function without parameters returning a future.
 #[doc(hidden)]
-pub trait SourceViaCallAwait {
+pub trait SourceValueRetrieverViaCallAwait {
     fn __lithia_kind(&self) -> CallAwait {
         CallAwait
     }
 }
 
-impl<F, O> SourceViaCallAwait for &&&Named<'_, F>
+impl<F, O> SourceValueRetrieverViaCallAwait for &&&Named<'_, F>
 where
     F: FnOnce() -> O,
     O: Future,
@@ -79,35 +79,35 @@ where
 
 /// Third choice, for a name: a function without parameters.
 #[doc(hidden)]
-pub trait SourceViaCall {
+pub trait SourceValueRetrieverViaCall {
     fn __lithia_kind(&self) -> Call {
         Call
     }
 }
 
-impl<F, R> SourceViaCall for &&Named<'_, F> where F: FnOnce() -> R {}
+impl<F, R> SourceValueRetrieverViaCall for &&Named<'_, F> where F: FnOnce() -> R {}
 
 /// Fourth choice: a future, named or not.
 #[doc(hidden)]
-pub trait SourceViaAwait {
+pub trait SourceValueRetrieverViaAwait {
     fn __lithia_kind(&self) -> Await {
         Await
     }
 }
 
-impl<T: Future> SourceViaAwait for &Named<'_, T> {}
-impl<T: Future> SourceViaAwait for &Valued<'_, T> {}
+impl<T: Future> SourceValueRetrieverViaAwait for &Named<'_, T> {}
+impl<T: Future> SourceValueRetrieverViaAwait for &Valued<'_, T> {}
 
 /// Last choice: the value itself.
 #[doc(hidden)]
-pub trait SourceViaValue {
+pub trait SourceValueRetrieverViaLiteral {
     fn __lithia_kind(&self) -> Value {
         Value
     }
 }
 
-impl<T> SourceViaValue for Named<'_, T> {}
-impl<T> SourceViaValue for Valued<'_, T> {}
+impl<T> SourceValueRetrieverViaLiteral for Named<'_, T> {}
+impl<T> SourceValueRetrieverViaLiteral for Valued<'_, T> {}
 
 /// A typed field's value beside the type `T` its field writes, before the probes above read the value's type
 /// (spec §3.7). `(&&Holds(&v, PhantomData::<String>)).__lithia_holds()`
@@ -116,19 +116,19 @@ pub struct Holds<'a, V, T>(pub &'a V, pub PhantomData<T>);
 
 /// First choice: a value whose type may be `T` takes it, so `"a".into()` and `Default::default()` infer it.
 #[doc(hidden)]
-pub trait HoldsViaSame {
+pub trait FieldInferenceSame {
     fn __lithia_holds(&self) {}
 }
 
-impl<T> HoldsViaSame for &Holds<'_, T, T> {}
+impl<T> FieldInferenceSame for &Holds<'_, T, T> {}
 
 /// Otherwise the value's type is its own: a function, a future or a node, for the probes above.
 #[doc(hidden)]
-pub trait HoldsViaOther {
+pub trait FieldInferenceOther {
     fn __lithia_holds(&self) {}
 }
 
-impl<V, T> HoldsViaOther for Holds<'_, V, T> {}
+impl<V, T> FieldInferenceOther for Holds<'_, V, T> {}
 
 /// `init` was left out.
 #[doc(hidden)]
@@ -145,9 +145,9 @@ pub struct GivenInit<F>(pub F);
     label = "this value is ready when the node is created",
     note = "an async function or a future given to `node!` makes an async source node, which takes `init`"
 )]
-pub trait NoInitGiven {}
+pub trait HasNoInitGiven {}
 
-impl NoInitGiven for NoInit {}
+impl HasNoInitGiven for NoInit {}
 
 /// The value an awaited source node starts with: `init`, or `K::default()` (spec §4.4).
 #[doc(hidden)]
@@ -183,7 +183,7 @@ impl Call {
     pub fn __lithia_make<F, R, I>(self, f: F, _init: I) -> Made<R>
     where
         F: FnOnce() -> R,
-        I: NoInitGiven,
+        I: HasNoInitGiven,
     {
         Made::Ready(f())
     }
@@ -201,13 +201,13 @@ impl Await {
 }
 
 impl Value {
-    pub fn __lithia_make<T, I: NoInitGiven>(self, value: T, _init: I) -> Made<T> {
+    pub fn __lithia_make<T, I: HasNoInitGiven>(self, value: T, _init: I) -> Made<T> {
         Made::Ready(value)
     }
 }
 
 impl AsNode {
-    pub fn __lithia_make<N, I: NoInitGiven>(self, node: N, _init: I) -> NodeMade<N> {
+    pub fn __lithia_make<N, I: HasNoInitGiven>(self, node: N, _init: I) -> NodeMade<N> {
         NodeMade(node)
     }
 }
@@ -231,9 +231,9 @@ pub struct GivenOptions;
     label = "this value is a node",
     note = "to store the node as a value, put it in parentheses: `node!((handle), …)`"
 )]
-pub trait NoNodeOptions {}
+pub trait HasNoNodeOptions {}
 
-impl NoNodeOptions for NoOptions {}
+impl HasNoNodeOptions for NoOptions {}
 
 impl<K> Made<K> {
     /// The new source node, ready or pending (spec §3.1, §8).
@@ -253,7 +253,7 @@ impl<K> Made<K> {
 
 impl<N: Readable> NodeMade<N> {
     /// The node given, as it is; a node's options are its own (spec §3.1).
-    pub fn __lithia_source<O: NoNodeOptions>(
+    pub fn __lithia_source<O: HasNoNodeOptions>(
         self,
         _site: &'static Site,
         _given: O,
@@ -271,19 +271,19 @@ impl<N: Readable> NodeMade<N> {
     label = "this value is awaited",
     note = "write `node!(async {{ … .await }}, {{ key: … }})` to key a node fed by a future"
 )]
-pub trait KeyedSource<T> {
+pub trait HasKeyableSource<T> {
     type Value;
     fn __lithia_keyed(self, value: T) -> Self::Value;
 }
 
-impl<T> KeyedSource<T> for Value {
+impl<T> HasKeyableSource<T> for Value {
     type Value = T;
     fn __lithia_keyed(self, value: T) -> T {
         value
     }
 }
 
-impl<F: FnOnce() -> R, R> KeyedSource<F> for Call {
+impl<F: FnOnce() -> R, R> HasKeyableSource<F> for Call {
     type Value = R;
     fn __lithia_keyed(self, f: F) -> R {
         f()

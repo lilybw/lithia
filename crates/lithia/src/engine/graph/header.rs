@@ -32,9 +32,9 @@ pub(crate) mod phase {
     pub(crate) const GHOST: u32 = 4;
     /// The node holds an error: its latest failure, until its next success (spec §3.4).
     pub(crate) const ERRORED: u32 = 8;
-    /// Beside `PENDING`, and cleared with it: the node is told `Pending`, as it is from its creation until its first
-    /// item and once a poll leaves a run suspended; a synchronous run's passing `Pending` is never shown (spec §7.6).
-    pub(crate) const SHOWN_PENDING: u32 = 16;
+    /// Beside `PENDING`, and cleared with it: the node's `Pending` is stabilized, as it is from its creation until its
+    /// first item and once a poll leaves a run suspended; a synchronous run's passing `Pending` never is (spec §7.6).
+    pub(crate) const STABILIZED_PENDING: u32 = 16;
 }
 
 /// What created the node.
@@ -277,7 +277,7 @@ impl Header {
             version: Atomic::new(Stamp::NONE),
             stamps,
             sub_nodes,
-            phase: AtomicU32::new(if pending { phase::PENDING | phase::SHOWN_PENDING } else { 0 }),
+            phase: AtomicU32::new(if pending { phase::PENDING | phase::STABILIZED_PENDING } else { 0 }),
             error: ArcCell::new(None),
             runs: Atomic::new(first_run),
             block_run: Atomic::new(first_run),
@@ -351,17 +351,18 @@ impl Header {
         self.transition(phase::PENDING, phase::FAILED);
     }
 
-    /// Shows the `Pending` of a run whose poll left it suspended or between items, if it is still pending (spec §7.6).
+    /// Lets the `Pending` of a run whose poll left it suspended or between items be stabilized, if it is still pending
+    /// (spec §7.6).
     pub(crate) fn show_pending(&self) {
-        let show = |bits: u32| (bits & phase::PENDING != 0).then_some(bits | phase::SHOWN_PENDING);
+        let show = |bits: u32| (bits & phase::PENDING != 0).then_some(bits | phase::STABILIZED_PENDING);
         let _ = self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, show);
     }
 
     /// Clears `bits` for a success, an item, a run's end or a write, and the error with them unless the node
     /// stays failed (spec §3.4).
     pub(crate) fn succeed(&self, bits: u32) {
-        // A `Pending` cleared is no longer shown.
-        let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::SHOWN_PENDING } else { bits };
+        // A `Pending` cleared is no longer stabilized.
+        let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::STABILIZED_PENDING } else { bits };
         let was: u32 = self.phase();
         // No error to clear, and a failure, which comes with one, is not cleared here: the bits alone.
         if was & phase::ERRORED == 0 && bits & phase::FAILED == 0 {
@@ -404,7 +405,7 @@ impl Header {
         let failure: Arc<Failure> = Arc::new(failure);
         // The record and its bit change together, under the record's lock (spec §3.4).
         let previous: Option<Arc<Failure>> = self.error.update(|record: &mut Option<Arc<Failure>>| {
-            self.transition(phase::FAILED | phase::ERRORED, phase::PENDING | phase::SHOWN_PENDING);
+            self.transition(phase::FAILED | phase::ERRORED, phase::PENDING | phase::STABILIZED_PENDING);
             record.replace(failure)
         });
         drop(previous);
@@ -420,9 +421,9 @@ impl Header {
     }
 
     /// Its version, or the newest stamp its state or error took if that is newer: what a release of every change
-    /// it told carries (spec §7.6).
-    pub(crate) fn changed_or_told(&self) -> Stamp {
-        self.version.load(Ordering::SeqCst).max(self.stamps.told_stamp())
+    /// it stabilized carries (spec §7.6).
+    pub(crate) fn changed_or_stabilized(&self) -> Stamp {
+        self.version.load(Ordering::SeqCst).max(self.stamps.stabilized_stamp())
     }
 
     /// Index of `parent` in this node's parent list.

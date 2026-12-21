@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 
 use crate::api::handle::readers::{ErrorReader, StateReader};
 use crate::api::handle::{
-    DerivedNode, Dispose, Identified, NodeHandle, Observable, Readable, Reflow, SourceNode, Writable, sealed, set_at,
+    DerivedNode, Dispose, Identified, Metadata, NodeHandle, Readable, Reflow, SourceNode, Writable, sealed, set_at,
     try_set_at,
 };
 use crate::api::sub_graph::SubGraphType;
@@ -20,20 +20,20 @@ use crate::engine::lifetime::handles::{HandleCount, take_moved};
 use crate::{Changes, DisposedError, NodeValue, Ref, SetError, Site};
 
 #[doc = include_str!("../../../docs/node_of.md")]
-pub struct NodeOf<T: HasNode> {
+pub struct NodeOf<T: TraceableOrigin> {
     pub(crate) inner: T::Inner,
 }
 
 /// What a handle's `node` holds: a node's own handle its place and count, any other its host-node's handle.
 #[doc(hidden)]
-pub trait HasNode {
+pub trait TraceableOrigin {
     /// What `NodeOf<Self>` holds.
     type Inner;
 }
 
 /// A node's own handle, whose `node` holds a `Leaf`: a `SourceNode`, a `DerivedNode` or an `Accessor`.
 #[doc(hidden)]
-pub trait LeafKind {
+pub trait PlainHostHandle {
     /// The node's value type.
     type Value: NodeValue;
     /// Whether the handle writes, which a capture records (spec §4.2).
@@ -43,13 +43,13 @@ pub trait LeafKind {
 /// What a node's own handle holds in its `node`: where the value lives, and how the handle counts (spec §4.2,
 /// §10.1); its capabilities are its handle's, `H`.
 #[doc(hidden)]
-pub struct Leaf<H: LeafKind> {
+pub struct Leaf<H: PlainHostHandle> {
     pub(crate) place: Place<H::Value>,
     pub(crate) internal: HandleCount,
     handle: PhantomData<fn() -> H>,
 }
 
-impl<H: LeafKind> Leaf<H> {
+impl<H: PlainHostHandle> Leaf<H> {
     pub(crate) fn new(place: Place<H::Value>, internal: HandleCount) -> Leaf<H> {
         Leaf { place, internal, handle: PhantomData }
     }
@@ -62,24 +62,24 @@ impl<H: LeafKind> Leaf<H> {
 
 /// A host-node's handle whose node a `node` scopes: a `SourceNode` or a `DerivedNode` (spec §10.2).
 #[doc(hidden)]
-pub trait ScopeByHandles {
+pub trait Scopable {
     /// Marks the node to live by its handles alone.
     fn __lithia_scope(&self);
 }
 
 /// A host-node's handle whose value a `node` updates in place: a `SourceNode` (spec §3.3).
 #[doc(hidden)]
-pub trait Update: Writable {
+pub trait InPlaceMutable: Writable {
     /// Replaces the value with `f` of the current one, or returns `Err(DisposedError)`.
     fn __lithia_try_update(&self, f: impl FnOnce(&Self::Value) -> Self::Value) -> Result<(), DisposedError>;
     /// Panics as a write to a ghost does.
     fn __lithia_ghost_write(&self) -> !;
 }
 
-impl<H: LeafKind> sealed::Sealed for Leaf<H> {}
+impl<H: PlainHostHandle> sealed::Sealed for Leaf<H> {}
 
 // A node's own `node` reads as its handle does, and is what the handle's own methods read (spec §3.3).
-impl<H: LeafKind> Readable for Leaf<H> {
+impl<H: PlainHostHandle> Readable for Leaf<H> {
     type Value = H::Value;
 
     #[track_caller]
@@ -118,7 +118,7 @@ impl<H: LeafKind> Readable for Leaf<H> {
     }
 }
 
-impl<H: LeafKind> Identified for Leaf<H> {
+impl<H: PlainHostHandle> Identified for Leaf<H> {
     fn __lithia_node_id(&self) -> NodeId {
         self.place.id()
     }
@@ -138,7 +138,7 @@ impl<K: NodeValue> Writable for Leaf<SourceNode<K>> {
     }
 }
 
-impl<K: NodeValue> Update for Leaf<SourceNode<K>> {
+impl<K: NodeValue> InPlaceMutable for Leaf<SourceNode<K>> {
     #[track_caller]
     fn __lithia_try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
         self.place.write(true, f)
@@ -150,7 +150,7 @@ impl<K: NodeValue> Update for Leaf<SourceNode<K>> {
     }
 }
 
-impl<K: NodeValue> Update for SourceNode<K> {
+impl<K: NodeValue> InPlaceMutable for SourceNode<K> {
     #[track_caller]
     fn __lithia_try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
         self.node.inner.__lithia_try_update(f)
@@ -176,13 +176,13 @@ macro_rules! node_capabilities {
             }
         }
 
-        impl<K: NodeValue> ScopeByHandles for Leaf<$ty<K>> {
+        impl<K: NodeValue> Scopable for Leaf<$ty<K>> {
             fn __lithia_scope(&self) {
                 crate::engine::lifetime::support::edges::scope(&self.place.erased());
             }
         }
 
-        impl<K: NodeValue> ScopeByHandles for $ty<K> {
+        impl<K: NodeValue> Scopable for $ty<K> {
             fn __lithia_scope(&self) {
                 self.node.inner.__lithia_scope();
             }
@@ -192,7 +192,7 @@ macro_rules! node_capabilities {
 
 node_capabilities!(SourceNode, DerivedNode);
 
-impl<T: HasNode> NodeOf<T> {
+impl<T: TraceableOrigin> NodeOf<T> {
     /// The `node` of a handle that holds `inner`; only lithia's expansions build one.
     #[doc(hidden)]
     pub fn __lithia_new(inner: T::Inner) -> NodeOf<T> {
@@ -208,7 +208,7 @@ impl<T: HasNode> NodeOf<T> {
 
 // What the crate's own tests reach of a handle's node.
 #[cfg(test)]
-impl<T: HasNode<Inner = Leaf<T>> + LeafKind> NodeOf<T> {
+impl<T: TraceableOrigin<Inner = Leaf<T>> + PlainHostHandle> NodeOf<T> {
     /// The header of the node that schedules it: the node, or an output's host-node.
     pub(crate) fn header(&self) -> &crate::engine::graph::header::Header {
         self.inner.place.header()
@@ -235,15 +235,15 @@ fn modified<K: Clone>(old: &K, f: impl FnOnce(&mut K)) -> K {
 // One impl for every handle's `node`: what it holds decides which methods it has, as the type's table says. A
 // node's own handle's holds the node itself; a sub-graph's and a named type's hold its host-node's handle, and
 // read and write as it does, while the sub-graph keeps its own methods for its sub-nodes (spec §3.3, §3.7).
-impl<T: HasNode> NodeOf<T> {
+impl<T: TraceableOrigin> NodeOf<T> {
     /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
     /// `node!(|count.node.state() as state| *state.get() == State::Pending)`
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     pub fn state(&self) -> StateReader
     where
-        T::Inner: Observable,
+        T::Inner: Metadata,
     {
-        Observable::state(&self.inner)
+        Metadata::state(&self.inner)
     }
 
     /// The node's error, its latest failure until its next success, as a reader as `state()` gives.
@@ -251,18 +251,18 @@ impl<T: HasNode> NodeOf<T> {
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     pub fn error(&self) -> ErrorReader
     where
-        T::Inner: Observable,
+        T::Inner: Metadata,
     {
-        Observable::error(&self.inner)
+        Metadata::error(&self.inner)
     }
 
     /// Where the node was created, with its name and node path; an output's is its host-node's
     /// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)). `eprintln!("made at {}", count.node.site());`
     pub fn site(&self) -> &'static Site
     where
-        T::Inner: Observable,
+        T::Inner: Metadata,
     {
-        Observable::site(&self.inner)
+        Metadata::site(&self.inner)
     }
 
     /// The node's identity, as its handle's `id()` gives it; an output has its own
@@ -333,7 +333,7 @@ impl<T: HasNode> NodeOf<T> {
     #[track_caller]
     pub fn update(&self, f: impl FnOnce(&<T::Inner as Writable>::Value) -> <T::Inner as Writable>::Value)
     where
-        T::Inner: Update,
+        T::Inner: InPlaceMutable,
     {
         if self.inner.__lithia_try_update(f).is_err() {
             self.inner.__lithia_ghost_write();
@@ -347,7 +347,7 @@ impl<T: HasNode> NodeOf<T> {
         f: impl FnOnce(&<T::Inner as Writable>::Value) -> <T::Inner as Writable>::Value,
     ) -> Result<(), DisposedError>
     where
-        T::Inner: Update,
+        T::Inner: InPlaceMutable,
     {
         self.inner.__lithia_try_update(f)
     }
@@ -357,7 +357,7 @@ impl<T: HasNode> NodeOf<T> {
     #[track_caller]
     pub fn modify(&self, f: impl FnOnce(&mut <T::Inner as Writable>::Value))
     where
-        T::Inner: Update,
+        T::Inner: InPlaceMutable,
         <T::Inner as Writable>::Value: Clone,
     {
         self.update(move |old: &<T::Inner as Writable>::Value| modified(old, f));
@@ -367,7 +367,7 @@ impl<T: HasNode> NodeOf<T> {
     #[track_caller]
     pub fn try_modify(&self, f: impl FnOnce(&mut <T::Inner as Writable>::Value)) -> Result<(), DisposedError>
     where
-        T::Inner: Update,
+        T::Inner: InPlaceMutable,
         <T::Inner as Writable>::Value: Clone,
     {
         self.try_update(move |old: &<T::Inner as Writable>::Value| modified(old, f))
@@ -379,7 +379,7 @@ impl<T: HasNode> NodeOf<T> {
     /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     pub fn scope(&self)
     where
-        T::Inner: ScopeByHandles,
+        T::Inner: Scopable,
     {
         self.inner.__lithia_scope();
     }
@@ -398,7 +398,7 @@ impl<T: HasNode> NodeOf<T> {
 
 /// A sub-graph's subtles, which its struct's `SubGraphType` names
 /// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
-impl<T: HasNode + SubGraphType> NodeOf<T> {
+impl<T: TraceableOrigin + SubGraphType> NodeOf<T> {
     /// The names of the sub-graph's subtles, its sub-nodes, in the order they are declared: `SubGraphType::SUBTLE_NAMES`.
     /// `assert_eq!(node!(w: 2u32, h: 3u32).node.subtle_names(), ["w", "h"]);`
     pub fn subtle_names(&self) -> &'static [&'static str] {
@@ -406,11 +406,11 @@ impl<T: HasNode + SubGraphType> NodeOf<T> {
     }
 }
 
-impl<T: HasNode> sealed::Sealed for NodeOf<T> {}
+impl<T: TraceableOrigin> sealed::Sealed for NodeOf<T> {}
 
 /// A `node` reflows as the handle it holds does: `lithia::reflow(&count.node)`
 /// ([spec §3.5](https://lilybw.com/lithia/spec/#35-free-functions)).
-impl<T: HasNode> Reflow for NodeOf<T>
+impl<T: TraceableOrigin> Reflow for NodeOf<T>
 where
     T::Inner: Reflow,
 {
@@ -421,7 +421,7 @@ where
 
 /// A `node` is disposed of as the handle it holds is: `lithia::dispose(&count.node)`
 /// ([spec §3.5](https://lilybw.com/lithia/spec/#35-free-functions)).
-impl<T: HasNode> Dispose for NodeOf<T>
+impl<T: TraceableOrigin> Dispose for NodeOf<T>
 where
     T::Inner: Dispose,
 {
@@ -430,14 +430,14 @@ where
     }
 }
 
-impl<H: LeafKind> fmt::Debug for Leaf<H> {
+impl<H: PlainHostHandle> fmt::Debug for Leaf<H> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         crate::api::handle::debug_node(f, "NodeOf", &self.place)
     }
 }
 
 /// Formats as the handle it holds does: by the node's id, creator, state and site, never its value.
-impl<T: HasNode> fmt::Debug for NodeOf<T>
+impl<T: TraceableOrigin> fmt::Debug for NodeOf<T>
 where
     T::Inner: fmt::Debug,
 {

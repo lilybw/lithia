@@ -149,8 +149,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W5", "A run failing after its release telling no child", "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                let tells: bool = (failed || told.is_some()) && !first;\n",
-        "                let tells: bool = told.is_some() && !failed && !first;\n",
+        "                let stabilizes: bool = (failed || stabilized.is_some()) && !first;\n",
+        "                let stabilizes: bool = stabilized.is_some() && !failed && !first;\n",
         "edge", "a_failure_after_the_first_suspension_reaches_strict_children",
     ),
     Mutation(
@@ -370,20 +370,20 @@ MUTATIONS: list[Mutation] = [
         "loom", "concurrent_reflows_of_one_node_settle",
     ),
     Mutation(
-        "W24", "A write's delivery carrying only a change its own tell made, so one another thread's tell made first, "
-        "with nothing to release, reaches no reader of the state",
+        "W24", "A write's delivery carrying only a change its own stabilization made, so one another thread's "
+        "stabilization made first, with nothing to release, reaches no reader of the state",
         "crates/lithia/src/engine/protocol/deliver.rs",
-        "            *stamp = (*stamp).max(header.stamps.told_stamp());\n",
+        "            *stamp = (*stamp).max(header.stamps.stabilized_stamp());\n",
         "            *stamp = (*stamp).max(Stamp::NONE);\n",
-        "loom", "a_block_failing_while_written_ends_told_as_it_holds",
+        "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
     Mutation(
         "W25", "An async source's run start decided outside its write lock, so it enters `Pending` after the success "
-        "of the write that stops it, and its end tells `Ready` to no child",
+        "of the write that stops it, and its end stabilizes `Ready` for no child",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "    let write: Option<MutexGuard<'_, ()>> = (header.kind == Kind::AsyncSource).then(|| header.write.lock());\n",
         "    let write: Option<MutexGuard<'_, ()>> = None;\n",
-        "loom", "a_block_failing_while_written_ends_told_as_it_holds",
+        "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
     Mutation(
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "
@@ -418,39 +418,42 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "P5", "A node never moving its state and error stamps, so no state or error reaches their readers",
-        "crates/lithia/src/engine/graph/told.rs",
-        "        if changed.is_empty() {\n            self.told_kind.store(word, Ordering::SeqCst);\n",
-        "        if changed.is_empty() || !changed.is_empty() {\n            self.told_kind.store(word, Ordering::SeqCst);\n",
+        "crates/lithia/src/engine/graph/flicker.rs",
+        "        if changed.is_empty() {\n            self.stabilized_kind.store(word, Ordering::SeqCst);\n",
+        "        if changed.is_empty() || !changed.is_empty() {\n            self.stabilized_kind.store(word, Ordering::SeqCst);\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
-        "P6", "A reader of a node's value reading its state and error stamps too, so a told state or error reruns it",
+        "P6", "A reader of a node's value reading its state and error stamps too, so a stabilized state or error reruns "
+        "it",
         "crates/lithia/src/engine/graph/keyed.rs",
         "            (None, Part::Value, None) => versions.all(),\n",
         "            (None, Part::Value, None) => versions.all().union(SubNodeSet::STATE_AND_ERROR),\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
-        "P7", "A first poll's release not raised to the state it tells, so a failure reaches no reader of the state",
+        "P7", "A first poll's release not raised to the state it stabilizes, so a failure reaches no reader of the "
+        "state",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                    record.carry = record.carry.max(own_stamp).max(told);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
+        "                    record.carry = record.carry.max(own_stamp).max(stabilized);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
         "                    record.carry = record.carry.max(own_stamp);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
-        "P8", "A suspended async run's pending not shown, so a reader of the state never sees an async cell pending",
+        "P8", "A suspended async run's pending never stabilized, so a reader of the state never sees an async cell "
+        "pending",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "                if matches!(outcome, Outcome::Yielded | Outcome::Suspended) {\n                    header.show_pending();\n",
         "                if false {\n                    header.show_pending();\n",
         "edge", "a_reader_of_the_state_sees_an_async_cell_pending_then_ready",
     ),
     Mutation(
-        "P9", "The state and error told, as read without the lock, leaving the error out, so a kind told with an "
-        "error is found told already with none (spec §7.6)",
-        "crates/lithia/src/engine/graph/told.rs",
-        "        u32::from(self.kind) | if self.error.is_some() { Told::ERRORED } else { 0 }\n",
+        "P9", "The stabilized state and error, as read without the lock, leaving the error out, so a kind stabilized "
+        "with an error is found stabilized already with none (spec §7.6)",
+        "crates/lithia/src/engine/graph/flicker.rs",
+        "        u32::from(self.kind) | if self.error.is_some() { Stabilized::ERRORED } else { 0 }\n",
         "        u32::from(self.kind)\n",
-        "lib", "a_state_told_already_is_told_again_only_where_an_error_may_differ",
+        "lib", "a_state_stabilized_already_is_stabilized_again_only_where_an_error_may_differ",
     ),
     Mutation(
         "P10", "A run's start clearing the error, so a node rerunning after a failure is `Pending` with none (spec §3.4)",
@@ -482,60 +485,60 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_plain_record_keeps_its_version_in_its_values_slot",
     ),
     Mutation(
-        "P14", "What a node tells stored after its stamp, so a run whose `ran_at` is past the stamp may read the state "
-        "told before (spec §7.6, §11.4 step 5)",
-        "crates/lithia/src/engine/graph/told.rs",
-        "        let (was, ()): (Option<Arc<Failure>>, ()) = self.told_error.swap_then(error, || ());\n"
-        "        self.told_kind.store(now_word | Told::BUSY, Ordering::SeqCst);\n"
+        "P14", "What a node stabilizes stored after its stamp, so a run whose `ran_at` is past the stamp may read the "
+        "state stabilized before (spec §7.6, §11.4 step 5)",
+        "crates/lithia/src/engine/graph/flicker.rs",
+        "        let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(error, || ());\n"
+        "        self.stabilized_kind.store(now_word | Stabilized::BUSY, Ordering::SeqCst);\n"
         "        let stamp: Stamp = ids::stamp();\n        self.set(changed, stamp);\n",
         "        let stamp: Stamp = ids::stamp();\n        self.set(changed, stamp);\n"
-        "        let (was, ()): (Option<Arc<Failure>>, ()) = self.told_error.swap_then(error, || ());\n"
-        "        self.told_kind.store(now_word | Told::BUSY, Ordering::SeqCst);\n",
-        "loom", "a_reader_of_an_outputs_state_is_told_its_hosts_last_state",
+        "        let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(error, || ());\n"
+        "        self.stabilized_kind.store(now_word | Stabilized::BUSY, Ordering::SeqCst);\n",
+        "loom", "a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state",
     ),
     Mutation(
         "P15", "A reader of a node's state reading its phase, so it sees a synchronous run's passing `Pending`, which "
-        "is never told, and is not rerun when the run ends as it began (spec §3.4)",
-        "crates/lithia/src/engine/graph/told.rs",
-        "        Told::state_of(self.stamps.last_told_kind())\n",
-        "        Told::state_of(self.told_kind(self.phase() | phase::SHOWN_PENDING))\n",
-        "loom", "a_reader_of_an_outputs_state_is_told_its_hosts_last_state",
+        "is never stabilized, and is not rerun when the run ends as it began (spec §3.4)",
+        "crates/lithia/src/engine/graph/flicker.rs",
+        "        Stabilized::state_of(self.stamps.last_stabilized_kind())\n",
+        "        Stabilized::state_of(self.stabilized_kind(self.phase() | phase::STABILIZED_PENDING))\n",
+        "loom", "a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state",
     ),
     Mutation(
         "P16", "A run that ends without an item ending `Pending` but keeping its error, so the error's readers are "
-        "never told it cleared (spec §3.4)",
+        "never see it cleared (spec §3.4)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "        End::Finished => {\n            if header.phase() & phase::PENDING != 0 {\n"
         "                header.succeed(phase::PENDING);\n",
         "        End::Finished => {\n            if header.phase() & phase::PENDING != 0 {\n"
         "                header.clear_bits(phase::PENDING);\n",
-        "edge", "a_run_that_ends_without_an_item_tells_the_error_it_cleared",
+        "edge", "a_run_that_ends_without_an_item_stabilizes_the_error_it_cleared",
     ),
     Mutation(
-        "P17", "A tell holding the lock not marked busy, so another's change it missed is found told already without "
-        "the lock and goes untold (spec §11.4 step 1)",
-        "crates/lithia/src/engine/graph/told.rs",
-        "        let word: u32 = self.told_kind.fetch_or(Told::BUSY, Ordering::SeqCst);\n",
-        "        let word: u32 = self.told_kind.load(Ordering::SeqCst);\n",
-        "lib", "a_tell_under_way_is_never_found_told_already_without_the_lock",
+        "P17", "A stabilization holding the lock not marked busy, so another's change it missed is found stabilized "
+        "already without the lock and is never stabilized (spec §11.4 step 1)",
+        "crates/lithia/src/engine/graph/flicker.rs",
+        "        let word: u32 = self.stabilized_kind.fetch_or(Stabilized::BUSY, Ordering::SeqCst);\n",
+        "        let word: u32 = self.stabilized_kind.load(Ordering::SeqCst);\n",
+        "lib", "a_stabilization_under_way_is_never_found_stabilized_already_without_the_lock",
     ),
     Mutation(
-        "P18", "A run its runtime's shutdown drops ended as a success, so its readers and children are told it `Ready` "
-        "and it never fails (spec §9.2, §11.3)",
+        "P18", "A run its runtime's shutdown drops ended as a success, so `Ready` is stabilized for its readers and "
+        "children and it never fails (spec §9.2, §11.3)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "            if !header.is_ghost() {\n                header.fail(Failure::new(\"runtime shut down\", *header.site));\n"
         "            }\n        }\n    }\n",
         "            if header.phase() & phase::PENDING != 0 {\n                header.succeed(phase::PENDING);\n"
         "            }\n        }\n    }\n",
-        "lib", "a_run_its_runtime_drops_is_told_failed_and_never_ready_first",
+        "lib", "a_run_its_runtime_drops_is_stabilized_failed_and_never_ready_first",
     ),
     Mutation(
-        "P19", "A tell waking the streams of the state and error under the scheduling lock its caller may hold "
+        "P19", "A stabilization waking the streams of the state and error under the scheduling lock its caller may hold "
         "(spec §11.4 step 1)",
-        "crates/lithia/src/engine/graph/told.rs",
-        "        drop(told);\n        drop(was);\n        stamp\n",
-        "        drop(told);\n        drop(was);\n        self.wake();\n        stamp\n",
-        "lib", "a_tell_wakes_state_and_error_streams_with_no_scheduling_lock_held",
+        "crates/lithia/src/engine/graph/flicker.rs",
+        "        drop(stabilized);\n        drop(was);\n        stamp\n",
+        "        drop(stabilized);\n        drop(was);\n        self.wake();\n        stamp\n",
+        "lib", "a_stabilization_wakes_state_and_error_streams_with_no_scheduling_lock_held",
     ),
     Mutation(
         "P20", "A node its parents keep failing failed anew at each epoch, so its error's readers rerun though its "
@@ -570,36 +573,36 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_reader_of_a_source_outputs_state_reruns_at_its_first_write",
     ),
     Mutation(
-        "P24", "A `Pending` an item cleared still shown, so a later synchronous run's passing `Pending` is told "
-        "(spec §7.6)",
+        "P24", "A `Pending` an item cleared still stabilized, so a later synchronous run's passing `Pending` is "
+        "stabilized (spec §7.6)",
         "crates/lithia/src/engine/graph/header.rs",
-        "        let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::SHOWN_PENDING } else { bits };\n",
+        "        let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::STABILIZED_PENDING } else { bits };\n",
         "        let bits: u32 = bits;\n",
-        "lib", "what_a_node_tells_follows_its_phase_alone",
+        "lib", "what_a_node_stabilizes_follows_its_phase_alone",
     ),
     Mutation(
-        "P25", "P17 against the loom model: a tell under way not marked busy (spec §11.4 step 1)",
-        "crates/lithia/src/engine/graph/told.rs",
-        "        let word: u32 = self.told_kind.fetch_or(Told::BUSY, Ordering::SeqCst);\n",
-        "        let word: u32 = self.told_kind.load(Ordering::SeqCst);\n",
-        "loom", "a_tell_racing_a_success_ends_told_what_the_node_holds",
+        "P25", "P17 against the loom model: a stabilization under way not marked busy (spec §11.4 step 1)",
+        "crates/lithia/src/engine/graph/flicker.rs",
+        "        let word: u32 = self.stabilized_kind.fetch_or(Stabilized::BUSY, Ordering::SeqCst);\n",
+        "        let word: u32 = self.stabilized_kind.load(Ordering::SeqCst);\n",
+        "loom", "a_stabilization_racing_a_success_ends_stabilized_as_the_node_holds",
     ),
     Mutation(
-        "P26", "A tell reading the state and error before it takes the told lock, so it records an error another tell "
-        "replaced meanwhile (spec §11.4 step 1)",
-        "crates/lithia/src/engine/graph/told.rs",
-        "        self.stamps.tell(|| Told { kind: self.told_kind(self.phase()), error: self.error() })\n",
-        "        let now: Told = Told { kind: self.told_kind(self.phase()), error: self.error() };\n"
-        "        self.stamps.tell(|| now)\n",
-        "loom", "two_failures_told_at_once_end_told_the_error_held",
+        "P26", "A stabilization reading the state and error before it takes the stabilization lock, so it records an "
+        "error another stabilization replaced meanwhile (spec §11.4 step 1)",
+        "crates/lithia/src/engine/graph/flicker.rs",
+        "        self.stamps.stabilize(|| Stabilized { kind: self.stabilized_kind(self.phase()), error: self.error() })\n",
+        "        let now: Stabilized = Stabilized { kind: self.stabilized_kind(self.phase()), error: self.error() };\n"
+        "        self.stamps.stabilize(|| now)\n",
+        "loom", "two_failures_stabilized_at_once_end_stabilized_on_the_error_held",
     ),
     Mutation(
-        "P27", "A tell clearing its busy mark before it takes its stamp, so a tell finding the state told already "
-        "carries a told stamp not yet set (spec §7.6)",
-        "crates/lithia/src/engine/graph/told.rs",
-        "        self.told_kind.store(now_word | Told::BUSY, Ordering::SeqCst);\n",
-        "        self.told_kind.store(now_word, Ordering::SeqCst);\n",
-        "loom", "a_tell_that_finds_the_state_told_already_sees_its_stamp",
+        "P27", "A stabilization clearing its busy mark before it takes its stamp, so a stabilization finding the state "
+        "stabilized already carries a stabilized stamp not yet set (spec §7.6)",
+        "crates/lithia/src/engine/graph/flicker.rs",
+        "        self.stabilized_kind.store(now_word | Stabilized::BUSY, Ordering::SeqCst);\n",
+        "        self.stabilized_kind.store(now_word, Ordering::SeqCst);\n",
+        "loom", "a_stabilization_that_finds_the_state_stabilized_already_sees_its_stamp",
     ),
     Mutation(
         "N1", "A value in parentheses passed on with them, so `unused_parens` fires in the caller's code",
@@ -1312,7 +1315,7 @@ MUTATIONS: list[Mutation] = [
         "edge", "each_output_has_an_id_of_its_own_and_a_sub_graph_its_host_nodes",
     ),
     Mutation(
-        "I2", "A keyed probe comparing an output's handle by its host-node, so a capture of another output of it "
+        "I2", "A keyed change detector comparing an output's handle by its host-node, so a capture of another output of it "
         "reclaims the node unchanged", "crates/lithia/src/api/handle/mod.rs",
         "            fn __lithia_node_id(&self) -> NodeId {\n                self.place().id()\n",
         "            fn __lithia_node_id(&self) -> NodeId {\n                self.place().header().id\n",

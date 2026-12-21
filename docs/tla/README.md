@@ -102,17 +102,18 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   where an uncounted release decides whether to open an entry; the recovery test compares the same.
   Both constants are `{}` in every model but the `MCSubNodes…` ones, which explore exactly the states
   they did without them.
-- state and error stamps (constants `Tells` and `Apart`, spec 3.4, 7.6, State and error stamps): a node
-  that tells has a state and an error stamp (`StateStamp`, `ErrorStamp`) besides its sub-nodes, and every
-  child of it reads only some of them, its sub-nodes unless it names others; a plain node, which has the
-  two stamps too, is one with a single sub-node, its value. `Tell` moves the stamps of what changed to a
-  new stamp and raises the carry of any open obligation of the node (a run's or handover's unreleased
-  record, an entry, a write's plan), and a solo write's uncounted release may carry a told stamp too: a
-  superset of where the engine tells (`Header::tell` at each release), with any change told at any of
-  them, bounded by `MaxClock`. Without `Apart` both stamps move together; with it, a tell moves the
-  state's alone, as a rerun's `Pending` that keeps its error does, the error's alone, as failing anew
-  does, or both (`ToldSets`). `Tells` is `{}` in every model but the `MCSubNodesTold…`,
-  `MCSubNodesReachTold…` and `MCTold…` ones, and `Apart` `FALSE` in every model but the `MCTold…` ones.
+- state and error stamps (constants `Stabilizes` and `Apart`, spec 3.4, 7.6, State and error stamps): a
+  node that stabilizes has a state and an error stamp (`StateStamp`, `ErrorStamp`) besides its sub-nodes,
+  and every child of it reads only some of them, its sub-nodes unless it names others; a plain node, which
+  has the two stamps too, is one with a single sub-node, its value. `Stabilize` moves the stamps of what
+  changed to a new stamp and raises the carry of any open obligation of the node (a run's or handover's
+  unreleased record, an entry, a write's plan), and a solo write's uncounted release may carry a
+  stabilized stamp too: a superset of where the engine stabilizes (`Header::stabilize` at each release),
+  with any change stabilized at any of them, bounded by `MaxClock`. Without `Apart` both stamps move
+  together; with it, a stabilization moves the state's alone, as a rerun's `Pending` that keeps its error
+  does, the error's alone, as failing anew does, or both (`StabilizedSets`). `Stabilizes` is `{}` in every
+  model but the `MCSubNodesFlicker…`, `MCSubNodesReachFlicker…` and `MCFlicker…` ones, and `Apart`
+  `FALSE` in every model but the `MCFlicker…` ones.
 - outputs (constants `Feeds`, `Unemitted` and `Items`, spec 3.7, rc.3): a node's outputs are its
   sub-nodes, so an emit is an item that changes the sub-nodes it names, published in one step with the run's
   value, or discarded with the run's other items once it is superseded; a feed, an async source block
@@ -126,28 +127,31 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
 - writes filtered at the parent (constant `ParentFilter`, spec 7.6; research/rc3-optimizations,
   subnode-readers): a source keeps each subscriber's read mask, and a write frames and releases only the
   children reading a sub-node it changed (`Reach`, `Kids`), through the same list for its framing and
-  its release, first or framed again by a link or a seed. A delivery of a write of a source that tells
-  may tell its state or error first (`W_Deliver`, `T_Rec`, `T_Child`, where `deliver_framed` would call
-  `Header::tell` before it frames): its carry is then the told stamp (`Told`) and it reaches every
-  child; one that told nothing filters. The engine's plain source tells nothing at a write, its state
-  being `Ready` and its error none until its disposal, so it always filters to the readers of its
-  value: the models' telling delivery is a superset of it. `Tell` then never raises the plan of a source's write, which the engine's
-  delivery never raises after framing. Derived nodes' releases are not filtered. Off in every model
+  its release, first or framed again by a link or a seed. A delivery of a write of a source that
+  stabilizes may stabilize its state or error first (`W_Deliver`, `T_Rec`, `T_Child`, where
+  `deliver_framed` would call `Header::stabilize` before it frames): its carry is then the stabilized
+  stamp (`Stabilized`) and it reaches every child; one that stabilized nothing filters. The engine's plain
+  source stabilizes nothing at a write, its state being `Ready` and its error none until its disposal, so
+  it always filters to the readers of its value: the models' stabilizing delivery is a superset of it.
+  `Stabilize` then never raises the plan of a source's write, which the engine's delivery never raises
+  after framing. Derived nodes' releases are not filtered. Off in every model
   but the `MCSubNodesReach…` ones.
-- the told state (constants `ToldState` and `ReadsTold`, spec 3.4, 7.6, 9.2; `graph/told.rs`): `told[n]`
-  is the state each node's readers and children were last told, by the kind its phase decides
-  (`KindOf`): failed, a ghost under `disposed: FAIL`, or neither. With `ToldState` a node tells its state
-  where the engine calls `Header::tell`: an entry settling with a release (`Settle`), a run start that
-  closes its records and a retired ghost (`close_served`), every poll's end (`T_Snap`), a first poll
-  ending its run in one section (`T_End`), a run ending with no successor (`Fin`; at a shutdown, the
-  failure it records first) and a node a shutdown gives up (`T_Abandon`). With `ReadsTold` resilience
-  reads its parents' told state, as `parent_failures` does, instead of their live one (`FailedSeen`), so
-  a run's failure counts for its children only once a tell has passed it on. A shown `Pending` is left
-  out, as no step reads it, and so is the error's identity: a node failing anew from `Failed` tells only
-  its error, which the loom models check (`crates/test/tests/loom/told.rs`). A write to an async source
-  block clears its failure, which the spec does not model: `ASSUME` keeps blocks from failing where
-  `ToldState` is on. Both constants are `FALSE` in every model but the `MCTold…` ones whose names follow
-  the state they tell (`MCToldFail`, `MCToldRecover`, `MCToldDispose`, `MCToldShutdown`).
+- flicker suppression (constants `FlickerSuppression` and `ReadsStabilized`, spec 3.4, 7.6, 9.2;
+  `graph/flicker.rs`): `stabilized[n]` is each node's stabilized state, which its readers and children
+  see, by the kind its phase decides (`KindOf`): failed, a ghost under `disposed: FAIL`, or neither. With
+  `FlickerSuppression` a node stabilizes its state where the engine calls `Header::stabilize`: an entry
+  settling with a release (`Settle`), a run start that closes its records and a retired ghost
+  (`close_served`), every poll's end (`T_Snap`), a first poll ending its run in one section (`T_End`), a
+  run ending with no successor (`Fin`; at a shutdown, the failure it records first) and a node a shutdown
+  gives up (`T_Abandon`). With `ReadsStabilized` resilience reads its parents' stabilized state, as
+  `parent_failures` does, instead of their live one (`FailedSeen`), so a run's failure counts for its
+  children only once a stabilization has passed it on. A stabilized `Pending` is left out, as no step
+  reads it, and so is the error's identity: a node failing anew from `Failed` stabilizes only its error,
+  which the loom models check (`crates/test/tests/loom/flicker.rs`). A write to an async source block
+  clears its failure, which the spec does not model: `ASSUME` keeps blocks from failing where
+  `FlickerSuppression` is on. Both constants are `FALSE` in every model but the `MCFlicker…` ones whose
+  names follow the state they stabilize (`MCFlickerFail`, `MCFlickerRecover`, `MCFlickerDispose`,
+  `MCFlickerShutdown`).
 
 The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
 `Landing` is off in every model but `MCLanding`: under `ReadsStamped` the step that lands a value
@@ -221,24 +225,24 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `SupersededDiscarded` | No item of a superseded run is published, nor the emits in it (3.6, 3.7 rule 2). |
 | `ReadsWhole` | With `Items`, when the scope's count is zero, no node's last run may have read part of a parent's item, unless that item is still to be delivered: a run that may have is always followed by another (3.7 rule 2). |
 | `OutputsFail` | When the scope's count is zero and every failure is delivered, a reader under `resilience: NONE` of any output of a failed node, or of a node disposed of under `disposed: FAIL`, is failed through it, the output emitted or not (3.7 rule 5). |
-| `SubNodesPrecise` | A node reading only some sub-nodes of a parent, or any child of a node that tells, never starts a run unless a sub-node it reads, or a parent read whole, changed since its last run started, or it runs for another reason (its first run, a reflow, a disposal's or cut's rerun, a reclaim with new captures). A told change thus reruns only readers of the stamp it moved, the state's or the error's. |
-| `WritesReachReaders` | With `ParentFilter`, a write's release reaches only children reading a sub-node it changed, unless its delivery told a state or an error (7.6). |
+| `SubNodesPrecise` | A node reading only some sub-nodes of a parent, or any child of a node that stabilizes, never starts a run unless a sub-node it reads, or a parent read whole, changed since its last run started, or it runs for another reason (its first run, a reflow, a disposal's or cut's rerun, a reclaim with new captures). A stabilized change thus reruns only readers of the stamp it moved, the state's or the error's. |
+| `WritesReachReaders` | With `ParentFilter`, a write's release reaches only children reading a sub-node it changed, unless its delivery stabilized a state or an error (7.6). |
 | `FirstRuns` | When the scope's count is zero, every created node whose creation is delivered has run, unless its parents fail it or a write stopped it, as a block, before it started. |
 | `RefreshRan` | When the scope's count is zero, every keyed node reclaimed with new captures has run since. |
 | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
 | `DeferAfterChanges` | A deferred function fires only once every node its batch's writes reached, as `AbsorbedReleased` counts them, has released a run started after the change. |
 | `DefersRan` | When the scope's count is zero, every deferred function has run and delivered its writes. |
-| `ToldAtRest` | With `ToldState`, in a quiet state every node's readers and children were told the state it holds: every change of a node's state is told before its work ends. |
-| `CausesTold` | With `ToldState`, an action property: a step that fails a node through its parents finds them told failing, enough for its resilience to give way, as their readers see them (9.2). |
+| `StabilizedAtRest` | With `FlickerSuppression`, in a quiet state every node's stabilized state, which its readers and children see, is the state it holds: every change of a node's state is stabilized before its work ends. |
+| `CausesStabilized` | With `FlickerSuppression`, an action property: a step that fails a node through its parents finds them stabilized failing, enough for its resilience to give way, as their readers see them (9.2). |
 | `Terminates` | Under weak fairness, every behaviour reaches a state with no work left. Checked as `Progress` and `Acyclic` together, which imply it. |
-| `Progress` | Every state is quiet or has a step some process's weak fairness forces (`ENABLED <<ProcNext(p)>>_vars`; `Tell` is not fair, so it does not count). |
+| `Progress` | Every state is quiet or has a step some process's weak fairness forces (`ENABLED <<ProcNext(p)>>_vars`; `Stabilize` is not fair, so it does not count). |
 | `Acyclic` | Under `Unfair`, the spec without fairness, no behaviour changes the state forever: the state graph has no cycle. With `Progress`, a fair behaviour ends, in a quiet state. |
 
 "Without writes from bodies" (`NoBodyWrites`) leaves out a node's reflow of itself from its body,
 which cuts nothing, so `AbsorbedReleased` and `NoGlitch` are checked in the `MCSelfReflow…` models
 too. `CutsNeedCycles` runs on those and on every model with a body that writes or reflows
 (`MCWriteBack`, `MCCutAsync`, `MCBinding`, `MCSharedTarget`, `MCReflowBack`, `MCCutWriteBack`, `MCCutReflow`,
-`MCSubNodesReachReflow`, `MCSubNodesReachToldBody`), and holds there.
+`MCSubNodesReachReflow`, `MCSubNodesReachFlickerBody`), and holds there.
 
 ### Models
 
@@ -288,31 +292,31 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCSubNodesAsync` | An async reader of one sub-node of a source with two, under two racing writes: a change of the other sub-node while its run is in flight neither supersedes it nor starts another. | 24 257 |
 | `MCSubNodesDerived` | A derived node with two sub-nodes over a source, a reader of each and their join, under a write and one its batch defers: a run changes some of its sub-nodes. | 1 681 |
 | `MCSubNodesRecover` | A child (`resilience: NONE`) of a node that may panic and of one sub-node of a source, under a write and one its batch defers: once the failing parent recovers unchanged, the child reruns only if its sub-node changed. | 1 137 |
-| `MCSubNodesToldFail` | A derived node with two sub-nodes that tells and may panic, under a write: a reader of its state stamp and a child reading its sub-nodes by default; failures are delivered beside told changes. | 5 210 |
-| `MCSubNodesToldSource` | A source with two sub-nodes that tells, its state's reader and a default reader, under a write and one its batch defers: solo writes carry told stamps on uncounted releases. | 1 954 |
+| `MCSubNodesFlickerFail` | A derived node with two sub-nodes that stabilizes and may panic, under a write: a reader of its state stamp and a child reading its sub-nodes by default; failures are delivered beside stabilized changes. | 5 210 |
+| `MCSubNodesFlickerSource` | A source with two sub-nodes that stabilizes, its state's reader and a default reader, under a write and one its batch defers: solo writes carry stabilized stamps on uncounted releases. | 1 954 |
 | `MCSubNodesReach` | `MCSubNodes` with `ParentFilter`: a framed write frames and releases only the readers of the sub-nodes it changed. | 6 575 |
 | `MCSubNodesReachCut` | `MCSubNodesCut` with `ParentFilter`: an unframed write's uncounted release reaches only the readers of its sub-nodes. | 44 665 |
 | `MCSubNodesReachRecover` | `MCSubNodesRecover` with `ParentFilter`: a child under `resilience: NONE` that a write to the other sub-node no longer reaches still fails and recovers with its other parent. | 1 102 |
 | `MCSubNodesReachLink` | `MCCutOutside` with sub-nodes and `ParentFilter`: a source with two sub-nodes, a reader of each and their join, created from outside while an unframed write's wave is on its way, which the link frames again through the readers it reached. | 277 236 |
-| `MCSubNodesReachTold` | `MCSubNodesReach` with a source that tells, read through one value sub-node and its state by one child and through the other by the second: a framed write whose delivery told reaches every child, one that told nothing only the readers of what it changed. | 17 297 |
-| `MCSubNodesReachToldBody` | The source of `MCSubNodesReachTold` written by a body (a child of a second source): the run's delivery tells first, or filters. | 912 |
+| `MCSubNodesReachFlicker` | `MCSubNodesReach` with a source that stabilizes, read through one value sub-node and its state by one child and through the other by the second: a framed write whose delivery stabilized reaches every child, one that stabilized nothing only the readers of what it changed. | 17 297 |
+| `MCSubNodesReachFlickerBody` | The source of `MCSubNodesReachFlicker` written by a body (a child of a second source): the run's delivery stabilizes first, or filters. | 912 |
 | `MCSubNodesReachReflow` | `MCCutReflow` with sub-nodes and `ParentFilter`: a reader of the second sub-node reflows the reader of the first in the epoch of an unframed write that reached only it, and the seed frames the wave again through that write's readers alone. | 14 270 |
-| `MCSubNodesToldAsync` | An async node with one sub-node that tells, whose runs suspend: a reader of its state stamp and a reader of its value and state stamp. | 110 908 |
-| `MCToldPlain` | Plain nodes tell their state and error apart: a plain source under a write, read by its state's reader alone, and a plain derived node of it that may panic, read by its state's reader and its error's, with `ParentFilter`: each reader reruns only for a change of the stamp it reads, and a write whose delivery tells nothing reaches no reader of the source's state. | 464 916 |
-| `MCToldApart` | `MCSubNodesToldAsync` with `Apart`, a reader of its state and one of its error: a tell between polls moves either stamp or both, and each reader reruns only for its own. | 403 082 |
+| `MCSubNodesFlickerAsync` | An async node with one sub-node that stabilizes, whose runs suspend: a reader of its state stamp and a reader of its value and state stamp. | 110 908 |
+| `MCFlickerPlain` | Plain nodes stabilize their state and error, each through its own stamp: a plain source under a write, read by its state's reader alone, and a plain derived node of it that may panic, read by its state's reader and its error's, with `ParentFilter`: each reader reruns only for a change of the stamp it reads, and a write whose delivery stabilizes nothing reaches no reader of the source's state. | 464 916 |
+| `MCFlickerApart` | `MCSubNodesFlickerAsync` with `Apart`, a reader of its state and one of its error: a stabilization between polls moves either stamp or both, and each reader reruns only for its own. | 403 082 |
 | `MCOutputsFeed` | A feed with two outputs, created from outside, and a reader of each, under a write to one output: the block keeps running and emitting, and each write or item reruns only the readers of what it names. | 613 346 |
 | `MCOutputsWhole` | A derived node with two outputs over a source, and a reader of both, under two racing writes: each run's emits publish as one item, a superseded run's are discarded, and a reader's run that may have read part of an item is never its last. | 45 073 |
 | `MCOutputsFail` | A derived node with two outputs that may panic and is disposed of under `disposed: FAIL`, and a reader under `resilience: NONE` of the output its runs may never emit, under a write: the reader fails with the node. | 2 352 |
-| `MCToldFail` | `MCCutFail` with `ToldState` and `ReadsTold`: a failure, a failure through parents and a recovery without a run are each told, and the child and grandchild fail on what was told. | 4 177 |
-| `MCToldRecover` | `MCRecover` with both: an async node's failure in a later poll is told as the poll ends, before the child epochs that carry it. | 117 357 |
-| `MCToldDispose` | `MCDispose` with both: a ghost under `disposed: FAIL` is told as it is retired, and its child fails only then. | 46 860 |
-| `MCToldShutdown` | `MCShutdown` with both: a run a shutdown drops tells its failure, and a node given up tells it as it is abandoned. | 398 |
+| `MCFlickerFail` | `MCCutFail` with `FlickerSuppression` and `ReadsStabilized`: a failure, a failure through parents and a recovery without a run are each stabilized, and the child and grandchild fail on what was stabilized. | 4 177 |
+| `MCFlickerRecover` | `MCRecover` with both: an async node's failure in a later poll is stabilized as the poll ends, before the child epochs that carry it. | 117 357 |
+| `MCFlickerDispose` | `MCDispose` with both: a ghost under `disposed: FAIL` is stabilized as it is retired, and its child fails only then. | 46 860 |
+| `MCFlickerShutdown` | `MCShutdown` with both: a run a shutdown drops stabilizes its failure, and a node given up stabilizes it as it is abandoned. | 398 |
 
 States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
 `CutOff` on and the steps of [Merged steps](#merged-steps) merged. The `MCCut…` models name the cut-off's cases, whose sources are
 solo; the others' writes are cut off too wherever their sources are solo. One model per state space:
 `MCSupersede` (a synchronous chain under two writes) explored exactly `MCCutChain`'s states and
-`MCPortsTold` the behaviours of `MCSubNodesToldFail` without a panic, so both were removed on 2026-12-02
+`MCPortsTold` the behaviours of `MCSubNodesFlickerFail` without a panic, so both were removed on 2026-12-02
 and their rules moved to those models (the tables give the states on the new model). Each model's
 `MaxEpochs` is the number of epoch ids its behaviours use, and `MaxHooks` is 0 where no cut rerun is
 ever made: an audit of every reachable state set them on 2026-12-02, leaving every count as it was.
@@ -534,14 +538,14 @@ The state and error stamps, as status stamps (2026-12-01, spec 7.6; research/por
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCSubNodesToldFail` | 527, 1 s |
-| Every child of a node that tells is filtered | `SubNodesPrecise` | `MCSubNodesToldFail` | 615, 2 s |
-| A child naming no sub-nodes of a node that tells reads its sub-nodes alone | `ScopeConsistent` | `MCSubNodesToldFail` | 378, 1 s |
-| The same | `AbsorbedReleased` | `MCSubNodesToldSource` | 35, 1 s |
+| A stabilization raises the carry of the release it rides on | `ScopeConsistent` | `MCSubNodesFlickerFail` | 527, 1 s |
+| Every child of a node that stabilizes is filtered | `SubNodesPrecise` | `MCSubNodesFlickerFail` | 615, 2 s |
+| A child naming no sub-nodes of a node that stabilizes reads its sub-nodes alone | `ScopeConsistent` | `MCSubNodesFlickerFail` | 378, 1 s |
+| The same | `AbsorbedReleased` | `MCSubNodesFlickerSource` | 35, 1 s |
 
-In `MCSubNodesToldSource` undoing the first two fails nothing: a write is always a change of some
-sub-node, so the state's reader runs for it whether or not its release carries the told stamp, and a child
-read unfiltered runs for it rightly. The model checks that told stamps on writes, framed or not,
+In `MCSubNodesFlickerSource` undoing the first two fails nothing: a write is always a change of some
+sub-node, so the state's reader runs for it whether or not its release carries the stabilized stamp, and a
+child read unfiltered runs for it rightly. The model checks that stabilized stamps on writes, framed or not,
 break nothing; the derived models check that they reach their readers and no one else.
 
 Two rules fail no property here. Handing none for a seen, older change (instead of that change)
@@ -564,22 +568,22 @@ against `MCSubNodesCut`'s 105 321): the releases to readers of unchanged sub-nod
 | A write frames the list its release goes to | `NoStuckWait` | `MCSubNodesReach` | 32, 1 s |
 | A framed write releases the list its framing counted | `WritesReachReaders` | `MCSubNodesReach` | 17, 1 s |
 | A link frames a wave again through the readers its write reached | `NoStuckWait` | `MCSubNodesReachLink` | 466, 2 s |
-| A delivery that told a state or an error reaches every child | `AbsorbedReleased` | `MCSubNodesReachTold` | 27, 1 s |
-| A delivery tells before it frames | `ScopeConsistent` | `MCSubNodesReachTold` | 5 901, 4 s |
+| A delivery that stabilized a state or an error reaches every child | `AbsorbedReleased` | `MCSubNodesReachFlicker` | 27, 1 s |
+| A delivery stabilizes before it frames | `ScopeConsistent` | `MCSubNodesReachFlicker` | 5 901, 4 s |
 | A seed frames a wave again through the readers its write reached | `NoStuckWait` | `MCSubNodesReachReflow` | 312, 1 s |
 
-The order of telling and framing matters: with `Tell` free to raise a framed write's carry after its
-framing (the order undone), the write of sub-node 2 frames only its reader, the told carry then
-releases both children, and the state's reader, never framed, drops its counted release and misses the
-state (`MCSubNodesReachTold`, depth 29). The engine tells in `deliver_framed` before
+The order of stabilizing and framing matters: with `Stabilize` free to raise a framed write's carry after its
+framing (the order undone), the write of sub-node 2 frames only its reader, the stabilized carry
+then releases both children, and the state's reader, never framed, drops its counted release and misses the
+state (`MCSubNodesReachFlicker`, depth 29). The engine stabilizes in `deliver_framed` before
 `written_children`, so the list it frames is the list it releases. A seed frames a wave again in
 `MCSubNodesReachReflow`: the write changes sub-node 2, reaching node 4 alone, whose run reflows node 2 in
 the wave's epoch; framing node 2 from the source there (the seed's rule undone) leaves it waiting on a
-release that goes only to node 4. Undoing the told rule on `MCSubNodesReachToldBody` fails
+release that goes only to node 4. Undoing the stabilizing rule on `MCSubNodesReachFlickerBody` fails
 `ScopeConsistent` (70 states); undoing the order there fails nothing, since a body's write changes
 every sub-node of a source in the model, so its framing and release lists are the same either way. A later poll's delivery
-(`T_Child`) tells the same way, but no `MCSubNodesReach…` model has a generator writing a source that
-tells, so that step is not reached.
+(`T_Child`) stabilizes the same way, but no `MCSubNodesReach…` model has a generator writing a source
+that stabilizes, so that step is not reached.
 
 `NoGlitch` has two forms. Under `CutOff` a wave framed again releases stamps already published, so
 the obligation form (no run starts on an entry while a parent still owes the epoch) flags runs that
@@ -615,7 +619,7 @@ was named beside the model the code ran). The frame rule is the one the
 | A reflow makes its node run | `ReflowRan` | `MCReflow` | 1 385, 2 s |
 | A later poll's item reaches the epochs the run served through child epochs | `ScopeConsistent` | `MCAsyncChain` | 4 032, 3 s |
 | A release to a sub-node reader carries the change of the sub-nodes it reads | `SubNodesPrecise` | `MCSubNodesCut` | 558, 2 s |
-| A tell raises the carry of the release it rides on | `ScopeConsistent` | `MCSubNodesToldAsync` | 314, 1 s |
+| A stabilization raises the carry of the release it rides on | `ScopeConsistent` | `MCSubNodesFlickerAsync` | 314, 1 s |
 | A link frames the waves under way at its parents' roots again | `NoGlitch` | `MCCutOutside`, `MCCutJoinBeside` | 2 655, 862; 2-3 s |
 | Both re-framings, on a link and on a seed | `NoGlitch` | `MCCutChildBeside` | 2 111, 2 s |
 | Only a batch's solo sources go unframed | `NoGlitch` | `MCCutMixed` | 2 803, 3 s |
@@ -623,15 +627,15 @@ was named beside the model the code ran). The frame rule is the one the
 | A settled epoch starts its cut reruns | `ScopeConsistent` | `MCWriteBack`, `MCBinding`, `MCCutWriteBack` | 240, 306, 117; 1-2 s |
 
 Two rules first tried did not fail in 12 minutes: a replacement run's first item reaching epochs its
-predecessor released (`MCAsyncChain`, 256 000 states) and filtering every child of a node that tells
-(`MCSubNodesToldAsync`, 374 776 states).
+predecessor released (`MCAsyncChain`, 256 000 states) and filtering every child of a node that
+stabilizes (`MCSubNodesFlickerAsync`, 374 776 states).
 
 Outputs (2026-12-04, spec 3.7, ahead of rc.3's code) found no fault in the protocol. Outputs are
 sub-nodes, so most of their rules were checked already: an emit changes only the sub-nodes it names and only
 their readers run (rule 2's first part and rule 3: `SubNodesPrecise` on `MCSubNodesDerived`), a write of
 one output reruns only its readers (rule 4's first part, `MCSubNodesCut`), outputs chain through nodes
-with sub-nodes (`MCSubNodesDerived`), and a told state reaches only readers of the state stamp
-(`MCSubNodesToldFail`). An output's handle is its node's with the output's index (7.6) and a dependency
+with sub-nodes (`MCSubNodesDerived`), and a stabilized state reaches only readers of the state stamp
+(`MCSubNodesFlickerFail`). An output's handle is its node's with the output's index (7.6) and a dependency
 on an output is one on its node, so rules 1 and 7 add nothing to `Lifetimes.tla`. Undoing the new
 rules:
 
@@ -720,62 +724,64 @@ seven, so `MCCutAsync` keeps the writer to three clock ticks: the outside write 
 | --- | --- | --- | --- |
 | A seed's entry is decided only once the seed's children are framed | `NoStuckWait` | `MCReflowTwice`, `MCCutAsync` | 1 418, 15 891; 3 s, 12 s |
 
-A node's state and error told apart (2026-12-20, spec 3.4, 7.6) found no fault. The error is kept apart
-from the state, so a tell may move either stamp alone: a rerun's `Pending` that keeps its error moves the
-state's, failing anew from `Failed` the error's. `Apart` lets `Tell` and a telling delivery move the
-state's stamp, the error's or both (`ToldSets`); off, both move together and every earlier model explores
-the states it did. Plain nodes now tell as well: a node without sub-nodes of its own is one with a single
+A node's state and error stamped apart (2026-12-20, spec 3.4, 7.6) found no fault. The error is kept
+apart from the state, so a stabilization may move either stamp alone: a rerun's `Pending` that keeps its
+error moves the state's, failing anew from `Failed` the error's. `Apart` lets `Stabilize` and a
+stabilizing delivery move the state's stamp, the error's or both (`StabilizedSets`); off, both move
+together and every earlier model explores the states it did. Plain nodes now stabilize as well: a node without sub-nodes of its own is one with a single
 sub-node, its value, and a plain source's writes go only to the readers of its value, as `ParentFilter`
-has a source's go. `MCToldApart` and `MCToldPlain` check the two with `Apart`. Undoing the rule:
+has a source's go. `MCFlickerApart` and `MCFlickerPlain` check the two with `Apart`. Undoing the rule:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| A reader of a node's state or error takes from a release only the change of the stamp it reads | `SubNodesPrecise` | `MCToldApart`, `MCToldPlain` | 3 395, 188; 1-3 s |
+| A reader of a node's state or error takes from a release only the change of the stamp it reads | `SubNodesPrecise` | `MCFlickerApart`, `MCFlickerPlain` | 3 395, 188; 1-3 s |
 
 Without `Apart` the rule undone fails nothing: both stamps then move together, so a reader of either takes the
 same change from a release whichever it reads.
 
-The told state (2026-12-21, spec 3.4, 7.6, 9.2) adds what each node last told (`told`), where the engine
-tells it, and resilience reading it (`ReadsTold`), as `parent_failures` has since rc.4; off, every earlier
-model explores the states it did. A run a shutdown drops tells its failure as it ends, a step before
-`T_Abandon` records it and opens the child epochs that carry it, so `FailUndelivered` takes that window
-in too when `ToldState` is on. The four `MCTold…` models pass; `MCToldShutdown` explores as many states as
-`MCShutdown`, its told state following from the rest, and is kept for the properties and the rule (S79) it
-checks. The loom models written beside them
-(`crates/test/tests/loom/told.rs`) found two engine bugs, both in how a told change reaches a child that
-read the state before it, and both fixed with a kept mutation:
+Flicker suppression (2026-12-21, then called the told state; spec 3.4, 7.6, 9.2) adds the state each
+node last stabilized (`stabilized`), where the engine stabilizes it, and resilience reading it
+(`ReadsStabilized`), as `parent_failures` has since rc.4; off, every earlier model explores the states it
+did. A run a shutdown drops stabilizes its failure as it ends, a step before `T_Abandon` records it and
+opens the child epochs that carry it, so `FailUndelivered` takes that window in too when
+`FlickerSuppression` is on. The four `MCFlicker…` models pass; `MCFlickerShutdown` explores as many
+states as `MCShutdown`, its stabilized state following from the rest, and is kept for the properties and
+the rule (S79) it checks. The loom models written beside them (`crates/test/tests/loom/flicker.rs`)
+found two engine bugs, both in how a stabilized change reaches a child that read the state before it,
+and both fixed with a kept mutation:
 
-1. A write to an async source tells its state before its release, which carries the change it told. A run
-   of the source ending on another thread, with nothing left to release, could tell the write's change
-   first: the delivery then found it told already, and its release carried the value's stamp alone, so a
-   child whose run started between the two read the old state and took nothing from the release. The
-   delivery now carries the newest told stamp, and a tell stays busy until its stamp is set, so a tell
-   that finds the state told already finds the stamp too. Loom model
-   `a_block_failing_while_written_ends_told_as_it_holds`, kept mutations W24 and P27 (with
-   `a_tell_that_finds_the_state_told_already_sees_its_stamp`).
+1. A write to an async source stabilizes its state before its release, which carries the change it
+   stabilized. A run of the source ending on another thread, with nothing left to release, could
+   stabilize the write's change first: the delivery then found it stabilized already, and its release
+   carried the value's stamp alone, so a child whose run started between the two read the old state and
+   took nothing from the release. The delivery now carries the newest stabilized stamp, and a
+   stabilization stays busy until its stamp is set, so a stabilization that finds the state stabilized
+   already finds the stamp too. Loom model
+   `a_block_failing_while_written_ends_stabilized_as_it_holds`, kept mutations W24 and P27 (with
+   `a_stabilization_that_finds_the_state_stabilized_already_sees_its_stamp`).
 2. An async source's run start entered `Pending` under its node's scheduling lock alone, so a write that
    stopped the block could land between its check of the write count and that step: the write's
-   success cleared a `Pending` that the start then set again, and the stopped run's end told `Ready`
-   with nothing left to release, to no child. The start is now decided under the node's write lock too,
+   success cleared a `Pending` that the start then set again, and the stopped run's end stabilized
+   `Ready` with nothing left to release, for no child. The start is now decided under the node's write lock too,
    as a panicking run's failure is. Same loom model, kept mutation W25.
 
-The model does not represent either: it leaves out `Pending` and the told stamps a tell carries, which
-`Tells` models apart. Undoing each rule:
+The model does not represent either: it leaves out `Pending` and the stabilized stamps a stabilization
+carries, which `Stabilizes` models apart. Undoing each rule:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| An entry settling with a release tells its node's state | `ToldAtRest` | `MCToldFail` | 3 550; 8 s |
-| A run's poll tells its node's state as it ends (after_poll) | `ResilienceConsistent` | `MCToldRecover` | 3 954; 10 s |
-| A first poll ending its run in one section tells its node's state (end_first_poll) | `ToldAtRest` | `MCToldFail` | 4 209; 10 s |
-| A retired ghost tells its state (retire's close_served) | `ToldAtRest` | `MCToldDispose` | 57 380; 39 s |
-| A node a shutdown gives up tells its failure (abandon) | `ToldAtRest` | `MCToldShutdown` | 52; 2 s |
-| Resilience reads its parents' told state | `CausesTold` | `MCToldDispose` | 198; 2 s |
+| An entry settling with a release stabilizes its node's state | `StabilizedAtRest` | `MCFlickerFail` | 3 550; 8 s |
+| A run's poll stabilizes its node's state as it ends (after_poll) | `ResilienceConsistent` | `MCFlickerRecover` | 3 954; 10 s |
+| A first poll ending its run in one section stabilizes its node's state (end_first_poll) | `StabilizedAtRest` | `MCFlickerFail` | 4 209; 10 s |
+| A retired ghost stabilizes its state (retire's close_served) | `StabilizedAtRest` | `MCFlickerDispose` | 57 380; 39 s |
+| A node a shutdown gives up stabilizes its failure (abandon) | `StabilizedAtRest` | `MCFlickerShutdown` | 52; 2 s |
+| Resilience reads its parents' stabilized state | `CausesStabilized` | `MCFlickerDispose` | 198; 2 s |
 
-Two tells fail nothing when undone, on any of the four models: a run start's that closes its records,
-since the failure that fails the start reaches the node again as a release whose settle tells it, and a
-run end's with no successor, since its last poll told the same state and, at a shutdown, abandon tells
-the failure before its child epochs reach the children. Each still carries its told stamp to the
-releases it makes, which `Tells` models; `tla_mutations.py` keeps both as rows not caught (S77, S81).
+Two stabilizations fail nothing when undone, on any of the four models: a run start's that closes its
+records, since the failure that fails the start reaches the node again as a release whose settle
+stabilizes it, and a run end's with no successor, since its last poll stabilized the same state and, at a
+shutdown, abandon stabilizes the failure before its child epochs reach the children. Each still carries
+its stabilized stamp to the releases it makes, which `Stabilizes` models; `tla_mutations.py` keeps both as rows not caught (S77, S81).
 
 ## Lifetimes
 
@@ -1026,7 +1032,7 @@ Every model therefore checks two properties that together imply it, under `Unfai
 fairness (the state space is the same, so no count moves):
 
 - `Progress`, an invariant: every state is quiet, or some fair action has a step that changes the
-  state (`ENABLED <<ProcNext(p)>>_vars`, Lifetimes `ENABLED <<Internal>>_vars`; `Tell` and the outside
+  state (`ENABLED <<ProcNext(p)>>_vars`, Lifetimes `ENABLED <<Internal>>_vars`; `Stabilize` and the outside
   actions are not fair and do not count);
 - `Acyclic == <>[][UNCHANGED vars]_vars`: no behaviour changes the state forever, which in a finite
   graph means it has no cycle.

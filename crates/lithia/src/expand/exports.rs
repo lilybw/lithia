@@ -7,40 +7,44 @@
 pub use crate::__lithia_linbo_subtles as linbo_subtles;
 pub use crate::__lithia_named_view as named_view;
 pub use crate::api::handle::NodeHandle;
-pub use crate::api::handle::node_of::{HasNode, Leaf};
+pub use crate::api::handle::node_of::{Leaf, TraceableOrigin};
 pub use crate::api::handle::sealed::Sealed;
 pub use crate::api::options::{Options, Shape};
 pub use crate::api::site::SiteCounter;
 pub use crate::api::sub_graph::{HandleViews, SubNodes, SubViews, SubtleIds};
 pub use crate::engine::graph::NODE_ALLOCATIONS;
 pub use crate::engine::graph::ids::NodeId;
-pub use crate::engine::graph::keyed::{Inputs, Probe};
+pub use crate::engine::graph::keyed::{Inputs, KeyedChangeDetector};
 pub use crate::engine::run::yielder::{YieldItem, Yielder};
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
 pub use crate::expand::create::{
     derived, derived_async, derived_gen, move_dep, node_ref, output, source, source_async, source_gen,
 };
-pub use crate::expand::entry::{StartPaused, TestUtil, entry, entry_test};
+pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
 pub use crate::expand::hosts::{
     derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,
 };
 pub use crate::expand::keyed::{
-    HandleId, KeyRef, KeyValue, NodeKey, ProbeViaArc, ProbeViaEq, ProbeViaHandle, ProbeViaOpaque, Probed, Reclaim,
+    DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, HandleId, KeyArg, KeyRef, NodeKey, Probed, Reclaim,
     Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
 };
 pub use crate::expand::made::{
-    AsNode, Await, Call, CallAwait, GivenInit, GivenOptions, Holds, HoldsViaOther, HoldsViaSame, InitFor, KeyedSource,
-    Made, Named, NoInit, NoInitGiven, NoNodeOptions, NoOptions, NodeMade, SourceViaAwait, SourceViaCall,
-    SourceViaCallAwait, SourceViaNode, SourceViaValue, Value, Valued, source_made,
+    AsNode, Await, Call, CallAwait, FieldInferenceOther, FieldInferenceSame, GivenInit, GivenOptions, HasKeyableSource,
+    HasNoInitGiven, HasNoNodeOptions, Holds, InitFor, Made, Named, NoInit, NoOptions, NodeMade,
+    SourceValueRetrieverViaAwait, SourceValueRetrieverViaCall, SourceValueRetrieverViaCallAwait,
+    SourceValueRetrieverViaLiteral, SourceValueRetrieverViaNode, Value, Valued, source_made,
 };
-pub use crate::expand::named::{SetValues, UnitHost, Untyped, Values, one_batch, read_only_clone, unit_host};
+pub use crate::expand::named::{HasUnitHost, SetValues, Untyped, Values, one_batch, read_only_clone, unit_host};
 pub use crate::expand::options::{
     EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, layer, layer_reads, no_implicit,
 };
 pub use crate::expand::outputs::{Out, OutputDecl, emit, output_decl};
 pub use crate::expand::site::fn_path;
-pub use crate::expand::sub_graph::{OwnedHandle, field_of, owned, sub_graph, typed_field};
-pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny, OutputDefault};
+pub use crate::expand::sub_graph::{HasHandle, field_of, owned, sub_graph, typed_field};
+pub use crate::expand::traits::{
+    InitDefault, IsCapturable, IsCapturableSend, MethodResolutionCapture, MethodResolutionField, MethodResolutionMove,
+    OutputDefault,
+};
 pub use tokio;
 
 /// linbo's hook, as the `Subtles` impls `types!()` writes name it; only with `linbo-access` (spec §4.3).
@@ -52,5 +56,5 @@ pub mod linbo {
 /// Executor and harness for loom models; only under `--cfg lithia_loom`.
 #[cfg(lithia_loom)]
 pub mod model {
-    pub use crate::engine::exec::model::{ModelScope, ToldModel, WordModel, quiet, reset, run_one, work_until};
+    pub use crate::engine::exec::model::{FlickerModel, ModelScope, WordModel, quiet, reset, run_one, work_until};
 }

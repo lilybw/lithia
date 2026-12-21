@@ -29,17 +29,17 @@ pub struct Changes<K: NodeValue> {
     inner: Option<WatchStream<ChangeSeq>>,
 }
 
-/// What a stream watches: a node's own value, an output of a host-node (spec §3.7 rule 1), or a node's state or
-/// error, as its children are told them (spec §3.4).
+/// What a stream watches: a node's own value, an output of a host-node (spec §3.7 rule 1), or a node's stabilized
+/// state or error (spec §3.4).
 enum Watched<K: NodeValue> {
     Node(WeakTypedNodeRef<K>),
     Output(WeakNodeRef, std::sync::Weak<OutputCell<K>>),
-    Told(ToldWatch<K>),
+    Stabilized(StabilizedWatch<K>),
 }
 
 /// A node's state or error, watched: read by `read` of the node and the output named, and changed whenever the stamp
 /// of `part` moves; the stamp last yielded, if any.
-struct ToldWatch<K> {
+struct StabilizedWatch<K> {
     node: WeakNodeRef,
     output: Option<u32>,
     part: Part,
@@ -70,7 +70,7 @@ impl<K: NodeValue> Watched<K> {
                 }
                 cell.upgrade()?.value.load()
             })(),
-            Watched::Told(told) => return told.value(),
+            Watched::Stabilized(stabilized) => return stabilized.value(),
         };
         found.map_or(Found::End, Found::Value)
     }
@@ -80,18 +80,18 @@ impl<K: NodeValue> Watched<K> {
         match self {
             Watched::Node(node) => node.upgrade().map(|node: TypedNodeRef<K>| -> NodeRef { node }),
             Watched::Output(host, _) => host.upgrade(),
-            Watched::Told(told) => told.node.upgrade(),
+            Watched::Stabilized(stabilized) => stabilized.node.upgrade(),
         }
     }
 }
 
-impl<K: NodeValue> ToldWatch<K> {
+impl<K: NodeValue> StabilizedWatch<K> {
     fn value(&mut self) -> Found<K> {
         let Some(node) = self.node.upgrade() else { return Found::End };
         let stamp: SubNode = if self.part == Part::Error { SubNode::ERROR } else { SubNode::STATE };
         let now: Stamp = node.header().stamps.newest(stamp.into());
         if self.last == Some(now) {
-            // Its disposal told the state alone; a stream of the error ends with it.
+            // Its disposal stabilized the state alone; a stream of the error ends with it.
             return if node.header().is_ghost() { Found::End } else { Found::Same };
         }
         self.last = Some(now);
@@ -136,20 +136,20 @@ impl<K: NodeValue> Changes<K> {
     }
 
     /// A stream of the state or the error of `handle`'s node, as `read` reads it, current first (spec §3.4).
-    pub(crate) fn told(handle: &NodeHandle, read: fn(&NodeHandle) -> Ref<K>) -> Changes<K> {
+    pub(crate) fn stabilized(handle: &NodeHandle, read: fn(&NodeHandle) -> Ref<K>) -> Changes<K> {
         let header: &Header = handle.0.header();
         let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> = (!header.is_ghost()).then(|| {
             let mut slot: crate::engine::sync::MutexGuard<'_, Option<ChangeSender>> = header.stamps.watchers.lock();
             slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()
         });
-        let told: ToldWatch<K> = ToldWatch {
+        let stabilized: StabilizedWatch<K> = StabilizedWatch {
             node: std::sync::Arc::downgrade(&handle.0),
             output: handle.1,
             part: handle.2,
             read,
             last: None,
         };
-        Changes { watched: Watched::Told(told), inner: receiver.map(WatchStream::new) }
+        Changes { watched: Watched::Stabilized(stabilized), inner: receiver.map(WatchStream::new) }
     }
 
     /// Next value, or `None` once the node is freed or disposed.

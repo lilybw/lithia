@@ -13,7 +13,7 @@
     let __lithia_raw = fetch_user ;
     let __lithia_made = {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
-            SourceViaAwait as _ , SourceViaCall as _ , SourceViaCallAwait as _ , SourceViaNode as _ , SourceViaValue as _ ,
+            SourceValueRetrieverViaAwait as _ , SourceValueRetrieverViaCall as _ , SourceValueRetrieverViaCallAwait as _ , SourceValueRetrieverViaNode as _ , SourceValueRetrieverViaLiteral as _ ,
         } ;
         (&& && & :: lithia :: __private :: Named (& __lithia_raw ) ) . __lithia_kind ()
     } . __lithia_make (__lithia_raw , :: lithia :: __private :: NoInit ) ;

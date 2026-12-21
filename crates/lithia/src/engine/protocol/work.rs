@@ -101,8 +101,8 @@ pub(crate) struct Work {
     pub(super) resumes: Vec<crate::engine::graph::node::WeakNodeRef>,
     /// Writers cut in an epoch, to rerun once it has settled.
     pub(super) cut_reruns: Vec<CutRerun>,
-    /// Stamp records whose state or error a tell changed, to wake their streams (spec §11.4, step 1).
-    pub(super) told: Vec<Arc<crate::engine::graph::sub_nodes::SubNodeStamps>>,
+    /// Stamp records whose state or error a stabilization changed, to wake their streams (spec §11.4, step 1).
+    pub(super) stabilized: Vec<Arc<crate::engine::graph::sub_nodes::SubNodeStamps>>,
 }
 
 crate::engine::sync::thread_local! {
@@ -136,7 +136,7 @@ impl Default for Work {
             released: Vec::new(),
             resumes: Vec::new(),
             cut_reruns: Vec::new(),
-            told: Vec::new(),
+            stabilized: Vec::new(),
         }
     }
 }
@@ -150,11 +150,11 @@ impl Work {
         self.releases.push(release);
     }
 
-    /// Wakes the streams of `header`'s node's state and error once the step's locks are released, if `told`, its
-    /// tell's stamp, says it changed them.
-    pub(super) fn told(&mut self, header: &Header, told: Stamp) {
-        if told.is_some() {
-            self.told.push(header.stamps.clone());
+    /// Wakes the streams of `header`'s node's state and error once the step's locks are released, if `stabilized`,
+    /// its stabilization's stamp, says it changed them.
+    pub(super) fn stabilized(&mut self, header: &Header, stabilized: Stamp) {
+        if stabilized.is_some() {
+            self.stabilized.push(header.stamps.clone());
         }
     }
 
@@ -181,7 +181,8 @@ impl Work {
     /// Whether no part holds anything or has a buffer, so that forgetting it frees nothing.
     fn allocates_nothing(&self) -> bool {
         // Every part is named, so a part added later does not compile until it is weighed here.
-        let Work { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns, told }: &Work = self;
+        let Work { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns, stabilized }: &Work =
+            self;
         releases.capacity() == 0
             // Held inline, a run readied would be forgotten with it, as tokens would.
             && spawns.is_empty()
@@ -193,11 +194,12 @@ impl Work {
             && released.capacity() == 0
             && resumes.capacity() == 0
             && cut_reruns.capacity() == 0
-            && told.capacity() == 0
+            && stabilized.capacity() == 0
     }
 
     fn is_drained(&self) -> bool {
-        let Work { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns, told }: &Work = self;
+        let Work { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns, stabilized }: &Work =
+            self;
         releases.is_empty()
             && spawns.is_empty()
             && wakes.is_empty()
@@ -207,7 +209,7 @@ impl Work {
             && released.is_empty()
             && resumes.is_empty()
             && cut_reruns.is_empty()
-            && told.is_empty()
+            && stabilized.is_empty()
     }
 }
 
@@ -285,8 +287,8 @@ pub(crate) fn drain_deferred(mut work: Work) -> Tokens {
             crate::engine::exec::fast_path::dispatch(spawns);
         }
     }
-    if !work.told.is_empty() {
-        for stamps in std::mem::take(&mut work.told) {
+    if !work.stabilized.is_empty() {
+        for stamps in std::mem::take(&mut work.stabilized) {
             stamps.wake();
         }
     }
@@ -490,7 +492,7 @@ mod tests {
                     (Arc::downgrade(&counted.node()), Arc::downgrade(&counted.epochs[0]));
                 work.cut_reruns.push(CutRerun { node, epoch, writers: WriterSet::default() });
             },
-            |work: &mut Work, counted: &Counted| work.told.push(counted.node().header().stamps.clone()),
+            |work: &mut Work, counted: &Counted| work.stabilized.push(counted.node().header().stamps.clone()),
         ];
         for part in parts {
             let mut work: Work = Work::default();
@@ -504,7 +506,7 @@ mod tests {
             work.released.clear();
             work.resumes.clear();
             work.cut_reruns.clear();
-            work.told.clear();
+            work.stabilized.clear();
             assert!(!work.allocates_nothing(), "an emptied part keeps its buffer");
         }
         counted.returned();

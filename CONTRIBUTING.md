@@ -98,7 +98,7 @@ Inside `crates/lithia/src`:
 | Module | Holds |
 |---|---|
 | `api/` | The public API: the free functions (`free.rs`); handles and what reads them (`handle/`: the handles and capability traits, a handle's `node`, the state and error readers, `Ref`, change streams); sub-graphs and named types (`sub_graph/`, with `named`, the trait that links a named type's views, spec §4.3); sites, states, options, tasks and the value bound |
-| `engine/graph/` | The node record: ids and the clock, header, the told protocol, scheduler state (`sched/`: entries, the run slot, subscribers, waves), sets, scopes, epochs, lineages, sub-node stamps, outputs' cells, keyed nodes, where a handle's value lives |
+| `engine/graph/` | The node record: ids and the clock, header, flicker suppression, scheduler state (`sched/`: entries, the run slot, subscribers, waves), sets, scopes, epochs, lineages, sub-node stamps, outputs' cells, keyed nodes, where a handle's value lives |
 | `engine/protocol/` | The scheduling protocol (§7, §11.4): batches, the read and write path, delivery, propagation, the run lifecycle, linking, keyed reclaim, defers, work done after unlocking |
 | `engine/run/` | A run's future and control block, the yielder, a body's emits |
 | `engine/lifetime/` | Operations, handle counts and leases, counted support (`support/`: counts and settling, rises, marks, edges, trials), disposal, teardown and freeing, drops (§10) |

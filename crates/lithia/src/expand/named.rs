@@ -21,17 +21,17 @@ pub fn read_only_clone<T: Clone>(value: &T) -> T {
 pub enum Untyped {}
 
 /// A function pointer's output, through which stable Rust names `!`, the type of what never completes.
-trait Output {
+trait TypeofNever {
     /// The function's output.
     type Output;
 }
 
-impl<T> Output for fn() -> T {
+impl<T> TypeofNever for fn() -> T {
     type Output = T;
 }
 
 /// `!`, the value of a body that never completes, such as one ending in `loop {}` or `panic!()`.
-type Never = <fn() -> ! as Output>::Output;
+type Never = <fn() -> ! as TypeofNever>::Output;
 
 /// The value a named sub-graph's body ends with where its host-node holds `()`: `()`, or none (spec §4.3).
 #[doc(hidden)]
@@ -40,17 +40,17 @@ type Never = <fn() -> ! as Output>::Output;
     label = "this value is not `()`",
     note = "write the host-node's type after its parameters, as `|n|: u32 (a, b) {{ … }}`, or end the body with `;`"
 )]
-pub trait UnitHost {}
+pub trait HasUnitHost {}
 
 #[diagnostic::do_not_recommend]
-impl UnitHost for () {}
+impl HasUnitHost for () {}
 
 #[diagnostic::do_not_recommend]
-impl UnitHost for Never {}
+impl HasUnitHost for Never {}
 
 /// Checks the value a named sub-graph's body ends with, where its host-node holds `()` (spec §4.3).
 #[doc(hidden)]
-pub fn unit_host<T: UnitHost>(_: T) {}
+pub fn unit_host<T: HasUnitHost>(_: T) {}
 
 /// A named type's view that reads, whose `pub` sub-nodes' values, cloned, fill its values' view; `types!()`
 /// implements it where each value is `Clone`, for `values()` of it and of the types that hold it (spec §4.3).

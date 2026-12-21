@@ -181,8 +181,8 @@ pub(super) fn release_children(
 /// The message of the failure a ghost parent under `disposed: FAIL` contributes to its children's (spec §9.2).
 const DISPOSED: &str = "parent disposed";
 
-/// Failures of the parents that fail the node, if its resilience gives way to them: each parent's state and error as
-/// it last told them, which its readers see (spec §3.4, §9.2).
+/// Failures of the parents that fail the node, if its resilience gives way to them: each parent's stabilized state and
+/// error, which its readers see (spec §3.4, §9.2).
 pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<Causes> {
     let all: bool = match resilience.0 {
         Fails::Never => return None,
@@ -196,11 +196,13 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
     for parent in list {
         let parent_header: &Header = parent.header();
         match parent_header.state() {
-            // Told only under `disposed: FAIL`. The failure it contributes already is kept, so a failure that holds
-            // again is the same one.
+            // Stabilized only under `disposed: FAIL`. The failure it contributes already is kept, so a failure that
+            // holds again is the same one.
             State::Ghost => causes.push(disposed(header, parent_header.site)),
             State::Failed => causes.push(
-                parent_header.told_error().unwrap_or_else(|| Arc::new(Failure::new("failed", *parent_header.site))),
+                parent_header
+                    .stabilized_error()
+                    .unwrap_or_else(|| Arc::new(Failure::new("failed", *parent_header.site))),
             ),
             _ => {}
         }
@@ -222,14 +224,14 @@ fn disposed(header: &Header, site: &'static Site) -> Arc<Failure> {
     kept.unwrap_or_else(|| Arc::new(Failure::new(DISPOSED, *site)))
 }
 
-/// Whether a parent's version or told state or error, as the node reads it of that parent, is newer than
+/// Whether a parent's version or stabilized state or error, as the node reads it of that parent, is newer than
 /// `ran_at`, the start of the node's last run (spec §7.6).
 pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
     let parents: MutexGuard<'_, Option<Parents>> = node.header().parents.lock();
     let sub_nodes: Option<&SubNodeRecord> = node.header().sub_nodes.as_deref();
     parents.as_ref().is_some_and(|list: &Parents| {
         list.iter().enumerate().any(|(index, parent): (usize, &NodeRef)| {
-            let changed: Stamp = parent.header().changed_or_told();
+            let changed: Stamp = parent.header().changed_or_stabilized();
             sub_nodes.map_or(changed, |sub_nodes: &SubNodeRecord| sub_nodes.stamp_for(index, changed, ran_at)) > ran_at
         })
     })
@@ -245,8 +247,8 @@ pub(super) fn whole_epochs_wait(header: &Header, sched: &Sched) -> bool {
         && sched.entries.values().any(|entry: &Entry| !entry.waiting.is_empty())
 }
 
-/// Fails a node whose resilience gave way to its parents' failures (spec §9.2). A failure that holds again with the same
-/// causes is the same failure: the node keeps it, so its error's readers do not rerun and it is logged once.
+/// Fails a node whose resilience gave way to its parents' failures (spec §9.2). A failure that holds again with the
+/// same causes is the same failure: the node keeps it, so its error's readers do not rerun and it is logged once.
 pub(super) fn fail_by_parents(header: &Header, sched: &mut Sched, causes: Causes, work: &mut Work) {
     let same = |error: Arc<Failure>| -> bool {
         error.causes.len() == causes.len()
@@ -433,16 +435,16 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             served.framed |= entry.framed;
         }
         None => {
-            // A node tells a changed state or error with the release (spec §7.6, State and error stamps).
-            let told: Stamp = node.header().tell();
-            work.told(node.header(), told);
+            // A node stabilizes a changed state or error with the release (spec §7.6, State and error stamps).
+            let stabilized: Stamp = node.header().stabilize();
+            work.stabilized(node.header(), stabilized);
             work.release(Release {
                 from: node.header().id,
                 // The walk's reference may be the last; the release holds the node until it is carried out.
                 hold: Some(node.clone()),
                 children: sched.children(),
                 epoch: entry.epoch.id,
-                carry: entry.carry.max(told),
+                carry: entry.carry.max(stabilized),
                 writers: entry.writers,
                 origin: entry.origin,
                 uncounted: (!entry.framed).then(|| entry.epoch.clone()),

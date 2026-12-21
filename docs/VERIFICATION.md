@@ -46,7 +46,7 @@ each still fails its own model.
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
 - Mutations: 113 rules (S1–S81 but S56, L1–L35 but L24 and L25), each failing its own model by a named
-  property but S77 and S81, two tells kept as rows a model cannot catch (README, Findings); 81 of the 101 models
+  property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 81 of the 101 models
   have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
   `tla_mutations.py --tier quick` counts it anew.
 
@@ -70,9 +70,9 @@ scope's live count.
   epoch order. Models running side by side in one process therefore explore the same interleavings.
 - Fences: loom treats `SeqCst` accesses as `AcqRel` but checks `SeqCst` fences, so the store-then-load
   handshakes between a count's change and the reads that decide whether to settle use fences (spec §10.1).
-  The told protocol's handshake, a phase change against a tell's busy mark (spec §7.6), rests on the total
-  order of its `SeqCst` accesses alone; `sync::seq_cst_handshake` stands for that order with a fence
-  under loom only, so the models check the protocol without a fence on its fast path.
+  Flicker suppression's handshake, a phase change against a stabilization's busy mark (spec §7.6), rests
+  on the total order of its `SeqCst` accesses alone; `sync::seq_cst_handshake` stands for that order with
+  a fence under loom only, so the models check the protocol without a fence on its fast path.
 - Reference counts: loom does not see `Arc` counts, so a model that needs an order only they decide, such as
   the absorbed rise's, holds a thread there with a value whose `Drop` waits for a flag.
 - Wakers: a pending task is parked until its waker moves it back to the queue. A thread waiting for a
@@ -173,7 +173,7 @@ the test named for it, which must fail; `--list` names them.
 
 - W1–W25, the protocol: W9 and W11–W15 the walk cut-off, W10 the one-step end, W16–W18 the pruning of an
   unframed write's waves, W19–W20 the changes a run absorbed, W21 a commit's stamp, W22 a node's reflow of
-  itself, W23 a seed's hold on its entry, W24 the told stamp a write's delivery carries and W25 an async
+  itself, W23 a seed's hold on its entry, W24 the stabilized stamp a write's delivery carries and W25 an async
   source's run start held off by its write lock.
 - F1–F5 and F7, the fast path and the runs a `flush` keeps; C1, a reused run control; B1–B2, tokens held
   inline.
@@ -183,11 +183,12 @@ the test named for it, which must fail; `--list` names them.
   default; D1–D2, where drops run and the runtime they run in.
 - P1–P27, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
-  reads no value, plain nodes' stamps, readers that read what was told, a tell's busy mark, its store
-  before its stamp, the successes and shutdowns it tells and the streams it wakes after the scheduling
-  lock, a failure through the parents kept while its causes are the same, an output's first emit told to
-  the readers of its state, the `Pending` a phase shows, and the told protocol's loom models: a tell
-  under way marked busy until its stamp is set, and the state and error read under the told lock.
+  reads no value, plain nodes' stamps, readers that read what was stabilized, a stabilization's busy mark,
+  its store before its stamp, the successes and shutdowns it stabilizes and the streams it wakes after the
+  scheduling lock, a failure through the parents kept while its causes are the same, an output's first
+  emit stabilized for the readers of its state, the `Pending` a phase lets be stabilized, and flicker
+  suppression's loom models: a stabilization under way marked busy until its stamp is set, and the state
+  and error read under the stabilization lock.
 - N1–N101 but N61, `node!` and named types:
   - N1–N2, what `node!` keeps of a value and its field paths; N3–N5, the reads it leaves undereferenced;
     N6, a field's value;
@@ -222,7 +223,7 @@ the test named for it, which must fail; `--list` names them.
 - A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
   run's writes pruned by a floor.
 - E1–E7, outputs, their emits and their streams; V1–V3, the word cell's count and fences.
-- I1–I8, the standard traits and the keyed lookup: outputs' own ids and the keyed probes that compare them, a
+- I1–I8, the standard traits and the keyed lookup: outputs' own ids and the keyed change detectors that compare them, a
   `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
   lookup and a refresh compare of the sub-nodes a node reads.
 - T1–T8, the entry attributes: the batched task they wrap a body in, the tokio a bare one reaches and a
