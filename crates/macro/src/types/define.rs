@@ -337,8 +337,8 @@ pub(super) fn define(
                  other an `Unsettable`."
             ),
             ViewKind::Dto => format!(
-                "The values of `{name}`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia \
-                 neither fills from a sub-graph nor writes back."
+                "The values of `{name}`'s `pub` sub-nodes, each of its sub-node's type: plain data, which \
+                 `values()` fills from a sub-graph and the set-only view's `set_values()` writes back."
             ),
         };
         // The values' view holds no host-node's value, which has no visibility of its own (spec §4.3). The views of

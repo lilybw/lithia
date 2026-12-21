@@ -159,7 +159,9 @@ pub(super) fn impls_of(
         handles.view_impl(&path(ViewKind::Accessor), &path(ViewKind::Setter)),
     );
     let deref: TokenStream = handles.deref();
+    let values: TokenStream = values_of(view, &handles.this, &path(ViewKind::Dto), fields, cfgs);
     quote! {
+        #values
         #shared
         #deref
         #handle_impls
@@ -174,6 +176,95 @@ pub(super) fn impls_of(
         #id
         #view_impl
         #subtles
+    }
+}
+
+/// `values()` of a view that reads, its `pub` sub-nodes' values cloned into `dto` where each is `Clone`, or
+/// `set_values()` of the set-only view, which writes its `pub` source sub-nodes from one in one batch (spec §4.3).
+fn values_of(
+    view: ViewKind,
+    this: &TokenStream,
+    dto: &TokenStream,
+    fields: &[Field<'_>],
+    cfgs: &TokenStream,
+) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    let types: TokenStream = types_path();
+    let public: Vec<&Field<'_>> =
+        fields.iter().filter(|field: &&Field<'_>| matches!(field.sub.vis, Visibility::Public(_))).collect();
+    if view == ViewKind::Setter {
+        let writes: Vec<TokenStream> = public
+            .iter()
+            .map(|Field { sub, outside, .. }: &&Field<'_>| {
+                let name: &Ident = &sub.name;
+                match outside {
+                    Held::Node(Role::Derived | Role::Accessor, _) => quote!(let _ = values.#name;),
+                    Held::Node(..) => quote!(#lithia::Writable::set(&self.#name, values.#name);),
+                    Held::Nested(_) | Held::Named(_) => {
+                        quote!(#lithia::__private::SetValues::__lithia_set_values(&self.#name, values.#name);)
+                    }
+                }
+            })
+            .collect();
+        return quote! {
+            #cfgs
+            impl #lithia::__private::SetValues for #this {
+                fn __lithia_set_values(&self, values: #dto) {
+                    #(#writes)*
+                }
+            }
+
+            #cfgs
+            #[allow(dead_code)]
+            impl #this {
+                /// Writes each `pub` source sub-node's value from `values` in one batch; the others' are left out.
+                pub fn set_values(&self, values: #dto) {
+                    #lithia::__private::one_batch(|| #lithia::__private::SetValues::__lithia_set_values(self, values));
+                }
+            }
+        };
+    }
+    if view == ViewKind::Dto {
+        return TokenStream::new();
+    }
+    // Each bound binds a lifetime, so one that fails leaves `values()` out, rather than fail where it is written.
+    let (mut bounds, mut reads): (Vec<TokenStream>, Vec<TokenStream>) = (Vec::new(), Vec::new());
+    for Field { sub, outside, .. } in public {
+        let name: &Ident = &sub.name;
+        match outside {
+            Held::Node(_, value) => {
+                bounds.push(quote!(for<'__lithia> #value: ::core::clone::Clone));
+                reads.push(quote!(#name: ::core::clone::Clone::clone(&*#lithia::Readable::get(&self.#name))));
+            }
+            Held::Nested(_) | Held::Named(_) => {
+                let held: TokenStream = outside.ty(view, &types, false);
+                bounds.push(quote!(for<'__lithia> #held: #lithia::__private::Values));
+                reads.push(quote!(#name: #lithia::__private::Values::__lithia_values(&self.#name)));
+            }
+        }
+    }
+    quote! {
+        #cfgs
+        impl #lithia::__private::Values for #this
+        where
+            #(#bounds,)*
+        {
+            fn __lithia_values(&self) -> #dto {
+                #dto { #(#reads,)* }
+            }
+        }
+
+        #cfgs
+        #[allow(dead_code)]
+        impl #this {
+            /// Each `pub` sub-node's value, cloned, where every one is `Clone`.
+            pub fn values(&self) -> #dto
+            where
+                for<'__lithia> #this: #lithia::__private::Values,
+            {
+                #lithia::__private::Values::__lithia_values(self)
+            }
+        }
     }
 }
 

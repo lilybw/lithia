@@ -51,6 +51,9 @@ For each site, in a module of its own, `lithia_types`, which `types!()` brings i
   `PosDto`. A nested sub-graph gets types of its own, `pos::Size` and its views. Only `node!` builds the views
   of handles: their fields are read, `pos.x.get()`, and never assigned, so a sub-node stays with its host-node;
   `pos.size.clone()` takes one out.
+- `pos.values()` and `pos.accessor().values()`, which clone each `pub` sub-node's value into a `PosDto` where
+  all of them are `Clone`, and `pos.setter().set_values(dto)`, which writes the `pub` source sub-nodes back in
+  one batch.
 - A trait, `PosFields`, that the four views implement, with an associated type and a getter for each `pub`
   sub-node, so `fn width<V: PosFields>(pos: &V) -> &V::X { pos.x() }` takes any of them.
 - For a leaf, as `let count: Count = node!(start as u32)`, an alias of its handle, `Count`, beside an alias of

@@ -1499,6 +1499,13 @@ MUTATIONS: list[Mutation] = [
         "compile", "compile_errors",
     ),
     Mutation(
+        "N99", "A named type's `set_values()` writing each sub-node in a batch of its own outside a lithia task",
+        "crates/lithia/src/expand/named.rs",
+        "    if context::with_frame(|frame: Option<&Frame>| frame.is_some()) {\n",
+        "    if true {\n",
+        "lib", "one_batch_collects_the_writes_made_outside_a_task_into_one_batch",
+    ),
+    Mutation(
         "T8", "A test's timer thread sleeping out its whole limit, one sleeping thread kept per test that ended",
         "crates/lithia/src/expand/entry.rs",
         "            if ended.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {\n",

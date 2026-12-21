@@ -81,7 +81,7 @@ mod lithia_types {
         ///The sub-node `d`.
         pub(super) d: ::lithia::Setter<u8>,
     }
-    ///The values of `Inner`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
+    ///The values of `Inner`'s `pub` sub-nodes, each of its sub-node's type: plain data, which `values()` fills from a sub-graph and the set-only view's `set_values()` writes back.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -154,7 +154,7 @@ mod lithia_types {
         ///The sub-graph `inner`.
         pub(super) inner: __lithia_Pos__Size_InnerSetter,
     }
-    ///The values of `Size`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
+    ///The values of `Size`'s `pub` sub-nodes, each of its sub-node's type: plain data, which `values()` fills from a sub-graph and the set-only view's `set_values()` writes back.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -229,7 +229,7 @@ mod lithia_types {
         ///The sub-node `upper`.
         pub(super) upper: ::lithia::Unsettable<String>,
     }
-    ///The values of `Label`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
+    ///The values of `Label`'s `pub` sub-nodes, each of its sub-node's type: plain data, which `values()` fills from a sub-graph and the set-only view's `set_values()` writes back.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -308,7 +308,7 @@ mod lithia_types {
         ///The sub-graph `label`.
         pub(super) label: __lithia_Pos__LabelSetter,
     }
-    ///The values of `Pos`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
+    ///The values of `Pos`'s `pub` sub-nodes, each of its sub-node's type: plain data, which `values()` fills from a sub-graph and the set-only view's `set_values()` writes back.
     #[allow(dead_code)]
     #[allow(missing_docs)]
     #[derive(Clone, PartialEq, Debug)]
@@ -427,7 +427,7 @@ mod lithia_types {
         ///The sub-node `coins`.
         pub coins: ::lithia::Unsettable<u32>,
     }
-    ///The values of `Till`'s `pub` sub-nodes, each of its sub-node's type: plain data, which lithia neither fills from a sub-graph nor writes back.
+    ///The values of `Till`'s `pub` sub-nodes, each of its sub-node's type: plain data, which `values()` fills from a sub-graph and the set-only view's `set_values()` writes back.
     #[allow(dead_code)]
     #[allow(missing_docs)]
     #[derive(Clone, PartialEq, Debug)]
@@ -483,6 +483,22 @@ mod lithia_types {
 }
 #[allow(unused_imports)]
 pub use self::lithia_types::*;
+impl ::lithia::__private::Values for self::lithia_types::__lithia_Pos__Size_Inner {
+    fn __lithia_values(&self) -> self::lithia_types::__lithia_Pos__Size_InnerDto {
+        self::lithia_types::__lithia_Pos__Size_InnerDto {
+        }
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__Size_Inner {
+    /// Each `pub` sub-node's value, cloned, where every one is `Clone`.
+    pub fn values(&self) -> self::lithia_types::__lithia_Pos__Size_InnerDto
+    where
+        for<'__lithia> self::lithia_types::__lithia_Pos__Size_Inner: ::lithia::__private::Values,
+    {
+        ::lithia::__private::Values::__lithia_values(self)
+    }
+}
 impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__Size_Inner {
     const NAME: &'static str = "pos::size::Inner";
     const PATH: &'static str = ::core::concat!(
@@ -665,6 +681,23 @@ impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Size_Inn
         __lithia_visitor: &mut __V,
     ) {}
 }
+impl ::lithia::__private::Values
+for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
+    fn __lithia_values(&self) -> self::lithia_types::__lithia_Pos__Size_InnerDto {
+        self::lithia_types::__lithia_Pos__Size_InnerDto {
+        }
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__Size_InnerAccessor {
+    /// Each `pub` sub-node's value, cloned, where every one is `Clone`.
+    pub fn values(&self) -> self::lithia_types::__lithia_Pos__Size_InnerDto
+    where
+        for<'__lithia> self::lithia_types::__lithia_Pos__Size_InnerAccessor: ::lithia::__private::Values,
+    {
+        ::lithia::__private::Values::__lithia_values(self)
+    }
+}
 impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
     const NAME: &'static str = "pos::size::Inner";
     const PATH: &'static str = ::core::concat!(
@@ -791,6 +824,23 @@ for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
         __lithia_visitor: &mut __V,
     ) {}
 }
+impl ::lithia::__private::SetValues
+for self::lithia_types::__lithia_Pos__Size_InnerSetter {
+    fn __lithia_set_values(
+        &self,
+        values: self::lithia_types::__lithia_Pos__Size_InnerDto,
+    ) {}
+}
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__Size_InnerSetter {
+    /// Writes each `pub` source sub-node's value from `values` in one batch; the others' are left out.
+    pub fn set_values(&self, values: self::lithia_types::__lithia_Pos__Size_InnerDto) {
+        ::lithia::__private::one_batch(|| ::lithia::__private::SetValues::__lithia_set_values(
+            self,
+            values,
+        ));
+    }
+}
 impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     const NAME: &'static str = "pos::size::Inner";
     const PATH: &'static str = ::core::concat!(
@@ -897,6 +947,26 @@ impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_InnerDto {
 }
 impl self::lithia_types::__lithia_Pos__Size_InnerFields
 for self::lithia_types::__lithia_Pos__Size_InnerDto {}
+impl ::lithia::__private::Values for self::lithia_types::__lithia_Pos__Size
+where
+    for<'__lithia> u32: ::core::clone::Clone,
+{
+    fn __lithia_values(&self) -> self::lithia_types::__lithia_Pos__SizeDto {
+        self::lithia_types::__lithia_Pos__SizeDto {
+            w: ::core::clone::Clone::clone(&*::lithia::Readable::get(&self.w)),
+        }
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__Size {
+    /// Each `pub` sub-node's value, cloned, where every one is `Clone`.
+    pub fn values(&self) -> self::lithia_types::__lithia_Pos__SizeDto
+    where
+        for<'__lithia> self::lithia_types::__lithia_Pos__Size: ::lithia::__private::Values,
+    {
+        ::lithia::__private::Values::__lithia_values(self)
+    }
+}
 impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__Size {
     const NAME: &'static str = "pos::Size";
     const PATH: &'static str = ::core::concat!(
@@ -1098,6 +1168,26 @@ impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Size {
         __lithia_path.pop();
     }
 }
+impl ::lithia::__private::Values for self::lithia_types::__lithia_Pos__SizeAccessor
+where
+    for<'__lithia> u32: ::core::clone::Clone,
+{
+    fn __lithia_values(&self) -> self::lithia_types::__lithia_Pos__SizeDto {
+        self::lithia_types::__lithia_Pos__SizeDto {
+            w: ::core::clone::Clone::clone(&*::lithia::Readable::get(&self.w)),
+        }
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__SizeAccessor {
+    /// Each `pub` sub-node's value, cloned, where every one is `Clone`.
+    pub fn values(&self) -> self::lithia_types::__lithia_Pos__SizeDto
+    where
+        for<'__lithia> self::lithia_types::__lithia_Pos__SizeAccessor: ::lithia::__private::Values,
+    {
+        ::lithia::__private::Values::__lithia_values(self)
+    }
+}
 impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__SizeAccessor {
     const NAME: &'static str = "pos::Size";
     const PATH: &'static str = ::core::concat!(
@@ -1235,6 +1325,21 @@ impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__SizeAcce
         __lithia_path.pop();
     }
 }
+impl ::lithia::__private::SetValues for self::lithia_types::__lithia_Pos__SizeSetter {
+    fn __lithia_set_values(&self, values: self::lithia_types::__lithia_Pos__SizeDto) {
+        ::lithia::Writable::set(&self.w, values.w);
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__SizeSetter {
+    /// Writes each `pub` source sub-node's value from `values` in one batch; the others' are left out.
+    pub fn set_values(&self, values: self::lithia_types::__lithia_Pos__SizeDto) {
+        ::lithia::__private::one_batch(|| ::lithia::__private::SetValues::__lithia_set_values(
+            self,
+            values,
+        ));
+    }
+}
 impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__SizeSetter {
     const NAME: &'static str = "pos::Size";
     const PATH: &'static str = ::core::concat!(
@@ -1353,6 +1458,22 @@ for self::lithia_types::__lithia_Pos__SizeDto {
     type W = u32;
     fn w(&self) -> &u32 {
         &self.w
+    }
+}
+impl ::lithia::__private::Values for self::lithia_types::__lithia_Pos__Label {
+    fn __lithia_values(&self) -> self::lithia_types::__lithia_Pos__LabelDto {
+        self::lithia_types::__lithia_Pos__LabelDto {
+        }
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__Label {
+    /// Each `pub` sub-node's value, cloned, where every one is `Clone`.
+    pub fn values(&self) -> self::lithia_types::__lithia_Pos__LabelDto
+    where
+        for<'__lithia> self::lithia_types::__lithia_Pos__Label: ::lithia::__private::Values,
+    {
+        ::lithia::__private::Values::__lithia_values(self)
     }
 }
 impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__Label {
@@ -1537,6 +1658,22 @@ impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Label {
         __lithia_visitor: &mut __V,
     ) {}
 }
+impl ::lithia::__private::Values for self::lithia_types::__lithia_Pos__LabelAccessor {
+    fn __lithia_values(&self) -> self::lithia_types::__lithia_Pos__LabelDto {
+        self::lithia_types::__lithia_Pos__LabelDto {
+        }
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__LabelAccessor {
+    /// Each `pub` sub-node's value, cloned, where every one is `Clone`.
+    pub fn values(&self) -> self::lithia_types::__lithia_Pos__LabelDto
+    where
+        for<'__lithia> self::lithia_types::__lithia_Pos__LabelAccessor: ::lithia::__private::Values,
+    {
+        ::lithia::__private::Values::__lithia_values(self)
+    }
+}
 impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__LabelAccessor {
     const NAME: &'static str = "pos::Label";
     const PATH: &'static str = ::core::concat!(
@@ -1668,6 +1805,19 @@ impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__LabelAcc
         __lithia_visitor: &mut __V,
     ) {}
 }
+impl ::lithia::__private::SetValues for self::lithia_types::__lithia_Pos__LabelSetter {
+    fn __lithia_set_values(&self, values: self::lithia_types::__lithia_Pos__LabelDto) {}
+}
+#[allow(dead_code)]
+impl self::lithia_types::__lithia_Pos__LabelSetter {
+    /// Writes each `pub` source sub-node's value from `values` in one batch; the others' are left out.
+    pub fn set_values(&self, values: self::lithia_types::__lithia_Pos__LabelDto) {
+        ::lithia::__private::one_batch(|| ::lithia::__private::SetValues::__lithia_set_values(
+            self,
+            values,
+        ));
+    }
+}
 impl ::lithia::SubGraphType for self::lithia_types::__lithia_Pos__LabelSetter {
     const NAME: &'static str = "pos::Label";
     const PATH: &'static str = ::core::concat!(
@@ -1750,6 +1900,26 @@ impl ::lithia::Views for self::lithia_types::__lithia_Pos__LabelDto {
 }
 impl self::lithia_types::__lithia_Pos__LabelFields
 for self::lithia_types::__lithia_Pos__LabelDto {}
+impl ::lithia::__private::Values for self::lithia_types::Pos
+where
+    for<'__lithia> u32: ::core::clone::Clone,
+{
+    fn __lithia_values(&self) -> self::lithia_types::PosDto {
+        self::lithia_types::PosDto {
+            x: ::core::clone::Clone::clone(&*::lithia::Readable::get(&self.x)),
+        }
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::Pos {
+    /// Each `pub` sub-node's value, cloned, where every one is `Clone`.
+    pub fn values(&self) -> self::lithia_types::PosDto
+    where
+        for<'__lithia> self::lithia_types::Pos: ::lithia::__private::Values,
+    {
+        ::lithia::__private::Values::__lithia_values(self)
+    }
+}
 impl ::lithia::SubGraphType for self::lithia_types::Pos {
     const NAME: &'static str = "Pos";
     const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
@@ -1958,6 +2128,26 @@ impl ::lithia::__private::Subtles for self::lithia_types::Pos {
         __lithia_path.pop();
     }
 }
+impl ::lithia::__private::Values for self::lithia_types::PosAccessor
+where
+    for<'__lithia> u32: ::core::clone::Clone,
+{
+    fn __lithia_values(&self) -> self::lithia_types::PosDto {
+        self::lithia_types::PosDto {
+            x: ::core::clone::Clone::clone(&*::lithia::Readable::get(&self.x)),
+        }
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::PosAccessor {
+    /// Each `pub` sub-node's value, cloned, where every one is `Clone`.
+    pub fn values(&self) -> self::lithia_types::PosDto
+    where
+        for<'__lithia> self::lithia_types::PosAccessor: ::lithia::__private::Values,
+    {
+        ::lithia::__private::Values::__lithia_values(self)
+    }
+}
 impl ::lithia::SubGraphType for self::lithia_types::PosAccessor {
     const NAME: &'static str = "Pos";
     const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
@@ -2097,6 +2287,21 @@ impl ::lithia::__private::Subtles for self::lithia_types::PosAccessor {
         __lithia_path.pop();
     }
 }
+impl ::lithia::__private::SetValues for self::lithia_types::PosSetter {
+    fn __lithia_set_values(&self, values: self::lithia_types::PosDto) {
+        ::lithia::Writable::set(&self.x, values.x);
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::PosSetter {
+    /// Writes each `pub` source sub-node's value from `values` in one batch; the others' are left out.
+    pub fn set_values(&self, values: self::lithia_types::PosDto) {
+        ::lithia::__private::one_batch(|| ::lithia::__private::SetValues::__lithia_set_values(
+            self,
+            values,
+        ));
+    }
+}
 impl ::lithia::SubGraphType for self::lithia_types::PosSetter {
     const NAME: &'static str = "Pos";
     const PATH: &'static str = ::core::concat!(::core::module_path!(), "::", "make@pos");
@@ -2211,6 +2416,26 @@ impl self::lithia_types::PosFields for self::lithia_types::PosDto {
     type X = u32;
     fn x(&self) -> &u32 {
         &self.x
+    }
+}
+impl ::lithia::__private::Values for self::lithia_types::Till
+where
+    for<'__lithia> u32: ::core::clone::Clone,
+{
+    fn __lithia_values(&self) -> self::lithia_types::TillDto {
+        self::lithia_types::TillDto {
+            coins: ::core::clone::Clone::clone(&*::lithia::Readable::get(&self.coins)),
+        }
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::Till {
+    /// Each `pub` sub-node's value, cloned, where every one is `Clone`.
+    pub fn values(&self) -> self::lithia_types::TillDto
+    where
+        for<'__lithia> self::lithia_types::Till: ::lithia::__private::Values,
+    {
+        ::lithia::__private::Values::__lithia_values(self)
     }
 }
 impl ::lithia::SubGraphType for self::lithia_types::Till {
@@ -2406,6 +2631,26 @@ impl ::lithia::__private::Subtles for self::lithia_types::Till {
         __lithia_path.pop();
     }
 }
+impl ::lithia::__private::Values for self::lithia_types::TillAccessor
+where
+    for<'__lithia> u32: ::core::clone::Clone,
+{
+    fn __lithia_values(&self) -> self::lithia_types::TillDto {
+        self::lithia_types::TillDto {
+            coins: ::core::clone::Clone::clone(&*::lithia::Readable::get(&self.coins)),
+        }
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::TillAccessor {
+    /// Each `pub` sub-node's value, cloned, where every one is `Clone`.
+    pub fn values(&self) -> self::lithia_types::TillDto
+    where
+        for<'__lithia> self::lithia_types::TillAccessor: ::lithia::__private::Values,
+    {
+        ::lithia::__private::Values::__lithia_values(self)
+    }
+}
 impl ::lithia::SubGraphType for self::lithia_types::TillAccessor {
     const NAME: &'static str = "Till";
     const PATH: &'static str = ::core::concat!(
@@ -2545,6 +2790,21 @@ impl ::lithia::__private::Subtles for self::lithia_types::TillAccessor {
             __lithia_visitor,
         );
         __lithia_path.pop();
+    }
+}
+impl ::lithia::__private::SetValues for self::lithia_types::TillSetter {
+    fn __lithia_set_values(&self, values: self::lithia_types::TillDto) {
+        let _ = values.coins;
+    }
+}
+#[allow(dead_code)]
+impl self::lithia_types::TillSetter {
+    /// Writes each `pub` source sub-node's value from `values` in one batch; the others' are left out.
+    pub fn set_values(&self, values: self::lithia_types::TillDto) {
+        ::lithia::__private::one_batch(|| ::lithia::__private::SetValues::__lithia_set_values(
+            self,
+            values,
+        ));
     }
 }
 impl ::lithia::SubGraphType for self::lithia_types::TillSetter {

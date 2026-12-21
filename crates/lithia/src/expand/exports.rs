@@ -33,7 +33,7 @@ pub use crate::expand::made::{
     Made, Named, NoInit, NoInitGiven, NoNodeOptions, NoOptions, NodeMade, SourceViaAwait, SourceViaCall,
     SourceViaCallAwait, SourceViaNode, SourceViaValue, Value, Valued, source_made,
 };
-pub use crate::expand::named::{UnitHost, Untyped, read_only_clone, unit_host};
+pub use crate::expand::named::{SetValues, UnitHost, Untyped, Values, one_batch, read_only_clone, unit_host};
 pub use crate::expand::options::{EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, layer, no_implicit};
 pub use crate::expand::outputs::{Out, OutputDecl, emit, output_decl};
 pub use crate::expand::site::fn_path;

@@ -19,6 +19,7 @@ mod library;
 mod returned;
 mod runtime;
 mod shapes;
+mod values;
 
 use std::any::TypeId;
 use std::fmt::Debug;
@@ -663,4 +664,50 @@ async fn a_named_types_set_only_view_has_a_node_that_only_writes() {
         let id: &Setter<u32> = set.id();
         assert_eq!((id.id(), set.node.id()), (order.id.id(), order.node.id()));
     }
+}
+
+#[lithia::test]
+async fn a_named_types_values_are_read_from_each_view_that_reads_and_written_back_by_its_setter() {
+    let seen: SourceNode<String> = node!("seen".to_owned());
+    let sheet: values::Sheet = values::sheet(&seen);
+    lithia::flush().await;
+    let expected: values::SheetDto = values::SheetDto {
+        a: 1,
+        b: 2,
+        sum: 3,
+        seen: "seen".to_owned(),
+        size: values::sheet::SizeDto { w: 3 },
+        tag: values::TagDto { code: 7 },
+    };
+    assert_eq!((sheet.values(), sheet.accessor().values()), (expected.clone(), expected.clone()));
+    // Only the `pub` source sub-nodes are written, a nested and another named type's included.
+    let written: values::SheetDto = values::SheetDto {
+        a: 10,
+        b: 20,
+        sum: 0,
+        seen: "ignored".to_owned(),
+        size: values::sheet::SizeDto { w: 30 },
+        tag: values::TagDto { code: 40 },
+    };
+    sheet.setter().set_values(written);
+    lithia::flush().await;
+    let now: values::SheetDto = sheet.values();
+    assert_eq!((now.a, now.b, now.sum, now.seen.as_str(), now.size.w, now.tag.code), (10, 20, 30, "seen", 30, 40));
+    // A type whose values are not `Clone` still compiles, without `values()`.
+    let _: values::plain::Boxed = values::plain::boxed();
+}
+
+/// `set_values()` writes outside a lithia task too, where it gathers its writes in a batch of their own.
+#[tokio::test(flavor = "multi_thread")]
+async fn set_values_writes_outside_a_lithia_task_too() {
+    let seen: SourceNode<String> = node!(String::new());
+    let sheet: values::Sheet = values::sheet(&seen);
+    let (both, runs): (DerivedNode<u32>, std::sync::Arc<std::sync::atomic::AtomicU32>) = values::watched(&sheet);
+    lithia::flush().await;
+    let before: u32 = runs.load(std::sync::atomic::Ordering::SeqCst);
+    let mut written: values::SheetDto = sheet.values();
+    (written.a, written.b) = (3, 4);
+    sheet.setter().set_values(written);
+    lithia::flush().await;
+    assert_eq!((*both.get(), runs.load(std::sync::atomic::Ordering::SeqCst) - before), (304, 1));
 }
