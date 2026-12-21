@@ -45,7 +45,9 @@ let id: SourceNode<u32> = node!(7);
 let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);
 let log: DerivedNode<()> = node!(|count| println!("count = {}", count.get())); // an effect
 let tick: DerivedNode<u32> = node!(|count| { for i in 1..=count.get() { yield i; } }); // a generator
-let user: DerivedNode<String> = node!(async |id| load(*id.get()).await, { init: String::new() });
+let user: DerivedNode<String> = node!(|id| load(*id.get()), { init: String::new() }); // awaits the future
+let again: DerivedNode<String> = node!(|id| load(*id.get()).await); // a body that awaits is async too
+let marked: DerivedNode<String> = node!(async |id| load(*id.get()).await); // `async` says it outright
 # }
 ```
 
@@ -56,7 +58,12 @@ let user: DerivedNode<String> = node!(async |id| load(*id.get()).await, { init: 
 - In the body, `count.get()` is a `Ref`. The macro adds the `*` where a `Ref` may not stand, as in `count.get() * 2`;
   elsewhere write it, `*id.get()`.
 - A body returns its single value, or `yield`s several in turn, and a body that returns `()` makes an effect.
-  An `async` body may `.await`. A derived node starts with `init`, or its type's default, until its first run.
+  A derived node starts with `init`, or its type's default, until its first run.
+- A body is async by what it does, with or without `async`: one that `.await`s (a `select!` or `join!` too) or is an
+  async block, `|id| async move { … }`, and one whose value is a future, which it awaits. Such a future owns what it
+  uses, as a source node's does; to borrow a capture, `.await` it in the body.
+- A body in parentheses keeps its value, a future too, and a body whose type is written, `|id|: T { … }`, has it as
+  its value. The value's type must be known where the body ends: `collect::<Vec<u32>>()`, not `collect()`.
 - A bare `node!(|| x)`, `node!(async || x)` or `node!(move || x)` is a compile error.
 
 # Outputs and fields

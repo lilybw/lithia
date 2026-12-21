@@ -189,7 +189,7 @@ the test named for it, which must fail; `--list` names them.
   emit stabilized for the readers of its state, the `Pending` a phase lets be stabilized, and flicker
   suppression's loom models: a stabilization under way marked busy until its stamp is set, and the state
   and error read under the stabilization lock.
-- N1–N101 but N61, `node!` and named types:
+- N1–N110 but N61, `node!` and named types:
   - N1–N2, what `node!` keeps of a value and its field paths; N3–N5, the reads it leaves undereferenced;
     N6, a field's value;
   - N7–N33, how sites are named and how the names and types written at them resolve: raw names, `cfg`
@@ -218,7 +218,10 @@ the test named for it, which must fail; `--list` names them.
     cannot read; N95, the node path of the positional fallback;
   - N96–N99, the visibility of the glob that brings named types in, the read-only view's `Accessor` for a derived
     sub-node, the handles' views that deref to their nodes without `DerefMut`, and `set_values` in one batch;
-  - N100–N101, an unnamed sub-graph's `Debug` and a keyed node whose crate gave masks.
+  - N100–N101, an unnamed sub-graph's `Debug` and a keyed node whose crate gave masks;
+  - N103–N110, the bodies that are async without `async |…|`: an `.await` seen, one in a nested closure not, the
+    macros that await, an async block as the body, parentheses that keep a future, the probe of a body's value, and
+    which of its outputs are never pending.
 - M1–M6, the reading of a manifest for the ecosystem's attributes.
 - A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
   run's writes pruned by a floor.
