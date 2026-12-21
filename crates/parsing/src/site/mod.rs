@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Where each `node!` call stands in its file, read from its text: the module, item and binding that
-//! name its types, and what the names it uses are bound to (spec §3.7, §4.3).
+//! name its types, and what the names it uses are bound to ([spec §3.7], [§4.3]).
+//!
+//! [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
+//! [§4.3]: https://lilybw.com/lithia/spec/#43-site
 
 mod alike;
 mod bindings;
@@ -46,10 +49,12 @@ pub enum Binding {
         ordinal: usize,
     },
     /// The value its function returns, `fn make() -> Pos { node!(…) }`, its type named by the function's return
-    /// type, its node path `make@return`; it takes no ordinal (spec §4.3).
+    /// type, its node path `make@return`; it takes no ordinal ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     Returned,
     /// A field's whole form in a `node!` of fields, `x: node!(5u32)`: its outer's name with its field's in
-    /// PascalCase and its outer's node path with its field's, `MakeRectX` and `make@rect.x` (spec §4.3).
+    /// PascalCase and its outer's node path with its field's, `MakeRectX` and `make@rect.x` ([spec §4.3]).
+    ///
+    /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     Field {
         /// Its name: `MakeRectX`, or a named type's nested type's, `pos::Size`.
         name: String,
@@ -70,7 +75,7 @@ pub struct Site {
     /// The enclosing item's path as written: its `fn`s, an `impl`'s self type and trait, its method.
     pub item: Vec<String>,
     /// The enclosing item's path in Rust's syntax, as its node path writes it: `Shop`, `cart`, or for a trait's
-    /// impl `<Shop as From<u32>>`, `from` (spec §4.3).
+    /// impl `<Shop as From<u32>>`, `from` ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     pub item_path: Vec<String>,
     /// How the call's node is bound.
     pub binding: Binding,
@@ -87,15 +92,20 @@ pub struct Site {
     /// The names its enclosing items bring into scope, which a type defined at module level cannot name.
     pub locals: Vec<Local>,
     /// For a named sub-graph, what each of its fields holds, and for a named leaf, its node, under an empty
-    /// path, as the file says at the field or value or where its value is bound (spec §4.3).
+    /// path, as the file says at the field or value or where its value is bound ([spec §4.3]).
+    ///
+    /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub inferred: Vec<Inferred>,
-    /// The earlier site whose `let` this one's is, as the branches of `let p: Pos = if c { node!(…) } else
-    /// { node!(…) }`, or whose function's value it is too: it shares that site's name, node path and type (spec §4.3).
+    /// The earlier site whose `let` this one's is, as the branches of
+    /// `let p: Pos = if c { node!(…) } else { node!(…) }`, or whose function's value it is too: it shares that site's
+    /// name, node path and type ([spec §4.3]).
+    ///
+    /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub shared: Option<Position>,
 }
 
 /// A name an enclosing item brings into a site's scope: a generic parameter, `Self`, or a type
-/// declared in the item's body (spec §4.3).
+/// declared in the item's body ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Local {
     /// The name as written, without `r#`: `T`, `'a`, `N`, `Self` or a type's.
@@ -148,7 +158,8 @@ pub struct Collision {
 pub enum NotFound {
     /// The file could not be read.
     Unread,
-    /// The file does not parse as Rust, as syn reads it: syn's reason, and where in the file it stands (spec §4.3).
+    /// The file does not parse as Rust, as syn reads it: syn's reason, and where in the file it stands
+    /// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     Unparsed {
         /// What syn says, as `expected `;``.
         message: String,
@@ -181,7 +192,8 @@ struct Call {
     depth: usize,
 }
 
-/// Where a `types!()` call stands, which decides whether it defines its module's types (spec §4.3).
+/// Where a `types!()` call stands, which decides whether it defines its module's types
+/// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
     /// Among its module's items, its first call there: it defines the module's types.
@@ -240,7 +252,8 @@ impl FileSites {
         walk::read(source, "")
     }
 
-    /// `parse` of the text of `file`, as messages show it, which places in its messages name (spec §4.6).
+    /// `parse` of the text of `file`, as messages show it, which places in its messages name
+    /// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
     pub fn parse_file(source: &str, file: &str) -> Result<FileSites, NotFound> {
         walk::read(source, file)
     }
@@ -250,7 +263,8 @@ impl FileSites {
         &self.file
     }
 
-    /// A place in the file, as messages show it: `file:line:column` (spec §4.6).
+    /// A place in the file, as messages show it: `file:line:column`
+    /// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
     pub fn place(&self, at: Position) -> String {
         crate::diagnostics::place(&self.file, at)
     }
@@ -261,7 +275,9 @@ impl FileSites {
     }
 
     /// What `name`, used at `at`, refers to: the latest `let`, parameter or earlier field of a `node!` before
-    /// it, innermost scope first, up to its item (spec §4.3). A use inside another macro's call is not resolved.
+    /// it, innermost scope first, up to its item ([spec §4.3]). A use inside another macro's call is not resolved.
+    ///
+    /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub fn resolve(&self, name: &str, at: Position) -> Resolution {
         self.scopes.resolve(name, at)
     }
@@ -346,7 +362,9 @@ impl FileSites {
     }
 
     /// Where the named `let` the site `site` shares with an earlier site makes another type than that one's: the
-    /// first difference, naming both sites; `None` where they agree or `site` shares no `let` (spec §4.3).
+    /// first difference, naming both sites; `None` where they agree or `site` shares no `let` ([spec §4.3]).
+    ///
+    /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub fn differs(&self, site: &Site) -> Option<String> {
         let head: &Site = self.site_at(site.shared?)?;
         alike::difference(&self.file, head, site)

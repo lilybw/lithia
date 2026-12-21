@@ -36,7 +36,7 @@ from outline import Token, lex_rust  # noqa: E402
 from spec_refs import HEADING, spec_file  # noqa: E402
 
 SITE: str = "https://lilybw.com/lithia/spec/"
-CRATES: tuple[str, ...] = ("crates/lithia", "crates/macro", "crates/ecosystem")
+CRATES: tuple[str, ...] = ("crates/lithia", "crates/macro", "crates/ecosystem", "crates/parsing")
 WIDTH: int = 120
 OPEN: dict[str, str] = {"(": ")", "[": "]", "{": "}"}
 # A citation, with the `spec ` before it that goes into its link's text.

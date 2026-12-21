@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The messages of `node!` and `types!()` that spec §4.6 lists, each from typed arguments, and the one way a
-//! message shows a place, `file:line:column`.
+//! The messages of `node!` and `types!()` that [spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors) lists,
+//! each from typed arguments, and the one way a message shows a place, `file:line:column`.
 
 use std::path::Path;
 
 use crate::site::{Declaration, Mismatch, Missing, Named, Position, Rival, Taken};
 
 /// A place in a file as every message shows it, `file:line:column`, which editors follow; `line:column` where the
-/// file is not known (spec §4.6).
+/// file is not known ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 pub fn place(file: &str, at: Position) -> String {
     match file {
         "" => format!("{}:{}", at.line, at.column),
@@ -33,15 +33,20 @@ pub fn no_type_name(field: &str, pascal: &str) -> String {
     }
 }
 
-/// Why a `yield` nested in a closure, an async block or an item of a body is refused (spec §4.6).
+/// Why a `yield` nested in a closure, an async block or an item of a body is refused
+/// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 pub const NESTED_YIELD: &str =
     "`yield` publishes the enclosing node! body's items and only works directly in that body";
 
-/// Why a `yield` inside a macro call is refused, as one in `select!` (spec §4.6).
+/// Why a `yield` inside a macro call is refused, as one in `select!`
+/// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 pub const YIELD_IN_MACRO: &str =
     "node! cannot see a `yield` inside a macro call such as `select!`; yield what the macro returns, after it";
 
-/// Why a body with outputs may not `yield`: it emits (spec §3.7, §4.6).
+/// Why a body with outputs may not `yield`: it emits ([spec §3.7], [§4.6]).
+///
+/// [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
+/// [§4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
 pub const YIELD_WITH_OUTPUTS: &str = "a body with outputs emits; `yield` is for a body without them";
 
 /// Who reports a name a named site's types take: `types!()`, of the `node!` at a place, or that `node!` itself.
@@ -77,7 +82,9 @@ pub fn names(taken: &str, by: &str) -> String {
 }
 
 /// A type a named site generates that its module declares or imports by name, at `item`: `verb` is "declares" or
-/// "imports", `declaration` what declares it, for an item or an alias (spec §4.6).
+/// "imports", `declaration` what declares it, for an item or an alias ([spec §4.6]).
+///
+/// [spec §4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
 pub fn generated_beside(
     speaker: Speaker<'_>,
     taken: &str,
@@ -102,7 +109,9 @@ pub fn generated_beside(
 }
 
 /// A type two named sites of a module generate, `taken`: the one `speaker` names, whose `namer` names `by`, and the
-/// rival at `rival`, whose `rival_namer` names `rival_by` (spec §4.6).
+/// rival at `rival`, whose `rival_namer` names `rival_by` ([spec §4.6]).
+///
+/// [spec §4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
 #[allow(clippy::too_many_arguments)]
 pub fn generated_twice(
     speaker: Speaker<'_>,
@@ -126,7 +135,8 @@ pub fn generated_twice(
     }
 }
 
-/// A name two named sites of a module give their types, the earlier at `earlier` (spec §4.6).
+/// A name two named sites of a module give their types, the earlier at `earlier`
+/// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 pub fn named_twice(speaker: Speaker<'_>, name: &str, earlier: &str) -> String {
     match speaker {
         Speaker::Types(at) => format!("`{name}` names two `node!`s of this module, at {earlier} and at {at}"),
@@ -134,7 +144,8 @@ pub fn named_twice(speaker: Speaker<'_>, name: &str, earlier: &str) -> String {
     }
 }
 
-/// A node path two sub-graphs of a module take, the earlier at `earlier` (spec §4.6).
+/// A node path two sub-graphs of a module take, the earlier at `earlier`
+/// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 pub fn path_twice(speaker: Speaker<'_>, path: &str, earlier: &str) -> String {
     match speaker {
         Speaker::Types(at) => format!(
@@ -148,7 +159,10 @@ pub fn path_twice(speaker: Speaker<'_>, path: &str, earlier: &str) -> String {
 }
 
 /// Why the module's own alias or import of a named site's type's name takes it, where one does: what it is, where,
-/// what names it for `speaker`'s `node!`, and the fix (spec §4.3, §4.6).
+/// what names it for `speaker`'s `node!`, and the fix ([spec §4.3], [§4.6]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
+/// [§4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
 pub fn declared_here(named: &Named, speaker: Speaker<'_>) -> Option<String> {
     let taken: &Taken = named.taken.as_ref().filter(|taken: &&Taken| taken.name == named.name)?;
     let name: &str = &named.name;
@@ -192,7 +206,10 @@ pub fn declared_here(named: &Named, speaker: Speaker<'_>) -> Option<String> {
 }
 
 /// Why a named site's module defines no type for it: no `types!()` where `named.missing` says one goes; `what` is
-/// "sub-graph" or "node", `or_handle` the fix of writing a leaf's handle in place of its name (spec §4.3, §4.6).
+/// "sub-graph" or "node", `or_handle` the fix of writing a leaf's handle in place of its name ([spec §4.3], [§4.6]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
+/// [§4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
 pub fn no_types(named: &Named, what: &str, or_handle: &str) -> String {
     let name: &str = &named.name;
     match &named.missing {
@@ -228,7 +245,8 @@ pub const NO_FILE: &str = "lithia::types!() reads its module's file for the sub-
 pub const IN_ITEM: &str = "lithia::types!() stands among its module's items, not inside a function, impl, trait or \
                        `const`: the types it defines are its module's";
 
-/// Why a second `types!()` in a module defines nothing, the first at `first` (spec §4.6).
+/// Why a second `types!()` in a module defines nothing, the first at `first`
+/// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 pub fn types_again(first: &str) -> String {
     format!(
         "lithia::types!() stands once in a module, and this module calls it at {first} already, which defines the \
@@ -236,7 +254,8 @@ pub fn types_again(first: &str) -> String {
     )
 }
 
-/// Why `types!()` defines nothing in a module that declares the module its types go in, at `item` (spec §4.3, §4.6).
+/// Why `types!()` defines nothing in a module that declares the module its types go in, at `item`
+/// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site), [§4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 pub fn types_module_taken(item: &str) -> String {
     format!(
         "this module declares `{}` at {item}, the module in which lithia::types!() defines its types; rename it",
@@ -245,7 +264,10 @@ pub fn types_module_taken(item: &str) -> String {
 }
 
 /// Why the named sub-graph `name` at `place` cannot have its types: its nested types' module `module` is declared at
-/// `item` (spec §4.3, §4.6).
+/// `item` ([spec §4.3], [§4.6]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
+/// [§4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
 pub fn nested_module_taken(name: &str, place: &str, module: &str, item: &str) -> String {
     format!(
         "`{name}` at {place} holds sub-graphs, whose types go in the module `{module}`, and this module declares \
@@ -253,7 +275,8 @@ pub fn nested_module_taken(name: &str, place: &str, module: &str, item: &str) ->
     )
 }
 
-/// Why `types!()` cannot read the sites of its file, shown as `shown` (spec §4.3, §4.6).
+/// Why `types!()` cannot read the sites of its file, shown as `shown`
+/// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site), [§4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 pub fn types_not_found(why: &crate::site::NotFound, shown: &str) -> String {
     match why {
         crate::site::NotFound::Unread => format!("lithia::types!() could not read its file, {shown}"),
@@ -279,8 +302,11 @@ pub const NODE_ITSELF: &str = "a handle's `node` is the node itself: depend on t
 /// The message for a visibility on what is no field or output: a dependency or an option.
 pub const NO_VISIBILITY: &str = "only fields and outputs take a visibility";
 
-/// The message for a field or an output named `node`, which every handle reserves for its node (spec §3.3, §4.6);
+/// The message for a field or an output named `node`, which every handle reserves for its node ([spec §3.3], [§4.6]);
 /// `what` is `"field"` or `"output"`. `reserved_name("field")` ends "rename this field".
+///
+/// [spec §3.3]: https://lilybw.com/lithia/spec/#33-nodes-and-views
+/// [§4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
 pub fn reserved_name(what: &str) -> String {
     format!("lithia reserves `node` for access to a node's state, error and value: rename this {what}")
 }
@@ -312,7 +338,10 @@ pub const DROPPED_ATTRIBUTE: &str =
     "node! does not carry attributes on its closure or block over; put them on the enclosing statement";
 
 /// Why a named site's tokens are not its file's: a macro rewrote them, or a `macro_rules!` body writes the call;
-/// `what` is "sub-graph" or "node" (spec §4.3, §4.6).
+/// `what` is "sub-graph" or "node" ([spec §4.3], [§4.6]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
+/// [§4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
 pub fn mismatch(Mismatch { name, in_macro, returned }: Mismatch, what: &str) -> String {
     match in_macro {
         Some(rules) => format!(

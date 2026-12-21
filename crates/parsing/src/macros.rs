@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The macros lithia's analyses know: lithia's own `node!` and `types!()`, by the paths spec §4.3 names, and the
-//! one table of other macros, with parsers for those whose arguments are read as code (spec §3.7, §4.2).
+//! The macros lithia's analyses know: lithia's own `node!` and `types!()`, by the paths [spec §4.3] names, and the
+//! one table of other macros, with parsers for those whose arguments are read as code ([spec §3.7], [§4.2]).
+//!
+//! [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
+//! [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
+//! [§4.2]: https://lilybw.com/lithia/spec/#42-automatic-capture
 
 use std::cell::RefCell;
 
@@ -18,7 +22,9 @@ thread_local! {
 }
 
 /// Sets the crate names a path to lithia's macros may start with besides `lithia`, for the crate whose calls this
-/// thread expands next: `["reactive"]` where it depends on `reactive = { package = "lithia-core" }` (spec §4.3).
+/// thread expands next: `["reactive"]` where it depends on `reactive = { package = "lithia-core" }` ([spec §4.3]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub fn set_lithia_names(names: &[String]) {
     let others: Vec<String> = names.iter().filter(|name: &&String| *name != "lithia").cloned().collect();
     NAMES.with(|known: &RefCell<Vec<String>>| *known.borrow_mut() = others);
@@ -55,13 +61,17 @@ pub(crate) fn macro_of(path: &Path) -> Option<&'static str> {
 }
 
 /// Whether a macro's path calls lithia's `node!`: `node`, `lithia::node` or `::lithia::node`, or so under a name
-/// the crate reaches lithia by, and no other path that ends in `node`, as `other::node` (spec §4.3).
+/// the crate reaches lithia by, and no other path that ends in `node`, as `other::node` ([spec §4.3]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub fn is_node_macro(path: &Path) -> bool {
     macro_of(path) == Some("node")
 }
 
 /// The index just past the call of lithia's `node!` whose path starts at `at` in `trees`, its delimited input
-/// included: a path `is_node_macro` takes, not the end of a longer one, then `!` and a group (spec §4.3).
+/// included: a path `is_node_macro` takes, not the end of a longer one, then `!` and a group ([spec §4.3]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub fn node_call_at(trees: &[TokenTree], at: usize) -> Option<usize> {
     let colons = |i: usize| -> bool {
         matches!(trees.get(i), Some(TokenTree::Punct(p)) if p.as_char() == ':' && p.spacing() == Spacing::Joint)
@@ -108,7 +118,8 @@ pub struct Known {
     pub name: &'static str,
     /// The argument that holds its format string, whose `{name}`s use values inline; `None` where it has none.
     pub formats_at: Option<usize>,
-    /// Whether it never leaves the body it stands in by itself, though its arguments may (spec §3.7 rule 5).
+    /// Whether it never leaves the body it stands in by itself, though its arguments may
+    /// ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields) rule 5).
     pub never_leaves: bool,
     /// Whether its arguments are plain expressions, evaluated as written.
     pub transparent: bool,

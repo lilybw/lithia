@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The input of `node!`: its value or closure and its options (spec §3.1, §3.2).
+//! The input of `node!`: its value or closure and its options ([spec §3.1](https://lilybw.com/lithia/spec/#31-node),
+//! [§3.2](https://lilybw.com/lithia/spec/#32-options)).
 
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
@@ -16,7 +17,8 @@ use crate::hosted::{
 };
 use crate::syntax::{combine, plain, spell, ungroup_all};
 
-/// One option in the braces after the value: `name: value`, or a bare `name` flag (spec §3.2).
+/// One option in the braces after the value: `name: value`, or a bare `name` flag
+/// ([spec §3.2](https://lilybw.com/lithia/spec/#32-options)).
 pub struct OptionArg {
     /// The option's name.
     pub name: Ident,
@@ -120,8 +122,8 @@ fn parse_options(input: ParseStream<'_>) -> syn::Result<Vec<OptionArg>> {
     }
 }
 
-/// The parsed input of `node!`: a value or closure, then options; a host-node's outputs or
-/// fields, and a closure's dependencies on outputs, beside them (spec §3.7).
+/// The parsed input of `node!`: a value or closure, then options; a host-node's outputs or fields, and a closure's
+/// dependencies on outputs, beside them ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields)).
 pub struct NodeInput {
     /// The value or closure: `()` for a node of fields, a source host-node's block or async block.
     pub value: Expr,
@@ -131,7 +133,8 @@ pub struct NodeInput {
     pub paths: Vec<DepPath>,
     /// A closure's plain parameters, where its parameters may also bind outputs' paths.
     pub plain: Option<Vec<String>>,
-    /// The node's own type, `|…|: T`, if written; its body's value is of it (spec §3.7).
+    /// The node's own type, `|…|: T`, if written; its body's value is of it
+    /// ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields)).
     pub ty: Option<Type>,
     /// The options after the value, in the order written.
     pub options: Vec<OptionArg>,
@@ -225,7 +228,10 @@ impl NodeInput {
 }
 
 /// The hidden options an outer `node!` gives the `node!`s it writes for its fields: a nested sub-graph's type, a
-/// field's name and node path, and a typed field's type (spec §3.2, §4.3).
+/// field's name and node path, and a typed field's type ([spec §3.2], [§4.3]).
+///
+/// [spec §3.2]: https://lilybw.com/lithia/spec/#32-options
+/// [§4.3]: https://lilybw.com/lithia/spec/#43-site
 pub const HIDDEN_OPTIONS: [&str; 3] = ["__lithia_type", "__lithia_name", "__lithia_holds"];
 
 /// Rejects the names the expansion keeps for itself, so a body cannot reach its internals; a hidden option passes

@@ -102,7 +102,8 @@ pub struct Bound {
     pub init: Init,
 }
 
-/// What a name used at a position refers to, as `FileSites::resolve` finds it (spec §4.3).
+/// What a name used at a position refers to, as `FileSites::resolve` finds it
+/// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Resolution {
     /// A binding the walk reads.

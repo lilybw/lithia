@@ -61,7 +61,9 @@ fn files() -> MutexGuard<'static, BTreeMap<PathBuf, Entry>> {
 }
 
 /// The sites of the file at `path`, read again only when its length or modification time changes or that time is
-/// recent, and parsed again, outside the table's lock, only when its content changes (spec §4.3).
+/// recent, and parsed again, outside the table's lock, only when its content changes ([spec §4.3]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub fn file_sites(path: &Path) -> Result<Arc<FileSites>, NotFound> {
     let checked: SystemTime = SystemTime::now();
     let metadata: std::fs::Metadata = std::fs::metadata(path).map_err(|_: std::io::Error| NotFound::Unread)?;
