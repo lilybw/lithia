@@ -343,9 +343,11 @@ mod tests {
     use crate::api::site::SiteCounter;
     use crate::engine::graph::ids::RunId;
     use crate::engine::graph::node::{Node, WeakNodeRef};
+    use crate::engine::graph::sched::run_slot::ServedList;
     use crate::engine::graph::scope::Scope;
     use crate::expand::options::DefaultComparator;
     use std::panic::AssertUnwindSafe;
+    use std::sync::atomic::Ordering;
 
     fn here() -> &'static str {
         "tests"
@@ -510,5 +512,177 @@ mod tests {
             assert!(!work.allocates_nothing(), "an emptied part keeps its buffer");
         }
         counted.returned();
+    }
+
+    #[test]
+    fn a_step_is_drained_only_while_every_part_of_it_is_empty() {
+        let counted: Counted = Counted::new();
+        let node: NodeRef = counted.node();
+        type Fill<'a> = Box<dyn Fn(&mut AfterUnlock) + 'a>;
+        let parts: Vec<(&str, Fill<'_>)> = vec![
+            ("releases", Box::new(|work: &mut AfterUnlock| work.release(counted.release()))),
+            ("spawns", Box::new(|work: &mut AfterUnlock| work.spawns.push(counted.node()))),
+            ("wakes", Box::new(|work: &mut AfterUnlock| work.wakes.push(counted.controls[0].clone()))),
+            (
+                "closes",
+                Box::new(|work: &mut AfterUnlock| {
+                    counted.epochs[0].open_token();
+                    work.closes.add(counted.epochs[0].clone(), 1);
+                }),
+            ),
+            (
+                "diags",
+                Box::new(|work: &mut AfterUnlock| work.diags.push(Diag::Superseded { site: &SITE, run: RunId::NONE })),
+            ),
+            ("keep", Box::new(|work: &mut AfterUnlock| work.keep.push(counted.node()))),
+            ("released", Box::new(|work: &mut AfterUnlock| work.released.push(counted.node()))),
+            ("resumes", Box::new(|work: &mut AfterUnlock| work.resumes.push(Arc::downgrade(&node)))),
+            (
+                "cut_reruns",
+                Box::new(|work: &mut AfterUnlock| {
+                    work.cut_reruns.push(CutRerun {
+                        node: Arc::downgrade(&node),
+                        epoch: std::sync::Weak::new(),
+                        writers: WriterSet::default(),
+                    });
+                }),
+            ),
+            (
+                "stabilized",
+                Box::new(|work: &mut AfterUnlock| work.stabilized(node.header(), crate::engine::graph::ids::stamp())),
+            ),
+        ];
+        for (name, fill) in parts {
+            let mut work: AfterUnlock = AfterUnlock::default();
+            assert!(work.is_drained());
+            fill(&mut work);
+            assert!(!work.is_drained(), "{name} holds something");
+            // Left undrained on purpose: only the check is under test.
+            std::mem::forget(work);
+        }
+    }
+
+    #[test]
+    fn a_node_is_kept_only_where_the_step_holds_its_last_reference() {
+        let handle: SourceNode<u32> = source();
+        let shared: NodeRef = handle.node.erased();
+        let mut work: AfterUnlock = AfterUnlock::default();
+        work.keep(shared.clone());
+        assert!(work.keep.is_empty(), "another reference holds it");
+        drop((handle, shared));
+        let only: NodeRef = source().node.erased();
+        assert_eq!(Arc::strong_count(&only), 1, "the handle is gone");
+        work.keep(only);
+        assert_eq!(work.keep.len(), 1, "the step holds its last reference");
+        work.keep.clear();
+        drain(work);
+    }
+
+    #[test]
+    fn an_idle_node_with_work_left_is_queued_once_unless_it_is_a_ghost() {
+        use crate::engine::graph::sched::entries::{Entry, RunReason};
+        let scope: Arc<Scope> = Scope::new();
+        let ready = |due: RunReason| -> Entry {
+            let mut entry: Entry = Entry::new(Epoch::root(&scope));
+            entry.due = due;
+            entry
+        };
+        // (an entry due as given, a handover, a run in flight, queued, a ghost) -> queued now
+        let table: [(Option<RunReason>, bool, bool, bool, bool, bool); 7] = [
+            (Some(RunReason::RUNNABLE), false, false, false, false, true),
+            (None, true, false, false, false, true),
+            (None, false, false, false, false, false),
+            (Some(RunReason::FIRST), false, false, false, false, false),
+            (Some(RunReason::RUNNABLE), false, true, false, false, false),
+            (Some(RunReason::RUNNABLE), false, false, true, false, false),
+            (Some(RunReason::RUNNABLE), false, false, false, true, false),
+        ];
+        for (due, handover, run, queued, ghost, queues) in table {
+            let counted: Counted = Counted::new();
+            let node: NodeRef = counted.node();
+            {
+                let mut sched: SchedGuard<'_> = node.header().lock_sched();
+                sched.queued = queued;
+                if let Some(due) = due {
+                    let entry: Entry = ready(due);
+                    let epoch: EpochId = entry.epoch.id;
+                    sched.entries.get_or_insert_with(epoch, || entry);
+                }
+                if handover {
+                    sched.handover.push(Served {
+                        epoch: Epoch::root(&scope),
+                        writers: WriterSet::default(),
+                        tokens: 0,
+                        released: true,
+                        carry: Stamp::NONE,
+                        framed: true,
+                    });
+                }
+                if run {
+                    sched.run = Some(RunSlot {
+                        id: RunId::NONE,
+                        shared: counted.controls[0].clone(),
+                        served: ServedList::new(),
+                        restart: false,
+                        protected: false,
+                    });
+                }
+            }
+            if ghost {
+                node.header().phase.fetch_or(crate::engine::graph::header::phase::GHOST, Ordering::SeqCst);
+            }
+            assert_eq!(queue_if_runnable(&node), queues, "{due:?} {handover} {run} {queued} {ghost}");
+            assert_eq!(node.header().lock_sched().queued, queued || queues);
+            let mut sched: SchedGuard<'_> = node.header().lock_sched();
+            sched.run = None;
+            sched.entries = Default::default();
+        }
+    }
+
+    #[test]
+    fn the_nodes_a_creator_gated_are_handed_on_to_start_again() {
+        let counted: Counted = Counted::new();
+        let node: NodeRef = counted.node();
+        let mut sched: Sched = Sched::new(false);
+        let mut work: AfterUnlock = AfterUnlock::default();
+        wake_gated(&mut sched, &mut work);
+        assert!(work.resumes.is_empty());
+        sched.gated.push((node.header().id, Arc::downgrade(&node)));
+        wake_gated(&mut sched, &mut work);
+        assert_eq!(work.resumes.len(), 1);
+        assert!(sched.gated.is_empty());
+        work.resumes.clear();
+        drain(work);
+    }
+
+    #[test]
+    fn an_unreleased_record_is_folded_into_its_open_entry_or_released_at_once() {
+        use crate::engine::graph::sched::entries::{Entries, Entry};
+        let counted: Counted = Counted::new();
+        let node: NodeRef = counted.node();
+        let record = |framed: bool| -> Served {
+            Served {
+                epoch: counted.epochs[0].clone(),
+                writers: WriterSet::default(),
+                tokens: 0,
+                released: false,
+                carry: crate::engine::graph::ids::stamp(),
+                framed,
+            }
+        };
+        let mut entries: Entries = Entries::default();
+        let mut work: AfterUnlock = AfterUnlock::default();
+        assert!(release_or_fold(&mut entries, &node, &record(true), &mut work), "no entry: released");
+        assert_eq!(work.releases.len(), 1);
+        let mut entry: Entry = Entry::new(counted.epochs[0].clone());
+        entry.framed = false;
+        entries.get_or_insert_with(counted.epochs[0].id, || entry);
+        let later: Served = record(true);
+        assert!(!release_or_fold(&mut entries, &node, &later, &mut work), "an entry: folded");
+        let folded: &Entry = entries.get(&counted.epochs[0].id).expect("kept");
+        assert_eq!((folded.framed, folded.carry), (true, later.carry), "it counts for the entry's release");
+        assert_eq!(work.releases.len(), 1);
+        work.releases.clear();
+        drain(work);
     }
 }

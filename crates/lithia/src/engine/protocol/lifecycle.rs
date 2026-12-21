@@ -803,4 +803,283 @@ mod tests {
             }
         });
     }
+
+    #[test]
+    fn closing_served_epochs_releases_the_unreleased_ones_to_the_children_and_closes_the_tokens_of_all() {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
+        let input: SourceNode<u32> = source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
+        let reader: DerivedNode<u32> = derived(
+            &SITE,
+            &[node_ref(&input)],
+            &Captured::default(),
+            0,
+            || 0,
+            Options::new(Policies::new()),
+            |_: DefaultComparator<u32>| None,
+        );
+        let node: NodeRef = input.node.erased();
+        let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
+        let mut served: ServedList = ServedList::new();
+        for (released, tokens) in [(true, 1), (false, 0), (false, 1)] {
+            let epoch: Arc<crate::engine::graph::epoch::Epoch> = crate::engine::graph::epoch::Epoch::root(&scope);
+            for _ in 0..tokens {
+                epoch.open_token();
+            }
+            served.push(Served {
+                epoch,
+                writers: crate::engine::graph::sets::WriterSet::new(),
+                tokens,
+                released,
+                carry: crate::engine::graph::ids::Stamp::NONE,
+                framed: true,
+            });
+        }
+        let mut work: AfterUnlock = AfterUnlock::default();
+        {
+            let mut sched: SchedGuard<'_> = node.header().lock_sched();
+            close_served(&node, &mut sched, served, &mut work);
+        }
+        assert_eq!(work.releases.len(), 2, "one for each epoch not released yet");
+        assert!(work.releases.iter().all(|release: &Release| release.children.len() == 1), "to its one child");
+        work.spawns.clear();
+        drain(work);
+        drop(reader);
+    }
+
+    /// A run slot of `node` with the id `id`, serving one epoch per `(released, tokens)`; its control is returned too.
+    fn slot_of(node: &NodeRef, id: RunId, served: &[(bool, u32)]) -> (RunSlot, Arc<RunControl>) {
+        let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
+        let shared: Arc<RunControl> = Arc::new(RunControl::new(Arc::downgrade(node), None, scope.clone(), RunId::NONE));
+        let mut list: ServedList = ServedList::new();
+        for &(released, tokens) in served {
+            // An unreleased obligation holds a token.
+            let tokens: u32 = if released { tokens } else { tokens.max(1) };
+            let epoch: Arc<crate::engine::graph::epoch::Epoch> = crate::engine::graph::epoch::Epoch::root(&scope);
+            for _ in 0..tokens {
+                epoch.open_token();
+            }
+            list.push(Served {
+                epoch,
+                writers: crate::engine::graph::sets::WriterSet::new(),
+                tokens,
+                released,
+                carry: Stamp::NONE,
+                framed: true,
+            });
+        }
+        (RunSlot { id, shared: shared.clone(), served: list, restart: false, protected: false }, shared)
+    }
+
+    /// Takes `node`'s run out and closes the tokens it serves.
+    fn close_run(node: &NodeRef) {
+        let slot: Option<RunSlot> = node.header().lock_sched().run.take();
+        for record in slot.into_iter().flat_map(|slot: RunSlot| slot.served) {
+            record.epoch.close_tokens(record.tokens as usize);
+        }
+    }
+
+    #[test]
+    fn a_first_poll_ends_its_run_in_one_section_only_if_nothing_else_must_deliver_it() {
+        let node: NodeRef =
+            source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None).node.erased();
+        let stamp: Stamp = ids::stamp();
+        // (the slot's run id, restarting, cancelled, an item's stamp, an epoch released already) -> ended here
+        let table: [(RunId, bool, bool, Stamp, bool, bool); 8] = [
+            (RunId::NONE, false, false, Stamp::NONE, false, true),
+            (RunId::FIRST, false, false, Stamp::NONE, false, false),
+            (RunId::NONE, true, false, Stamp::NONE, false, false),
+            (RunId::NONE, false, true, Stamp::NONE, false, false),
+            (RunId::NONE, false, false, stamp, true, false),
+            (RunId::NONE, false, false, stamp, false, true),
+            (RunId::NONE, false, false, Stamp::NONE, true, true),
+            (RunId::NONE, true, true, stamp, true, false),
+        ];
+        for (id, restart, cancelled, own, released, ends) in table {
+            let (mut slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, id, &[(released, 1), (false, 0)]);
+            slot.restart = restart;
+            if cancelled {
+                shared.cancel();
+            }
+            node.header().lock_sched().run = Some(slot);
+            let ended: Option<Tokens> = end_first_poll(&node, &shared, own);
+            let case: String = format!("{id:?} {restart} {cancelled} {own:?} {released}");
+            assert_eq!(ended.is_some(), ends, "{case}");
+            assert_eq!(node.header().lock_sched().run.is_none(), ends, "{case}");
+            if let Some(tokens) = ended {
+                tokens.close();
+            }
+            close_run(&node);
+        }
+    }
+
+    #[test]
+    fn a_published_first_item_raises_the_carry_of_the_unreleased_epochs_of_its_own_run_only() {
+        let node: NodeRef =
+            source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None).node.erased();
+        let stamp: Stamp = ids::stamp();
+        let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::FIRST, &[(false, 0), (true, 0)]);
+        node.header().lock_sched().run = Some(slot);
+        carry_published(&node, &shared, stamp);
+        let carries = || -> Vec<Stamp> {
+            node.header().lock_sched().run.as_ref().expect("run").served.iter().map(|r: &Served| r.carry).collect()
+        };
+        assert_eq!(carries(), [Stamp::NONE, Stamp::NONE], "another run's item changes nothing");
+        node.header().lock_sched().run.as_mut().expect("run").id = RunId::NONE;
+        carry_published(&node, &shared, stamp);
+        assert_eq!(carries(), [stamp, Stamp::NONE], "the unreleased epoch carries it, the released one not");
+        close_run(&node);
+    }
+
+    #[test]
+    fn an_input_that_waited_for_a_protected_run_supersedes_it_once_its_first_item_is_out() {
+        let node: NodeRef =
+            source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None).node.erased();
+        let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
+        let ran: Stamp = ids::stamp();
+        // (what the entry ready is due for, the slot's run id, restarting, protected) -> superseded
+        let table: [(Option<RunReason>, RunId, bool, bool, bool); 7] = [
+            (Some(RunReason::RUNNABLE | RunReason::FIRST), RunId::NONE, false, true, true),
+            (Some(RunReason::RUNNABLE), RunId::NONE, false, true, true),
+            (Some(RunReason::RUNNABLE | RunReason::REFLOW), RunId::NONE, false, true, false),
+            (Some(RunReason::FIRST), RunId::NONE, false, true, false),
+            (None, RunId::NONE, false, true, false),
+            (Some(RunReason::RUNNABLE | RunReason::FIRST), RunId::NONE, true, true, false),
+            (Some(RunReason::RUNNABLE | RunReason::FIRST), RunId::NONE, false, false, false),
+        ];
+        for (due, id, restart, protected, superseded) in table {
+            let (mut slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, id, &[(false, 0)]);
+            (slot.restart, slot.protected) = (restart, protected);
+            {
+                let mut sched: SchedGuard<'_> = node.header().lock_sched();
+                sched.ran_at = ran;
+                sched.run = Some(slot);
+                if let Some(due) = due {
+                    let mut entry: Entry = Entry::new(crate::engine::graph::epoch::Epoch::root(&scope));
+                    entry.due = due;
+                    let epoch: EpochId = entry.epoch.id;
+                    sched.entries.get_or_insert_with(epoch, || entry);
+                }
+            }
+            protect_ends(&node, &shared);
+            let sched: SchedGuard<'_> = node.header().lock_sched();
+            let slot: &RunSlot = sched.run.as_ref().expect("run");
+            let case: String = format!("{due:?} {restart} {protected}");
+            assert_eq!(slot.restart, restart || superseded, "{case}");
+            assert!(!slot.protected, "its first item ended the protection: {case}");
+            drop(sched);
+            close_run(&node);
+            node.header().lock_sched().entries = Default::default();
+        }
+        // Another run's first item protects nothing of this one.
+        let (mut slot, _): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::FIRST, &[(false, 0)]);
+        slot.protected = true;
+        node.header().lock_sched().run = Some(slot);
+        let (_, other): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[]);
+        protect_ends(&node, &other);
+        assert!(node.header().lock_sched().run.as_ref().expect("run").protected);
+        close_run(&node);
+    }
+
+    #[test]
+    fn a_run_that_ends_clears_its_pending_and_queues_a_follow_up_only_where_an_entry_is_ready_and_none_waits() {
+        let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
+        let entry = |due: RunReason, waiting: bool| -> Entry {
+            let mut entry: Entry = Entry::new(crate::engine::graph::epoch::Epoch::root(&scope));
+            entry.due = due;
+            if waiting {
+                entry.waiting.add(0);
+            }
+            entry
+        };
+        // (whole batches, entries, already queued, a ghost, how it ends) -> a follow-up run is queued
+        let table: [(bool, Vec<Entry>, bool, bool, RunEnd, bool); 8] = [
+            (false, vec![entry(RunReason::RUNNABLE, false)], false, false, RunEnd::Finished, true),
+            (false, vec![], false, false, RunEnd::Finished, false),
+            (false, vec![entry(RunReason::RUNNABLE, false)], false, false, RunEnd::Shutdown, false),
+            (false, vec![entry(RunReason::RUNNABLE, false)], true, false, RunEnd::Finished, false),
+            (false, vec![entry(RunReason::RUNNABLE, false)], false, true, RunEnd::Finished, false),
+            (true, vec![entry(RunReason::RUNNABLE, false)], false, false, RunEnd::Finished, true),
+            (
+                true,
+                vec![entry(RunReason::RUNNABLE, false), entry(RunReason::empty(), true)],
+                false,
+                false,
+                RunEnd::Finished,
+                false,
+            ),
+            (false, vec![entry(RunReason::FIRST, false)], false, false, RunEnd::Finished, false),
+        ];
+        for (whole, entries, queued, ghost, end, follows) in table {
+            let shape: Policies =
+                if whole { Policies::new().batches(crate::api::options::batches::WHOLE) } else { Policies::new() };
+            let node: NodeRef = source(&SITE, 0, Options::new(shape), |_: DefaultComparator<u32>| None).node.erased();
+            node.header().phase.store(phase::PENDING, Ordering::SeqCst);
+            if ghost {
+                node.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
+            }
+            let mut work: AfterUnlock = AfterUnlock::default();
+            {
+                let mut sched: SchedGuard<'_> = node.header().lock_sched();
+                sched.queued = queued;
+                for entry in entries {
+                    let epoch: EpochId = entry.epoch.id;
+                    sched.entries.get_or_insert_with(epoch, || entry);
+                }
+                drop(end_unsuperseded(&node, &mut sched, ServedList::new(), Stamp::NONE, end, &mut work));
+            }
+            let case: String = format!("{whole} {queued} {ghost} {}", end == RunEnd::Finished);
+            assert_eq!(work.spawns.len(), usize::from(follows), "{case}");
+            if end == RunEnd::Finished && !ghost {
+                assert_eq!(node.header().phase() & phase::PENDING, 0, "its pending ended: {case}");
+            }
+            work.spawns.clear();
+            drain(work);
+            node.header().lock_sched().entries = Default::default();
+        }
+    }
+
+    #[test]
+    fn a_panic_fails_the_node_only_if_its_run_is_the_current_one() {
+        // (cancelled, a ghost, the node's run count, the slot's run id) -> failed; the run's own id is the first
+        let table: [(bool, bool, RunId, RunId, bool); 5] = [
+            (false, false, RunId::NONE, RunId::NONE, true),
+            (true, false, RunId::NONE, RunId::NONE, false),
+            (false, true, RunId::NONE, RunId::NONE, false),
+            (false, false, RunId::FIRST, RunId::NONE, false),
+            (false, false, RunId::NONE, RunId::FIRST, false),
+        ];
+        for (cancelled, ghost, runs, slot_id, fails) in table {
+            let node: NodeRef =
+                source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None).node.erased();
+            let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
+            if cancelled {
+                shared.cancel();
+            }
+            if ghost {
+                node.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
+            }
+            node.header().runs.store(runs, Ordering::SeqCst);
+            node.header().lock_sched().run = Some(slot);
+            after_poll(&node, &shared, Batch::default(), &PollOutcome::Panicked("boom".into()), Stamp::NONE).close();
+            let case: String = format!("{cancelled} {ghost} {runs:?} {slot_id:?}");
+            assert_eq!(node.header().phase() & phase::FAILED != 0, fails, "{case}");
+            node.header().lock_sched().run = None;
+        }
+    }
+
+    #[test]
+    fn a_yielding_run_shows_its_pending_only_while_it_is_the_one_in_its_nodes_slot() {
+        for (slot_id, shown) in [(RunId::NONE, true), (RunId::FIRST, false)] {
+            let node: NodeRef =
+                source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None).node.erased();
+            let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
+            node.header().phase.store(phase::PENDING, Ordering::SeqCst);
+            node.header().lock_sched().run = Some(slot);
+            after_poll(&node, &shared, Batch::default(), &PollOutcome::Yielded, Stamp::NONE).close();
+            assert_eq!(node.header().phase() & phase::STABILIZED_PENDING != 0, shown, "{slot_id:?}");
+            node.header().lock_sched().run = None;
+        }
+    }
 }

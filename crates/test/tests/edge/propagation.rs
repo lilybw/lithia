@@ -800,3 +800,31 @@ async fn children_linked_while_a_parent_runs_wait_for_it_wherever_it_sits() {
     lithia::flush().await;
     assert_eq!((*first.get(), *second.get()), (6, 6));
 }
+
+#[lithia::test]
+async fn a_cut_writers_rerun_leaves_alone_the_reflow_it_made_in_its_cut_epoch() {
+    let x: SourceNode<i32> = node!(0);
+    let target: SourceNode<u32> = node!(0);
+    let doubled: DerivedNode<i32> = node!(|x| *x.get() * 2);
+    let child_runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let counted: Arc<AtomicU32> = child_runs.clone();
+    let _child: DerivedNode<u32> = node!(|target| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        *target.get()
+    });
+    let writer: DerivedNode<i32> = node!(|doubled| {
+        let seen: i32 = *doubled.get();
+        if seen > 20 {
+            x.set(10);
+        }
+        lithia::reflow(target);
+        seen
+    });
+    lithia::flush().await;
+    let before: u32 = child_runs.load(Ordering::SeqCst);
+    x.set(15);
+    lithia::flush().await;
+    // Cut on its own write, the writer reran on the settled 20; only its first run reflowed the target.
+    assert_eq!((*x.get(), *writer.get()), (10, 20));
+    assert_eq!(child_runs.load(Ordering::SeqCst) - before, 1);
+}

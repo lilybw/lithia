@@ -273,6 +273,8 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 11.4 | TLA+: every scheduling model models the one-step end and the walk cut-off, as the engine always takes them. New models: `MCReflowSync`, `MCCreateFramed`, `MCCreatorFramed` and the `MCCut` models. Every mutation in the models' tables still fails a model. | TLA+ |
 | 1 | lithia needs tokio 1.47 or newer, whose `task::coop::poll_proceed` a waiting `flush` spends its budget through. | review |
 | 4.6 | Every message names a place as `file:line:column`, which editors follow: `node!`'s messages, and the reasons a field's or a named leaf's type is not known, said `line 11, column 8` or `at line 11, column 20 of this file`, while `types!()`'s already wrote `file:line:column` | review |
+| 10.1, 12 | A key a run creates twice at one site is reported once for the run: a fresh duplicate was reported by the lookup that found it and again as the node joined its creator, so the warning came twice | cargo-mutants |
+| 13 | Cases CO to CR: a keyed creation reclaims by what a node reads of each parent, a run its runtime drops is told failed and never ready, an output's first emit moves its state, and a failure kept while its causes stay; 96 cases, A to CR | review |
 
 ## 0.4.0
 

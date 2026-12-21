@@ -243,6 +243,38 @@ async fn a_keyed_node_a_crate_gives_other_masks_is_made_anew() {
     assert_eq!(*second.get(), 5, "the node told to read `.1` reruns when it changes");
 }
 
+/// A keyed node is reclaimed if what a crate says it reads, or that it says nothing, is the same as when it was made.
+#[lithia::test]
+async fn a_keyed_node_is_reclaimed_only_where_a_crate_reads_for_it_as_before() {
+    use lithia_access::{Options, SubNode};
+    let pair: SourceNode<(u32, u32)> =
+        node!((1, 2), { __layer: |o: Options<(u32, u32)>| lithia_access::sub_nodes(o, 2, pair_diff) });
+    let at: SourceNode<u8> = node!(9);
+    let tick: SourceNode<u32> = node!(0);
+    let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|at, tick| {
+        let _ = tick.get();
+        let at: u8 = *at.get();
+        Some(node!(
+            |pair| pair.get().0,
+            // No masks given at 9, and a mask of that value's sub-node otherwise.
+            { key: 0u8, __layer: move |o: Options<u32>| {
+                if at == 9 { o } else { lithia_access::reads(o, &[SubNode::value(at).into()]) }
+            } },
+        ))
+    });
+    lithia::flush().await;
+    let mut ids: Vec<lithia::NodeId> = vec![(*shown.get()).as_ref().expect("shown").id()];
+    for (round, at_round) in [9u8, 0, 0, 9, 9, 1].into_iter().enumerate() {
+        at.set(at_round);
+        tick.set(u32::try_from(round).unwrap() + 1);
+        lithia::flush().await;
+        ids.push((*shown.get()).as_ref().expect("shown").id());
+    }
+    // Nothing given again, masks given where there were none, the same masks again, none where some were given, none again, other ones.
+    let renewed: Vec<bool> = ids.windows(2).map(|ids: &[lithia::NodeId]| ids[0] != ids[1]).collect();
+    assert_eq!(renewed, [false, true, false, true, false, true]);
+}
+
 #[derive(Clone, PartialEq)]
 struct Label {
     name: String,

@@ -154,3 +154,19 @@ mod prelude {
         assert_eq!((sum(&view, &doubled), view.id()), (9, writer.id()));
     }
 }
+
+/// A source's `NodeOf` writes through its own methods and hands a write on a ghost back, never applies it.
+#[lithia::test]
+async fn a_nodes_own_write_methods_refuse_a_disposed_source() {
+    let counts: SourceNode<Vec<u32>> = node!(vec![1]);
+    assert!(counts.node.try_set(vec![2]).is_ok());
+    assert!(counts.node.try_update(|v: &Vec<u32>| v.iter().map(|n: &u32| n + 1).collect()).is_ok());
+    assert!(counts.node.try_modify(|v: &mut Vec<u32>| v.push(9)).is_ok());
+    assert_eq!(*counts.get(), vec![3, 9]);
+    lithia::dispose(&counts);
+    let kept: Vec<u32> = counts.node.try_set(vec![7]).expect_err("a ghost").into_inner();
+    assert_eq!(kept, vec![7], "the value comes back");
+    assert!(counts.node.try_update(|v: &Vec<u32>| v.clone()).is_err());
+    assert!(counts.node.try_modify(|v: &mut Vec<u32>| v.clear()).is_err());
+    assert!(counts.try_set(vec![8]).is_err() && counts.try_modify(|v: &mut Vec<u32>| v.clear()).is_err());
+}

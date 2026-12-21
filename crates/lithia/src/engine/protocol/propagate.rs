@@ -574,3 +574,446 @@ fn frame_held(header: &Header, created: Option<Children>, epoch: &Arc<Epoch>, wo
     work.keep.extend(children);
     true
 }
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::api::handle::{DerivedNode, SourceNode};
+    use crate::api::options::batches;
+    use crate::api::options::{Options, Policies};
+    use crate::engine::fixtures::source_with;
+    use crate::engine::fixtures::{SITE, source};
+    use crate::engine::graph::ids::{self, RunId};
+    use crate::engine::graph::sched::run_slot::RunSlot;
+    use crate::engine::graph::scope::Scope;
+    use crate::engine::run::control::RunControl;
+    use crate::expand::capture::Captured;
+    use crate::expand::create::{derived, node_ref};
+    use crate::expand::options::DefaultComparator;
+
+    fn cause(message: &str) -> Arc<Failure> {
+        Arc::new(Failure::new(message, SITE))
+    }
+
+    /// Fails `header` through `causes` and says how many failures it logged.
+    fn fail(header: &Header, sched: &mut Sched, causes: &[&Arc<Failure>]) -> usize {
+        let mut work: AfterUnlock = AfterUnlock::default();
+        fail_by_parents(
+            header,
+            sched,
+            causes.iter().map(|cause: &&Arc<Failure>| Arc::clone(cause)).collect(),
+            &mut work,
+        );
+        let logged: usize = work.diags.len();
+        drain(work);
+        logged
+    }
+
+    #[test]
+    fn a_failure_through_the_parents_is_kept_while_its_causes_stay_the_same() {
+        let node: SourceNode<u32> = source();
+        let erased: NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let mut sched: Sched = Sched::new(false);
+        let (a, b): (Arc<Failure>, Arc<Failure>) = (cause("a"), cause("b"));
+        assert_eq!(fail(header, &mut sched, &[&a]), 1);
+        let first: Arc<Failure> = header.error().expect("failed");
+        assert!(sched.failed_by_parents && header.phase() & phase::FAILED != 0);
+        // The same causes again: the same failure, logged no more.
+        assert_eq!(fail(header, &mut sched, &[&a]), 0);
+        assert!(Arc::ptr_eq(&first, &header.error().expect("kept")));
+        // Other causes, more of them, or fewer, are another failure.
+        assert_eq!(fail(header, &mut sched, &[&b]), 1);
+        assert!(!Arc::ptr_eq(&first, &header.error().expect("failed again")));
+        assert_eq!(fail(header, &mut sched, &[&b, &a]), 1);
+        assert_eq!(header.error().expect("failed").causes.len(), 2);
+        assert_eq!(fail(header, &mut sched, &[&b]), 1, "a cause fewer");
+        // A node that is no longer failed, or was not failed by its parents, is failed anew by the same causes.
+        header.begin_run();
+        assert!(header.error().is_some(), "the error is kept while the rerun is pending");
+        assert_eq!(fail(header, &mut sched, &[&b]), 1, "pending, no longer failed");
+        header.succeed(phase::FAILED);
+        assert_eq!(fail(header, &mut sched, &[&b]), 1);
+        sched.failed_by_parents = false;
+        assert_eq!(fail(header, &mut sched, &[&b]), 1);
+        assert!(sched.failed_by_parents);
+        drop(node);
+    }
+
+    #[test]
+    fn a_parent_is_changed_when_it_took_a_stamp_after_the_start_of_the_last_run() {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
+        let input: SourceNode<u32> = source();
+        let reader: DerivedNode<u32> = derived(
+            &SITE,
+            &[node_ref(&input)],
+            &Captured::default(),
+            0,
+            || 0,
+            Options::new(Policies::new()),
+            |_: DefaultComparator<u32>| None,
+        );
+        let erased: NodeRef = reader.node.erased();
+        let before: Stamp = ids::now();
+        assert!(!parents_changed_since(&erased, before), "nothing written");
+        input.set(1);
+        let after: Stamp = ids::now();
+        assert!(parents_changed_since(&erased, before));
+        assert!(!parents_changed_since(&erased, after), "a change at the start of the run is the run's own");
+        drop((reader, input));
+    }
+
+    #[test]
+    fn an_entry_carries_the_nodes_version_only_if_a_run_published_it_after_the_entry_changed() {
+        let node: SourceNode<u32> = source();
+        let erased: NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let scope: Arc<Scope> = Scope::new();
+        let (s1, s2, s3, s4): (Stamp, Stamp, Stamp, Stamp) = (ids::stamp(), ids::stamp(), ids::stamp(), ids::stamp());
+        header.version.store(s3, Ordering::SeqCst);
+        let carried = |newest: Stamp, carry: Stamp| -> Stamp {
+            let mut entry: Entry = Entry::new(Epoch::root(&scope));
+            (entry.newest, entry.carry) = (newest, carry);
+            entry_carry(header, &entry)
+        };
+        assert_eq!(carried(s1, s2), s3, "published after the change");
+        assert_eq!(carried(Stamp::NONE, s2), s2, "no change of its own");
+        assert_eq!(carried(s3, s2), s2, "published with the change");
+        assert_eq!(carried(s4, s2), s2, "the change is newer");
+        assert_eq!(carried(s1, s4), s4, "its own carry is newer");
+    }
+
+    #[test]
+    fn a_whole_batches_node_starts_once_an_epoch_is_ready_and_none_it_waited_for_is_left() {
+        let whole: SourceNode<u32> = source_with(Policies::new().batches(batches::WHOLE));
+        let partial: SourceNode<u32> = source();
+        let (whole, partial): (NodeRef, NodeRef) = (whole.node.erased(), partial.node.erased());
+        let scope: Arc<Scope> = Scope::new();
+        let entry = |sched: &mut Sched, due: RunReason, waiting: bool| {
+            let mut entry: Entry = Entry::new(Epoch::root(&scope));
+            entry.due = due;
+            if waiting {
+                entry.waiting.add(0);
+            }
+            let id: EpochId = entry.epoch.id;
+            sched.entries.get_or_insert_with(id, || entry);
+        };
+        let run = |node: &NodeRef, setup: &dyn Fn(&mut Sched)| -> (usize, bool) {
+            let mut sched: Sched = Sched::new(false);
+            setup(&mut sched);
+            let mut work: AfterUnlock = AfterUnlock::default();
+            queue_whole(node, &mut sched, &mut work);
+            let started: usize = work.spawns.len();
+            work.spawns.clear();
+            drain(work);
+            (started, sched.queued)
+        };
+        let ready = |s: &mut Sched| entry(s, RunReason::RUNNABLE, false);
+        assert_eq!(run(&whole, &ready), (1, true), "an epoch ready");
+        assert_eq!(run(&partial, &ready), (0, false), "a node that runs on partial batches starts as it is ready");
+        assert_eq!(run(&whole, &|_: &mut Sched| {}), (0, false), "nothing ready");
+        assert_eq!(run(&whole, &|s: &mut Sched| entry(s, RunReason::FIRST, false)), (0, false), "an epoch not decided");
+        assert_eq!(
+            run(&whole, &|s: &mut Sched| {
+                ready(s);
+                s.run = Some(RunSlot {
+                    id: RunId::NONE,
+                    shared: Arc::new(RunControl::new(Arc::downgrade(&whole), None, Scope::new(), RunId::NONE)),
+                    served: ServedList::new(),
+                    restart: false,
+                    protected: false,
+                });
+            }),
+            (0, false),
+            "a run in flight"
+        );
+        assert_eq!(
+            run(&whole, &|s: &mut Sched| {
+                ready(s);
+                s.queued = true;
+            }),
+            (0, true),
+            "a run queued"
+        );
+        let waiting = |s: &mut Sched| {
+            ready(s);
+            entry(s, RunReason::empty(), true);
+        };
+        assert_eq!(run(&whole, &waiting), (0, false), "an epoch still on its way");
+        let given_up = |s: &mut Sched| {
+            waiting(s);
+            s.whole_deferred = WHOLE_EPOCHS_BOUND;
+        };
+        assert_eq!(run(&whole, &given_up), (1, true), "waited past the bound");
+    }
+
+    /// Opens an entry of a new epoch in `sched`, with what makes its node due and the newest change it saw.
+    fn open(sched: &mut Sched, due: RunReason, newest: Stamp, waiting: bool) -> EpochId {
+        let mut entry: Entry = Entry::new(Epoch::root(&Scope::new()));
+        entry.due = due;
+        entry.newest = newest;
+        if waiting {
+            entry.waiting.add(0);
+        }
+        let id: EpochId = entry.epoch.id;
+        sched.entries.get_or_insert_with(id, || entry);
+        id
+    }
+
+    fn a_run(node: &NodeRef) -> RunSlot {
+        RunSlot {
+            id: RunId::NONE,
+            shared: Arc::new(RunControl::new(Arc::downgrade(node), None, Scope::new(), RunId::NONE)),
+            served: ServedList::new(),
+            restart: false,
+            protected: false,
+        }
+    }
+
+    use crate::engine::fixtures::{reader_of, reader_with};
+
+    #[test]
+    fn a_node_whose_parent_failed_is_failed_and_its_run_in_flight_restarts_once() {
+        let input: SourceNode<u32> = source();
+        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_of(&input);
+        let (input_node, node): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+        input_node.header().fail(Failure::new("parent", SITE));
+        assert!(input_node.header().stabilize().is_some());
+        for restarting in [false, true] {
+            let mut sched: Sched = Sched::new(false);
+            let epoch: EpochId = open(&mut sched, RunReason::FIRST, Stamp::NONE, false);
+            let mut slot: RunSlot = a_run(&node);
+            slot.restart = restarting;
+            sched.run = Some(slot);
+            let mut work: AfterUnlock = AfterUnlock::default();
+            assert!(!decide(&node, &mut sched, epoch, &mut work));
+            assert!(sched.failed_by_parents && sched.entries.get(&epoch).is_none(), "failed, and its epoch settled");
+            assert!(sched.run.as_ref().expect("in flight").restart);
+            assert_eq!(work.wakes.len(), usize::from(!restarting), "woken to restart only if it was not restarting");
+            work.wakes.clear();
+            drain(work);
+        }
+    }
+
+    #[test]
+    fn a_node_whose_parents_recovered_reruns_only_if_it_never_ran_or_a_parent_changed_since() {
+        let input: SourceNode<u32> = source();
+        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_of(&input);
+        let node: NodeRef = reader.node.erased();
+        let ran: Stamp = ids::now();
+        input.set(1);
+        // (the failure was by parents, it ran, its parent changed since) -> whether it is forced to run
+        for (by_parents, ran_at, changed, forced) in [
+            (true, Stamp::NONE, false, true),
+            (true, Stamp::NONE, true, true),
+            (true, ran, true, true),
+            (true, ids::now(), false, false),
+            (false, Stamp::NONE, false, false),
+        ] {
+            node.header().fail(Failure::new("was failed", SITE));
+            let mut sched: Sched = Sched::new(false);
+            (sched.failed_by_parents, sched.ran_at) = (by_parents, ran_at);
+            let epoch: EpochId = open(&mut sched, RunReason::empty(), Stamp::NONE, false);
+            let mut work: AfterUnlock = AfterUnlock::default();
+            let queued: bool = decide(&node, &mut sched, epoch, &mut work);
+            let case: String = format!("{by_parents} {ran_at:?} {changed} {forced}");
+            assert_eq!(queued, forced, "{case}");
+            assert_eq!(sched.entries.get(&epoch).is_some(), forced, "{case}");
+            if forced {
+                let due: RunReason = sched.entries.get(&epoch).expect("kept").due;
+                assert!(due.contains(RunReason::FORCE | RunReason::RUNNABLE), "{case}");
+            } else if by_parents {
+                assert!(!sched.failed_by_parents, "restored: {case}");
+                assert_eq!(node.header().phase() & phase::FAILED, 0, "{case}");
+            }
+            work.spawns.clear();
+            drain(work);
+            node.header().succeed(phase::FAILED);
+        }
+    }
+
+    #[test]
+    fn a_change_no_newer_than_the_start_of_the_last_run_does_not_make_a_node_due() {
+        let input: SourceNode<u32> = source();
+        let node: NodeRef = input.node.erased();
+        let at: Stamp = ids::stamp();
+        for (newest, due) in [(at, false), (ids::stamp(), true)] {
+            let mut sched: Sched = Sched::new(false);
+            sched.ran_at = at;
+            let epoch: EpochId = open(&mut sched, RunReason::empty(), newest, false);
+            let mut work: AfterUnlock = AfterUnlock::default();
+            assert_eq!(decide(&node, &mut sched, epoch, &mut work), due, "{newest:?}");
+            assert_eq!(sched.entries.get(&epoch).is_some(), due);
+            work.spawns.clear();
+            drain(work);
+        }
+    }
+
+    #[test]
+    fn a_whole_batches_node_waits_for_an_epoch_on_its_way_only_while_it_has_no_run_and_for_a_bounded_time() {
+        let whole: SourceNode<u32> = source_with(Policies::new().batches(batches::WHOLE));
+        let node: NodeRef = whole.node.erased();
+        let decided = |sched: &mut Sched| -> (bool, usize) {
+            let epoch: EpochId = open(sched, RunReason::FIRST, Stamp::NONE, false);
+            let mut work: AfterUnlock = AfterUnlock::default();
+            let queued: bool = decide(&node, sched, epoch, &mut work);
+            let bounded: usize =
+                work.diags.iter().filter(|diag: &&Diag| matches!(diag, Diag::WholeEpochsBound { .. })).count();
+            work.spawns.clear();
+            drain(work);
+            (queued, bounded)
+        };
+        // Another epoch is still on its way: it waits, and counts it.
+        let mut sched: Sched = Sched::new(false);
+        open(&mut sched, RunReason::empty(), Stamp::NONE, true);
+        assert_eq!(decided(&mut sched), (false, 0));
+        assert_eq!(sched.whole_deferred, 1);
+        // Past the bound it runs on what is ready, and says so.
+        sched.whole_deferred = WHOLE_EPOCHS_BOUND - 1;
+        assert_eq!(decided(&mut sched), (true, 1));
+        // Nothing is on its way: it runs, and counts nothing.
+        let mut sched: Sched = Sched::new(false);
+        assert_eq!(decided(&mut sched), (true, 0));
+        assert_eq!(sched.whole_deferred, 0);
+        // A run in flight is the one the epoch waits for, and counts nothing.
+        let mut sched: Sched = Sched::new(false);
+        open(&mut sched, RunReason::empty(), Stamp::NONE, true);
+        sched.run = Some(a_run(&node));
+        assert_eq!(decided(&mut sched), (false, 0));
+        assert_eq!(sched.whole_deferred, 0);
+    }
+
+    #[test]
+    fn a_failure_by_a_ghost_parent_is_the_one_its_error_names_for_that_parents_site_alone() {
+        let node: SourceNode<u32> = source();
+        let erased: NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let (site, other): (&'static Site, &'static Site) = (&SITE, &crate::engine::fixtures::OTHER_SITE);
+        let first: Arc<Failure> = disposed(header, site);
+        assert_eq!((first.message.as_str(), first.site), (DISPOSED, *site));
+        assert!(!Arc::ptr_eq(&first, &disposed(header, site)), "its error names none yet");
+        let nested: Arc<Failure> = Arc::new(Failure { causes: vec![cause("deeper")], ..Failure::new(DISPOSED, *site) });
+        let other_message: Arc<Failure> = Arc::new(Failure::new("another", *site));
+        let other_site: Arc<Failure> = Arc::new(Failure::new(DISPOSED, *other));
+        header.fail(Failure {
+            causes: vec![nested, other_message, other_site, first.clone()],
+            ..Failure::new("parent failed", *header.site)
+        });
+        assert!(Arc::ptr_eq(&first, &disposed(header, site)), "the failure its error names");
+        let again: Arc<Failure> = disposed(header, other);
+        assert_eq!(again.site, *other, "the one of the other site");
+        header.fail(Failure {
+            causes: vec![Arc::new(Failure { causes: vec![cause("deeper")], ..Failure::new(DISPOSED, *site) })],
+            ..Failure::new("parent failed", *header.site)
+        });
+        assert!(!Arc::ptr_eq(&first, &disposed(header, site)), "a cause with causes of its own is no ghost's");
+        header.fail(Failure {
+            causes: vec![Arc::new(Failure::new("another", *site))],
+            ..Failure::new("parent failed", *header.site)
+        });
+        assert_eq!(disposed(header, site).message, DISPOSED, "a cause with another message is no ghost's");
+    }
+
+    #[test]
+    fn framing_opens_an_entry_in_a_child_of_the_parent_unless_either_is_a_ghost() {
+        let epoch: Arc<Epoch> = Epoch::root(&Scope::new());
+        for (ghost_parent, ghost_child) in [(false, false), (true, false), (false, true), (true, true)] {
+            let input: SourceNode<u32> = source();
+            let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_of(&input);
+            let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+            if ghost_parent {
+                parent.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
+            }
+            if ghost_child {
+                child.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
+            }
+            let framed: Option<Children> = frame_child(parent.header(), &child, &epoch);
+            let opened: bool = child.header().lock_sched().entries.get(&epoch.id).is_some();
+            assert_eq!(opened, !ghost_parent && !ghost_child, "parent a ghost: {ghost_parent}, child: {ghost_child}");
+            assert_eq!(framed.is_some(), opened);
+            // Not a parent of the other way round.
+            assert!(frame_child(child.header(), &parent, &epoch).is_none());
+            drop(framed);
+        }
+    }
+
+    /// Releases `parent`'s children in `epoch` with `stamp`, counted or not, and says what started and what opened.
+    fn release(parent: &NodeRef, child: &NodeRef, epoch: &Arc<Epoch>, stamp: Stamp, counted: bool) -> (usize, bool) {
+        let mut work: AfterUnlock = AfterUnlock::default();
+        let carry: Carry<'_> = Carry { stamp, uncounted: (!counted).then_some(epoch) };
+        release_children(
+            parent.header().id,
+            parent.header().subscribers(),
+            epoch.id,
+            carry,
+            &WriterSet::new(),
+            None,
+            &mut work,
+        );
+        let started: usize = work.spawns.len();
+        work.spawns.clear();
+        drain(work);
+        (started, child.header().lock_sched().entries.get(&epoch.id).is_some())
+    }
+
+    #[test]
+    fn an_uncounted_release_opens_an_entry_only_for_a_change_the_child_has_not_seen_or_a_failure_it_sees() {
+        use crate::api::options::resilience;
+        let epoch = || -> Arc<Epoch> { Epoch::root(&Scope::new()) };
+        // A change newer than the child's last run starts it.
+        let input: SourceNode<u32> = source();
+        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_with(&input, resilience::COMPLETE);
+        let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+        input.set(1);
+        let newer: Stamp = parent.header().version.load(Ordering::SeqCst);
+        child.header().lock_sched().queued = false; // the write queued it
+        assert_eq!(release(&parent, &child, &epoch(), newer, false), (1, true));
+        // One its last run saw already opens nothing, and nor does no change at all.
+        child.header().lock_sched().ran_at = ids::stamp();
+        assert_eq!(release(&parent, &child, &epoch(), newer, false), (0, false));
+        assert_eq!(release(&parent, &child, &epoch(), Stamp::NONE, false), (0, false));
+        // A ghost is left to its disposal.
+        child.header().lock_sched().ran_at = Stamp::NONE;
+        child.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
+        assert_eq!(release(&parent, &child, &epoch(), newer, false), (0, false));
+        drop(reader);
+        // A child that fails through its parents sees a parent's failure with no change to carry.
+        for (resilience, fails) in [(resilience::COMPLETE, false), (resilience::NONE, true)] {
+            let input: SourceNode<u32> = source();
+            let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_with(&input, resilience);
+            let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+            parent.header().fail(Failure::new("parent", SITE));
+            assert!(parent.header().stabilize().is_some());
+            release(&parent, &child, &epoch(), Stamp::NONE, false);
+            assert_eq!(child.header().phase() & phase::FAILED != 0, fails);
+        }
+    }
+
+    #[test]
+    fn an_uncounted_release_takes_the_entry_framing_opened_and_keeps_what_it_waits_for() {
+        let epoch: Arc<Epoch> = Epoch::root(&Scope::new());
+        let input: SourceNode<u32> = source();
+        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) =
+            reader_with(&input, crate::api::options::resilience::COMPLETE);
+        let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+        drop(frame_child(parent.header(), &child, &epoch));
+        input.set(1);
+        let newer: Stamp = parent.header().version.load(Ordering::SeqCst);
+        child.header().lock_sched().queued = false; // the write queued it
+        assert_eq!(release(&parent, &child, &epoch, newer, false), (0, true), "it still waits for the counted release");
+        let entry_newest: Stamp = child.header().lock_sched().entries.get(&epoch.id).expect("kept").newest;
+        assert_eq!(entry_newest, newer, "and took the change");
+        // Its writers join the entry's, though no change comes with them.
+        let writer: crate::engine::graph::ids::WriterId = crate::engine::graph::ids::WriterId::node(parent.header().id);
+        let mut work: AfterUnlock = AfterUnlock::default();
+        let carry: Carry<'_> = Carry { stamp: Stamp::NONE, uncounted: Some(&epoch) };
+        let writers: WriterSet = WriterSet::new().with(Some(writer));
+        release_children(parent.header().id, parent.header().subscribers(), epoch.id, carry, &writers, None, &mut work);
+        work.spawns.clear();
+        drain(work);
+        assert!(child.header().lock_sched().entries.get(&epoch.id).expect("kept").writers.contains(writer));
+        assert_eq!(release(&parent, &child, &epoch, newer, true), (1, true), "the counted release starts it");
+    }
+}

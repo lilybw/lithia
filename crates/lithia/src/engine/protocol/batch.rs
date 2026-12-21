@@ -194,3 +194,38 @@ fn deliver_detached(detached: Option<Batch>) {
         crate::engine::protocol::deliver::deliver_outside(batch, &scope::detached());
     }
 }
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::api::options::{Options, Policies};
+    use crate::engine::context::ClosureGuard;
+    use crate::engine::fixtures::{SITE, source};
+    use crate::expand::capture::Captured;
+    use crate::expand::create::{derived, node_ref};
+    use crate::expand::options::DefaultComparator;
+
+    #[test]
+    fn a_node_made_in_a_closure_outside_every_task_gets_its_seed_once_the_closure_ends() {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        let _enter: tokio::runtime::EnterGuard<'_> = runtime.enter();
+        let input: crate::api::handle::SourceNode<u32> = source();
+        let creations: ClosureCreations = ClosureCreations::new();
+        let closure: ClosureGuard = ClosureGuard::enter();
+        let reader = derived(
+            &SITE,
+            &[node_ref(&input)],
+            &Captured::default(),
+            0,
+            || 0,
+            Options::new(Policies::new()),
+            |_: DefaultComparator<u32>| None,
+        );
+        let node: NodeRef = reader.node.erased();
+        assert!(node.header().lock_sched().unseeded, "its creation waits for the closure to end");
+        drop(closure);
+        drop(creations);
+        assert!(!node.header().lock_sched().unseeded, "seeded once the closure ended");
+    }
+}

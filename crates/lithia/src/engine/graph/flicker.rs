@@ -211,3 +211,71 @@ impl NodeHandle {
         self.0.header().stabilized_error()
     }
 }
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::engine::fixtures::{SITE, source};
+
+    #[test]
+    fn a_failed_node_stabilizes_each_new_error_though_its_kind_stays() {
+        let node: crate::api::handle::SourceNode<u32> = source();
+        let erased: crate::engine::graph::node::NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let fail = |message: &str| {
+            header.phase.store(phase::FAILED | phase::ERRORED, Ordering::SeqCst);
+            header.error.update(|slot: &mut Option<Arc<Failure>>| *slot = Some(Arc::new(Failure::new(message, SITE))));
+        };
+        assert!(!header.stabilize().is_some(), "ready, as it was stabilized");
+        fail("first");
+        assert!(header.stabilize().is_some());
+        assert!(!header.stabilize().is_some(), "stabilized already");
+        fail("second");
+        assert!(header.stabilize().is_some(), "another error of the same kind");
+        assert!(!header.stabilize().is_some());
+        header.phase.store(0, Ordering::SeqCst);
+        header.error.update(|slot: &mut Option<Arc<Failure>>| *slot = None);
+        assert!(header.stabilize().is_some(), "ready again, with no error");
+    }
+
+    #[test]
+    fn an_error_that_comes_with_a_kind_stabilized_without_one_is_stabilized() {
+        let node: crate::api::handle::SourceNode<u32> = source();
+        let erased: crate::engine::graph::node::NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let error = |bits: u32| {
+            header.phase.store(bits, Ordering::SeqCst);
+            header.error.update(|slot: &mut Option<Arc<Failure>>| *slot = Some(Arc::new(Failure::new("error", SITE))));
+        };
+        header.phase.store(phase::PENDING | phase::STABILIZED_PENDING, Ordering::SeqCst);
+        assert!(header.stabilize().is_some(), "pending, with no error");
+        error(phase::PENDING | phase::STABILIZED_PENDING | phase::ERRORED);
+        assert!(header.stabilize().is_some(), "pending still, with an error");
+        assert!(!header.stabilize().is_some());
+        header.phase.store(0, Ordering::SeqCst);
+        header.error.update(|slot: &mut Option<Arc<Failure>>| *slot = None);
+        assert!(header.stabilize().is_some(), "ready, with no error");
+        error(phase::ERRORED);
+        assert!(header.stabilize().is_some(), "ready still, with an error");
+    }
+
+    #[test]
+    fn a_node_stabilizes_the_kind_its_phase_names() {
+        let node: crate::api::handle::SourceNode<u32> = source();
+        let erased: crate::engine::graph::node::NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let (pending, shown): (u32, u32) = (phase::PENDING, phase::STABILIZED_PENDING);
+        for (bits, kind) in [
+            (0, Stabilized::READY),
+            (pending, Stabilized::READY),
+            (shown, Stabilized::READY),
+            (pending | shown, Stabilized::PENDING),
+            (phase::FAILED, Stabilized::FAILED),
+            (phase::FAILED | pending | shown, Stabilized::FAILED),
+            (phase::GHOST, Stabilized::GHOST),
+            (phase::GHOST | phase::FAILED | pending | shown, Stabilized::GHOST),
+        ] {
+            assert_eq!(header.stabilized_kind(bits), kind, "phase {bits}");
+        }
+    }
+}

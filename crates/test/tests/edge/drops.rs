@@ -234,3 +234,38 @@ async fn a_chain_a_body_made_frees_without_recursion() {
     .await;
     assert!(freed.is_ok(), "live nodes: {} of {made}", lithia::testing::live_nodes().await);
 }
+
+/// A value a node's body captures drops on the node's runtime when the node is freed from another (spec §10.3).
+#[test]
+fn a_value_a_nodes_body_captures_drops_on_its_nodes_runtime() {
+    let rt_b: tokio::runtime::Runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let b_id: tokio::runtime::Id = rt_b.handle().id();
+    let seen: Seen = Seen::default();
+    let input: SourceNode<u32> = rt_b.block_on(async { node!(1) });
+    let captured: Arc<DropsOn> = Arc::new(DropsOn(seen.clone()));
+    let child: DerivedNode<u32> = rt_b.block_on(async {
+        let child: DerivedNode<u32> = node!(|input| {
+            let _held: &Arc<DropsOn> = captured;
+            *input.get() + 1
+        });
+        lithia::flush().await;
+        child
+    });
+    drop(captured);
+    assert_eq!(*child.get(), 2);
+    assert!(seen.lock().unwrap().is_empty(), "the node's body still holds it");
+    // Neither disposed nor kept by a parent: the last handle goes on this thread, which is in no runtime.
+    drop(input);
+    drop(child);
+    until_blocking(|| !seen.lock().unwrap().is_empty());
+    assert_eq!(seen.lock().unwrap().clone(), vec![Some(b_id)]);
+}
+
+/// Waits for a drop another thread has gathered and not yet run.
+fn until_blocking(done: impl Fn() -> bool) {
+    let deadline: std::time::Instant = std::time::Instant::now() + Duration::from_secs(10);
+    while !done() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}

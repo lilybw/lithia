@@ -302,6 +302,32 @@ async fn a_reader_of_an_outputs_state_reruns_at_its_first_emit() {
 }
 
 #[lithia::test]
+async fn a_stream_of_an_outputs_state_wakes_at_its_first_emit_though_its_host_node_stays_ready() {
+    let n: SourceNode<u32> = node!(0);
+    let b = node!(|n| (len) {
+        let text: String = format!("{}", nonzero(*n.get())?);
+        emit { len: text.len() as u32 };
+        Some(())
+    });
+    let mut states: lithia::StateReader = b.len.node.state();
+    lithia::flush().await;
+    assert_eq!(*b.node.state().get(), State::Ready, "the host-node is ready, its output not emitted yet");
+    assert_eq!(*b.len.node.state().get(), State::Pending);
+    n.set(42);
+    let seen: Option<State> = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let state: Option<State> = states.next().await.map(|state: lithia::Ref<State>| *state);
+            if state != Some(State::Pending) {
+                return state;
+            }
+        }
+    })
+    .await
+    .expect("the stream woke at the first emit");
+    assert_eq!(seen, Some(State::Ready));
+}
+
+#[lithia::test]
 async fn a_reader_of_a_source_outputs_state_reruns_at_its_first_write() {
     let shown: SourceNode<bool> = node!(false);
     let reach: bool = *shown.get();
@@ -328,6 +354,7 @@ async fn a_write_to_a_feeds_own_value_never_stops_it() {
         }
     });
     let mut stream: Changes<u32> = fed.last.changes();
+    lithia::flush().await; // the body is waiting on its channel
     fed.node.set(()); // the host-node's own value, written from outside
     tx.send(7).expect("the body still receives");
     while let Some(value) = stream.next().await {

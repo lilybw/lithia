@@ -549,3 +549,26 @@ where
     let body: Body<K> = Body::Gen(Arc::new(move |yielder: Yielder<K>| -> BoxFut<()> { Box::pin(body(yielder)) }));
     derived_node(site, deps, captured, init, body, options, implicit, Box::new([]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plain_source_that_drops_inline_goes_without_its_runtime() {
+        let none: Outputs = Box::new([]);
+        assert!(!needs_runtime::<u32>(Kind::Source, &none, false, None));
+        assert!(!needs_runtime::<String>(Kind::Source, &none, false, None));
+        assert!(needs_runtime::<u32>(Kind::Derived, &none, false, None));
+        assert!(needs_runtime::<u32>(Kind::AsyncSource, &none, false, None));
+        assert!(needs_runtime::<u32>(Kind::Source, &none, true, None), "a keyed node");
+        assert!(needs_runtime::<Vec<String>>(Kind::Source, &none, false, None), "a value that may drop user code");
+        let owning: Equals<u32> = {
+            let owned: Vec<u32> = vec![1];
+            Equals::shared(move |a: &u32, b: &u32| owned.contains(a) && a == b)
+        };
+        assert!(needs_runtime::<u32>(Kind::Source, &none, false, Some(&owning)));
+        let plain: Equals<u32> = Equals::shared(|a: &u32, b: &u32| a == b);
+        assert!(!needs_runtime::<u32>(Kind::Source, &none, false, Some(&plain)));
+    }
+}
