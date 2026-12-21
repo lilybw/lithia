@@ -37,10 +37,10 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 97, 60 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
+- Models: 101, 64 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
   and the rest of the sweeps it replaced, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (90 rows, the small models whole and every
-  larger one to a depth bound) takes about 16 minutes of one worker; the 63 models of the ci tier hold 6.5 million
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (94 rows, the small models whole and every
+  larger one to a depth bound) takes about 16 minutes of one worker; the 65 models of the ci tier hold 6.6 million
   states in all; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
   minutes).
 - Termination: each model checks the spec without fairness (`Unfair`), the invariant `Progress` (every
@@ -50,8 +50,9 @@ each still fails its own model.
 - Merged steps: three bookkeeping steps of `Scheduling.tla` (the close loop's end, the drain's end, an
   empty first-poll delivery) are taken inside the step before them, a reduction that keeps every
   property and leaves about a fifth of each scheduling model's states.
-- Mutations: 105 rules (S1–S73 but S56, L1–L35 but L24 and L25), each failing its own model by a named
-  property; 77 of the 97 models have at least one. When last counted, at 82 rules, the quick tier caught 70.
+- Mutations: 113 rules (S1–S81 but S56, L1–L35 but L24 and L25), each failing its own model by a named
+  property but S77 and S81, two tells kept as rows a model cannot catch (README, Findings); 81 of the 101
+  models have at least one. When last counted, at 82 rules, the quick tier caught 70.
 
 ## Loom
 
@@ -62,7 +63,7 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 81, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 87, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
@@ -73,6 +74,9 @@ scope's live count.
   epoch order. Models running side by side in one process therefore explore the same interleavings.
 - Fences: loom treats `SeqCst` accesses as `AcqRel` but checks `SeqCst` fences, so the store-then-load
   handshakes between a count's change and the reads that decide whether to settle use fences (spec §10.1).
+  The told protocol's handshake, a phase change against a tell's busy mark (spec §7.6), rests on the total
+  order of its `SeqCst` accesses alone; `sync::seq_cst_handshake` stands for that order with a fence
+  under loom only, so the models check the protocol without a fence on its fast path.
 - Reference counts: loom does not see `Arc` counts, so a model that needs an order only they decide, such as
   the absorbed rise's, holds a thread there with a value whose `Drop` waits for a flag.
 - Wakers: a pending task is parked until its waker moves it back to the queue. A thread waiting for a
@@ -171,21 +175,23 @@ These make nothing fail, and are harmless:
 `.github/scripts/mutations.py` keeps each mutation as code, applies it to a copy of the workspace and runs
 the test named for it, which must fail; `--list` names them.
 
-- W1–W23, the protocol: W9 and W11–W15 the walk cut-off, W10 the one-step end, W16–W18 the pruning of an
+- W1–W25, the protocol: W9 and W11–W15 the walk cut-off, W10 the one-step end, W16–W18 the pruning of an
   unframed write's waves, W19–W20 the changes a run absorbed, W21 a commit's stamp, W22 a node's reflow of
-  itself and W23 a seed's hold on its entry.
+  itself, W23 a seed's hold on its entry, W24 the told stamp a write's delivery carries and W25 an async
+  source's run start held off by its write lock.
 - F1–F5 and F7, the fast path and the runs a `flush` keeps; C1, a reused run control; B1–B2, tokens held
   inline.
 - S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its
   fences, trials that meet, a rise's walk and the cascade marks that bound it.
 - K1–K3, the wakes that end a stopped, retired or freed run; Q1–Q3, the comparator a node takes by
   default; D1–D2, where drops run and the runtime they run in.
-- P1–P24, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
+- P1–P27, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
   reads no value, plain nodes' stamps, readers that read what was told, a tell's busy mark, its store
   before its stamp, the successes and shutdowns it tells and the streams it wakes after the scheduling
   lock, a failure through the parents kept while its causes are the same, an output's first emit told to
-  the readers of its state, and the `Pending` a phase shows.
+  the readers of its state, the `Pending` a phase shows, and the told protocol's loom models: a tell
+  under way marked busy until its stamp is set, and the state and error read under the told lock.
 - N1–N83, `node!` and named types:
   - N1–N2, what `node!` keeps of a value and its field paths; N3–N5, the reads it leaves undereferenced;
     N6, a field's value;
