@@ -15,14 +15,18 @@ pub(crate) use parking_lot::MutexGuard;
 /// A non-poisoning mutex: parking_lot's, or loom's under `--cfg lithia_loom`.
 #[cfg(not(lithia_loom))]
 #[derive(Default)]
-pub(crate) struct Mutex<T>(parking_lot::Mutex<T>);
+pub(crate) struct Mutex<T: ?Sized>(parking_lot::Mutex<T>);
 
 #[cfg(not(lithia_loom))]
 impl<T> Mutex<T> {
     pub(crate) const fn new(value: T) -> Mutex<T> {
         Mutex(parking_lot::Mutex::new(value))
     }
+}
 
+/// The lock of a value whose type ends unsized, such as a node's scheduling state (spec §11.4 step 1).
+#[cfg(not(lithia_loom))]
+impl<T: ?Sized> Mutex<T> {
     #[inline]
     pub(crate) fn lock(&self) -> MutexGuard<'_, T> {
         self.0.lock()
@@ -191,14 +195,17 @@ impl<T> std::ops::Deref for Padded<T> {
 
 /// Non-poisoning mutex over loom's, with parking_lot's interface.
 #[cfg(lithia_loom)]
-pub(crate) struct Mutex<T>(loom::sync::Mutex<T>);
+pub(crate) struct Mutex<T: ?Sized>(loom::sync::Mutex<T>);
 
 #[cfg(lithia_loom)]
 impl<T> Mutex<T> {
     pub(crate) fn new(value: T) -> Mutex<T> {
         Mutex(loom::sync::Mutex::new(value))
     }
+}
 
+#[cfg(lithia_loom)]
+impl<T: ?Sized> Mutex<T> {
     pub(crate) fn lock(&self) -> MutexGuard<'_, T> {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }

@@ -106,7 +106,7 @@ fn note_written(here: ThreadContext<'_>, node: &NodeRef) {
     let header: &crate::engine::graph::header::Header = writer.header();
     let target: *const () = Arc::as_ptr(node).cast::<()>();
     let edge: bool = std::ptr::eq(Arc::as_ptr(&writer).cast::<()>(), target)
-        || header.targets.iter().any(|weak: &WeakNodeRef| std::ptr::eq(weak.as_ptr().cast::<()>(), target));
+        || header.targets().iter().any(|weak: &WeakNodeRef| std::ptr::eq(weak.as_ptr().cast::<()>(), target));
     if edge {
         return;
     }

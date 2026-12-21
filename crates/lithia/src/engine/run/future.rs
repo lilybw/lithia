@@ -18,13 +18,15 @@ use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::node::{
-    AsyncFn, Body, BodyAndComparator, BoxFut, CommitOrigin, Displaced, GenFn, Node, NodeRef, SyncFn, WeakNodeRef,
+    AsyncFn, Body, BodyAndComparator, BoxFut, CommitOrigin, Displaced, GenFn, NodeRef, RunnableTyped, SyncFn,
+    WeakNodeRef, commit, land_item,
 };
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::lifecycle::{PollOutcome, RunEnd};
 use crate::engine::run::control::RunControl;
 use crate::engine::run::yielder::Yielder;
 use crate::engine::sync::MutexGuard;
+use crate::engine::word::ValueCell;
 use crate::engine::{context, protocol};
 
 /// A panic's payload, as `catch_unwind` returns it.
@@ -90,9 +92,11 @@ fn reusable(frame: Frame) -> Option<Arc<RunControl>> {
     Arc::get_mut(&mut shared).is_some_and(RunControl::reset).then_some(shared)
 }
 
-/// `node` as the node of value type `K` it is; `None` only for a node of another type.
-pub(super) fn typed<K: NodeValue>(node: &NodeRef) -> Option<&Node<K>> {
-    node.as_any().downcast_ref::<Node<K>>()
+/// What `node`, a node with a body of value type `K`, keeps of its value type; `None` for a node of another type, or
+/// one without a body, which never runs.
+#[inline]
+pub(super) fn typed<K: NodeValue>(node: &NodeRef) -> Option<&RunnableTyped<K>> {
+    node.typed_any().downcast_ref::<RunnableTyped<K>>()
 }
 
 /// Ends a run's state, dropping its body's future.
@@ -103,7 +107,11 @@ fn stop<K: NodeValue>(state: &mut RunState<K>) {
 
 /// Builds the run's state from the node's body, and takes its comparator, both under one lock; a keyed refresh
 /// replacing them afterwards reaches the next run (spec §10.1, Keyed nodes).
-fn prepare<K: NodeValue>(node: &Node<K>, shared: &Arc<RunControl>, equals: &mut Option<Equals<K>>) -> RunState<K> {
+fn prepare<K: NodeValue>(
+    node: &RunnableTyped<K>,
+    shared: &Arc<RunControl>,
+    equals: &mut Option<Equals<K>>,
+) -> RunState<K> {
     let mut code: MutexGuard<'_, BodyAndComparator<K>> = node.code.lock();
     equals.clone_from(&code.equals);
     let yielder = |equals: &Option<Equals<K>>| -> Yielder<K> {
@@ -138,10 +146,9 @@ impl<K: NodeValue> RunFuture<K> {
     /// A run of the node `node` refers to, made with that node's header and the control `kept` an
     /// ended run left, if any; the run takes `node` over.
     pub(crate) fn new(node: WeakNodeRef, header: &Header, kept: Option<Arc<RunControl>>) -> RunFuture<K> {
-        let expected: RunId = if header.kind == crate::engine::graph::header::Kind::AsyncSource {
-            header.block_run.load(Ordering::SeqCst)
-        } else {
-            RunId::NONE
+        let expected: RunId = match header.block() {
+            Some(block) => block.block_run.load(Ordering::SeqCst),
+            None => RunId::NONE,
         };
         let shared: Arc<RunControl> = RunControl::for_run(kept, node, header, expected);
         RunFuture {
@@ -265,7 +272,7 @@ impl<K: NodeValue> RunFuture<K> {
         *polls = polls.saturating_add(1);
         let ended: bool = matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_));
         if ended || *polls >= 2 || matches!(outcome, PollOutcome::Yielded) {
-            typed.header.diag.under_way.store(true, Ordering::Release);
+            node.header().diag.under_way.store(true, Ordering::Release);
         }
         if ended {
             stop(state);
@@ -310,18 +317,19 @@ fn end_poll(
 fn poll_body<K: NodeValue>(
     frame: &Frame,
     node: &NodeRef,
-    typed: &Node<K>,
+    typed: &RunnableTyped<K>,
     shared: &RunControl,
     equals: Option<&Equals<K>>,
     poll: impl FnOnce() -> Polled<K>,
 ) -> PollOutcome {
-    let host: bool = !typed.header.outputs().is_empty();
+    let header: &Header = node.header();
+    let host: bool = !header.outputs().is_empty();
     context::entered(frame, || {
         // A host-node's emits are collected over the poll and publish at its end (spec §3.7 rule 2).
         // A derived host-node's emits are compared as they are made, a source host-node's at the land,
         // where a write from outside may have come before them (spec §3.7 rules 3, 4).
         let sink: Option<crate::engine::run::emit::Sink> = host.then(|| -> crate::engine::run::emit::Sink {
-            let derived: bool = typed.header.kind == crate::engine::graph::header::Kind::Derived;
+            let derived: bool = header.kind == crate::engine::graph::header::Kind::Derived;
             crate::engine::run::emit::Sink::enter(derived.then(|| node.clone()))
         });
         let polled: Result<Polled<K>, PanicPayload> = {
@@ -335,9 +343,9 @@ fn poll_body<K: NodeValue>(
         let published = |own: Option<K>, emits: crate::engine::graph::outputs::Emits| -> Result<(), PanicPayload> {
             catch_unwind(AssertUnwindSafe(|| {
                 if host {
-                    typed.publish_host(shared, own, emits, equals)
+                    publish_host(header, &typed.value, shared, own, emits, equals)
                 } else if let Some(own) = own {
-                    typed.publish(shared, own, equals)
+                    publish(header, &typed.value, shared, own, equals)
                 }
             }))
         };
@@ -369,79 +377,77 @@ fn poll_body<K: NodeValue>(
     })
 }
 
-impl<K: NodeValue> Node<K> {
-    /// Runs a run of this node, whose body is synchronous, as a plain call in the fast path's loop, as
-    /// `run_here` does; boxed only if the body turned out not synchronous and suspended (spec §11.4, step 4).
-    pub(crate) fn run_plain(
-        &self,
-        node: &NodeRef,
-        weak: WeakNodeRef,
-        cx: &mut Context<'_>,
-        kept: &mut Option<Arc<RunControl>>,
-    ) -> Option<crate::engine::exec::fast_path::RunTask> {
-        let header: &Header = &self.header;
-        // Only an async source block waits for a run id of its own, and its body is never synchronous.
-        debug_assert!(
-            header.kind != crate::engine::graph::header::Kind::AsyncSource,
-            "lithia: an async source ran as a plain call"
-        );
-        let frame: Frame = Frame::new(Target::Run(RunControl::for_run(kept.take(), weak, header, RunId::NONE)));
-        let shared: &Arc<RunControl> = control(&frame);
-        let (started, mut closes): (bool, Tokens) = protocol::lifecycle::start_run(node, shared);
-        if started {
-            // Taken after the start, so a run a keyed reclaim gated until now calls the new body; its comparator
-            // comes with it.
-            let (body, equals): (PlainBody<K>, Option<Equals<K>>) = {
-                let code: MutexGuard<'_, BodyAndComparator<K>> = self.code.lock();
-                let body: PlainBody<K> = match code.body.as_ref() {
-                    Some(Body::Sync(f)) => Some(Ok(f.clone())),
-                    Some(_) => Some(Err(())),
-                    None => None,
-                };
-                let equals: Option<Equals<K>> = if matches!(body, Some(Ok(_))) { code.equals.clone() } else { None };
-                (body, equals)
+/// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop, as
+/// `run_here` does; boxed only if the body turned out not synchronous and suspended (spec §11.4, step 4).
+pub(crate) fn run_plain<K: NodeValue>(
+    node: &NodeRef,
+    weak: WeakNodeRef,
+    cx: &mut Context<'_>,
+    kept: &mut Option<Arc<RunControl>>,
+) -> Option<crate::engine::exec::fast_path::RunTask> {
+    let header: &Header = node.header();
+    let Some(typed) = typed::<K>(node) else {
+        unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
+    };
+    // Only an async source block waits for a run id of its own, and its body is never synchronous.
+    debug_assert!(
+        header.kind != crate::engine::graph::header::Kind::AsyncSource,
+        "lithia: an async source ran as a plain call"
+    );
+    let frame: Frame = Frame::new(Target::Run(RunControl::for_run(kept.take(), weak, header, RunId::NONE)));
+    let shared: &Arc<RunControl> = control(&frame);
+    let (started, mut closes): (bool, Tokens) = protocol::lifecycle::start_run(node, shared);
+    if started {
+        // Taken after the start, so a run a keyed reclaim gated until now calls the new body; its comparator
+        // comes with it.
+        let (body, equals): (PlainBody<K>, Option<Equals<K>>) = {
+            let code: MutexGuard<'_, BodyAndComparator<K>> = typed.code.lock();
+            let body: PlainBody<K> = match code.body.as_ref() {
+                Some(Body::Sync(f)) => Some(Ok(f.clone())),
+                Some(_) => Some(Err(())),
+                None => None,
             };
-            match body {
-                Some(Ok(f)) => {
-                    shared.begin_poll();
-                    let outcome: PollOutcome =
-                        poll_body(&frame, node, self, shared, equals.as_ref(), || Poll::Ready(Some(f())));
-                    let mut batch: Option<Batch> = frame.take_recorded();
-                    header.diag.under_way.store(true, Ordering::Release);
-                    drop(f);
-                    // Only this thread wrote it, during the call.
-                    let stamp: Stamp = shared.stamp.load(Ordering::SeqCst);
-                    closes.append(end_poll(node, shared, &mut batch, &outcome, stamp));
-                }
-                // Disposed meanwhile: the run ends with nothing.
-                None => {
-                    closes.append(end_poll(node, shared, &mut frame.take_recorded(), &PollOutcome::Ended, Stamp::NONE))
-                }
-                Some(Err(())) => {
-                    // A body of another kind is polled as a future, given the run it has started.
-                    crate::engine::exec::fast_path::close_later(closes);
-                    let mut future: RunFuture<K> = RunFuture {
-                        runtime: crate::engine::exec::fast_path::runtime_key(header),
-                        frame: Some(frame),
-                        state: RunState::Started,
-                        equals: None,
-                        polls: 0,
-                    };
-                    return match future.poll_with(cx, Some(node)) {
-                        Poll::Ready(()) => {
-                            *kept = future.ended_control();
-                            None
-                        }
-                        Poll::Pending => Some(Box::pin(future)),
-                    };
-                }
+            let equals: Option<Equals<K>> = if matches!(body, Some(Ok(_))) { code.equals.clone() } else { None };
+            (body, equals)
+        };
+        match body {
+            Some(Ok(f)) => {
+                shared.begin_poll();
+                let outcome: PollOutcome =
+                    poll_body(&frame, node, typed, shared, equals.as_ref(), || Poll::Ready(Some(f())));
+                let mut batch: Option<Batch> = frame.take_recorded();
+                header.diag.under_way.store(true, Ordering::Release);
+                drop(f);
+                // Only this thread wrote it, during the call.
+                let stamp: Stamp = shared.stamp.load(Ordering::SeqCst);
+                closes.append(end_poll(node, shared, &mut batch, &outcome, stamp));
+            }
+            // Disposed meanwhile: the run ends with nothing.
+            None => closes.append(end_poll(node, shared, &mut frame.take_recorded(), &PollOutcome::Ended, Stamp::NONE)),
+            Some(Err(())) => {
+                // A body of another kind is polled as a future, given the run it has started.
+                crate::engine::exec::fast_path::close_later(closes);
+                let mut future: RunFuture<K> = RunFuture {
+                    runtime: crate::engine::exec::fast_path::runtime_key(header),
+                    frame: Some(frame),
+                    state: RunState::Started,
+                    equals: None,
+                    polls: 0,
+                };
+                return match future.poll_with(cx, Some(node)) {
+                    Poll::Ready(()) => {
+                        *kept = future.ended_control();
+                        None
+                    }
+                    Poll::Pending => Some(Box::pin(future)),
+                };
             }
         }
-        // Closed when the host's poll ends, after this node's references are gone (spec §10.1).
-        crate::engine::exec::fast_path::close_later(closes);
-        *kept = reusable(frame);
-        None
     }
+    // Closed when the host's poll ends, after this node's references are gone (spec §10.1).
+    crate::engine::exec::fast_path::close_later(closes);
+    *kept = reusable(frame);
+    None
 }
 
 impl<K: NodeValue> Drop for RunFuture<K> {
@@ -462,51 +468,55 @@ impl<K: NodeValue> Drop for RunFuture<K> {
     }
 }
 
-impl<K: NodeValue> Node<K> {
-    /// Publishes an item of a host-node's `run`, its own value if it has one, compared with `equals`, and the outputs
-    /// it emitted, unless the run was superseded, whose emits are discarded (spec §3.7 rule 2).
-    pub(crate) fn publish_host(
-        &self,
-        run: &RunControl,
-        own: Option<K>,
-        emits: crate::engine::graph::outputs::Emits,
-        equals: Option<&Equals<K>>,
-    ) {
-        let header: &Header = &self.header;
-        let mut displaced: Displaced<K> = Displaced::default();
-        let mut left: crate::engine::graph::outputs::DisplacedOutputs = Vec::new();
-        let mut superseded: Option<crate::engine::graph::outputs::Emits> = None;
-        {
-            let _write: MutexGuard<'_, ()> = header.write.lock();
-            if !run.is_cancelled() && header.runs.load(Ordering::SeqCst) == run.id() && !header.is_ghost() {
-                let _ = self.land_item(own, emits, CommitOrigin::Item(run), equals, &mut displaced, &mut left);
-            } else {
-                displaced.discarded = own;
-                superseded = Some(emits);
-            }
+/// Publishes an item of a host-node's `run`, its own value, into `cell`, if it has one, compared with `equals`, and the
+/// outputs it emitted, unless the run was superseded, whose emits are discarded (spec §3.7 rule 2).
+pub(crate) fn publish_host<K: NodeValue>(
+    header: &Header,
+    cell: &ValueCell<K>,
+    run: &RunControl,
+    own: Option<K>,
+    emits: crate::engine::graph::outputs::Emits,
+    equals: Option<&Equals<K>>,
+) {
+    let mut displaced: Displaced<K> = Displaced::default();
+    let mut left: crate::engine::graph::outputs::DisplacedOutputs = Vec::new();
+    let mut superseded: Option<crate::engine::graph::outputs::Emits> = None;
+    {
+        let _write: MutexGuard<'_, ()> = header.write.lock();
+        if !run.is_cancelled() && header.runs.load(Ordering::SeqCst) == run.id() && !header.is_ghost() {
+            let _ = land_item(header, cell, own, emits, CommitOrigin::Item(run), equals, &mut displaced, &mut left);
+        } else {
+            displaced.discarded = own;
+            superseded = Some(emits);
         }
-        if let Some(superseded) = superseded {
-            crate::engine::lifetime::drops::drop_later(superseded, header.runtime.as_ref());
-        }
-        displaced.release(header.runtime.as_ref());
-        crate::engine::graph::outputs::release(header.outputs(), left, header.runtime.as_ref());
     }
+    if let Some(superseded) = superseded {
+        crate::engine::lifetime::drops::drop_later(superseded, header.runtime.as_ref());
+    }
+    displaced.release(header.runtime.as_ref());
+    crate::engine::graph::outputs::release(header.outputs(), left, header.runtime.as_ref());
+}
 
-    /// Publishes an item of `run`, compared with `equals`, unless the run was superseded (spec §6.4, §7.3 item 4).
-    pub(crate) fn publish(&self, run: &RunControl, value: K, equals: Option<&Equals<K>>) {
-        let header: &Header = &self.header;
-        let mut displaced: Displaced<K> = Displaced::default();
-        {
-            let _write: MutexGuard<'_, ()> = header.write.lock();
-            // A node with no value is a ghost, which the check below finds first (spec §10.5).
-            if !run.is_cancelled() && header.runs.load(Ordering::SeqCst) == run.id() && !header.is_ghost() {
-                let _ = self.commit(None, value, CommitOrigin::Item(run), equals, &mut displaced);
-            } else {
-                displaced.discarded = Some(value);
-            }
+/// Publishes an item of `run` into `cell`, compared with `equals`, unless the run was superseded (spec §6.4, §7.3
+/// item 4).
+pub(crate) fn publish<K: NodeValue>(
+    header: &Header,
+    cell: &ValueCell<K>,
+    run: &RunControl,
+    value: K,
+    equals: Option<&Equals<K>>,
+) {
+    let mut displaced: Displaced<K> = Displaced::default();
+    {
+        let _write: MutexGuard<'_, ()> = header.write.lock();
+        // A node with no value is a ghost, which the check below finds first (spec §10.5).
+        if !run.is_cancelled() && header.runs.load(Ordering::SeqCst) == run.id() && !header.is_ghost() {
+            let _ = commit(header, cell, None, value, CommitOrigin::Item(run), equals, &mut displaced);
+        } else {
+            displaced.discarded = Some(value);
         }
-        displaced.release(header.runtime.as_ref());
     }
+    displaced.release(header.runtime.as_ref());
 }
 
 #[cfg(all(test, not(lithia_loom)))]
@@ -561,14 +571,14 @@ mod tests {
             // Its header still says synchronous, so `first`'s run hands it to the fast path, which
             // calls it plainly until it finds the body suspends.
             let node: &TypedNodeRef<u32> = second.node.typed().expect("a node of its own");
-            assert!(node.header.sync_body);
+            assert!(node.header().sync_body());
             let body: AsyncFn<u32> = Arc::new(|| -> BoxFut<u32> {
                 Box::pin(async {
                     tokio::task::yield_now().await;
                     7
                 })
             });
-            node.code.lock().body = Some(Body::Async(body));
+            node.code().with_body().expect("a derived node's body").lock().body = Some(Body::Async(body));
             input.set(1);
             // A suspended run's item comes after `flush` returns; this waits for it.
             let mut items: crate::Changes<u32> = second.changes();

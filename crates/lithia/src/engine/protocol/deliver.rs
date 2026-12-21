@@ -378,7 +378,7 @@ fn served_by(run: &Arc<RunControl>) -> Option<(NodeRef, ServedEpochs)> {
     let node: NodeRef = run.node.upgrade()?;
     let served: Option<ServedEpochs> = {
         let guard: SchedGuard<'_> = node.header().lock_sched();
-        match &guard.run {
+        match guard.run_slot() {
             Some(slot) if slot.id == run.id() && !run.is_cancelled() => {
                 Some(slot.served.iter().map(|s: &Served| (s.epoch.clone(), s.writers.clone())).collect())
             }

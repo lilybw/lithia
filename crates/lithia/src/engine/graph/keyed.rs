@@ -146,7 +146,7 @@ pub(crate) struct KeyedSet(BTreeMap<KeyHash, Bucket>);
 
 impl KeyedSet {
     pub(crate) fn insert(&mut self, node: NodeRef) {
-        let hash: KeyHash = node.header().keyed.key.as_ref().map_or(0, |key: &Key| key.hash);
+        let hash: KeyHash = node.header().key().map_or(0, |key: &Key| key.hash);
         self.0.entry(hash).or_default().push(node);
     }
 
@@ -216,22 +216,23 @@ impl KeyedSet {
 /// Whether `node`'s key is the one hashed to `hash` with value `value`; runs the key type's `PartialEq`, so never
 /// under a lock.
 pub(crate) fn has_key(node: &NodeRef, hash: KeyHash, value: &dyn DynKey) -> bool {
-    node.header().keyed.key.as_ref().is_some_and(|own: &Key| own.matches(hash, value))
+    node.header().key().is_some_and(|own: &Key| own.matches(hash, value))
 }
 
 /// Adds a fresh keyed node to its creator's set; returns the nodes there already whose key hashes
 /// alike, for [`is_duplicate`] once the lock is released.
 pub(crate) fn note_fresh(creator: &mut Sched, node: &NodeRef) -> Vec<NodeRef> {
-    let hash: KeyHash = node.header().keyed.key.as_ref().map_or(0, |key: &Key| key.hash);
-    let alike: Vec<NodeRef> = creator.keyed.bucket(hash, |_: &Header| true);
-    creator.keyed.insert(node.clone());
+    let hash: KeyHash = node.header().key().map_or(0, |key: &Key| key.hash);
+    let keyed: &mut KeyedSet = &mut creator.creations_mut().keyed;
+    let alike: Vec<NodeRef> = keyed.bucket(hash, |_: &Header| true);
+    keyed.insert(node.clone());
     alike
 }
 
 /// Whether one of `alike` has `node`'s key: a run created it twice; reported, never refused.
 pub(crate) fn is_duplicate(node: &NodeRef, alike: &[NodeRef]) -> bool {
     let header: &Header = node.header();
-    let Some(key) = header.keyed.key.as_ref() else {
+    let Some(key) = header.key() else {
         return false;
     };
     alike.iter().any(|other: &NodeRef| has_key(other, key.hash, &*key.value))
@@ -312,7 +313,7 @@ pub(crate) fn same_targets(header: &Header, captured: &[NodeRef]) -> bool {
     wanted.sort_unstable();
     wanted.dedup();
     let mut held: Vec<NodeId> =
-        header.targets.iter().filter_map(WeakNodeRef::upgrade).map(|node: NodeRef| node.header().id).collect();
+        header.targets().iter().filter_map(WeakNodeRef::upgrade).map(|node: NodeRef| node.header().id).collect();
     held.sort_unstable();
     held.dedup();
     wanted == held

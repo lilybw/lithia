@@ -16,6 +16,7 @@ use crate::engine::graph::keyed::{
     DynKey, Inputs, Key, KeyDetector, KeyedChangeDetector, ReadMasks, StoredInput, parent_ids, read_masks, same_reads,
 };
 use crate::engine::graph::node::{Node, NodeRef, TypedNodeRef};
+use crate::engine::graph::parts::{AsyncSourceParts, DerivedParts, PlainSourceParts};
 use crate::engine::graph::place::Place;
 use crate::engine::protocol::reclaim::{decided, reclaim};
 use crate::expand::options::PickEquals;
@@ -199,7 +200,7 @@ impl<K: NodeValue> Reclaimed<K> {
 
     fn adopt(&self, options: Options<K>) {
         if let Some(old) = self.0.adopt_equals(options.equals) {
-            old.release(self.0.header.runtime.as_ref());
+            old.release(self.0.header().runtime.as_ref());
         }
         decided(&self.0);
     }
@@ -238,7 +239,15 @@ impl Keyed {
 }
 
 pub(crate) fn typed<K: NodeValue>(node: NodeRef) -> TypedNodeRef<K> {
-    match node.into_any().downcast::<Node<K>>() {
+    let node: Arc<dyn Any + Send + Sync> = match node.into_any().downcast::<Node<K, PlainSourceParts>>() {
+        Ok(node) => return node,
+        Err(other) => other,
+    };
+    let node: Arc<dyn Any + Send + Sync> = match node.downcast::<Node<K, AsyncSourceParts>>() {
+        Ok(node) => return node,
+        Err(other) => other,
+    };
+    match node.downcast::<Node<K, DerivedParts>>() {
         Ok(node) => node,
         Err(_) => unreachable!("lithia: a reclaimed node of the wrong value type"),
     }
@@ -258,15 +267,17 @@ fn reclaim_or_create<K: NodeValue>(
     let node: TypedNodeRef<K> = typed(node);
     // A node a crate gave masks passes the lookup without them; where they differ from these, the refresh lets it
     // go and makes the node anew, whatever its captures (spec §7.6, Access; §10.1, Keyed nodes).
-    if node.header.keyed.reads_given && !same_reads(&node.header, masks) {
+    if node.header().reads_given() && !same_reads(node.header(), masks) {
         return Reclaim::Changed(Reclaimed(node));
     }
     let same: bool = if kind == Kind::Source {
-        node.value.load().is_some_and(|current: crate::Ref<K>| {
+        node.value().load().is_some_and(|current: crate::Ref<K>| {
             probes.iter().all(|probe: &&dyn KeyedChangeDetector| probe.matches(&*current))
         })
     } else {
-        node.header.keyed.inputs.lock().as_ref().is_some_and(|inputs: &Inputs| inputs.matches(probes))
+        node.header().keyed.as_deref().is_some_and(|keyed: &crate::engine::graph::header::KeyedIdentity| {
+            keyed.inputs.lock().as_ref().is_some_and(|inputs: &Inputs| inputs.matches(probes))
+        })
     };
     if same { Reclaim::Same(Reclaimed(node)) } else { Reclaim::Changed(Reclaimed(node)) }
 }

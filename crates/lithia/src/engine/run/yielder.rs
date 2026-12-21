@@ -48,8 +48,14 @@ impl<K: NodeValue> Future for YieldItem<'_, K> {
         match this.value.take() {
             Some(value) => {
                 let node: Option<NodeRef> = this.yielder.shared.node.upgrade();
-                match node.as_ref().and_then(typed::<K>) {
-                    Some(node) => node.publish(&this.yielder.shared, value, this.yielder.equals.as_ref()),
+                match node.as_ref().and_then(|node: &NodeRef| Some((node.header(), typed::<K>(node)?))) {
+                    Some((header, typed)) => crate::engine::run::future::publish(
+                        header,
+                        &typed.value,
+                        &this.yielder.shared,
+                        value,
+                        this.yielder.equals.as_ref(),
+                    ),
                     None => crate::engine::lifetime::drops::drop_owned(value, None),
                 }
                 // Read by the same poll, on the same thread.

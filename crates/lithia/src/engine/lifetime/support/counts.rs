@@ -213,7 +213,7 @@ pub(super) fn apply(
             }
         }
         if sched.registered {
-            for target in header.targets.iter().filter_map(WeakNodeRef::upgrade) {
+            for target in header.targets().iter().filter_map(WeakNodeRef::upgrade) {
                 add(&target.header().lifetime.edges, delta);
                 reached.push((target, !live));
             }
@@ -276,7 +276,7 @@ pub(crate) fn check_unread(header: &Header) {
 /// The site of a memo that support keeps running though nothing reads it, for the warning.
 pub(super) fn unread(header: &Header) -> Option<&'static crate::Site> {
     if header.is_unit
-        || !header.targets.is_empty()
+        || !header.targets().is_empty()
         || header.lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0
         || header.lifetime.captured.load(Ordering::SeqCst) > 0
         || !is_held(header)

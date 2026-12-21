@@ -10,7 +10,7 @@ use crate::api::options::{Options, Policies};
 use crate::api::site::SiteCounter;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::NodeRef;
+use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::sched::SchedGuard;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::counts::{
@@ -190,7 +190,7 @@ fn a_new_writer_counts_an_edge_on_its_targets_only_while_it_is_supported() {
         add_writer(&w, std::slice::from_ref(&t));
         assert_eq!(count(&t.header().lifetime.edges), edges, "a writer marked {writer_flags}");
         assert!(w.header().lock_sched().registered);
-        t.header().lifetime.writers.lock().clear();
+        *t.header().lifetime.writers.lock() = None;
     }
     before_w.restore(w.header());
     before_t.restore(t.header());
@@ -369,11 +369,11 @@ fn a_trial_claims_a_supported_node_once_and_reads_its_counts_and_looped_out_edge
     reset(f.header(), LOOPED);
     reset(w.header(), LIVE);
     w.header().lifetime.anchors.store(0, Ordering::SeqCst);
-    w.header().lock_sched().generation.extend([h.clone(), f.clone()]);
+    w.header().lock_sched().creations_mut().generation.extend([h.clone(), f.clone()]);
     let Claim::Took(member) = claim(&w, &trial) else { panic!("claimed") };
     assert_eq!(member.out.iter().map(|n: &NodeRef| n.header().id).collect::<Vec<_>>(), vec![h.header().id]);
     unclaim(&w);
-    w.header().lock_sched().generation.clear();
+    w.header().lock_sched().creations_mut().generation.clear();
     before_h.restore(h.header());
     before_f.restore(f.header());
 
@@ -423,15 +423,15 @@ fn a_candidate_needs_a_trial_only_while_the_loops_alone_count_it() {
     assert!(needs_trial(&n));
 
     // A writer counts it from outside the loops unless it is supported on one, or is not supported.
-    n.header().lifetime.writers.lock().push(Arc::downgrade(&w));
+    n.header().lifetime.writers.lock().get_or_insert_with(Box::default).push(Arc::downgrade(&w));
     for (flags, needs) in [(LIVE, false), (LIVE | ABOVE, false), (LIVE | LOOPED, true), (LOOPED, true), (0, true)] {
         reset(w.header(), flags);
         assert_eq!(needs_trial(&n), needs, "a writer marked {flags}");
     }
-    n.header().lifetime.writers.lock().clear();
+    *n.header().lifetime.writers.lock() = None;
 
     // So does the creator that holds it, if it counted an edge to it.
-    *n.header().lifetime.held_by.lock() = Some(Arc::downgrade(&c));
+    let _: Option<WeakNodeRef> = n.header().hold_in(Some(Arc::downgrade(&c)));
     for (own, creator_flags, needs) in [
         (LIVE | LOOPED | BY_CREATOR, LIVE, false),
         (LIVE | LOOPED | BY_CREATOR, LIVE | LOOPED, true),
@@ -442,7 +442,7 @@ fn a_candidate_needs_a_trial_only_while_the_loops_alone_count_it() {
         reset(c.header(), creator_flags);
         assert_eq!(needs_trial(&n), needs, "{own} held by {creator_flags}");
     }
-    *n.header().lifetime.held_by.lock() = None;
+    let _: Option<WeakNodeRef> = n.header().hold_in(None);
     before_c.restore(c.header());
     before_w.restore(w.header());
     before.restore(n.header());
@@ -832,7 +832,7 @@ fn a_crossing_counts_every_node_it_reaches_and_tells_which_of_them_it_let_fall()
         let mut sched: SchedGuard<'_> = p.header().lock_sched();
         sched.registered = true;
         sched.subscribers.insert(c.header().id, Arc::downgrade(&c), crate::access::sub_nodes::SubNodeSet::ALL);
-        sched.generation.push(m.clone());
+        sched.creations_mut().generation.push(m.clone());
     }
     let ids = |reached: &[(NodeRef, bool)]| -> Vec<(NodeId, bool)> {
         reached.iter().map(|(node, fell): &(NodeRef, bool)| (node.header().id, *fell)).collect()
@@ -871,7 +871,7 @@ fn a_crossing_counts_every_node_it_reaches_and_tells_which_of_them_it_let_fall()
     assert_eq!(flags_of(p.header()) & INFLIGHT, 0, "nothing it reached is still down");
     assert!(!apply(&p, &mut sched, true, false, &mut reached), "nothing changed");
     sched.registered = registered;
-    sched.generation.clear();
+    sched.creations_mut().generation.clear();
     sched.subscribers.clear();
     drop(sched);
     for (node, counts) in all.iter().zip(&before) {

@@ -14,7 +14,10 @@ pub const NODE_ALLOCATIONS: &[usize] = {
             Err(_) => panic!("an Arc's layout overflows"),
         }
     }
-    &[in_arc(Layout::new::<node::Node<u64>>()), in_arc(Layout::new::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 4]>>())]
+    &[
+        in_arc(Layout::new::<node::Node<u64, parts::PlainSourceParts>>()),
+        in_arc(Layout::new::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 4]>>()),
+    ]
 };
 
 pub(crate) mod epoch;
@@ -25,6 +28,7 @@ pub(crate) mod keyed;
 pub(crate) mod lineage;
 pub(crate) mod node;
 pub(crate) mod outputs;
+pub(crate) mod parts;
 pub(crate) mod place;
 pub(crate) mod sched;
 pub(crate) mod scope;

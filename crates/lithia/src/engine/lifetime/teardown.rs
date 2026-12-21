@@ -8,10 +8,12 @@ use std::sync::atomic::Ordering;
 use tokio::runtime::Handle;
 
 use crate::NodeValue;
+use crate::api::options::Equals;
 use crate::engine::diag;
 use crate::engine::graph::epoch::Tokens;
-use crate::engine::graph::header::{Header, phase};
-use crate::engine::graph::node::{BodyAndComparator, Node, NodeRef, Parents};
+use crate::engine::graph::header::{Header, KeyedIdentity, phase};
+use crate::engine::graph::node::{BodySlot, Node, NodeRef, Parents};
+use crate::engine::graph::parts::{AsyncBlock, CodePart, ParentEdges, PartsOfKind};
 use crate::engine::graph::sched::{LetGo, Sched};
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::op::{self, Operation};
@@ -30,7 +32,7 @@ pub(crate) fn detach(header: &Header) -> Detached {
     if header.lifetime.counted.swap(false, Ordering::SeqCst) {
         header.scope.node_freed();
     }
-    let parents: Option<Parents> = header.parents.lock().take();
+    let parents: Option<Parents> = header.parent_edges().and_then(|edges: &ParentEdges| edges.parents.lock().take());
     if let Some(list) = parents.as_ref() {
         for parent in list {
             // The last reader leaving may leave a memo unread (spec §12).
@@ -39,7 +41,7 @@ pub(crate) fn detach(header: &Header) -> Detached {
             }
         }
     }
-    let lease: Option<SharedLease> = header.lifetime.lease.lock().take();
+    let lease: Option<SharedLease> = header.block().and_then(|block: &AsyncBlock| block.lease.lock().take());
     if let Some(lease) = lease {
         lease.end();
     }
@@ -58,7 +60,7 @@ impl Detached {
 
 /// Freeing a node once its last reference drops: its open work closes, and what it holds is released, off the
 /// protocol where a drop may run user code (spec §10.1, §10.3).
-impl<K: NodeValue> Drop for Node<K> {
+impl<K: NodeValue, P: PartsOfKind> Drop for Node<K, P> {
     fn drop(&mut self) {
         let _op: Operation = op::enter();
         let header: &mut Header = &mut self.header;
@@ -67,21 +69,23 @@ impl<K: NodeValue> Drop for Node<K> {
             diag::freed_before_first_run(header.site);
         }
         let detached: Detached = detach(header);
-        let sched: &mut Sched = header.sched.get_mut();
+        let sched: &mut Sched = header.parts.sched_mut();
         let mut tokens: Tokens = Tokens::new();
-        for (_, entry) in std::mem::take(&mut sched.entries) {
-            tokens.push(entry.epoch);
-        }
-        if let Some(slot) = sched.run.take() {
-            // Woken, a parked run finds its node gone and drops its future, captures included.
-            slot.shared.cancel();
-            slot.shared.wake();
-            for served in slot.served {
+        if let Some(runs) = sched.run_state_mut() {
+            for (_, entry) in std::mem::take(&mut runs.entries) {
+                tokens.push(entry.epoch);
+            }
+            if let Some(slot) = runs.run.take() {
+                // Woken, a parked run finds its node gone and drops its future, captures included.
+                slot.shared.cancel();
+                slot.shared.wake();
+                for served in slot.served {
+                    tokens.add(served.epoch, served.tokens);
+                }
+            }
+            for served in std::mem::take(&mut runs.handover) {
                 tokens.add(served.epoch, served.tokens);
             }
-        }
-        for served in std::mem::take(&mut sched.handover) {
-            tokens.add(served.epoch, served.tokens);
         }
         sched.subscribers.clear();
         sched.trace.clear();
@@ -92,23 +96,24 @@ impl<K: NodeValue> Drop for Node<K> {
         tokens.close();
         // Taken, not cloned: its count is one every thread on the runtime changes.
         let runtime: Option<Handle> = header.runtime.take();
-        if let Some(value) = self.value.replace(None) {
+        if let Some(value) = self.typed.value.replace(None) {
             drops::drop_value(value, runtime.as_ref());
         }
-        let code: &mut BodyAndComparator<K> = self.code.get_mut();
+        let (equals, body): (Option<Equals<K>>, BodySlot<K>) = self.typed.code.take_all();
         // Key, kept inputs and a closure comparator may carry user drop glue, which teardown never runs inline.
-        if let Some(equals) = code.equals.take() {
+        if let Some(equals) = equals {
             equals.release(runtime.as_ref());
         }
-        if let Some(key) = self.header.keyed.key.take() {
+        if let Some(keyed) = self.header.keyed.take() {
+            let KeyedIdentity { key, mut inputs, .. } = *keyed;
             drops::drop_later(key, runtime.as_ref());
-        }
-        if let Some(inputs) = self.header.keyed.inputs.get_mut().take() {
-            inputs.release(runtime.as_ref());
+            if let Some(inputs) = inputs.get_mut().take() {
+                inputs.release(runtime.as_ref());
+            }
         }
         // The body last, which most nodes that need their runtime defer: it hands the handle on to its parcel. A run
         // holds a clone of it only during a poll, which holds the node too, so here it is the body's last reference.
-        match code.body.take() {
+        match body {
             Some(body) => drops::drop_later_taking(body, runtime),
             None => drop(runtime),
         }

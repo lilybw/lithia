@@ -27,8 +27,8 @@ impl<K: NodeValue> Place<K> {
     pub(crate) fn read(&self) -> Result<Ref<K>, DisposedError> {
         match self {
             Place::Node(node) => {
-                ghost_check(&node.header)?;
-                node.value.load().ok_or(DisposedError)
+                ghost_check(node.header())?;
+                node.value().load().ok_or(DisposedError)
             }
             Place::Output(host, cell) => read_output(host, cell),
         }
@@ -109,7 +109,15 @@ impl<K: NodeValue> Place<K> {
             Place::Node(node) => {
                 // The comparator's operand; the commit lets go of it, so it may reuse the value's allocation.
                 let equals: Option<Equals<K>> = node.comparator();
-                node.commit(Some(current), next, CommitOrigin::Write, equals.as_ref(), displaced)
+                crate::engine::graph::node::commit(
+                    node.header(),
+                    node.value(),
+                    Some(current),
+                    next,
+                    CommitOrigin::Write,
+                    equals.as_ref(),
+                    displaced,
+                )
             }
             Place::Output(host, cell) => {
                 drop(current);
@@ -135,7 +143,7 @@ impl<K: NodeValue> Place<K> {
                 let erased: NodeRef = node.clone();
                 // A plain source node is never framed or seeded, so it never has a run to stop; a
                 // host-node's body is never stopped by a write (spec §3.7 rule 4).
-                if node.header.kind != Kind::Source && node.header.outputs().is_empty() {
+                if node.header().kind != Kind::Source && node.header().outputs().is_empty() {
                     protocol::lifecycle::kill_run(&erased);
                 }
                 batch::record_write(&erased, stamp, changed);

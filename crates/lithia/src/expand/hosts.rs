@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
 use crate::api::options::Options;
-use crate::engine::graph::header::Kind;
 use crate::engine::graph::node::{Body, BoxFut, NodeRef};
 use crate::engine::graph::outputs::{DisplacedOutputs, Emits, OutputCell, Outputs, typed_cell};
+use crate::engine::graph::parts::{AsyncSourceParts, PlainSourceParts};
 use crate::engine::graph::place::Place;
 use crate::engine::run::emit::Sink;
 use crate::expand::capture::Captured;
@@ -114,7 +114,7 @@ fn source_host_node<K: NodeValue>(
     for cell in outputs.iter() {
         cell.settle_first();
     }
-    source_node(site, Kind::Source, &Captured::default(), own, None, options, implicit, outputs)
+    source_node::<K, PlainSourceParts>(site, &Captured::default(), own, None, options, implicit, outputs)
 }
 
 /// Creates a source host-node fed by an async block: its first run, which writes from outside
@@ -137,7 +137,7 @@ where
 {
     let body: Body<K> = Body::Once(crate::expand::create::leased(captured, block));
     let outputs: Outputs = outputs_of(outputs());
-    source_node(site, Kind::AsyncSource, captured, init, Some(body), options, implicit, outputs)
+    source_node::<K, AsyncSourceParts>(site, captured, init, Some(body), options, implicit, outputs)
 }
 
 /// The output cell `out` of the host-node `host` refers to.

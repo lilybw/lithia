@@ -61,8 +61,8 @@ impl<K: NodeValue> Watched<K> {
         let found: Option<Ref<K>> = match self {
             Watched::Node(node) => node
                 .upgrade()
-                .filter(|node: &TypedNodeRef<K>| !node.header.is_ghost())
-                .and_then(|node: TypedNodeRef<K>| node.value.load()),
+                .filter(|node: &TypedNodeRef<K>| !node.header().is_ghost())
+                .and_then(|node: TypedNodeRef<K>| node.value().load()),
             Watched::Output(host, cell) => (|| -> Option<Ref<K>> {
                 let host: NodeRef = host.upgrade()?;
                 if host.header().is_ghost() {
@@ -122,7 +122,7 @@ impl<K: NodeValue> Changes<K> {
         let (watched, receiver): (Watched<K>, Option<tokio::sync::watch::Receiver<ChangeSeq>>) = match place {
             Place::Node(node) => {
                 let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
-                    subscribe(&mut node.header.changes.lock(), Some(&node.header.streamed));
+                    subscribe(&mut node.header().changes.lock(), Some(&node.header().streamed));
                 (Watched::Node(Arc::downgrade(node)), receiver)
             }
             // An output's stream wakes on the output's changes alone (spec §3.7 rule 1).

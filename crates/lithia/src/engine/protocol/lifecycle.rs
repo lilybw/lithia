@@ -16,7 +16,7 @@ use crate::engine::graph::lineage::{Lineage, Places};
 use crate::engine::graph::node::{Children, NodeRef};
 use crate::engine::graph::sched::entries::{Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList, merge_served};
-use crate::engine::graph::sched::{Sched, SchedGuard};
+use crate::engine::graph::sched::{CreatorState, RunSchedule, Sched, SchedGuard};
 use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, drain_deferred, release_or_fold, wake_gated};
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::deliver::{ServedEpochs, deliver_children, deliver_into, deliver_outside_deferred};
@@ -32,9 +32,7 @@ use crate::engine::sync::MutexGuard;
 pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Tokens) {
     let header: &Header = node.header();
     let mut work: AfterUnlock = AfterUnlock::default();
-    let creator: Option<NodeRef> = header.creator.and_then(|_: NodeId| {
-        header.lifetime.held_by.lock().as_ref().and_then(crate::engine::graph::node::WeakNodeRef::upgrade)
-    });
+    let creator: Option<NodeRef> = header.creator().and_then(|_: NodeId| header.holder());
     // Epochs a cut rerun read its writes from, dropped once the lock is released.
     let mut suppress_from: Epochs = Vec::new();
     let mut too_fast: Option<u64> = None;
@@ -45,21 +43,21 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
         sched.queued = false;
-        let standing: Standing = if sched.run.is_some() || header.creator.is_none() {
+        let standing: Standing = if sched.body_run_state().run.is_some() || header.creator().is_none() {
             Standing::Free
         } else {
             standing(node, creator.as_ref())
         };
-        let started: bool = if sched.run.is_some() || whole_epochs_wait(header, sched) {
+        let started: bool = if sched.body_run_state().run.is_some() || whole_epochs_wait(header, sched) {
             // A `batches: WHOLE` node framed again meanwhile starts once that epoch is ready too.
             false
         } else if standing == Standing::Gated {
             // Its creator decides it first: it starts again once the creator has moved on.
             false
         } else {
-            let protected: bool = !sched.handover.is_empty();
-            let mut served: ServedList = std::mem::take(&mut sched.handover);
-            sched.entries.take_where(
+            let protected: bool = !sched.body_run_state().handover.is_empty();
+            let mut served: ServedList = std::mem::take(&mut sched.body_run_state().handover);
+            sched.body_run_state().entries.take_where(
                 |entry: &Entry| entry.is_ready(),
                 |entry: Entry| {
                     let record: Served = Served {
@@ -83,7 +81,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
             // Let go of by its creator, with nothing left that can reach it: it is being freed, and
             // only this task keeps it alive for now (spec §7.2, Creator order).
             let orphaned: bool = standing == Standing::Free
-                && header.creator.is_some()
+                && header.creator().is_some()
                 && header.lifetime.anchors.load(Ordering::SeqCst) == 0
                 && header.lifetime.captured.load(Ordering::SeqCst) == 0
                 && sched.subscribers.is_empty();
@@ -98,8 +96,8 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
                 close_served(node, sched, served, &mut work);
                 false
             } else {
-                sched.ran_at = ids::now();
-                sched.whole_deferred = 0;
+                sched.body_run_state().ran_at = ids::now();
+                sched.body_run_state().whole_deferred = 0;
                 let id: RunId = if header.kind == Kind::AsyncSource {
                     shared.expected()
                 } else {
@@ -107,10 +105,11 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
                 };
                 shared.set_id(id);
                 shared.set_scope(&served[0].epoch.scope);
-                if !sched.suppress_in.is_empty() {
+                if sched.creations.as_deref().is_some_and(|creations: &CreatorState| !creations.suppress_in.is_empty())
+                {
                     // What the lineage wrote there by now: a run cut by a write from its own task
                     // may record its earlier writes only after the cut (spec §7.4, Case AA).
-                    suppress_from = std::mem::take(&mut sched.suppress_in);
+                    suppress_from = std::mem::take(&mut sched.creations_mut().suppress_in);
                     let mut suppress: Vec<NodeId> = Vec::new();
                     for epoch in &suppress_from {
                         for written in epoch.written_by(header.writer) {
@@ -122,9 +121,10 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
                     shared.set_suppress(suppress);
                 }
                 header.begin_run();
-                too_fast = sched.rate.count();
+                too_fast = sched.body_run_state().rate.count();
                 sched.failed_by_parents = false;
-                sched.run = Some(RunSlot { id, shared: shared.clone(), served, restart: false, protected });
+                sched.body_run_state().run =
+                    Some(RunSlot { id, shared: shared.clone(), served, restart: false, protected });
                 work.take_generation(sched);
                 true
             }
@@ -209,7 +209,7 @@ pub(crate) fn after_poll(
         let current: bool = !shared.is_cancelled()
             && !header.is_ghost()
             && header.runs.load(Ordering::SeqCst) == shared.id()
-            && guard.run.as_ref().is_some_and(|slot: &RunSlot| slot.id == shared.id());
+            && guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == shared.id());
         if current {
             header.fail(Failure::new(message.clone(), *header.site));
             failed = true;
@@ -218,7 +218,7 @@ pub(crate) fn after_poll(
     let first: bool = !shared.first_done();
     let snapshot: Option<(ServedEpochs, ServedEpochs, bool, Stamp, bool)> = {
         let guard: SchedGuard<'_> = header.lock_sched();
-        match &guard.run {
+        match guard.run_slot() {
             Some(slot) if slot.id == shared.id() => {
                 // A run's passing `Pending` is no state unless the poll leaves the run suspended or between items,
                 // which only the current run shows (spec §7.6).
@@ -297,7 +297,7 @@ pub(crate) fn after_poll(
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
         let mut released: usize = 0;
-        let Sched { run, entries, .. } = &mut *sched;
+        let RunSchedule { run, entries, .. } = sched.body_run_state();
         if let Some(slot) = run.as_mut().filter(|slot: &&mut RunSlot| slot.id == shared.id()) {
             for record in slot.served.iter_mut() {
                 if first && !record.released {
@@ -335,7 +335,7 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         let sched: &mut Sched = &mut guard;
         // A superseded, cancelled or torn-down run, or an item owed to epochs an earlier run released
         // (delivered through child epochs), goes through `after_poll`.
-        let slot: RunSlot = match sched.run.take() {
+        let slot: RunSlot = match sched.body_run_state().run.take() {
             Some(slot)
                 if slot.id == shared.id()
                     && !slot.restart
@@ -345,7 +345,7 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
                 slot
             }
             other => {
-                sched.run = other;
+                sched.body_run_state().run = other;
                 return None;
             }
         };
@@ -392,7 +392,7 @@ fn end_unsuperseded(
     for mut record in served {
         if !record.released {
             record.carry = record.carry.max(own_stamp).max(stabilized);
-            released += usize::from(release_or_fold(&mut sched.entries, node, &record, work));
+            released += usize::from(release_or_fold(&mut sched.body_run_state().entries, node, &record, work));
         }
         if record.tokens > 0 {
             work.closes.add(record.epoch, record.tokens);
@@ -401,13 +401,15 @@ fn end_unsuperseded(
     address_releases(sched, work, released);
     // Keyed nodes it did not reclaim are let go, and its creations' lineages are the ones the next run finds (§7.4).
     work.drain_holdover(sched);
-    let let_go: Option<Places> =
-        header.lineage.as_ref().or(sched.root_lineage.as_ref()).map(|lineage: &Arc<Lineage>| lineage.rotate());
+    let let_go: Option<Places> = header
+        .lineage()
+        .or(sched.creations.as_deref().and_then(|creations: &CreatorState| creations.root_lineage.as_ref()))
+        .map(|lineage: &Arc<Lineage>| lineage.rotate());
     if !work.released.is_empty() {
         sched.releasing = true;
     }
-    let follow_up: bool =
-        !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
+    let follow_up: bool = !whole_epochs_wait(header, sched)
+        && sched.body_run_state().entries.values().any(|entry: &Entry| entry.is_ready());
     if end == RunEnd::Finished && follow_up && !sched.queued && !header.is_ghost() {
         sched.queued = true;
         work.spawns.push(node.clone());
@@ -434,7 +436,7 @@ fn drain_end(header: &Header, work: AfterUnlock, let_go: Option<Places>) -> Toke
 /// with the item's stamp, so the children see the change even if the new run's item is equal.
 pub(super) fn carry_published(node: &NodeRef, shared: &Arc<RunControl>, stamp: Stamp) {
     let mut guard: SchedGuard<'_> = node.header().lock_sched();
-    if let Some(slot) = guard.run.as_mut().filter(|slot: &&mut RunSlot| slot.id == shared.id()) {
+    if let Some(slot) = guard.body_run_state().run.as_mut().filter(|slot: &&mut RunSlot| slot.id == shared.id()) {
         for record in slot.served.iter_mut().filter(|record: &&mut Served| !record.released) {
             record.carry = record.carry.max(stamp);
         }
@@ -448,10 +450,13 @@ pub(super) fn protect_ends(node: &NodeRef, shared: &Arc<RunControl>) {
     {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
-        let ran_at: Stamp = sched.ran_at;
+        let ran_at: Stamp = sched.body_run_state().ran_at;
         // As in `decide`: an entry runnable only for a reflow waits for the run to end.
-        let waiting: bool = sched.entries.values().any(|entry: &Entry| entry.is_ready() && !entry.reflow_only(ran_at));
-        if let Some(slot) = sched.run.as_mut().filter(|slot: &&mut RunSlot| slot.id == shared.id() && slot.protected) {
+        let waiting: bool =
+            sched.body_run_state().entries.values().any(|entry: &Entry| entry.is_ready() && !entry.reflow_only(ran_at));
+        if let Some(slot) =
+            sched.body_run_state().run.as_mut().filter(|slot: &&mut RunSlot| slot.id == shared.id() && slot.protected)
+        {
             slot.protected = false;
             // The run itself is polling, so it needs no wake.
             if waiting && !slot.restart {
@@ -485,10 +490,10 @@ fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: RunEnd) -> Option<Toke
     {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
-        let slot: RunSlot = match sched.run.take() {
+        let slot: RunSlot = match sched.body_run_state().run.take() {
             Some(slot) if slot.id == shared.id() => slot,
             other => {
-                sched.run = other;
+                sched.body_run_state().run = other;
                 return None;
             }
         };
@@ -501,7 +506,7 @@ fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: RunEnd) -> Option<Toke
                 sched.releasing = true;
             }
             for record in slot.served {
-                merge_served(&mut sched.handover, record);
+                merge_served(&mut sched.body_run_state().handover, record);
             }
             if !sched.queued {
                 sched.queued = true;
@@ -522,7 +527,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     // The epochs the dropped run served: their children are told of the failure (spec §9.2).
     let served: ServedEpochs = {
         let guard: SchedGuard<'_> = header.lock_sched();
-        match &guard.run {
+        match guard.run_slot() {
             Some(slot) if slot.id == shared.id() => {
                 slot.served.iter().map(|s: &Served| (s.epoch.clone(), s.writers.clone())).collect()
             }
@@ -537,7 +542,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
-        if sched.run.is_some() {
+        if sched.body_run_state().run.is_some() {
             return pending;
         }
         sched.queued = false;
@@ -546,6 +551,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
             header.fail(Failure::new("runtime shut down", *header.site));
         }
         let ready: Vec<EpochId> = sched
+            .body_run_state()
             .entries
             .iter()
             .filter(|(_, entry): &(&EpochId, &Entry)| entry.due.contains(RunReason::RUNNABLE))
@@ -554,7 +560,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
         for epoch in ready {
             settle(node, sched, epoch, &mut work);
         }
-        let handover: ServedList = std::mem::take(&mut sched.handover);
+        let handover: ServedList = std::mem::take(&mut sched.body_run_state().handover);
         close_served(node, sched, handover, &mut work);
     }
     let ghost: bool = header.is_ghost();
@@ -580,7 +586,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
 pub(crate) fn kill_run(node: &NodeRef) {
     let shared: Option<Arc<RunControl>> = {
         let guard: SchedGuard<'_> = node.header().lock_sched();
-        guard.run.as_ref().map(|slot: &RunSlot| slot.shared.clone())
+        guard.run_slot().map(|slot: &RunSlot| slot.shared.clone())
     };
     if let Some(shared) = shared {
         shared.cancel();
@@ -596,15 +602,18 @@ pub(crate) fn retire(node: &NodeRef) {
     let shared: Option<Arc<RunControl>> = {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
-        let epochs: Vec<EpochId> = sched.entries.keys().copied().collect();
+        // A plain source has no run state: it never runs, and nothing frames or seeds it.
+        let epochs: Vec<EpochId> =
+            sched.run_state().map_or_else(Vec::new, |runs: &RunSchedule| runs.entries.keys().copied().collect());
         for epoch in epochs {
             settle(node, sched, epoch, &mut work);
         }
-        let handover: ServedList = std::mem::take(&mut sched.handover);
+        let handover: ServedList =
+            sched.run_state_mut().map(|runs: &mut RunSchedule| std::mem::take(&mut runs.handover)).unwrap_or_default();
         close_served(node, sched, handover, &mut work);
         sched.queued = false;
         wake_gated(sched, &mut work);
-        match sched.run.take() {
+        match sched.run_state_mut().and_then(|runs: &mut RunSchedule| runs.run.take()) {
             Some(slot) => {
                 let shared: Arc<RunControl> = slot.shared.clone();
                 close_served(node, sched, slot.served, &mut work);
@@ -657,7 +666,7 @@ mod tests {
 
         fn wake_by_ref(self: &Arc<Self>) {
             self.wakes.fetch_add(1, Ordering::SeqCst);
-            if self.node.header().sched.is_locked() {
+            if self.node.header().parts.sched().is_locked() {
                 self.locked.fetch_add(1, Ordering::SeqCst);
             }
         }

@@ -13,7 +13,7 @@ use crate::engine::graph::ids::{EpochId, NodeId, Stamp};
 use crate::engine::graph::node::{Children, NodeRef};
 use crate::engine::graph::sched::entries::{Entries, Entry};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served};
-use crate::engine::graph::sched::{LetGo, Sched, SchedGuard};
+use crate::engine::graph::sched::{LetGo, RunSchedule, Sched, SchedGuard};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::protocol::propagate::{Carry, CutRerun, release_children, rerun_cut};
 use crate::engine::run::control::RunControl;
@@ -310,8 +310,11 @@ pub(crate) fn drain_deferred(mut work: AfterUnlock) -> Tokens {
 /// Queues a run of an idle node that has work left, as one its creator gated; true if it did.
 pub(super) fn queue_if_runnable(node: &NodeRef) -> bool {
     let mut guard: SchedGuard<'_> = node.header().lock_sched();
-    let ready: bool = !guard.handover.is_empty() || guard.entries.values().any(|entry: &Entry| entry.is_ready());
-    let queue: bool = ready && guard.run.is_none() && !guard.queued && !node.header().is_ghost();
+    // A plain source has no run state, and nothing to run.
+    let ready: bool = guard.run_state().is_some_and(|runs: &RunSchedule| {
+        runs.run.is_none() && (!runs.handover.is_empty() || runs.entries.values().any(|entry: &Entry| entry.is_ready()))
+    });
+    let queue: bool = ready && !guard.queued && !node.header().is_ghost();
     if queue {
         guard.queued = true;
     }
@@ -329,10 +332,14 @@ pub(crate) fn resume(node: &NodeRef) {
 
 /// Hands the nodes this creator gated to `work`, to start again; they gate again if it still decides them.
 pub(super) fn wake_gated(sched: &mut Sched, work: &mut AfterUnlock) {
-    if sched.gated.is_empty() {
+    let Some(creations) = sched.creations.as_deref_mut() else {
+        return;
+    };
+    if creations.gated.is_empty() {
         return;
     }
-    work.resumes.extend(sched.gated.drain(..).map(|(_, weak): (NodeId, crate::engine::graph::node::WeakNodeRef)| weak));
+    work.resumes
+        .extend(creations.gated.drain(..).map(|(_, weak): (NodeId, crate::engine::graph::node::WeakNodeRef)| weak));
 }
 
 #[cfg(test)]
@@ -361,7 +368,7 @@ mod tests {
 
     /// A run's control for no node, whose references the tests count.
     fn control() -> Arc<RunControl> {
-        let node: WeakNodeRef = std::sync::Weak::<Node<u32>>::new();
+        let node: WeakNodeRef = std::sync::Weak::<Node<u32, crate::engine::graph::parts::DerivedParts>>::new();
         Arc::new(RunControl::new(node, None, Scope::new(), RunId::NONE))
     }
 

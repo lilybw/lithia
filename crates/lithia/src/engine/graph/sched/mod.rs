@@ -11,7 +11,6 @@ mod tests;
 pub(crate) mod waves;
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use crate::engine::sync::MutexGuard;
 
@@ -21,52 +20,31 @@ use crate::engine::graph::ids::{EpochId, NodeId, Stamp};
 use crate::engine::graph::keyed::{self, KeyedSet};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::parts::OptionalPart;
 use crate::engine::graph::sched::entries::{Entries, Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList};
 use crate::engine::graph::sched::subscribers::Subscribers;
 use crate::engine::graph::sched::waves::Wave;
 
-/// Scheduler state of one node, guarded by its scheduling lock.
-pub(crate) struct Sched {
-    /// Open entries not taken by a run, one per epoch the node is framed in.
-    pub(crate) entries: Entries,
-    /// The run in flight, if any.
-    pub(crate) run: Option<RunSlot>,
-    /// Epochs a superseded run served, handed to the next run.
-    pub(crate) handover: ServedList,
+/// Scheduler state of one node, guarded by its scheduling lock; it ends in its kind's run part, `R`: `Sched` as the
+/// engine reaches it (spec §7, §11.4).
+pub(crate) struct SchedRecord<R: ?Sized> {
     /// A run task was spawned and has not started yet.
     pub(crate) queued: bool,
     /// Created, but its creation has not been delivered yet.
     pub(crate) unseeded: bool,
-    /// Clock stamp when the last run started.
-    pub(crate) ran_at: Stamp,
     /// Children by id, held weakly; a freed child removes itself, without a scan of the others.
     pub(crate) subscribers: Subscribers,
     /// What `lithia::testing::settled` follows from this node; only `testing::trace` touches it.
     pub(crate) trace: crate::testing::trace::Trace,
-    /// The generation: nodes the runs created without a key, held until the next run is decided.
-    pub(crate) generation: Vec<NodeRef>,
-    /// The generation's keyed nodes; a release hands them to the holdover.
-    pub(crate) keyed: KeyedSet,
-    /// Keyed nodes of released generations, held until a run ends without being superseded.
-    pub(crate) holdover: KeyedSet,
-    /// The lineage a top-level node's creations descend from, made at its first creation.
-    pub(crate) root_lineage: Option<Arc<Lineage>>,
+    /// What its runs created and hold, made at its first creation or cut (spec §7.4, §10.1).
+    pub(crate) creations: Option<Box<CreatorState>>,
     /// Disposed: creations under this node get no creator.
     pub(crate) closed: bool,
     /// A stopped run's generation is being released; the node is not quiet until it is.
     pub(crate) releasing: bool,
     /// Failed through its parents rather than its own panic.
     pub(crate) failed_by_parents: bool,
-    /// Nodes this node created that wait for it to decide them before they run.
-    pub(crate) gated: Vec<(NodeId, WeakNodeRef)>,
-    /// Epochs whose writes by this node's lineage its next run leaves alone, as a cut writer's
-    /// rerun does (spec §7.4); read when that run starts, so writes recorded after the cut count.
-    pub(crate) suppress_in: Epochs,
-    /// Epochs that became ready while a `batches: WHOLE` node waited, since its last run started.
-    pub(crate) whole_deferred: u32,
-    /// Run starts in the current window, for the rerun-rate warning (spec §12).
-    pub(crate) rate: crate::engine::diag::RateWindow,
     /// On a chain root: no node below has two parents or `batches: WHOLE`, so a write may go
     /// unframed (spec §7.2, Framing).
     pub(crate) solo: bool,
@@ -80,6 +58,58 @@ pub(crate) struct Sched {
     pub(crate) owed: u8,
     /// Its writer edges count on its targets: set once it registered as their writer.
     pub(crate) registered: bool,
+    /// Its run state, for a kind with a body.
+    pub(crate) run_part: R,
+}
+
+/// A node's scheduling state, of whichever kind, as the engine reaches it.
+pub(crate) type Sched = SchedRecord<dyn OptionalPart<RunSchedule>>;
+
+/// The run state of a node with a body: its open entries, the run in flight and the epochs it owes (spec §7, §11.4).
+pub(crate) struct RunSchedule {
+    /// Open entries not taken by a run, one per epoch the node is framed in.
+    pub(crate) entries: Entries,
+    /// The run in flight, if any.
+    pub(crate) run: Option<RunSlot>,
+    /// Epochs a superseded run served, handed to the next run.
+    pub(crate) handover: ServedList,
+    /// Clock stamp when the last run started.
+    pub(crate) ran_at: Stamp,
+    /// Epochs that became ready while a `batches: WHOLE` node waited, since its last run started.
+    pub(crate) whole_deferred: u32,
+    /// Run starts in the current window, for the rerun-rate warning (spec §12).
+    pub(crate) rate: crate::engine::diag::RateWindow,
+}
+
+impl RunSchedule {
+    pub(crate) fn new() -> RunSchedule {
+        RunSchedule {
+            entries: Entries::default(),
+            run: None,
+            handover: ServedList::new(),
+            ran_at: Stamp::NONE,
+            whole_deferred: 0,
+            rate: crate::engine::diag::RateWindow::new(),
+        }
+    }
+}
+
+/// What a creator's runs created and hold, and the epochs a cut writer's next run leaves alone (spec §7.4, §10.1).
+#[derive(Default)]
+pub(crate) struct CreatorState {
+    /// The generation: nodes the runs created without a key, held until the next run is decided.
+    pub(crate) generation: Vec<NodeRef>,
+    /// The generation's keyed nodes; a release hands them to the holdover.
+    pub(crate) keyed: KeyedSet,
+    /// Keyed nodes of released generations, held until a run ends without being superseded.
+    pub(crate) holdover: KeyedSet,
+    /// The lineage a top-level node's creations descend from, made at its first creation.
+    pub(crate) root_lineage: Option<Arc<Lineage>>,
+    /// Nodes this node created that wait for it to decide them before they run.
+    pub(crate) gated: Vec<(NodeId, WeakNodeRef)>,
+    /// Epochs whose writes by this node's lineage its next run leaves alone, as a cut writer's
+    /// rerun does (spec §7.4); read when that run starts, so writes recorded after the cut count.
+    pub(crate) suppress_in: Epochs,
 }
 
 /// Creations a creator let go of, by their place in the list a release appended them to; each takes back its
@@ -127,13 +157,39 @@ impl Drop for SchedGuard<'_> {
     }
 }
 
+impl<R> SchedRecord<R> {
+    /// A node's scheduling state, ending in its kind's run part.
+    pub(crate) fn new(unseeded: bool, run_part: R) -> SchedRecord<R> {
+        SchedRecord {
+            queued: false,
+            unseeded,
+            subscribers: Subscribers::new(),
+            trace: crate::testing::trace::Trace::new(),
+            creations: None,
+            closed: false,
+            releasing: false,
+            failed_by_parents: false,
+            solo: true,
+            waves: Vec::new(),
+            waves_floor: 0,
+            claim: None,
+            owed: 0,
+            registered: false,
+            run_part,
+        }
+    }
+}
+
 impl Sched {
     /// Panics unless the lock's invariants hold: entries in epoch order, a runnable entry waiting on
     /// no parent, an unreleased obligation holding a token, and a handover only while no run is in flight.
     #[cfg(debug_assertions)]
     fn check(&self) {
+        let Some(runs) = self.run_state() else {
+            return;
+        };
         let mut previous: Option<EpochId> = None;
-        for (id, entry) in self.entries.iter() {
+        for (id, entry) in runs.entries.iter() {
             assert!(previous.is_none_or(|before: EpochId| before < *id), "lithia: entries out of epoch order");
             assert_eq!(*id, entry.epoch.id, "lithia: an entry filed under another epoch");
             assert!(
@@ -142,75 +198,99 @@ impl Sched {
             );
             previous = Some(*id);
         }
-        let served: &[Served] = self.run.as_ref().map_or(&[], |slot: &RunSlot| slot.served.as_slice());
-        for record in served.iter().chain(&self.handover) {
+        let served: &[Served] = runs.run.as_ref().map_or(&[], |slot: &RunSlot| slot.served.as_slice());
+        for record in served.iter().chain(&runs.handover) {
             assert!(record.released || record.tokens > 0, "lithia: an unreleased obligation holds no token");
         }
-        assert!(self.run.is_none() || self.handover.is_empty(), "lithia: a handover beside a run in flight");
+        assert!(runs.run.is_none() || runs.handover.is_empty(), "lithia: a handover beside a run in flight");
     }
 
-    pub(crate) fn new(unseeded: bool) -> Sched {
-        Sched {
-            entries: Entries::default(),
-            run: None,
-            handover: ServedList::new(),
-            queued: false,
-            unseeded,
-            ran_at: Stamp::NONE,
-            subscribers: Subscribers::new(),
-            trace: crate::testing::trace::Trace::new(),
-            generation: Vec::new(),
-            keyed: KeyedSet::default(),
-            holdover: KeyedSet::default(),
-            root_lineage: None,
-            closed: false,
-            releasing: false,
-            failed_by_parents: false,
-            gated: Vec::new(),
-            suppress_in: Vec::new(),
-            whole_deferred: 0,
-            rate: crate::engine::diag::RateWindow::new(),
-            solo: true,
-            waves: Vec::new(),
-            waves_floor: 0,
-            claim: None,
-            owed: 0,
-            registered: false,
+    /// Its run state, for a kind with a body.
+    #[inline]
+    pub(crate) fn run_state(&self) -> Option<&RunSchedule> {
+        self.run_part.get()
+    }
+
+    /// Its run state, for a kind with a body, to change.
+    #[inline]
+    pub(crate) fn run_state_mut(&mut self) -> Option<&mut RunSchedule> {
+        self.run_part.get_mut()
+    }
+
+    /// Its run state, where only a node with a body can be: framed, seeded or running (`write.rs`, `deliver.rs`).
+    #[inline]
+    #[track_caller]
+    pub(crate) fn body_run_state(&mut self) -> &mut RunSchedule {
+        match self.run_part.get_mut() {
+            Some(runs) => runs,
+            None => unreachable!("lithia: a node without a body has no run state"),
         }
+    }
+
+    /// The run in flight, if any.
+    #[inline]
+    pub(crate) fn run_slot(&self) -> Option<&RunSlot> {
+        self.run_state()?.run.as_ref()
+    }
+
+    /// Epochs a superseded run served, handed to the next run.
+    #[inline]
+    pub(crate) fn handover(&self) -> &[Served] {
+        self.run_state().map_or(&[], |runs: &RunSchedule| runs.handover.as_slice())
+    }
+
+    /// Whether any entry is open.
+    #[inline]
+    pub(crate) fn has_entries(&self) -> bool {
+        self.run_state().is_some_and(|runs: &RunSchedule| !runs.entries.is_empty())
+    }
+
+    /// What its runs created and hold, made at the first use.
+    pub(crate) fn creations_mut(&mut self) -> &mut CreatorState {
+        self.creations.get_or_insert_with(Box::default)
     }
 
     /// Whether this node, as `child`'s creator, may still replace it or keep it: an entry it has not
     /// decided, a run it will start or restart, or a run under way that has not reclaimed `child`.
     pub(crate) fn decides(&self, child: &Header) -> bool {
-        let undecided_entry: bool = self.entries.values().any(|entry: &Entry| !entry.due.contains(RunReason::RUNNABLE));
-        let next_run: bool = self.run.is_none()
-            && (self.queued
-                || !self.handover.is_empty()
-                || self.entries.values().any(|entry: &Entry| entry.due.contains(RunReason::RUNNABLE)));
-        let restart: bool = self.run.as_ref().is_some_and(|slot: &RunSlot| slot.restart);
-        undecided_entry || next_run || restart || child.keyed.undecided.load(Ordering::SeqCst)
+        let (undecided_entry, next_run, restart): (bool, bool, bool) = match self.run_state() {
+            Some(runs) => (
+                runs.entries.values().any(|entry: &Entry| !entry.due.contains(RunReason::RUNNABLE)),
+                runs.run.is_none()
+                    && (self.queued
+                        || !runs.handover.is_empty()
+                        || runs.entries.values().any(|entry: &Entry| entry.due.contains(RunReason::RUNNABLE))),
+                runs.run.as_ref().is_some_and(|slot: &RunSlot| slot.restart),
+            ),
+            None => (false, self.queued, false),
+        };
+        undecided_entry || next_run || restart || child.is_undecided()
     }
 
     /// Releases the generation: unkeyed nodes into `out`, keyed ones into the holdover; the unkeyed ones are let go of.
     pub(crate) fn take_generation(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
         let from: usize = out.len();
         // Most runs create nothing: no member to mark undecided, nothing to move (spec §10.1).
-        if self.generation.is_empty() && self.keyed.is_empty() {
+        let Some(creations) = self.creations.as_deref() else {
+            return LetGo(from..from);
+        };
+        if creations.generation.is_empty() && creations.keyed.is_empty() {
             return LetGo(from..from);
         }
-        if !self.generation.is_empty() {
+        if !creations.generation.is_empty() {
             self.lose_creations();
         }
+        let creations: &mut CreatorState = self.creations_mut();
         // Undecided until the release lands: a run of theirs must not start in between.
-        for node in &self.generation {
-            node.header().keyed.undecided.store(true, Ordering::SeqCst);
+        for node in &creations.generation {
+            node.header().set_undecided(true);
         }
-        out.append(&mut self.generation);
-        let keyed: KeyedSet = std::mem::take(&mut self.keyed);
+        out.append(&mut creations.generation);
+        let keyed: KeyedSet = std::mem::take(&mut creations.keyed);
         for node in keyed.iter() {
-            node.header().keyed.undecided.store(true, Ordering::SeqCst);
+            node.header().set_undecided(true);
         }
-        self.holdover.merge(keyed);
+        creations.holdover.merge(keyed);
         LetGo(from..out.len())
     }
 
@@ -218,23 +298,27 @@ impl Sched {
     pub(crate) fn release_all(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
         self.lose_creations();
         let from: usize = out.len();
-        out.append(&mut self.generation);
-        self.keyed.drain_into(out);
-        self.holdover.drain_into(out);
+        if let Some(creations) = self.creations.as_deref_mut() {
+            out.append(&mut creations.generation);
+            creations.keyed.drain_into(out);
+            creations.holdover.drain_into(out);
+        }
         LetGo(from..out.len())
     }
 
     /// Every node the node's runs hold.
     pub(crate) fn creations(&self) -> impl Iterator<Item = &NodeRef> {
-        self.generation.iter().chain(self.keyed.iter()).chain(self.holdover.iter())
+        self.creations.as_deref().into_iter().flat_map(|creations: &CreatorState| {
+            creations.generation.iter().chain(creations.keyed.iter()).chain(creations.holdover.iter())
+        })
     }
 
     /// Lets go of the holdover's keyed nodes into `out`.
     pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
         let from: usize = out.len();
-        if !self.holdover.is_empty() {
+        if self.creations.as_deref().is_some_and(|creations: &CreatorState| !creations.holdover.is_empty()) {
             self.lose_creations();
-            self.holdover.drain_into(out);
+            self.creations_mut().holdover.drain_into(out);
         }
         LetGo(from..out.len())
     }
@@ -250,22 +334,23 @@ impl Sched {
     #[must_use = "a creation let go of takes back its edge under its creator's lock"]
     pub(crate) fn remove_creation(&mut self, id: NodeId) -> Option<NodeRef> {
         self.lose_creations();
-        match self.generation.iter().position(|member: &NodeRef| member.header().id == id) {
-            Some(at) => Some(self.generation.swap_remove(at)),
-            None => self.keyed.remove(id).or_else(|| self.holdover.remove(id)),
+        let creations: &mut CreatorState = self.creations.as_deref_mut()?;
+        match creations.generation.iter().position(|member: &NodeRef| member.header().id == id) {
+            Some(at) => Some(creations.generation.swap_remove(at)),
+            None => creations.keyed.remove(id).or_else(|| creations.holdover.remove(id)),
         }
     }
 
     /// Whether any run work is pending or in flight.
     #[cfg_attr(not(any(feature = "test-util", lithia_loom, test)), allow(dead_code))]
     pub(crate) fn busy(&self) -> bool {
-        self.run.is_some() || self.queued || !self.handover.is_empty() || self.releasing
+        self.run_slot().is_some() || self.queued || !self.handover().is_empty() || self.releasing
     }
 
     /// No run work pending or in flight, no first run still to seed, and no entry open.
     #[cfg_attr(not(any(feature = "test-util", lithia_loom, test)), allow(dead_code))]
     pub(crate) fn is_quiet(&self) -> bool {
-        !(self.busy() || self.unseeded || !self.entries.is_empty())
+        !(self.busy() || self.unseeded || self.has_entries())
     }
 
     /// Closes the node to new children, releasing its generation into `out`; returns what it let go of and the
@@ -286,7 +371,7 @@ impl Sched {
         if keyed {
             keyed::note_fresh(self, node)
         } else {
-            self.generation.push(node.clone());
+            self.creations_mut().generation.push(node.clone());
             Vec::new()
         }
     }

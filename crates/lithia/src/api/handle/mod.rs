@@ -406,7 +406,7 @@ impl<K: NodeValue> Setter<K> {
 pub(crate) fn debug_node<K: NodeValue>(f: &mut fmt::Formatter<'_>, name: &str, place: &Place<K>) -> fmt::Result {
     f.debug_struct(name)
         .field("id", &place.id())
-        .field("creator", &place.header().creator)
+        .field("creator", &place.header().creator())
         .field("state", &place.handle().state())
         .field("site", &format_args!("{}", place.header().site))
         .finish()

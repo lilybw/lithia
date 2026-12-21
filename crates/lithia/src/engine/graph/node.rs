@@ -9,7 +9,7 @@ use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
-use crate::engine::sync::{ArcCell, Mutex, MutexGuard};
+use crate::engine::sync::{ArcCell, Mutex};
 use crate::engine::word::ValueCell;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -17,9 +17,10 @@ use tokio::sync::watch;
 use crate::access::sub_nodes::SubNodeSet;
 use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
-use crate::engine::graph::header::{Header, phase};
+use crate::engine::graph::header::{Header, HeaderRecord, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::outputs::{AnyOutput, Emits};
+use crate::engine::graph::parts::{CodePart, KindTail, PartsOfKind};
 use crate::engine::run::yielder::Yielder;
 use crate::{NodeValue, Ref};
 
@@ -27,10 +28,10 @@ use crate::{NodeValue, Ref};
 pub(crate) type NodeRef = Arc<dyn AnyNode>;
 /// Weak, type-erased reference to a node.
 pub(crate) type WeakNodeRef = Weak<dyn AnyNode>;
-/// Strong reference to a node of a known value type.
-pub(crate) type TypedNodeRef<K> = Arc<Node<K>>;
-/// Weak reference to a node of a known value type.
-pub(crate) type WeakTypedNodeRef<K> = Weak<Node<K>>;
+/// Strong reference to a node of a known value type, whatever its kind.
+pub(crate) type TypedNodeRef<K> = Arc<dyn TypedNode<K>>;
+/// Weak reference to a node of a known value type, whatever its kind.
+pub(crate) type WeakTypedNodeRef<K> = Weak<dyn TypedNode<K>>;
 /// A node's parents, in parameter order.
 pub(crate) type Parents = Vec<NodeRef>;
 /// A node's subscribers, as one release or framing walk reaches them; inline while few.
@@ -69,43 +70,32 @@ pub(crate) enum Body<K: NodeValue> {
 
 /// What a node runs and compares with, behind one lock that a run start takes once (spec §11.4 step 1).
 pub(crate) struct BodyAndComparator<K: NodeValue> {
-    /// Empty for source nodes; taken on disposal; a reclaiming creation replaces it.
+    /// Taken on disposal; a reclaiming creation replaces it.
     pub(crate) body: BodySlot<K>,
     /// Empty without `equals`; a reclaiming creation replaces it (spec §10.1, Keyed nodes).
     pub(crate) equals: Option<Equals<K>>,
 }
 
-/// Internal record of one node; type-erased behind every handle. Its `Drop`, which frees it, is
-/// `lifetime::teardown`'s.
-pub(crate) struct Node<K: NodeValue> {
-    pub(crate) header: Header,
+/// What a node keeps of its value type: its value and its code, `C`.
+pub(crate) struct Typed<K: NodeValue, C> {
     /// Emptied only by disposal under `disposed: FAIL` (spec §5.2, §10.5).
     pub(crate) value: ValueCell<K>,
-    /// Its body and comparator; a run takes copies of both as it starts.
-    pub(crate) code: Mutex<BodyAndComparator<K>>,
-    // A host-node's outputs are in its header's sub-node box (`Header::outputs`), not here. With the
-    // `Arc`'s counts the record is past 1 000 bytes, a large request to glibc's allocator; see the test below.
+    /// Its comparator, and its body if it has one; a run takes copies of both as it starts.
+    pub(crate) code: C,
 }
 
-impl<K: NodeValue> Node<K> {
-    /// The current comparator, if the node has one.
-    pub(crate) fn comparator(&self) -> Option<Equals<K>> {
-        self.code.lock().equals.clone()
-    }
+/// What a node with a body keeps of its value type; its runs reach it through `AnyNode::typed_any`.
+pub(crate) type RunnableTyped<K> = Typed<K, Mutex<BodyAndComparator<K>>>;
 
-    /// Takes a reclaiming creation's comparator if the node has one; returns what it replaced, or the new one
-    /// unused (spec §10.1, Keyed nodes).
-    pub(crate) fn adopt_equals(&self, equals: Option<Equals<K>>) -> Option<Equals<K>> {
-        let equals: Equals<K> = equals?;
-        let mut code: MutexGuard<'_, BodyAndComparator<K>> = self.code.lock();
-        match code.equals.as_mut() {
-            Some(current) => Some(std::mem::replace(current, equals)),
-            None => Some(equals),
-        }
-    }
+/// Internal record of one node, composed of the parts its kind, `P`, has; type-erased behind every handle. Its
+/// `Drop`, which frees it, is `lifetime::teardown`'s.
+pub(crate) struct Node<K: NodeValue, P: PartsOfKind> {
+    pub(crate) typed: Typed<K, P::Code<K>>,
+    /// The state every kind shares, ending in the parts of its own kind (spec §5).
+    pub(crate) header: HeaderRecord<KindTail<P>>,
 }
 
-/// Operations the scheduler needs on a node of any value type.
+/// Operations the scheduler needs on a node of any value type and kind.
 pub(crate) trait AnyNode: Send + Sync + 'static {
     fn header(&self) -> &Header;
     /// Spawns a run task on the node's runtime.
@@ -119,15 +109,48 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
         cx: &mut std::task::Context<'_>,
         kept: &mut Option<Arc<crate::engine::run::control::RunControl>>,
     ) -> Option<crate::engine::exec::fast_path::RunTask>;
-    /// The node as `Any`, borrowed, to reach its value type.
-    fn as_any(&self) -> &(dyn std::any::Any + Send + Sync);
+    /// What it keeps of its value type, as `Any`: a node with a body's is a `RunnableTyped`.
+    fn typed_any(&self) -> &(dyn std::any::Any + Send + Sync);
     /// Drops the value where the `disposed` option says so, and the body.
     fn release_payload(&self);
     /// The node as `Any`, to recover its value type.
     fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync>;
 }
 
-impl<K: NodeValue> AnyNode for Node<K> {
+/// A node of value type `K`, of any kind: what a handle holds.
+pub(crate) trait TypedNode<K: NodeValue>: AnyNode {
+    fn value(&self) -> &ValueCell<K>;
+    /// Its comparator, and its body if it has one.
+    fn code(&self) -> &dyn CodePart<K>;
+}
+
+impl<K: NodeValue, P: PartsOfKind> TypedNode<K> for Node<K, P> {
+    #[inline]
+    fn value(&self) -> &ValueCell<K> {
+        &self.typed.value
+    }
+
+    #[inline]
+    fn code(&self) -> &dyn CodePart<K> {
+        &self.typed.code
+    }
+}
+
+impl<K: NodeValue> dyn TypedNode<K> {
+    /// The current comparator, if the node has one.
+    pub(crate) fn comparator(&self) -> Option<Equals<K>> {
+        self.code().comparator()
+    }
+
+    /// Takes a reclaiming creation's comparator if the node has one; returns what it replaced, or the new one
+    /// unused (spec §10.1, Keyed nodes).
+    pub(crate) fn adopt_equals(&self, equals: Option<Equals<K>>) -> Option<Equals<K>> {
+        self.code().adopt_equals(equals)
+    }
+}
+
+impl<K: NodeValue, P: PartsOfKind> AnyNode for Node<K, P> {
+    #[inline]
     fn header(&self) -> &Header {
         &self.header
     }
@@ -136,14 +159,15 @@ impl<K: NodeValue> AnyNode for Node<K> {
         self
     }
 
-    fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
-        self
+    #[inline]
+    fn typed_any(&self) -> &(dyn std::any::Any + Send + Sync) {
+        &self.typed
     }
 
     fn spawn_run(self: Arc<Self>) {
         let runtime: Option<Handle> = self.header.runtime.clone();
-        let typed: WeakTypedNodeRef<K> = Arc::downgrade(&self);
-        let weak: WeakNodeRef = typed;
+        let weak: Weak<Node<K, P>> = Arc::downgrade(&self);
+        let weak: WeakNodeRef = weak;
         let future: crate::engine::run::future::RunFuture<K> =
             crate::engine::run::future::RunFuture::new(weak, &self.header, None);
         drop(self);
@@ -158,8 +182,8 @@ impl<K: NodeValue> AnyNode for Node<K> {
         kept: &mut Option<Arc<crate::engine::run::control::RunControl>>,
     ) -> Option<crate::engine::exec::fast_path::RunTask> {
         // A synchronous body runs as a plain call; only other bodies are polled as futures (spec §11.4, step 4).
-        if self.header.sync_body {
-            return self.run_plain(node, weak, cx, kept);
+        if self.header().sync_body() {
+            return crate::engine::run::future::run_plain::<K>(node, weak, cx, kept);
         }
         let mut future: crate::engine::run::future::RunFuture<K> =
             crate::engine::run::future::RunFuture::new(weak, &self.header, kept.take());
@@ -174,17 +198,19 @@ impl<K: NodeValue> AnyNode for Node<K> {
     }
 
     fn release_payload(&self) {
-        if self.header.shape.ghost_fails()
-            && let Some(value) = self.value.replace(None)
+        let header: &Header = &self.header;
+        if header.shape.ghost_fails()
+            && let Some(value) = self.typed.value.replace(None)
         {
-            crate::engine::lifetime::drops::drop_value(value, self.header.runtime.as_ref());
+            crate::engine::lifetime::drops::drop_value(value, header.runtime.as_ref());
         }
-        let body: BodySlot<K> = self.code.lock().body.take();
+        let body: BodySlot<K> =
+            self.typed.code.with_body().and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());
         if let Some(body) = body {
-            crate::engine::lifetime::drops::drop_later(body, self.header.runtime.as_ref());
+            crate::engine::lifetime::drops::drop_later(body, header.runtime.as_ref());
         }
-        for output in self.header.outputs() {
-            output.release(self.header.shape.ghost_fails(), self.header.runtime.as_ref());
+        for output in header.outputs() {
+            output.release(header.shape.ghost_fails(), header.runtime.as_ref());
         }
     }
 }
@@ -248,89 +274,93 @@ pub(crate) fn stamp_output(header: &Header, sub_node: SubNodeSet, first: bool) -
     stamp
 }
 
-impl<K: NodeValue> Node<K> {
-    /// Lands `next` over the current value, `held` if the caller loaded it, under the node's write lock, unless
-    /// `equals`, the comparator, finds them equal; returns the change's stamp and sub-nodes (spec §6.1, §6.4).
-    pub(crate) fn commit(
-        &self,
-        held: Option<Ref<K>>,
-        next: K,
-        commit: CommitOrigin<'_>,
-        equals: Option<&Equals<K>>,
-        displaced: &mut Displaced<K>,
-    ) -> Option<(Stamp, SubNodeSet)> {
-        let header: &Header = &self.header;
-        // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
-        // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
-        // A node with sub-nodes learns which changed, and a value is equal when none did (spec §7.6).
-        let (equal, shared, changed): (bool, bool, SubNodeSet) = match equals {
-            Some(equals) => match held.or_else(|| self.value.load()) {
-                Some(current) => {
-                    let _guard: ClosureGuard = ClosureGuard::enter();
-                    let changed: SubNodeSet = equals.changed(&current, &next);
-                    // Held by the cell and this clone, unless a reader shares it.
-                    (changed.is_empty(), Ref::shared(&current), changed)
-                }
-                None => (false, true, SubNodeSet::ALL),
-            },
-            None => {
-                drop(held);
-                (false, false, SubNodeSet::ALL)
+/// Lands `next` over `cell`'s value, `held` if the caller loaded it, under `header`'s node's write lock, unless
+/// `equals`, the comparator, finds them equal; returns the change's stamp and sub-nodes (spec §6.1, §6.4).
+pub(crate) fn commit<K: NodeValue>(
+    header: &Header,
+    cell: &ValueCell<K>,
+    held: Option<Ref<K>>,
+    next: K,
+    commit: CommitOrigin<'_>,
+    equals: Option<&Equals<K>>,
+    displaced: &mut Displaced<K>,
+) -> Option<(Stamp, SubNodeSet)> {
+    // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
+    // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
+    // A node with sub-nodes learns which changed, and a value is equal when none did (spec §7.6).
+    let (equal, shared, changed): (bool, bool, SubNodeSet) = match equals {
+        Some(equals) => match held.or_else(|| cell.load()) {
+            Some(current) => {
+                let _guard: ClosureGuard = ClosureGuard::enter();
+                let changed: SubNodeSet = equals.changed(&current, &next);
+                // Held by the cell and this clone, unless a reader shares it.
+                (changed.is_empty(), Ref::shared(&current), changed)
             }
-        };
-        // An item is a success, equal or not: it ends `Pending` and clears the error (spec §3.4).
-        if let CommitOrigin::Item(_) = commit {
+            None => (false, true, SubNodeSet::ALL),
+        },
+        None => {
+            drop(held);
+            (false, false, SubNodeSet::ALL)
+        }
+    };
+    // An item is a success, equal or not: it ends `Pending` and clears the error (spec §3.4).
+    if let CommitOrigin::Item(_) = commit {
+        header.succeed(phase::PENDING);
+    }
+    if equal {
+        displaced.discarded = Some(next);
+        return None;
+    }
+    // A host-node's own value has a change stamp of its own, its outputs the others (spec §7.6).
+    let host: bool = !header.outputs().is_empty();
+    let changed: SubNodeSet = if host { crate::engine::graph::outputs::own_value() } else { changed };
+    if let CommitOrigin::Write = commit {
+        if !host {
+            // A write is a run whose only item is the new value: a success, which clears the error.
+            header.runs.advance(Ordering::SeqCst);
+            header.succeed(phase::PENDING | phase::FAILED);
+        } else {
+            // A host-node's body carries its behaviour, so a write neither stops it nor clears its
+            // failure; it ends a pending host-node's `Pending`, an error with it (spec §3.4, §3.7 rule 4).
             header.succeed(phase::PENDING);
         }
-        if equal {
-            displaced.discarded = Some(next);
-            return None;
-        }
-        // A host-node's own value has a change stamp of its own, its outputs the others (spec §7.6).
-        let host: bool = !header.outputs().is_empty();
-        let changed: SubNodeSet = if host { crate::engine::graph::outputs::own_value() } else { changed };
-        if let CommitOrigin::Write = commit {
-            if !host {
-                // A write is a run whose only item is the new value: a success, which clears the error.
-                header.runs.advance(Ordering::SeqCst);
-                header.succeed(phase::PENDING | phase::FAILED);
-            } else {
-                // A host-node's body carries its behaviour, so a write neither stops it nor clears its
-                // failure; it ends a pending host-node's `Pending`, an error with it (spec §3.4, §3.7 rule 4).
-                header.succeed(phase::PENDING);
-            }
-        }
-        let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, changed));
-        if let CommitOrigin::Item(run) = commit {
-            run.note_stamp(stamp);
-        }
-        header.notify_changes();
-        // Its values alone: only an output's first change moves a state stamp.
-        Some((stamp, changed.intersection(SubNodeSet::VALUES)))
     }
+    let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(header, changed));
+    if let CommitOrigin::Item(run) = commit {
+        run.note_stamp(stamp);
+    }
+    header.notify_changes();
+    // Its values alone: only an output's first change moves a state stamp.
+    Some((stamp, changed.intersection(SubNodeSet::VALUES)))
+}
 
-    /// Stores `next` as the value, in place when no reader holds the current `Arc` and the old value
-    /// drops inline (spec §10.3), and calls `stamp` before the cell's lock is released (§11.4 step 5).
-    // Inlined into `commit`, its one caller, so the stamp's closure costs no call.
-    #[inline(always)]
-    fn replace(&self, next: K, shared: bool, displaced: &mut Displaced<K>, stamp: impl Fn() -> Stamp) -> Stamp {
-        let cell: &ArcCell<K> = match &self.value {
-            ValueCell::Shared(cell) => cell,
-            // No reader holds a word: it is stored in place, and readers wait for its stamp (spec §11.4 step 5).
-            ValueCell::Word(cell) => return cell.store_then(Some(crate::engine::word::to_bits(&next)), &stamp),
-        };
-        // A value without drop glue is overwritten: one move, and nothing of the old one to drop.
-        let next: K = if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && !std::mem::needs_drop::<K>() {
-            match cell.overwrite_unique_then(next, &stamp) {
-                Ok(taken) => return taken,
-                Err(next) => next,
-            }
-        } else {
-            next
-        };
-        let next: K = if !shared
-            && std::mem::size_of::<K>() <= IN_PLACE_LIMIT
-            && crate::engine::lifetime::drops::drops_inline::<K>()
+/// Stores `next` as the value, in place when no reader holds the current `Arc` and the old value
+/// drops inline (spec §10.3), and calls `stamp` before the cell's lock is released (§11.4 step 5).
+// Inlined into `commit`, its one caller, so the stamp's closure costs no call.
+#[inline(always)]
+fn replace<K: NodeValue>(
+    value: &ValueCell<K>,
+    next: K,
+    shared: bool,
+    displaced: &mut Displaced<K>,
+    stamp: impl Fn() -> Stamp,
+) -> Stamp {
+    let cell: &ArcCell<K> = match value {
+        ValueCell::Shared(cell) => cell,
+        // No reader holds a word: it is stored in place, and readers wait for its stamp (spec §11.4 step 5).
+        ValueCell::Word(cell) => return cell.store_then(Some(crate::engine::word::to_bits(&next)), &stamp),
+    };
+    // A value without drop glue is overwritten: one move, and nothing of the old one to drop.
+    let next: K = if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && !std::mem::needs_drop::<K>() {
+        match cell.overwrite_unique_then(next, &stamp) {
+            Ok(taken) => return taken,
+            Err(next) => next,
+        }
+    } else {
+        next
+    };
+    let next: K =
+        if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && crate::engine::lifetime::drops::drops_inline::<K>()
         {
             match cell.replace_unique_then(next, &stamp) {
                 Ok((old, taken)) => {
@@ -342,111 +372,119 @@ impl<K: NodeValue> Node<K> {
         } else {
             next
         };
-        // Allocated before the lock is taken; the old value drops after it is released.
-        let (previous, taken): (Option<Arc<K>>, Stamp) = cell.swap_then(Some(Arc::new(next)), &stamp);
-        displaced.previous = previous;
-        taken
-    }
+    // Allocated before the lock is taken; the old value drops after it is released.
+    let (previous, taken): (Option<Arc<K>>, Stamp) = cell.swap_then(Some(Arc::new(next)), &stamp);
+    displaced.previous = previous;
+    taken
+}
 
-    /// Lands a host-node's item, the outputs it emits and then its own value unless `equals` finds it unchanged; the
-    /// newest stamp, or none if nothing changed (spec §3.7 rule 2, §7.6).
-    pub(crate) fn land_item(
-        &self,
-        own: Option<K>,
-        emits: Emits,
-        commit: CommitOrigin<'_>,
-        equals: Option<&Equals<K>>,
-        displaced: &mut Displaced<K>,
-        left: &mut crate::engine::graph::outputs::DisplacedOutputs,
-    ) -> Option<Stamp> {
-        let header: &Header = &self.header;
-        let outputs: &[Arc<dyn AnyOutput>] = header.outputs();
-        let mut changed: SubNodeSet = SubNodeSet::EMPTY;
-        let mut newest: Stamp = Stamp::NONE;
-        let mut touched: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
-        let mut shown: bool = false;
-        for emit in emits {
-            let Some(cell) = outputs.get(emit.index as usize) else {
-                continue;
-            };
-            // Each output's value is stamped under its cell's lock, as a node's own is, so no reader sees
-            // it before its stamp exists (spec §11.4 step 5). Every land holds the write lock, as this one does.
-            let sub_node: SubNodeSet = crate::engine::graph::outputs::sub_node_of(emit.index);
-            let first: bool = !cell.is_emitted();
-            if let Some(stamp) = cell.land_any(emit.value, left, &|| stamp_output(header, sub_node, first)) {
-                changed = changed.union(sub_node);
-                newest = stamp;
-                touched.push(emit.index);
-                shown |= first;
-            }
-        }
-        if let CommitOrigin::Item(_) = commit {
-            header.succeed(phase::PENDING);
-        }
-        let stamp: Stamp = match own {
-            Some(next) => {
-                let (equal, shared): (bool, bool) = match equals {
-                    Some(equals) => match self.value.load() {
-                        Some(current) => {
-                            let _guard: ClosureGuard = ClosureGuard::enter();
-                            let equal: bool = equals.changed(&current, &next).is_empty();
-                            (equal, Ref::shared(&current))
-                        }
-                        None => (false, true),
-                    },
-                    None => (false, false),
-                };
-                if equal {
-                    displaced.discarded = Some(next);
-                    if changed.is_empty() {
-                        return None;
-                    }
-                    newest
-                } else {
-                    let own: SubNodeSet = crate::engine::graph::outputs::own_value();
-                    let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, own));
-                    header.notify_changes();
-                    stamp
-                }
-            }
-            None if changed.is_empty() => return None,
-            None => newest,
+/// Lands a host-node's item, the outputs it emits and then its own value unless `equals` finds it unchanged; the
+/// newest stamp, or none if nothing changed (spec §3.7 rule 2, §7.6).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn land_item<K: NodeValue>(
+    header: &Header,
+    cell: &ValueCell<K>,
+    own: Option<K>,
+    emits: Emits,
+    commit: CommitOrigin<'_>,
+    equals: Option<&Equals<K>>,
+    displaced: &mut Displaced<K>,
+    left: &mut crate::engine::graph::outputs::DisplacedOutputs,
+) -> Option<Stamp> {
+    let outputs: &[Arc<dyn AnyOutput>] = header.outputs();
+    let mut changed: SubNodeSet = SubNodeSet::EMPTY;
+    let mut newest: Stamp = Stamp::NONE;
+    let mut touched: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
+    let mut shown: bool = false;
+    for emit in emits {
+        let Some(cell) = outputs.get(emit.index as usize) else {
+            continue;
         };
-        if let CommitOrigin::Item(run) = commit {
-            run.note_stamp(stamp);
+        // Each output's value is stamped under its cell's lock, as a node's own is, so no reader sees
+        // it before its stamp exists (spec §11.4 step 5). Every land holds the write lock, as this one does.
+        let sub_node: SubNodeSet = crate::engine::graph::outputs::sub_node_of(emit.index);
+        let first: bool = !cell.is_emitted();
+        if let Some(stamp) = cell.land_any(emit.value, left, &|| stamp_output(header, sub_node, first)) {
+            changed = changed.union(sub_node);
+            newest = stamp;
+            touched.push(emit.index);
+            shown |= first;
         }
-        for index in touched {
-            outputs[index as usize].notify();
-        }
-        if shown {
-            header.stamps.wake();
-        }
-        Some(stamp)
     }
+    if let CommitOrigin::Item(_) = commit {
+        header.succeed(phase::PENDING);
+    }
+    let stamp: Stamp = match own {
+        Some(next) => {
+            let (equal, shared): (bool, bool) = match equals {
+                Some(equals) => match cell.load() {
+                    Some(current) => {
+                        let _guard: ClosureGuard = ClosureGuard::enter();
+                        let equal: bool = equals.changed(&current, &next).is_empty();
+                        (equal, Ref::shared(&current))
+                    }
+                    None => (false, true),
+                },
+                None => (false, false),
+            };
+            if equal {
+                displaced.discarded = Some(next);
+                if changed.is_empty() {
+                    return None;
+                }
+                newest
+            } else {
+                let own: SubNodeSet = crate::engine::graph::outputs::own_value();
+                let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(header, own));
+                header.notify_changes();
+                stamp
+            }
+        }
+        None if changed.is_empty() => return None,
+        None => newest,
+    };
+    if let CommitOrigin::Item(run) = commit {
+        run.note_stamp(stamp);
+    }
+    for index in touched {
+        outputs[index as usize].notify();
+    }
+    if shown {
+        header.stamps.wake();
+    }
+    Some(stamp)
+}
 
-    pub(crate) fn is_unit() -> bool {
-        TypeId::of::<K>() == TypeId::of::<()>()
-    }
+/// Whether `K` is `()`: a node of it is an effect.
+pub(crate) fn is_unit<K: NodeValue>() -> bool {
+    TypeId::of::<K>() == TypeId::of::<()>()
 }
 
 #[cfg(all(test, target_pointer_width = "64", not(lithia_loom)))]
 mod tests {
+    use crate::engine::graph::parts::{AsyncSourceParts, DerivedParts, PlainSourceParts};
+
     /// A node's record is a small request to glibc's allocator only at 1 000 bytes or less with the `Arc`'s
     /// counts, a chunk of 1 008; 1 024 and up are large, served slowly.
     #[test]
-    #[ignore = "the record is past 1 000 bytes; its size is research/node-size's question"]
+    #[ignore = "the record's limits per kind are research/node-size's question"]
     fn a_node_record_stays_below_the_allocators_large_requests() {
-        let record: usize = std::mem::size_of::<super::Node<u64>>() + 2 * std::mem::size_of::<usize>();
+        let record: usize = std::mem::size_of::<super::Node<u64, DerivedParts>>() + 2 * std::mem::size_of::<usize>();
         assert!(
             record <= 1_000,
             "a node's allocation is {record} bytes; above 1 000 glibc serves it as a large request"
         );
     }
 
-    /// A node's value lives outside its record, so every value type's record is the same size.
+    /// A node's value lives outside its record, so every value type's record of one kind is the same size.
     #[test]
     fn a_node_record_is_the_same_size_for_every_value_type() {
-        let record: usize = std::mem::size_of::<super::Node<u64>>();
-        assert_eq!(record, std::mem::size_of::<super::Node<[u8; 4096]>>());
+        fn same<P: crate::engine::graph::parts::PartsOfKind>() {
+            let record: usize = std::mem::size_of::<super::Node<u64, P>>();
+            assert_eq!(record, std::mem::size_of::<super::Node<[u8; 4096], P>>());
+        }
+        same::<PlainSourceParts>();
+        same::<AsyncSourceParts>();
+        same::<DerivedParts>();
     }
 }
