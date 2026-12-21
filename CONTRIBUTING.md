@@ -157,6 +157,11 @@ diff, then `LITHIA_SNAPSHOTS=overwrite cargo test -p lithia-macro` updates them.
   the reasoning behind a design belongs in the spec.
   The pages of the crate root, `node!` and `types!` are exempt: they are markdown files, `crates/lithia/docs/crate.md`
   and `crates/macro/docs/{node,types}.md`, whose examples are doctests of `lithia-core`.
+- Code cites the spec section it implements as `spec §7.4`. In docs rustdoc shows, the citation is a link to
+  the section on the site, `[spec §7.4](https://lilybw.com/lithia/spec/#74-writes-during-propagation)`, or,
+  where that would push the comment past two lines, `[spec §7.4]` with its definition below the text;
+  `.github/scripts/spec_links.py --write` writes them, and `spec_refs.py --check` holds them to the spec's
+  headings. Elsewhere, in `//` comments and private items' docs, a citation stays plain.
 - Behaviour changes update the spec and `CHANGELOG.md`, with a validation case that pins the behaviour
   down. Until 1.0 a new spec version replaces the file in `docs/spec`, and git history keeps the old
   ones; from 1.0 each released version keeps its own file.
