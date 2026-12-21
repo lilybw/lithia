@@ -19,7 +19,7 @@ use crate::engine::graph::keyed::{
     Inputs, Key, ParentRead, ReadMasks, is_duplicate, read_masks, same_reads, same_targets,
 };
 use crate::engine::graph::lineage::Lineage;
-use crate::engine::graph::node::{Body, BodySlot, BoxFut, Code, Node, NodeRef, Parents, TypedNodeRef};
+use crate::engine::graph::node::{Body, BodyAndComparator, BodySlot, BoxFut, Node, NodeRef, Parents, TypedNodeRef};
 use crate::engine::graph::outputs::Outputs;
 use crate::engine::graph::sched::SchedGuard;
 use crate::engine::graph::scope::Scope;
@@ -157,7 +157,7 @@ pub(super) fn new_node<K: NodeValue>(
             chain_root,
         }),
         value: crate::engine::word::ValueCell::new(Some(value)),
-        code: Mutex::new(Code { body, equals: options.equals }),
+        code: Mutex::new(BodyAndComparator { body, equals: options.equals }),
     });
     let erased: NodeRef = node.clone();
     // A new child of ghosts is linked as disposal leaves a surviving one; with only ghosts for
@@ -379,7 +379,7 @@ pub(super) fn source_node<K: NodeValue>(
     ));
     SourceNode {
         node: crate::api::handle::node_of::NodeOf {
-            inner: crate::api::handle::node_of::Leaf::new(place, HandleCount::new(false)),
+            inner: crate::api::handle::node_of::PlainNode::new(place, HandleCount::new(false)),
         },
     }
 }
@@ -409,7 +409,7 @@ pub(super) fn derived_node<K: NodeValue>(
     ));
     DerivedNode {
         node: crate::api::handle::node_of::NodeOf {
-            inner: crate::api::handle::node_of::Leaf::new(place, HandleCount::new(false)),
+            inner: crate::api::handle::node_of::PlainNode::new(place, HandleCount::new(false)),
         },
     }
 }
@@ -436,7 +436,7 @@ pub(crate) fn source_writing(site: &'static Site, targets: &[NodeRef]) -> Source
         &captured,
         0,
         None,
-        Options::new(crate::api::options::Shape::new()),
+        Options::new(crate::api::options::Policies::new()),
         |_| None,
         Box::new([]),
     )

@@ -14,16 +14,16 @@ use crate::engine::graph::ids;
 use crate::engine::graph::ids::{EpochId, NodeId, RunId, Stamp};
 use crate::engine::graph::lineage::{Lineage, Places};
 use crate::engine::graph::node::{Children, NodeRef};
-use crate::engine::graph::sched::entries::{Due, Entry};
+use crate::engine::graph::sched::entries::{Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList, merge_served};
 use crate::engine::graph::sched::{Sched, SchedGuard};
+use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, drain_deferred, release_or_fold, wake_gated};
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::deliver::{ServedEpochs, deliver_children, deliver_into, deliver_outside_deferred};
 use crate::engine::protocol::link::{Standing, standing};
 use crate::engine::protocol::propagate::{
     Causes, entry_carry, fail_by_parents, parent_failures, settle, whole_epochs_wait,
 };
-use crate::engine::protocol::work::{Release, Work, drain, drain_deferred, release_or_fold, wake_gated};
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
 
@@ -31,7 +31,7 @@ use crate::engine::sync::MutexGuard;
 /// Returns whether it started, and tokens for the caller to close.
 pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Tokens) {
     let header: &Header = node.header();
-    let mut work: Work = Work::default();
+    let mut work: AfterUnlock = AfterUnlock::default();
     let creator: Option<NodeRef> = header.creator.and_then(|_: NodeId| {
         header.lifetime.held_by.lock().as_ref().and_then(crate::engine::graph::node::WeakNodeRef::upgrade)
     });
@@ -142,15 +142,15 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
 }
 
 /// Releases unreleased records unchanged and closes their tokens; `sched` is the node's, locked.
-pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList, work: &mut Work) {
+pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList, work: &mut AfterUnlock) {
     let mut released: usize = 0;
-    // A node tells a changed state or error through the releases (spec §7.6, State and error stamps).
-    let told: Stamp = node.header().tell();
-    work.told(node.header(), told);
+    // A node stabilizes a changed state or error through the releases (spec §7.6, State and error stamps).
+    let stabilized: Stamp = node.header().stabilize();
+    work.stabilized(node.header(), stabilized);
     for mut record in served {
         if !record.released {
             released += 1;
-            record.carry = record.carry.max(told);
+            record.carry = record.carry.max(stabilized);
             work.release(Release::unaddressed(node, &record));
         }
         if record.tokens > 0 {
@@ -162,7 +162,7 @@ pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList
 
 /// Gives the last `count` releases in `work`, gathered under the lock of `sched`'s node, that
 /// node's live subscribers: the children those obligations counted (spec §11.4, step 4).
-pub(super) fn address_releases(sched: &mut Sched, work: &mut Work, count: usize) {
+pub(super) fn address_releases(sched: &mut Sched, work: &mut AfterUnlock, count: usize) {
     if count == 0 {
         return;
     }
@@ -174,7 +174,7 @@ pub(super) fn address_releases(sched: &mut Sched, work: &mut Work, count: usize)
 }
 
 /// How a run's poll ended.
-pub(crate) enum Outcome {
+pub(crate) enum PollOutcome {
     /// The body returned.
     Ended,
     /// The body yielded and is rescheduled.
@@ -191,7 +191,7 @@ pub(crate) fn after_poll(
     node: &NodeRef,
     shared: &Arc<RunControl>,
     batch: Batch,
-    outcome: &Outcome,
+    outcome: &PollOutcome,
     own_stamp: Stamp,
 ) -> Tokens {
     let header: &Header = node.header();
@@ -200,7 +200,7 @@ pub(crate) fn after_poll(
         "lithia: a run's id is ahead of its node's count"
     );
     let mut failed: bool = false;
-    if let Outcome::Panicked(message) = outcome {
+    if let PollOutcome::Panicked(message) = outcome {
         // The node fails, and its children as their resilience says (spec §9.1, §9.2).
         diag::run_panicked(header.site, message);
         // Only the current run fails the node, as only it publishes: writes and run starts are held off.
@@ -222,15 +222,16 @@ pub(crate) fn after_poll(
             Some(slot) if slot.id == shared.id() => {
                 // A run's passing `Pending` is no state unless the poll leaves the run suspended or between items,
                 // which only the current run shows (spec §7.6).
-                if matches!(outcome, Outcome::Yielded | Outcome::Suspended) {
+                if matches!(outcome, PollOutcome::Yielded | PollOutcome::Suspended) {
                     header.show_pending();
                 }
-                // A node tells a changed state or error with its release, or through child epochs after its first
-                // poll; a run that fails after releasing its epochs tells its children through child epochs (spec §9.2).
-                let told: Stamp = header.tell();
-                let tells: bool = (failed || told.is_some()) && !first;
+                // A node stabilizes a changed state or error with its release, or through child epochs after its first
+                // poll; a run that fails after releasing its epochs reaches its children through child epochs (spec
+                // §9.2).
+                let stabilized: Stamp = header.stabilize();
+                let stabilizes: bool = (failed || stabilized.is_some()) && !first;
                 // The served epochs are copied only when there is something to deliver into them.
-                let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || tells));
+                let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || stabilizes));
                 let served: ServedEpochs = if delivers {
                     slot.served.iter().map(|s: &Served| (s.epoch.clone(), s.writers.clone())).collect()
                 } else {
@@ -246,19 +247,20 @@ pub(crate) fn after_poll(
                 } else {
                     Vec::new()
                 };
-                Some((served, released, slot.restart || shared.is_cancelled(), told, tells))
+                Some((served, released, slot.restart || shared.is_cancelled(), stabilized, stabilizes))
             }
             _ => None,
         }
     };
-    let Some((served, released, cancelled, told, tells)) = snapshot else {
-        // The run was torn down meanwhile; its writes are applied and still propagate, and what it changed is told.
-        if header.tell().is_some() {
+    let Some((served, released, cancelled, stabilized, stabilizes)) = snapshot else {
+        // The run was torn down meanwhile; its writes are applied and still propagate, and what it changed is
+        // stabilized.
+        if header.stabilize().is_some() {
             header.stamps.wake();
         }
         return deliver_outside_deferred(batch, &shared.scope());
     };
-    if told.is_some() {
+    if stabilized.is_some() {
         header.stamps.wake();
     }
     let mut pending: Tokens = Tokens::new();
@@ -271,26 +273,26 @@ pub(crate) fn after_poll(
         }
     } else {
         // A published item is delivered even if the run was superseded since it published.
-        pending.append(deliver_children(node, &served, batch, own_stamp.max(told), tells));
+        pending.append(deliver_children(node, &served, batch, own_stamp.max(stabilized), stabilizes));
     }
     // An item ends a run's protection whether it yields or publishes a suspending poll's emits
     // (spec §3.7 rule 2, §7.3 item 4).
     let published: bool =
-        matches!(outcome, Outcome::Yielded) || (matches!(outcome, Outcome::Suspended) && own_stamp.is_some());
+        matches!(outcome, PollOutcome::Yielded) || (matches!(outcome, PollOutcome::Suspended) && own_stamp.is_some());
     if published && !cancelled {
         protect_ends(node, shared);
     }
-    let closes_tokens: bool = !matches!(outcome, Outcome::Yielded);
+    let closes_tokens: bool = !matches!(outcome, PollOutcome::Yielded);
     if cancelled {
         if first && own_stamp.is_some() {
             carry_published(node, shared, own_stamp);
         }
-        if !matches!(outcome, Outcome::Yielded | Outcome::Suspended) {
-            pending.append(finalize(node, shared, End::Finished));
+        if !matches!(outcome, PollOutcome::Yielded | PollOutcome::Suspended) {
+            pending.append(finalize(node, shared, RunEnd::Finished));
         }
         return pending;
     }
-    let mut work: Work = Work::default();
+    let mut work: AfterUnlock = AfterUnlock::default();
     {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
@@ -300,7 +302,7 @@ pub(crate) fn after_poll(
             for record in slot.served.iter_mut() {
                 if first && !record.released {
                     record.released = true;
-                    record.carry = record.carry.max(own_stamp).max(told);
+                    record.carry = record.carry.max(own_stamp).max(stabilized);
                     released += usize::from(release_or_fold(entries, node, record, &mut work));
                 }
                 if closes_tokens && record.tokens > 0 {
@@ -312,8 +314,8 @@ pub(crate) fn after_poll(
         address_releases(sched, &mut work, released);
     }
     pending.append(drain_deferred(work));
-    if matches!(outcome, Outcome::Ended | Outcome::Panicked(_)) {
-        pending.append(finalize(node, shared, End::Finished));
+    if matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_)) {
+        pending.append(finalize(node, shared, RunEnd::Finished));
     }
     pending
 }
@@ -326,7 +328,7 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         shared.id() <= header.runs.load(Ordering::Relaxed),
         "lithia: a run's id is ahead of its node's count"
     );
-    let mut work: Work = Work::default();
+    let mut work: AfterUnlock = AfterUnlock::default();
     let let_go: Option<Places>;
     {
         let mut guard: SchedGuard<'_> = header.lock_sched();
@@ -349,33 +351,34 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         };
         shared.set_first_done();
         // As `after_poll` at a first item, each record is released with the item's stamp (spec §7.3 item 2).
-        let_go = end_unsuperseded(node, sched, slot.served, own_stamp, End::Finished, &mut work);
+        let_go = end_unsuperseded(node, sched, slot.served, own_stamp, RunEnd::Finished, &mut work);
     }
     // The children are released before the tokens close, which the caller does (spec §11.4 step 6).
     Some(drain_end(header, work, let_go))
 }
 
-/// Ends, under its node's lock `sched`, a run with no successor: a success, or a failure for a shutdown, told with the
-/// releases of `served` raised to `own_stamp`; the places it let go of, to drop unlocked (spec §7.3, §7.4).
+/// Ends, under its node's lock `sched`, a run with no successor: a success, or a failure for a shutdown, stabilized
+/// with the releases of `served` raised to `own_stamp`; the places it let go of, to drop unlocked (spec §7.3, §7.4).
 fn end_unsuperseded(
     node: &NodeRef,
     sched: &mut Sched,
     served: ServedList,
     own_stamp: Stamp,
-    end: End,
-    work: &mut Work,
+    end: RunEnd,
+    work: &mut AfterUnlock,
 ) -> Option<Places> {
     let header: &Header = node.header();
     match end {
         // `commit` cleared it already unless the run published nothing; only a run start, under this lock, sets it,
-        // so it is tested first. The success clears the error before the release tells it (spec §3.4).
-        End::Finished => {
+        // so it is tested first. The success clears the error before the release stabilizes it (spec §3.4).
+        RunEnd::Finished => {
             if header.phase() & phase::PENDING != 0 {
                 header.succeed(phase::PENDING);
             }
         }
-        // No success: the node fails before the release tells, so nothing sees it `Ready` first (spec §9.2, §11.3).
-        End::Shutdown => {
+        // No success: the node fails before the release stabilizes, so nothing sees it `Ready` first (spec §9.2,
+        // §11.3).
+        RunEnd::Shutdown => {
             if !header.is_ghost() {
                 header.fail(Failure::new("runtime shut down", *header.site));
             }
@@ -384,11 +387,11 @@ fn end_unsuperseded(
     // Each record not yet released is released, or folded into an entry opened meanwhile; a poll that did not yield
     // has closed its tokens already.
     let mut released: usize = 0;
-    let told: Stamp = header.tell();
-    work.told(header, told);
+    let stabilized: Stamp = header.stabilize();
+    work.stabilized(header, stabilized);
     for mut record in served {
         if !record.released {
-            record.carry = record.carry.max(own_stamp).max(told);
+            record.carry = record.carry.max(own_stamp).max(stabilized);
             released += usize::from(release_or_fold(&mut sched.entries, node, &record, work));
         }
         if record.tokens > 0 {
@@ -405,7 +408,7 @@ fn end_unsuperseded(
     }
     let follow_up: bool =
         !whole_epochs_wait(header, sched) && sched.entries.values().any(|entry: &Entry| entry.is_ready());
-    if end == End::Finished && follow_up && !sched.queued && !header.is_ghost() {
+    if end == RunEnd::Finished && follow_up && !sched.queued && !header.is_ghost() {
         sched.queued = true;
         work.spawns.push(node.clone());
     }
@@ -416,7 +419,7 @@ fn end_unsuperseded(
 
 /// Carries out a run end's `work` once its node's lock is released, after dropping the places `let_go`; returns the
 /// tokens for the caller to close.
-fn drain_end(header: &Header, work: Work, let_go: Option<Places>) -> Tokens {
+fn drain_end(header: &Header, work: AfterUnlock, let_go: Option<Places>) -> Tokens {
     drop(let_go);
     let releasing: bool = !work.released.is_empty();
     let closes: Tokens = drain_deferred(work);
@@ -441,7 +444,7 @@ pub(super) fn carry_published(node: &NodeRef, shared: &Arc<RunControl>, stamp: S
 /// A run that protected another produced its first item: input that waited for it supersedes it now.
 pub(super) fn protect_ends(node: &NodeRef, shared: &Arc<RunControl>) {
     let header: &Header = node.header();
-    let mut work: Work = Work::default();
+    let mut work: AfterUnlock = AfterUnlock::default();
     {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
@@ -461,7 +464,7 @@ pub(super) fn protect_ends(node: &NodeRef, shared: &Arc<RunControl>) {
 
 /// Why a run stopped.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum End {
+pub(crate) enum RunEnd {
     /// The body returned or panicked, or the run was aborted at a poll boundary.
     Finished,
     /// The node's runtime shut down.
@@ -470,14 +473,14 @@ pub(crate) enum End {
 
 /// Ends a run: hands its epochs to the next run if superseded, otherwise closes them.
 /// Returns tokens for the caller to close once it holds no strong reference to the node.
-pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> Tokens {
+pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: RunEnd) -> Tokens {
     end_run(node, shared, end).unwrap_or_default()
 }
 
 /// `finalize`, or `None`, changing nothing, if the run is no longer its node's.
-fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> Option<Tokens> {
+fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: RunEnd) -> Option<Tokens> {
     let header: &Header = node.header();
-    let mut work: Work = Work::default();
+    let mut work: AfterUnlock = AfterUnlock::default();
     let mut let_go: Option<Places> = None;
     {
         let mut guard: SchedGuard<'_> = header.lock_sched();
@@ -489,7 +492,7 @@ fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: End) -> Option<Tokens>
                 return None;
             }
         };
-        let restart: bool = slot.restart && end == End::Finished && !header.is_ghost();
+        let restart: bool = slot.restart && end == RunEnd::Finished && !header.is_ghost();
         if restart || shared.is_cancelled() {
             work.take_generation(sched);
         }
@@ -526,11 +529,11 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
             _ => Vec::new(),
         }
     };
-    // Ending the run fails the node, told with its releases.
-    let ended: Option<Tokens> = end_run(node, shared, End::Shutdown);
+    // Ending the run fails the node, stabilized with its releases.
+    let ended: Option<Tokens> = end_run(node, shared, RunEnd::Shutdown);
     let failed: bool = ended.is_some();
     let mut pending: Tokens = ended.unwrap_or_default();
-    let mut work: Work = Work::default();
+    let mut work: AfterUnlock = AfterUnlock::default();
     {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
@@ -538,14 +541,14 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
             return pending;
         }
         sched.queued = false;
-        // Failed before what is left settles, so each release tells the failure.
+        // Failed before what is left settles, so each release stabilizes the failure.
         if !failed && !header.is_ghost() {
             header.fail(Failure::new("runtime shut down", *header.site));
         }
         let ready: Vec<EpochId> = sched
             .entries
             .iter()
-            .filter(|(_, entry): &(&EpochId, &Entry)| entry.due.contains(Due::RUNNABLE))
+            .filter(|(_, entry): &(&EpochId, &Entry)| entry.due.contains(RunReason::RUNNABLE))
             .map(|(id, _): (&EpochId, &Entry)| *id)
             .collect();
         for epoch in ready {
@@ -556,19 +559,19 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     }
     let ghost: bool = header.is_ghost();
     pending.append(drain_deferred(work));
-    // Told whether or not a child is left to reach, so its readers see the failure (spec §3.4); the epochs released
-    // before it carry the stamp that told it, which their children's readers of the state test.
-    let told: Stamp = if ghost {
+    // Stabilized whether or not a child is left to reach, so its readers see the failure (spec §3.4); the epochs
+    // released before it carry the stamp that stabilized it, which their children's readers of the state test.
+    let stabilized: Stamp = if ghost {
         Stamp::NONE
     } else {
-        if header.tell().is_some() {
+        if header.stabilize().is_some() {
             header.stamps.wake();
         }
-        header.stamps.told_stamp()
+        header.stamps.stabilized_stamp()
     };
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
-        pending.append(deliver_children(node, &served, Batch::default(), told, true));
+        pending.append(deliver_children(node, &served, Batch::default(), stabilized, true));
     }
     pending
 }
@@ -589,7 +592,7 @@ pub(crate) fn kill_run(node: &NodeRef) {
 /// Settles every entry and run of a node that can no longer run; used by disposal.
 pub(crate) fn retire(node: &NodeRef) {
     let header: &Header = node.header();
-    let mut work: Work = Work::default();
+    let mut work: AfterUnlock = AfterUnlock::default();
     let shared: Option<Arc<RunControl>> = {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
@@ -621,12 +624,12 @@ pub(crate) fn retire(node: &NodeRef) {
 mod tests {
     use super::*;
     use crate::api::handle::{DerivedNode, SourceNode};
-    use crate::api::options::{Options, Shape};
+    use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SiteCounter};
     use crate::engine::sync::AtomicUsize;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_ref, source};
-    use crate::expand::options::Implicit;
+    use crate::expand::options::DefaultComparator;
     use crate::{ErrorReader, State, StateReader};
     use futures_core::Stream;
     use std::pin::Pin;
@@ -674,11 +677,12 @@ mod tests {
     }
 
     #[test]
-    fn a_run_its_runtime_drops_is_told_failed_and_never_ready_first() {
+    fn a_run_its_runtime_drops_is_stabilized_failed_and_never_ready_first() {
         let doomed: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         let (input, node): (SourceNode<u32>, DerivedNode<u32>) = doomed.block_on(async {
-            let input: SourceNode<u32> = source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None);
+            let input: SourceNode<u32> =
+                source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
             // Suspended for good once its first poll has released its epochs.
             let node: DerivedNode<u32> = crate::expand::create::derived_async(
                 &SITE,
@@ -686,73 +690,75 @@ mod tests {
                 &Captured::default(),
                 0,
                 std::future::pending::<u32>,
-                Options::new(Shape::new()),
-                |_: Implicit<u32>| None,
+                Options::new(Policies::new()),
+                |_: DefaultComparator<u32>| None,
             );
             crate::api::free::flush().await;
             (input, node)
         });
         let erased: NodeRef = node.node.erased();
         assert_eq!(erased.header().state(), State::Pending);
-        // Each tell that changes the state or the error wakes the streams' channel once.
-        let tells: tokio::sync::watch::Receiver<crate::engine::graph::node::ChangeSeq> = {
+        // Each stabilization that changes the state or the error wakes the streams' channel once.
+        let stabilizes: tokio::sync::watch::Receiver<crate::engine::graph::node::ChangeSeq> = {
             let mut slot: MutexGuard<'_, Option<crate::engine::graph::node::ChangeSender>> =
                 erased.header().stamps.watchers.lock();
             slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()
         };
         drop(doomed);
         assert_eq!(erased.header().state(), State::Failed);
-        let error: Option<Arc<Failure>> = erased.header().told_error();
+        let error: Option<Arc<Failure>> = erased.header().stabilized_error();
         assert_eq!(error.map(|failure: Arc<Failure>| failure.message.clone()).as_deref(), Some("runtime shut down"));
-        assert_eq!(*tells.borrow(), 1, "the shutdown told a state between `Pending` and `Failed`");
+        assert_eq!(*stabilizes.borrow(), 1, "the shutdown stabilized a state between `Pending` and `Failed`");
         drop((input, node));
     }
 
     #[test]
-    fn what_a_node_tells_follows_its_phase_alone() {
+    fn what_a_node_stabilizes_follows_its_phase_alone() {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
-            let input: SourceNode<u32> = source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None);
+            let input: SourceNode<u32> =
+                source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
             let node: DerivedNode<u32> = derived(
                 &SITE,
                 &[node_ref(&input)],
                 &Captured::default(),
                 0,
                 || 0,
-                Options::new(Shape::new()),
-                |_: Implicit<u32>| None,
+                Options::new(Policies::new()),
+                |_: DefaultComparator<u32>| None,
             );
             // Not run yet, on a runtime of one thread this task holds: `Pending` from its creation, which its first
-            // run's passage leaves as told.
+            // run's passage leaves stabilized.
             let erased: NodeRef = node.node.erased();
             let header: &Header = erased.header();
             assert_eq!(header.state(), State::Pending);
             header.begin_run();
-            assert_eq!(header.tell(), Stamp::NONE);
+            assert_eq!(header.stabilize(), Stamp::NONE);
             header.succeed(phase::PENDING);
-            assert!(header.tell().is_some() && header.state() == State::Ready);
-            // A later run's `Pending` is told only once a poll shows it, and no longer once an item clears it.
+            assert!(header.stabilize().is_some() && header.state() == State::Ready);
+            // A later run's `Pending` is stabilized only once a poll lets it be, and no longer once an item clears it.
             header.begin_run();
-            assert_eq!(header.tell(), Stamp::NONE, "a synchronous run's passing `Pending` is never told");
+            assert_eq!(header.stabilize(), Stamp::NONE, "a synchronous run's passing `Pending` is never stabilized");
             header.show_pending();
-            assert!(header.tell().is_some() && header.state() == State::Pending);
+            assert!(header.stabilize().is_some() && header.state() == State::Pending);
             header.succeed(phase::PENDING);
-            assert!(header.tell().is_some() && header.state() == State::Ready);
-            // A node no longer pending shows no `Pending`.
+            assert!(header.stabilize().is_some() && header.state() == State::Ready);
+            // A node no longer pending stabilizes no `Pending`.
             header.show_pending();
-            assert_eq!(header.tell(), Stamp::NONE);
+            assert_eq!(header.stabilize(), Stamp::NONE);
         });
     }
 
     #[test]
-    fn a_tell_wakes_state_and_error_streams_with_no_scheduling_lock_held() {
+    fn a_stabilization_wakes_state_and_error_streams_with_no_scheduling_lock_held() {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
-            let input: SourceNode<u32> = source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None);
+            let input: SourceNode<u32> =
+                source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
             let read: SourceNode<u32> = input.clone();
-            // Fails on an odd input: its next run, which succeeds, ends in one section that tells under its lock.
+            // Fails on an odd input: its next run, which succeeds, ends in one section that stabilizes under its lock.
             let failing: DerivedNode<u32> = derived(
                 &SITE,
                 &[node_ref(&input)],
@@ -763,18 +769,18 @@ mod tests {
                     assert!(value.is_multiple_of(2), "an odd input");
                     value
                 },
-                Options::new(Shape::new()),
-                |_: Implicit<u32>| None,
+                Options::new(Policies::new()),
+                |_: DefaultComparator<u32>| None,
             );
-            // Fails through its parent as an entry settles, which tells under its lock too (spec §9.2).
+            // Fails through its parent as an entry settles, which stabilizes under its lock too (spec §9.2).
             let strict: DerivedNode<u32> = derived(
                 &SITE,
                 &[node_ref(&failing)],
                 &Captured::default(),
                 0,
                 || 0,
-                Options::new(Shape::new().resilience(crate::api::options::resilience::NONE)),
-                |_: Implicit<u32>| None,
+                Options::new(Policies::new().resilience(crate::api::options::resilience::NONE)),
+                |_: DefaultComparator<u32>| None,
             );
             crate::api::free::flush().await;
             let state: Arc<LockProbe> = LockProbe::new(failing.node.erased());
@@ -792,7 +798,7 @@ mod tests {
             crate::api::free::flush().await;
             assert_eq!(*failing.node.state().get(), State::Ready);
             for probe in [&state, &error] {
-                assert!(probe.wakes.load(Ordering::SeqCst) > 0, "a tell woke no stream");
+                assert!(probe.wakes.load(Ordering::SeqCst) > 0, "a stabilization woke no stream");
                 assert_eq!(probe.locked.load(Ordering::SeqCst), 0, "a stream was woken under a scheduling lock");
             }
         });

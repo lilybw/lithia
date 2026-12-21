@@ -35,7 +35,7 @@ pub enum BoundBy {
 
 /// How a binding's value is reached from another name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Via {
+pub enum BindingRoute {
     /// The name itself, moved: `let e = d;`.
     Move,
     /// `d.clone()`.
@@ -63,7 +63,7 @@ pub enum Init {
         /// Where it is used.
         at: Position,
         /// How the value is reached from it.
-        via: Via,
+        via: BindingRoute,
     },
     /// A `node!` call, by what it makes.
     Node(NodeShape),
@@ -117,7 +117,7 @@ pub enum Resolution {
 
 /// One step of `FileSites::follow`: a name, where it is used, and what binds it there.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hop {
+pub struct BindingStep {
     /// The name, without `r#`.
     pub name: String,
     /// Where it is used.
@@ -350,7 +350,7 @@ pub(super) fn bare(expr: &Expr) -> Option<&Ident> {
 }
 
 /// `expr` as another name and how it is reached, if it is a bare identifier.
-fn name_of(expr: &Expr, via: Via) -> Init {
+fn name_of(expr: &Expr, via: BindingRoute) -> Init {
     match bare(expr) {
         Some(ident) => Init::Name { name: ident.unraw().to_string(), at: start(ident.span()), via },
         None => Init::Unread,
@@ -367,12 +367,12 @@ pub(super) fn init_of(expr: &Expr) -> Init {
         Expr::Paren(paren) => init_of(&paren.expr),
         // A cast says the type it names, whatever its operand's (spec §4.3).
         Expr::Cast(cast) => Init::Cast(super::walk::type_text(&cast.ty)),
-        path @ Expr::Path(_) => name_of(path, Via::Move),
-        Expr::Reference(reference) => name_of(&reference.expr, Via::Borrow),
+        path @ Expr::Path(_) => name_of(path, BindingRoute::Move),
+        Expr::Reference(reference) => name_of(&reference.expr, BindingRoute::Borrow),
         Expr::MethodCall(call) if call.args.is_empty() && call.turbofish.is_none() => {
             match call.method.to_string().as_str() {
-                "clone" => name_of(&call.receiver, Via::Clone),
-                "accessor" => name_of(&call.receiver, Via::Accessor),
+                "clone" => name_of(&call.receiver, BindingRoute::Clone),
+                "accessor" => name_of(&call.receiver, BindingRoute::Accessor),
                 _ => Init::Unread,
             }
         }

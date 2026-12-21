@@ -10,7 +10,7 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 
 use crate::api::handle::changes::Changes;
-use crate::api::handle::node_of::{HasNode, NodeOf};
+use crate::api::handle::node_of::{NodeOf, TraceableOrigin};
 use crate::api::handle::{Accessor, DerivedNode, Dispose, NodeHandle, Readable, Reflow, Setter, SourceNode, Writable};
 use crate::engine::graph::ids::NodeId;
 use crate::{DisposedError, NodeValue, Ref, SetError};
@@ -27,7 +27,7 @@ pub struct SubGraph<N, F> {
 }
 
 /// A sub-graph's `node` holds its host-node's handle.
-impl<N, F> HasNode for SubGraph<N, F> {
+impl<N, F> TraceableOrigin for SubGraph<N, F> {
     type Inner = N;
 }
 

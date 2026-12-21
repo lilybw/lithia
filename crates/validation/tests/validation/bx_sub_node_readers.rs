@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use lithia::{DerivedNode, SourceNode, State, node};
 
-lithia::__lita_access!("3ea31c80");
+lithia::__lita_access!("a9db1e1b");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
 const QUOTIENT: SubNode = SubNode::value(0);

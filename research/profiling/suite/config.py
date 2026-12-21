@@ -50,7 +50,7 @@ PHASES: list[tuple[str, str]] = [
     ("diagnostics", r"lithia::(engine::)?diag::|RateWindow"),
     ("outputs: emit and land", r"lithia::(engine::)?graph::outputs::|lithia::engine::run::emit::|lithia::expand::outputs::|OutputCell|Node<.*?>>::land_item|Node<.*?>>::publish_host"),
     ("sub-nodes", r"lithia::(engine::)?graph::sub_nodes::|lithia::access::|SubNodeStamps|SubNodeSet|(SubNodes|SubNodeRecord)>::(tell|stamp_for|boxed)"
-                  r"|Told>::changed|lithia_bench::workloads::sub_nodes::differs"),
+                  r"|(Told|Stabilized)>::changed|lithia_bench::workloads::sub_nodes::differs"),
     ("lifetime and support", r"lithia::(engine::)?lifetime::|take_generation|KeyedSet>::(merge|drain_into)|wake_gated|link::standing"
                              r"|Lineage|lineage|drop_glue::<lithia::(api::handle|handles)::|DropBatch"),
     ("epoch tokens", r"lithia::(engine::)?graph::epoch::Tokens|<lithia::(engine::)?graph::epoch::Epoch>::(close|open|sub)|fast_path::close_later"
@@ -65,7 +65,8 @@ PHASES: list[tuple[str, str]] = [
     ("releases and decide", r"propagate::release_children|propagate::decide|propagate::settle|propagate::evaluate"
                             r"|propagate::join_run|parents_changed_since|address_releases|release_or_fold|deliver_children|entry_carry|carry_published"),
     ("delivery after a poll", r"lifecycle::after_poll"),
-    ("gathered work (Work)", r"protocol::work::|lithia::protocol::work::Work|drop_glue::<lithia::(engine::)?protocol::work"),
+    ("gathered work (AfterUnlock)", r"protocol::(work|after_unlock)::|lithia::protocol::work::Work"
+                                    r"|drop_glue::<lithia::(engine::)?protocol::(work|after_unlock)"),
     ("fast path and run tasks", r"exec::fast_path::|AnyNode>::run_here|AnyNode>::spawn_run|RunFuture<.*?>>::new"
                                 r"|drop_glue::<lithia::(engine::)?run::future::RunFuture"),
     ("run poll scaffolding", r"RunFuture<.*?> as core::future::future::Future>::poll|lithia::(engine::)?context::|RunFuture<.*?>>::prepare"
@@ -76,7 +77,7 @@ PHASES: list[tuple[str, str]] = [
 # Phases by the lithia file that inlined code came from, which win over the function's phase.
 FILE_PHASES: list[tuple[str, str]] = [
     ("epoch tokens", r"^lithia/src/(engine/)?graph/epoch\.rs"),
-    ("sub-nodes", r"^lithia/src/((engine/)?graph|access)/sub_nodes\.rs|^lithia/src/engine/graph/told\.rs"),
+    ("sub-nodes", r"^lithia/src/((engine/)?graph|access)/sub_nodes\.rs|^lithia/src/engine/graph/(told|flicker)\.rs"),
     ("outputs: emit and land", r"^lithia/src/((engine/)?graph/outputs|engine/run/emit|expand/outputs)\.rs"),
     ("lifetime and support", r"^lithia/src/(engine/)?lifetime/"),
     ("diagnostics", r"^lithia/src/(engine/)?diag"),

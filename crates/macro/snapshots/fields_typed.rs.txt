@@ -19,7 +19,7 @@
     let area = :: lithia :: node ! (| w , h | * w . get () * * h . get () , {
         __lithia_name : ("NodeL1C1Area" , "@L1C1.area" )
     } ) ;
-    let __lithia_host = :: lithia :: __private :: source (& __LITHIA_SITE , () , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+    let __lithia_host = :: lithia :: __private :: source (& __LITHIA_SITE , () , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             ImplicitViaEq as _ , ImplicitViaNone as _
         } ;

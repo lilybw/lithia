@@ -11,17 +11,17 @@ use std::sync::atomic::Ordering;
 use tokio::runtime::Handle;
 
 use crate::NodeValue;
-use crate::api::options::{Equals, Shape};
+use crate::api::options::{Equals, Policies};
 use crate::engine::context;
 use crate::engine::graph::header::{Header, Kind};
 use crate::engine::graph::ids::{NodeId, RunId};
-use crate::engine::graph::keyed::{Inputs, KeyProbe, ReadMasks, has_key, same_reads};
+use crate::engine::graph::keyed::{Inputs, KeyDetector, ReadMasks, has_key, same_reads};
 use crate::engine::graph::node::{BodySlot, NodeRef, TypedNodeRef};
 use crate::engine::graph::place::Place;
 use crate::engine::graph::sched::SchedGuard;
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::{drops, support};
-use crate::engine::protocol::{batch, lifecycle, work};
+use crate::engine::protocol::{after_unlock, batch, lifecycle};
 use crate::engine::run::control::RunControl;
 
 /// The creator of keyed creations made here: the node whose run is being polled, unless disposed.
@@ -30,17 +30,17 @@ pub(crate) fn creator() -> Option<NodeRef> {
     run.node.upgrade()
 }
 
-/// Reclaims the creator's held-over node with this key, site, kind, value type, shape, parents and reads of them
+/// Reclaims the creator's held-over node with this key, site, kind, value type, policies, parents and reads of them
 /// (`masks`) into the current generation's keyed set (spec §10.1, Keyed nodes).
 pub(crate) fn reclaim(
-    key: KeyProbe<'_>,
+    key: KeyDetector<'_>,
     kind: Kind,
     value_type: TypeId,
-    shape: &Shape,
+    shape: &Policies,
     parent_ids: &[NodeId],
     masks: &ReadMasks<'_>,
 ) -> Option<NodeRef> {
-    let KeyProbe { site, hash, value } = key;
+    let KeyDetector { site, hash, value } = key;
     let creator: NodeRef = creator()?;
     let header: &Header = creator.header();
     let fits = |candidate: &Header| -> bool {
@@ -107,7 +107,7 @@ pub(crate) fn unclaim(node: &NodeRef) {
 pub(crate) fn decided<K: NodeValue>(node: &TypedNodeRef<K>) {
     node.header.keyed.undecided.store(false, std::sync::atomic::Ordering::SeqCst);
     let erased: NodeRef = node.clone();
-    work::resume(&erased);
+    after_unlock::resume(&erased);
 }
 
 /// Hands a reclaimed node what the new creation brought: its comparator, a source node its value,

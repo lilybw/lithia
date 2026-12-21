@@ -13,8 +13,8 @@ use syn::parse::Parser;
 use crate::input::{Form, NodeInput};
 use crate::names::pascal;
 use crate::site::{
-    Binding, Collision, Declaration, FileSites, Inferred, Local, LocalKind, Mismatch, Missing, Named, Naming, NotFound,
-    Placement, Position, Rival, Site, Taken, bytes_read, collisions, file_sites, locate, module_sites,
+    Binding, CollidingSite, Collision, Declaration, FileSites, Inferred, Local, LocalKind, Mismatch, Missing, Named,
+    Naming, NotFound, Placement, Position, Site, TakenName, bytes_read, collisions, file_sites, locate, module_sites,
 };
 
 /// Where each `needle` in `source` starts, as a macro's span would give it.
@@ -477,20 +477,20 @@ mod inner {
 }
 "#;
     let calls: Vec<Position> = positions(source, "node!");
-    let item = |needle: &str| -> Rival { Rival::Item(first(source, needle)) };
-    let import = |needle: &str| -> Rival { Rival::Import(first(source, needle)) };
-    let collision = |name: &str, site: usize, rival: Rival| -> Collision {
+    let item = |needle: &str| -> CollidingSite { CollidingSite::Item(first(source, needle)) };
+    let import = |needle: &str| -> CollidingSite { CollidingSite::Import(first(source, needle)) };
+    let collision = |name: &str, site: usize, rival: CollidingSite| -> Collision {
         Collision { name: name.to_owned(), site: calls[site], rival }
     };
     let expected: [Collision; 7] = [
         collision("Pos", 0, item("Pos;")),
         collision("Velocity", 1, import("Velocity,")),
         collision("Torque", 3, import("Torque}")),
-        collision("Speed", 4, Rival::Site(calls[2])),
+        collision("Speed", 4, CollidingSite::Site(calls[2])),
         collision("Pos", 7, item("Pos;")),
         // A leaf its `let` names takes the name as a sub-graph does, but no node path: `e` collides with nothing.
         collision("Pos", 9, item("Pos;")),
-        collision("Speed", 10, Rival::Site(calls[2])),
+        collision("Speed", 10, CollidingSite::Site(calls[2])),
     ];
     let root: Position = first(source, "types!");
     assert_eq!(collisions(source, root.line, root.column), Ok(expected.to_vec()));
@@ -502,17 +502,17 @@ mod inner {
     let named: Vec<Position> =
         sites.named_sites(root.line, root.column).expect("found").iter().map(|site: &Site| site.position).collect();
     assert_eq!(named, [calls[2], calls[12]]);
-    let taken = |at: usize| -> Option<Rival> {
+    let taken = |at: usize| -> Option<CollidingSite> {
         let site: Site = sites.locate(calls[at].line, calls[at].column).expect("a site");
-        sites.taken(&site).map(|taken: Taken| taken.rival)
+        sites.taken(&site).map(|taken: TakenName| taken.rival)
     };
     assert_eq!(taken(0), Some(item("Pos;")));
-    assert_eq!(taken(4), Some(Rival::Site(calls[2])));
+    assert_eq!(taken(4), Some(CollidingSite::Site(calls[2])));
     assert_eq!(taken(2), None);
     assert_eq!(taken(5), None);
     // A `node!` reports what `types!()` does: `taken` agrees with `collisions` at every site.
     for (at, call) in calls.iter().enumerate().take(13) {
-        let reported: Option<Rival> =
+        let reported: Option<CollidingSite> =
             expected.iter().find(|collision: &&Collision| collision.site == *call).map(|c: &Collision| c.rival);
         assert_eq!(taken(at), reported, "site {at}");
     }
@@ -541,22 +541,22 @@ fn a() {
 "#;
     let calls: Vec<Position> = positions(source, "node!");
     let root: Position = first(source, "types!");
-    let collision = |name: &str, site: usize, rival: Rival| -> Collision {
+    let collision = |name: &str, site: usize, rival: CollidingSite| -> Collision {
         Collision { name: name.to_owned(), site: calls[site], rival }
     };
     // A leaf has no trait, so `LeafFields` is free; a leaf's views take their names as a sub-graph's do.
     let expected: [Collision; 4] = [
-        collision("RectFields", 0, Rival::Item(first(source, "RectFields;"))),
-        collision("PosDto", 2, Rival::Site(calls[1])),
-        collision("LeafDto", 3, Rival::Import(first(source, "LeafDto;"))),
-        collision("PosSetter", 5, Rival::Site(calls[1])),
+        collision("RectFields", 0, CollidingSite::Item(first(source, "RectFields;"))),
+        collision("PosDto", 2, CollidingSite::Site(calls[1])),
+        collision("LeafDto", 3, CollidingSite::Import(first(source, "LeafDto;"))),
+        collision("PosSetter", 5, CollidingSite::Site(calls[1])),
     ];
     assert_eq!(collisions(source, root.line, root.column), Ok(expected.to_vec()));
     let sites: FileSites = FileSites::parse(source).expect("parses");
     let site: Site = sites.locate(calls[2].line, calls[2].column).expect("a site");
-    let expected: Taken = Taken {
+    let expected: TakenName = TakenName {
         name: "PosDto".to_owned(),
-        rival: Rival::Site(calls[1]),
+        rival: CollidingSite::Site(calls[1]),
         by: Some("Pos".to_owned()),
         namer: "`let`",
         declaration: None,
@@ -760,8 +760,11 @@ impl Tr for U<V> {
     );
     let calls: Vec<Position> = positions(&twice, "node!");
     let found: Vec<Collision> = collisions(&twice, root.line, root.column).expect("a types!() call");
-    let expected: Collision =
-        Collision { name: "<Shop as From<u32>>::from@stock".to_owned(), site: calls[9], rival: Rival::Path(calls[0]) };
+    let expected: Collision = Collision {
+        name: "<Shop as From<u32>>::from@stock".to_owned(),
+        site: calls[9],
+        rival: CollidingSite::Path(calls[0]),
+    };
     assert_eq!(found, [expected]);
 }
 
@@ -842,30 +845,34 @@ mod bare {
             Naming::of_call(Some(&path), calls[at].line, calls[at].column, tokens).expect("tokens alike");
         naming.named.map(|named: Named| Named { fields: Vec::new(), ..named })
     };
-    let expect = |name: &str, bound: &str, declared: bool, taken: Option<(Rival, Option<&str>)>| -> Option<Named> {
-        let taken: Option<Taken> = taken.map(|(rival, by): (Rival, Option<&str>)| Taken {
-            name: name.to_owned(),
-            rival,
-            by: by.map(str::to_owned),
-            namer: "`let`",
-            declaration: matches!(rival, Rival::Item(_)).then_some(Declaration::Item("struct")),
-        });
-        Some(Named {
-            name: name.to_owned(),
-            file: crate::diagnostics::shown_file(&path),
-            declared,
-            missing: Missing::Module,
-            taken,
-            fields: Vec::new(),
-            differs: None,
-            namer: "`let`",
-            bound: Some(bound.to_owned()),
-            handle: None,
-        })
-    };
+    let expect =
+        |name: &str, bound: &str, declared: bool, taken: Option<(CollidingSite, Option<&str>)>| -> Option<Named> {
+            let taken: Option<TakenName> = taken.map(|(rival, by): (CollidingSite, Option<&str>)| TakenName {
+                name: name.to_owned(),
+                rival,
+                by: by.map(str::to_owned),
+                namer: "`let`",
+                declaration: matches!(rival, CollidingSite::Item(_)).then_some(Declaration::Item("struct")),
+            });
+            Some(Named {
+                name: name.to_owned(),
+                file: crate::diagnostics::shown_file(&path),
+                declared,
+                missing: Missing::Module,
+                taken,
+                fields: Vec::new(),
+                differs: None,
+                namer: "`let`",
+                bound: Some(bound.to_owned()),
+                handle: None,
+            })
+        };
     assert_eq!(named(0, "x: u32 = 0"), expect("Pos", "pos", true, None));
-    assert_eq!(named(1, "y: u32 = 1"), expect("Pos", "again", true, Some((Rival::Site(calls[0]), Some("Pos")))));
-    let item: Option<(Rival, Option<&str>)> = Some((Rival::Item(first(source, "Taken;")), None));
+    assert_eq!(
+        named(1, "y: u32 = 1"),
+        expect("Pos", "again", true, Some((CollidingSite::Site(calls[0]), Some("Pos"))))
+    );
+    let item: Option<(CollidingSite, Option<&str>)> = Some((CollidingSite::Item(first(source, "Taken;")), None));
     assert_eq!(named(2, "z: u32 = 2"), expect("Taken", "item", true, item));
     assert_eq!(named(3, "x: u32 = 0"), expect("Pos", "pos", false, None));
     // A named site whose tokens differ is refused rather than built unnamed, which its `let` would refuse.
@@ -945,7 +952,8 @@ fn d() {
     // `cfg(unix)` and `cfg(test)` are no alternatives: both may be built, and then `Pos` names two sub-graphs.
     let calls: Vec<Position> = positions(source, "node!");
     let root: Position = first(source, "types!");
-    let expected: Collision = Collision { name: "Pos".to_owned(), site: calls[8], rival: Rival::Site(calls[7]) };
+    let expected: Collision =
+        Collision { name: "Pos".to_owned(), site: calls[8], rival: CollidingSite::Site(calls[7]) };
     assert_eq!(collisions(source, root.line, root.column), Ok(vec![expected]));
 }
 

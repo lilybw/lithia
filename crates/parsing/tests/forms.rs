@@ -399,7 +399,7 @@ fn roles(src: &str) -> String {
     layout
         .subs
         .iter()
-        .map(|sub: &lithia_parsing::layout::Sub| match sub.role {
+        .map(|sub: &lithia_parsing::layout::SubNodeSpec| match sub.role {
             lithia_parsing::layout::Role::Source => 'S',
             lithia_parsing::layout::Role::Derived => 'D',
             lithia_parsing::layout::Role::Accessor => 'A',
@@ -423,7 +423,7 @@ fn a_named_types_fields_take_the_handle_their_form_makes() {
         derived
             .subs
             .iter()
-            .all(|sub: &lithia_parsing::layout::Sub| matches!(sub.role, lithia_parsing::layout::Role::Derived))
+            .all(|sub: &lithia_parsing::layout::SubNodeSpec| matches!(sub.role, lithia_parsing::layout::Role::Derived))
     );
     let source: lithia_parsing::layout::Layout = parsed("(a: u32) async { }").layout().expect("a sub-graph");
     assert!(matches!(

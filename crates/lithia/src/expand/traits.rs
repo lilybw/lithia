@@ -46,10 +46,10 @@ impl<T: Default> OutputDefault for T {
     label = "captured here",
     note = "wrap the part that is not `Clone` in `Arc` and capture node handles beside it, or write `move` and manage the capture yourself"
 )]
-pub trait Capture: Clone {}
+pub trait IsCapturable: Clone {}
 
 #[diagnostic::do_not_recommend]
-impl<T: Clone> Capture for T {}
+impl<T: Clone> IsCapturable for T {}
 
 /// Bound on values a `node!` body captures: a body runs on any worker thread (spec §4.2).
 #[doc(hidden)]
@@ -58,37 +58,37 @@ impl<T: Clone> Capture for T {}
     label = "captured here",
     note = "a body runs on any worker thread: replace `Rc` with `Arc`, and `RefCell` or `Cell` with `Mutex`, `RwLock` or an atomic"
 )]
-pub trait CaptureSend: Send + Sync + 'static {}
+pub trait IsCapturableSend: Send + Sync + 'static {}
 
 #[diagnostic::do_not_recommend]
-impl<T: Send + Sync + 'static> CaptureSend for T {}
+impl<T: Send + Sync + 'static> IsCapturableSend for T {}
 
 /// Clones a captured value; method syntax looks through one reference, so a capture of a
 /// capture clones the value rather than the reference.
 #[doc(hidden)]
-pub trait CaptureAny {
-    /// Clones the value for the body; requires `Capture` and `CaptureSend`.
+pub trait MethodResolutionCapture {
+    /// Clones the value for the body; requires `IsCapturable` and `IsCapturableSend`.
     fn __lithia_capture(&self) -> Self
     where
-        Self: Capture + CaptureSend;
+        Self: IsCapturable + IsCapturableSend;
 
     /// Like `__lithia_capture`; handle types shadow it to record a read-only capture.
     fn __lithia_capture_ro(&self) -> Self
     where
-        Self: Capture + CaptureSend;
+        Self: IsCapturable + IsCapturableSend;
 
-    /// The value a capture would clone, borrowed, for a keyed node's probe.
+    /// The value a capture would clone, borrowed, for a keyed node's change detection.
     #[inline]
     fn __lithia_capture_ref(&self) -> &Self {
         self
     }
 }
 
-impl<T> CaptureAny for T {
+impl<T> MethodResolutionCapture for T {
     #[inline]
     fn __lithia_capture(&self) -> Self
     where
-        Self: Capture + CaptureSend,
+        Self: IsCapturable + IsCapturableSend,
     {
         self.clone()
     }
@@ -96,7 +96,7 @@ impl<T> CaptureAny for T {
     #[inline]
     fn __lithia_capture_ro(&self) -> Self
     where
-        Self: Capture + CaptureSend,
+        Self: IsCapturable + IsCapturableSend,
     {
         self.clone()
     }
@@ -105,7 +105,7 @@ impl<T> CaptureAny for T {
 /// Marks a value a `move` body is about to take; handle types shadow it to flag the handle
 /// internal. Called as `(&name).__lithia_move()`, so a reference to a handle is left alone.
 #[doc(hidden)]
-pub trait MoveAny {
+pub trait MethodResolutionMove {
     /// Does nothing.
     #[inline]
     fn __lithia_move(&self) {}
@@ -115,11 +115,11 @@ pub trait MoveAny {
     fn __lithia_move_ro(&self) {}
 }
 
-impl<T: ?Sized> MoveAny for T {}
+impl<T: ?Sized> MethodResolutionMove for T {}
 
 /// Classifies a field path of a captured value; handle types shadow both methods.
 #[doc(hidden)]
-pub trait FieldAny {
+pub trait MethodResolutionField {
     /// Whether the path's value is a handle.
     fn __lithia_is_handle(&self) -> bool {
         false
@@ -129,4 +129,4 @@ pub trait FieldAny {
     fn __lithia_field(&self) {}
 }
 
-impl<T: ?Sized> FieldAny for T {}
+impl<T: ?Sized> MethodResolutionField for T {}

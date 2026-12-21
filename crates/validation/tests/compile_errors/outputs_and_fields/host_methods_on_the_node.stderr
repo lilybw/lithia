@@ -117,9 +117,9 @@ help: some of the expressions' fields have a method of the same name
    |                                           +++++++
 12 |     let _ = (rect.id(), rect.host(), rect.w.node.site(), rect.subtle_names());
    |                                           +++++++
-help: trait `Observable` which provides `site` is implemented but not in scope; perhaps you want to import it
+help: trait `Metadata` which provides `site` is implemented but not in scope; perhaps you want to import it
    |
- 6 + use lithia::Observable;
+ 6 + use lithia::Metadata;
    |
 
 error[E0599]: no method named `subtle_names` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope

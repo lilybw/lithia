@@ -60,14 +60,14 @@ CONSTANTS
     Landing,    \* TRUE: a commit puts its value in the cell a step before it takes its stamp (graph/node.rs)
     SubNodes,   \* {<<node, x>>}: the sub-nodes of nodes with sub-nodes, own value among them (spec 7.6); {} without
     Reads,      \* {<<child, parent, x>>}: the sub-nodes a child reads of a parent, where it reads only some
-    Tells,      \* nodes whose state and error are told through their state and error stamps; {} without
-    Apart,      \* TRUE: a tell moves the state stamp, the error stamp or both (spec 3.4); FALSE: both together
+    Stabilizes, \* nodes whose stabilized state and error move their state and error stamps; {} without
+    Apart,      \* TRUE: a stabilization moves either stamp or both (spec 3.4); FALSE: both together
     Feeds,      \* blocks with outputs (spec 3.7): a write changes one output and stops nothing; {} without
     Unemitted,  \* {<<node, x>>}: outputs not emitted when their node is made (spec 3.7 rule 5); {} without
     Items,      \* TRUE: a run notes the items of its parents it may have read part of (spec 3.7 rule 2)
     ParentFilter, \* TRUE: a write frames and releases only the readers of the sub-nodes it changed (spec 7.6)
-    ToldState,  \* TRUE: each node's told state (told) is recorded where the engine tells it (graph/told.rs)
-    ReadsTold   \* TRUE: resilience reads its parents' told state, not their live one (parent_failures)
+    FlickerSuppression, \* TRUE: each node's stabilized state (stabilized) is recorded as graph/flicker.rs does
+    ReadsStabilized     \* TRUE: resilience reads parents' stabilized state, not their live one (parent_failures)
 
 Node == 1..N
 Derived == Node \ Sources
@@ -91,16 +91,16 @@ Procs == {<<"W", i>> : i \in 1..Len(Batches)}
 NoBodyWrites == \A n \in Node : Targets[n] \subseteq {n}
 Resilient == FailAny \cup FailAll = {}
 
-\* A write to a block clears its failure, which ToldState leaves out (README): no block fails there.
-ASSUME ReadsTold => ToldState
-ASSUME ToldState => Blocks \cap Panics = {}
+\* A write to a block clears its failure, which FlickerSuppression leaves out (README): no block fails there.
+ASSUME ReadsStabilized => FlickerSuppression
+ASSUME FlickerSuppression => Blocks \cap Panics = {}
 ASSUME /\ Creations \subseteq Derived /\ Blocks \subseteq Creations \cap Async /\ Keyed \subseteq {x[2] : x \in CreatedBy}
        /\ \A b \in Blocks : Parents[b] = {} /\ Creator(b) = 0
        /\ \A c \in Creations : Parents[c] \cap MadeBy(Creator(c)) = {}
        /\ \A x \in DeferredBy : x[1] # x[2] /\ x[2] \notin {y[1] : y \in DeferredBy}
        /\ Feeds \subseteq Blocks \cap Generators /\ \A n \in Node : Targets[n] \cap Feeds = {}
        /\ Unemitted \subseteq SubNodes /\ (Items => Slots = 1)
-       /\ Tells \subseteq {x[1] : x \in SubNodes}
+       /\ Stabilizes \subseteq {x[1] : x \in SubNodes}
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -127,7 +127,7 @@ NoWait == [x \in Node |-> 0]
 Ready(w) == \A x \in Node : w[x] = 0
 \* fm: the children were counted for its release (framing, a seed or a link opened it); always
 \* TRUE without CutOff. hd: held by the seed that framed its children until that seed's process
-\* evaluates the node (Due::FRAMING); no step decides it before.
+\* evaluates the node (RunReason::FRAMING); no step decides it before.
 NewEntry(w, wr, fo) ==
     [w |-> w, wr |-> wr, nw |-> 0, ca |-> 0, fo |-> fo, rf |-> FALSE, cut |-> FALSE, rn |-> FALSE, fm |-> TRUE, hd |-> FALSE]
 \* Decidable: waiting on no parent, not runnable yet, and held by no seed (Entry::is_undecided).
@@ -148,13 +148,13 @@ VARIABLES
     ghost, retired, reflowAt, dueAt, broken,
     made, unseeded, linkAt, started, undecided, refreshDue, killed, spent, down, shut, dwait,
     sver, schg,
-    told
+    stabilized
 
 \* Sub-nodes (spec 7.6): each one's change stamp (sver), and the sub-nodes each change changed (schg,
 \* <<node, stamp, sub-nodes>>, a history for the checks). Both stay empty without SubNodes.
 stampV == <<sver, schg>>
 timeV == <<clock, version, ranAt, relAt, readAt, stampV>>
-nodeX == <<wdef, failed, byPar, gated, told>>
+nodeX == <<wdef, failed, byPar, gated, stabilized>>
 nodeV == <<ent, run, inh, queued, nodeX>>
 epV == <<epOn, epPar, own, sub, settled, wlog, hooks, scope, nextE>>
 workV == <<fr, plan, rl, sp, hk, cl, cd, sd, ev, rs>>
@@ -172,23 +172,23 @@ Children(n) == {c \in made : n \in Parents[c]}
 \* its stamps and takes, from each release of that parent, the newest change of those, capped at the
 \* release's carry, or none when that change is older than the carry and its last run has seen it
 \* (SubNodes::stamp_for); a release carrying no change carries none.
-\* A node that tells has a state and an error stamp besides its sub-nodes (access/sub_nodes.rs), and
+\* A node that stabilizes has a state and an error stamp besides its sub-nodes (access/sub_nodes.rs), and
 \* every child of it reads only some of them: those it names, or else its sub-nodes. A node without
 \* sub-nodes of its own, which has its state and error stamps too (spec 7.6), is one with one sub-node,
-\* its value. With Apart, a tell moves either stamp or both, as its state, its error or both changed:
+\* its value. With Apart, a stabilization moves either stamp or both, as its state, its error or both changed:
 \* an error is held apart from the state, kept while a rerun is pending and cleared by its success (3.4).
 StateStamp == 62
 ErrorStamp == 63
-ToldStamps == {StateStamp, ErrorStamp}
-ToldSets == IF Apart THEN {{StateStamp}, {ErrorStamp}, ToldStamps} ELSE {ToldStamps}
-AllStamps == SubNodes \cup {<<n, x>> : n \in Tells, x \in ToldStamps}
+StabilizedStamps == {StateStamp, ErrorStamp}
+StabilizedSets == IF Apart THEN {{StateStamp}, {ErrorStamp}, StabilizedStamps} ELSE {StabilizedStamps}
+AllStamps == SubNodes \cup {<<n, x>> : n \in Stabilizes, x \in StabilizedStamps}
 SubNodesOfF == [n \in Node |-> {x[2] : x \in {y \in SubNodes : y[1] = n}}]
 SubNodesOf(n) == SubNodesOfF[n]
 ReadsOfF == [c, q \in Node |-> {x[3] : x \in {y \in Reads : y[1] = c /\ y[2] = q}}]
 ReadsOf(c, q) == ReadsOfF[c, q]
 EffReads(c, q) == IF ReadsOf(c, q) = {} THEN SubNodesOf(q) ELSE ReadsOf(c, q)
-Filtered(c, q) == q \in Tells \/ (ReadsOf(c, q) # {} /\ ReadsOf(c, q) # SubNodesOf(q))
-SubNodeReaders == {x[1] : x \in Reads} \cup {c \in Node : Parents[c] \cap Tells # {}}
+Filtered(c, q) == q \in Stabilizes \/ (ReadsOf(c, q) # {} /\ ReadsOf(c, q) # SubNodesOf(q))
+SubNodeReaders == {x[1] : x \in Reads} \cup {c \in Node : Parents[c] \cap Stabilizes # {}}
 RECURSIVE MaxOf(_)
 MaxOf(S) == IF S = {} THEN 0 ELSE LET x == CHOOSE y \in S : TRUE IN Max(x, MaxOf(S \ {x}))
 Newest(q, ps) == MaxOf({sver[<<q, x>>] : x \in ps})
@@ -210,24 +210,24 @@ SeesChange(c, q, t) == ~Filtered(c, q) \/ \E y \in schg : y[1] = q /\ y[2] = t /
 \* With ParentFilter, a source keeps each subscriber's read mask (graph/sched.rs Subscribers), and the
 \* write with stamp t frames and releases only the children whose mask meets the sub-nodes it changed:
 \* framing and its release go through the same list, first or again (deliver.rs written_children,
-\* link.rs reframe). A delivery that told a state or error first (Header::tell in deliver_framed, before
-\* any framing) carries the told stamp and reaches every child; `cs` holds the changes, schg or, in the
-\* step that tells, schg with the told one.
-Told(q, t, cs) == \E T \in ToldSets : <<q, t, T>> \in cs
-ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Told(q, t, cs) \/ SeesChange(c, q, t)
+\* link.rs reframe). A delivery that stabilized a state or error first (Header::stabilize in deliver_framed,
+\* before any framing) carries the stabilized stamp and reaches every child; `cs` holds the changes, schg or,
+\* in the step that stabilizes, schg with the stabilized one.
+Stabilized(q, t, cs) == \E T \in StabilizedSets : <<q, t, T>> \in cs
+ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Stabilized(q, t, cs) \/ SeesChange(c, q, t)
 Reach(c, q, t) == ReachIn(c, q, t, schg)
 KidsIn(q, t, cs) == {c \in Children(q) : ReachIn(c, q, t, cs)}
 Kids(q, t) == KidsIn(q, t, schg)
-\* With ParentFilter, the written sources that tell, which a delivery of `ws` may tell first; told at
-\* stamp t, TS's writes carry t (Raised) and TellAt moves the stamps TT names of each.
-ToldOf(ws) == IF ParentFilter THEN Tells \cap Sources \cap {x[1] : x \in ws} ELSE {}
+\* With ParentFilter, the written sources that stabilize, which a delivery of `ws` may stabilize first;
+\* stabilized at stamp t, TS's writes carry t (Raised) and StabilizeAt moves the stamps TT names of each.
+StabilizedOf(ws) == IF ParentFilter THEN Stabilizes \cap Sources \cap {x[1] : x \in ws} ELSE {}
 Raised(ws, TS, t) == {IF x[1] \in TS THEN <<x[1], Max(x[2], t)>> ELSE x : x \in ws}
-ToldAt(TT, t) == {<<x, t, TT[x]>> : x \in DOMAIN TT}
-TellAt(TT, t) ==
+StabilizedAt(TT, t) == {<<x, t, TT[x]>> : x \in DOMAIN TT}
+StabilizeAt(TT, t) ==
     /\ DOMAIN TT # {} => clock < MaxClock
     /\ clock' = IF DOMAIN TT = {} THEN clock ELSE t
     /\ sver' = [y \in AllStamps |-> IF y[1] \in DOMAIN TT /\ y[2] \in TT[y[1]] THEN t ELSE sver[y]]
-    /\ schg' = schg \cup ToldAt(TT, t)
+    /\ schg' = schg \cup StabilizedAt(TT, t)
 \* A run of a node reading sub-nodes starts for a change of one it reads since its last run started, or
 \* for a reason other than a parent's change: its first run, a reflow, a disposal's or a cut's rerun,
 \* or a reclaim with new captures.
@@ -267,14 +267,14 @@ Solo(s) == \A c \in Desc(s) : Root(c) = s
 (* Node and work records, so Decide and Settle can be composed in one step. *)
 
 NS(n) == [ent |-> ent[n], run |-> run[n], inh |-> inh[n], q |-> queued[n], wd |-> wdef[n],
-          fd |-> failed[n], bp |-> byPar[n], gt |-> gated[n], tk |-> told[n]]
+          fd |-> failed[n], bp |-> byPar[n], gt |-> gated[n], sk |-> stabilized[n]]
 WK(p) == [rl |-> rl[p], sp |-> sp[p], hk |-> hk[p], cl |-> cl[p], rs |-> rs[p]]
 SetNS(n, s) ==
     /\ ent' = [ent EXCEPT ![n] = s.ent] /\ run' = [run EXCEPT ![n] = s.run]
     /\ inh' = [inh EXCEPT ![n] = s.inh] /\ queued' = [queued EXCEPT ![n] = s.q]
     /\ wdef' = [wdef EXCEPT ![n] = s.wd] /\ failed' = [failed EXCEPT ![n] = s.fd]
     /\ byPar' = [byPar EXCEPT ![n] = s.bp] /\ gated' = [gated EXCEPT ![n] = s.gt]
-    /\ told' = [told EXCEPT ![n] = s.tk]
+    /\ stabilized' = [stabilized EXCEPT ![n] = s.sk]
 SetWK(p, w) ==
     /\ rl' = [rl EXCEPT ![p] = w.rl] /\ sp' = [sp EXCEPT ![p] = w.sp]
     /\ hk' = [hk EXCEPT ![p] = w.hk] /\ cl' = [cl EXCEPT ![p] = w.cl] /\ rs' = [rs EXCEPT ![p] = w.rs]
@@ -298,19 +298,20 @@ ReflowOnly(en, n) == en.rf /\ ~en.fo /\ en.nw <= ranAt[n]
 WholeDue(n, s) == /\ n \in Whole /\ ~s.run.on /\ ~s.q /\ ~WholeWait(n, s)
                   /\ (s.inh # EmptyF \/ \E x \in DOMAIN s.ent : s.ent[x].rn)
 
-\* With ToldState, the state a node's readers and children are told (graph/told.rs told_kind): a ghost's
-\* is what its disposed option names, failed under FAIL, else not; any other node's is failed or not.
-\* Pending is left out, as no step reads it, and an error is its failure's (README, the told state).
+\* With FlickerSuppression, the stabilized state a node's readers and children see (graph/flicker.rs
+\* stabilized_kind): a ghost's is what its disposed option names, failed under FAIL, else not; any other
+\* node's is failed or not. Pending is left out, as no step reads it, and an error is its failure's (README,
+\* flicker suppression).
 KindOf(n, fd) == IF n \in ghost THEN IF n \in GhostFails THEN "ghost" ELSE "ready"
                  ELSE IF fd THEN "failed" ELSE "ready"
 StateOf(n) == KindOf(n, failed[n])
-\* Header::tell, at a release site or a run's poll or end: the kind n's phase decides, read now, is told;
-\* fd is whether n is failed then, tk what was told before.
-TellTk(n, fd, tk) == IF ToldState THEN KindOf(n, fd) ELSE tk
-ToldNow(n, fd) == [told EXCEPT ![n] = TellTk(n, fd, @)]
+\* Header::stabilize, at a release site or a run's poll or end: the kind n's phase decides, read now, is
+\* stabilized; fd is whether n is failed then, sk what was stabilized before.
+StabilizeSk(n, fd, sk) == IF FlickerSuppression THEN KindOf(n, fd) ELSE sk
+StabilizedNow(n, fd) == [stabilized EXCEPT ![n] = StabilizeSk(n, fd, @)]
 
 \* settle (protocol/propagate.rs): close the entry, wake the nodes it gated, queue a whole node's run
-\* once nothing it waits for is left; release the children unless a run still owes them, telling them
+\* once nothing it waits for is left; release the children unless a run still owes them, stabilizing
 \* its state first. A join queues a whole node's run the same way.
 Settle(n, e, s, w) ==
     LET en == s.ent[e]
@@ -325,7 +326,7 @@ Settle(n, e, s, w) ==
         w0 == [w EXCEPT !.rs = @ \cup s.gt, !.sp = IF due THEN @ \cup {n} ELSE @]
         w1 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN w0
               ELSE [w0 EXCEPT !.rl = @ \cup RelToC(n, e, en.ca, en.wr, en.fm)]
-        s3 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN s2 ELSE [s2 EXCEPT !.tk = TellTk(n, s.fd, @)]
+        s3 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN s2 ELSE [s2 EXCEPT !.sk = StabilizeSk(n, s.fd, @)]
     IN <<s3, [w1 EXCEPT !.cl[e] = @ + 1]>>
 
 \* entry_carry (protocol/propagate.rs): what a run taking or joined by an entry releases it with: its
@@ -354,9 +355,9 @@ Unreleased(s) ==
     IF s.run.on THEN \E f \in DOMAIN s.run.sv : ~s.run.sv[f].rel ELSE \E f \in DOMAIN s.inh : ~s.inh[f].rel
 
 \* parent_failures (protocol/propagate.rs): a ghost parent counts as failed under disposed: FAIL; with
-\* ReadsTold, as the engine does, a parent counts as its children were told it (Header::state).
+\* ReadsStabilized, as the engine does, a parent counts as its stabilized state says (Header::state).
 FailedLive(q) == IF q \in ghost THEN q \in GhostFails ELSE failed[q]
-FailedSeen(q) == IF ReadsTold THEN told[q] # "ready" ELSE FailedLive(q)
+FailedSeen(q) == IF ReadsStabilized THEN stabilized[q] # "ready" ELSE FailedLive(q)
 \* A child sees its parent's failure through whatever sub-nodes it reads, emitted or not (3.7 rule 5).
 FailedFor(c, q) == FailedSeen(q)
 \* n's resilience gives way to the failures of its parents in F.
@@ -418,7 +419,8 @@ SettleAll(n, es, s, w) ==
     IF es = <<>> THEN <<s, w>> ELSE LET r == Settle(n, Head(es), s, w) IN SettleAll(n, Tail(es), r[1], r[2])
 
 \* close_served (protocol/lifecycle.rs): unreleased records release their children unchanged; tokens close.
-\* It tells the node's state first, whether or not a record is left (its callers' ToldNow and TellTk).
+\* It stabilizes the node's state first, whether or not a record is left (its callers' StabilizedNow and
+\* StabilizeSk).
 CloseServed(n, sv, w) ==
     [w EXCEPT !.rl = @ \cup UNION {RelToC(n, e, sv[e].ca, sv[e].wr, sv[e].fm) : e \in {x \in DOMAIN sv : ~sv[x].rel}},
               !.cl = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv THEN sv[e].tok ELSE 0)]]
@@ -429,7 +431,7 @@ Retire(n, s, w) ==
         s1 == r1[1]
         w1 == CloseServed(n, s1.inh, r1[2])
         w2 == IF s1.run.on THEN CloseServed(n, s1.run.sv, w1) ELSE w1
-    IN <<[s1 EXCEPT !.inh = EmptyF, !.q = FALSE, !.gt = {}, !.run = NoRun, !.tk = TellTk(n, s1.fd, @)],
+    IN <<[s1 EXCEPT !.inh = EmptyF, !.q = FALSE, !.gt = {}, !.run = NoRun, !.sk = StabilizeSk(n, s1.fd, @)],
          [w2 EXCEPT !.rs = @ \cup s1.gt]>>
 
 \* Sched::decides (graph/sched.rs): the creator may still replace or keep what it created, or a keyed
@@ -754,7 +756,7 @@ ReleaseStep(p) ==
     /\ UNCHANGED <<timeV, epOn, epPar, settled, wlog, nextE, fr, plan, cd, sd, ev, lifeV, newV>>
     /\ UNCHANGED <<suppIn, undelivered, hookFree, glitch, uw>>
 
-\* drain's resumes (protocol/work.rs queue_if_runnable): a gated node with work left is queued again.
+\* drain's resumes (protocol/after_unlock.rs queue_if_runnable): a gated node with work left is queued again.
 ResumeStep(p) ==
     /\ pc[p] \in DrainPC /\ rl[p] = {}
     /\ \E n \in rs[p] :
@@ -938,16 +940,16 @@ W_Deliver(p) ==
             /\ wlog' = [wlog EXCEPT ![e] = {<<0, x[1], x[2]>> : x \in ws}]
             \* A batch of writes alone leaves each solo written root unframed: its wave is recorded and
             \* its release, uncounted, addressed at once to the children it has now (written_children).
-            \* A written node that tells may raise that release's carry with a told change (deliver.rs);
-            \* a framed write's is raised through its plan (Tell), or, with ParentFilter, here, before
-            \* its framing, as deliver_framed tells.
+            \* A written node that stabilizes may raise that release's carry with a stabilized change
+            \* (deliver.rs); a framed write's is raised through its plan (Stabilize), or, with ParentFilter,
+            \* here, before its framing, as deliver_framed stabilizes.
             /\ LET U == IF CutOff /\ ws = Wrote(ws) THEN {x \in ws : Solo(x[1])} ELSE {}
                    F == ws \ U
-               IN \E TS \in SUBSET ((Tells \cap {x[1] : x \in U}) \cup ToldOf(Wrote(F))) : \E TT \in [TS -> ToldSets] :
+               IN \E TS \in SUBSET ((Stabilizes \cap {x[1] : x \in U}) \cup StabilizedOf(Wrote(F))) : \E TT \in [TS -> StabilizedSets] :
                   LET t == clock + 1
                       Ca(x) == IF x[1] \in TS THEN Max(x[2], t) ELSE x[2]
-                  IN \E cs \in {schg \cup ToldAt(TT, t)}, FT \in {Raised(F, TS, t)} :
-                     /\ TellAt(TT, t)
+                  IN \E cs \in {schg \cup StabilizedAt(TT, t)}, FT \in {Raised(F, TS, t)} :
+                     /\ StabilizeAt(TT, t)
                      /\ fr' = [fr EXCEPT ![p] = DelivFrIn(FT, tg, cs)]
                      /\ plan' = [plan EXCEPT ![p] = DelivPlan(FT, tg, {})]
                      /\ rl' = [rl EXCEPT ![p] = @ \cup UNION {RelToWIn(x[1], e, Ca(x), {}, FALSE, cs) : x \in U}]
@@ -1082,18 +1084,18 @@ T_Start(p) ==
                                         ![p].blk = n \in Blocks /\ n \notin spent, ![p].part = {},
                                         ![p].tk = IF CutOff THEN @ \cup DOMAIN served ELSE @]
                   /\ pc' = [pc EXCEPT ![p] = IF wake THEN "t_sdrain" ELSE "t_poll"]
-                  /\ UNCHANGED <<rl, cl, told>>
+                  /\ UNCHANGED <<rl, cl, stabilized>>
              ELSE IF try
              THEN /\ ent' = [ent EXCEPT ![n] = [e \in DOMAIN s.ent \ take |-> s.ent[e]]]
                   /\ inh' = [inh EXCEPT ![n] = EmptyF]
                   /\ failed' = IF fails THEN [failed EXCEPT ![n] = TRUE] ELSE failed
                   /\ byPar' = IF fails THEN [byPar EXCEPT ![n] = TRUE] ELSE byPar
                   /\ LET w == CloseServed(n, served, WK(p)) IN rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl]
-                  /\ told' = ToldNow(n, fails \/ failed[n])
+                  /\ stabilized' = StabilizedNow(n, fails \/ failed[n])
                   /\ pc' = [pc EXCEPT ![p] = "t_fdrain"]
                   /\ UNCHANGED <<run, suppIn, ranAt, wdef, glitch, uw, broken, started, undecided, refreshDue, spent, loc>>
              ELSE /\ pc' = [pc EXCEPT ![p] = IF wake THEN "t_fdrain" ELSE "idle"]
-                  /\ UNCHANGED <<ent, inh, run, suppIn, ranAt, failed, byPar, wdef, glitch, uw, broken, rl, cl, loc, told>>
+                  /\ UNCHANGED <<ent, inh, run, suppIn, ranAt, failed, byPar, wdef, glitch, uw, broken, rl, cl, loc, stabilized>>
                   /\ UNCHANGED <<started, undecided, refreshDue, spent>>
     /\ UNCHANGED <<clock, version, relAt, readAt, stampV, epV, fr, plan, sp, hk, cd, sd, ev, spawned, undelivered, hookFree, anomaly, uw>>
     /\ UNCHANGED <<ghost, retired, reflowAt, dueAt, made, unseeded, linkAt, killed, down, shut, dwait>>
@@ -1177,7 +1179,7 @@ T_Fail(p) ==
        /\ failed' = IF cur THEN [failed EXCEPT ![n] = TRUE] ELSE failed
        /\ loc' = [loc EXCEPT ![p].fl = cur /\ ~loc[p].first]
     /\ pc' = [pc EXCEPT ![p] = "t_snap"]
-    /\ UNCHANGED <<timeV, ent, run, inh, queued, wdef, byPar, gated, told, epV, workV, miscV, lifeV, newV>>
+    /\ UNCHANGED <<timeV, ent, run, inh, queued, wdef, byPar, gated, stabilized, epV, workV, miscV, lifeV, newV>>
 
 \* With Landing, the item T_Poll landed takes its stamp (run/future.rs publish, graph/node.rs commit),
 \* after any link frames of the poll, which do not read it.
@@ -1223,7 +1225,7 @@ T_End(p) ==
           /\ relAt' = [relAt EXCEPT ![n] = ranAt[n]]
           /\ gated' = [gated EXCEPT ![n] = {}]
           /\ queued' = [queued EXCEPT ![n] = s.q \/ follow]
-          /\ told' = ToldNow(n, s.fd)
+          /\ stabilized' = StabilizedNow(n, s.fd)
           /\ loc' = [loc EXCEPT ![p].snap = {<<e, sv[e].wr>> : e \in DOMAIN sv},
                                 ![p].rel = {<<e, sv[e].wr>> : e \in {x \in DOMAIN sv : sv[x].rel}},
                                 ![p].cx = FALSE, ![p].done = FALSE, ![p].prot = FALSE, ![p].live = FALSE]
@@ -1253,8 +1255,8 @@ T_Snap(p) ==
                           ELSE anomaly \cup {"poll without a run"}
             /\ loc' = [loc EXCEPT ![p].live = FALSE]
             /\ pc' = [pc EXCEPT ![p] = Closing("t_end", cl[p], cd[p], loc'[p])]
-    \* Told either way: under the node's lock, or for a run torn down meanwhile.
-    /\ told' = ToldNow(loc[p].n, failed[loc[p].n])
+    \* Stabilized either way: under the node's lock, or for a run torn down meanwhile.
+    /\ stabilized' = StabilizedNow(loc[p].n, failed[loc[p].n])
     /\ UNCHANGED <<timeV, ent, run, inh, queued, wdef, failed, byPar, gated, epV, workV, spawned, suppIn, undelivered>>
     /\ UNCHANGED <<hookFree, glitch, uw, lifeV, newV>>
 
@@ -1263,11 +1265,11 @@ T_Snap(p) ==
 T_Rec(p) ==
     /\ pc[p] = "t_rec" /\ (loc[p].ws # {} \/ loc[p].cs # {})
     /\ LET n == loc[p].n  ws == loc[p].ws  cs == loc[p].cs  snap == loc[p].snap IN
-       \* With ParentFilter, the delivery tells first (W_Deliver).
-       \E TS \in SUBSET (IF snap = {} THEN {} ELSE ToldOf(Wrote(ws))), t \in {clock + 1} :
-       \E TT \in [TS -> ToldSets] :
-       \E ch \in {schg \cup ToldAt(TT, t)}, wt \in {Raised(ws, TS, t)} :
-            /\ TellAt(TT, t)
+       \* With ParentFilter, the delivery stabilizes first (W_Deliver).
+       \E TS \in SUBSET (IF snap = {} THEN {} ELSE StabilizedOf(Wrote(ws))), t \in {clock + 1} :
+       \E TT \in [TS -> StabilizedSets] :
+       \E ch \in {schg \cup StabilizedAt(TT, t)}, wt \in {Raised(ws, TS, t)} :
+            /\ StabilizeAt(TT, t)
             /\ wlog' = [e \in Epoch |-> IF \E y \in snap : y[1] = e THEN wlog[e] \cup {<<n, x[1]>> : x \in ws} ELSE wlog[e]]
             /\ fr' = [fr EXCEPT ![p] = DelivFrIn(wt, snap, ch) \cup SelfFr(ws, snap, n)]
             /\ sd' = [sd EXCEPT ![p] = DelivSd(Others(ws, n), snap, {n}) \cup DelivCr(cs, snap, {n})]
@@ -1324,11 +1326,11 @@ ChildDel(p, es, ws, cs, stamp, st, ch) == ChildDelTo(p, es, ws, cs, stamp, st, "
 T_Child(p) ==
     /\ pc[p] = "t_child"
     /\ undelivered' = undelivered \ (loc[p].ws \cup {<<loc[p].n, loc[p].own>>})
-    \* With ParentFilter, the delivery tells first (W_Deliver).
-    /\ \E TS \in SUBSET (IF loc[p].snap = {} THEN {} ELSE ToldOf(Wrote(loc[p].ws))), t \in {clock + 1} :
-       \E TT \in [TS -> ToldSets] :
-       \E ch \in {schg \cup ToldAt(TT, t)} :
-       /\ TellAt(TT, t)
+    \* With ParentFilter, the delivery stabilizes first (W_Deliver).
+    /\ \E TS \in SUBSET (IF loc[p].snap = {} THEN {} ELSE StabilizedOf(Wrote(loc[p].ws))), t \in {clock + 1} :
+       \E TT \in [TS -> StabilizedSets] :
+       \E ch \in {schg \cup StabilizedAt(TT, t)} :
+       /\ StabilizeAt(TT, t)
        /\ ChildDel(p, loc[p].snap, Raised(loc[p].ws, TS, t), loc[p].cs, loc[p].own, loc[p].fl, ch)
     /\ UNCHANGED <<version, ranAt, relAt, readAt, nodeV, rl, sp, hk, cl, rs, spawned, suppIn, hookFree, glitch, uw, lifeV, newV, loc>>
 
@@ -1400,7 +1402,7 @@ Fin(n, p, sh) ==
             THEN /\ inh' = [inh EXCEPT ![n] = r.sv]
                  /\ queued' = [queued EXCEPT ![n] = TRUE]
                  /\ sp' = [sp EXCEPT ![p] = IF s.q THEN @ ELSE @ \cup {n}]
-                 /\ UNCHANGED <<ent, rl, cl, told>>
+                 /\ UNCHANGED <<ent, rl, cl, stabilized>>
             ELSE LET unrel == {e \in DOMAIN r.sv : ~r.sv[e].rel} IN
                  \E ent2 \in {[e \in DOMAIN s.ent |->
                                 IF e \in unrel
@@ -1413,8 +1415,8 @@ Fin(n, p, sh) ==
                     /\ cl' = [cl EXCEPT ![p] = [e \in Epoch |-> @[e] + (IF e \in DOMAIN r.sv THEN r.sv[e].tok ELSE 0)]]
                     /\ queued' = [queued EXCEPT ![n] = s.q \/ follow]
                     /\ sp' = [sp EXCEPT ![p] = IF follow /\ ~s.q THEN @ \cup {n} ELSE @]
-                    \* end_unsuperseded tells; at a shutdown, the failure abandon records (T_Abandon).
-                    /\ told' = ToldNow(n, s.fd \/ sh)
+                    \* end_unsuperseded stabilizes; at a shutdown, the failure abandon records (T_Abandon).
+                    /\ stabilized' = StabilizedNow(n, s.fd \/ sh)
                     /\ UNCHANGED inh
          /\ UNCHANGED <<wdef, failed, byPar>>
 T_Fin(p) ==
@@ -1463,7 +1465,7 @@ T_Abandon(p) ==
        ELSE \E r1 \in {SettleAll(n, SetToSeq({e \in DOMAIN s.ent : s.ent[e].rn}), [s EXCEPT !.q = FALSE], WK(p))} :
             LET s1 == r1[1] IN
             \E w1 \in {CloseServed(n, s1.inh, r1[2])} :
-               /\ SetNS(n, [s1 EXCEPT !.inh = EmptyF, !.fd = @ \/ n \notin ghost, !.tk = TellTk(n, s1.fd \/ n \notin ghost, @)])
+               /\ SetNS(n, [s1 EXCEPT !.inh = EmptyF, !.fd = @ \/ n \notin ghost, !.sk = StabilizeSk(n, s1.fd \/ n \notin ghost, @)])
                /\ SetWK(p, w1)
                /\ shut' = IF n \in ghost THEN shut ELSE shut \cup {n}
                /\ ChildDelTo(p, IF n \in ghost THEN {} ELSE loc[p].snap, {}, {}, 0, TRUE, "t_shframe", "t_shdrain2", schg)
@@ -1616,17 +1618,17 @@ Init ==
     /\ undecided = {} /\ refreshDue = {} /\ killed = {} /\ spent = {} /\ down = FALSE /\ shut = {}
     /\ dwait = [j \in DeferJ |-> 0]
     /\ sver = [x \in AllStamps |-> 0] /\ schg = {}
-    /\ told = [n \in Node |-> "ready"]
+    /\ stabilized = [n \in Node |-> "ready"]
 
-\* SubNodeStamps::tell (graph/sub_nodes.rs) at a release site of a node that tells: when the state or
-\* error its children were told changes, the stamps of what changed take a new stamp, which raises the
+\* SubNodeStamps::stabilize (graph/flicker.rs) at a release site of a node that stabilizes: when its
+\* stabilized state or error changes, the stamps of what changed take a new stamp, which raises the
 \* carry of the release under way. Any open obligation of the node may be that release, and a change may
-\* be told at any of them, a superset of the engine's (Header::tell); the clock bounds them. Without
+\* be stabilized at any of them, a superset of the engine's (Header::stabilize); the clock bounds them. Without
 \* Apart both stamps change together; with it, either or both. Which a child reads is filtered as
 \* sub-nodes are (MCSubNodes).
-Tell(n) ==
+Stabilize(n) ==
     /\ clock < MaxClock
-    /\ \E T \in ToldSets :
+    /\ \E T \in StabilizedSets :
        LET t == clock + 1
            Raise(r) == [r EXCEPT !.ca = Max(@, t)]
        IN /\ clock' = t
@@ -1639,14 +1641,14 @@ Tell(n) ==
                  /\ UNCHANGED <<ent, run, plan>>
               \/ /\ \E e \in DOMAIN ent[n] : ent' = [ent EXCEPT ![n][e] = Raise(@)]
                  /\ UNCHANGED <<run, inh, plan>>
-              \* With ParentFilter a source's write tells at its delivery, before framing (W_Deliver).
+              \* With ParentFilter a source's write stabilizes at its delivery, before framing (W_Deliver).
               \/ /\ ~(ParentFilter /\ n \in Sources)
                  /\ \E p \in Procs : \E x \in plan[p] : x.f = n /\ plan' = [plan EXCEPT ![p] = (@ \ {x}) \cup {Raise(x)}]
                  /\ UNCHANGED <<ent, run, inh>>
     /\ UNCHANGED <<version, ranAt, relAt, readAt, queued, nodeX, epV, fr, rl, sp, hk, cl, cd, sd, ev, rs>>
     /\ UNCHANGED <<miscV, lifeV, newV, pc, loc>>
 
-Next == (\E p \in Procs : ProcNext(p)) \/ (\E n \in Tells : Tell(n))
+Next == (\E p \in Procs : ProcNext(p)) \/ (\E n \in Stabilizes : Stabilize(n))
 Spec == Init /\ [][Next]_vars /\ \A p \in Procs : WF_vars(ProcNext(p))
 \* The same steps without fairness: the models check Terminates through Progress and Acyclic under it.
 Unfair == Init /\ [][Next]_vars
@@ -1718,12 +1720,13 @@ WholeTogether == "whole" \notin broken
 CreatorFirst == "creator" \notin broken
 
 \* A run failed, or a disposal made ghosts, and has not yet opened the epochs that tell the children;
-\* with ToldState, also a run a shutdown dropped, told failed as it ended (Fin) until abandon opens them.
+\* with FlickerSuppression, also a run a shutdown dropped, stabilized failed as it ended (Fin) until abandon
+\* opens them.
 FailUndelivered ==
     \E p \in Procs :
         \/ p[1] = "T" /\ loc[p].out = "panic" /\ pc[p] \in {"t_fail", "t_snap", "t_child", "t_lframe", "t_ldrain", "t_lclose"}
         \/ p[1] = "D" /\ pc[p] \in {"d_mark", "d_retire", "d_rdrain", "d_rclose", "d_rerun"}
-        \/ ToldState /\ p[1] = "T" /\ pc[p] \in {"t_shdrain", "t_shab"}
+        \/ FlickerSuppression /\ p[1] = "T" /\ pc[p] \in {"t_shdrain", "t_shab"}
 
 \* When the scope's count is zero, a node is failed through its parents exactly when its resilience
 \* gives way to their failures, except while a failure is not yet delivered.
@@ -1756,9 +1759,9 @@ SeededFirst == "seed" \notin broken
 \* run started, or for a reason that is not a parent's change (Justified).
 SubNodesPrecise == "subnodes" \notin broken
 \* With ParentFilter, a write's release reaches only the children reading a sub-node it changed, or any child
-\* for a delivery that told a state or error (spec 7.6).
+\* for a delivery that stabilized a state or error (spec 7.6).
 WritesReachReaders == ParentFilter => \A p \in Procs : \A m \in rl[p] :
-    m.f \in Sources /\ m.ca > 0 => SeesChange(m.t, m.f, m.ca) \/ Told(m.f, m.ca, schg)
+    m.f \in Sources /\ m.ca > 0 => SeesChange(m.t, m.f, m.ca) \/ Stabilized(m.f, m.ca, schg)
 
 \* When the scope's count is zero, every created node whose creation is delivered has run, unless its
 \* parents fail it or it is a block a write stopped before it started.
@@ -1801,13 +1804,14 @@ Quiet ==
     /\ \A n \in Node : ~run[n].on /\ ~queued[n] /\ ent[n] = EmptyF /\ inh[n] = EmptyF
 Terminates == <>Quiet
 
-\* With ToldState, once no work is left, every node's readers and children were told the state it holds:
-\* each change of it is followed by a tell before the node's work ends (spec 3.4, 7.6).
-ToldAtRest == ToldState /\ Quiet => \A n \in Node : told[n] = StateOf(n)
-\* With ToldState, a node fails through its parents only on failures they told it, as their readers
-\* see them (spec 9.2): every step that fails a node through its parents finds them told failing.
-CausesTold == [][\A c \in Derived : ToldState /\ byPar'[c] /\ ~byPar[c] =>
-                    GivesWayTo(c, {q \in Parents[c] : told[q] # "ready"})]_vars
+\* With FlickerSuppression, once no work is left, every node's stabilized state, which its readers and
+\* children see, is the state it holds: each change of it is followed by a stabilization before the node's
+\* work ends (spec 3.4, 7.6).
+StabilizedAtRest == FlickerSuppression /\ Quiet => \A n \in Node : stabilized[n] = StateOf(n)
+\* With FlickerSuppression, a node fails through its parents only on failures they stabilized, as their
+\* readers see them (spec 9.2): every step that fails a node through its parents finds them stabilized failing.
+CausesStabilized == [][\A c \in Derived : FlickerSuppression /\ byPar'[c] /\ ~byPar[c] =>
+                    GivesWayTo(c, {q \in Parents[c] : stabilized[q] # "ready"})]_vars
 
 \* Terminates without fairness. Every state is quiet or has a step a fair process must take, and no
 \* behaviour changes the state forever (no cycle): a fair behaviour then ends, and ends quiet.

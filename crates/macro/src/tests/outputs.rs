@@ -222,9 +222,9 @@ fn a_typed_fields_value_is_given_the_type_its_field_writes() {
 #[test]
 fn a_named_site_says_whether_its_let_or_its_functions_return_type_names_it() {
     fn returned(_: &str, _: bool) -> Result<lithia_parsing::site::Naming, lithia_parsing::site::Mismatch> {
-        let taken: lithia_parsing::site::Taken = lithia_parsing::site::Taken {
+        let taken: lithia_parsing::site::TakenName = lithia_parsing::site::TakenName {
             name: "PosDto".to_owned(),
-            rival: lithia_parsing::site::Rival::Site(lithia_parsing::site::Position { line: 4, column: 9 }),
+            rival: lithia_parsing::site::CollidingSite::Site(lithia_parsing::site::Position { line: 4, column: 9 }),
             by: Some("Pos".to_owned()),
             namer: "`let`",
             declaration: None,

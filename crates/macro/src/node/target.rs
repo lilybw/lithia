@@ -11,9 +11,9 @@ use syn::{Expr, ExprAsync, Ident, Pat, Token};
 
 use lithia_parsing::diagnostics::{self, Speaker};
 use lithia_parsing::input::{Form, NodeInput};
-use lithia_parsing::layout::{Layout, Role, Sub};
+use lithia_parsing::layout::{Layout, Role, SubNodeSpec};
 use lithia_parsing::names::{TYPES_MODULE, type_ident};
-use lithia_parsing::site::{Inferred, Mismatch, Named, Naming, Position, Rival, Taken};
+use lithia_parsing::site::{CollidingSite, Inferred, Mismatch, Named, Naming, Position, TakenName};
 use lithia_parsing::syntax::combine;
 
 use super::options::Resolved;
@@ -90,9 +90,9 @@ fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
     }
     let Some(taken) = taken else { return differs.clone() };
     let at = |p: Position| -> String { diagnostics::place(file, p) };
-    let Taken { name: taken_name, rival, by, namer: rival_namer, declaration }: &Taken = taken;
+    let TakenName { name: taken_name, rival, by, namer: rival_namer, declaration }: &TakenName = taken;
     Some(match rival {
-        Rival::Item(p) => diagnostics::generated_beside(
+        CollidingSite::Item(p) => diagnostics::generated_beside(
             Speaker::Node,
             taken_name,
             namer,
@@ -101,7 +101,7 @@ fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
             declaration.as_ref(),
             &at(*p),
         ),
-        Rival::Import(p) => diagnostics::generated_beside(
+        CollidingSite::Import(p) => diagnostics::generated_beside(
             Speaker::Node,
             taken_name,
             namer,
@@ -110,10 +110,10 @@ fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
             declaration.as_ref(),
             &at(*p),
         ),
-        Rival::Site(p) if taken_name == name && by.as_deref() == Some(taken_name.as_str()) => {
+        CollidingSite::Site(p) if taken_name == name && by.as_deref() == Some(taken_name.as_str()) => {
             diagnostics::named_twice(Speaker::Node, name, &at(*p))
         }
-        Rival::Site(p) => diagnostics::generated_twice(
+        CollidingSite::Site(p) => diagnostics::generated_twice(
             Speaker::Node,
             taken_name,
             namer,
@@ -122,7 +122,7 @@ fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
             rival_namer,
             by.as_deref().unwrap_or(taken_name),
         ),
-        Rival::Path(p) => diagnostics::path_twice(Speaker::Node, path, &at(*p)),
+        CollidingSite::Path(p) => diagnostics::path_twice(Speaker::Node, path, &at(*p)),
     })
 }
 
@@ -239,7 +239,7 @@ fn untyped(layout: &Layout, errors: &mut Option<syn::Error>) {
             untyped(inner, errors);
             continue;
         }
-        let Sub { name, ty, role, error, .. }: &Sub = sub;
+        let SubNodeSpec { name, ty, role, error, .. }: &SubNodeSpec = sub;
         let message: String = match error {
             Some(error) => error.clone(),
             None if ty.is_some() || matches!(role, Role::Graph(_) | Role::Named(_)) => continue,

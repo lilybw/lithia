@@ -28,7 +28,7 @@ pub fn typed_field<T: NodeValue, R: Readable<Value = T>>(node: R) -> R {
     label = "not a handle",
     note = "a field takes a `SourceNode`, a `DerivedNode`, an `Accessor` or a sub-graph, or a reference to one, which it clones"
 )]
-pub trait OwnedHandle {
+pub trait HasHandle {
     /// The handle the field holds.
     type Handle;
     /// The handle itself, or a clone of the one referred to.
@@ -38,7 +38,7 @@ pub trait OwnedHandle {
 macro_rules! owned_handle {
     ($($ty:ident),*) => {$(
         #[diagnostic::do_not_recommend]
-        impl<K: NodeValue> OwnedHandle for $ty<K> {
+        impl<K: NodeValue> HasHandle for $ty<K> {
             type Handle = $ty<K>;
             fn __lithia_owned(self) -> $ty<K> {
                 self
@@ -50,7 +50,7 @@ macro_rules! owned_handle {
 owned_handle!(SourceNode, DerivedNode, Accessor);
 
 #[diagnostic::do_not_recommend]
-impl<N, F> OwnedHandle for SubGraph<N, F> {
+impl<N, F> HasHandle for SubGraph<N, F> {
     type Handle = SubGraph<N, F>;
     fn __lithia_owned(self) -> SubGraph<N, F> {
         self
@@ -60,7 +60,7 @@ impl<N, F> OwnedHandle for SubGraph<N, F> {
 /// A reference is cloned, since a named type has no lifetime for its fields to borrow by. The impls
 /// above are each of a type that is no reference, so none overlaps this one.
 #[diagnostic::do_not_recommend]
-impl<H: OwnedHandle + Clone> OwnedHandle for &H {
+impl<H: HasHandle + Clone> HasHandle for &H {
     type Handle = H::Handle;
     fn __lithia_owned(self) -> H::Handle {
         H::__lithia_owned(H::clone(self))
@@ -70,7 +70,7 @@ impl<H: OwnedHandle + Clone> OwnedHandle for &H {
 /// The handle a named sub-graph's field holds for `value`, a handle or a reference to one (spec §4.3).
 /// `let y: DerivedNode<u32> = owned(&doubled);`
 #[doc(hidden)]
-pub fn owned<H: OwnedHandle>(value: H) -> H::Handle {
+pub fn owned<H: HasHandle>(value: H) -> H::Handle {
     value.__lithia_owned()
 }
 

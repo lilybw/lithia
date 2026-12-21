@@ -52,7 +52,7 @@ pub(crate) fn fire_deferred(deferred: Deferred) {
         let _token: ScopeToken = token;
         Task::new(task_scope, async move { run_deferred(f) }).await;
     };
-    crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::Orphan::DeferThread);
+    crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::RuntimeOrphan::DeferThread);
 }
 
 /// Runs a deferred function; a panic is reported and its writes up to the panic still land.

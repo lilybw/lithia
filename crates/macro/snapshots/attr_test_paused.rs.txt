@@ -3,7 +3,7 @@
 // async fn paused() {}
 
 #[allow(unused_imports)]
-use ::lithia::__private::StartPaused as _;
+use ::lithia::__private::MethodResolutionStartPaused as _;
 #[tokio::test(start_paused = true)]
 #[ignore]
 async fn paused() {

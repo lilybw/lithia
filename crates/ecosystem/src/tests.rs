@@ -191,7 +191,7 @@ fn each_view_is_named_by_its_suffix_after_its_types_name_and_by_its_label_in_typ
 /// The path and names by which `manifest` reaches lithia, facades found among `members`.
 fn reached(manifest: &str, workspace: Option<&str>, members: &[Member]) -> (String, Vec<String>) {
     let parse = |text: &str| -> Table { text.parse::<Table>().expect("the manifest is TOML") };
-    let found: Lithia = lithia_of_tables(&parse(manifest), workspace.map(parse).as_ref(), members);
+    let found: LithiaPath = lithia_of_tables(&parse(manifest), workspace.map(parse).as_ref(), members);
     (found.path().to_owned(), found.names().to_vec())
 }
 
@@ -213,7 +213,7 @@ fn lithia_is_reached_by_its_dependencys_name() {
     // lithia-core's own tests and doctests name it by its library.
     assert_eq!(reached("[package]\nname = \"lithia-core\"\n", None, MEMBERS).0, "::lithia");
     assert_eq!(reached("[dependencies]\ntokio = \"1\"\n", None, MEMBERS), ("::lithia".to_owned(), names(&["lithia"])));
-    let parsed: Lithia = lithia(renamed, None).expect("TOML");
+    let parsed: LithiaPath = lithia(renamed, None).expect("TOML");
     assert_eq!(parsed.path(), "::re_active");
     assert!(lithia("[dependencies\n", None).is_err());
 }
@@ -238,6 +238,6 @@ fn the_compiled_crates_path_to_lithia_is_read_with_its_attributes() {
     std::fs::write(dir.join("Cargo.toml"), "[dependencies]\nr = { package = \"lithia-core\", version = \"1\" }\n")
         .expect("written");
     assert_eq!(cached(&dir).lithia.path(), "::r");
-    assert_eq!(cached(&scratch("lithia-absent").join("nothing")).lithia, Lithia::default());
+    assert_eq!(cached(&scratch("lithia-absent").join("nothing")).lithia, LithiaPath::default());
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The `key` option and the probes a keyed creation compares (spec §4.7).
+//! The `key` option and the change detectors a keyed creation compares (spec §4.7).
 
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote, quote_spanned};
@@ -60,18 +60,18 @@ impl KeyArg {
         quote!(&#lithia::__private::KeyRef::new(&__LITHIA_SITE, &__lithia_key))
     }
 
-    /// The key's value, wrapped where it is written so a key that is not `KeyValue` is named
+    /// The key's value, wrapped where it is written so a key that is not `NodeKey` is named
     /// there once: the expression, or the closure's body with each parameter bound by reference.
     pub(super) fn value(&self) -> TokenStream {
         match self {
             KeyArg::Expr(expr) => {
                 let lithia: TokenStream = crate::krate::lithia_at(expr.span());
-                quote_spanned!(expr.span()=> #lithia::__private::NodeKey::new(#expr))
+                quote_spanned!(expr.span()=> #lithia::__private::KeyArg::new(#expr))
             }
             KeyArg::Closure { params, body } => {
                 let wrap: TokenStream = {
                     let lithia: TokenStream = crate::krate::lithia_at(body.span());
-                    quote_spanned!(body.span()=> #lithia::__private::NodeKey::new)
+                    quote_spanned!(body.span()=> #lithia::__private::KeyArg::new)
                 };
                 quote! {{
                     #(
@@ -85,21 +85,22 @@ impl KeyArg {
     }
 }
 
-/// Binds one probe of a capture, taken by reference before anything is cloned or moved.
+/// Binds the change detector of one capture, taken by reference before anything is cloned or moved.
 pub(super) fn probe_binding(probe: &Ident, value: TokenStream) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     quote! {
         let #probe = {
             #[allow(unused_imports)]
             use #lithia::__private::{
-                CaptureAny as _, ProbeViaArc as _, ProbeViaEq as _, ProbeViaHandle as _, ProbeViaOpaque as _,
+                MethodResolutionCapture as _, DetectViaArc as _, DetectViaEq as _, DetectViaHandle as _,
+                DetectViaOpaque as _,
             };
-            (&&&&#lithia::__private::Probed((#value).__lithia_capture_ref())).__lithia_probe()
+            (&&&&#lithia::__private::DetectTarget((#value).__lithia_capture_ref())).__lithia_probe()
         };
     }
 }
 
-/// Probes every capture of a keyed body, `self` included, into `__lithia_probes` (spec §4.7).
+/// Binds a change detector for every capture of a keyed body, `self` included, into `__lithia_probes` (spec §4.7).
 pub(super) fn probes(names: &[Ident], uses_self: bool) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let mut bindings: Vec<TokenStream> = Vec::new();
@@ -117,7 +118,7 @@ pub(super) fn probes(names: &[Ident], uses_self: bool) -> TokenStream {
     let count: usize = refs.len();
     quote! {
         #(#bindings)*
-        let __lithia_probes: [&dyn #lithia::__private::Probe; #count] = [#(&#refs),*];
+        let __lithia_probes: [&dyn #lithia::__private::KeyedChangeDetector; #count] = [#(&#refs),*];
     }
 }
 

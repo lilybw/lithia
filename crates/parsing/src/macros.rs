@@ -113,7 +113,7 @@ fn segment_ident(tree: &TokenTree) -> bool {
 
 /// A macro lithia's analyses know by its name, its path's last segment, and what each reads of its arguments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Known {
+pub struct KnownMacro {
     /// Its name: `println`, `info`.
     pub name: &'static str,
     /// The argument that holds its format string, whose `{name}`s use values inline; `None` where it has none.
@@ -127,78 +127,78 @@ pub struct Known {
     pub tracing: bool,
 }
 
-impl Known {
+impl KnownMacro {
     /// A macro that formats with its format string at `at`; `never_leaves` unless it may return early, as `bail!`.
-    const fn formats(name: &'static str, at: usize, never_leaves: bool) -> Known {
-        Known { name, formats_at: Some(at), never_leaves, transparent: false, tracing: false }
+    const fn formats(name: &'static str, at: usize, never_leaves: bool) -> KnownMacro {
+        KnownMacro { name, formats_at: Some(at), never_leaves, transparent: false, tracing: false }
     }
 
     /// A macro that never leaves and that lithia reads no further.
-    const fn stays(name: &'static str) -> Known {
-        Known { name, formats_at: None, never_leaves: true, transparent: false, tracing: false }
+    const fn stays(name: &'static str) -> KnownMacro {
+        KnownMacro { name, formats_at: None, never_leaves: true, transparent: false, tracing: false }
     }
 
     /// A macro whose arguments are expressions, evaluated as written, and which never leaves.
-    const fn transparent(name: &'static str) -> Known {
-        Known { name, formats_at: None, never_leaves: true, transparent: true, tracing: false }
+    const fn transparent(name: &'static str) -> KnownMacro {
+        KnownMacro { name, formats_at: None, never_leaves: true, transparent: true, tracing: false }
     }
 
     /// One of `tracing`'s event and span macros, which never leave.
-    const fn tracing(name: &'static str) -> Known {
-        Known { name, formats_at: None, never_leaves: true, transparent: false, tracing: true }
+    const fn tracing(name: &'static str) -> KnownMacro {
+        KnownMacro { name, formats_at: None, never_leaves: true, transparent: false, tracing: true }
     }
 }
 
 /// The macros lithia's analyses know: the standard library's, `anyhow`'s, `eyre`'s and `tracing`'s.
-pub const KNOWN: &[Known] = &[
-    Known::formats("print", 0, true),
-    Known::formats("println", 0, true),
-    Known::formats("eprint", 0, true),
-    Known::formats("eprintln", 0, true),
-    Known::formats("format", 0, true),
-    Known::formats("format_args", 0, true),
-    Known::formats("panic", 0, true),
-    Known::formats("unreachable", 0, true),
-    Known::formats("todo", 0, true),
-    Known::formats("unimplemented", 0, true),
-    Known::formats("anyhow", 0, false),
-    Known::formats("bail", 0, false),
-    Known::formats("eyre", 0, false),
-    Known::formats("write", 1, true),
-    Known::formats("writeln", 1, true),
-    Known::formats("assert", 1, true),
-    Known::formats("debug_assert", 1, true),
-    Known::formats("ensure", 1, false),
-    Known::formats("assert_eq", 2, true),
-    Known::formats("assert_ne", 2, true),
-    Known::formats("debug_assert_eq", 2, true),
-    Known::formats("debug_assert_ne", 2, true),
-    Known::transparent("vec"),
-    Known::transparent("dbg"),
-    Known::stays("matches"),
-    Known::stays("concat"),
-    Known::stays("stringify"),
-    Known::stays("line"),
-    Known::stays("column"),
-    Known::stays("file"),
-    Known::stays("module_path"),
-    Known::stays("cfg"),
-    Known::stays("env"),
-    Known::stays("option_env"),
-    Known::stays("include_str"),
-    Known::stays("include_bytes"),
-    Known::tracing("trace"),
-    Known::tracing("debug"),
-    Known::tracing("info"),
-    Known::tracing("warn"),
-    Known::tracing("error"),
-    Known::tracing("event"),
-    Known::tracing("span"),
-    Known::tracing("trace_span"),
-    Known::tracing("debug_span"),
-    Known::tracing("info_span"),
-    Known::tracing("warn_span"),
-    Known::tracing("error_span"),
+pub const KNOWN: &[KnownMacro] = &[
+    KnownMacro::formats("print", 0, true),
+    KnownMacro::formats("println", 0, true),
+    KnownMacro::formats("eprint", 0, true),
+    KnownMacro::formats("eprintln", 0, true),
+    KnownMacro::formats("format", 0, true),
+    KnownMacro::formats("format_args", 0, true),
+    KnownMacro::formats("panic", 0, true),
+    KnownMacro::formats("unreachable", 0, true),
+    KnownMacro::formats("todo", 0, true),
+    KnownMacro::formats("unimplemented", 0, true),
+    KnownMacro::formats("anyhow", 0, false),
+    KnownMacro::formats("bail", 0, false),
+    KnownMacro::formats("eyre", 0, false),
+    KnownMacro::formats("write", 1, true),
+    KnownMacro::formats("writeln", 1, true),
+    KnownMacro::formats("assert", 1, true),
+    KnownMacro::formats("debug_assert", 1, true),
+    KnownMacro::formats("ensure", 1, false),
+    KnownMacro::formats("assert_eq", 2, true),
+    KnownMacro::formats("assert_ne", 2, true),
+    KnownMacro::formats("debug_assert_eq", 2, true),
+    KnownMacro::formats("debug_assert_ne", 2, true),
+    KnownMacro::transparent("vec"),
+    KnownMacro::transparent("dbg"),
+    KnownMacro::stays("matches"),
+    KnownMacro::stays("concat"),
+    KnownMacro::stays("stringify"),
+    KnownMacro::stays("line"),
+    KnownMacro::stays("column"),
+    KnownMacro::stays("file"),
+    KnownMacro::stays("module_path"),
+    KnownMacro::stays("cfg"),
+    KnownMacro::stays("env"),
+    KnownMacro::stays("option_env"),
+    KnownMacro::stays("include_str"),
+    KnownMacro::stays("include_bytes"),
+    KnownMacro::tracing("trace"),
+    KnownMacro::tracing("debug"),
+    KnownMacro::tracing("info"),
+    KnownMacro::tracing("warn"),
+    KnownMacro::tracing("error"),
+    KnownMacro::tracing("event"),
+    KnownMacro::tracing("span"),
+    KnownMacro::tracing("trace_span"),
+    KnownMacro::tracing("debug_span"),
+    KnownMacro::tracing("info_span"),
+    KnownMacro::tracing("warn_span"),
+    KnownMacro::tracing("error_span"),
 ];
 
 /// The name a macro's path calls it by, its last segment: `select` for `tokio::select`.
@@ -207,9 +207,9 @@ pub fn macro_name(path: &Path) -> String {
 }
 
 /// What `KNOWN` says of the macro a path calls, by its name.
-pub fn known(path: &Path) -> Option<&'static Known> {
+pub fn known(path: &Path) -> Option<&'static KnownMacro> {
     let name: String = macro_name(path);
-    KNOWN.iter().find(|known: &&Known| known.name == name)
+    KNOWN.iter().find(|known: &&KnownMacro| known.name == name)
 }
 
 /// `matches!`'s arguments, `value, pattern if guard`, kept whole so they print back as written.
@@ -452,21 +452,24 @@ mod tests {
     use proc_macro2::{TokenStream, TokenTree};
     use syn::Path;
 
-    use super::{KNOWN, Known, is_node_macro, known, node_call_at};
+    use super::{KNOWN, KnownMacro, is_node_macro, known, node_call_at};
 
     #[test]
     fn each_known_macro_is_known_once_by_its_last_segment_and_leaves_only_where_it_may_return() {
-        let mut names: Vec<&str> = KNOWN.iter().map(|known: &Known| known.name).collect();
+        let mut names: Vec<&str> = KNOWN.iter().map(|known: &KnownMacro| known.name).collect();
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), KNOWN.len(), "a macro is known twice");
-        let of = |path: &str| -> Option<&'static Known> { known(&syn::parse_str::<Path>(path).expect("a path")) };
-        assert_eq!(of("std::println").and_then(|known: &Known| known.formats_at), Some(0));
-        assert_eq!(of("assert_eq").and_then(|known: &Known| known.formats_at), Some(2));
-        assert!(of("tracing::info").is_some_and(|known: &Known| known.tracing && known.never_leaves));
-        assert!(of("vec").is_some_and(|known: &Known| known.transparent && known.never_leaves));
-        let leaving: Vec<&str> =
-            KNOWN.iter().filter(|known: &&Known| !known.never_leaves).map(|known: &Known| known.name).collect();
+        let of = |path: &str| -> Option<&'static KnownMacro> { known(&syn::parse_str::<Path>(path).expect("a path")) };
+        assert_eq!(of("std::println").and_then(|known: &KnownMacro| known.formats_at), Some(0));
+        assert_eq!(of("assert_eq").and_then(|known: &KnownMacro| known.formats_at), Some(2));
+        assert!(of("tracing::info").is_some_and(|known: &KnownMacro| known.tracing && known.never_leaves));
+        assert!(of("vec").is_some_and(|known: &KnownMacro| known.transparent && known.never_leaves));
+        let leaving: Vec<&str> = KNOWN
+            .iter()
+            .filter(|known: &&KnownMacro| !known.never_leaves)
+            .map(|known: &KnownMacro| known.name)
+            .collect();
         assert_eq!(leaving, ["anyhow", "bail", "eyre", "ensure"]);
         assert!(of("tokio::select").is_none() && of("my_macro").is_none());
     }
