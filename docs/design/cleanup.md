@@ -3,6 +3,11 @@
 
 # Architecture clean-up review
 
+Status: a record of the review, against 524fc3c, whose paths and file names are that code's. Every item marked
+Done is in the code of 1.0.0-rc.4. Item 5 has changed: deferred drops run on the thread that let the value go,
+so the drop threads are gone and only the defer thread remains (`engine/exec/spawn.rs`). Item 8 stands: each
+node keeps a runtime handle (`engine/graph/header.rs`).
+
 A review of how lithia's code divides its work, for duplicate functionality and responsibilities in
 the wrong place, on `optimizations/locking` at 524fc3c. The engine is about 10 800 lines in 54 files
 and the macro crate about 2 800. Nothing here changes behaviour.
