@@ -181,3 +181,79 @@ impl Drop for Capturing {
         }
     }
 }
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::engine::fixtures::source;
+
+    #[test]
+    fn captures_record_the_nodes_that_may_write_and_end_when_finished_or_dropped() {
+        let node: NodeRef = source().node.erased();
+        assert!(!active(), "no capture yet");
+        let outer: Capturing = Capturing::begin();
+        assert!(active());
+        record(node.clone(), true);
+        record(node.clone(), false);
+        {
+            let _guard: ReadOnly = outer.read_only(true);
+            record(node.clone(), true);
+        }
+        record(node.clone(), true);
+        // A capture inside another keeps its own record, and the outer one goes on after it, finished or not.
+        let inner: Capturing = Capturing::begin();
+        record(node.clone(), true);
+        assert_eq!(inner.finish().0.len(), 1);
+        assert!(active(), "the outer capture goes on");
+        drop(Capturing::begin());
+        assert!(active(), "so it does after an abandoned one");
+        let captured: Captured = outer.finish();
+        assert_eq!(captured.0.len(), 2, "the writes the outer capture saw, not the read-only one");
+        assert!(!active());
+        drop(Capturing::begin());
+        assert!(!active(), "an abandoned capture ends");
+    }
+
+    /// The sub-nodes of a test sub-graph: one source node.
+    #[derive(Clone)]
+    struct Subs(crate::SourceNode<u32>);
+
+    impl crate::api::sub_graph::SubNodes for Subs {
+        fn __lithia_move_dep(&self, read_only: bool) {
+            crate::Readable::__lithia_move_dep(&self.0, read_only);
+        }
+
+        fn __lithia_field(&self) {
+            crate::expand::sub_graph::field_of(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_sub_graph_reached_by_a_field_path_or_moved_records_its_host_node_and_its_sub_nodes() {
+        use crate::api::sub_graph::SubGraph;
+        let graph: SubGraph<crate::SourceNode<u32>, Subs> = SubGraph::from_parts(source(), Subs(source()));
+        assert!(graph.__lithia_is_handle());
+        // Outside a capture, nothing is recorded.
+        graph.__lithia_field();
+        let capturing: Capturing = Capturing::begin();
+        graph.__lithia_field();
+        assert_eq!(capturing.finish().0.len(), 2, "the host-node and its sub-node, as nodes it may write");
+        for read_only in [false, true] {
+            let graph: SubGraph<crate::SourceNode<u32>, Subs> = SubGraph::from_parts(source(), Subs(source()));
+            let capturing: Capturing = Capturing::begin();
+            if read_only {
+                graph.__lithia_move_ro();
+            } else {
+                graph.__lithia_move();
+            }
+            let captured: Captured = capturing.finish();
+            // The host-node's handle and the sub-node's are flagged internal, once each.
+            assert_eq!(captured.1.len(), 2, "read-only: {read_only}");
+            drop(captured);
+        }
+        let graph: SubGraph<crate::SourceNode<u32>, Subs> = SubGraph::from_parts(source(), Subs(source()));
+        let capturing: Capturing = Capturing::begin();
+        crate::Readable::__lithia_move_dep(&graph, false);
+        assert_eq!(capturing.finish().1.len(), 2);
+    }
+}
