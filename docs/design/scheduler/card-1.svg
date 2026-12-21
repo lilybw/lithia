@@ -1,0 +1,192 @@
+<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 356" width="384" height="356" role="img" aria-label="The app">
+<title>The app</title>
+<style>
+.page { fill:#ffffff; }
+.panel { fill:#fbf9fd; stroke:#1d1a22; stroke-width:2; }
+.title { font:700 17px Inter, system-ui, sans-serif; fill:#1d1a22; }
+.num { font:700 13px Inter, system-ui, sans-serif; fill:#ffffff; }
+.num.long { font:700 11px Inter, system-ui, sans-serif; }
+.numbg { fill:#69008e; }
+.edge { stroke:#c4bdcc; stroke-width:2; fill:none; }
+.edge.hot { stroke:#69008e; }
+.arrowhead { fill:#c4bdcc; }
+.arrowhot { fill:#69008e; }
+.node { fill:#ffffff; stroke:#c4bdcc; stroke-width:1.5; }
+.node.changed { fill:#f2e7f7; stroke:#69008e; stroke-width:2.5; }
+.node.running { fill:#ffffff; stroke:#69008e; stroke-width:2.5; stroke-dasharray:6 4; }
+.name { font:500 11.5px Inter, system-ui, sans-serif; fill:#6b6575; }
+.value { font:700 15px Inter, system-ui, sans-serif; fill:#1d1a22; }
+.value.small { font:700 13px Inter, system-ui, sans-serif; }
+.value2 { font:500 11.5px Inter, system-ui, sans-serif; fill:#6b6575; }
+.value.empty { fill:#9a94a3; }
+.id { font:600 10px Inter, system-ui, sans-serif; fill:#6b6575; }
+.asyncmark { font:italic 600 9px Inter, system-ui, sans-serif; fill:#69008e; }
+.stamp { font:600 10px "JetBrains Mono", ui-monospace, monospace; fill:#69008e; }
+.tab { fill:#ffffff; stroke:#c4bdcc; stroke-width:1.2; }
+.tab.Pending { stroke:#69008e; fill:#f2e7f7; }
+.tab.Failed { fill:#1d1a22; stroke:#1d1a22; }
+.tab.Ghost { fill:#fbf9fd; stroke:#9a94a3; stroke-dasharray:2 2; }
+.tabtext { font:600 9px Inter, system-ui, sans-serif; fill:#6b6575; }
+.tabtext.Pending { fill:#69008e; }
+.tabtext.Failed { fill:#ffffff; }
+.entry { fill:#ffffff; stroke:#69008e; stroke-width:1.2; }
+.entrytext { font:600 9.5px Inter, system-ui, sans-serif; fill:#69008e; }
+.dot-waiting { fill:#ffffff; stroke:#69008e; stroke-width:1.4; }
+.dot-released { fill:#69008e; }
+.packet { fill:#69008e; }
+.packet.none { fill:#9a94a3; }
+.packettext { font:700 10px "JetBrains Mono", ui-monospace, monospace; fill:#ffffff; }
+.packettext.small { font:700 8px "JetBrains Mono", ui-monospace, monospace; }
+.epoch { fill:#ffffff; stroke:#69008e; stroke-width:1.2; }
+.epochtext { font:600 10px Inter, system-ui, sans-serif; fill:#69008e; }
+.lanesep { stroke:#c4bdcc; stroke-width:1; stroke-dasharray:2 3; }
+.lanename { font:600 10px Inter, system-ui, sans-serif; fill:#6b6575; }
+.lanesub { font:400 9px Inter, system-ui, sans-serif; fill:#9a94a3; }
+.chip { fill:#f2e7f7; stroke:#69008e; stroke-width:1.2; }
+.chip.dropped { fill:#ffffff; stroke:#9a94a3; stroke-dasharray:3 2; }
+.chiptext { font:600 9.5px Inter, system-ui, sans-serif; fill:#69008e; }
+.chiptext.dropped { fill:#6b6575; }
+.event { font:600 9.5px "JetBrains Mono", ui-monospace, monospace; fill:#6b6575; }
+.event.newest { fill:#69008e; }
+.note { font:italic 500 9.5px Inter, system-ui, sans-serif; fill:#6b6575; }
+.wait { stroke:#69008e; stroke-width:1.4; stroke-dasharray:5 4; fill:none; }
+.waittext { font:italic 500 9.5px Inter, system-ui, sans-serif; fill:#69008e; }
+.narr { fill:#f4f1f6; stroke:#1d1a22; stroke-width:1.5; }
+.caption { font:400 13px Inter, system-ui, sans-serif; fill:#1d1a22; }
+.bubble { fill:#ffffff; stroke:#1d1a22; stroke-width:1.5; }
+.mask { fill:#ffffff; }
+.say { font:500 12px Inter, system-ui, sans-serif; fill:#1d1a22; }
+.codeline { font:500 10px "JetBrains Mono", ui-monospace, monospace; fill:#1d1a22; }
+.codekey { font:600 10px "JetBrains Mono", ui-monospace, monospace; fill:#69008e; }
+.card { fill:#ffffff; stroke:#c4bdcc; stroke-width:1.2; }
+.cardhead { font:700 12.5px Inter, system-ui, sans-serif; fill:#1d1a22; }
+.cardtext { font:400 12px Inter, system-ui, sans-serif; fill:#1d1a22; }
+.cardmuted { font:400 11.5px Inter, system-ui, sans-serif; fill:#6b6575; }
+.option { font:700 13px "JetBrains Mono", ui-monospace, monospace; fill:#69008e; }
+.legendtext { font:400 10.5px Inter, system-ui, sans-serif; fill:#6b6575; }
+.window { fill:#ffffff; stroke:#1d1a22; stroke-width:1.5; }
+.windowbar { fill:#f4f1f6; stroke:#1d1a22; stroke-width:1.5; }
+.windowtext { font:700 15px Inter, system-ui, sans-serif; fill:#1d1a22; }
+.windowsub { font:500 12px Inter, system-ui, sans-serif; fill:#6b6575; }
+.cell { fill:#ffffff; stroke:#c4bdcc; stroke-width:1.2; }
+.cell.changed { fill:#f2e7f7; stroke:#69008e; stroke-width:1.6; }
+.cellvalue { font:700 12.5px Inter, system-ui, sans-serif; fill:#1d1a22; }
+.colhead { font:600 11px Inter, system-ui, sans-serif; fill:#6b6575; }
+.mark { font:600 11px Inter, system-ui, sans-serif; fill:#69008e; }
+.later { fill:#69008e; }
+.latertext { font:700 11px Inter, system-ui, sans-serif; fill:#ffffff; }
+@media (prefers-color-scheme: dark) {
+.page { fill:#1e1b22; }
+.panel { fill:#151317; stroke:#ece8f1; stroke-width:2; }
+.title { font:700 17px Inter, system-ui, sans-serif; fill:#ece8f1; }
+.num { font:700 13px Inter, system-ui, sans-serif; fill:#1e1b22; }
+.num.long { font:700 11px Inter, system-ui, sans-serif; }
+.numbg { fill:#b771ff; }
+.edge { stroke:#4c4654; stroke-width:2; fill:none; }
+.edge.hot { stroke:#b771ff; }
+.arrowhead { fill:#4c4654; }
+.arrowhot { fill:#b771ff; }
+.node { fill:#1e1b22; stroke:#4c4654; stroke-width:1.5; }
+.node.changed { fill:#2d2338; stroke:#b771ff; stroke-width:2.5; }
+.node.running { fill:#1e1b22; stroke:#b771ff; stroke-width:2.5; stroke-dasharray:6 4; }
+.name { font:500 11.5px Inter, system-ui, sans-serif; fill:#a8a1b3; }
+.value { font:700 15px Inter, system-ui, sans-serif; fill:#ece8f1; }
+.value.small { font:700 13px Inter, system-ui, sans-serif; }
+.value2 { font:500 11.5px Inter, system-ui, sans-serif; fill:#a8a1b3; }
+.value.empty { fill:#958e9f; }
+.id { font:600 10px Inter, system-ui, sans-serif; fill:#a8a1b3; }
+.asyncmark { font:italic 600 9px Inter, system-ui, sans-serif; fill:#b771ff; }
+.stamp { font:600 10px "JetBrains Mono", ui-monospace, monospace; fill:#b771ff; }
+.tab { fill:#1e1b22; stroke:#4c4654; stroke-width:1.2; }
+.tab.Pending { stroke:#b771ff; fill:#2d2338; }
+.tab.Failed { fill:#ece8f1; stroke:#ece8f1; }
+.tab.Ghost { fill:#151317; stroke:#958e9f; stroke-dasharray:2 2; }
+.tabtext { font:600 9px Inter, system-ui, sans-serif; fill:#a8a1b3; }
+.tabtext.Pending { fill:#b771ff; }
+.tabtext.Failed { fill:#1e1b22; }
+.entry { fill:#1e1b22; stroke:#b771ff; stroke-width:1.2; }
+.entrytext { font:600 9.5px Inter, system-ui, sans-serif; fill:#b771ff; }
+.dot-waiting { fill:#1e1b22; stroke:#b771ff; stroke-width:1.4; }
+.dot-released { fill:#b771ff; }
+.packet { fill:#b771ff; }
+.packet.none { fill:#958e9f; }
+.packettext { font:700 10px "JetBrains Mono", ui-monospace, monospace; fill:#1e1b22; }
+.packettext.small { font:700 8px "JetBrains Mono", ui-monospace, monospace; }
+.epoch { fill:#1e1b22; stroke:#b771ff; stroke-width:1.2; }
+.epochtext { font:600 10px Inter, system-ui, sans-serif; fill:#b771ff; }
+.lanesep { stroke:#4c4654; stroke-width:1; stroke-dasharray:2 3; }
+.lanename { font:600 10px Inter, system-ui, sans-serif; fill:#a8a1b3; }
+.lanesub { font:400 9px Inter, system-ui, sans-serif; fill:#958e9f; }
+.chip { fill:#2d2338; stroke:#b771ff; stroke-width:1.2; }
+.chip.dropped { fill:#1e1b22; stroke:#958e9f; stroke-dasharray:3 2; }
+.chiptext { font:600 9.5px Inter, system-ui, sans-serif; fill:#b771ff; }
+.chiptext.dropped { fill:#a8a1b3; }
+.event { font:600 9.5px "JetBrains Mono", ui-monospace, monospace; fill:#a8a1b3; }
+.event.newest { fill:#b771ff; }
+.note { font:italic 500 9.5px Inter, system-ui, sans-serif; fill:#a8a1b3; }
+.wait { stroke:#b771ff; stroke-width:1.4; stroke-dasharray:5 4; fill:none; }
+.waittext { font:italic 500 9.5px Inter, system-ui, sans-serif; fill:#b771ff; }
+.narr { fill:#221f27; stroke:#ece8f1; stroke-width:1.5; }
+.caption { font:400 13px Inter, system-ui, sans-serif; fill:#ece8f1; }
+.bubble { fill:#1e1b22; stroke:#ece8f1; stroke-width:1.5; }
+.mask { fill:#1e1b22; }
+.say { font:500 12px Inter, system-ui, sans-serif; fill:#ece8f1; }
+.codeline { font:500 10px "JetBrains Mono", ui-monospace, monospace; fill:#ece8f1; }
+.codekey { font:600 10px "JetBrains Mono", ui-monospace, monospace; fill:#b771ff; }
+.card { fill:#1e1b22; stroke:#4c4654; stroke-width:1.2; }
+.cardhead { font:700 12.5px Inter, system-ui, sans-serif; fill:#ece8f1; }
+.cardtext { font:400 12px Inter, system-ui, sans-serif; fill:#ece8f1; }
+.cardmuted { font:400 11.5px Inter, system-ui, sans-serif; fill:#a8a1b3; }
+.option { font:700 13px "JetBrains Mono", ui-monospace, monospace; fill:#b771ff; }
+.legendtext { font:400 10.5px Inter, system-ui, sans-serif; fill:#a8a1b3; }
+.window { fill:#1e1b22; stroke:#ece8f1; stroke-width:1.5; }
+.windowbar { fill:#221f27; stroke:#ece8f1; stroke-width:1.5; }
+.windowtext { font:700 15px Inter, system-ui, sans-serif; fill:#ece8f1; }
+.windowsub { font:500 12px Inter, system-ui, sans-serif; fill:#a8a1b3; }
+.cell { fill:#1e1b22; stroke:#4c4654; stroke-width:1.2; }
+.cell.changed { fill:#2d2338; stroke:#b771ff; stroke-width:1.6; }
+.cellvalue { font:700 12.5px Inter, system-ui, sans-serif; fill:#ece8f1; }
+.colhead { font:600 11px Inter, system-ui, sans-serif; fill:#a8a1b3; }
+.mark { font:600 11px Inter, system-ui, sans-serif; fill:#b771ff; }
+.later { fill:#b771ff; }
+.latertext { font:700 11px Inter, system-ui, sans-serif; fill:#1e1b22; }
+}</style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 Z" class="arrowhead"/></marker><marker id="arrowhot" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 Z" class="arrowhot"/></marker></defs>
+<g transform="translate(0,0)">
+<rect class="panel" x="4" y="4" width="376" height="348" rx="14"/>
+<text class="title" x="20" y="36">The app</text>
+<text class="codekey" x="20" y="62" xml:space="preserve">async fn current_user() -&gt; User { /* local db */ }</text>
+<text class="codekey" x="20" y="76" xml:space="preserve">async fn fetch_profile(id: UserId, at: Region)</text>
+<text class="codeline" x="20" y="90" xml:space="preserve">    -&gt; Profile { /* remote api */ }</text>
+<text class="codeline" x="20" y="104" xml:space="preserve"></text>
+<text class="codekey" x="20" y="118" xml:space="preserve">let region = node!(Region::Eu);</text>
+<text class="codekey" x="20" y="132" xml:space="preserve">let user = node!(current_user, { init: User::guest() });</text>
+<text class="codekey" x="20" y="146" xml:space="preserve">let profile = node!(async |user, region|</text>
+<text class="codeline" x="20" y="160" xml:space="preserve">    fetch_profile(user.get().id, *region.get()).await);</text>
+<text class="codekey" x="20" y="174" xml:space="preserve">let screen = node!(|user, profile,</text>
+<text class="codeline" x="20" y="188" xml:space="preserve">        profile.node.state() as loading|</text>
+<text class="codeline" x="20" y="202" xml:space="preserve">    greet(&amp;user.get(), &amp;profile.get(), *loading.get()));</text>
+<text class="codekey" x="20" y="216" xml:space="preserve">lithia::flush().await;</text>
+<rect class="tab Pending" x="20" y="233" width="46.4" height="19" rx="3"/>
+<text class="tabtext Pending" x="25" y="242.5">Pending</text>
+<text class="legendtext" x="72" y="242">the state its readers see</text>
+<text class="stamp" x="214" y="242">v t1</text>
+<text class="legendtext" x="244" y="242">version</text>
+<rect class="entry" x="21.0" y="252" width="70" height="17" rx="8.5"/>
+<text class="entrytext" x="29.0" y="264">entry</text>
+<circle class="dot-released" cx="67.0" cy="260.5" r="4.2"/>
+<circle class="dot-waiting" cx="80.0" cy="260.5" r="4.2"/>
+<text class="legendtext" x="100" y="264">an entry: releases in, and due</text>
+<rect class="packet" x="20" y="274" width="30" height="18" rx="9"/>
+<text class="packettext" x="35" y="286.5" text-anchor="middle">t2</text>
+<rect class="packet none" x="54" y="274" width="54" height="18" rx="9"/>
+<text class="packettext small" x="81" y="286" text-anchor="middle">no change</text>
+<text class="legendtext" x="116" y="286">a release, with its change</text>
+<rect class="chip" x="20" y="297" width="40" height="15" rx="7.5"/>
+<text class="chiptext" x="26" y="308">poll 1</text>
+<path class="wait" d="M64,304.5 L104,304.5"/>
+<text class="legendtext" x="112" y="308">a task polls, then waits for its future</text>
+</g>
+</svg>

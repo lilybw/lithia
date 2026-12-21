@@ -12,7 +12,7 @@ use syn::visit_mut::{self, VisitMut};
 use syn::{Ident, Type, Visibility};
 
 use lithia_ecosystem::ViewKind;
-use lithia_parsing::layout::{Layout, Role, Sub};
+use lithia_parsing::layout::{Layout, Role, SubNodeSpec};
 use lithia_parsing::names::{
     NODES_SUFFIX, TRAIT_SUFFIX, TYPES_MODULE, VIEWS, hidden_name, module_name, nested_name, suffixed, type_ident,
     view_name,
@@ -103,7 +103,7 @@ pub(super) fn view_what(view: ViewKind) -> &'static str {
 
 /// Whether a layout holds a nested sub-graph, whose type goes in a module of its own.
 pub(super) fn has_graphs(layout: &Layout) -> bool {
-    layout.subs.iter().any(|sub: &Sub| sub.nested.is_some())
+    layout.subs.iter().any(|sub: &SubNodeSpec| sub.nested.is_some())
 }
 
 /// `super::super::…`, `depth` times.
@@ -180,7 +180,7 @@ impl Held {
 
 /// One sub-node of a named type: how it is written, and what it is as the types' module and the site's module spell it.
 pub(super) struct Field<'a> {
-    pub(super) sub: &'a Sub,
+    pub(super) sub: &'a SubNodeSpec,
     pub(super) inside: Held,
     pub(super) outside: Held,
 }
@@ -253,8 +253,7 @@ pub(super) struct Tree<'a> {
 }
 
 /// Defines `tree`'s type, views and trait, and those nested in it under hidden names, in `items`, their impls in
-/// `impls`; returns the module that re-exports the nested ones, `pub mod pos { pub use … as Size; }`, each at the
-/// visibility `types!(…)` gives.
+/// `impls`; returns the module that re-exports the nested ones, `pub mod pos { pub use … as Size; }`.
 pub(super) fn define(
     layout: &Layout,
     tree: &Tree<'_>,
@@ -263,6 +262,7 @@ pub(super) fn define(
     items: &mut TokenStream,
     impls: &mut TokenStream,
 ) -> TokenStream {
+    // Each item stands at the visibility `types!(…)` gives.
     let lithia: TokenStream = crate::krate::lithia();
     let Context { cfgs, attributes, .. }: &Context<'_> = context;
     let Tree { ident, chain, shown, depth }: &Tree<'_> = tree;

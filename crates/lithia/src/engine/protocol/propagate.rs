@@ -12,12 +12,12 @@ use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::{EpochId, NodeId, Stamp};
 use crate::engine::graph::node::{Children, NodeRef, Parents};
-use crate::engine::graph::sched::entries::{Due, Entry};
+use crate::engine::graph::sched::entries::{Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{Served, ServedList, merge_served};
 use crate::engine::graph::sched::{Sched, SchedGuard};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::SubNodeRecord;
-use crate::engine::protocol::work::{Release, Work, drain, wake_gated};
+use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, wake_gated};
 use crate::engine::sync::MutexGuard;
 use crate::{Failure, Site, State};
 
@@ -34,7 +34,7 @@ pub(super) struct CutRerun {
 
 /// Opens an entry on every node downstream of `root` in `epoch`, through `children`, the subscribers
 /// its obligation captured, so each wait counted here is one its parent's release will meet.
-pub(crate) fn frame(root: &Header, children: &[NodeRef], epoch: &Arc<Epoch>, work: &mut Work) {
+pub(crate) fn frame(root: &Header, children: &[NodeRef], epoch: &Arc<Epoch>, work: &mut AfterUnlock) {
     let mut stack: Vec<(NodeRef, Children)> = Vec::new();
     for child in children {
         if let Some(grandchildren) = frame_child(root, child, epoch) {
@@ -69,7 +69,7 @@ pub(super) fn frame_child(parent: &Header, child: &NodeRef, epoch: &Arc<Epoch>) 
         Some(index) => {
             let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
             entry.waiting.add(index);
-            entry.due.remove(Due::RUNNABLE);
+            entry.due.remove(RunReason::RUNNABLE);
             framed
         }
     }
@@ -87,7 +87,7 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
     }
     let epoch: Arc<Epoch> = Epoch::child(&parent);
     header.lock_sched().suppress_in.push(parent.clone());
-    let mut work: Work = Work::default();
+    let mut work: AfterUnlock = AfterUnlock::default();
     let held: bool = seed(&node, &epoch, &rerun.writers.without(Some(header.writer)), Seed::Rerun, &mut work);
     let holds: [(NodeId, EpochId); 1] = [(header.id, epoch.id)];
     evaluate(&node, if held { &holds } else { &[] }, &mut work);
@@ -116,7 +116,7 @@ pub(super) fn release_children(
     carry: Carry<'_>,
     writers: &WriterSet,
     origin: Option<&'static Site>,
-    work: &mut Work,
+    work: &mut AfterUnlock,
 ) {
     for child in children {
         let queued: bool = {
@@ -161,7 +161,7 @@ pub(super) fn release_children(
                     entry.origin = origin;
                 }
                 if entry.writers.contains(header.writer) {
-                    entry.due.insert(Due::CUT);
+                    entry.due.insert(RunReason::CUT);
                 }
                 entry.is_undecided() && decide(&child, sched, epoch, work)
             } else {
@@ -181,8 +181,8 @@ pub(super) fn release_children(
 /// The message of the failure a ghost parent under `disposed: FAIL` contributes to its children's (spec §9.2).
 const DISPOSED: &str = "parent disposed";
 
-/// Failures of the parents that fail the node, if its resilience gives way to them: each parent's state and error as
-/// it last told them, which its readers see (spec §3.4, §9.2).
+/// Failures of the parents that fail the node, if its resilience gives way to them: each parent's stabilized state and
+/// error, which its readers see (spec §3.4, §9.2).
 pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<Causes> {
     let all: bool = match resilience.0 {
         Fails::Never => return None,
@@ -196,11 +196,13 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
     for parent in list {
         let parent_header: &Header = parent.header();
         match parent_header.state() {
-            // Told only under `disposed: FAIL`. The failure it contributes already is kept, so a failure that holds
-            // again is the same one.
+            // Stabilized only under `disposed: FAIL`. The failure it contributes already is kept, so a failure that
+            // holds again is the same one.
             State::Ghost => causes.push(disposed(header, parent_header.site)),
             State::Failed => causes.push(
-                parent_header.told_error().unwrap_or_else(|| Arc::new(Failure::new("failed", *parent_header.site))),
+                parent_header
+                    .stabilized_error()
+                    .unwrap_or_else(|| Arc::new(Failure::new("failed", *parent_header.site))),
             ),
             _ => {}
         }
@@ -222,14 +224,14 @@ fn disposed(header: &Header, site: &'static Site) -> Arc<Failure> {
     kept.unwrap_or_else(|| Arc::new(Failure::new(DISPOSED, *site)))
 }
 
-/// Whether a parent's version or told state or error, as the node reads it of that parent, is newer than
+/// Whether a parent's version or stabilized state or error, as the node reads it of that parent, is newer than
 /// `ran_at`, the start of the node's last run (spec §7.6).
 pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
     let parents: MutexGuard<'_, Option<Parents>> = node.header().parents.lock();
     let sub_nodes: Option<&SubNodeRecord> = node.header().sub_nodes.as_deref();
     parents.as_ref().is_some_and(|list: &Parents| {
         list.iter().enumerate().any(|(index, parent): (usize, &NodeRef)| {
-            let changed: Stamp = parent.header().changed_or_told();
+            let changed: Stamp = parent.header().changed_or_stabilized();
             sub_nodes.map_or(changed, |sub_nodes: &SubNodeRecord| sub_nodes.stamp_for(index, changed, ran_at)) > ran_at
         })
     })
@@ -245,9 +247,9 @@ pub(super) fn whole_epochs_wait(header: &Header, sched: &Sched) -> bool {
         && sched.entries.values().any(|entry: &Entry| !entry.waiting.is_empty())
 }
 
-/// Fails a node whose resilience gave way to its parents' failures (spec §9.2). A failure that holds again with the same
-/// causes is the same failure: the node keeps it, so its error's readers do not rerun and it is logged once.
-pub(super) fn fail_by_parents(header: &Header, sched: &mut Sched, causes: Causes, work: &mut Work) {
+/// Fails a node whose resilience gave way to its parents' failures (spec §9.2). A failure that holds again with the
+/// same causes is the same failure: the node keeps it, so its error's readers do not rerun and it is logged once.
+pub(super) fn fail_by_parents(header: &Header, sched: &mut Sched, causes: Causes, work: &mut AfterUnlock) {
     let same = |error: Arc<Failure>| -> bool {
         error.causes.len() == causes.len()
             && error.causes.iter().zip(&causes).all(|(was, is): (&Arc<Failure>, &Arc<Failure>)| Arc::ptr_eq(was, is))
@@ -264,7 +266,7 @@ pub(super) fn fail_by_parents(header: &Header, sched: &mut Sched, causes: Causes
 /// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2). True if
 /// it queued a run of `node`, which the caller then hands to `work.spawns`.
 #[must_use]
-pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) -> bool {
+pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut AfterUnlock) -> bool {
     let header: &Header = node.header();
     if header.is_ghost() {
         settle(node, sched, epoch, work);
@@ -276,7 +278,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
     let Some(entry) = sched.entries.get(&epoch) else {
         return false;
     };
-    if entry.due.contains(Due::CUT) {
+    if entry.due.contains(RunReason::CUT) {
         work.diags.push(Diag::Cut { writer: header.site, is_unit: header.is_unit, written: entry.origin });
         work.cut_reruns.push(CutRerun {
             node: Arc::downgrade(node),
@@ -318,9 +320,9 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
     let Some(entry) = sched.entries.get_mut(&epoch) else {
         return false;
     };
-    entry.due.set(Due::FORCE, force || entry.due.contains(Due::FORCE));
+    entry.due.set(RunReason::FORCE, force || entry.due.contains(RunReason::FORCE));
     let changed: bool = entry.newest > ran_at;
-    if !(entry.due.intersects(Due::FIRST | Due::FORCE | Due::REFLOW) || changed) {
+    if !(entry.due.intersects(RunReason::FIRST | RunReason::FORCE | RunReason::REFLOW) || changed) {
         if entry.newest.is_some() {
             // A run started after this change absorbed it: the epoch waits for its item, or its successor's.
             if join_run(node, sched, epoch, work) {
@@ -334,7 +336,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
         settle(node, sched, epoch, work);
         return false;
     }
-    entry.due.insert(Due::RUNNABLE);
+    entry.due.insert(RunReason::RUNNABLE);
     let waits_for_run: bool = entry.reflow_only(ran_at);
     let mut whole_wait: bool = whole_epochs_wait(header, sched);
     if whole_wait && sched.run.is_none() {
@@ -368,12 +370,13 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
 
 /// The last epoch a `batches: WHOLE` node waited for has left: the run a handover or the other
 /// entries made due starts.
-fn queue_whole(node: &NodeRef, sched: &mut Sched, work: &mut Work) {
+fn queue_whole(node: &NodeRef, sched: &mut Sched, work: &mut AfterUnlock) {
     if node.header().shape.whole_batches()
         && sched.run.is_none()
         && !sched.queued
         && !whole_epochs_wait(node.header(), sched)
-        && (!sched.handover.is_empty() || sched.entries.values().any(|entry: &Entry| entry.due.contains(Due::RUNNABLE)))
+        && (!sched.handover.is_empty()
+            || sched.entries.values().any(|entry: &Entry| entry.due.contains(RunReason::RUNNABLE)))
     {
         work.take_generation(sched);
         sched.queued = true;
@@ -383,7 +386,7 @@ fn queue_whole(node: &NodeRef, sched: &mut Sched, work: &mut Work) {
 
 /// Hands an entry over to the run in flight, or to the handover a superseded run left, if that has not released yet:
 /// it is released with the first item of that run or its successor, or when that run ends (spec §7.2). True if it did.
-pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) -> bool {
+pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut AfterUnlock) -> bool {
     let owed: &ServedList = match sched.run.as_ref() {
         Some(slot) => &slot.served,
         None => &sched.handover,
@@ -417,7 +420,7 @@ pub(super) fn entry_carry(header: &Header, entry: &Entry) -> Stamp {
 }
 
 /// Closes an entry without running; its children are released unless a run still owes them.
-pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut Work) {
+pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut AfterUnlock) {
     let Some(entry) = sched.entries.remove(&epoch) else {
         return;
     };
@@ -433,16 +436,16 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             served.framed |= entry.framed;
         }
         None => {
-            // A node tells a changed state or error with the release (spec §7.6, State and error stamps).
-            let told: Stamp = node.header().tell();
-            work.told(node.header(), told);
+            // A node stabilizes a changed state or error with the release (spec §7.6, State and error stamps).
+            let stabilized: Stamp = node.header().stabilize();
+            work.stabilized(node.header(), stabilized);
             work.release(Release {
                 from: node.header().id,
                 // The walk's reference may be the last; the release holds the node until it is carried out.
                 hold: Some(node.clone()),
                 children: sched.children(),
                 epoch: entry.epoch.id,
-                carry: entry.carry.max(told),
+                carry: entry.carry.max(stabilized),
                 writers: entry.writers,
                 origin: entry.origin,
                 uncounted: (!entry.framed).then(|| entry.epoch.clone()),
@@ -454,13 +457,13 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
 
 /// Decides every ready entry not yet marked runnable, once it lifts the holds in `held` its caller's
 /// seeds took on this node's entries, their children framed (spec §7.2, Framing).
-pub(super) fn evaluate(node: &NodeRef, held: &[(NodeId, EpochId)], work: &mut Work) {
+pub(super) fn evaluate(node: &NodeRef, held: &[(NodeId, EpochId)], work: &mut AfterUnlock) {
     let header: &Header = node.header();
     let mut guard: SchedGuard<'_> = header.lock_sched();
     let sched: &mut Sched = &mut guard;
     for (_, epoch) in held.iter().filter(|(id, _): &&(NodeId, EpochId)| *id == header.id) {
         if let Some(entry) = sched.entries.get_mut(epoch) {
-            entry.due.remove(Due::FRAMING);
+            entry.due.remove(RunReason::FRAMING);
         }
     }
     let ready: Vec<EpochId> = sched
@@ -487,7 +490,13 @@ pub(super) enum Seed {
 
 /// Seeds `node` in `epoch` and frames its children; true if it holds the entry until its caller
 /// evaluates the node, which no other step may decide before the children are framed (spec §7.2, Framing).
-pub(super) fn seed(node: &NodeRef, epoch: &Arc<Epoch>, writers: &WriterSet, kind: Seed, work: &mut Work) -> bool {
+pub(super) fn seed(
+    node: &NodeRef,
+    epoch: &Arc<Epoch>,
+    writers: &WriterSet,
+    kind: Seed,
+    work: &mut AfterUnlock,
+) -> bool {
     let header: &Header = node.header();
     // The writer check: a node whose lineage already wrote on the chain does not run on it, so a
     // loop through creation is cut like any other (spec §7.4).
@@ -503,12 +512,12 @@ pub(super) fn seed(node: &NodeRef, epoch: &Arc<Epoch>, writers: &WriterSet, kind
         }
         let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
         entry.due.insert(match kind {
-            Seed::First => Due::FIRST,
-            Seed::Rerun => Due::FORCE,
+            Seed::First => RunReason::FIRST,
+            Seed::Rerun => RunReason::FORCE,
         });
         entry.writers.union(writers);
         if cut {
-            entry.due.insert(Due::CUT);
+            entry.due.insert(RunReason::CUT);
         }
         // A seed heads its own chain, so a cut it decides names the seeded node as written (spec §12).
         entry.origin.get_or_insert(header.site);
@@ -523,7 +532,7 @@ pub(super) fn seed_reflow(
     epoch: &Arc<Epoch>,
     chain: &WriterSet,
     stamp: Stamp,
-    work: &mut Work,
+    work: &mut AfterUnlock,
 ) -> bool {
     let header: &Header = node.header();
     let created: Option<Children> = {
@@ -534,11 +543,11 @@ pub(super) fn seed_reflow(
         }
         let cut: bool = chain.contains(header.writer);
         let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
-        entry.due.insert(Due::REFLOW);
+        entry.due.insert(RunReason::REFLOW);
         entry.carry = entry.carry.max(stamp);
         entry.writers.union(chain);
         if cut {
-            entry.due.insert(Due::CUT);
+            entry.due.insert(RunReason::CUT);
         }
         entry.origin.get_or_insert(header.site);
         hold(entry, framed)
@@ -551,13 +560,13 @@ pub(super) fn seed_reflow(
 fn hold(entry: &mut Entry, framed: Option<Children>) -> Option<Children> {
     let framed: Option<Children> = framed.filter(|children: &Children| !children.is_empty());
     if framed.is_some() {
-        entry.due.insert(Due::FRAMING);
+        entry.due.insert(RunReason::FRAMING);
     }
     framed
 }
 
 /// Frames the children a seed holds its entry for; true if it held it.
-fn frame_held(header: &Header, created: Option<Children>, epoch: &Arc<Epoch>, work: &mut Work) -> bool {
+fn frame_held(header: &Header, created: Option<Children>, epoch: &Arc<Epoch>, work: &mut AfterUnlock) -> bool {
     let Some(children) = created else {
         return false;
     };
@@ -571,7 +580,7 @@ mod tests {
     use super::*;
     use crate::api::handle::{DerivedNode, SourceNode};
     use crate::api::options::batches;
-    use crate::api::options::{Options, Shape};
+    use crate::api::options::{Options, Policies};
     use crate::engine::fixtures::source_with;
     use crate::engine::fixtures::{SITE, source};
     use crate::engine::graph::ids::{self, RunId};
@@ -580,7 +589,7 @@ mod tests {
     use crate::engine::run::control::RunControl;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_ref};
-    use crate::expand::options::Implicit;
+    use crate::expand::options::DefaultComparator;
 
     fn cause(message: &str) -> Arc<Failure> {
         Arc::new(Failure::new(message, SITE))
@@ -588,7 +597,7 @@ mod tests {
 
     /// Fails `header` through `causes` and says how many failures it logged.
     fn fail(header: &Header, sched: &mut Sched, causes: &[&Arc<Failure>]) -> usize {
-        let mut work: Work = Work::default();
+        let mut work: AfterUnlock = AfterUnlock::default();
         fail_by_parents(
             header,
             sched,
@@ -643,8 +652,8 @@ mod tests {
             &Captured::default(),
             0,
             || 0,
-            Options::new(Shape::new()),
-            |_: Implicit<u32>| None,
+            Options::new(Policies::new()),
+            |_: DefaultComparator<u32>| None,
         );
         let erased: NodeRef = reader.node.erased();
         let before: Stamp = ids::now();
@@ -678,11 +687,11 @@ mod tests {
 
     #[test]
     fn a_whole_batches_node_starts_once_an_epoch_is_ready_and_none_it_waited_for_is_left() {
-        let whole: SourceNode<u32> = source_with(Shape::new().batches(batches::WHOLE));
+        let whole: SourceNode<u32> = source_with(Policies::new().batches(batches::WHOLE));
         let partial: SourceNode<u32> = source();
         let (whole, partial): (NodeRef, NodeRef) = (whole.node.erased(), partial.node.erased());
         let scope: Arc<Scope> = Scope::new();
-        let entry = |sched: &mut Sched, due: Due, waiting: bool| {
+        let entry = |sched: &mut Sched, due: RunReason, waiting: bool| {
             let mut entry: Entry = Entry::new(Epoch::root(&scope));
             entry.due = due;
             if waiting {
@@ -694,18 +703,18 @@ mod tests {
         let run = |node: &NodeRef, setup: &dyn Fn(&mut Sched)| -> (usize, bool) {
             let mut sched: Sched = Sched::new(false);
             setup(&mut sched);
-            let mut work: Work = Work::default();
+            let mut work: AfterUnlock = AfterUnlock::default();
             queue_whole(node, &mut sched, &mut work);
             let started: usize = work.spawns.len();
             work.spawns.clear();
             drain(work);
             (started, sched.queued)
         };
-        let ready = |s: &mut Sched| entry(s, Due::RUNNABLE, false);
+        let ready = |s: &mut Sched| entry(s, RunReason::RUNNABLE, false);
         assert_eq!(run(&whole, &ready), (1, true), "an epoch ready");
         assert_eq!(run(&partial, &ready), (0, false), "a node that runs on partial batches starts as it is ready");
         assert_eq!(run(&whole, &|_: &mut Sched| {}), (0, false), "nothing ready");
-        assert_eq!(run(&whole, &|s: &mut Sched| entry(s, Due::FIRST, false)), (0, false), "an epoch not decided");
+        assert_eq!(run(&whole, &|s: &mut Sched| entry(s, RunReason::FIRST, false)), (0, false), "an epoch not decided");
         assert_eq!(
             run(&whole, &|s: &mut Sched| {
                 ready(s);
@@ -730,7 +739,7 @@ mod tests {
         );
         let waiting = |s: &mut Sched| {
             ready(s);
-            entry(s, Due::empty(), true);
+            entry(s, RunReason::empty(), true);
         };
         assert_eq!(run(&whole, &waiting), (0, false), "an epoch still on its way");
         let given_up = |s: &mut Sched| {
@@ -741,7 +750,7 @@ mod tests {
     }
 
     /// Opens an entry of a new epoch in `sched`, with what makes its node due and the newest change it saw.
-    fn open(sched: &mut Sched, due: Due, newest: Stamp, waiting: bool) -> EpochId {
+    fn open(sched: &mut Sched, due: RunReason, newest: Stamp, waiting: bool) -> EpochId {
         let mut entry: Entry = Entry::new(Epoch::root(&Scope::new()));
         entry.due = due;
         entry.newest = newest;
@@ -771,14 +780,14 @@ mod tests {
         let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_of(&input);
         let (input_node, node): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
         input_node.header().fail(Failure::new("parent", SITE));
-        assert!(input_node.header().tell().is_some());
+        assert!(input_node.header().stabilize().is_some());
         for restarting in [false, true] {
             let mut sched: Sched = Sched::new(false);
-            let epoch: EpochId = open(&mut sched, Due::FIRST, Stamp::NONE, false);
+            let epoch: EpochId = open(&mut sched, RunReason::FIRST, Stamp::NONE, false);
             let mut slot: RunSlot = a_run(&node);
             slot.restart = restarting;
             sched.run = Some(slot);
-            let mut work: Work = Work::default();
+            let mut work: AfterUnlock = AfterUnlock::default();
             assert!(!decide(&node, &mut sched, epoch, &mut work));
             assert!(sched.failed_by_parents && sched.entries.get(&epoch).is_none(), "failed, and its epoch settled");
             assert!(sched.run.as_ref().expect("in flight").restart);
@@ -806,15 +815,15 @@ mod tests {
             node.header().fail(Failure::new("was failed", SITE));
             let mut sched: Sched = Sched::new(false);
             (sched.failed_by_parents, sched.ran_at) = (by_parents, ran_at);
-            let epoch: EpochId = open(&mut sched, Due::empty(), Stamp::NONE, false);
-            let mut work: Work = Work::default();
+            let epoch: EpochId = open(&mut sched, RunReason::empty(), Stamp::NONE, false);
+            let mut work: AfterUnlock = AfterUnlock::default();
             let queued: bool = decide(&node, &mut sched, epoch, &mut work);
             let case: String = format!("{by_parents} {ran_at:?} {changed} {forced}");
             assert_eq!(queued, forced, "{case}");
             assert_eq!(sched.entries.get(&epoch).is_some(), forced, "{case}");
             if forced {
-                let due: Due = sched.entries.get(&epoch).expect("kept").due;
-                assert!(due.contains(Due::FORCE | Due::RUNNABLE), "{case}");
+                let due: RunReason = sched.entries.get(&epoch).expect("kept").due;
+                assert!(due.contains(RunReason::FORCE | RunReason::RUNNABLE), "{case}");
             } else if by_parents {
                 assert!(!sched.failed_by_parents, "restored: {case}");
                 assert_eq!(node.header().phase() & phase::FAILED, 0, "{case}");
@@ -833,8 +842,8 @@ mod tests {
         for (newest, due) in [(at, false), (ids::stamp(), true)] {
             let mut sched: Sched = Sched::new(false);
             sched.ran_at = at;
-            let epoch: EpochId = open(&mut sched, Due::empty(), newest, false);
-            let mut work: Work = Work::default();
+            let epoch: EpochId = open(&mut sched, RunReason::empty(), newest, false);
+            let mut work: AfterUnlock = AfterUnlock::default();
             assert_eq!(decide(&node, &mut sched, epoch, &mut work), due, "{newest:?}");
             assert_eq!(sched.entries.get(&epoch).is_some(), due);
             work.spawns.clear();
@@ -844,11 +853,11 @@ mod tests {
 
     #[test]
     fn a_whole_batches_node_waits_for_an_epoch_on_its_way_only_while_it_has_no_run_and_for_a_bounded_time() {
-        let whole: SourceNode<u32> = source_with(Shape::new().batches(batches::WHOLE));
+        let whole: SourceNode<u32> = source_with(Policies::new().batches(batches::WHOLE));
         let node: NodeRef = whole.node.erased();
         let decided = |sched: &mut Sched| -> (bool, usize) {
-            let epoch: EpochId = open(sched, Due::FIRST, Stamp::NONE, false);
-            let mut work: Work = Work::default();
+            let epoch: EpochId = open(sched, RunReason::FIRST, Stamp::NONE, false);
+            let mut work: AfterUnlock = AfterUnlock::default();
             let queued: bool = decide(&node, sched, epoch, &mut work);
             let bounded: usize =
                 work.diags.iter().filter(|diag: &&Diag| matches!(diag, Diag::WholeEpochsBound { .. })).count();
@@ -858,7 +867,7 @@ mod tests {
         };
         // Another epoch is still on its way: it waits, and counts it.
         let mut sched: Sched = Sched::new(false);
-        open(&mut sched, Due::empty(), Stamp::NONE, true);
+        open(&mut sched, RunReason::empty(), Stamp::NONE, true);
         assert_eq!(decided(&mut sched), (false, 0));
         assert_eq!(sched.whole_deferred, 1);
         // Past the bound it runs on what is ready, and says so.
@@ -870,7 +879,7 @@ mod tests {
         assert_eq!(sched.whole_deferred, 0);
         // A run in flight is the one the epoch waits for, and counts nothing.
         let mut sched: Sched = Sched::new(false);
-        open(&mut sched, Due::empty(), Stamp::NONE, true);
+        open(&mut sched, RunReason::empty(), Stamp::NONE, true);
         sched.run = Some(a_run(&node));
         assert_eq!(decided(&mut sched), (false, 0));
         assert_eq!(sched.whole_deferred, 0);
@@ -932,7 +941,7 @@ mod tests {
 
     /// Releases `parent`'s children in `epoch` with `stamp`, counted or not, and says what started and what opened.
     fn release(parent: &NodeRef, child: &NodeRef, epoch: &Arc<Epoch>, stamp: Stamp, counted: bool) -> (usize, bool) {
-        let mut work: Work = Work::default();
+        let mut work: AfterUnlock = AfterUnlock::default();
         let carry: Carry<'_> = Carry { stamp, uncounted: (!counted).then_some(epoch) };
         release_children(
             parent.header().id,
@@ -976,7 +985,7 @@ mod tests {
             let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_with(&input, resilience);
             let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
             parent.header().fail(Failure::new("parent", SITE));
-            assert!(parent.header().tell().is_some());
+            assert!(parent.header().stabilize().is_some());
             release(&parent, &child, &epoch(), Stamp::NONE, false);
             assert_eq!(child.header().phase() & phase::FAILED != 0, fails);
         }
@@ -998,7 +1007,7 @@ mod tests {
         assert_eq!(entry_newest, newer, "and took the change");
         // Its writers join the entry's, though no change comes with them.
         let writer: crate::engine::graph::ids::WriterId = crate::engine::graph::ids::WriterId::node(parent.header().id);
-        let mut work: Work = Work::default();
+        let mut work: AfterUnlock = AfterUnlock::default();
         let carry: Carry<'_> = Carry { stamp: Stamp::NONE, uncounted: Some(&epoch) };
         let writers: WriterSet = WriterSet::new().with(Some(writer));
         release_children(parent.header().id, parent.header().subscribers(), epoch.id, carry, &writers, None, &mut work);

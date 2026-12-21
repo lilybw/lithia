@@ -11,7 +11,7 @@ use proc_macro2::{TokenStream, TokenTree};
 use syn::visit::Visit;
 use syn::{Expr, ExprAsync, ExprClosure};
 
-use crate::macros::{Known, Matches, Select, is_node_macro, known, macro_name};
+use crate::macros::{KnownMacro, Matches, Select, is_node_macro, known, macro_name};
 
 /// What counts as leaving the code a scan visits.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,7 +135,8 @@ impl<'ast> Visit<'ast> for Exits {
             }
             return;
         }
-        let stays: bool = known(&mac.path).is_some_and(|known: &Known| known.never_leaves) || is_node_macro(&mac.path);
+        let stays: bool =
+            known(&mac.path).is_some_and(|known: &KnownMacro| known.never_leaves) || is_node_macro(&mac.path);
         if !stays || self.leaves(mac.tokens.clone()) {
             self.found = true;
         }

@@ -47,7 +47,8 @@ Stages a machine cannot run are skipped and named in the report. The compile sta
 is built so, and the timings are the fastest of the repeats, the probe against the same functions without
 the copies. The layout stage builds lithia and its own probe so for `-Z print-type-sizes`, which needs no
 lithia-bench: its `hold` program makes 128 and then 1 024 nodes of one kind (a source, a derived node run
-once, one run again, an effect support holds, a host-node with two outputs, a sub-graph of three fields),
+once, one run again, an effect support holds, a host-node with two outputs, a sub-graph of three fields,
+a keyed source and a derived node created in a run, a finished async source block, an effect that writes a source),
 lets them settle and exits with them alive, and the difference in what DHAT finds still allocated, divided
 by the 896 nodes between, is one node's heap. Handles are forgotten rather than listed, so the heap leaves
 them out; their size is in the types.

@@ -19,7 +19,7 @@ use crate::engine::graph::keyed::{
     Inputs, Key, ParentRead, ReadMasks, is_duplicate, read_masks, same_reads, same_targets,
 };
 use crate::engine::graph::lineage::Lineage;
-use crate::engine::graph::node::{Body, BodySlot, BoxFut, Code, Node, NodeRef, Parents, TypedNodeRef};
+use crate::engine::graph::node::{Body, BodyAndComparator, BodySlot, BoxFut, Node, NodeRef, Parents, TypedNodeRef};
 use crate::engine::graph::outputs::Outputs;
 use crate::engine::graph::sched::SchedGuard;
 use crate::engine::graph::scope::Scope;
@@ -157,7 +157,7 @@ pub(super) fn new_node<K: NodeValue>(
             chain_root,
         }),
         value: crate::engine::word::ValueCell::new(Some(value)),
-        code: Mutex::new(Code { body, equals: options.equals }),
+        code: Mutex::new(BodyAndComparator { body, equals: options.equals }),
     });
     let erased: NodeRef = node.clone();
     // A new child of ghosts is linked as disposal leaves a surviving one; with only ghosts for
@@ -234,9 +234,7 @@ fn needs_runtime<K: NodeValue>(kind: Kind, outputs: &Outputs, keyed: bool, equal
         || equals.is_some_and(Equals::owns_data)
 }
 
-/// A new node's stamp record, and the box of what it reads of its parents and of its outputs: a host-node has a change
-/// stamp for its own value and one per output, any other node one per sub-node, and every node its state and error
-/// stamps (spec §7.6).
+/// A new node's stamp record, and the box of what it reads of its parents and of its outputs (spec §7.6).
 fn stamps_of(
     kind: Kind,
     masks: ReadMasks<'_>,
@@ -249,6 +247,8 @@ fn stamps_of(
             read.map(|(mask, versions): (SubNodeSet, &Arc<SubNodeStamps>)| Read { mask, versions: versions.clone() })
         })
         .collect();
+    // A host-node has a change stamp for its own value and one per output, any other node one per sub-node, and every
+    // node its state and error stamps.
     let value_count: Option<u8> =
         if outputs.is_empty() { sub_nodes } else { Some(crate::engine::graph::outputs::value_count(outputs.len())) };
     let starts_pending: bool = kind != Kind::Source;
@@ -379,7 +379,7 @@ pub(super) fn source_node<K: NodeValue>(
     ));
     SourceNode {
         node: crate::api::handle::node_of::NodeOf {
-            inner: crate::api::handle::node_of::Leaf::new(place, HandleCount::new(false)),
+            inner: crate::api::handle::node_of::PlainNode::new(place, HandleCount::new(false)),
         },
     }
 }
@@ -409,7 +409,7 @@ pub(super) fn derived_node<K: NodeValue>(
     ));
     DerivedNode {
         node: crate::api::handle::node_of::NodeOf {
-            inner: crate::api::handle::node_of::Leaf::new(place, HandleCount::new(false)),
+            inner: crate::api::handle::node_of::PlainNode::new(place, HandleCount::new(false)),
         },
     }
 }
@@ -436,7 +436,7 @@ pub(crate) fn source_writing(site: &'static Site, targets: &[NodeRef]) -> Source
         &captured,
         0,
         None,
-        Options::new(crate::api::options::Shape::new()),
+        Options::new(crate::api::options::Policies::new()),
         |_| None,
         Box::new([]),
     )

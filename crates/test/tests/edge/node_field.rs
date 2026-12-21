@@ -184,7 +184,7 @@ async fn a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_
     n.set(0);
     lithia::flush().await;
     assert_eq!(runs(), [2, 2, 2]);
-    // Fails anew from `Failed`: a synchronous rerun's `Pending` is never told, so only the error changes.
+    // Fails anew from `Failed`: a synchronous rerun's `Pending` is never stabilized, so only the error changes.
     let first: Arc<Failure> = (*cell.node.error().get()).clone().expect("an error");
     n.set(0);
     lithia::flush().await;
@@ -231,7 +231,7 @@ async fn the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success()
     // The rerun suspends: `Pending`, its error still held, so the error's reader does not rerun.
     n.set(2);
     lithia_test::until(|| seen.get().0 == State::Pending).await;
-    assert!(seen.get().1, "the rerun's reader of the error was told it cleared");
+    assert!(seen.get().1, "the rerun's reader of the error saw it cleared");
     let message: Option<String> =
         (*cell.node.error().get()).as_ref().map(|failure: &Arc<Failure>| failure.message.clone());
     assert_eq!(message.as_deref(), Some("failed on purpose"));
@@ -275,7 +275,7 @@ async fn an_equal_item_and_a_write_are_successes_that_clear_the_error() {
 
 #[lithia::test]
 async fn a_writes_change_of_state_shows_once_delivered_and_its_value_at_once() {
-    // Tolerated for now (spec §14): the state and the error read what the children were last told, the value what
+    // Tolerated for now (spec §14): the state and the error read what was last stabilized, the value what
     // was written, so within the batch that writes it a failed source reads its new value and its old state.
     let fed: SourceNode<u32> = node!(async { panic!("the feed broke") }, { init: 3 });
     lithia::testing::settled(&fed).await;
@@ -286,7 +286,7 @@ async fn a_writes_change_of_state_shows_once_delivered_and_its_value_at_once() {
 }
 
 #[lithia::test]
-async fn a_run_that_ends_without_an_item_tells_the_error_it_cleared() {
+async fn a_run_that_ends_without_an_item_stabilizes_the_error_it_cleared() {
     let n: SourceNode<u32> = node!(2);
     // Fails at one, and yields nothing at zero: a run that ends without an item, a success all the same.
     let cell: DerivedNode<u32> = node!(|n| {
@@ -304,7 +304,7 @@ async fn a_run_that_ends_without_an_item_tells_the_error_it_cleared() {
     n.set(0);
     lithia::flush().await;
     assert!(cell.node.error().get().is_none());
-    assert!(!*failed.get(), "the error's reader was told it cleared");
+    assert!(!*failed.get(), "the error's reader saw it cleared");
 }
 
 #[lithia::test]

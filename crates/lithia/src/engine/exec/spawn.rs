@@ -8,7 +8,7 @@ use std::future::Future;
 use tokio::runtime::Handle;
 
 /// What becomes of a task when no runtime is at hand.
-pub(crate) enum Orphan {
+pub(crate) enum RuntimeOrphan {
     /// It is dropped unpolled: a run whose node has no runtime any more.
     Drop,
     /// It runs on lithia's defer thread: a deferred function fired outside any runtime.
@@ -16,8 +16,8 @@ pub(crate) enum Orphan {
 }
 
 /// Spawns `task` on `runtime`, or on the model executor under loom; with no runtime, `orphan` says where.
-/// `spawn(Some(&handle), async {}, Orphan::Drop);`
-pub(crate) fn spawn<F: Future<Output = ()> + Send + 'static>(runtime: Option<&Handle>, task: F, orphan: Orphan) {
+/// `spawn(Some(&handle), async {}, RuntimeOrphan::Drop);`
+pub(crate) fn spawn<F: Future<Output = ()> + Send + 'static>(runtime: Option<&Handle>, task: F, orphan: RuntimeOrphan) {
     #[cfg(lithia_loom)]
     {
         let _ = (runtime, orphan);
@@ -26,8 +26,8 @@ pub(crate) fn spawn<F: Future<Output = ()> + Send + 'static>(runtime: Option<&Ha
     #[cfg(not(lithia_loom))]
     match (runtime, orphan) {
         (Some(handle), _) => drop(handle.spawn(task)),
-        (None, Orphan::Drop) => drop(task),
-        (None, Orphan::DeferThread) => {
+        (None, RuntimeOrphan::Drop) => drop(task),
+        (None, RuntimeOrphan::DeferThread) => {
             let _ = DEFER_THREAD.send(Box::pin(task));
         }
     }

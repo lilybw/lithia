@@ -58,7 +58,7 @@ fn key_hash<T: Hash + 'static>(site: &'static Site, value: &T) -> KeyHash {
 
 /// A key looked up before anything is created: its site, its hash there, and its value, borrowed.
 #[derive(Clone, Copy)]
-pub(crate) struct KeyProbe<'a> {
+pub(crate) struct KeyDetector<'a> {
     pub(crate) site: &'static Site,
     pub(crate) hash: KeyHash,
     pub(crate) value: &'a dyn DynKey,
@@ -107,7 +107,7 @@ impl Drop for SharedKey {
 
 /// One captured value, compared against what a reclaimed node stored (spec §4.7).
 #[doc(hidden)]
-pub trait Probe {
+pub trait KeyedChangeDetector {
     /// Whether `stored` holds an equal input.
     fn matches(&self, stored: &(dyn Any + Send + Sync)) -> bool;
     /// What to compare later runs against; `None` when the value cannot be compared.
@@ -119,9 +119,9 @@ pub trait Probe {
 pub struct Inputs(Vec<Option<StoredInput>>);
 
 impl Inputs {
-    /// Keeps a copy of each probed value. `Inputs::of(&[&__lithia_p0])`
-    pub fn of(probes: &[&dyn Probe]) -> Inputs {
-        Inputs(probes.iter().map(|probe: &&dyn Probe| probe.keep()).collect())
+    /// Keeps a copy of each change detector's value. `Inputs::of(&[&__lithia_p0])`
+    pub fn of(probes: &[&dyn KeyedChangeDetector]) -> Inputs {
+        Inputs(probes.iter().map(|probe: &&dyn KeyedChangeDetector| probe.keep()).collect())
     }
 
     /// Drops the kept copies off the protocol; with nothing kept, no user code can run and it drops here.
@@ -131,10 +131,10 @@ impl Inputs {
         }
     }
 
-    /// Whether every probe equals what was kept.
-    pub(crate) fn matches(&self, probes: &[&dyn Probe]) -> bool {
+    /// Whether every change detector matches what was kept.
+    pub(crate) fn matches(&self, probes: &[&dyn KeyedChangeDetector]) -> bool {
         self.0.len() == probes.len()
-            && self.0.iter().zip(probes).all(|(stored, probe): (&Option<StoredInput>, &&dyn Probe)| {
+            && self.0.iter().zip(probes).all(|(stored, probe): (&Option<StoredInput>, &&dyn KeyedChangeDetector)| {
                 stored.as_deref().is_some_and(|stored: &(dyn Any + Send + Sync)| probe.matches(stored))
             })
     }
@@ -259,7 +259,7 @@ pub(crate) fn read_masks<'a>(
 ) -> ReadMasks<'a> {
     // Dependencies on one parent merge into its read. Every node has stamps, so a child keeps those of each parent and
     // filters each release on its own side. A dependency reads its parent's value, an output's if it names one, unless
-    // it reads the parent's state or error: a state or error told with a raised carry is no change to a reader of
+    // it reads the parent's state or error: a state or error stabilized with a raised carry is no change to a reader of
     // values, and a change of value none to a reader of the state or the error (spec §3.4, §7.6, State and error
     // stamps). A crate's masks name what each dependency reads; any value they name of a parent without sub-nodes of
     // its own is its value.

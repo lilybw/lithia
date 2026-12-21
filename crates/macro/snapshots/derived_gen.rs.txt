@@ -12,7 +12,7 @@
     } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 1usize ] = [:: lithia :: __private :: node_ref (& n ) ] ;
     # [allow (unused_imports ) ] use :: lithia :: __private :: {
-        CaptureAny as _ , FieldAny as _ , MoveAny as _
+        MethodResolutionCapture as _ , MethodResolutionField as _ , MethodResolutionMove as _
     } ;
     let __lithia_cap = :: lithia :: __private :: Capturing :: begin () ;
     # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let n = {
@@ -27,7 +27,7 @@
             # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let (n , ) = & * __lithia_caps ;
             __lithia_y . item (u64 :: from (* n . get () ) ) . await ;
         }
-    } , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+    } , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             ImplicitViaEq as _ , ImplicitViaNone as _
         } ;

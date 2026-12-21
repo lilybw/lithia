@@ -12,7 +12,7 @@ use crate::api::options::Equals;
 use crate::engine::context::{self, ClosureGuard};
 use crate::engine::graph::header::{Header, Kind};
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::node::{Commit, Displaced, NodeRef, stamp_output};
+use crate::engine::graph::node::{CommitOrigin, Displaced, NodeRef, stamp_output};
 use crate::engine::graph::outputs::{OutputCell, sub_node_of};
 use crate::engine::graph::place::Place;
 use crate::engine::lifetime::drops;
@@ -101,15 +101,15 @@ impl<K: NodeValue> Place<K> {
         Ok(())
     }
 
-    /// Lands `next` over `current`, under the write lock: in the node's own value unless its comparator finds them
-    /// equal, or in the output's cell; stamped before any reader can see it (spec §11.4 step 5). The change's stamp and
-    /// the sub-nodes it changed, if any.
+    /// Lands `next` over `current` in the node's own value, unless its comparator finds them equal, or in the output's
+    /// cell; the change's stamp and the sub-nodes it changed, if any.
     fn land(&self, current: Ref<K>, next: K, displaced: &mut Displaced<K>) -> Option<(Stamp, SubNodeSet)> {
+        // Under the write lock, stamped before any reader can see it (spec §11.4 step 5).
         match self {
             Place::Node(node) => {
                 // The comparator's operand; the commit lets go of it, so it may reuse the value's allocation.
                 let equals: Option<Equals<K>> = node.comparator();
-                node.commit(Some(current), next, Commit::Write, equals.as_ref(), displaced)
+                node.commit(Some(current), next, CommitOrigin::Write, equals.as_ref(), displaced)
             }
             Place::Output(host, cell) => {
                 drop(current);

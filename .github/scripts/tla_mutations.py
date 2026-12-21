@@ -18,9 +18,9 @@ IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersed
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
-table, S71 the self-reflow table, S72 the seed-hold table, S73 the told-apart table, L21-L22 the
-TrustStarts table, L23-L31 the counted-support table (no L24 or L25: the fall's help they undid is gone)
-and L32-L35 the cascade mark's.
+table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
+flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
+L25: the fall's help they undid is gone) and L32-L35 the cascade mark's.
 """
 
 from __future__ import annotations
@@ -319,24 +319,24 @@ MUTATIONS: list[SpecMutation] = [
         "MCSubNodesAsync", "AbsorbedReleased",
     ),
     SpecMutation(
-        "S42", "A tell raises the carry of the release it rides on", "Scheduling.tla",
+        "S42", "A stabilization raises the carry of the release it rides on", "Scheduling.tla",
         r"Raise(r) == [r EXCEPT !.ca = Max(@, t)]", r"Raise(r) == [r EXCEPT !.ca = @]",
-        "MCSubNodesToldFail", "ScopeConsistent",
+        "MCSubNodesFlickerFail", "ScopeConsistent",
     ),
     SpecMutation(
-        "S43", "Every child of a node that tells is filtered", "Scheduling.tla",
-        r"Filtered(c, q) == q \in Tells \/ (", r"Filtered(c, q) == FALSE \/ (",
-        "MCSubNodesToldFail", "SubNodesPrecise",
+        "S43", "Every child of a node that stabilizes is filtered", "Scheduling.tla",
+        r"Filtered(c, q) == q \in Stabilizes \/ (", r"Filtered(c, q) == FALSE \/ (",
+        "MCSubNodesFlickerFail", "SubNodesPrecise",
     ),
     SpecMutation(
-        "S44", "A child naming no sub-nodes of a node that tells reads its sub-nodes alone", "Scheduling.tla",
+        "S44", "A child naming no sub-nodes of a node that stabilizes reads its sub-nodes alone", "Scheduling.tla",
         r"THEN LET nw == Newest(q, EffReads(c, q)) IN", r"THEN LET nw == Newest(q, ReadsOf(c, q)) IN",
-        "MCSubNodesToldFail", "ScopeConsistent",
+        "MCSubNodesFlickerFail", "ScopeConsistent",
     ),
     SpecMutation(
         "S45", "The same", "Scheduling.tla",
         r"THEN LET nw == Newest(q, EffReads(c, q)) IN", r"THEN LET nw == Newest(q, ReadsOf(c, q)) IN",
-        "MCSubNodesToldSource", "AbsorbedReleased",
+        "MCSubNodesFlickerSource", "AbsorbedReleased",
     ),
     SpecMutation(
         "L1", "Creation holds no ghost", "Lifetimes.tla",
@@ -413,9 +413,9 @@ MUTATIONS: list[SpecMutation] = [
         "MCSubNodesCut", "SubNodesPrecise",
     ),
     SpecMutation(
-        "S50", "A tell raises the carry of the release it rides on (S42)", "Scheduling.tla",
+        "S50", "A stabilization raises the carry of the release it rides on (S42)", "Scheduling.tla",
         r"Raise(r) == [r EXCEPT !.ca = Max(@, t)]", r"Raise(r) == [r EXCEPT !.ca = @]",
-        "MCSubNodesToldAsync", "ScopeConsistent",
+        "MCSubNodesFlickerAsync", "ScopeConsistent",
     ),
     SpecMutation(
         "S51", "A link frames the waves under way at its parents' roots again (S25)", "Scheduling.tla",
@@ -483,7 +483,7 @@ MUTATIONS: list[SpecMutation] = [
     # Scheduling: the ParentFilter table (research/rc3-optimizations/subnode-readers).
     SpecMutation(
         "S64", "A write frames and releases only the readers of the sub-nodes it changed", "Scheduling.tla",
-        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Told(q, t, cs) \/ SeesChange(c, q, t)",
+        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Stabilized(q, t, cs) \/ SeesChange(c, q, t)",
         r"ReachIn(c, q, t, cs) == TRUE",
         "MCSubNodesReachCut", "WritesReachReaders",
     ),
@@ -506,15 +506,15 @@ MUTATIONS: list[SpecMutation] = [
         "MCSubNodesReachLink", "NoStuckWait",
     ),
     SpecMutation(
-        "S68", "A delivery that told a state or an error reaches every child", "Scheduling.tla",
-        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Told(q, t, cs) \/ SeesChange(c, q, t)",
+        "S68", "A delivery that stabilized a state or an error reaches every child", "Scheduling.tla",
+        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Stabilized(q, t, cs) \/ SeesChange(c, q, t)",
         r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ SeesChange(c, q, t)",
-        "MCSubNodesReachTold", "AbsorbedReleased",
+        "MCSubNodesReachFlicker", "AbsorbedReleased",
     ),
     SpecMutation(
-        "S69", "A delivery tells before it frames", "Scheduling.tla",
+        "S69", "A delivery stabilizes before it frames", "Scheduling.tla",
         r"\/ /\ ~(ParentFilter /\ n \in Sources)", r"\/ /\ TRUE",
-        "MCSubNodesReachTold", "ScopeConsistent",
+        "MCSubNodesReachFlicker", "ScopeConsistent",
     ),
     SpecMutation(
         "S70", "A seed frames a wave again through the readers its write reached", "Scheduling.tla",
@@ -534,13 +534,61 @@ MUTATIONS: list[SpecMutation] = [
         r"Undecided(en) == Ready(en.w) /\ ~en.rn /\ ~en.hd", r"Undecided(en) == Ready(en.w) /\ ~en.rn",
         "MCReflowTwice", "NoStuckWait",
     ),
-    # Scheduling: the state and error stamps told apart (spec 3.4, 7.6).
+    # Scheduling: the state and error stamped apart (spec 3.4, 7.6).
     SpecMutation(
         "S73", "A reader of a node's state or error takes from a release only the change of the stamp it reads",
         "Scheduling.tla",
         r"THEN LET nw == Newest(q, EffReads(c, q)) IN",
-        r"THEN LET nw == Newest(q, IF EffReads(c, q) \subseteq ToldStamps THEN ToldStamps ELSE EffReads(c, q)) IN",
-        "MCToldApart", "SubNodesPrecise",
+        r"THEN LET nw == Newest(q, IF EffReads(c, q) \subseteq StabilizedStamps THEN StabilizedStamps ELSE EffReads(c, q)) IN",
+        "MCFlickerApart", "SubNodesPrecise",
+    ),
+    # Scheduling: flicker suppression (FlickerSuppression, ReadsStabilized; spec 3.4, 7.6, 9.2).
+    SpecMutation(
+        "S74", "An entry settling with a release stabilizes its node's state", "Scheduling.tla",
+        r"s3 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN s2 ELSE [s2 EXCEPT !.sk = StabilizeSk(n, s.fd, @)]",
+        r"s3 == s2",
+        "MCFlickerFail", "StabilizedAtRest",
+    ),
+    SpecMutation(
+        "S75", "A run's poll stabilizes its node's state as it ends (after_poll)", "Scheduling.tla",
+        r"/\ stabilized' = StabilizedNow(loc[p].n, failed[loc[p].n])", r"/\ stabilized' = stabilized",
+        "MCFlickerRecover", "ResilienceConsistent",
+    ),
+    SpecMutation(
+        "S76", "A first poll ending its run in one section stabilizes its node's state (end_first_poll)", "Scheduling.tla",
+        r"/\ stabilized' = StabilizedNow(n, s.fd)", r"/\ stabilized' = stabilized",
+        "MCFlickerFail", "StabilizedAtRest",
+    ),
+    SpecMutation(
+        "S77", "A run start that closes its records stabilizes its node's state (close_served)", "Scheduling.tla",
+        r"/\ stabilized' = StabilizedNow(n, fails \/ failed[n])", r"/\ stabilized' = stabilized",
+        "MCFlickerDispose", "-",
+        caught=False, reason="redundant at this grain: the failure that fails the start reaches the node again as a release, "
+        "whose settle stabilizes it; what the stabilization adds is the stamp its releases carry, which "
+        "Stabilizes models",
+    ),
+    SpecMutation(
+        "S78", "A retired ghost stabilizes its state (retire's close_served)", "Scheduling.tla",
+        r"!.run = NoRun, !.sk = StabilizeSk(n, s1.fd, @)]", r"!.run = NoRun]",
+        "MCFlickerDispose", "StabilizedAtRest",
+    ),
+    SpecMutation(
+        "S79", "A node a shutdown gives up stabilizes its failure (abandon)", "Scheduling.tla",
+        r"!.fd = @ \/ n \notin ghost, !.sk = StabilizeSk(n, s1.fd \/ n \notin ghost, @)]", r"!.fd = @ \/ n \notin ghost]",
+        "MCFlickerShutdown", "StabilizedAtRest",
+    ),
+    SpecMutation(
+        "S80", "Resilience reads its parents' stabilized state", "Scheduling.tla",
+        r'FailedSeen(q) == IF ReadsStabilized THEN stabilized[q] # "ready" ELSE FailedLive(q)', r"FailedSeen(q) == FailedLive(q)",
+        "MCFlickerDispose", "CausesStabilized",
+    ),
+    SpecMutation(
+        "S81", "A run ending with no successor stabilizes its node's state (end_unsuperseded)", "Scheduling.tla",
+        r"/\ stabilized' = StabilizedNow(n, s.fd \/ sh)", r"/\ stabilized' = stabilized",
+        "MCFlickerShutdown", "-",
+        caught=False, reason="redundant at this grain: the run's last poll stabilized the same state, and at a shutdown abandon "
+        "stabilizes the failure before its child epochs reach the children; the stabilization's own effect is the stamp its "
+        "releases carry",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",

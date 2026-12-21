@@ -10,7 +10,7 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 
 use crate::api::handle::changes::Changes;
-use crate::api::handle::node_of::{HasNode, NodeOf};
+use crate::api::handle::node_of::{NodeOf, TraceableOrigin};
 use crate::api::handle::{Accessor, DerivedNode, Dispose, NodeHandle, Readable, Reflow, Setter, SourceNode, Writable};
 use crate::engine::graph::ids::NodeId;
 use crate::{DisposedError, NodeValue, Ref, SetError};
@@ -27,7 +27,7 @@ pub struct SubGraph<N, F> {
 }
 
 /// A sub-graph's `node` holds its host-node's handle.
-impl<N, F> HasNode for SubGraph<N, F> {
+impl<N, F> TraceableOrigin for SubGraph<N, F> {
     type Inner = N;
 }
 
@@ -102,6 +102,8 @@ impl<K> Unsettable<K> {
         self.id
     }
 }
+
+impl<K> crate::api::handle::sealed::Sealed for Unsettable<K> {}
 
 impl<K> crate::expand::keyed::HandleId for Unsettable<K> {
     fn __lithia_node_id(&self) -> NodeId {
@@ -262,8 +264,6 @@ impl<N: fmt::Display, F> fmt::Display for SubGraph<N, F> {
     }
 }
 
-impl<N: Readable, F: SubNodes> crate::api::handle::sealed::Sealed for SubGraph<N, F> {}
-
 impl<N: Readable, F: SubNodes> Readable for SubGraph<N, F> {
     type Value = N::Value;
 
@@ -343,8 +343,6 @@ impl<K: NodeValue, F: SubNodes> Writable for SubGraph<SourceNode<K>, F> {
 }
 
 // A sub-graph's `setter()` view writes and reflows its host-node as the host's `Setter` does (spec §3.7).
-impl<K: NodeValue, F: Send + Sync> crate::api::handle::sealed::Sealed for SubGraph<Setter<K>, F> {}
-
 impl<K: NodeValue, F: Send + Sync> Writable for SubGraph<Setter<K>, F> {
     type Value = K;
 
@@ -376,6 +374,9 @@ impl<N: Readable + Dispose, F: SubNodes> Dispose for SubGraph<N, F> {
         self.node.inner.__lithia_dispose_node()
     }
 }
+
+// Sealed whatever it holds; each trait's impl above states which sub-graphs have it.
+impl<N, F> crate::api::handle::sealed::Sealed for SubGraph<N, F> {}
 
 impl<N: crate::expand::keyed::HandleId, F> crate::expand::keyed::HandleId for SubGraph<N, F> {
     fn __lithia_node_id(&self) -> crate::engine::graph::ids::NodeId {

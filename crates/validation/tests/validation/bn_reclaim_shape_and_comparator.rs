@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case BN: a reclaim needs the same shape, and takes the creation's comparator (spec §10.1).
+//! Case BN: a reclaim needs the same policies, and takes the creation's comparator (spec §10.1).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -29,7 +29,7 @@ async fn case_bn_reclaim_shape_and_comparator() {
     });
     lithia::flush().await;
     let first: DerivedNode<u32> = (*made.get()).clone().unwrap();
-    config.set((false, true)); // the same shape: reclaimed without a run, with the new comparator
+    config.set((false, true)); // the same policies: reclaimed without a run, with the new comparator
     lithia::flush().await;
     assert_eq!(runs.load(Ordering::SeqCst), 1);
     input.set(5); // equal by tens, so the node keeps 0

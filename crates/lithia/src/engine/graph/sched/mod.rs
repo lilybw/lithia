@@ -21,7 +21,7 @@ use crate::engine::graph::ids::{EpochId, NodeId, Stamp};
 use crate::engine::graph::keyed::{self, KeyedSet};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
-use crate::engine::graph::sched::entries::{Due, Entries, Entry};
+use crate::engine::graph::sched::entries::{Entries, Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList};
 use crate::engine::graph::sched::subscribers::Subscribers;
 use crate::engine::graph::sched::waves::Wave;
@@ -137,7 +137,7 @@ impl Sched {
             assert!(previous.is_none_or(|before: EpochId| before < *id), "lithia: entries out of epoch order");
             assert_eq!(*id, entry.epoch.id, "lithia: an entry filed under another epoch");
             assert!(
-                !entry.due.contains(Due::RUNNABLE) || entry.waiting.is_empty(),
+                !entry.due.contains(RunReason::RUNNABLE) || entry.waiting.is_empty(),
                 "lithia: a runnable entry still waits on a parent"
             );
             previous = Some(*id);
@@ -182,11 +182,11 @@ impl Sched {
     /// Whether this node, as `child`'s creator, may still replace it or keep it: an entry it has not
     /// decided, a run it will start or restart, or a run under way that has not reclaimed `child`.
     pub(crate) fn decides(&self, child: &Header) -> bool {
-        let undecided_entry: bool = self.entries.values().any(|entry: &Entry| !entry.due.contains(Due::RUNNABLE));
+        let undecided_entry: bool = self.entries.values().any(|entry: &Entry| !entry.due.contains(RunReason::RUNNABLE));
         let next_run: bool = self.run.is_none()
             && (self.queued
                 || !self.handover.is_empty()
-                || self.entries.values().any(|entry: &Entry| entry.due.contains(Due::RUNNABLE)));
+                || self.entries.values().any(|entry: &Entry| entry.due.contains(RunReason::RUNNABLE)));
         let restart: bool = self.run.as_ref().is_some_and(|slot: &RunSlot| slot.restart);
         undecided_entry || next_run || restart || child.keyed.undecided.load(Ordering::SeqCst)
     }

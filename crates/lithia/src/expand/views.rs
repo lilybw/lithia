@@ -4,12 +4,12 @@
 //! The impls every named type's views share, which `types!()` writes as one call of this macro per part, so its
 //! output holds the structs, the trait and these calls, not the impls written out (spec §4.3).
 
-/// The impls of one part of a named type's view, by `types!()`: `shared` for every view, `handles`, `reads`,
-/// `display`, `writes`, `reflow` and `dispose` for a view of handles as its host-node's handle has them, and `own`
-/// for the type itself. Not part of the public API.
+/// The impls of one part of a named type's view, by `types!()`, one arm per part. Not part of the public API.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __lithia_named_view {
+    // `shared` is for every view; `handles`, `reads`, `display`, `writes`, `reflow` and `dispose` for a view of
+    // handles, as its host-node's handle has them; `own` for the type itself.
     // Its name, node path and subtles, and its link to the other views (spec §4.3).
     (shared $this:ty, $name:expr, $path:expr, [$($label:expr),*], $own:ty, $accessor:ty, $setter:ty, $dto:ty) => {
         impl $crate::SubGraphType for $this {
@@ -68,7 +68,7 @@ macro_rules! __lithia_named_view {
         impl $crate::__private::Sealed for $this {}
 
         #[diagnostic::do_not_recommend]
-        impl $crate::__private::OwnedHandle for $this {
+        impl $crate::__private::HasHandle for $this {
             type Handle = Self;
 
             fn __lithia_owned(self) -> Self {
@@ -76,7 +76,7 @@ macro_rules! __lithia_named_view {
             }
         }
 
-        impl $crate::__private::HasNode for $this {
+        impl $crate::__private::TraceableOrigin for $this {
             type Inner = $handle;
         }
 

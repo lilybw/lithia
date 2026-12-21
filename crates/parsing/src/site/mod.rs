@@ -21,13 +21,13 @@ mod walk;
 use std::collections::HashMap;
 use std::fmt;
 
-pub use bindings::{Bound, BoundBy, DEPTH, Hop, Init, NodeShape, Resolution, Via, looked_at};
+pub use bindings::{BindingRoute, BindingStep, Bound, BoundBy, DEPTH, Init, NodeShape, Resolution, looked_at};
 pub use cache::{bytes_read, file_sites};
 pub use doctest::{Looked, sites_of};
 pub use include::{Includer, generated, included, includer};
 pub use infer::{Handle, Inferred};
 use naming::LET;
-pub use naming::{Declaration, Mismatch, Missing, Named, Naming, Taken, built_together, field_call};
+pub use naming::{Declaration, Mismatch, Missing, Named, Naming, TakenName, built_together, field_call};
 
 /// A position in a file, counted from 1 in lines and in characters, as `proc_macro::Span` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -96,9 +96,8 @@ pub struct Site {
     ///
     /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub inferred: Vec<Inferred>,
-    /// The earlier site whose `let` this one's is, as the branches of
-    /// `let p: Pos = if c { node!(…) } else { node!(…) }`, or whose function's value it is too: it shares that site's
-    /// name, node path and type ([spec §4.3]).
+    /// The earlier site whose `let` this one's is, as the branches of `let p: Pos = if c { node!(…) } else { … }`, or
+    /// whose function's value it is too: it shares that site's name, node path and type ([spec §4.3]).
     ///
     /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub shared: Option<Position>,
@@ -131,7 +130,7 @@ pub enum LocalKind {
 
 /// What else takes a colliding site's name or node path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rival {
+pub enum CollidingSite {
     /// An earlier named site of the same module, of the same name.
     Site(Position),
     /// An item the module declares, by the position of its name.
@@ -145,12 +144,12 @@ pub enum Rival {
 /// A name or node path that two places in one module take, which `types!()` reports as an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Collision {
-    /// The name both take, or, for `Rival::Path`, the node path.
+    /// The name both take, or, for `CollidingSite::Path`, the node path.
     pub name: String,
     /// The site that takes it.
     pub site: Position,
     /// What takes it too.
-    pub rival: Rival,
+    pub rival: CollidingSite,
 }
 
 /// Why no call was found: the frontend reports this rather than guess.
@@ -284,8 +283,8 @@ impl FileSites {
 
     /// `resolve`, then each binding to another name, as `e` to `d` in `let e = d.clone()`, followed to that
     /// name's binding, `DEPTH` bindings at most; the last hop is where following stops.
-    pub fn follow(&self, name: &str, at: Position) -> Vec<Hop> {
-        let mut hops: Vec<Hop> = Vec::new();
+    pub fn follow(&self, name: &str, at: Position) -> Vec<BindingStep> {
+        let mut hops: Vec<BindingStep> = Vec::new();
         let (mut name, mut at): (String, Position) = (name.to_owned(), at);
         while hops.len() < DEPTH {
             let resolution: Resolution = self.resolve(&name, at);
@@ -293,7 +292,7 @@ impl FileSites {
                 Resolution::Bound(Bound { init: Init::Name { name, at, .. }, .. }) => Some((name.clone(), *at)),
                 _ => None,
             };
-            hops.push(Hop { name, at, resolution });
+            hops.push(BindingStep { name, at, resolution });
             let Some(next) = next else { break };
             (name, at) = next;
         }
@@ -429,7 +428,7 @@ impl FileSites {
 
     /// What `site` collides with, as `collisions` reports it: an item, import or earlier named site that takes one of
     /// its types, or an earlier site of its node path; for a site that shares its `let`, what the earlier one does.
-    pub fn taken(&self, site: &Site) -> Option<Taken> {
+    pub fn taken(&self, site: &Site) -> Option<TakenName> {
         let position: Position = site.shared.unwrap_or(site.position);
         let collision: Collision = self
             .module_collisions(&site.module)
@@ -437,20 +436,20 @@ impl FileSites {
             .find(|collision: &&Collision| collision.site == position)
             .cloned()?;
         let rival: Option<&Site> = match collision.rival {
-            Rival::Site(earlier) => self.site_at(earlier),
+            CollidingSite::Site(earlier) => self.site_at(earlier),
             _ => None,
         };
         let by: Option<String> = rival.and_then(|rival: &Site| rival.named.clone());
         let namer: &'static str = rival.map_or(LET, Site::namer);
         let declaration: Option<Declaration> = match collision.rival {
-            Rival::Item(at) | Rival::Import(at) => self
+            CollidingSite::Item(at) | CollidingSite::Import(at) => self
                 .declared
                 .iter()
                 .find(|declared: &&Declared| declared.module == site.module && declared.position == at)
                 .map(|declared: &Declared| declared.declaration.clone()),
             _ => None,
         };
-        Some(Taken { name: collision.name, rival: collision.rival, by, namer, declaration })
+        Some(TakenName { name: collision.name, rival: collision.rival, by, namer, declaration })
     }
 
     /// The type the `let` of the site at `at` names, if a site stands there and its `let` names one.

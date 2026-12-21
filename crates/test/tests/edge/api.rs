@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The crate's paths and what generic code reaches through them: a node's identity, state, error and site through
-//! `Identified` and `Observable`, a `node`'s capabilities, tasks, errors and the prelude (spec §3).
+//! `Identified` and `Metadata`, a `node`'s capabilities, tasks, errors and the prelude (spec §3).
 
 use std::sync::{Arc, Mutex};
 
-use lithia::node::{Identified, Observable};
+use lithia::node::{Identified, Metadata};
 use lithia::{DerivedNode, NodeId, Site, SourceNode, State, node};
 
 lithia::types!();
@@ -15,7 +15,7 @@ fn id_of(item: &impl Identified) -> NodeId {
     item.id()
 }
 
-fn observed<O: Observable>(item: &O) -> (State, bool, &'static Site) {
+fn observed<O: Metadata>(item: &O) -> (State, bool, &'static Site) {
     (*item.state().get(), item.error().get().is_none(), item.site())
 }
 
@@ -130,7 +130,7 @@ async fn every_path_of_the_crate_names_its_item() {
     let _: Option<lithia::error::JoinError> = None;
     let _: Option<lithia::error::Failure> = None;
     let _: lithia::options::disposed::Disposed = lithia::disposed::PEND;
-    fn bound<T: lithia::traits::Readable + lithia::traits::Identified + lithia::traits::Observable>(_: &T) {}
+    fn bound<T: lithia::traits::Readable + lithia::traits::Identified + lithia::traits::Metadata>(_: &T) {}
     bound(&doubled);
     lithia::flush().await;
 }
@@ -139,7 +139,7 @@ mod prelude {
     use lithia::prelude::*;
 
     /// What the prelude alone brings: the macros, the handles, their traits, `Ref` and `State`.
-    fn sum(a: &impl Readable<Value = u32>, b: &impl Observable<Value = u32>) -> u32 {
+    fn sum(a: &impl Readable<Value = u32>, b: &impl Metadata<Value = u32>) -> u32 {
         let read: Ref<u32> = a.get();
         if b.state().get() == State::Ready { *read + *b.get() } else { *read }
     }

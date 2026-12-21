@@ -87,25 +87,26 @@ fn wall_clock(limit: Duration) -> WallClock {
 /// Stands in for tokio's `Builder::start_paused` where tokio's `test-util` feature is off, so a
 /// `start_paused` in tokio's attribute names lithia's feature; tokio's own method wins where it exists.
 #[doc(hidden)]
-pub trait StartPaused {
-    /// Never compiles: no type is `TestUtil`.
-    fn start_paused<P: TestUtil>(&mut self, paused: P) -> &mut Self;
+pub trait MethodResolutionStartPaused {
+    /// Never compiles: no type is `HasTestUtil`.
+    fn start_paused<P: HasTestUtil>(&mut self, paused: P) -> &mut Self;
 }
 
-impl StartPaused for tokio::runtime::Builder {
-    fn start_paused<P: TestUtil>(&mut self, _: P) -> &mut Self {
+impl MethodResolutionStartPaused for tokio::runtime::Builder {
+    fn start_paused<P: HasTestUtil>(&mut self, _: P) -> &mut Self {
         self
     }
 }
 
-/// Implemented by nothing, so a call of [`StartPaused::start_paused`] names lithia's `test-util` feature.
+/// Implemented by nothing, so a call of [`MethodResolutionStartPaused::start_paused`] names lithia's `test-util`
+/// feature.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`start_paused` needs lithia's `test-util` feature",
     label = "tokio's attribute pauses the clock here",
     note = "add `features = [\"test-util\"]` to the lithia dependency; it turns on tokio's `test-util`, which controls the clock"
 )]
-pub trait TestUtil {}
+pub trait HasTestUtil {}
 
 #[cfg(test)]
 mod tests {

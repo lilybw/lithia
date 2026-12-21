@@ -9,6 +9,7 @@
 
 mod cases;
 mod creation;
+mod flicker;
 mod keyed;
 mod lifetime;
 mod outputs;

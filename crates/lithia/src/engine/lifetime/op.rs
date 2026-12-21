@@ -236,7 +236,7 @@ fn run() {
             Some(Next::Resume(resumes)) => {
                 for weak in resumes {
                     if let Some(node) = weak.upgrade() {
-                        crate::engine::protocol::work::resume(&node);
+                        crate::engine::protocol::after_unlock::resume(&node);
                     }
                 }
             }

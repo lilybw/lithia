@@ -197,7 +197,7 @@ fn start_paused(attribute: &Meta) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     quote! {
         #[allow(unused_imports)]
-        use #lithia::__private::StartPaused as _;
+        use #lithia::__private::MethodResolutionStartPaused as _;
     }
 }
 

@@ -11,14 +11,14 @@
         ""
     } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
     # [allow (unused_imports ) ] use :: lithia :: __private :: {
-        CaptureAny as _ , FieldAny as _ , MoveAny as _
+        MethodResolutionCapture as _ , MethodResolutionField as _ , MethodResolutionMove as _
     } ;
     let __lithia_cap = :: lithia :: __private :: Capturing :: begin () ;
     (& tx ) . __lithia_move () ;
     let __lithia_captured : :: lithia :: __private :: Captured = __lithia_cap . finish () ;
     :: lithia :: __private :: source_async (& __LITHIA_SITE , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , async move {
         tx . send (1 )
-    } , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+    } , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             ImplicitViaEq as _ , ImplicitViaNone as _
         } ;

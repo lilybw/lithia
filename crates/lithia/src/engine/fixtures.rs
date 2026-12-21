@@ -4,9 +4,9 @@
 //! Nodes for the engine's unit tests, which need no runtime.
 
 use crate::api::handle::SourceNode;
-use crate::api::options::{Options, Shape};
+use crate::api::options::{Options, Policies};
 use crate::api::site::SiteCounter;
-use crate::expand::options::Implicit;
+use crate::expand::options::DefaultComparator;
 
 fn here() -> &'static str {
     "tests"
@@ -24,12 +24,12 @@ pub(crate) static OTHER_SITE: crate::Site =
 
 /// A source node, anchored by its handle.
 pub(crate) fn source() -> SourceNode<u32> {
-    crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None)
+    crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
 }
 
 /// A source node with the shape `shape`, anchored by its handle.
-pub(crate) fn source_with(shape: Shape) -> SourceNode<u32> {
-    crate::expand::create::source(&SITE, 0, Options::new(shape), |_: Implicit<u32>| None)
+pub(crate) fn source_with(shape: Policies) -> SourceNode<u32> {
+    crate::expand::create::source(&SITE, 0, Options::new(shape), |_: DefaultComparator<u32>| None)
 }
 
 /// A node reading `input` that fails through its parents as `resilience` says, with the runtime it lives under; its
@@ -48,8 +48,8 @@ pub(crate) fn reader_with(
             &crate::expand::capture::Captured::default(),
             0,
             || 0,
-            Options::new(Shape::new().resilience(resilience)),
-            |_: Implicit<u32>| None,
+            Options::new(Policies::new().resilience(resilience)),
+            |_: DefaultComparator<u32>| None,
         )
     };
     let erased: crate::engine::graph::node::NodeRef = reader.node.erased();

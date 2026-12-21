@@ -167,7 +167,7 @@ async fn a_swapped_read_handle_reruns_the_same_node() {
     assert_eq!(*first.get(), 2);
 }
 
-/// Two outputs of one host-node are two nodes to a probe, as to whoever uses them (spec §3.7 rule 1, §4.7).
+/// Two outputs of one host-node are two nodes to change detection, as to whoever uses them (spec §3.7 rule 1, §4.7).
 #[lithia::test]
 async fn a_swapped_output_of_one_host_node_reruns_the_same_node() {
     let pair = node!((low, high) { emit { low: 1u32, high: 2u32 } });
@@ -208,7 +208,7 @@ async fn a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node(
     drop(first);
 }
 
-lithia::__lita_access!("3ea31c80");
+lithia::__lita_access!("a9db1e1b");
 
 /// Two sub-nodes of a pair: value 0 for `.0`, value 1 for `.1`.
 fn pair_diff(old: &(u32, u32), new: &(u32, u32)) -> lithia_access::SubNodeSet {
@@ -402,7 +402,7 @@ async fn a_different_shape_makes_a_new_node() {
     assert_eq!(count(&runs), 1);
     rerun.set(1);
     lithia::flush().await;
-    // Same captures, same shape: reclaimed without a run.
+    // Same captures, same policies: reclaimed without a run.
     assert_eq!(count(&runs), 1);
     strict.set(false);
     lithia::flush().await;

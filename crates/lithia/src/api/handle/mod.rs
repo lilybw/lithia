@@ -11,7 +11,7 @@ pub(crate) mod reference;
 use std::fmt;
 
 use crate::api::handle::changes::Changes;
-use crate::api::handle::node_of::{HasNode, Leaf, LeafKind, NodeOf};
+use crate::api::handle::node_of::{NodeOf, PlainHostHandle, PlainNode, TraceableOrigin};
 use crate::api::handle::readers::{ErrorReader, StateReader};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
@@ -41,13 +41,13 @@ impl fmt::Debug for NodeHandle {
 }
 
 pub(crate) mod sealed {
-    /// Keeps the capability traits to lithia's handles, sub-graphs and the types `node!` names.
+    /// Keeps the handle traits to lithia's own handles, views, readers and sub-graphs, named types included.
     #[doc(hidden)]
     pub trait Sealed {}
 }
 
-/// Read access, required of every dependency; implemented by the nodes, `Accessor`, and a node's state and error readers.
-/// `fn show(n: &impl Readable<Value = u32>) { println!("{}", n.get()); }`
+/// Read access, required of every dependency; implemented by every handle, view and sub-graph that reads, the readers
+/// and `&T` of each. `fn show(n: &impl Readable<Value = u32>) { println!("{}", n.get()); }`
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be read: it is not `Readable`",
     label = "not `Readable`",
@@ -110,12 +110,12 @@ impl<T: Readable + ?Sized> Readable for &T {
     }
 }
 
-/// The node's identity, through any handle, view, reader or sub-graph of it ([spec §3.3], [§5.1]).
-/// `fn same<A: Identified, B: Identified>(a: &A, b: &B) -> bool { a.id() == b.id() }`
+/// The node's identity, through any handle, view, reader, sub-graph or named type of it, `Setter` and `Unsettable`
+/// too ([spec §3.3], [§5.1]). `fn same<A: Identified, B: Identified>(a: &A, b: &B) -> bool { a.id() == b.id() }`
 ///
 /// [spec §3.3]: https://lilybw.com/lithia/spec/#33-nodes-and-views
 /// [§5.1]: https://lilybw.com/lithia/spec/#51-identity-and-site
-pub trait Identified {
+pub trait Identified: sealed::Sealed {
     /// The node's identity, the same through every handle and view of it; an output has its own.
     fn id(&self) -> NodeId {
         self.__lithia_node_id()
@@ -124,11 +124,11 @@ pub trait Identified {
     fn __lithia_node_id(&self) -> NodeId;
 }
 
-/// A readable node's state, error and site, for code generic over handles; implemented by every `Readable`
-/// ([spec §3.4]). `fn failed(n: &impl Observable) -> bool { n.state().get() == State::Failed }`
+/// A readable node's state, error and site, for code generic over handles; implemented by every `Readable`, a
+/// reader included ([spec §3.4]). `fn failed(n: &impl Metadata) -> bool { n.state().get() == State::Failed }`
 ///
 /// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error
-pub trait Observable: Readable {
+pub trait Metadata: Readable {
     /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     fn state(&self) -> StateReader;
@@ -140,7 +140,7 @@ pub trait Observable: Readable {
     fn site(&self) -> &'static Site;
 }
 
-impl<T: Readable + ?Sized> Observable for T {
+impl<T: Readable + ?Sized> Metadata for T {
     fn state(&self) -> StateReader {
         StateReader::of(self.__lithia_node())
     }
@@ -154,8 +154,8 @@ impl<T: Readable + ?Sized> Observable for T {
     }
 }
 
-/// Write access; implemented by `SourceNode` and `Setter`.
-/// `fn reset(n: &impl Writable<Value = u32>) { n.set(0); }`
+/// Write access; implemented by `SourceNode`, `Setter`, and every sub-graph, named type and named view that holds
+/// one of them. `fn reset(n: &impl Writable<Value = u32>) { n.set(0); }`
 pub trait Writable: sealed::Sealed + Send + Sync {
     /// The node's value type.
     type Value: NodeValue;
@@ -165,13 +165,15 @@ pub trait Writable: sealed::Sealed + Send + Sync {
     fn try_set(&self, value: Self::Value) -> Result<(), SetError<Self::Value>>;
 }
 
-/// May be passed to `lithia::reflow`; implemented by `SourceNode`, `DerivedNode` and `Setter`.
+/// May be passed to `lithia::reflow`; implemented by `SourceNode`, `DerivedNode`, `Setter`, and every `node`,
+/// sub-graph, named type and named view that holds one of them.
 pub trait Reflow: sealed::Sealed + Send + Sync {
     #[doc(hidden)]
     fn __lithia_reflow_node(&self) -> NodeHandle;
 }
 
-/// May be passed to `lithia::dispose`; implemented by `SourceNode` and `DerivedNode`.
+/// May be passed to `lithia::dispose`; implemented by `SourceNode`, `DerivedNode`, and every `node`, sub-graph and
+/// named type that holds one of them.
 pub trait Dispose: sealed::Sealed + Send + Sync {
     #[doc(hidden)]
     fn __lithia_dispose_node(&self) -> NodeHandle;
@@ -237,14 +239,15 @@ macro_rules! readable {
 
         impl<K: NodeValue> Clone for $ty<K> {
             fn clone(&self) -> Self {
-                let internal: HandleCount = HandleCount::new(new_ref(self.place(), <$ty<K> as LeafKind>::WRITES));
-                $ty { node: NodeOf { inner: Leaf::new(self.place().clone(), internal) } }
+                let internal: HandleCount =
+                    HandleCount::new(new_ref(self.place(), <$ty<K> as PlainHostHandle>::WRITES));
+                $ty { node: NodeOf { inner: PlainNode::new(self.place().clone(), internal) } }
             }
         }
 
         impl<K: NodeValue> Drop for $ty<K> {
             fn drop(&mut self) {
-                drop_ref(self.place(), self.count(), Leaf::<$ty<K>>::anchoring(self.place()));
+                drop_ref(self.place(), self.count(), PlainNode::<$ty<K>>::anchoring(self.place()));
             }
         }
 
@@ -252,10 +255,10 @@ macro_rules! readable {
             /// A new outside handle; anchors the node unless it is an `Accessor` to a plain source node.
             #[allow(dead_code)]
             pub(crate) fn outside(node: &Place<K>) -> Self {
-                if Leaf::<$ty<K>>::anchoring(node) {
+                if PlainNode::<$ty<K>>::anchoring(node) {
                     crate::engine::lifetime::support::rise::add_anchors(node.header(), 1, || node.erased());
                 }
-                $ty { node: NodeOf { inner: Leaf::new(node.clone(), HandleCount::new(false)) } }
+                $ty { node: NodeOf { inner: PlainNode::new(node.clone(), HandleCount::new(false)) } }
             }
 
             /// Clones the handle for a body, recorded as a capture its body only reads.
@@ -285,7 +288,7 @@ macro_rules! readable {
             /// Records this handle's node as one a body reaching it by a field path may write.
             #[doc(hidden)]
             pub fn __lithia_field(&self) {
-                record_field(self.place(), <$ty<K> as LeafKind>::WRITES);
+                record_field(self.place(), <$ty<K> as PlainHostHandle>::WRITES);
             }
         }
 
@@ -346,11 +349,11 @@ pub struct Setter<K: NodeValue> {
 
 macro_rules! leaf_handle {
     ($($ty:ident: $writes:expr),+) => {$(
-        impl<K: NodeValue> HasNode for $ty<K> {
-            type Inner = Leaf<$ty<K>>;
+        impl<K: NodeValue> TraceableOrigin for $ty<K> {
+            type Inner = PlainNode<$ty<K>>;
         }
 
-        impl<K: NodeValue> LeafKind for $ty<K> {
+        impl<K: NodeValue> PlainHostHandle for $ty<K> {
             type Value = K;
             const WRITES: bool = $writes;
         }
@@ -375,7 +378,7 @@ macro_rules! leaf_handle {
             }
         }
 
-        /// A probe compares by `id()`, so two outputs of one host-node are two inputs
+        /// A change detector compares by `id()`, so two outputs of one host-node are two inputs
         /// ([spec §4.7](https://lilybw.com/lithia/spec/#47-keyed-creation)).
         impl<K: NodeValue> Identified for $ty<K> {
             fn __lithia_node_id(&self) -> NodeId {

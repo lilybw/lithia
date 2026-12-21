@@ -18,11 +18,11 @@ use crate::engine::graph::sched::run_slot::Served;
 use crate::engine::graph::sched::waves::Wave;
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sets::WriterSet;
+use crate::engine::protocol::after_unlock::{AfterUnlock, drain};
 use crate::engine::protocol::batch::{Batch, Changed};
 use crate::engine::protocol::defer::attach_defers;
 use crate::engine::protocol::link::reframe_for_seed;
 use crate::engine::protocol::propagate::{Carry, Seed, evaluate, frame, release_children, seed, seed_reflow};
-use crate::engine::protocol::work::{Work, drain};
 use crate::engine::run::control::RunControl;
 
 /// Epochs a run serves, each with the writer set its entry carried.
@@ -149,18 +149,20 @@ fn deliver_framed(
     let seeds: bool = !(reflows.is_empty() && creations.is_empty() && reruns.is_empty() && refreshes.is_empty());
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Written = upgrade_writes(writes);
-    // A written node tells a changed state or error with its release (spec §7.6, State and error stamps). A plain
-    // source is `Ready`, with no error, until its disposal, which tells it: its writes tell nothing and reach the
-    // readers of the values they changed alone, and of its state where an output's first write moved its state stamp
-    // (spec §3.7 rule 5). Any other node's write tells, and reaches every child.
+    // A written node stabilizes a changed state or error with its release (spec §7.6, State and error stamps). A plain
+    // source is `Ready`, with no error, until its disposal, which stabilizes it: its writes stabilize nothing and reach
+    // the readers of the values they changed alone, and of its state where an output's first write moved its state
+    // stamp (spec §3.7 rule 5). Any other node's write stabilizes, and reaches every child.
     for (node, stamp, sub_nodes) in writes.iter_mut() {
         let header: &Header = node.header();
         if header.kind != Kind::Source {
-            let told: Stamp = header.tell();
-            if told.is_some() {
+            if header.stabilize().is_some() {
                 header.stamps.wake();
             }
-            *stamp = (*stamp).max(told);
+            // A stabilization on another thread, such as a run's end with nothing left to release, may have stabilized
+            // the write's change first: the release carries the newest stabilized stamp, which that stabilization set
+            // before letting go of it.
+            *stamp = (*stamp).max(header.stamps.stabilized_stamp());
             *sub_nodes = SubNodeSet::ALL;
         } else {
             *sub_nodes = sub_nodes.intersection(SubNodeSet::VALUES.with(SubNode::STATE));
@@ -171,7 +173,7 @@ fn deliver_framed(
     let creations: Vec<NodeRef> = upgrade_nodes(creations);
     let reruns: Vec<NodeRef> = upgrade_nodes(reruns);
     let refreshes: Vec<NodeRef> = upgrade_nodes(refreshes);
-    let mut work: Work = Work::default();
+    let mut work: AfterUnlock = AfterUnlock::default();
     if let Some(writer) = writer {
         for (epoch, _) in targets {
             for node in writes.iter().map(|(node, _, _): &(NodeRef, Stamp, SubNodeSet)| node) {
@@ -194,7 +196,7 @@ fn deliver_framed(
     for (epoch, base) in targets {
         let chain: WriterSet = base.with(writer);
         let seed_writers: WriterSet = base.without(writer);
-        let mut seeded = |node: &NodeRef, work: &mut Work| {
+        let mut seeded = |node: &NodeRef, work: &mut AfterUnlock| {
             // A seed under an unframed write waits for it as framing would have made it (Case N).
             if framing == Framing::Served {
                 for (root, children, stamp) in reframe_for_seed(node, epoch, work) {

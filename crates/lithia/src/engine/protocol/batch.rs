@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use crate::access::sub_nodes::SubNodeSet;
-use crate::engine::context::{self, Frame, Here};
+use crate::engine::context::{self, Frame, ThreadContext};
 use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
@@ -88,7 +88,7 @@ impl Drop for ClosureCreations {
 /// Records a change to a source node, and the sub-nodes it changed, in the current batch, or delivers it at once.
 pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodeSet) {
     let write: (WeakNodeRef, NodeId, Stamp, SubNodeSet) = (Arc::downgrade(node), node.header().id, stamp, sub_nodes);
-    let detached: Option<Batch> = context::with_here(|here: Here<'_>| {
+    let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);
         record_in(here.frame, |batch: &mut Batch| batch.writes.push(write))
@@ -99,7 +99,7 @@ pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodeSet) 
 /// Notes, on the running node, a node it writes without an edge, so `lithia::testing::settled`
 /// follows the write (spec §11.3).
 #[cfg(feature = "test-util")]
-fn note_written(here: Here<'_>, node: &NodeRef) {
+fn note_written(here: ThreadContext<'_>, node: &NodeRef) {
     let Some(writer) = here.run().and_then(|run: &Arc<RunControl>| run.node.upgrade()) else {
         return;
     };
@@ -121,7 +121,7 @@ pub(crate) fn record_refresh(node: &NodeRef) {
 
 /// Records a reflow in the current batch, or delivers it at once.
 pub(crate) fn record_reflow(node: &NodeRef, stamp: Stamp) {
-    let detached: Option<Batch> = context::with_here(|here: Here<'_>| {
+    let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);
         record_in(here.frame, |batch: &mut Batch| batch.reflows.push((Arc::downgrade(node), node.header().id, stamp)))
@@ -132,7 +132,7 @@ pub(crate) fn record_reflow(node: &NodeRef, stamp: Stamp) {
 /// Records a new derived or async source node, which gets its first run at delivery.
 pub(crate) fn record_creation(node: &NodeRef) {
     let weak: WeakNodeRef = Arc::downgrade(node);
-    let detached: Option<Batch> = context::with_here(move |here: Here<'_>| {
+    let detached: Option<Batch> = context::with_here(move |here: ThreadContext<'_>| {
         if here.frame.is_none() && here.closure_depth > 0 {
             CLOSURE_CREATIONS.with(|list: &RefCell<Vec<WeakNodeRef>>| list.borrow_mut().push(weak));
             return None;
@@ -198,12 +198,12 @@ fn deliver_detached(detached: Option<Batch>) {
 #[cfg(all(test, not(lithia_loom)))]
 mod tests {
     use super::*;
-    use crate::api::options::{Options, Shape};
+    use crate::api::options::{Options, Policies};
     use crate::engine::context::ClosureGuard;
     use crate::engine::fixtures::{SITE, source};
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_ref};
-    use crate::expand::options::Implicit;
+    use crate::expand::options::DefaultComparator;
 
     #[test]
     fn a_node_made_in_a_closure_outside_every_task_gets_its_seed_once_the_closure_ends() {
@@ -219,8 +219,8 @@ mod tests {
             &Captured::default(),
             0,
             || 0,
-            Options::new(Shape::new()),
-            |_: Implicit<u32>| None,
+            Options::new(Policies::new()),
+            |_: DefaultComparator<u32>| None,
         );
         let node: NodeRef = reader.node.erased();
         assert!(node.header().lock_sched().unseeded, "its creation waits for the closure to end");
