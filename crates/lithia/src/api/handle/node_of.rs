@@ -256,8 +256,8 @@ impl<T: HasNode> NodeOf<T> {
         Observable::error(&self.inner)
     }
 
-    /// Where the node was created, with its name and node path; an output's is its host-node's (spec §4.3).
-    /// `eprintln!("made at {}", count.node.site());`
+    /// Where the node was created, with its name and node path; an output's is its host-node's
+    /// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)). `eprintln!("made at {}", count.node.site());`
     pub fn site(&self) -> &'static Site
     where
         T::Inner: Observable,
@@ -265,8 +265,8 @@ impl<T: HasNode> NodeOf<T> {
         Observable::site(&self.inner)
     }
 
-    /// The node's identity, as its handle's `id()` gives it; an output has its own (spec §5.1).
-    /// `assert_eq!(count.node.id(), count.id());`
+    /// The node's identity, as its handle's `id()` gives it; an output has its own
+    /// ([spec §5.1](https://lilybw.com/lithia/spec/#51-identity-and-site)). `assert_eq!(count.node.id(), count.id());`
     pub fn id(&self) -> NodeId
     where
         T::Inner: Identified,
@@ -374,7 +374,9 @@ impl<T: HasNode> NodeOf<T> {
     }
 
     /// Lets the node live by its handles alone, its sub-nodes' included, for every holder and for good, as the
-    /// handle's `scoped()` does, borrowing it (spec §10.2). `let rect = node!(w: 2u32, h: 3u32); rect.node.scope();`
+    /// handle's `scoped()` does, borrowing it ([spec §10.2]). `let rect = node!(w: 2u32, h: 3u32); rect.node.scope();`
+    ///
+    /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     pub fn scope(&self)
     where
         T::Inner: ScopeByHandles,
@@ -382,8 +384,10 @@ impl<T: HasNode> NodeOf<T> {
         self.inner.__lithia_scope();
     }
 
-    /// The host-node's handle, which this node holds: a `DerivedNode<T>` for a derived host-node (spec §3.7).
+    /// The host-node's handle, which this node holds: a `DerivedNode<T>` for a derived host-node ([spec §3.7]).
     /// `let host: DerivedNode<u32> = split.node.handle().clone();`
+    ///
+    /// [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
     pub fn handle(&self) -> &T::Inner
     where
         T: SubGraphType,
@@ -392,7 +396,8 @@ impl<T: HasNode> NodeOf<T> {
     }
 }
 
-/// A sub-graph's subtles, which its struct's `SubGraphType` names (spec §4.3).
+/// A sub-graph's subtles, which its struct's `SubGraphType` names
+/// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 impl<T: HasNode + SubGraphType> NodeOf<T> {
     /// The names of the sub-graph's subtles, its sub-nodes, in the order they are declared: `SubGraphType::SUBTLE_NAMES`.
     /// `assert_eq!(node!(w: 2u32, h: 3u32).node.subtle_names(), ["w", "h"]);`
@@ -403,7 +408,8 @@ impl<T: HasNode + SubGraphType> NodeOf<T> {
 
 impl<T: HasNode> sealed::Sealed for NodeOf<T> {}
 
-/// A `node` reflows as the handle it holds does: `lithia::reflow(&count.node)` (spec §3.5).
+/// A `node` reflows as the handle it holds does: `lithia::reflow(&count.node)`
+/// ([spec §3.5](https://lilybw.com/lithia/spec/#35-free-functions)).
 impl<T: HasNode> Reflow for NodeOf<T>
 where
     T::Inner: Reflow,
@@ -413,7 +419,8 @@ where
     }
 }
 
-/// A `node` is disposed of as the handle it holds is: `lithia::dispose(&count.node)` (spec §3.5).
+/// A `node` is disposed of as the handle it holds is: `lithia::dispose(&count.node)`
+/// ([spec §3.5](https://lilybw.com/lithia/spec/#35-free-functions)).
 impl<T: HasNode> Dispose for NodeOf<T>
 where
     T::Inner: Dispose,

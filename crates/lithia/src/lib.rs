@@ -34,8 +34,10 @@ pub use engine::graph::ids::NodeId;
 pub use lithia_macro::{main, node, test, types};
 pub use options::{batches, disposed, resilience};
 
-/// The values of `node!`'s options, one module per option, and the comparator `eq` (spec §3.2).
+/// The values of `node!`'s options, one module per option, and the comparator `eq` ([spec §3.2]).
 /// `node!(|a, b| a.get() + b.get(), { resilience: lithia::options::resilience::NONE })`
+///
+/// [spec §3.2]: https://lilybw.com/lithia/spec/#32-options
 pub mod options {
     pub use crate::api::free::eq;
     pub use crate::api::options::{batches, disposed, resilience};
@@ -61,8 +63,11 @@ pub mod graph {
     pub use crate::api::sub_graph::{SubGraph, SubGraphType, Unsettable};
 }
 
-/// The sealed traits that say what a handle may do, and the bound on every value (spec §3.3, §11.1).
+/// The sealed traits that say what a handle may do, and the bound on every value ([spec §3.3], [§11.1]).
 /// `fn show(n: &impl lithia::traits::Readable<Value = u32>) { println!("{}", n.get()); }`
+///
+/// [spec §3.3]: https://lilybw.com/lithia/spec/#33-nodes-and-views
+/// [§11.1]: https://lilybw.com/lithia/spec/#111-type-bounds
 pub mod traits {
     pub use crate::api::handle::{Dispose, Identified, Observable, Readable, Reflow, Writable};
     pub use crate::api::value::NodeValue;
@@ -75,8 +80,10 @@ pub mod error {
     pub use crate::api::task::JoinError;
 }
 
-/// Tasks whose polls form batches: spawned, blocking, or run in place in a scope of their own (spec §3.5).
+/// Tasks whose polls form batches: spawned, blocking, or run in place in a scope of their own ([spec §3.5]).
 /// `let total: u64 = lithia::task::scope(async { sum().await }).await;`
+///
+/// [spec §3.5]: https://lilybw.com/lithia/spec/#35-free-functions
 pub mod task {
     pub use crate::api::free::{spawn, spawn_blocking};
     pub use crate::api::task::{JoinError, JoinHandle, Task, scope};

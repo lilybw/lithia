@@ -187,7 +187,8 @@ impl<K: NodeValue> Stream for Changes<K> {
     }
 }
 
-/// Ended once it has returned `None`, so `select!` can poll it without `fuse()` (spec §3.6).
+/// Ended once it has returned `None`, so `select!` can poll it without `fuse()`
+/// ([spec §3.6](https://lilybw.com/lithia/spec/#36-items-yield-and-changes)).
 impl<K: NodeValue> FusedStream for Changes<K> {
     fn is_terminated(&self) -> bool {
         self.inner.is_none()

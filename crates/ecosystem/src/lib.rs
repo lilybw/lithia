@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The crates of lithia's ecosystem, the attributes each adds to the types lithia generates in a crate that
-//! depends on it, and the path that crate reaches lithia by, read from its `Cargo.toml` (spec §4.3).
+//! depends on it, and the path that crate reaches lithia by, read from its `Cargo.toml` ([spec §4.3]).
+//!
+//! [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 
 #![warn(missing_docs)]
 
@@ -31,7 +33,8 @@ pub enum ViewKind {
 }
 
 impl ViewKind {
-    /// The name of its struct after its type's, `Pos`: none for its own, `Accessor`, `Setter` or `Dto` (spec §4.3).
+    /// The name of its struct after its type's, `Pos`: none for its own, `Accessor`, `Setter` or `Dto`
+    /// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     pub fn suffix(self) -> &'static str {
         match self {
             ViewKind::Own => "",
@@ -42,7 +45,7 @@ impl ViewKind {
     }
 
     /// The label that names it in `types!(…)`, and the associated type of `lithia::Views` that names it: `Own`,
-    /// `Accessor`, `Setter` or `Dto` (spec §4.3).
+    /// `Accessor`, `Setter` or `Dto` ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     pub fn label(self) -> &'static str {
         match self {
             ViewKind::Own => "Own",
@@ -63,7 +66,9 @@ pub struct Member {
     /// `(Some(ViewKind::Dto), "derive($crate::Schema)")`.
     pub attributes: &'static [(Option<ViewKind>, &'static str)],
     /// Where it re-exports lithia-core whole, `$crate::lithia`, if it is a facade that re-exports lithia's macros:
-    /// a crate that depends on it and not on lithia-core reaches lithia there (spec §4.3).
+    /// a crate that depends on it and not on lithia-core reaches lithia there ([spec §4.3]).
+    ///
+    /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub lithia: Option<&'static str>,
 }
 
@@ -77,7 +82,9 @@ pub const MEMBERS: &[Member] = &[
 pub const LITHIA_PACKAGE: &str = "lithia-core";
 
 /// How a crate reaches lithia-core: the path lithia's expansions there start with, `::lithia`, and the names of the
-/// crates whose `node!` and `types!` are lithia's, `lithia` among them (spec §4.3).
+/// crates whose `node!` and `types!` are lithia's, `lithia` among them ([spec §4.3]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lithia {
     path: String,
@@ -191,7 +198,9 @@ pub fn compiled() -> Vec<Attribute> {
 }
 
 /// How the crate being compiled reaches lithia-core, by `CARGO_MANIFEST_DIR`, read again when a manifest read for
-/// it changes; `::lithia` where it is not set, its manifest cannot be read or names no way to lithia (spec §4.3).
+/// it changes; `::lithia` where it is not set, its manifest cannot be read or names no way to lithia ([spec §4.3]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub fn compiled_lithia() -> Lithia {
     match std::env::var_os("CARGO_MANIFEST_DIR") {
         Some(dir) => cached(Path::new(&dir)).lithia,

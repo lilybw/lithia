@@ -86,8 +86,11 @@ impl fmt::Display for JoinError {
 
 impl std::error::Error for JoinError {}
 
-/// A future run as a lithia task, rooting a scope of its own: each poll is a batch (spec §3.5, §6.2).
+/// A future run as a lithia task, rooting a scope of its own: each poll is a batch ([spec §3.5], [§6.2]).
 /// `lithia::spawn`, `#[lithia::main]` and `#[lithia::test]` run one; `lithia::task::scope` makes one.
+///
+/// [spec §3.5]: https://lilybw.com/lithia/spec/#35-free-functions
+/// [§6.2]: https://lilybw.com/lithia/spec/#62-batch-boundaries
 pub struct Task<F> {
     scope: Arc<Scope>,
     future: Pin<Box<F>>,

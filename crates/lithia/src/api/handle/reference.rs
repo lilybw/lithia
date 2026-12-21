@@ -131,7 +131,8 @@ impl<K: Hash + 'static> Hash for Ref<K> {
     }
 }
 
-/// Compares the value with a `K`, as in `first == *count.get()` (spec §3.1, §3.3).
+/// Compares the value with a `K`, as in `first == *count.get()` ([spec §3.1](https://lilybw.com/lithia/spec/#31-node),
+/// [§3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)).
 impl<K: PartialEq + 'static> PartialEq<K> for Ref<K> {
     fn eq(&self, other: &K) -> bool {
         **self == *other
@@ -194,22 +195,26 @@ compared_with_ref! {
     <T> Option<T>; <T> Vec<T>;
 }
 
-/// A `Ref` of `value`, held as a read of a node of it would hold it (spec §3.3).
+/// A `Ref` of `value`, held as a read of a node of it would hold it ([spec §3.3]).
 /// `let fallback: Ref<String> = Ref::from("none".to_string());`
+///
+/// [spec §3.3]: https://lilybw.com/lithia/spec/#33-nodes-and-views
 impl<K: 'static> From<K> for Ref<K> {
     fn from(value: K) -> Ref<K> {
         if is_word::<K>() { Ref::word(Word::of::<K>(to_bits(&value))) } else { Ref::new(Arc::new(value)) }
     }
 }
 
-/// A `Ref` sharing `value`'s `Arc`, or holding the value itself for a word type (spec §3.3).
+/// A `Ref` sharing `value`'s `Arc`, or holding the value itself for a word type
+/// ([spec §3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)).
 impl<K: 'static> From<Arc<K>> for Ref<K> {
     fn from(value: Arc<K>) -> Ref<K> {
         if is_word::<K>() { Ref::word(Word::of::<K>(to_bits(&*value))) } else { Ref::new(value) }
     }
 }
 
-/// Iterates the value in place, as `for row in &rows.get()` does (spec §3.3).
+/// Iterates the value in place, as `for row in &rows.get()` does
+/// ([spec §3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)).
 impl<'a, K: 'static> IntoIterator for &'a Ref<K>
 where
     &'a K: IntoIterator,

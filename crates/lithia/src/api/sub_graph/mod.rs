@@ -18,7 +18,10 @@ use crate::{DisposedError, NodeValue, Ref, SetError};
 /// A host-node's handle `N`, held by its `node`, and its sub-nodes `F`, a struct `node!` defines, reached by `Deref`.
 /// `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); rect.node.set(()); let w: &SourceNode<u32> = &rect.w;`
 pub struct SubGraph<N, F> {
-    /// The host-node, the sub-graph's reserved sub-node: everything about the node itself (spec §3.3, §3.7).
+    /// The host-node, the sub-graph's reserved sub-node: everything about the node itself ([spec §3.3], [§3.7]).
+    ///
+    /// [spec §3.3]: https://lilybw.com/lithia/spec/#33-nodes-and-views
+    /// [§3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
     pub node: NodeOf<SubGraph<N, F>>,
     subs: F,
 }
@@ -64,7 +67,9 @@ pub trait SubViews {
 }
 
 /// Stands in a sub-graph's `setter()` for a sub-node that cannot be set, a derived node or an accessor:
-/// `node!(w: 2u32, area: |w| *w.get() * 2).setter().area` is an `Unsettable<u32>` (spec §3.7).
+/// `node!(w: 2u32, area: |w| *w.get() * 2).setter().area` is an `Unsettable<u32>` ([spec §3.7]).
+///
+/// [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
 pub struct Unsettable<K> {
     id: NodeId,
     value: PhantomData<fn() -> K>,
@@ -89,8 +94,10 @@ impl<K> Unsettable<K> {
         Unsettable { id, value: PhantomData }
     }
 
-    /// The identity of the node it stands for, which holds no handle of it (spec §5.1).
+    /// The identity of the node it stands for, which holds no handle of it ([spec §5.1]).
     /// `assert_eq!(rect.setter().area.id(), rect.area.id());`
+    ///
+    /// [spec §5.1]: https://lilybw.com/lithia/spec/#51-identity-and-site
     pub fn id(&self) -> NodeId {
         self.id
     }
@@ -148,7 +155,9 @@ impl<N: HandleViews, F: SubViews> HandleViews for SubGraph<N, F> {
 }
 
 /// What `node!`, or `types!()` for a named type, tells of a sub-graph's struct: its name, node path and subtles.
-/// `fn path<G: SubGraphType>(_: &G) -> &'static str { G::PATH }` reads it for any sub-graph (spec §4.3).
+/// `fn path<G: SubGraphType>(_: &G) -> &'static str { G::PATH }` reads it for any sub-graph ([spec §4.3]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub trait SubGraphType {
     /// The struct's stable name, from where its call stands: `MakeStorePos` for `let pos` in `fn make_store`.
     const NAME: &'static str;
@@ -159,8 +168,8 @@ pub trait SubGraphType {
     const SUBTLE_NAMES: &'static [&'static str];
 }
 
-/// A sub-graph tells what its struct does, so code generic over `SubGraphType` takes a named sub-graph and
-/// an unnamed one alike: `path(&node!(w: 2u32))` and `path(&pos)` (spec §4.3).
+/// A sub-graph tells what its struct does, so code generic over `SubGraphType` takes a named sub-graph and an unnamed
+/// one alike: `path(&node!(w: 2u32))` and `path(&pos)` ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 impl<N, F: SubGraphType> SubGraphType for SubGraph<N, F> {
     const NAME: &'static str = F::NAME;
     const PATH: &'static str = F::PATH;
@@ -182,15 +191,19 @@ impl<N, F> SubGraph<N, F> {
 }
 
 impl<N: HandleViews, F: SubViews> SubGraph<N, F> {
-    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike (spec §3.7).
+    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike ([spec §3.7]).
     /// `let view = node!(w: 2u32, h: 3u32).accessor(); let w: &Accessor<u32> = &view.w;`
+    ///
+    /// [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> SubGraph<N::Accessor, F::Accessors> {
         SubGraph { node: NodeOf { inner: self.node.inner.accessor_view() }, subs: self.subs.accessors() }
     }
 
-    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable` (spec §3.7).
+    /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable` ([spec §3.7]).
     /// `let set = node!(w: 2u32, h: 3u32).setter(); set.w.set(4);`
+    ///
+    /// [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
     pub fn setter(&self) -> SubGraph<N::Setter, F::Setters> {
         SubGraph { node: NodeOf { inner: self.node.inner.setter_view() }, subs: self.subs.setters() }
@@ -218,8 +231,8 @@ pub trait SubtleIds {
     fn __lithia_ids(&self, each: &mut dyn FnMut(&'static str, NodeId));
 }
 
-/// Shows the sub-graph's name, its host-node's id and each subtle's, and no value (spec §4.3):
-/// `MakeRect { node: NodeId(3), w: NodeId(4), h: NodeId(5) }`.
+/// Shows the sub-graph's name, its host-node's id and each subtle's, and no value
+/// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)): `MakeRect { node: NodeId(3), w: NodeId(4), h: NodeId(5) }`.
 impl<N: crate::expand::keyed::HandleId, F: SubGraphType + SubtleIds> fmt::Debug for SubGraph<N, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut shown: fmt::DebugStruct<'_, '_> = f.debug_struct(F::NAME);
@@ -231,8 +244,10 @@ impl<N: crate::expand::keyed::HandleId, F: SubGraphType + SubtleIds> fmt::Debug 
     }
 }
 
-/// A sub-graph's read-only view from the sub-graph, as its `accessor()` makes it (spec §3.7).
+/// A sub-graph's read-only view from the sub-graph, as its `accessor()` makes it ([spec §3.7]).
 /// `let view: SubGraph<_, _> = (&rect).into();` is `rect.accessor()`.
+///
+/// [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
 impl<N: HandleViews, F: SubViews> From<&SubGraph<N, F>> for SubGraph<N::Accessor, F::Accessors> {
     fn from(graph: &SubGraph<N, F>) -> Self {
         graph.accessor()

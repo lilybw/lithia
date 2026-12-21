@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Procedural macros of lithia: `node!`, `types!`, `#[lithia::main]` and `#[lithia::test]`.
-//! Use them through the `lithia` crate, by whatever name the crate's `Cargo.toml` gives it (spec §4.3).
+//! Use them through the `lithia` crate, by whatever name the crate's `Cargo.toml` gives it ([spec §4.3]).
+//!
+//! [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 
 #![warn(missing_docs)]
 
