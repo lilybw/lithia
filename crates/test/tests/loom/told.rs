@@ -148,6 +148,38 @@ fn a_tell_that_finds_the_state_told_already_sees_its_stamp() {
     });
 }
 
+/// A write supersedes an async node's run while the worker polls it, and the run that follows shows its `Pending`:
+/// whichever tell lands first, the reader of the node's state ends on what the node holds (spec §7.3 item 4, §7.6).
+#[test]
+fn a_superseded_run_and_its_successor_leave_the_state_reader_told() {
+    check(|| {
+        with_worker(|| {
+            let scope: ModelScope = ModelScope::new();
+            let (input, slow, seen): (SourceNode<u32>, DerivedNode<u32>, DerivedNode<State>) = scope.batch(|| {
+                let input: SourceNode<u32> = node!(1);
+                let slow: DerivedNode<u32> = node!(async |input| {
+                    let value: u32 = *input.get();
+                    SuspendOnce(false).await;
+                    value
+                });
+                let seen: DerivedNode<State> = node!(|slow.node.state() as state| *state.get(), { init: State::Ghost });
+                (input, slow, seen)
+            });
+            model::run_one();
+            scope.batch(|| input.set(2));
+            scope.settle(&input);
+            while !(model::quiet(&slow) && model::quiet(&seen)) {
+                if !model::run_one() {
+                    loom::thread::yield_now();
+                }
+            }
+            let told: ToldModel = ToldModel::of(&slow);
+            assert!(same(&told.told(), &told.held()), "told {:?}, holds {:?}", told.told(), told.held());
+            assert_eq!((*seen.get(), *slow.get()), (State::Ready, 2));
+        });
+    });
+}
+
 /// An async source's block panics on the worker while a write stops it: the run's tells and the delivery's race, and
 /// whichever lands first, its readers end on what it holds (spec §3.4, §7.3 item 5, §7.6).
 #[test]
