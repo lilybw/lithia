@@ -739,4 +739,157 @@ mod tests {
         };
         assert_eq!(run(&whole, &given_up), (1, true), "waited past the bound");
     }
+
+    /// Opens an entry of a new epoch in `sched`, with what makes its node due and the newest change it saw.
+    fn open(sched: &mut Sched, due: Due, newest: Stamp, waiting: bool) -> EpochId {
+        let mut entry: Entry = Entry::new(Epoch::root(&Scope::new()));
+        entry.due = due;
+        entry.newest = newest;
+        if waiting {
+            entry.waiting.add(0);
+        }
+        let id: EpochId = entry.epoch.id;
+        sched.entries.get_or_insert_with(id, || entry);
+        id
+    }
+
+    fn a_run(node: &NodeRef) -> RunSlot {
+        RunSlot {
+            id: RunId::NONE,
+            shared: Arc::new(RunControl::new(Arc::downgrade(node), None, Scope::new(), RunId::NONE)),
+            served: ServedList::new(),
+            restart: false,
+            protected: false,
+        }
+    }
+
+    /// A node reading `input`, under a runtime that lives while the guard does.
+    fn reader_of(input: &SourceNode<u32>) -> (DerivedNode<u32>, tokio::runtime::Runtime) {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        let reader: DerivedNode<u32> = {
+            let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
+            derived(
+                &SITE,
+                &[node_ref(input)],
+                &Captured::default(),
+                0,
+                || 0,
+                Options::new(Shape::new().resilience(crate::api::options::resilience::NONE)),
+                |_: Implicit<u32>| None,
+            )
+        };
+        (reader, runtime)
+    }
+
+    #[test]
+    fn a_node_whose_parent_failed_is_failed_and_its_run_in_flight_restarts_once() {
+        let input: SourceNode<u32> = source();
+        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_of(&input);
+        let (input_node, node): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+        input_node.header().fail(Failure::new("parent", SITE));
+        assert!(input_node.header().tell().is_some());
+        for restarting in [false, true] {
+            let mut sched: Sched = Sched::new(false);
+            let epoch: EpochId = open(&mut sched, Due::FIRST, Stamp::NONE, false);
+            let mut slot: RunSlot = a_run(&node);
+            slot.restart = restarting;
+            sched.run = Some(slot);
+            let mut work: Work = Work::default();
+            assert!(!decide(&node, &mut sched, epoch, &mut work));
+            assert!(sched.failed_by_parents && sched.entries.get(&epoch).is_none(), "failed, and its epoch settled");
+            assert!(sched.run.as_ref().expect("in flight").restart);
+            assert_eq!(work.wakes.len(), usize::from(!restarting), "woken to restart only if it was not restarting");
+            work.wakes.clear();
+            drain(work);
+        }
+    }
+
+    #[test]
+    fn a_node_whose_parents_recovered_reruns_only_if_it_never_ran_or_a_parent_changed_since() {
+        let input: SourceNode<u32> = source();
+        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_of(&input);
+        let node: NodeRef = reader.node.erased();
+        let ran: Stamp = ids::now();
+        input.set(1);
+        // (the failure was by parents, it ran, its parent changed since) -> whether it is forced to run
+        for (by_parents, ran_at, changed, forced) in [
+            (true, Stamp::NONE, false, true),
+            (true, Stamp::NONE, true, true),
+            (true, ran, true, true),
+            (true, ids::now(), false, false),
+            (false, Stamp::NONE, false, false),
+        ] {
+            node.header().fail(Failure::new("was failed", SITE));
+            let mut sched: Sched = Sched::new(false);
+            (sched.failed_by_parents, sched.ran_at) = (by_parents, ran_at);
+            let epoch: EpochId = open(&mut sched, Due::empty(), Stamp::NONE, false);
+            let mut work: Work = Work::default();
+            let queued: bool = decide(&node, &mut sched, epoch, &mut work);
+            let case: String = format!("{by_parents} {ran_at:?} {changed} {forced}");
+            assert_eq!(queued, forced, "{case}");
+            assert_eq!(sched.entries.get(&epoch).is_some(), forced, "{case}");
+            if forced {
+                let due: Due = sched.entries.get(&epoch).expect("kept").due;
+                assert!(due.contains(Due::FORCE | Due::RUNNABLE), "{case}");
+            } else if by_parents {
+                assert!(!sched.failed_by_parents, "restored: {case}");
+                assert_eq!(node.header().phase() & phase::FAILED, 0, "{case}");
+            }
+            work.spawns.clear();
+            drain(work);
+            node.header().succeed(phase::FAILED);
+        }
+    }
+
+    #[test]
+    fn a_change_no_newer_than_the_start_of_the_last_run_does_not_make_a_node_due() {
+        let input: SourceNode<u32> = source();
+        let node: NodeRef = input.node.erased();
+        let at: Stamp = ids::stamp();
+        for (newest, due) in [(at, false), (ids::stamp(), true)] {
+            let mut sched: Sched = Sched::new(false);
+            sched.ran_at = at;
+            let epoch: EpochId = open(&mut sched, Due::empty(), newest, false);
+            let mut work: Work = Work::default();
+            assert_eq!(decide(&node, &mut sched, epoch, &mut work), due, "{newest:?}");
+            assert_eq!(sched.entries.get(&epoch).is_some(), due);
+            work.spawns.clear();
+            drain(work);
+        }
+    }
+
+    #[test]
+    fn a_whole_batches_node_waits_for_an_epoch_on_its_way_only_while_it_has_no_run_and_for_a_bounded_time() {
+        let whole: SourceNode<u32> = source_with(Shape::new().batches(batches::WHOLE));
+        let node: NodeRef = whole.node.erased();
+        let decided = |sched: &mut Sched| -> (bool, usize) {
+            let epoch: EpochId = open(sched, Due::FIRST, Stamp::NONE, false);
+            let mut work: Work = Work::default();
+            let queued: bool = decide(&node, sched, epoch, &mut work);
+            let bounded: usize =
+                work.diags.iter().filter(|diag: &&Diag| matches!(diag, Diag::WholeEpochsBound { .. })).count();
+            work.spawns.clear();
+            drain(work);
+            (queued, bounded)
+        };
+        // Another epoch is still on its way: it waits, and counts it.
+        let mut sched: Sched = Sched::new(false);
+        open(&mut sched, Due::empty(), Stamp::NONE, true);
+        assert_eq!(decided(&mut sched), (false, 0));
+        assert_eq!(sched.whole_deferred, 1);
+        // Past the bound it runs on what is ready, and says so.
+        sched.whole_deferred = WHOLE_EPOCHS_BOUND - 1;
+        assert_eq!(decided(&mut sched), (true, 1));
+        // Nothing is on its way: it runs, and counts nothing.
+        let mut sched: Sched = Sched::new(false);
+        assert_eq!(decided(&mut sched), (true, 0));
+        assert_eq!(sched.whole_deferred, 0);
+        // A run in flight is the one the epoch waits for, and counts nothing.
+        let mut sched: Sched = Sched::new(false);
+        open(&mut sched, Due::empty(), Stamp::NONE, true);
+        sched.run = Some(a_run(&node));
+        assert_eq!(decided(&mut sched), (false, 0));
+        assert_eq!(sched.whole_deferred, 0);
+    }
 }
