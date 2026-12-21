@@ -3,7 +3,7 @@
 
 //! Another module, which names the types of `shapes` in its signatures.
 
-use lithia::{Accessor, DerivedNode, SourceNode, Unsettable};
+use lithia::{Accessor, SourceNode, Unsettable};
 
 use crate::leaves::{BarAccessor, BarDto};
 use crate::shapes::{PosAccessor, PosDto, PosFields, PosSetter, Rect, rect};
@@ -11,7 +11,7 @@ use crate::shapes::{PosAccessor, PosDto, PosFields, PosSetter, Rect, rect};
 /// Reads a position through its read-only view.
 pub fn sum(pos: &PosAccessor) -> u32 {
     let x: &Accessor<u32> = &pos.x;
-    let y: &DerivedNode<u32> = &pos.y;
+    let y: &Accessor<u32> = &pos.y;
     *x.get() + *y.get()
 }
 

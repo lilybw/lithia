@@ -38,7 +38,7 @@ mod lithia_types {
         ///The sub-node `d`.
         pub(super) d: ::lithia::SourceNode<u8>,
     }
-    ///The read-only view of `Inner`, which its `accessor()` gives: each source node as its `Accessor`, every other handle as it is.
+    ///The read-only view of `Inner`, which its `accessor()` gives: each node as its `Accessor`, each sub-graph as its read-only view.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -86,7 +86,7 @@ mod lithia_types {
         ///The sub-graph `inner`.
         pub(super) inner: __lithia_Pos__Size_Inner,
     }
-    ///The read-only view of `Size`, which its `accessor()` gives: each source node as its `Accessor`, every other handle as it is.
+    ///The read-only view of `Size`, which its `accessor()` gives: each node as its `Accessor`, each sub-graph as its read-only view.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -144,7 +144,7 @@ mod lithia_types {
         ///The sub-node `upper`.
         pub(super) upper: ::lithia::DerivedNode<String>,
     }
-    ///The read-only view of `Label`, which its `accessor()` gives: each source node as its `Accessor`, every other handle as it is.
+    ///The read-only view of `Label`, which its `accessor()` gives: each node as its `Accessor`, each sub-graph as its read-only view.
     #[doc(hidden)]
     #[allow(non_camel_case_types)]
     #[allow(dead_code)]
@@ -153,7 +153,7 @@ mod lithia_types {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__LabelAccessor>,
         ///The sub-node `upper`.
-        pub(super) upper: ::lithia::DerivedNode<String>,
+        pub(super) upper: ::lithia::Accessor<String>,
     }
     ///The set-only view of `Label`, which its `setter()` gives: each source node as its `Setter`, any other an `Unsettable`.
     #[doc(hidden)]
@@ -194,7 +194,7 @@ mod lithia_types {
         ///The sub-graph `label`.
         pub(super) label: __lithia_Pos__Label,
     }
-    ///The read-only view of `Pos`, which its `accessor()` gives: each source node as its `Accessor`, every other handle as it is.
+    ///The read-only view of `Pos`, which its `accessor()` gives: each node as its `Accessor`, each sub-graph as its read-only view.
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct PosAccessor {
@@ -203,7 +203,7 @@ mod lithia_types {
         ///The sub-node `x`.
         pub x: ::lithia::Accessor<u32>,
         ///The sub-node `y`.
-        pub(super) y: ::lithia::DerivedNode<u32>,
+        pub(super) y: ::lithia::Accessor<u32>,
         ///The sub-graph `size`.
         pub(super) size: __lithia_Pos__SizeAccessor,
         ///The sub-graph `label`.
@@ -286,14 +286,14 @@ mod lithia_types {
         ///The sub-node `coins`.
         pub coins: ::lithia::DerivedNode<u32>,
     }
-    ///The read-only view of `Till`, which its `accessor()` gives: each source node as its `Accessor`, every other handle as it is.
+    ///The read-only view of `Till`, which its `accessor()` gives: each node as its `Accessor`, each sub-graph as its read-only view.
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct TillAccessor {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<TillAccessor>,
         ///The sub-node `coins`.
-        pub coins: ::lithia::DerivedNode<u32>,
+        pub coins: ::lithia::Accessor<u32>,
     }
     ///The set-only view of `Till`, which its `setter()` gives: each source node as its `Setter`, any other an `Unsettable`.
     #[allow(dead_code)]
@@ -338,7 +338,7 @@ mod lithia_types {
     pub type Doubled = ::lithia::DerivedNode<u64>;
     ///The read-only view of `Doubled`, as `accessor()` gives it.
     #[allow(dead_code)]
-    pub type DoubledAccessor = ::lithia::DerivedNode<u64>;
+    pub type DoubledAccessor = ::lithia::Accessor<u64>;
     ///The set-only view of `Doubled`, as `setter()` gives it.
     #[allow(dead_code)]
     pub type DoubledSetter = ::lithia::Unsettable<u64>;
@@ -420,7 +420,7 @@ impl self::lithia_types::__lithia_Pos__Size_Inner {
         ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
         ::lithia::__private::field_of(&self.d);
     }
-    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
+    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> self::lithia_types::__lithia_Pos__Size_InnerAccessor {
         self::lithia_types::__lithia_Pos__Size_InnerAccessor {
@@ -803,7 +803,7 @@ impl self::lithia_types::__lithia_Pos__Size {
         ::lithia::__private::field_of(&self.w);
         ::lithia::__private::field_of(&self.inner);
     }
-    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
+    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> self::lithia_types::__lithia_Pos__SizeAccessor {
         self::lithia_types::__lithia_Pos__SizeAccessor {
@@ -1229,7 +1229,7 @@ impl self::lithia_types::__lithia_Pos__Label {
         ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
         ::lithia::__private::field_of(&self.upper);
     }
-    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
+    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> self::lithia_types::__lithia_Pos__LabelAccessor {
         self::lithia_types::__lithia_Pos__LabelAccessor {
@@ -1363,7 +1363,7 @@ impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__LabelAccessor {
 /// Formats the host-node's value as its handle does.
 impl ::core::fmt::Display for self::lithia_types::__lithia_Pos__LabelAccessor
 where
-    for<'__lithia> ::lithia::DerivedNode<Label>: ::core::fmt::Display,
+    for<'__lithia> ::lithia::Accessor<Label>: ::core::fmt::Display,
 {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         ::core::fmt::Display::fmt(::lithia::NodeOf::__lithia_inner(&self.node), f)
@@ -1408,7 +1408,7 @@ for self::lithia_types::__lithia_Pos__LabelAccessor {
     }
 }
 impl ::lithia::__private::HasNode for self::lithia_types::__lithia_Pos__LabelAccessor {
-    type Inner = ::lithia::DerivedNode<Label>;
+    type Inner = ::lithia::Accessor<Label>;
 }
 impl ::lithia::Readable for self::lithia_types::__lithia_Pos__LabelAccessor {
     type Value = Label;
@@ -1433,20 +1433,6 @@ impl ::lithia::Readable for self::lithia_types::__lithia_Pos__LabelAccessor {
             read_only,
         );
         ::lithia::Readable::__lithia_move_dep(&self.upper, read_only);
-    }
-}
-impl ::lithia::Reflow for self::lithia_types::__lithia_Pos__LabelAccessor {
-    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::Dispose for self::lithia_types::__lithia_Pos__LabelAccessor {
-    fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Dispose::__lithia_dispose_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
     }
 }
 impl ::lithia::__private::HandleId for self::lithia_types::__lithia_Pos__LabelAccessor {
@@ -1603,7 +1589,7 @@ impl self::lithia_types::Pos {
         ::lithia::__private::field_of(&self.size);
         ::lithia::__private::field_of(&self.label);
     }
-    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
+    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> self::lithia_types::PosAccessor {
         self::lithia_types::PosAccessor {
@@ -2037,7 +2023,7 @@ impl self::lithia_types::Till {
         ::lithia::__private::field_of(::lithia::NodeOf::__lithia_inner(&self.node));
         ::lithia::__private::field_of(&self.coins);
     }
-    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
+    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike.
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> self::lithia_types::TillAccessor {
         self::lithia_types::TillAccessor {
@@ -2157,8 +2143,8 @@ impl ::lithia::Views for self::lithia_types::TillAccessor {
     type Dto = self::lithia_types::TillDto;
 }
 impl self::lithia_types::TillFields for self::lithia_types::TillAccessor {
-    type Coins = ::lithia::DerivedNode<u32>;
-    fn coins(&self) -> &::lithia::DerivedNode<u32> {
+    type Coins = ::lithia::Accessor<u32>;
+    fn coins(&self) -> &::lithia::Accessor<u32> {
         &self.coins
     }
 }
@@ -2182,7 +2168,7 @@ impl ::core::fmt::Debug for self::lithia_types::TillAccessor {
 /// Formats the host-node's value as its handle does.
 impl ::core::fmt::Display for self::lithia_types::TillAccessor
 where
-    for<'__lithia> ::lithia::DerivedNode<u64>: ::core::fmt::Display,
+    for<'__lithia> ::lithia::Accessor<u64>: ::core::fmt::Display,
 {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         ::core::fmt::Display::fmt(::lithia::NodeOf::__lithia_inner(&self.node), f)
@@ -2226,7 +2212,7 @@ impl ::lithia::__private::OwnedHandle for self::lithia_types::TillAccessor {
     }
 }
 impl ::lithia::__private::HasNode for self::lithia_types::TillAccessor {
-    type Inner = ::lithia::DerivedNode<u64>;
+    type Inner = ::lithia::Accessor<u64>;
 }
 impl ::lithia::Readable for self::lithia_types::TillAccessor {
     type Value = u64;
@@ -2249,20 +2235,6 @@ impl ::lithia::Readable for self::lithia_types::TillAccessor {
             read_only,
         );
         ::lithia::Readable::__lithia_move_dep(&self.coins, read_only);
-    }
-}
-impl ::lithia::Reflow for self::lithia_types::TillAccessor {
-    fn __lithia_reflow_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Reflow::__lithia_reflow_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
-    }
-}
-impl ::lithia::Dispose for self::lithia_types::TillAccessor {
-    fn __lithia_dispose_node(&self) -> ::lithia::__private::NodeHandle {
-        ::lithia::Dispose::__lithia_dispose_node(
-            ::lithia::NodeOf::__lithia_inner(&self.node),
-        )
     }
 }
 impl ::lithia::__private::HandleId for self::lithia_types::TillAccessor {

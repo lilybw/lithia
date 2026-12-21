@@ -1480,6 +1480,13 @@ MUTATIONS: list[Mutation] = [
         "macro", "a_visibility_given_goes_on_every_type_trait_module_and_re_export_as_spelled_where_each_stands",
     ),
     Mutation(
+        "N97", "A named type's read-only view holding a derived sub-node as its `DerivedNode`, which disposes, reflows "
+        "and scopes it", "crates/macro/src/types/define.rs",
+        "        (ViewKind::Own, Role::Derived) => quote!(#lithia::DerivedNode<#value>),\n",
+        "        (ViewKind::Own | ViewKind::Accessor, Role::Derived) => quote!(#lithia::DerivedNode<#value>),\n",
+        "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
+    ),
+    Mutation(
         "T8", "A test's timer thread sleeping out its whole limit, one sleeping thread kept per test that ended",
         "crates/lithia/src/expand/entry.rs",
         "            if ended.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {\n",

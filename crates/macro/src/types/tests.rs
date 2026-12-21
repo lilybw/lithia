@@ -295,7 +295,7 @@ fn a_named_leaf_is_an_alias_of_its_handle_and_of_each_views() {
         ["::lithia::SourceNode<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"];
     assert!(aliases("Bar", source_views), "{defined}");
     let derived: [&str; 4] =
-        ["::lithia::DerivedNode<Vec<K>>", "::lithia::DerivedNode<Vec<K>>", "::lithia::Unsettable<Vec<K>>", "Vec<K>"];
+        ["::lithia::DerivedNode<Vec<K>>", "::lithia::Accessor<Vec<K>>", "::lithia::Unsettable<Vec<K>>", "Vec<K>"];
     assert!(aliases("Doubled", derived), "{defined}");
     let seen: [&str; 4] = ["::lithia::Accessor<u32>", "::lithia::Accessor<u32>", "::lithia::Unsettable<u32>", "u32"];
     assert!(aliases("Seen", seen), "{defined}");
@@ -372,7 +372,7 @@ fn every_view_holds_each_sub_node_as_its_role_takes_it_there() {
     let table: [(&str, [&str; 4]); 6] = [
         ("pubnode", ["::lithia::NodeOf<Pos>", "::lithia::NodeOf<PosAccessor>", "::lithia::NodeOf<PosSetter>", ""]),
         ("pubx", ["::lithia::SourceNode<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"]),
-        ("pubd", ["::lithia::DerivedNode<u8>", "::lithia::DerivedNode<u8>", "::lithia::Unsettable<u8>", "u8"]),
+        ("pubd", ["::lithia::DerivedNode<u8>", "::lithia::Accessor<u8>", "::lithia::Unsettable<u8>", "u8"]),
         ("puba", ["::lithia::Accessor<u8>", "::lithia::Accessor<u8>", "::lithia::Unsettable<u8>", "u8"]),
         ("pubn", ["__lithia_Pos__N", "__lithia_Pos__NAccessor", "__lithia_Pos__NSetter", "__lithia_Pos__NDto"]),
         ("pubs", ["Size", "SizeAccessor", "SizeSetter", "SizeDto"]),

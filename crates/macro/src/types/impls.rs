@@ -33,7 +33,6 @@ impl Host {
         match view {
             ViewKind::Own if derived => Some(Host::Derived),
             ViewKind::Own => Some(Host::Source),
-            ViewKind::Accessor if derived => Some(Host::Derived),
             ViewKind::Accessor => Some(Host::Accessor),
             ViewKind::Setter if derived => Some(Host::Unsettable),
             ViewKind::Setter => Some(Host::Setter),
@@ -369,7 +368,7 @@ impl Handles<'_> {
             return TokenStream::new();
         }
         quote! {
-            /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike.
+            /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike.
             #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
             pub fn accessor(&self) -> #accessor {
                 #accessor {

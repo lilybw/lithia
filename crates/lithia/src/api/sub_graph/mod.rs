@@ -41,7 +41,7 @@ pub trait SubNodes: Clone + Send + Sync + 'static {
 /// A handle's read-only and set-only views, as a sub-graph's `accessor()` and `setter()` map it (spec §3.7).
 #[doc(hidden)]
 pub trait HandleViews {
-    /// The read-only view: an `Accessor` for a source node, the handle itself otherwise.
+    /// The read-only view: an `Accessor` for a node, the handle itself for a sub-graph's view of it.
     type Accessor;
     /// The set-only view: a `Setter` for a source node, an `Unsettable` otherwise.
     type Setter;
@@ -114,11 +114,12 @@ impl<K: NodeValue> HandleViews for SourceNode<K> {
     }
 }
 
+// A read-only view holds a derived node as its `Accessor`, which neither disposes, reflows nor scopes it (spec §3.3).
 impl<K: NodeValue> HandleViews for DerivedNode<K> {
-    type Accessor = DerivedNode<K>;
+    type Accessor = Accessor<K>;
     type Setter = Unsettable<K>;
-    fn accessor_view(&self) -> DerivedNode<K> {
-        self.clone()
+    fn accessor_view(&self) -> Accessor<K> {
+        self.accessor()
     }
     fn setter_view(&self) -> Unsettable<K> {
         Unsettable::new(self.id())
@@ -182,7 +183,7 @@ impl<N, F> SubGraph<N, F> {
 }
 
 impl<N: HandleViews, F: SubViews> SubGraph<N, F> {
-    /// The sub-graph read-only: each source node as its `Accessor`, nested sub-graphs alike (spec §3.7).
+    /// The sub-graph read-only: each node as its `Accessor`, nested sub-graphs alike (spec §3.7).
     /// `let view = node!(w: 2u32, h: 3u32).accessor(); let w: &Accessor<u32> = &view.w;`
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> SubGraph<N::Accessor, F::Accessors> {

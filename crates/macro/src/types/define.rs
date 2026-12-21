@@ -117,7 +117,7 @@ pub(super) fn held(role: &Role, view: ViewKind, value: &TokenStream) -> TokenStr
     let lithia: TokenStream = crate::krate::lithia();
     match (view, role) {
         (ViewKind::Dto, _) => value.clone(),
-        (ViewKind::Own | ViewKind::Accessor, Role::Derived) => quote!(#lithia::DerivedNode<#value>),
+        (ViewKind::Own, Role::Derived) => quote!(#lithia::DerivedNode<#value>),
         (ViewKind::Own, Role::Accessor) | (ViewKind::Accessor, _) => quote!(#lithia::Accessor<#value>),
         (ViewKind::Own, _) => quote!(#lithia::SourceNode<#value>),
         (ViewKind::Setter, Role::Derived | Role::Accessor) => quote!(#lithia::Unsettable<#value>),
@@ -322,8 +322,8 @@ pub(super) fn define(
                  and `{name}{TRAIT_SUFFIX}` is what each of them has."
             ),
             ViewKind::Accessor => format!(
-                "The read-only view of `{name}`, which its `accessor()` gives: each source node as its `Accessor`, \
-                 every other handle as it is."
+                "The read-only view of `{name}`, which its `accessor()` gives: each node as its `Accessor`, each \
+                 sub-graph as its read-only view."
             ),
             ViewKind::Setter => format!(
                 "The set-only view of `{name}`, which its `setter()` gives: each source node as its `Setter`, any \
