@@ -1,20 +1,18 @@
-error[E0277]: the trait bound `NodeOf<lithia_types::Held>: Hash` is not satisfied
+error[E0277]: the trait bound `Held__lithia_Nodes: Hash` is not satisfied
  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:9:1
   |
 9 | lithia::types!(Own: #[derive(Hash)], Dto: #[derive(PartialEq)]);
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^----^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   | |                            |
   | |                            in this derive macro expansion
-  | the trait `Hash` is not implemented for `NodeOf<lithia_types::Held>`
-
-error[E0277]: the trait bound `SourceNode<Opaque>: Hash` is not satisfied
+  | unsatisfied trait bound
+  |
+help: the trait `Hash` is not implemented for `Held__lithia_Nodes`
  --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:9:1
   |
 9 | lithia::types!(Own: #[derive(Hash)], Dto: #[derive(PartialEq)]);
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^----^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  | |                            |
-  | |                            in this derive macro expansion
-  | the trait `Hash` is not implemented for `SourceNode<Opaque>`
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = note: this error originates in the derive macro `Hash` which comes from the expansion of the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0369]: binary operation `==` cannot be applied to type `Opaque`
   --> tests/compile_errors/named_types/derive_where_what_is_held_lacks_it.rs:9:1

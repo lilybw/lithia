@@ -383,7 +383,12 @@ fn every_view_holds_each_sub_node_as_its_role_takes_it_there() {
             .filter(|(_, types): &&(&str, [&str; 4])| !types[at].is_empty())
             .map(|(field, types): &(&str, [&str; 4])| format!("{field}:{}", types[at]))
             .collect();
-        assert_eq!(fields_of(&expanded, &format!("Pos{view}")), held, "Pos{view} in {expanded}");
+        // A view of handles holds its nodes in the struct it derefs to.
+        let holder: String = if view == "Dto" { "PosDto".to_owned() } else { format!("Pos{view}__lithia_Nodes") };
+        assert_eq!(fields_of(&expanded, &holder), held, "{holder}");
+        if view != "Dto" {
+            assert_eq!(fields_of(&expanded, &format!("Pos{view}")), [format!("pub(super)__lithia_nodes:{holder}")]);
+        }
     }
     // A nested type, its views and trait are re-exported.
     let defined: String = expanded.to_string().replace(' ', "");
@@ -404,7 +409,7 @@ fn the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value() {
     let till: [&str; 3] =
         ["pubnode:::lithia::NodeOf<Till>", "pubc:::lithia::DerivedNode<u32>", "pub(super)d:::lithia::DerivedNode<u32>"];
     assert_eq!(
-        (fields_of(&expanded, "Till"), fields_of(&expanded, "TillDto")),
+        (fields_of(&expanded, "Till__lithia_Nodes"), fields_of(&expanded, "TillDto")),
         (till.map(String::from).to_vec(), vec!["pubc:u32".to_owned()])
     );
     // Whatever is not `pub` is left out, a nested sub-graph with all it holds, whose own values hold its `pub` ones.
@@ -414,9 +419,9 @@ fn the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value() {
         ("__lithia_Pos__MDto", vec!["pubk:u8"]),
     ];
     for (name, held) in values {
-        assert_eq!(fields_of(&expanded, name), held, "{name} in {expanded}");
+        assert_eq!(fields_of(&expanded, name), held, "{name}");
     }
-    assert_eq!(fields_of(&expanded, "Pos").len(), 9, "{expanded}");
+    assert_eq!(fields_of(&expanded, "Pos__lithia_Nodes").len(), 9);
 }
 
 #[test]

@@ -33,6 +33,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__Size_Inner {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: __lithia_Pos__Size_Inner__lithia_Nodes,
+    }
+    ///The nodes `Inner` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct __lithia_Pos__Size_Inner__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__Size_Inner>,
         ///The sub-node `d`.
@@ -44,6 +51,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__Size_InnerAccessor {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: __lithia_Pos__Size_InnerAccessor__lithia_Nodes,
+    }
+    ///The nodes `InnerAccessor` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct __lithia_Pos__Size_InnerAccessor__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__Size_InnerAccessor>,
         ///The sub-node `d`.
@@ -55,6 +69,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__Size_InnerSetter {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: __lithia_Pos__Size_InnerSetter__lithia_Nodes,
+    }
+    ///The nodes `InnerSetter` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct __lithia_Pos__Size_InnerSetter__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__Size_InnerSetter>,
         ///The sub-node `d`.
@@ -79,6 +100,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__Size {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: __lithia_Pos__Size__lithia_Nodes,
+    }
+    ///The nodes `Size` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct __lithia_Pos__Size__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__Size>,
         ///The sub-node `w`.
@@ -92,6 +120,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__SizeAccessor {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: __lithia_Pos__SizeAccessor__lithia_Nodes,
+    }
+    ///The nodes `SizeAccessor` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct __lithia_Pos__SizeAccessor__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__SizeAccessor>,
         ///The sub-node `w`.
@@ -105,6 +140,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__SizeSetter {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: __lithia_Pos__SizeSetter__lithia_Nodes,
+    }
+    ///The nodes `SizeSetter` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct __lithia_Pos__SizeSetter__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__SizeSetter>,
         ///The sub-node `w`.
@@ -139,6 +181,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__Label {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: __lithia_Pos__Label__lithia_Nodes,
+    }
+    ///The nodes `Label` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct __lithia_Pos__Label__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__Label>,
         ///The sub-node `upper`.
@@ -150,6 +199,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__LabelAccessor {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: __lithia_Pos__LabelAccessor__lithia_Nodes,
+    }
+    ///The nodes `LabelAccessor` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct __lithia_Pos__LabelAccessor__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__LabelAccessor>,
         ///The sub-node `upper`.
@@ -161,6 +217,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct __lithia_Pos__LabelSetter {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: __lithia_Pos__LabelSetter__lithia_Nodes,
+    }
+    ///The nodes `LabelSetter` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct __lithia_Pos__LabelSetter__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__LabelSetter>,
         ///The sub-node `upper`.
@@ -183,6 +246,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct Pos {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: Pos__lithia_Nodes,
+    }
+    ///The nodes `Pos` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct Pos__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<Pos>,
         ///The sub-node `x`.
@@ -198,6 +268,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct PosAccessor {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: PosAccessor__lithia_Nodes,
+    }
+    ///The nodes `PosAccessor` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct PosAccessor__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<PosAccessor>,
         ///The sub-node `x`.
@@ -213,6 +290,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct PosSetter {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: PosSetter__lithia_Nodes,
+    }
+    ///The nodes `PosSetter` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct PosSetter__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<PosSetter>,
         ///The sub-node `x`.
@@ -253,6 +337,12 @@ mod lithia_types {
         pub use super::__lithia_Pos__SizeDto as SizeDto;
         #[doc(inline)]
         pub use super::__lithia_Pos__SizeFields as SizeFields;
+        #[doc(hidden)]
+        pub use super::__lithia_Pos__Size__lithia_Nodes as Size__lithia_Nodes;
+        #[doc(hidden)]
+        pub use super::__lithia_Pos__SizeAccessor__lithia_Nodes as SizeAccessor__lithia_Nodes;
+        #[doc(hidden)]
+        pub use super::__lithia_Pos__SizeSetter__lithia_Nodes as SizeSetter__lithia_Nodes;
         ///The types of the sub-graphs nested in `Size`, their views and their traits.
         pub mod size {
             #[doc(inline)]
@@ -265,6 +355,12 @@ mod lithia_types {
             pub use super::super::__lithia_Pos__Size_InnerDto as InnerDto;
             #[doc(inline)]
             pub use super::super::__lithia_Pos__Size_InnerFields as InnerFields;
+            #[doc(hidden)]
+            pub use super::super::__lithia_Pos__Size_Inner__lithia_Nodes as Inner__lithia_Nodes;
+            #[doc(hidden)]
+            pub use super::super::__lithia_Pos__Size_InnerAccessor__lithia_Nodes as InnerAccessor__lithia_Nodes;
+            #[doc(hidden)]
+            pub use super::super::__lithia_Pos__Size_InnerSetter__lithia_Nodes as InnerSetter__lithia_Nodes;
         }
         #[doc(inline)]
         pub use super::__lithia_Pos__Label as Label;
@@ -276,11 +372,24 @@ mod lithia_types {
         pub use super::__lithia_Pos__LabelDto as LabelDto;
         #[doc(inline)]
         pub use super::__lithia_Pos__LabelFields as LabelFields;
+        #[doc(hidden)]
+        pub use super::__lithia_Pos__Label__lithia_Nodes as Label__lithia_Nodes;
+        #[doc(hidden)]
+        pub use super::__lithia_Pos__LabelAccessor__lithia_Nodes as LabelAccessor__lithia_Nodes;
+        #[doc(hidden)]
+        pub use super::__lithia_Pos__LabelSetter__lithia_Nodes as LabelSetter__lithia_Nodes;
     }
     ///A named sub-graph: its host-node and sub-nodes, as the `node!` that names it makes them. `TillAccessor` and `TillSetter` are its views, `TillDto` holds its `pub` sub-nodes' values, and `TillFields` is what each of them has.
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct Till {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: Till__lithia_Nodes,
+    }
+    ///The nodes `Till` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct Till__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<Till>,
         ///The sub-node `coins`.
@@ -290,6 +399,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct TillAccessor {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: TillAccessor__lithia_Nodes,
+    }
+    ///The nodes `TillAccessor` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct TillAccessor__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<TillAccessor>,
         ///The sub-node `coins`.
@@ -299,6 +415,13 @@ mod lithia_types {
     #[allow(dead_code)]
     #[allow(missing_docs)]
     pub struct TillSetter {
+        #[doc(hidden)]
+        pub(super) __lithia_nodes: TillSetter__lithia_Nodes,
+    }
+    ///The nodes `TillSetter` holds, which it derefs to.
+    #[doc(hidden)]
+    #[allow(dead_code, non_camel_case_types)]
+    pub struct TillSetter__lithia_Nodes {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<TillSetter>,
         ///The sub-node `coins`.
@@ -375,13 +498,23 @@ impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_Inner {
 }
 impl self::lithia_types::__lithia_Pos__Size_InnerFields
 for self::lithia_types::__lithia_Pos__Size_Inner {}
+impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__Size_Inner {
+    type Target = self::lithia_types::__lithia_Pos__Size_Inner__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::__lithia_Pos__Size_Inner__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size_Inner {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            d: ::core::clone::Clone::clone(&self.d),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__Size_Inner__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                d: ::core::clone::Clone::clone(&self.d),
+            },
         }
     }
 }
@@ -424,24 +557,28 @@ impl self::lithia_types::__lithia_Pos__Size_Inner {
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> self::lithia_types::__lithia_Pos__Size_InnerAccessor {
         self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::__private::HandleViews::accessor_view(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__Size_InnerAccessor__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::lithia::__private::HandleViews::accessor_view(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
                 ),
-            ),
-            d: ::lithia::__private::HandleViews::accessor_view(&self.d),
+                d: ::lithia::__private::HandleViews::accessor_view(&self.d),
+            },
         }
     }
     /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
     pub fn setter(&self) -> self::lithia_types::__lithia_Pos__Size_InnerSetter {
         self::lithia_types::__lithia_Pos__Size_InnerSetter {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::__private::HandleViews::setter_view(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__Size_InnerSetter__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::lithia::__private::HandleViews::setter_view(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
                 ),
-            ),
-            d: ::lithia::__private::HandleViews::setter_view(&self.d),
+                d: ::lithia::__private::HandleViews::setter_view(&self.d),
+            },
         }
     }
 }
@@ -543,13 +680,25 @@ impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
 }
 impl self::lithia_types::__lithia_Pos__Size_InnerFields
 for self::lithia_types::__lithia_Pos__Size_InnerAccessor {}
+impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
+    type Target = self::lithia_types::__lithia_Pos__Size_InnerAccessor__lithia_Nodes;
+    fn deref(
+        &self,
+    ) -> &self::lithia_types::__lithia_Pos__Size_InnerAccessor__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            d: ::core::clone::Clone::clone(&self.d),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__Size_InnerAccessor__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                d: ::core::clone::Clone::clone(&self.d),
+            },
         }
     }
 }
@@ -657,13 +806,25 @@ impl ::lithia::Views for self::lithia_types::__lithia_Pos__Size_InnerSetter {
 }
 impl self::lithia_types::__lithia_Pos__Size_InnerFields
 for self::lithia_types::__lithia_Pos__Size_InnerSetter {}
+impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__Size_InnerSetter {
+    type Target = self::lithia_types::__lithia_Pos__Size_InnerSetter__lithia_Nodes;
+    fn deref(
+        &self,
+    ) -> &self::lithia_types::__lithia_Pos__Size_InnerSetter__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            d: ::core::clone::Clone::clone(&self.d),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__Size_InnerSetter__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                d: ::core::clone::Clone::clone(&self.d),
+            },
         }
     }
 }
@@ -756,14 +917,24 @@ for self::lithia_types::__lithia_Pos__Size {
         &self.w
     }
 }
+impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__Size {
+    type Target = self::lithia_types::__lithia_Pos__Size__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::__lithia_Pos__Size__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            w: ::core::clone::Clone::clone(&self.w),
-            inner: ::core::clone::Clone::clone(&self.inner),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__Size__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                w: ::core::clone::Clone::clone(&self.w),
+                inner: ::core::clone::Clone::clone(&self.inner),
+            },
         }
     }
 }
@@ -807,26 +978,30 @@ impl self::lithia_types::__lithia_Pos__Size {
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> self::lithia_types::__lithia_Pos__SizeAccessor {
         self::lithia_types::__lithia_Pos__SizeAccessor {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::__private::HandleViews::accessor_view(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__SizeAccessor__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::lithia::__private::HandleViews::accessor_view(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
                 ),
-            ),
-            w: ::lithia::__private::HandleViews::accessor_view(&self.w),
-            inner: ::lithia::__private::HandleViews::accessor_view(&self.inner),
+                w: ::lithia::__private::HandleViews::accessor_view(&self.w),
+                inner: ::lithia::__private::HandleViews::accessor_view(&self.inner),
+            },
         }
     }
     /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
     pub fn setter(&self) -> self::lithia_types::__lithia_Pos__SizeSetter {
         self::lithia_types::__lithia_Pos__SizeSetter {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::__private::HandleViews::setter_view(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__SizeSetter__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::lithia::__private::HandleViews::setter_view(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
                 ),
-            ),
-            w: ::lithia::__private::HandleViews::setter_view(&self.w),
-            inner: ::lithia::__private::HandleViews::setter_view(&self.inner),
+                w: ::lithia::__private::HandleViews::setter_view(&self.w),
+                inner: ::lithia::__private::HandleViews::setter_view(&self.inner),
+            },
         }
     }
 }
@@ -943,14 +1118,24 @@ for self::lithia_types::__lithia_Pos__SizeAccessor {
         &self.w
     }
 }
+impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__SizeAccessor {
+    type Target = self::lithia_types::__lithia_Pos__SizeAccessor__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::__lithia_Pos__SizeAccessor__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__SizeAccessor {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            w: ::core::clone::Clone::clone(&self.w),
-            inner: ::core::clone::Clone::clone(&self.inner),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__SizeAccessor__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                w: ::core::clone::Clone::clone(&self.w),
+                inner: ::core::clone::Clone::clone(&self.inner),
+            },
         }
     }
 }
@@ -1070,14 +1255,24 @@ for self::lithia_types::__lithia_Pos__SizeSetter {
         &self.w
     }
 }
+impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__SizeSetter {
+    type Target = self::lithia_types::__lithia_Pos__SizeSetter__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::__lithia_Pos__SizeSetter__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__SizeSetter {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            w: ::core::clone::Clone::clone(&self.w),
-            inner: ::core::clone::Clone::clone(&self.inner),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__SizeSetter__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                w: ::core::clone::Clone::clone(&self.w),
+                inner: ::core::clone::Clone::clone(&self.inner),
+            },
         }
     }
 }
@@ -1175,13 +1370,23 @@ impl ::lithia::Views for self::lithia_types::__lithia_Pos__Label {
 }
 impl self::lithia_types::__lithia_Pos__LabelFields
 for self::lithia_types::__lithia_Pos__Label {}
+impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__Label {
+    type Target = self::lithia_types::__lithia_Pos__Label__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::__lithia_Pos__Label__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Label {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            upper: ::core::clone::Clone::clone(&self.upper),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__Label__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                upper: ::core::clone::Clone::clone(&self.upper),
+            },
         }
     }
 }
@@ -1233,24 +1438,28 @@ impl self::lithia_types::__lithia_Pos__Label {
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> self::lithia_types::__lithia_Pos__LabelAccessor {
         self::lithia_types::__lithia_Pos__LabelAccessor {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::__private::HandleViews::accessor_view(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__LabelAccessor__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::lithia::__private::HandleViews::accessor_view(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
                 ),
-            ),
-            upper: ::lithia::__private::HandleViews::accessor_view(&self.upper),
+                upper: ::lithia::__private::HandleViews::accessor_view(&self.upper),
+            },
         }
     }
     /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
     pub fn setter(&self) -> self::lithia_types::__lithia_Pos__LabelSetter {
         self::lithia_types::__lithia_Pos__LabelSetter {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::__private::HandleViews::setter_view(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__LabelSetter__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::lithia::__private::HandleViews::setter_view(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
                 ),
-            ),
-            upper: ::lithia::__private::HandleViews::setter_view(&self.upper),
+                upper: ::lithia::__private::HandleViews::setter_view(&self.upper),
+            },
         }
     }
 }
@@ -1343,13 +1552,23 @@ impl ::lithia::Views for self::lithia_types::__lithia_Pos__LabelAccessor {
 }
 impl self::lithia_types::__lithia_Pos__LabelFields
 for self::lithia_types::__lithia_Pos__LabelAccessor {}
+impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__LabelAccessor {
+    type Target = self::lithia_types::__lithia_Pos__LabelAccessor__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::__lithia_Pos__LabelAccessor__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__LabelAccessor {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            upper: ::core::clone::Clone::clone(&self.upper),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__LabelAccessor__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                upper: ::core::clone::Clone::clone(&self.upper),
+            },
         }
     }
 }
@@ -1464,13 +1683,23 @@ impl ::lithia::Views for self::lithia_types::__lithia_Pos__LabelSetter {
 }
 impl self::lithia_types::__lithia_Pos__LabelFields
 for self::lithia_types::__lithia_Pos__LabelSetter {}
+impl ::core::ops::Deref for self::lithia_types::__lithia_Pos__LabelSetter {
+    type Target = self::lithia_types::__lithia_Pos__LabelSetter__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::__lithia_Pos__LabelSetter__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__LabelSetter {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            upper: ::core::clone::Clone::clone(&self.upper),
+            __lithia_nodes: self::lithia_types::__lithia_Pos__LabelSetter__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                upper: ::core::clone::Clone::clone(&self.upper),
+            },
         }
     }
 }
@@ -1538,16 +1767,26 @@ impl self::lithia_types::PosFields for self::lithia_types::Pos {
         &self.x
     }
 }
+impl ::core::ops::Deref for self::lithia_types::Pos {
+    type Target = self::lithia_types::Pos__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::Pos__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::Pos {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            x: ::core::clone::Clone::clone(&self.x),
-            y: ::core::clone::Clone::clone(&self.y),
-            size: ::core::clone::Clone::clone(&self.size),
-            label: ::core::clone::Clone::clone(&self.label),
+            __lithia_nodes: self::lithia_types::Pos__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                x: ::core::clone::Clone::clone(&self.x),
+                y: ::core::clone::Clone::clone(&self.y),
+                size: ::core::clone::Clone::clone(&self.size),
+                label: ::core::clone::Clone::clone(&self.label),
+            },
         }
     }
 }
@@ -1593,30 +1832,34 @@ impl self::lithia_types::Pos {
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> self::lithia_types::PosAccessor {
         self::lithia_types::PosAccessor {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::__private::HandleViews::accessor_view(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
+            __lithia_nodes: self::lithia_types::PosAccessor__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::lithia::__private::HandleViews::accessor_view(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
                 ),
-            ),
-            x: ::lithia::__private::HandleViews::accessor_view(&self.x),
-            y: ::lithia::__private::HandleViews::accessor_view(&self.y),
-            size: ::lithia::__private::HandleViews::accessor_view(&self.size),
-            label: ::lithia::__private::HandleViews::accessor_view(&self.label),
+                x: ::lithia::__private::HandleViews::accessor_view(&self.x),
+                y: ::lithia::__private::HandleViews::accessor_view(&self.y),
+                size: ::lithia::__private::HandleViews::accessor_view(&self.size),
+                label: ::lithia::__private::HandleViews::accessor_view(&self.label),
+            },
         }
     }
     /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
     pub fn setter(&self) -> self::lithia_types::PosSetter {
         self::lithia_types::PosSetter {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::__private::HandleViews::setter_view(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
+            __lithia_nodes: self::lithia_types::PosSetter__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::lithia::__private::HandleViews::setter_view(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
                 ),
-            ),
-            x: ::lithia::__private::HandleViews::setter_view(&self.x),
-            y: ::lithia::__private::HandleViews::setter_view(&self.y),
-            size: ::lithia::__private::HandleViews::setter_view(&self.size),
-            label: ::lithia::__private::HandleViews::setter_view(&self.label),
+                x: ::lithia::__private::HandleViews::setter_view(&self.x),
+                y: ::lithia::__private::HandleViews::setter_view(&self.y),
+                size: ::lithia::__private::HandleViews::setter_view(&self.size),
+                label: ::lithia::__private::HandleViews::setter_view(&self.label),
+            },
         }
     }
 }
@@ -1732,16 +1975,26 @@ impl self::lithia_types::PosFields for self::lithia_types::PosAccessor {
         &self.x
     }
 }
+impl ::core::ops::Deref for self::lithia_types::PosAccessor {
+    type Target = self::lithia_types::PosAccessor__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::PosAccessor__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::PosAccessor {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            x: ::core::clone::Clone::clone(&self.x),
-            y: ::core::clone::Clone::clone(&self.y),
-            size: ::core::clone::Clone::clone(&self.size),
-            label: ::core::clone::Clone::clone(&self.label),
+            __lithia_nodes: self::lithia_types::PosAccessor__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                x: ::core::clone::Clone::clone(&self.x),
+                y: ::core::clone::Clone::clone(&self.y),
+                size: ::core::clone::Clone::clone(&self.size),
+                label: ::core::clone::Clone::clone(&self.label),
+            },
         }
     }
 }
@@ -1861,16 +2114,26 @@ impl self::lithia_types::PosFields for self::lithia_types::PosSetter {
         &self.x
     }
 }
+impl ::core::ops::Deref for self::lithia_types::PosSetter {
+    type Target = self::lithia_types::PosSetter__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::PosSetter__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::PosSetter {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            x: ::core::clone::Clone::clone(&self.x),
-            y: ::core::clone::Clone::clone(&self.y),
-            size: ::core::clone::Clone::clone(&self.size),
-            label: ::core::clone::Clone::clone(&self.label),
+            __lithia_nodes: self::lithia_types::PosSetter__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                x: ::core::clone::Clone::clone(&self.x),
+                y: ::core::clone::Clone::clone(&self.y),
+                size: ::core::clone::Clone::clone(&self.size),
+                label: ::core::clone::Clone::clone(&self.label),
+            },
         }
     }
 }
@@ -1969,13 +2232,23 @@ impl self::lithia_types::TillFields for self::lithia_types::Till {
         &self.coins
     }
 }
+impl ::core::ops::Deref for self::lithia_types::Till {
+    type Target = self::lithia_types::Till__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::Till__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::Till {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            coins: ::core::clone::Clone::clone(&self.coins),
+            __lithia_nodes: self::lithia_types::Till__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                coins: ::core::clone::Clone::clone(&self.coins),
+            },
         }
     }
 }
@@ -2027,24 +2300,28 @@ impl self::lithia_types::Till {
     #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
     pub fn accessor(&self) -> self::lithia_types::TillAccessor {
         self::lithia_types::TillAccessor {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::__private::HandleViews::accessor_view(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
+            __lithia_nodes: self::lithia_types::TillAccessor__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::lithia::__private::HandleViews::accessor_view(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
                 ),
-            ),
-            coins: ::lithia::__private::HandleViews::accessor_view(&self.coins),
+                coins: ::lithia::__private::HandleViews::accessor_view(&self.coins),
+            },
         }
     }
     /// The sub-graph set-only: each source node as its `Setter`, any other an `Unsettable`.
     #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
     pub fn setter(&self) -> self::lithia_types::TillSetter {
         self::lithia_types::TillSetter {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::lithia::__private::HandleViews::setter_view(
-                    ::lithia::NodeOf::__lithia_inner(&self.node),
+            __lithia_nodes: self::lithia_types::TillSetter__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::lithia::__private::HandleViews::setter_view(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
                 ),
-            ),
-            coins: ::lithia::__private::HandleViews::setter_view(&self.coins),
+                coins: ::lithia::__private::HandleViews::setter_view(&self.coins),
+            },
         }
     }
 }
@@ -2148,13 +2425,23 @@ impl self::lithia_types::TillFields for self::lithia_types::TillAccessor {
         &self.coins
     }
 }
+impl ::core::ops::Deref for self::lithia_types::TillAccessor {
+    type Target = self::lithia_types::TillAccessor__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::TillAccessor__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::TillAccessor {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            coins: ::core::clone::Clone::clone(&self.coins),
+            __lithia_nodes: self::lithia_types::TillAccessor__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                coins: ::core::clone::Clone::clone(&self.coins),
+            },
         }
     }
 }
@@ -2279,13 +2566,23 @@ impl self::lithia_types::TillFields for self::lithia_types::TillSetter {
         &self.coins
     }
 }
+impl ::core::ops::Deref for self::lithia_types::TillSetter {
+    type Target = self::lithia_types::TillSetter__lithia_Nodes;
+    fn deref(&self) -> &self::lithia_types::TillSetter__lithia_Nodes {
+        &self.__lithia_nodes
+    }
+}
 impl ::core::clone::Clone for self::lithia_types::TillSetter {
     fn clone(&self) -> Self {
         Self {
-            node: ::lithia::NodeOf::__lithia_new(
-                ::core::clone::Clone::clone(::lithia::NodeOf::__lithia_inner(&self.node)),
-            ),
-            coins: ::core::clone::Clone::clone(&self.coins),
+            __lithia_nodes: self::lithia_types::TillSetter__lithia_Nodes {
+                node: ::lithia::NodeOf::__lithia_new(
+                    ::core::clone::Clone::clone(
+                        ::lithia::NodeOf::__lithia_inner(&self.node),
+                    ),
+                ),
+                coins: ::core::clone::Clone::clone(&self.coins),
+            },
         }
     }
 }

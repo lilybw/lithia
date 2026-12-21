@@ -106,13 +106,15 @@ fn subtles_of(fields: &[Field<'_>], this: &TokenStream, cfgs: &TokenStream) -> T
     }
 }
 
-/// The impls of a named type's `view`, `path` naming each view's struct: its link to the others, its `view_trait`,
-/// and for a view of handles the operations of its host-node's handle (spec §4.3).
+/// The impls of a named type's `view`, `path` naming each view's struct and `nodes_path` the struct of nodes a view
+/// of handles derefs to: its link to the others, its `view_trait`, and for a view of handles the operations of its
+/// host-node's handle (spec §4.3).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn impls_of(
     layout: &Layout,
     view: ViewKind,
     path: &dyn Fn(ViewKind) -> TokenStream,
+    nodes_path: &dyn Fn(ViewKind) -> TokenStream,
     view_trait: &TokenStream,
     shown: &str,
     node_path: &str,
@@ -130,6 +132,8 @@ pub(super) fn impls_of(
         view,
         host,
         handle: held(&layout.host, view, &value.to_token_stream()),
+        nodes: nodes_path(view),
+        nodes_of: (nodes_path(ViewKind::Accessor), nodes_path(ViewKind::Setter)),
         // Each view of handles holds its host-node as `node`, by the handle it holds the host-node by, which tells
         // what its `node` offers: the set-only view's sets and names it, as a sub-graph's `setter()` view's does
         // (spec §3.3).
@@ -154,8 +158,10 @@ pub(super) fn impls_of(
         handles.id(),
         handles.view_impl(&path(ViewKind::Accessor), &path(ViewKind::Setter)),
     );
+    let deref: TokenStream = handles.deref();
     quote! {
         #shared
+        #deref
         #handle_impls
         #display
         #inherent
@@ -240,6 +246,10 @@ struct Handles<'a> {
     this: TokenStream,
     /// The handle it holds its host-node by, of the host-node's value.
     handle: TokenStream,
+    /// The struct of nodes it derefs to.
+    nodes: TokenStream,
+    /// The structs of nodes of the read-only and set-only views.
+    nodes_of: (TokenStream, TokenStream),
     /// That handle, reached from `self`.
     host_ref: TokenStream,
     /// The host-node's own type.
@@ -252,17 +262,35 @@ struct Handles<'a> {
 }
 
 impl Handles<'_> {
+    /// `Deref` to the struct of its nodes, which is how its `node` and sub-nodes are read, and never assigned
+    /// (spec §4.3).
+    fn deref(&self) -> TokenStream {
+        let Handles { this, nodes, cfgs, .. }: &Handles<'_> = self;
+        quote! {
+            #cfgs
+            impl ::core::ops::Deref for #this {
+                type Target = #nodes;
+
+                fn deref(&self) -> &#nodes {
+                    &self.__lithia_nodes
+                }
+            }
+        }
+    }
+
     /// `Clone` and `Debug`, which a view of handles is as every handle is (spec §4.3).
     fn clone_and_debug(&self) -> TokenStream {
         let lithia: TokenStream = crate::krate::lithia();
-        let Handles { this, host_ref, names, shown, cfgs, .. }: &Handles<'_> = self;
+        let Handles { this, nodes, host_ref, names, shown, cfgs, .. }: &Handles<'_> = self;
         quote! {
             #cfgs
             impl ::core::clone::Clone for #this {
                 fn clone(&self) -> Self {
                     Self {
-                        node: #lithia::NodeOf::__lithia_new(::core::clone::Clone::clone(#host_ref)),
-                        #(#names: ::core::clone::Clone::clone(&self.#names),)*
+                        __lithia_nodes: #nodes {
+                            node: #lithia::NodeOf::__lithia_new(::core::clone::Clone::clone(#host_ref)),
+                            #(#names: ::core::clone::Clone::clone(&self.#names),)*
+                        },
                     }
                 }
             }
@@ -363,7 +391,7 @@ impl Handles<'_> {
     /// The type's own view's `accessor()` and `setter()`, the other two views of handles (spec §3.3).
     fn views(&self, accessor: &TokenStream, setter: &TokenStream) -> TokenStream {
         let lithia: TokenStream = crate::krate::lithia();
-        let Handles { view, host_ref, names, .. }: &Handles<'_> = self;
+        let Handles { view, host_ref, names, nodes_of: (accessor_nodes, setter_nodes), .. }: &Handles<'_> = self;
         if *view != ViewKind::Own {
             return TokenStream::new();
         }
@@ -372,8 +400,10 @@ impl Handles<'_> {
             #[must_use = "an accessor dropped at once anchors and lets go of its nodes for nothing"]
             pub fn accessor(&self) -> #accessor {
                 #accessor {
-                    node: #lithia::NodeOf::__lithia_new(#lithia::__private::HandleViews::accessor_view(#host_ref)),
-                    #(#names: #lithia::__private::HandleViews::accessor_view(&self.#names),)*
+                    __lithia_nodes: #accessor_nodes {
+                        node: #lithia::NodeOf::__lithia_new(#lithia::__private::HandleViews::accessor_view(#host_ref)),
+                        #(#names: #lithia::__private::HandleViews::accessor_view(&self.#names),)*
+                    },
                 }
             }
 
@@ -381,8 +411,10 @@ impl Handles<'_> {
             #[must_use = "a setter dropped at once anchors and lets go of its nodes for nothing"]
             pub fn setter(&self) -> #setter {
                 #setter {
-                    node: #lithia::NodeOf::__lithia_new(#lithia::__private::HandleViews::setter_view(#host_ref)),
-                    #(#names: #lithia::__private::HandleViews::setter_view(&self.#names),)*
+                    __lithia_nodes: #setter_nodes {
+                        node: #lithia::NodeOf::__lithia_new(#lithia::__private::HandleViews::setter_view(#host_ref)),
+                        #(#names: #lithia::__private::HandleViews::setter_view(&self.#names),)*
+                    },
                 }
             }
         }

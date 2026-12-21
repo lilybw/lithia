@@ -14,7 +14,8 @@ use syn::{Ident, Type, Visibility};
 use lithia_ecosystem::ViewKind;
 use lithia_parsing::layout::{Layout, Role, Sub};
 use lithia_parsing::names::{
-    TRAIT_SUFFIX, TYPES_MODULE, VIEWS, hidden_name, module_name, nested_name, suffixed, type_ident, view_name,
+    NODES_SUFFIX, TRAIT_SUFFIX, TYPES_MODULE, VIEWS, hidden_name, module_name, nested_name, suffixed, type_ident,
+    view_name,
 };
 use lithia_parsing::site::{Handle, Inferred, Site};
 
@@ -294,6 +295,12 @@ pub(super) fn define(
                     let (hidden, named): (Ident, Ident) = (suffixed(&inner_ident, suffix), suffixed(&nested, suffix));
                     reexports.push(quote!(#[doc(inline)] #inner_vis use #up::#hidden as #named;));
                 }
+                // The structs of nodes its views of handles deref to, which its `node!` fills by these names.
+                for view in [ViewKind::Own, ViewKind::Accessor, ViewKind::Setter] {
+                    let hidden: Ident = suffixed(&suffixed(&inner_ident, view.suffix()), NODES_SUFFIX);
+                    let named: Ident = suffixed(&suffixed(&nested, view.suffix()), NODES_SUFFIX);
+                    reexports.push(quote!(#[doc(hidden)] #inner_vis use #up::#hidden as #named;));
+                }
                 reexports.push(inner_module);
                 (Held::Nested(inner_ident.clone()), Held::Nested(inner_ident))
             }
@@ -363,6 +370,24 @@ pub(super) fn define(
             })
             .collect();
         let carried: &TokenStream = attributes.on(view);
+        if view == ViewKind::Dto {
+            items.extend(quote! {
+                #[doc = #doc]
+                #cfgs
+                #hidden_attrs
+                #[allow(dead_code)]
+                #carried
+                #vis struct #view_ident {
+                    #(#view_fields)*
+                }
+            });
+            continue;
+        }
+        // A view of handles holds its nodes in a hidden struct it derefs to, which only `node!` and lithia fill:
+        // its fields are read, never assigned, so no struct literal or assignment parts a sub-node from its host
+        // (spec §4.3).
+        let nodes: Ident = suffixed(&view_ident, NODES_SUFFIX);
+        let nodes_doc: String = format!("The nodes `{name}{}` holds, which it derefs to.", view.suffix());
         items.extend(quote! {
             #[doc = #doc]
             #cfgs
@@ -370,6 +395,15 @@ pub(super) fn define(
             #[allow(dead_code)]
             #carried
             #vis struct #view_ident {
+                #[doc(hidden)]
+                pub(super) __lithia_nodes: #nodes,
+            }
+
+            #[doc = #nodes_doc]
+            #cfgs
+            #[doc(hidden)]
+            #[allow(dead_code, non_camel_case_types)]
+            #vis struct #nodes {
                 #host
                 #(#view_fields)*
             }
@@ -380,10 +414,14 @@ pub(super) fn define(
         let view_ident: Ident = suffixed(ident, view.suffix());
         quote!(#types #view_ident)
     };
+    let nodes_path = |view: ViewKind| -> TokenStream {
+        let nodes: Ident = suffixed(&suffixed(ident, view.suffix()), NODES_SUFFIX);
+        quote!(#types #nodes)
+    };
     let trait_ident: Ident = suffixed(ident, TRAIT_SUFFIX);
     let view_trait: TokenStream = quote!(#types #trait_ident);
     for view in VIEWS {
-        impls.extend(impls_of(layout, view, &path, &view_trait, shown, node_path, &fields, context));
+        impls.extend(impls_of(layout, view, &path, &nodes_path, &view_trait, shown, node_path, &fields, context));
     }
     if reexports.is_empty() {
         return TokenStream::new();

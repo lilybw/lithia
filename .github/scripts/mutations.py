@@ -1110,10 +1110,12 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N78", "A named type's set-only view given its own `set` beside its `node`, so a getter `set` of its trait is hidden",
         "crates/macro/src/types/impls.rs",
-        "        let Handles { view, host_ref, names, .. }: &Handles<'_> = self;\n        if *view != ViewKind::Own {\n",
-        "        let Handles { view, host, host_ref, value, names, .. }: &Handles<'_> = self;\n"
+        "        let Handles { view, host_ref, names, nodes_of: (accessor_nodes, setter_nodes), .. }: &Handles<'_> = self;\n"
+        "        if *view != ViewKind::Own {\n",
+        "        let Handles { view, host, host_ref, value, names, nodes_of: (accessor_nodes, setter_nodes), .. }: "
+        "&Handles<'_> = self;\n"
         "        if *view == ViewKind::Setter && host.writes() {\n"
-        "            return quote!(pub fn set(&self, value: #value) { ::lithia::Writable::set(#host_ref, value); });\n"
+        "            return quote!(pub fn set(&self, value: #value) { #lithia::Writable::set(#host_ref, value); });\n"
         "        }\n"
         "        if *view != ViewKind::Own {\n",
         "compile", "compile_errors",
@@ -1485,6 +1487,16 @@ MUTATIONS: list[Mutation] = [
         "        (ViewKind::Own, Role::Derived) => quote!(#lithia::DerivedNode<#value>),\n",
         "        (ViewKind::Own | ViewKind::Accessor, Role::Derived) => quote!(#lithia::DerivedNode<#value>),\n",
         "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
+    ),
+    Mutation(
+        "N98", "A named type's views of handles deref to their nodes mutably, so an assignment or swap parts a sub-node "
+        "from its host", "crates/macro/src/types/impls.rs",
+        "                fn deref(&self) -> &#nodes {\n                    &self.__lithia_nodes\n                }\n            }\n",
+        "                fn deref(&self) -> &#nodes {\n                    &self.__lithia_nodes\n                }\n            }\n"
+        "            impl ::core::ops::DerefMut for #this {\n"
+        "                fn deref_mut(&mut self) -> &mut #nodes {\n                    &mut self.__lithia_nodes\n"
+        "                }\n            }\n",
+        "compile", "compile_errors",
     ),
     Mutation(
         "T8", "A test's timer thread sleeping out its whole limit, one sleeping thread kept per test that ended",

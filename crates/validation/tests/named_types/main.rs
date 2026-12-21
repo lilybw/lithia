@@ -125,7 +125,7 @@ async fn the_values_view_holds_each_pub_sub_nodes_value() {
     ];
     let handles: [TypeId; 4] = [
         TypeId::of::<DerivedNode<u64>>(),
-        TypeId::of::<DerivedNode<u64>>(),
+        TypeId::of::<Accessor<u64>>(),
         TypeId::of::<Unsettable<u64>>(),
         TypeId::of::<u64>(),
     ];
@@ -293,7 +293,7 @@ async fn a_named_type_tells_its_name_node_path_and_sub_nodes() {
     let size: shapes::rect::Size = board::size();
     lithia::flush().await;
     assert_eq!(*size.h.get(), 4);
-    let read: shapes::rect::SizeAccessor = rect.accessor().size;
+    let read: shapes::rect::SizeAccessor = rect.accessor().size.clone();
     assert_eq!(*read.w.get(), 3);
 
     let n: SourceNode<u32> = node!(2);
@@ -496,7 +496,7 @@ async fn a_crate_built_on_lithia_reads_writes_and_subscribes_through_the_hidden_
     assert_eq!(hook::listed(&spot), shown(&own));
     let read: [(&str, lithia::__private::SubtleRole, &'static str); 5] = [
         ("x", S, "accessor"),
-        ("doubled", D, "derived"),
+        ("doubled", D, "accessor"),
         ("size.w", S, "accessor"),
         ("size.h", S, "accessor"),
         ("seen", A, "accessor"),
@@ -602,7 +602,7 @@ async fn types_nested_three_deep_are_written_by_their_paths() {
     let view: runtime::OuterAccessor = outer.accessor();
     let inner: &runtime::outer::mid::InnerAccessor = &view.mid.inner;
     assert_eq!(*inner.c.get(), 3);
-    let set: runtime::outer::mid::InnerSetter = outer.setter().mid.inner;
+    let set: runtime::outer::mid::InnerSetter = outer.setter().mid.inner.clone();
     set.c.set(7);
     lithia::flush().await;
     assert_eq!(deepest(&outer.mid.inner), 8);

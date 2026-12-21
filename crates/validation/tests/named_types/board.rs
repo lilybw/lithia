@@ -32,7 +32,7 @@ pub fn size() -> crate::shapes::rect::Size {
     let rect: Rect = rect();
     let w: &SourceNode<u32> = &rect.size.w;
     assert_eq!(*w.get(), 3);
-    rect.size
+    rect.size.clone()
 }
 
 /// A named leaf's read-only view, `leaves::BarAccessor`, from another module.

@@ -21,6 +21,10 @@ pub const VIEWS: [ViewKind; 4] = [ViewKind::Own, ViewKind::Accessor, ViewKind::S
 /// The name of a named sub-graph's trait after its type's, `PosFields` (spec §4.3).
 pub const TRAIT_SUFFIX: &str = "Fields";
 
+/// The name of the hidden struct a named type's view of handles holds its nodes in, `Pos__lithia_Nodes` after
+/// `Pos`, which the view derefs to (spec §4.3).
+pub const NODES_SUFFIX: &str = "__lithia_Nodes";
+
 /// The name of the struct of the named type `ty` in `view`: `Pos`, `PosAccessor`, `PosSetter` or `PosDto`.
 pub fn view_name(ty: &str, view: ViewKind) -> String {
     format!("{ty}{}", view.suffix())
