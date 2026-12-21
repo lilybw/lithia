@@ -458,7 +458,7 @@ impl Header {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(lithia_loom)))]
 mod tests {
     use super::*;
     use crate::api::handle::SourceNode;

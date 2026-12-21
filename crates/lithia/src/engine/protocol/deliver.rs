@@ -405,7 +405,7 @@ fn deliver_for_run(run: &Arc<RunControl>, batch: Batch) -> Epochs {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(lithia_loom)))]
 mod tests {
     use super::*;
     use crate::engine::fixtures::source;
