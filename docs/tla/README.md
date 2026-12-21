@@ -134,6 +134,20 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   value: the models' telling delivery is a superset of it. `Tell` then never raises the plan of a source's write, which the engine's
   delivery never raises after framing. Derived nodes' releases are not filtered. Off in every model
   but the `MCSubNodesReach…` ones.
+- the told state (constants `ToldState` and `ReadsTold`, spec 3.4, 7.6, 9.2; `graph/told.rs`): `told[n]`
+  is the state each node's readers and children were last told, by the kind its phase decides
+  (`KindOf`): failed, a ghost under `disposed: FAIL`, or neither. With `ToldState` a node tells its state
+  where the engine calls `Header::tell`: an entry settling with a release (`Settle`), a run start that
+  closes its records and a retired ghost (`close_served`), every poll's end (`T_Snap`), a first poll
+  ending its run in one section (`T_End`), a run ending with no successor (`Fin`; at a shutdown, the
+  failure it records first) and a node a shutdown gives up (`T_Abandon`). With `ReadsTold` resilience
+  reads its parents' told state, as `parent_failures` does, instead of their live one (`FailedSeen`), so
+  a run's failure counts for its children only once a tell has passed it on. A shown `Pending` is left
+  out, as no step reads it, and so is the error's identity: a node failing anew from `Failed` tells only
+  its error, which the loom models check (`crates/test/tests/loom/told.rs`). A write to an async source
+  block clears its failure, which the spec does not model: `ASSUME` keeps blocks from failing where
+  `ToldState` is on. Both constants are `FALSE` in every model but the `MCTold…` ones whose names follow
+  the state they tell (`MCToldFail`, `MCToldRecover`, `MCToldDispose`, `MCToldShutdown`).
 
 The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
 `Landing` is off in every model but `MCLanding`: under `ReadsStamped` the step that lands a value
@@ -214,6 +228,8 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
 | `DeferAfterChanges` | A deferred function fires only once every node its batch's writes reached, as `AbsorbedReleased` counts them, has released a run started after the change. |
 | `DefersRan` | When the scope's count is zero, every deferred function has run and delivered its writes. |
+| `ToldAtRest` | With `ToldState`, in a quiet state every node's readers and children were told the state it holds: every change of a node's state is told before its work ends. |
+| `CausesTold` | With `ToldState`, an action property: a step that fails a node through its parents finds them told failing, enough for its resilience to give way, as their readers see them (9.2). |
 | `Terminates` | Under weak fairness, every behaviour reaches a state with no work left. Checked as `Progress` and `Acyclic` together, which imply it. |
 | `Progress` | Every state is quiet or has a step some process's weak fairness forces (`ENABLED <<ProcNext(p)>>_vars`; `Tell` is not fair, so it does not count). |
 | `Acyclic` | Under `Unfair`, the spec without fairness, no behaviour changes the state forever: the state graph has no cycle. With `Progress`, a fair behaviour ends, in a quiet state. |
@@ -287,6 +303,10 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCOutputsFeed` | A feed with two outputs, created from outside, and a reader of each, under a write to one output: the block keeps running and emitting, and each write or item reruns only the readers of what it names. | 613 346 |
 | `MCOutputsWhole` | A derived node with two outputs over a source, and a reader of both, under two racing writes: each run's emits publish as one item, a superseded run's are discarded, and a reader's run that may have read part of an item is never its last. | 45 073 |
 | `MCOutputsFail` | A derived node with two outputs that may panic and is disposed of under `disposed: FAIL`, and a reader under `resilience: NONE` of the output its runs may never emit, under a write: the reader fails with the node. | 2 352 |
+| `MCToldFail` | `MCCutFail` with `ToldState` and `ReadsTold`: a failure, a failure through parents and a recovery without a run are each told, and the child and grandchild fail on what was told. | 4 177 |
+| `MCToldRecover` | `MCRecover` with both: an async node's failure in a later poll is told as the poll ends, before the child epochs that carry it. | 117 357 |
+| `MCToldDispose` | `MCDispose` with both: a ghost under `disposed: FAIL` is told as it is retired, and its child fails only then. | 46 860 |
+| `MCToldShutdown` | `MCShutdown` with both: a run a shutdown drops tells its failure, and a node given up tells it as it is abandoned. | 398 |
 
 States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
 `CutOff` on and the steps of [Merged steps](#merged-steps) merged. The `MCCut…` models name the cut-off's cases, whose sources are
@@ -715,6 +735,48 @@ has a source's go. `MCToldApart` and `MCToldPlain` check the two with `Apart`. U
 Without `Apart` the rule undone fails nothing: both stamps then move together, so a reader of either takes the
 same change from a release whichever it reads.
 
+The told state (2026-12-21, spec 3.4, 7.6, 9.2) adds what each node last told (`told`), where the engine
+tells it, and resilience reading it (`ReadsTold`), as `parent_failures` has since rc.4; off, every earlier
+model explores the states it did. A run a shutdown drops tells its failure as it ends, a step before
+`T_Abandon` records it and opens the child epochs that carry it, so `FailUndelivered` takes that window
+in too when `ToldState` is on. The four `MCTold…` models pass; `MCToldShutdown` explores as many states as
+`MCShutdown`, its told state following from the rest, and is kept for the properties and the rule (S79) it
+checks. The loom models written beside them
+(`crates/test/tests/loom/told.rs`) found two engine bugs, both in how a told change reaches a child that
+read the state before it, and both fixed with a kept mutation:
+
+1. A write to an async source tells its state before its release, which carries the change it told. A run
+   of the source ending on another thread, with nothing left to release, could tell the write's change
+   first: the delivery then found it told already, and its release carried the value's stamp alone, so a
+   child whose run started between the two read the old state and took nothing from the release. The
+   delivery now carries the newest told stamp, and a tell stays busy until its stamp is set, so a tell
+   that finds the state told already finds the stamp too. Loom model
+   `a_block_failing_while_written_ends_told_as_it_holds`, kept mutations W24 and P27 (with
+   `a_tell_that_finds_the_state_told_already_sees_its_stamp`).
+2. An async source's run start entered `Pending` under its node's scheduling lock alone, so a write that
+   stopped the block could land between its check of the write count and that step: the write's
+   success cleared a `Pending` that the start then set again, and the stopped run's end told `Ready`
+   with nothing left to release, to no child. The start is now decided under the node's write lock too,
+   as a panicking run's failure is. Same loom model, kept mutation W25.
+
+The model does not represent either: it leaves out `Pending` and the told stamps a tell carries, which
+`Tells` models apart. Undoing each rule:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| An entry settling with a release tells its node's state | `ToldAtRest` | `MCToldFail` | 3 550; 8 s |
+| A run's poll tells its node's state as it ends (after_poll) | `ResilienceConsistent` | `MCToldRecover` | 3 954; 10 s |
+| A first poll ending its run in one section tells its node's state (end_first_poll) | `ToldAtRest` | `MCToldFail` | 4 209; 10 s |
+| A retired ghost tells its state (retire's close_served) | `ToldAtRest` | `MCToldDispose` | 57 380; 39 s |
+| A node a shutdown gives up tells its failure (abandon) | `ToldAtRest` | `MCToldShutdown` | 52; 2 s |
+| Resilience reads its parents' told state | `CausesTold` | `MCToldDispose` | 198; 2 s |
+
+Two tells fail nothing when undone, on any of the four models: a run start's that closes its records,
+since the failure that fails the start reaches the node again as a release whose settle tells it, and a
+run end's with no successor, since its last poll told the same state and, at a shutdown, abandon tells
+the failure before its child epochs reach the children. Each still carries its told stamp to the
+releases it makes, which `Tells` models; `tla_mutations.py` keeps both as rows not caught (S77, S81).
+
 ## Lifetimes
 
 ### What it models
@@ -987,7 +1049,7 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S73 but S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 77 of the 97 models have at least one),
+(S1–S81 but S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 81 of the 101 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the

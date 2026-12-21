@@ -18,7 +18,7 @@ IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersed
 it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
-table, S71 the self-reflow table, S72 the seed-hold table, S73 the told-apart table, L21-L22 the
+table, S71 the self-reflow table, S72 the seed-hold table, S73 the told-apart table, S74-S81 the told-state table, L21-L22 the
 TrustStarts table, L23-L31 the counted-support table (no L24 or L25: the fall's help they undid is gone)
 and L32-L35 the cascade mark's.
 """
@@ -541,6 +541,52 @@ MUTATIONS: list[SpecMutation] = [
         r"THEN LET nw == Newest(q, EffReads(c, q)) IN",
         r"THEN LET nw == Newest(q, IF EffReads(c, q) \subseteq ToldStamps THEN ToldStamps ELSE EffReads(c, q)) IN",
         "MCToldApart", "SubNodesPrecise",
+    ),
+    # Scheduling: the told state (ToldState, ReadsTold; spec 3.4, 7.6, 9.2).
+    SpecMutation(
+        "S74", "An entry settling with a release tells its node's state", "Scheduling.tla",
+        r"s3 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN s2 ELSE [s2 EXCEPT !.tk = TellTk(n, s.fd, @)]",
+        r"s3 == s2",
+        "MCToldFail", "ToldAtRest",
+    ),
+    SpecMutation(
+        "S75", "A run's poll tells its node's state as it ends (after_poll)", "Scheduling.tla",
+        r"/\ told' = ToldNow(loc[p].n, failed[loc[p].n])", r"/\ told' = told",
+        "MCToldRecover", "ResilienceConsistent",
+    ),
+    SpecMutation(
+        "S76", "A first poll ending its run in one section tells its node's state (end_first_poll)", "Scheduling.tla",
+        r"/\ told' = ToldNow(n, s.fd)", r"/\ told' = told",
+        "MCToldFail", "ToldAtRest",
+    ),
+    SpecMutation(
+        "S77", "A run start that closes its records tells its node's state (close_served)", "Scheduling.tla",
+        r"/\ told' = ToldNow(n, fails \/ failed[n])", r"/\ told' = told",
+        "MCToldDispose", "-",
+        caught=False, reason="redundant at this grain: the failure that fails the start reaches the node again as a release, "
+        "whose settle tells it; what the tell adds is the stamp its releases carry, which Tells models",
+    ),
+    SpecMutation(
+        "S78", "A retired ghost tells its state (retire's close_served)", "Scheduling.tla",
+        r"!.run = NoRun, !.tk = TellTk(n, s1.fd, @)]", r"!.run = NoRun]",
+        "MCToldDispose", "ToldAtRest",
+    ),
+    SpecMutation(
+        "S79", "A node a shutdown gives up tells its failure (abandon)", "Scheduling.tla",
+        r"!.fd = @ \/ n \notin ghost, !.tk = TellTk(n, s1.fd \/ n \notin ghost, @)]", r"!.fd = @ \/ n \notin ghost]",
+        "MCToldShutdown", "ToldAtRest",
+    ),
+    SpecMutation(
+        "S80", "Resilience reads its parents' told state", "Scheduling.tla",
+        r'FailedSeen(q) == IF ReadsTold THEN told[q] # "ready" ELSE FailedLive(q)', r"FailedSeen(q) == FailedLive(q)",
+        "MCToldDispose", "CausesTold",
+    ),
+    SpecMutation(
+        "S81", "A run ending with no successor tells its node's state (end_unsuperseded)", "Scheduling.tla",
+        r"/\ told' = ToldNow(n, s.fd \/ sh)", r"/\ told' = told",
+        "MCToldShutdown", "-",
+        caught=False, reason="redundant at this grain: the run's last poll told the same state, and at a shutdown abandon "
+        "tells the failure before its child epochs reach the children; the tell's own effect is the stamp its releases carry",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
