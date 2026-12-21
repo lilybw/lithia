@@ -1,17 +1,17 @@
 error: `no_equals` and `equals` exclude each other
- --> tests/compile_errors/options/equals_flags.rs:7:51
+ --> tests/compile_errors/options/equals_flags.rs:7:53
   |
-7 |     let _a: SourceNode<u32> = node!(0, no_equals, equals = lithia::eq);
-  |                                                   ^^^^^^
+7 |     let _a: SourceNode<u32> = node!(0, { no_equals, equals: lithia::eq });
+  |                                                     ^^^^^^
 
 error: `no_equals` takes no value
- --> tests/compile_errors/options/equals_flags.rs:8:40
+ --> tests/compile_errors/options/equals_flags.rs:8:42
   |
-8 |     let _b: SourceNode<u32> = node!(0, no_equals = true);
-  |                                        ^^^^^^^^^
+8 |     let _b: SourceNode<u32> = node!(0, { no_equals: true });
+  |                                          ^^^^^^^^^
 
-error: `equals` needs a value: `equals = …`
- --> tests/compile_errors/options/equals_flags.rs:9:40
+error: `equals` needs a value: `equals: …`
+ --> tests/compile_errors/options/equals_flags.rs:9:42
   |
-9 |     let _c: SourceNode<u32> = node!(0, equals);
-  |                                        ^^^^^^
+9 |     let _c: SourceNode<u32> = node!(0, { equals });
+  |                                          ^^^^^^

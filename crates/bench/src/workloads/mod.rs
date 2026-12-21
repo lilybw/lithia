@@ -10,7 +10,7 @@ pub mod graphs;
 pub mod lifetimes;
 #[cfg(feature = "outputs")]
 pub mod outputs;
-pub mod ports;
+pub mod sub_nodes;
 pub mod work;
 pub mod writes;
 
@@ -27,22 +27,29 @@ pub const LIBRARY: Library = Library {
     name: "lithia",
     package: "lithia-core",
     version: env!("LITHIA_BENCH_VERSION_LITHIA_CORE"),
-    api: "SourceNode and DerivedNode from node!; a store's fields and a cell's outputs are value ports (spec §7.6)",
+    api: "SourceNode and DerivedNode from node!; a store's fields and a cell's outputs are sub-nodes (spec §7.6)",
     how: "as #[lithia::main] runs it: a lithia scope in block_on on a multi-threaded tokio runtime with a worker per \
           logical core; flush() after each write, then every leaf is read",
 };
 
 /// Runs harness case `case` as `#[lithia::main]` runs a body, with `workers` worker threads if given.
 pub fn run(case: &'static Case, workers: Option<usize>) -> Stats {
-    lithia::__private::block_on_main(main_runtime(workers), harness_case(case))
+    as_main(workers, harness_case(case))
 }
 
 /// Runs one point of a harness series, `width` nodes and `rounds` of work, as [`run`] runs a case.
 pub fn point(series: &Series, width: u64, rounds: u64, workers: Option<usize>) -> Stats {
     match series.name {
-        "fields" => lithia::__private::block_on_main(main_runtime(workers), ports::fields_series(width)),
-        _ => lithia::__private::block_on_main(main_runtime(workers), work::parallel(width, rounds)),
+        "fields" => as_main(workers, sub_nodes::fields_series(width)),
+        _ => as_main(workers, work::parallel(width, rounds)),
     }
+}
+
+/// Blocks on `future` as a lithia task, as `#[lithia::main]` under `tokio::main` does.
+fn as_main<F: std::future::Future>(workers: Option<usize>, future: F) -> F::Output {
+    let runtime: tokio::runtime::Runtime =
+        main_runtime(workers).enable_all().build().expect("the benchmark's runtime starts");
+    runtime.block_on(async move { lithia::__private::entry(future).await })
 }
 
 async fn harness_case(case: &'static Case) -> Stats {
@@ -53,17 +60,22 @@ async fn harness_case(case: &'static Case) -> Stats {
         "tree" => graphs::tree_case(case).await,
         "avoidable" => graphs::avoidable(case).await,
         "create" => creation::create(case).await,
-        "store" => ports::store::<FIELDS>(case.name, case.expected, READERS).await,
-        "store-all" => ports::store_all::<FIELDS>(case).await,
-        "store-split" => ports::store_split::<FIELDS>(case).await,
-        "store-projections" => ports::store_projections::<FIELDS>(case).await,
-        "store-create" => ports::store_create::<FIELDS>(case).await,
-        "cell" => ports::cell::<FIELDS>(case).await,
+        "store" => sub_nodes::store::<FIELDS>(case.name, case.expected, READERS).await,
+        "store-all" => sub_nodes::store_all::<FIELDS>(case).await,
+        "store-split" => sub_nodes::store_split::<FIELDS>(case).await,
+        "store-projections" => sub_nodes::store_projections::<FIELDS>(case).await,
+        "store-create" => sub_nodes::store_create::<FIELDS>(case).await,
+        "cell" => sub_nodes::cell::<FIELDS>(case).await,
         #[cfg(feature = "outputs")]
         "store-outputs" => outputs::store_outputs(case).await,
         #[cfg(feature = "outputs")]
         "cell-outputs" => outputs::cell_outputs(case).await,
         "parallel" => work::parallel_case().await,
+        "write-loop" => lifetimes::write_loop(case).await,
+        "hub-drop" => lifetimes::hub_drop(case).await,
+        "rerun-children" => creation::rerun_children(case).await,
+        "create-writer" => lifetimes::create_writer(case).await,
+        "mesh-create" => lifetimes::mesh_create(case).await,
         other => unreachable!("no case {other}"),
     }
 }

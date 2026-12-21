@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! How lithia's shared state behaves as threads are added, for the 8–64 cores it targets (spec §15).
-//! Run on purpose: `cargo bench -p lithia-bench --bench scaling`; `LITHIA_BENCH_THREADS=1,8,64` picks counts,
-//! `LITHIA_BENCH_PIN=dense|spread` pins worker threads, `--cfg lithia_lock_stats` adds the sweep lock's figures,
-//! and `--features mimalloc` swaps the allocator.
+//! How lithia's shared state behaves as threads are added, for the 8–64 cores it targets (spec §15). Run on purpose:
+//! `cargo bench -p lithia-bench --bench scaling`; `--features mimalloc` swaps the allocator.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
@@ -12,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use lithia::SourceNode;
 use lithia_bench::measure::per;
-use lithia_bench::workloads::baselines::{self, NodeSized};
+use lithia_bench::workloads::baselines::{self, NodeBlocks};
 use lithia_bench::workloads::graphs::{Chain, FanIn, copies};
 use lithia_bench::workloads::lifetimes::{self, Drops};
 use lithia_bench::workloads::{self, Node, creation, lithia_task, write_and_flush, write_each};
@@ -34,33 +32,33 @@ struct Scaling {
 const BENCHES: &[Scaling] = &[
     Scaling {
         name: "last-handle",
-        reads: "Last-handle drops, one per thread at once (the sweep lock): per drop; flat is no contention",
+        reads: "Last-handle drops on supported nodes, one per thread at once (no lock): per drop; flat is no contention",
         measure: last_handle_drops,
     },
     Scaling {
-        name: "sweeps",
-        reads: "Each thread creates 2 000 effects support holds, then drops its hub at once: per creation / per drop, sweep and freeing, median (fastest–slowest)",
-        measure: sweeps,
+        name: "let-go",
+        reads: "Each thread creates 2 000 effects support holds, then drops its hub at once: per creation / per drop, letting go and freeing, median (fastest–slowest)",
+        measure: let_go,
     },
     Scaling {
-        name: "sweep-10",
-        reads: "Each thread drops a hub of 10 effects support holds, all at once: per sweep, median (fastest–slowest thread)",
-        measure: sweep_10,
+        name: "let-go-10",
+        reads: "Each thread drops a hub of 10 effects support holds, all at once: per drop, median (fastest–slowest thread)",
+        measure: let_go_10,
     },
     Scaling {
-        name: "sweep-100",
-        reads: "The same with 100 effects per hub: per sweep, median (fastest–slowest thread)",
-        measure: sweep_100,
+        name: "let-go-100",
+        reads: "The same with 100 effects per hub: per drop, median (fastest–slowest thread)",
+        measure: let_go_100,
     },
     Scaling {
-        name: "sweep-kept",
-        reads: "2 000 effects per hub, each also reading an anchored source, so the sweep lets go of none: per sweep",
-        measure: sweep_kept,
+        name: "let-go-kept",
+        reads: "2 000 effects per hub, each also reading an anchored source, so the drop lets go of none: per drop",
+        measure: let_go_kept,
     },
     Scaling {
-        name: "sweep-turns",
-        reads: "2 000 effects per hub, the hubs dropped one at a time, so with that many graphs alive: per sweep",
-        measure: sweep_turns,
+        name: "let-go-turns",
+        reads: "2 000 effects per hub, the hubs dropped one at a time, so with that many graphs alive: per drop",
+        measure: let_go_turns,
     },
     Scaling {
         name: "churn",
@@ -73,14 +71,39 @@ const BENCHES: &[Scaling] = &[
         measure: create_source,
     },
     Scaling {
+        name: "create-source-warm",
+        reads: "The same, timing a second round on the heap the first freed: per creation / per free",
+        measure: create_source_warm,
+    },
+    Scaling {
+        name: "create-source-small",
+        reads: "Rounds of 100 plain source nodes, which fit in L2, after one untimed: per creation / per free",
+        measure: create_source_small,
+    },
+    Scaling {
         name: "create-shared",
         reads: "Each thread creates 2 000 effects on one hub all threads share: per creation, median (fastest–slowest)",
         measure: create_shared,
     },
     Scaling {
         name: "alloc",
-        reads: "No lithia: each thread allocates 2 000 node-sized boxes, then frees them: per allocation / per free",
+        reads: "No lithia: each thread allocates and writes 2 000 nodes' blocks, of a plain source's sizes, then frees them unread: per node",
         measure: alloc,
+    },
+    Scaling {
+        name: "alloc-touch",
+        reads: "No lithia: the same, reading every cache line of a block before freeing it, as freeing a node does: per node",
+        measure: alloc_touch,
+    },
+    Scaling {
+        name: "alloc-warm",
+        reads: "No lithia: alloc-touch, timing a second round on the heap the first freed: per node",
+        measure: alloc_warm,
+    },
+    Scaling {
+        name: "alloc-small",
+        reads: "No lithia: alloc-touch in rounds of 100 nodes' blocks, which fit in L2, after one untimed: per node",
+        measure: alloc_small,
     },
     Scaling {
         name: "counter",
@@ -135,7 +158,7 @@ fn runtime(threads: usize) -> tokio::runtime::Runtime {
     builder.build().unwrap()
 }
 
-/// The logical CPUs to pin workers to, in order: `LITHIA_BENCH_PIN=dense` takes them as numbered,
+/// The logical CPUs to pin worker threads to, in order: `LITHIA_BENCH_PIN=dense` takes them as numbered,
 /// `spread` every other one first, which on most machines is one per physical core first.
 fn pin_order() -> Option<Vec<core_affinity::CoreId>> {
     let mode: String = std::env::var("LITHIA_BENCH_PIN").ok()?;
@@ -160,7 +183,7 @@ fn spread(mut each: Vec<Duration>, count: u64) -> String {
     format!("{} ({}–{})", per(median, count), per(each[0], count), per(each[each.len() - 1], count))
 }
 
-/// `LITHIA_BENCH_THREADS`, or the powers of two up to this machine's parallelism and that count itself.
+/// `LITHIA_BENCH_THREADS`, as `1,8,64`, or the powers of two up to this machine's parallelism and that count itself.
 fn thread_counts() -> Vec<usize> {
     if let Ok(list) = std::env::var("LITHIA_BENCH_THREADS") {
         let counts: Vec<usize> =
@@ -190,26 +213,26 @@ fn hubs(threads: usize, watchers: u64, kept: bool, drops: Drops) -> (Vec<Duratio
 }
 
 /// Each of `threads` tasks creates effects support holds on a hub of its own, then all drop their hubs.
-fn sweeps(threads: usize) -> String {
+fn let_go(threads: usize) -> String {
     const WATCHERS: u64 = 2_000;
-    let (create, sweep): (Vec<Duration>, Vec<Duration>) = hubs(threads, WATCHERS, false, Drops::Together);
+    let (create, dropped): (Vec<Duration>, Vec<Duration>) = hubs(threads, WATCHERS, false, Drops::Together);
     let mean: Duration = create.iter().sum::<Duration>() / create.len().max(1) as u32;
-    format!("{} / {}", per(mean, WATCHERS), spread(sweep, 1))
+    format!("{} / {}", per(mean, WATCHERS), spread(dropped, 1))
 }
 
-fn sweep_10(threads: usize) -> String {
+fn let_go_10(threads: usize) -> String {
     spread(hubs(threads, 10, false, Drops::Together).1, 1)
 }
 
-fn sweep_100(threads: usize) -> String {
+fn let_go_100(threads: usize) -> String {
     spread(hubs(threads, 100, false, Drops::Together).1, 1)
 }
 
-fn sweep_kept(threads: usize) -> String {
+fn let_go_kept(threads: usize) -> String {
     spread(hubs(threads, 2_000, true, Drops::Together).1, 1)
 }
 
-fn sweep_turns(threads: usize) -> String {
+fn let_go_turns(threads: usize) -> String {
     spread(hubs(threads, 2_000, false, Drops::Turns).1, 1)
 }
 
@@ -256,9 +279,31 @@ fn churn(threads: usize) -> String {
     spread(each, CYCLES)
 }
 
-/// Each task creates plain source nodes, which link to nothing, then drops them, which frees them.
-fn create_source(threads: usize) -> String {
-    const NODES: u64 = 2_000;
+/// What each thread's rounds make and free: plain source nodes, or blocks shaped like their allocations.
+#[derive(Clone, Copy)]
+enum Made {
+    Sources,
+    Blocks { touch: bool },
+}
+
+/// Each thread's rounds: `nodes` a round, `warm` rounds untimed and then `timed` rounds timed.
+#[derive(Clone, Copy)]
+struct Rounds {
+    nodes: u64,
+    warm: u64,
+    timed: u64,
+}
+
+/// 2 000 nodes a thread once, on the heap as earlier cells left it.
+const COLD: Rounds = Rounds { nodes: 2_000, warm: 0, timed: 1 };
+/// The same, timed on the heap a first round of as many freed.
+const WARM: Rounds = Rounds { nodes: 2_000, warm: 1, timed: 1 };
+/// 100 nodes a round, about 125 KB, which stay in L2 from round to round.
+const SMALL: Rounds = Rounds { nodes: 100, warm: 1, timed: 20 };
+
+/// Each task makes and frees `made` in `rounds`, all tasks starting each step together: per node made and
+/// per node freed, median (fastest–slowest task).
+fn made_and_freed(threads: usize, made: Made, rounds: Rounds) -> String {
     let barrier: Arc<tokio::sync::Barrier> = Arc::new(tokio::sync::Barrier::new(threads));
     let frees: Arc<Mutex<Vec<Duration>>> = Arc::new(Mutex::new(Vec::new()));
     let freed: Arc<Mutex<Vec<Duration>>> = frees.clone();
@@ -266,19 +311,55 @@ fn create_source(threads: usize) -> String {
         let barrier: Arc<tokio::sync::Barrier> = barrier.clone();
         let frees: Arc<Mutex<Vec<Duration>>> = frees.clone();
         async move {
-            barrier.wait().await;
-            let start: Instant = Instant::now();
-            let kept: Vec<SourceNode<u64>> = lifetimes::sources(NODES);
-            let took: Duration = start.elapsed();
-            barrier.wait().await;
-            let start: Instant = Instant::now();
-            drop(kept);
-            frees.lock().unwrap().push(start.elapsed());
-            took
+            // Room for every round's handles or blocks, made before the clock starts.
+            let (sources, shaped): (u64, u64) = match made {
+                Made::Sources => (rounds.nodes, 0),
+                Made::Blocks { .. } => (0, rounds.nodes),
+            };
+            let mut kept: Vec<SourceNode<u64>> = Vec::with_capacity(sources as usize);
+            let mut blocks: NodeBlocks = NodeBlocks::new(lithia::__private::NODE_ALLOCATIONS, shaped);
+            let (mut making, mut freeing): (Duration, Duration) = (Duration::ZERO, Duration::ZERO);
+            for round in 0..rounds.warm + rounds.timed {
+                barrier.wait().await;
+                let start: Instant = Instant::now();
+                match made {
+                    Made::Sources => kept.extend((0..rounds.nodes).map(workloads::source)),
+                    Made::Blocks { .. } => blocks.fill(rounds.nodes, round),
+                }
+                let took: Duration = start.elapsed();
+                barrier.wait().await;
+                let start: Instant = Instant::now();
+                match made {
+                    Made::Sources => kept.clear(),
+                    Made::Blocks { touch } => {
+                        std::hint::black_box(blocks.free(touch));
+                    }
+                }
+                if round >= rounds.warm {
+                    making += took;
+                    freeing += start.elapsed();
+                }
+            }
+            frees.lock().unwrap().push(freeing);
+            making
         }
     });
     let frees: Vec<Duration> = freed.lock().unwrap().clone();
-    format!("{} / {}", spread(each, NODES), spread(frees, NODES))
+    let count: u64 = rounds.nodes * rounds.timed;
+    format!("{} / {}", spread(each, count), spread(frees, count))
+}
+
+/// Each task creates plain source nodes, which link to nothing, then drops them, which frees them.
+fn create_source(threads: usize) -> String {
+    made_and_freed(threads, Made::Sources, COLD)
+}
+
+fn create_source_warm(threads: usize) -> String {
+    made_and_freed(threads, Made::Sources, WARM)
+}
+
+fn create_source_small(threads: usize) -> String {
+    made_and_freed(threads, Made::Sources, SMALL)
 }
 
 /// Every task creates effects on one hub they all share.
@@ -299,29 +380,21 @@ fn create_shared(threads: usize) -> String {
     spread(each, WATCHERS)
 }
 
-/// No lithia: each task allocates boxes the size of a node, then frees them.
+/// No lithia: each task allocates and writes blocks shaped like plain source nodes' allocations, then frees them.
 fn alloc(threads: usize) -> String {
-    const BOXES: u64 = 2_000;
-    let barrier: Arc<tokio::sync::Barrier> = Arc::new(tokio::sync::Barrier::new(threads));
-    let frees: Arc<Mutex<Vec<Duration>>> = Arc::new(Mutex::new(Vec::new()));
-    let freed: Arc<Mutex<Vec<Duration>>> = frees.clone();
-    let each: Vec<Duration> = on_tasks(threads, move |_: usize| {
-        let barrier: Arc<tokio::sync::Barrier> = barrier.clone();
-        let frees: Arc<Mutex<Vec<Duration>>> = frees.clone();
-        async move {
-            let mut boxes: Vec<Box<NodeSized>> = Vec::with_capacity(BOXES as usize);
-            barrier.wait().await;
-            let start: Instant = Instant::now();
-            baselines::fill_boxes(&mut boxes, BOXES);
-            let took: Duration = start.elapsed();
-            let start: Instant = Instant::now();
-            drop(std::hint::black_box(boxes));
-            frees.lock().unwrap().push(start.elapsed());
-            took
-        }
-    });
-    let frees: Vec<Duration> = freed.lock().unwrap().clone();
-    format!("{} / {}", spread(each, BOXES), spread(frees, BOXES))
+    made_and_freed(threads, Made::Blocks { touch: false }, COLD)
+}
+
+fn alloc_touch(threads: usize) -> String {
+    made_and_freed(threads, Made::Blocks { touch: true }, COLD)
+}
+
+fn alloc_warm(threads: usize) -> String {
+    made_and_freed(threads, Made::Blocks { touch: true }, WARM)
+}
+
+fn alloc_small(threads: usize) -> String {
+    made_and_freed(threads, Made::Blocks { touch: true }, SMALL)
 }
 
 /// No lithia: each task adds to one shared counter in a loop.
@@ -469,37 +542,19 @@ fn rebuild(threads: usize) -> String {
     per(elapsed, ROUNDS)
 }
 
-/// A cell, followed in a build with `--cfg lithia_lock_stats` by what the sweep lock went through
-/// while it was measured: acquisitions, mean and longest hold, mean wait.
-fn with_lock_stats(measure: impl FnOnce() -> String) -> String {
-    #[cfg(lithia_lock_stats)]
-    {
-        let _ = lithia::__private::sweep_lock_stats::take();
-        let cell: String = measure();
-        let stats: lithia::__private::sweep_lock_stats::LockStats = lithia::__private::sweep_lock_stats::take();
-        format!(
-            "{cell} [{} takes, held {} / {} max, waited {}]",
-            stats.acquired,
-            per(stats.held, stats.acquired),
-            per(stats.longest, 1),
-            per(stats.waited, stats.acquired)
-        )
-    }
-    #[cfg(not(lithia_lock_stats))]
-    measure()
-}
-
 fn main() {
     // Cargo passes `--bench`; nothing else is read from the command line.
     let counts: Vec<usize> = thread_counts();
     let only: Option<String> = std::env::var("LITHIA_BENCH").ok();
     let cores: usize = std::thread::available_parallelism().map_or(0, |n: std::num::NonZeroUsize| n.get());
     println!(
-        "Host: {} {}, {cores} hardware threads, {ALLOCATOR_NAME}{}. Threads per cell: {:?}.\n",
+        "Host: {} {}, {cores} hardware threads, {ALLOCATOR_NAME}{}. Threads per cell: {:?}. A plain source node's \
+         allocations: {:?} bytes.\n",
         std::env::consts::OS,
         std::env::consts::ARCH,
         std::env::var("LITHIA_BENCH_PIN").map(|pin: String| format!(", pinned {pin}")).unwrap_or_default(),
-        counts
+        counts,
+        lithia::__private::NODE_ALLOCATIONS
     );
     let header: Vec<String> = counts.iter().map(|n: &usize| n.to_string()).collect();
     println!("| Benchmark | {} | What a cell is |", header.join(" | "));
@@ -508,7 +563,7 @@ fn main() {
         if only.as_deref().is_some_and(|list: &str| !list.split(',').any(|wanted: &str| wanted.trim() == bench.name)) {
             continue;
         }
-        let cells: Vec<String> = counts.iter().map(|n: &usize| with_lock_stats(|| (bench.measure)(*n))).collect();
+        let cells: Vec<String> = counts.iter().map(|n: &usize| (bench.measure)(*n)).collect();
         println!("| {} | {} | {} |", bench.name, cells.join(" | "), bench.reads);
     }
 }

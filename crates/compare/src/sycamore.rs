@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! `sycamore-reactive`, single-threaded: `create_signal` and `create_selector`, memos that recompute
-//! eagerly when a write propagates and notify only when their value changes. Sycamore has no store,
-//! so its store is a signal of a `Vec` with a selector per field.
+//! `sycamore-reactive`, single-threaded: `create_signal` and `create_selector`, memos that recompute eagerly as a write
+//! propagates and notify only on a change. It has no store, so stores are a signal of a `Vec`, a selector per field.
 
 use lithia_bench::cases::{self, CREATE, Case, DEEP, DIAMONDS, FIELDS, PARALLEL, READERS, TREE, WORK};
 use lithia_bench::measure::{self, Stats};

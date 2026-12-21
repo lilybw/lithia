@@ -218,7 +218,7 @@ impl Graph {
                             let _ = &mine;
                             put(child, mix(&[*p0.get(), 1]))
                         },
-                        key = 0u8
+                        { key: 0u8 },
                     );
                     put(slot, mix(&[*p0.get()]))
                 })
@@ -266,7 +266,7 @@ impl Graph {
                         let _ = &token;
                         put(slot, mix(&[*p0.get(), *p1.get()]))
                     },
-                    batches = WHOLE
+                    { batches: WHOLE },
                 )
             }
             (Kind::Whole, [p0, p1, p2], None) => {
@@ -276,7 +276,7 @@ impl Graph {
                         let _ = &token;
                         put(slot, mix(&[*p0.get(), *p1.get(), *p2.get()]))
                     },
-                    batches = WHOLE
+                    { batches: WHOLE },
                 )
             }
             (_, [p0], None) => {
@@ -337,7 +337,7 @@ impl Graph {
     }
 }
 
-/// Waits until exactly `want` bodies are alive: a freed node's body is dropped off the freeing thread.
+/// Waits until exactly `want` bodies are alive: a freed node's body drops on whichever thread freed it.
 async fn expect_bodies(alive: &AtomicUsize, want: usize, seed: u64, phase: &str) {
     let deadline: tokio::time::Instant = tokio::time::Instant::now() + Duration::from_secs(5);
     while alive.load(Ordering::SeqCst) != want && tokio::time::Instant::now() < deadline {
@@ -382,7 +382,7 @@ async fn rewrite(sources: &[SourceNode<u64>]) {
 async fn settle(sources: &[SourceNode<u64>]) {
     lithia::flush().await;
     for source in sources {
-        lithia::test::settled(source).await;
+        lithia::testing::settled(source).await;
     }
 }
 
@@ -394,10 +394,10 @@ fn seeds() -> Vec<u64> {
     (1..=count).collect()
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn random_graphs_settle_on_their_definition_and_free_everything() {
     for seed in seeds() {
-        let base: usize = lithia::test::live_nodes().await;
+        let base: usize = lithia::testing::live_nodes().await;
         let mut rng: Rng = Rng::new(seed);
         let mut graph: Graph = Graph::build(&mut rng);
         let alive: Arc<AtomicUsize> = graph.alive.clone();
@@ -424,7 +424,7 @@ async fn random_graphs_settle_on_their_definition_and_free_everything() {
         expect_bodies(&alive, graph.bodies(), seed, "leaves without handles").await;
 
         drop(graph);
-        assert_eq!(lithia::test::live_nodes().await, base, "seed {seed}: nodes outlived every handle");
+        assert_eq!(lithia::testing::live_nodes().await, base, "seed {seed}: nodes outlived every handle");
         expect_bodies(&alive, 0, seed, "dropped").await;
     }
 }

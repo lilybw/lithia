@@ -1,0 +1,17 @@
+error: a named sub-graph's fields spell their types: `y: Type = …`
+  --> tests/compile_errors/named_types/sub_node_without_a_type.rs:12:38
+   |
+12 |     let pos: Pos = node!(x: u32 = 1, y: |x| *x.get() + 1);
+   |                                      ^
+
+error: a named sub-graph's outputs spell their types: `high: Type`
+  --> tests/compile_errors/named_types/sub_node_without_a_type.rs:13:45
+   |
+13 |     let split: Split = node!(|n| (low: u32, high) {
+   |                                             ^^^^
+
+error: a named sub-graph's fields spell their types: `h: Type = …`
+  --> tests/compile_errors/named_types/sub_node_without_a_type.rs:16:49
+   |
+16 |     let rect: Rect = node!(size: node!(w: 2u32, h: |w| *w.get() + 1));
+   |                                                 ^

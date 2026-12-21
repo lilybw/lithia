@@ -198,8 +198,7 @@ fn case_n_a_join_created_under_an_unframed_write() {
 }
 
 /// A node an unframed write has yet to reach is not quiet (spec §7.2, Framing; §11.4 step 6).
-// Also while a run that ended at its first poll still carries the release on, or a link frames the
-// write again.
+// Also while a run that ended at its first poll still carries the release on, or a link frames the write again.
 #[test]
 fn a_node_an_unframed_write_has_yet_to_reach_is_not_quiet() {
     check(|| {
@@ -263,7 +262,7 @@ fn case_r_equal_parent_stops_propagation() {
             let scope: ModelScope = ModelScope::new();
             let (a, runs, _e): (SourceNode<i32>, SourceNode<u32>, DerivedNode<()>) = scope.batch(|| {
                 let a: SourceNode<i32> = node!(1);
-                let parity: DerivedNode<i32> = node!(|a| *a.get() % 2, equals = lithia::eq);
+                let parity: DerivedNode<i32> = node!(|a| *a.get() % 2, { equals: lithia::eq });
                 let runs: SourceNode<u32> = node!(0);
                 let e: DerivedNode<()> = node!(|parity| runs.update(|n: &u32| n + 1));
                 (a, runs, e)
@@ -313,7 +312,7 @@ fn case_v_reflow() {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
             let (a, runs, _child): (SourceNode<i32>, SourceNode<u32>, DerivedNode<()>) = scope.batch(|| {
-                let a: SourceNode<i32> = node!(1, equals = lithia::eq);
+                let a: SourceNode<i32> = node!(1, { equals: lithia::eq });
                 let runs: SourceNode<u32> = node!(0);
                 let child: DerivedNode<()> = node!(|a| runs.update(|n: &u32| n + 1));
                 (a, runs, child)
@@ -343,7 +342,7 @@ fn case_w_reflow_from_its_own_body() {
                 DerivedNode<()>,
             ) = scope.batch(|| {
                 let me: SourceNode<Option<DerivedNode<u32>>> = node!(None);
-                let tick: SourceNode<u32> = node!(0, no_equals); // the same value must still reach the node
+                let tick: SourceNode<u32> = node!(0, { no_equals }); // the same value must still reach the node
                 let body_runs: SourceNode<u32> = node!(0);
                 let child_runs: SourceNode<u32> = node!(0);
                 let node: DerivedNode<u32> = node!(
@@ -354,7 +353,7 @@ fn case_w_reflow_from_its_own_body() {
                         }
                         *tick.get()
                     },
-                    equals = lithia::eq
+                    { equals: lithia::eq },
                 );
                 let child: DerivedNode<()> = node!(|node| child_runs.update(|n: &u32| n + 1));
                 (me, tick, body_runs, child_runs, node, child)
@@ -416,20 +415,20 @@ fn case_e_failure_follows_a_failing_parent() {
                 scope.batch(|| {
                     let n: SourceNode<i32> = node!(1);
                     let inv: DerivedNode<i32> = node!(|n| 100 / *n.get());
-                    let strict: DerivedNode<i32> = node!(|inv| *inv.get() + 1, resilience = NONE);
+                    let strict: DerivedNode<i32> = node!(|inv| *inv.get() + 1, { resilience: NONE });
                     let lenient: DerivedNode<i32> = node!(|inv| *inv.get() + 2);
                     (n, inv, strict, lenient)
                 });
             scope.flush();
             scope.batch(|| n.set(0));
             scope.flush();
-            assert!(matches!(lithia::status(&inv), Status::Failed(_)));
-            assert!(matches!(lithia::status(&strict), Status::Failed(_)));
-            assert!(matches!(lithia::status(&lenient), Status::Ready));
+            assert!(inv.node.state().get() == State::Failed);
+            assert!(strict.node.state().get() == State::Failed);
+            assert!(lenient.node.state().get() == State::Ready);
             scope.batch(|| n.set(4));
             scope.flush();
             assert_eq!((*inv.get(), *strict.get()), (25, 26));
-            assert!(matches!(lithia::status(&strict), Status::Ready));
+            assert!(strict.node.state().get() == State::Ready);
         });
     });
 }
@@ -505,7 +504,7 @@ fn case_g_a_write_stops_an_async_source() {
             scope.batch(|| slow.set(2));
             scope.settle(&slow);
             assert_eq!((*slow.get(), *copy.get()), (2, 2));
-            assert!(matches!(lithia::status(&slow), Status::Ready));
+            assert!(slow.node.state().get() == State::Ready);
             assert!(model::quiet(&slow));
         });
     });

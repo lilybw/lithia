@@ -1,0 +1,35 @@
+error: handles can't derive `PartialEq`; put it on the values: `Dto: #[derive(PartialEq)]`
+ --> tests/compile_errors/named_types/unlabelled_derive_no_handle_has.rs:8:25
+  |
+8 | lithia::types!(#[derive(PartialEq, Eq, Hash)], #[derive(PartialOrd, Ord, Default)]);
+  |                         ^^^^^^^^^
+
+error: handles can't derive `Eq`; put it on the values: `Dto: #[derive(Eq)]`
+ --> tests/compile_errors/named_types/unlabelled_derive_no_handle_has.rs:8:36
+  |
+8 | lithia::types!(#[derive(PartialEq, Eq, Hash)], #[derive(PartialOrd, Ord, Default)]);
+  |                                    ^^
+
+error: handles can't derive `Hash`; put it on the values: `Dto: #[derive(Hash)]`
+ --> tests/compile_errors/named_types/unlabelled_derive_no_handle_has.rs:8:40
+  |
+8 | lithia::types!(#[derive(PartialEq, Eq, Hash)], #[derive(PartialOrd, Ord, Default)]);
+  |                                        ^^^^
+
+error: handles can't derive `PartialOrd`; put it on the values: `Dto: #[derive(PartialOrd)]`
+ --> tests/compile_errors/named_types/unlabelled_derive_no_handle_has.rs:8:57
+  |
+8 | lithia::types!(#[derive(PartialEq, Eq, Hash)], #[derive(PartialOrd, Ord, Default)]);
+  |                                                         ^^^^^^^^^^
+
+error: handles can't derive `Ord`; put it on the values: `Dto: #[derive(Ord)]`
+ --> tests/compile_errors/named_types/unlabelled_derive_no_handle_has.rs:8:69
+  |
+8 | lithia::types!(#[derive(PartialEq, Eq, Hash)], #[derive(PartialOrd, Ord, Default)]);
+  |                                                                     ^^^
+
+error: handles can't derive `Default`; put it on the values: `Dto: #[derive(Default)]`
+ --> tests/compile_errors/named_types/unlabelled_derive_no_handle_has.rs:8:74
+  |
+8 | lithia::types!(#[derive(PartialEq, Eq, Hash)], #[derive(PartialOrd, Ord, Default)]);
+  |                                                                          ^^^^^^^

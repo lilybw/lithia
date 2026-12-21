@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Handles, disposal, leases and sweeps racing runs (spec §10).
+//! Handles, disposal, leases, falls, rises and trials racing runs (spec §10).
 
 use super::*;
 
@@ -21,8 +21,8 @@ fn dispose_during_a_run_settles() {
             model::run_one();
             lithia::dispose(&d);
             scope.flush();
-            assert!(matches!(lithia::status(&d), Status::Ghost));
-            assert!(matches!(lithia::status(&tail), Status::Ghost));
+            assert!(d.node.state().get() == State::Ghost);
+            assert!(tail.node.state().get() == State::Ghost);
             assert!(model::quiet(&a));
         });
     });
@@ -47,7 +47,7 @@ fn a_write_frames_through_a_node_being_disposed() {
         scope.batch(|| x.set(2));
         disposer.join().unwrap();
         scope.flush();
-        assert!(matches!(lithia::status(&m), Status::Ghost));
+        assert!(m.node.state().get() == State::Ghost);
         assert_eq!(*c.get(), 2);
         assert!(model::quiet(&x));
     });
@@ -93,7 +93,7 @@ fn a_creation_races_the_disposal_of_its_only_parent() {
         let (there, orphan): (ModelScope, DerivedNode<u32>) = creator.join().unwrap();
         scope.flush();
         there.flush();
-        assert!(matches!(lithia::status(&orphan), Status::Ghost));
+        assert!(orphan.node.state().get() == State::Ghost);
     });
 }
 
@@ -108,15 +108,14 @@ fn a_creation_races_the_disposal_of_one_parent() {
             let (parent, live): (SourceNode<u32>, SourceNode<u32>) = (p.clone(), k.clone());
             let creator: loom::thread::JoinHandle<(ModelScope, DerivedNode<u32>)> = loom::thread::spawn(move || {
                 let there: ModelScope = ModelScope::new();
-                let strict: DerivedNode<u32> = there.batch(|| node!(|parent, live| *live.get(), resilience = NONE));
+                let strict: DerivedNode<u32> = there.batch(|| node!(|parent, live| *live.get(), { resilience: NONE }));
                 (there, strict)
             });
             lithia::dispose(&p);
             let (there, strict): (ModelScope, DerivedNode<u32>) = creator.join().unwrap();
             scope.flush();
             there.flush();
-            let status: Status = lithia::status(&strict);
-            assert!(matches!(status, Status::Failed(_)), "{status:?}");
+            assert_eq!(strict.node.state().get(), State::Failed);
             drop(k);
         });
     });
@@ -222,10 +221,10 @@ fn a_parent_and_its_child_drop_their_last_handles_at_once() {
     });
 }
 
-/// A body anchors `m` for a moment on the worker while a sweep from upstream runs over `m`:
-/// `m`'s watcher is freed either way.
+/// A body anchors `m` for a moment on the worker while a fall from upstream settles `m`:
+/// `m`'s watcher is let go of and freed either way.
 #[test]
-fn anchors_cross_zero_while_a_sweep_runs() {
+fn anchors_cross_zero_during_a_fall_from_upstream() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -252,11 +251,11 @@ fn anchors_cross_zero_while_a_sweep_runs() {
     });
 }
 
-/// `m`'s last handle drops while a body on the worker anchors `m` again, its count rising from zero
-/// without the sweep lock. `w`, which only `m`'s anchor supports, ends held by support: never let go,
-/// or held again by the rise. A body's read-only capture keeps `w` alive meanwhile (spec §10.1).
+/// `m`'s last handle drops while a body on the worker anchors `m` again, so its count may fall to zero and then rise;
+/// `w`, which only `m`'s anchor supports, ends held by support, never let go or held again by the rise (spec §10.1).
 #[test]
-fn a_rise_without_the_lock_races_a_sweep() {
+fn a_rise_from_zero_races_a_fall() {
+    // A body's read-only capture keeps `w` alive meanwhile.
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -296,10 +295,10 @@ fn a_rise_without_the_lock_races_a_sweep() {
     });
 }
 
-/// A child's last handle drops while its parent's does: the child skips its sweep only if it reads
-/// the parent anchored, and then the parent's sweep reads the child's fall. Either way all are freed.
+/// A child's last handle drops while its parent's does: the child's fall settles nothing only if it finds
+/// its flags in line, and then the parent's crossing down settles the child. Either way all are freed.
 #[test]
-fn a_parent_s_fall_races_a_child_s_skipped_sweep() {
+fn a_parent_s_fall_races_a_child_s_fall() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (p, c): (DerivedNode<u32>, DerivedNode<u32>) = scope.batch(|| {
@@ -320,9 +319,9 @@ fn a_parent_s_fall_races_a_child_s_skipped_sweep() {
     });
 }
 
-/// One sweep's let-go races another sweep's walk over the same nodes; all are freed.
+/// Two falls on two threads cross down into one node, and each settles it; all are freed.
 #[test]
-fn a_let_go_races_another_sweeps_walk() {
+fn two_falls_settle_one_node() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (s, u): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
@@ -343,10 +342,10 @@ fn a_let_go_races_another_sweeps_walk() {
     });
 }
 
-/// A sweep starts inside an `update` closure, with the node's write lock held, and its drops
-/// raise further starting points for the same operation.
+/// `t`'s last handle drops inside an `update` closure, with `x`'s write lock held: its fall lets go of
+/// `t`'s watcher, and what that frees drops only once the closure has returned (spec §10.3).
 #[test]
-fn a_sweep_inside_an_update_closure() {
+fn a_let_go_inside_an_update_closure() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -374,10 +373,10 @@ fn a_sweep_inside_an_update_closure() {
     });
 }
 
-/// A sweep copies a non-resilient child's parent list while the worker decides whether its
-/// parents fail it, which takes the two locks the other way round; neither waits on the other.
+/// A fall from `k` settles a non-resilient child while the worker decides whether its parents fail
+/// it, under the child's scheduling lock and then its parent list's, which settling never takes.
 #[test]
-fn a_sweep_alongside_a_resilience_decision() {
+fn a_fall_alongside_a_resilience_decision() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -385,20 +384,20 @@ fn a_sweep_alongside_a_resilience_decision() {
                 let n: SourceNode<i32> = node!(1);
                 let k: SourceNode<i32> = node!(1);
                 let inv: DerivedNode<i32> = node!(|n| 100 / *n.get());
-                node!(|inv, k| *inv.get() + *k.get(), resilience = NONE);
+                node!(|inv, k| *inv.get() + *k.get(), { resilience: NONE });
                 drop(inv);
                 (n, k)
             });
             scope.flush();
             scope.batch(|| n.set(0));
-            drop(k); // a sweep from `k` over the non-resilient child
+            drop(k); // a fall from `k` that settles the non-resilient child
             scope.flush();
             assert_eq!(scope.live(), 4); // the child still hangs off `n` through `inv`
         });
     });
 }
 
-/// A `move` body takes the only handle to `b` while another thread's sweep runs over `b`'s
+/// A `move` body takes the only handle to `b` while another thread's fall from `k` settles `b`'s
 /// watcher: the handle's count drops only once the body's writer edge exists (Case AS).
 #[test]
 fn case_as_a_move_body_takes_the_only_handle() {
@@ -430,10 +429,10 @@ fn case_as_a_move_body_takes_the_only_handle() {
     });
 }
 
-/// A scoped node's last handle drops while a sweep from upstream runs over it: the node and
-/// the effect hanging off it are freed, though the effect has a second, long-lived parent (Case AT).
+/// A scoped node's last handle drops while a fall from upstream settles it: the node and the
+/// effect hanging off it are freed, though the effect has a second, long-lived parent (Case AT).
 #[test]
-fn case_at_a_scoped_nodes_last_handle_races_an_upstream_sweep() {
+fn case_at_a_scoped_nodes_last_handle_races_a_fall_from_upstream() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (rates, input, price): (SourceNode<u32>, SourceNode<u32>, DerivedNode<u32>) = scope.batch(|| {
@@ -452,5 +451,235 @@ fn case_at_a_scoped_nodes_last_handle_races_an_upstream_sweep() {
         scope.flush();
         assert_eq!(scope.live(), 1);
         drop(rates);
+    });
+}
+
+/// A loop `s → d → w ⇒ s` loses its last anchor on the main thread, whose trial races a body on the worker anchoring
+/// `d` again: the trial sees the rise, or lets go and the rise holds again what it reaches, `w` included (spec §10.1).
+#[test]
+fn a_trial_races_an_anchor_s_return() {
+    // A capture keeps `w` in memory meanwhile, and `w` ends held by support.
+    check(|| {
+        with_worker(|| {
+            let scope: ModelScope = ModelScope::new();
+            let slot: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
+            let kept: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = slot.clone();
+            let (s, go, keeper_input): (SourceNode<u32>, SourceNode<bool>, SourceNode<u32>) = scope.batch(|| {
+                let s: SourceNode<u32> = node!(1, { equals: lithia::eq });
+                let d: DerivedNode<u32> = node!(|s| *s.get());
+                let w: DerivedNode<()> = node!(|d| {
+                    if *d.get() > 5 {
+                        s.set(5);
+                    }
+                });
+                let keeper_input: SourceNode<u32> = node!(0);
+                node!(|keeper_input| {
+                    let _ = (keeper_input.get(), w.get());
+                });
+                let go: SourceNode<bool> = node!(false);
+                node!(|go| {
+                    if *go.get() {
+                        *kept.lock().unwrap() = Some(d.accessor());
+                    }
+                });
+                (s, go, keeper_input)
+            });
+            scope.flush();
+            scope.batch(|| go.set(true));
+            drop(s); // the loop's last anchor: a trial from `s`
+            scope.flush();
+            drop(keeper_input); // only support can keep `w` now
+            scope.flush();
+            // s, d, w, the riser and its input; the keeper and its input are gone.
+            assert_eq!(scope.live(), 5);
+            drop(slot.lock().unwrap().take());
+            drop(go);
+            scope.flush();
+            assert_eq!(scope.live(), 0);
+        });
+    });
+}
+
+/// The same loop loses its last anchor while a body on the worker creates a child of `d`: the
+/// child counts `d` as it is, and its creator keeps it whatever the trial decides (spec §10.1).
+#[test]
+fn a_trial_races_a_new_child() {
+    check(|| {
+        with_worker(|| {
+            let scope: ModelScope = ModelScope::new();
+            let (s, go): (SourceNode<u32>, SourceNode<bool>) = scope.batch(|| {
+                let s: SourceNode<u32> = node!(1, { equals: lithia::eq });
+                let d: DerivedNode<u32> = node!(|s| *s.get());
+                node!(|d| {
+                    if *d.get() > 5 {
+                        s.set(5);
+                    }
+                });
+                let go: SourceNode<bool> = node!(false);
+                node!(|go| {
+                    if *go.get() {
+                        node!(|d| *d.get());
+                    }
+                });
+                (s, go)
+            });
+            scope.flush();
+            scope.batch(|| go.set(true));
+            drop(s);
+            scope.flush();
+            // The writer is let go of; the child, held by its creator's run, holds `d`, which holds `s`.
+            assert_eq!(scope.live(), 5);
+            drop(go);
+            scope.flush();
+            assert_eq!(scope.live(), 0);
+        });
+    });
+}
+
+/// A two-way binding loses both anchors at once on two threads: two trials meet in one loop, the
+/// younger hands its candidates to the older, and the loop is let go of once (spec §10.1, Case AS).
+#[test]
+fn two_trials_meet_in_one_loop() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (a, b): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
+            let a: SourceNode<u32> = node!(0, { equals: lithia::eq });
+            let b: SourceNode<u32> = node!(0, { equals: lithia::eq });
+            let (from_a, to_b): (SourceNode<u32>, SourceNode<u32>) = (a.clone(), b.clone());
+            node!(move |from_a| to_b.set(*from_a.get()));
+            let (from_b, to_a): (SourceNode<u32>, SourceNode<u32>) = (b.clone(), a.clone());
+            node!(move |from_b| to_a.set(*from_b.get()));
+            (a, b)
+        });
+        scope.flush();
+        let other: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop(b));
+        drop(a);
+        other.join().unwrap();
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
+/// Drops what it holds inside the operation that frees it, then holds that operation open until
+/// `released` is set, so the crossings the drop caused wait.
+struct Gate<T> {
+    held: Option<T>,
+    dropped: Arc<AtomicBool>,
+    released: Arc<AtomicBool>,
+}
+
+impl<T> Drop for Gate<T> {
+    fn drop(&mut self) {
+        drop(self.held.take());
+        self.dropped.store(true, Ordering::SeqCst);
+        wait_for(&self.released);
+    }
+}
+
+/// The absorbed rise (the lifetimes model's `MCReturnCounted`): the main thread's crossing raises `a` for the worker's
+/// rise, which walks down first and returns only once `e`, below it, is in line (spec §10.1).
+#[test]
+fn an_absorbed_rise_finishes_the_cascade_below_it() {
+    // Returning earlier, the rise would let `y`'s fall free `c`, an effect on `e` and `y` that `a`'s anchor still
+    // reaches. The main thread drops `a`'s last handle in an operation the gate holds open, so its crossing waits,
+    // while the worker anchors `a`, lets go, anchors it again and drops `y`. A second gate, freed between
+    // the main thread's crossings of `a` and `e`, waits for `y`'s fall: whether `c` is freed turns on
+    // reference counts loom does not see, so it would not reach that order by itself.
+    check(|| {
+        with_worker(|| {
+            let scope: ModelScope = ModelScope::new();
+            let flag = || -> Arc<AtomicBool> { Arc::new(AtomicBool::new(false)) };
+            let (dropped, released, y_fell): (Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) =
+                (flag(), flag(), flag());
+            let (dropped_seen, released_set, y_fell_set): (Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) =
+                (dropped.clone(), released.clone(), y_fell.clone());
+            let slot: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
+            let y_slot: Arc<loom::sync::Mutex<Option<SourceNode<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
+            let (kept, y_kept): (
+                Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>>,
+                Arc<loom::sync::Mutex<Option<SourceNode<u32>>>>,
+            ) = (slot.clone(), y_slot.clone());
+            let (go, trigger): (SourceNode<bool>, SourceNode<u32>) = scope.batch(|| {
+                let s: SourceNode<u32> = node!(1);
+                let a: DerivedNode<u32> = node!(|s| *s.get());
+                let e: DerivedNode<u32> = node!(|a| *a.get());
+                let y: SourceNode<u32> = node!(0);
+                node!(|e, y| {
+                    let _ = (e.get(), y.get());
+                });
+                *y_kept.lock().unwrap() = Some(y);
+                let go: SourceNode<bool> = node!(false);
+                node!(|go| {
+                    if *go.get() {
+                        wait_for(dropped_seen);
+                        drop(a.accessor()); // a rise from zero, then a fall that lets go of `a` and `e`
+                        released_set.store(true, Ordering::SeqCst);
+                        *kept.lock().unwrap() = Some(a.accessor()); // a rise the main thread's crossing may absorb
+                        drop(y_kept.lock().unwrap().take()); // y falls
+                        y_fell_set.store(true, Ordering::SeqCst);
+                    }
+                });
+                // Settled with `a` and let go, so freed before the crossings `a`'s reaches.
+                let between: Gate<()> = Gate { held: None, dropped: flag(), released: y_fell };
+                let from_s: SourceNode<u32> = s.clone();
+                let z: DerivedNode<u32> = node!(move |from_s| {
+                    let _ = &between;
+                    *from_s.get()
+                });
+                let trigger: SourceNode<u32> = node!(0);
+                let gate: Gate<(DerivedNode<u32>, DerivedNode<u32>)> = Gate { held: Some((a, z)), dropped, released };
+                let watched: SourceNode<u32> = trigger.clone();
+                node!(move |watched| {
+                    let _ = (watched.get(), &gate);
+                });
+                (go, trigger)
+            });
+            scope.flush();
+            scope.batch(|| go.set(true));
+            // The gate's effect is freed in the operation `trigger`'s fall runs, and drops `a` there.
+            drop(trigger);
+            scope.flush();
+            // An anchor on `a` reaches `c`: s, a, e, c, y, go and its effect, whatever the order.
+            assert_eq!(scope.live(), 7);
+            drop(slot.lock().unwrap().take());
+            drop(go);
+            scope.flush();
+            assert_eq!(scope.live(), 0);
+        });
+    });
+}
+
+/// Two loops lose their anchors on two threads, `x ⇄ z` writing into `a ⇄ b`: a trial from `a` keeps its loop, which
+/// `x`'s side writes, and a younger trial from `x` meeting it hands its candidates over (spec §10.1).
+#[test]
+fn a_younger_trial_hands_over_a_loop_beyond_the_older_one() {
+    // Nothing writes back from `a ⇄ b` into `x ⇄ z`; the older trial tries the candidates handed over once it is done.
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (a, b, x, z): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
+            let a: SourceNode<u32> = node!(0, { equals: lithia::eq });
+            let b: SourceNode<u32> = node!(0, { equals: lithia::eq });
+            let x: SourceNode<u32> = node!(0, { equals: lithia::eq });
+            let z: SourceNode<u32> = node!(0, { equals: lithia::eq });
+            let (from_a, to_b): (SourceNode<u32>, SourceNode<u32>) = (a.clone(), b.clone());
+            node!(move |from_a| to_b.set(*from_a.get()));
+            let (from_b, to_a): (SourceNode<u32>, SourceNode<u32>) = (b.clone(), a.clone());
+            node!(move |from_b| to_a.set(*from_b.get()));
+            let (from_x, to_z, also_a): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) =
+                (x.clone(), z.clone(), a.clone());
+            node!(move |from_x| {
+                to_z.set(*from_x.get());
+                also_a.set(*from_x.get());
+            });
+            let (from_z, to_x): (SourceNode<u32>, SourceNode<u32>) = (z.clone(), x.clone());
+            node!(move |from_z| to_x.set(*from_z.get()));
+            (a, b, x, z)
+        });
+        scope.flush();
+        let other: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop((x, z)));
+        drop((a, b));
+        other.join().unwrap();
+        scope.flush();
+        assert_eq!(scope.live(), 0);
     });
 }

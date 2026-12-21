@@ -2,17 +2,17 @@
 # SPDX-FileCopyrightText: 2026 lithia Authors
 # SPDX-License-Identifier: MPL-2.0
 
-"""Charts the comparison results lithia-compare writes, in light and dark SVGs per OS.
+"""Charts the comparison results lithia-compare and the Solid runner write, in light and dark SVGs per OS.
 
   compare_plot.py [--data DIR]
   compare_plot.py --readme
 
 Reads DIR/<library>/<os>.json (default docs/comparative) and writes, under DIR/charts, for each OS:
 <os>-cases-<mode>.svg, a panel per case; <os>-width-<mode>.svg, <os>-throughput-<mode>.svg and
-<os>-work-<mode>.svg, a line per library as the parallel work grows. DIR/README.md lists every number and the environment behind it.
-Time axes are linear from zero; medians are drawn, with the fastest and slowest sample around them.
---readme rewrites docs/comparative/README.md, an index of every machine's set under docs/comparative,
-and the chart block of the repository's README, from whatever sets are there.
+<os>-work-<mode>.svg, a line per library as the parallel work grows. DIR/README.md lists every number
+and the environment behind it. Time axes are linear from zero; medians are drawn, with the fastest and
+slowest sample around them. --readme rewrites docs/comparative/README.md, an index of every machine's
+set under docs/comparative, from whatever sets are there.
 """
 
 import datetime
@@ -23,30 +23,25 @@ from html import escape
 from pathlib import Path
 
 ROOT: Path = Path(__file__).resolve().parents[2]
-LIBRARIES: list[str] = ["lithia", "leptos", "dioxus", "sycamore"]
+LIBRARIES: list[str] = ["lithia", "leptos", "dioxus", "sycamore", "solid"]
+# Each library as prose names it, for the charts' labels.
+NAMES: dict[str, str] = {"lithia": "lithia", "leptos": "Leptos", "dioxus": "Dioxus", "sycamore": "Sycamore",
+                         "solid": "Solid 2.0"}
+# Each library as its legend and row labels show it, where that is not its name.
+LABELS: dict[str, str] = {"solid": "solid 2.0"}
 SYSTEMS: dict[str, str] = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}
 # Light and dark steps checked for colour-vision separation across all pairs; every series is also labelled.
 COLORS: dict[str, tuple[str, str]] = {
-    "lithia": ("#a8549c", "#a9579e"), "leptos": ("#257de0", "#338ced"),
-    "dioxus": ("#00b894", "#00a888"), "sycamore": ("#f47230", "#e76624"),
+    "lithia": ("#69008e", "#b771ff"), "leptos": ("#257de0", "#338ced"),
+    "dioxus": ("#00b894", "#00a888"), "sycamore": ("#f47230", "#e76624"), "solid": ("#4d6600", "#b5c400"),
 }
 THEMES: dict[str, dict[str, str]] = {
     "light": {"bg": "#ffffff", "fg": "#1d1d1f", "muted": "#6e6e73", "grid": "#e8e8ed", "whisker": "#1d1d1f"},
     "dark": {"bg": "#0d1117", "fg": "#e6edf3", "muted": "#8b949e", "grid": "#30363d", "whisker": "#e6edf3"},
 }
 REPO: str = "lilybw/lithia"
-RAW: str = f"https://raw.githubusercontent.com/{REPO}"
 # The folder of GitHub-hosted runners' results, on the `stats` branch.
 RUNNERS: str = "github-runner"
-README_START: str = "<!-- comparison charts: written by .github/scripts/compare_plot.py --readme; edits here are replaced -->"
-README_END: str = "<!-- end of comparison charts -->"
-# Each chart by file name, with what it shows, in the order a README shows them.
-ALT: dict[str, str] = {
-    "width": "Time per write as more nodes do work",
-    "throughput": "Nodes computed per second as more nodes do work",
-    "work": "Time per write as each node's work grows",
-    "cases": "Time per write in each case",
-}
 FONT: str = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 # Each line chart: the series it draws and what it plots of it, time per write or nodes per second.
 CHARTS: dict[str, tuple[str, str]] = {"width": ("width", "time"), "throughput": ("width", "rate"), "work": ("work", "time")}
@@ -155,12 +150,31 @@ def color(library: str, dark: bool) -> str:
     return COLORS[library][1 if dark else 0]
 
 
+def present(documents: dict[str, Result]) -> list[str]:
+    """The libraries with results, in chart order."""
+    return [library for library in LIBRARIES if library in documents]
+
+
+def named(documents: dict[str, Result]) -> str:
+    """The libraries with results as prose lists them: `lithia, Leptos and Solid`."""
+    names: list[str] = [NAMES[library] for library in present(documents)]
+    return ", ".join(names[:-1]) + f" and {names[-1]}" if len(names) > 1 else "".join(names)
+
+
 def environment(documents: dict[str, Result]) -> dict[str, object]:
-    for library in LIBRARIES:
-        env: object = documents.get(library, {}).get("environment")
-        if isinstance(env, dict):
-            return env
-    return {}
+    """The environment of the first Rust library's results, else of any."""
+    found: list[dict[str, object]] = [env for library in LIBRARIES
+                                      if isinstance(env := documents.get(library, {}).get("environment"), dict)]
+    return next((env for env in found if env.get("rustc")), found[0] if found else {})
+
+
+def runtimes(documents: dict[str, Result]) -> str:
+    """The JavaScript runtime any results ran on, as ` · Node v22.18.0 (V8 12.4)`, or nothing."""
+    for library in present(documents):
+        env: object = documents[library].get("environment")
+        if isinstance(env, dict) and isinstance(env.get("node"), str):
+            return f" · Node {env['node']} (V8 {env.get('v8')})"
+    return ""
 
 
 def when(env: dict[str, object]) -> str:
@@ -196,7 +210,8 @@ def allocator(documents: dict[str, Result]) -> str:
     used: dict[str, str] = {}
     for library in LIBRARIES:
         env: object = documents.get(library, {}).get("environment")
-        if isinstance(env, dict):
+        # A garbage-collected runtime records no allocator.
+        if isinstance(env, dict) and env.get("rustc"):
             used[library] = str(env.get("allocator") or "system")
     if len(set(used.values())) <= 1:
         return f"{next(iter(used.values()), 'system')} allocator"
@@ -207,19 +222,24 @@ def versions(documents: dict[str, Result]) -> str:
     return ", ".join(f"{d.get('package')} {d.get('version')}" for lib in LIBRARIES if (d := documents.get(lib)))
 
 
-def header(system: str, env: dict[str, object], title: str, note: str, theme: dict[str, str],
+def shown(library: str) -> str:
+    """The text a chart shows for `library`: `shown("solid")` is `"solid 2.0"`."""
+    return LABELS.get(library, library)
+
+
+def header(system: str, documents: dict[str, Result], title: str, note: str, theme: dict[str, str],
            dark: bool) -> tuple[list[str], float]:
     """Title, subtitle and legend; returns them and the y below."""
     body: list[str] = [text(MARGIN, 44, title, 22, theme["fg"], 600)]
-    lines: list[str] = wrap(f"{SYSTEMS.get(system, system)}, {runner(env)}. {note}", 124)
+    lines: list[str] = wrap(f"{SYSTEMS.get(system, system)}, {runner(environment(documents))}. {note}", 124)
     for i, line in enumerate(lines):
         body.append(text(MARGIN, 68 + 18 * i, line, 13, theme["muted"]))
     y: float = 68 + 18 * len(lines) + 14
     x: float = MARGIN
-    for library in LIBRARIES:
+    for library in present(documents):
         body.append(f'<rect x="{x:.1f}" y="{y - 10:.1f}" width="12" height="12" rx="3" fill="{color(library, dark)}"/>')
-        body.append(text(x + 18, y, library, 12, theme["fg"]))
-        x += 18 + 8 * len(library) + 28
+        body.append(text(x + 18, y, shown(library), 12, theme["fg"]))
+        x += 18 + 8 * len(shown(library)) + 28
     return body, y + 28
 
 
@@ -228,12 +248,12 @@ def footer(system: str, documents: dict[str, Result], y: float, theme: dict[str,
     env: dict[str, object] = environment(documents)
     detail: list[str] = [f"{SYSTEMS.get(system, system)}: {runner(env)}", f"Machine: {hardware(env)}",
                          f"Compiler: {env.get('rustc')}, "
-                         f"{env.get('profile')} build, {allocator(documents)}; tokio {env.get('tokio')}"]
+                         f"{env.get('profile')} build, {allocator(documents)}; tokio {env.get('tokio')}{runtimes(documents)}"]
     for library in LIBRARIES:
         if d := documents.get(library):
             detail.append(f"{d.get('package')} {d.get('version')}: {d.get('api')}; {d.get('how')}")
     detail.append(f"Commit {str(env.get('commit') or 'unknown')[:12]}, run {env.get('run') or 'local'}, {when(env)}")
-    lines: list[str] = [wrapped for line in (f"{runner(env)} · {hardware(env)} · {env.get('rustc')}",
+    lines: list[str] = [wrapped for line in (f"{runner(env)} · {hardware(env)} · {env.get('rustc')}{runtimes(documents)}",
                                              f"{allocator(documents)} · {versions(documents)} · {when(env)}")
                         for wrapped in wrap(line, 140)]
     body: list[str] = [
@@ -263,7 +283,7 @@ def bar(x: float, y: float, length: float, fill: str) -> str:
 
 
 def panel(x: float, y: float, width: float, name: str, what: str, rows: dict[str, Entry | None],
-          theme: dict[str, str], dark: bool) -> tuple[str, float]:
+          libraries: list[str], theme: dict[str, str], dark: bool) -> tuple[str, float]:
     """One case's panel at (x, y); returns its SVG and height."""
     out: list[str] = [text(x, y + 14, name, 15, theme["fg"], 600)]
     lines: list[str] = wrap(what, int(width / 7))
@@ -274,16 +294,16 @@ def panel(x: float, y: float, width: float, name: str, what: str, rows: dict[str
     plot_w: float = width - LABEL - VALUE
     axis: list[float] = ticks(max((stat(r, "max_ns") for r in rows.values() if r), default=0.0))
     scale: float = plot_w / axis[-1]
-    rows_h: float = ROW * len(LIBRARIES)
+    rows_h: float = ROW * len(libraries)
     for value in axis:
         gx: float = plot_x + value * scale
         out.append(f'<line x1="{gx:.1f}" y1="{top:.1f}" x2="{gx:.1f}" y2="{top + rows_h:.1f}" '
                    f'stroke="{theme["grid"]}" stroke-width="1"/>')
         out.append(text(gx, top + rows_h + 14, tick(value, axis[-1]), 10, theme["muted"], anchor="middle"))
-    for i, library in enumerate(LIBRARIES):
+    for i, library in enumerate(libraries):
         row_y: float = top + ROW * i + (ROW - BAR) / 2
         mid: float = row_y + BAR / 2
-        out.append(text(x, mid + 4, library, 12, theme["fg"]))
+        out.append(text(x, mid + 4, shown(library), 12, theme["fg"]))
         result: Entry | None = rows.get(library)
         if not result:
             out.append(text(plot_x + 4, mid + 4, "no result", 11, theme["muted"]))
@@ -309,7 +329,7 @@ def cases_chart(system: str, documents: dict[str, Result], mode: str) -> str:
     dark: bool = mode == "dark"
     body: list[str]
     y: float
-    body, y = header(system, environment(documents), "From one write until every reader has the new value",
+    body, y = header(system, documents, "From one write until every reader has the new value",
                      "Median of each case's samples; the whisker spans the fastest and slowest sample. Each case has "
                      "its own scale, starting at zero. Shorter is faster.", theme, dark)
     order: list[tuple[str, str]] = []
@@ -327,7 +347,7 @@ def cases_chart(system: str, documents: dict[str, Result], mode: str) -> str:
     # The parallel case leads, at full width: it is the work lithia is built for.
     for name, what in [c for c in order if c[0] == "parallel"]:
         body.append(text(MARGIN, y, "Parallel work", 17, theme["fg"], 600))
-        out, tall = panel(MARGIN, y + 16, WIDTH - 2 * MARGIN, name, what, rows[name], theme, dark)
+        out, tall = panel(MARGIN, y + 16, WIDTH - 2 * MARGIN, name, what, rows[name], present(documents), theme, dark)
         body.append(out)
         y += 16 + tall + 30
     rest: list[tuple[str, str]] = [c for c in order if c[0] != "parallel"]
@@ -337,14 +357,14 @@ def cases_chart(system: str, documents: dict[str, Result], mode: str) -> str:
     for start in range(0, len(rest), 2):
         heights: list[float] = []
         for column, (name, what) in enumerate(rest[start:start + 2]):
-            out, tall = panel(MARGIN + column * (PANEL + GAP), y, PANEL, name, what, rows[name], theme, dark)
+            out, tall = panel(MARGIN + column * (PANEL + GAP), y, PANEL, name, what, rows[name], present(documents),
+                              theme, dark)
             body.append(out)
             heights.append(tall)
         y += max(heights) + 18
     foot: list[str]
     foot, tall = footer(system, documents, y + 6, theme)
-    return svg(body + foot, y + 6 + tall, f"lithia, Leptos, Dioxus and Sycamore in each case on "
-               f"{SYSTEMS.get(system, system)}", theme)
+    return svg(body + foot, y + 6 + tall, f"{named(documents)} in each case on {SYSTEMS.get(system, system)}", theme)
 
 
 def rate(per_second: float) -> str:
@@ -401,7 +421,7 @@ def line_chart(system: str, documents: dict[str, Result], chart: str, mode: str)
         scale_note = " The time axis starts at zero."
     body: list[str]
     y: float
-    body, y = header(system, environment(documents), title, note + " Lines join medians; bands span the fastest and "
+    body, y = header(system, documents, title, note + " Lines join medians; bands span the fastest and "
                      "slowest sample." + scale_note, theme, dark)
     left: float = MARGIN + 62
     right: float = WIDTH - MARGIN - 104
@@ -468,13 +488,12 @@ def line_chart(system: str, documents: dict[str, Result], chart: str, mode: str)
         placed.append(label_y)
         body.append(f'<rect x="{right + 14:.1f}" y="{label_y - 6:.1f}" width="10" height="3" rx="1.5" '
                     f'fill="{color(library, dark)}"/>')
-        body.append(text(right + 30, label_y, library, 12, theme["fg"]))
+        body.append(text(right + 30, label_y, shown(library), 12, theme["fg"]))
     foot: list[str]
     tall: float
     bottom: float = plot_top + plot_h + 60
     foot, tall = footer(system, documents, bottom, theme)
-    return svg(body + foot, bottom + tall, f"{title}, lithia, Leptos, Dioxus and Sycamore on "
-               f"{SYSTEMS.get(system, system)}", theme)
+    return svg(body + foot, bottom + tall, f"{title}, {named(documents)} on {SYSTEMS.get(system, system)}", theme)
 
 
 def table(found: dict[str, dict[str, Result]]) -> str:
@@ -482,7 +501,7 @@ def table(found: dict[str, dict[str, Result]]) -> str:
         "<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->", "<!-- SPDX-License-Identifier: MPL-2.0 -->", "",
         "# Comparison results", "",
         "Written by `.github/scripts/compare_plot.py` from the JSON files beside it, which `crates/compare` "
-        "writes on GitHub-hosted runners. Times are per iteration: one write, then reading every leaf. Each sample "
+        "and its Solid runner, `crates/compare/solid`, write. Times are per iteration: one write, then reading every leaf. Each sample "
         "times enough iterations to take about 10 ms, and each library's values are checked after every sample.", "",
     ]
     for system in sorted(found, key=lambda s: list(SYSTEMS).index(s) if s in SYSTEMS else 99):
@@ -490,49 +509,43 @@ def table(found: dict[str, dict[str, Result]]) -> str:
         env: dict[str, object] = environment(documents)
         out += [f"## {SYSTEMS.get(system, system)}", "",
                 f"{runner(env)}; {hardware(env)}; "
-                f"{env.get('rustc')}, {env.get('profile')} build, {allocator(documents)}; tokio {env.get('tokio')}; commit "
+                f"{env.get('rustc')}, {env.get('profile')} build, {allocator(documents)}; tokio {env.get('tokio')}"
+                f"{runtimes(documents).replace(' · ', '; ')}; commit "
                 f"`{str(env.get('commit') or 'unknown')[:12]}`, run {env.get('run') or 'local'}, {when(env)}.", ""]
-        for library in LIBRARIES:
-            if d := documents.get(library):
-                out.append(f"- **{library}** (`{d.get('package')}` {d.get('version')}): {d.get('api')}; {d.get('how')}.")
-        out += ["", "| case | " + " | ".join(LIBRARIES) + " |", "|---|" + "---:|" * len(LIBRARIES)]
+        columns: list[str] = present(documents)
+        for library in columns:
+            d: Result = documents[library]
+            out.append(f"- **{library}** (`{d.get('package')}` {d.get('version')}): {d.get('api')}; {d.get('how')}.")
+        out += ["", "| case | " + " | ".join(columns) + " |", "|---|" + "---:|" * len(columns)]
         names: list[str] = []
-        for library in LIBRARIES:
+        for library in columns:
             names += [str(c.get("name")) for c in entries(documents.get(library), "cases") if str(c.get("name")) not in names]
         for name in names:
             cells: list[str] = []
-            for library in LIBRARIES:
+            for library in columns:
                 hit: list[Entry] = [c for c in entries(documents.get(library), "cases") if c.get("name") == name]
                 cells.append(cell(hit[0]) if hit else "—")
             out.append(f"| {name} | " + " | ".join(cells) + " |")
         for series in ("width", "work"):
             rows: dict[str, dict[float, Entry]] = {}
             axis_name: str = series
-            for library in LIBRARIES:
+            for library in columns:
                 for line in entries(documents.get(library), "series"):
                     if line.get("name") == series:
                         axis_name = str(line.get("axis", series))
                         rows[library] = {number(p.get("x")): p for p in entries(line, "points")}
             if not rows:
                 continue
-            out += ["", f"| {axis_name} | " + " | ".join(LIBRARIES) + " |", "|---:|" + "---:|" * len(LIBRARIES)]
+            out += ["", f"| {axis_name} | " + " | ".join(columns) + " |", "|---:|" + "---:|" * len(columns)]
             for x in sorted({x for points in rows.values() for x in points}):
                 out.append(f"| {grouped(x)} | " + " | ".join(
-                    cell(rows[lib][x]) if x in rows.get(lib, {}) else "—" for lib in LIBRARIES) + " |")
+                    cell(rows[lib][x]) if x in rows.get(lib, {}) else "—" for lib in columns) + " |")
         out += ["", "Each cell: median (fastest–slowest sample).", ""]
     return "\n".join(out)
 
 
 def cell(entry: Entry) -> str:
     return f"{duration(stat(entry, 'median_ns'))} ({duration(stat(entry, 'min_ns'))}–{duration(stat(entry, 'max_ns'))})"
-
-
-def picture(base: str, system: str, chart: str, where: str) -> str:
-    """A chart in light and dark for a README, linked to the chart on its own."""
-    alt: str = f"{ALT[chart]}, lithia, Leptos, Dioxus and Sycamore, {where}"
-    return (f'<a href="{base}/{system}-{chart}-light.svg" title="Open the chart; hover ⓘ for the machine and versions">\n'
-            f'<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="{base}/{system}-{chart}-dark.svg">\n'
-            f'  <img alt="{escape(alt)}" src="{base}/{system}-{chart}-light.svg" width="100%">\n</picture>\n</a>')
 
 
 def machines(comparative: Path) -> dict[str, dict[str, dict[str, Result]]]:
@@ -544,51 +557,13 @@ def machines(comparative: Path) -> dict[str, dict[str, dict[str, Result]]]:
     return found
 
 
-def readme_block(comparative: Path) -> str:
-    """The README's charts: GitHub's runners first, then each machine with a set under `comparative`."""
-    runners: str = f"{RAW}/stats/docs/comparative/{RUNNERS}/charts"
-    out: list[str] = [README_START, "", "### On GitHub's runners", ""]
-    out += ["\n\n".join(picture(runners, "linux", chart, "on a GitHub-hosted Linux runner") for chart in ALT), ""]
-    for system in ("macos", "windows"):
-        name: str = SYSTEMS[system]
-        out += ["<details>", f"<summary>{name}</summary>", "",
-                "\n\n".join(picture(runners, system, chart, f"on a GitHub-hosted {name} runner") for chart in ALT),
-                "", "</details>", ""]
-    sets: dict[str, dict[str, dict[str, Result]]] = machines(comparative)
-    if sets:
-        out += ["### On our own machines", ""]
-    for machine, systems in sets.items():
-        for system, documents in systems.items():
-            env: dict[str, object] = environment(documents)
-            base: str = f"{RAW}/nightly/docs/comparative/{machine}/charts"
-            drawn: list[str] = [c for c in ALT if (comparative / machine / "charts" / f"{system}-{c}-light.svg").exists()]
-            out += ["<details>", f"<summary><b>{escape(machine)}</b>: {escape(hardware(env))}; "
-                    f"{escape(str(env.get('os_version') or SYSTEMS.get(system, system)))}; {escape(allocator(documents))}"
-                    f"</summary>", "", "\n\n".join(picture(base, system, c, f"on {machine}") for c in drawn), "",
-                    "</details>", ""]
-    return "\n".join(out + [README_END])
-
-
-def update_readme(readme: Path, comparative: Path) -> bool:
-    """Replaces the README's chart block; true when that changed it."""
-    current: str = readme.read_text(encoding="utf-8")
-    start: int = current.find(README_START)
-    end: int = current.find(README_END)
-    if start < 0 or end < start:
-        print(f"{readme} has no chart block to replace")
-        return False
-    updated: str = current[:start] + readme_block(comparative) + current[end + len(README_END):]
-    if updated != current:
-        readme.write_text(updated, encoding="utf-8", newline="\n")
-    return updated != current
-
-
 def index(comparative: Path) -> str:
     """docs/comparative/README.md: every set of results and where it ran."""
     out: list[str] = [
         "<!-- SPDX-FileCopyrightText: 2026 lithia Authors -->", "<!-- SPDX-License-Identifier: MPL-2.0 -->", "",
         "# Comparison results", "",
-        "`crates/compare` runs the same cases on lithia, Leptos, Dioxus and Sycamore. Each folder here holds one "
+        "`crates/compare` runs the same cases on lithia, Leptos, Dioxus and Sycamore, and `crates/compare/solid` on "
+        "Solid 2.0 under Node, wherever Node is installed. Each folder here holds one "
         "machine's results, written by `.github/scripts/compare_local.py` and named after the machine; the "
         "GitHub-hosted runners' results are written after every release to "
         f"[`{RUNNERS}` on the `stats` branch](https://github.com/{REPO}/blob/stats/docs/comparative/{RUNNERS}/README.md). "
@@ -611,7 +586,6 @@ def main(argv: list[str]) -> int:
         comparative: Path = ROOT / "docs/comparative"
         (comparative / "README.md").write_text(index(comparative), encoding="utf-8", newline="\n")
         print(f"wrote {comparative / 'README.md'}")
-        print("README.md's charts " + ("updated" if update_readme(ROOT / "README.md", comparative) else "unchanged"))
         return 0
     data: Path = Path(argv[argv.index("--data") + 1]) if "--data" in argv[:-1] else ROOT / "docs/comparative"
     found: dict[str, dict[str, Result]] = load(data)

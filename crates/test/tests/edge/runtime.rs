@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 
 #[test]
 fn a_run_whose_runtime_shut_down_fails_its_node() {
@@ -20,9 +20,10 @@ fn a_run_whose_runtime_shut_down_fails_its_node() {
         (n, sleepy)
     });
     drop(runtime);
-    match lithia::status(&sleepy) {
-        Status::Failed(failure) => assert_eq!(failure.message, "runtime shut down"),
-        other => panic!("expected Failed, got {other:?}"),
+    assert_eq!(sleepy.node.state().get(), State::Failed);
+    match &*sleepy.node.error().get() {
+        Some(failure) => assert_eq!(failure.message, "runtime shut down"),
+        None => panic!("a failed node holds its failure"),
     }
     assert_eq!(*n.get(), 1);
 }
@@ -36,22 +37,23 @@ fn a_runtime_shutting_down_fails_the_strict_children_of_its_runs() {
             tokio::time::sleep(Duration::from_secs(60)).await;
             *n.get()
         });
-        let strict: DerivedNode<u32> = node!(|sleepy| *sleepy.get(), resilience = NONE);
+        let strict: DerivedNode<u32> = node!(|sleepy| *sleepy.get(), { resilience: NONE });
         for _ in 0..500 {
             // Until sleepy suspends and strict has run on its item.
-            if matches!(lithia::status(&strict), Status::Ready) {
+            if strict.node.state().get() == State::Ready {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         (n, sleepy, strict)
     });
-    assert!(matches!(lithia::status(&strict), Status::Ready));
+    assert!(strict.node.state().get() == State::Ready);
     drop(runtime);
-    assert!(matches!(lithia::status(&sleepy), Status::Failed(_)));
-    match lithia::status(&strict) {
-        Status::Failed(failure) => assert_eq!(failure.message, "parent failed"),
-        other => panic!("expected Failed, got {other:?}"),
+    assert!(sleepy.node.state().get() == State::Failed);
+    assert_eq!(strict.node.state().get(), State::Failed);
+    match &*strict.node.error().get() {
+        Some(failure) => assert_eq!(failure.message, "parent failed"),
+        None => panic!("a failed node holds its failure"),
     }
     assert_eq!(*n.get(), 1);
 }
@@ -64,7 +66,7 @@ fn a_derived_node_needs_a_runtime() {
     assert!(created.is_err(), "as tokio::spawn would, creation without a runtime panics");
 }
 
-#[lithia::test(flavor = "current_thread")]
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn the_current_thread_flavour_works() {
     let a: SourceNode<u32> = node!(2);
     let squared: DerivedNode<u32> = node!(|a| *a.get() * *a.get());
@@ -74,7 +76,7 @@ async fn the_current_thread_flavour_works() {
     assert_eq!(*squared.get(), 9);
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
 async fn spawn_blocking_outside_bodies_delivers_in_the_caller_scope() {
     let a: SourceNode<u32> = node!(0);
     let doubled: DerivedNode<u32> = node!(|a| *a.get() * 2);
@@ -84,7 +86,7 @@ async fn spawn_blocking_outside_bodies_delivers_in_the_caller_scope() {
     assert_eq!(*doubled.get(), 42);
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_wide_fan_out_runs_every_child_once_per_write() {
     // More ready children than the workers' runner tasks hold, so they are packed (spec §11.4, step 4).
     const WIDTH: usize = 1000;
@@ -108,7 +110,7 @@ async fn a_wide_fan_out_runs_every_child_once_per_write() {
     assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 4 * WIDTH, "first runs and three writes");
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_chain_longer_than_one_task_runs_in_order() {
     // Past one task's budget the chain goes on in another task, still in order.
     let source: SourceNode<u64> = node!(0);
@@ -127,7 +129,7 @@ async fn a_chain_longer_than_one_task_runs_in_order() {
     }
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_panic_on_the_fast_path_fails_only_its_node() {
     let a: SourceNode<u32> = node!(1);
     let p: DerivedNode<u32> = node!(|a| {
@@ -140,7 +142,7 @@ async fn a_panic_on_the_fast_path_fails_only_its_node() {
     lithia::flush().await;
     a.set(2);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&p), Status::Failed(_)));
+    assert!(p.node.state().get() == State::Failed);
     assert_eq!((*s.get(), *t.get()), (102, 204), "runs after the panic still ran");
     a.set(3);
     lithia::flush().await;
@@ -213,14 +215,15 @@ fn ready_runs_packed_for_a_runtime_that_shuts_down_fail_like_runs() {
     hub.set(2); // from outside the runtime: its runs are queued there
     drop(runtime);
     for child in &children {
-        match lithia::status(child) {
-            Status::Failed(failure) => assert_eq!(failure.message, "runtime shut down"),
-            other => panic!("expected Failed, got {other:?}"),
+        assert_eq!(child.node.state().get(), State::Failed);
+        match &*child.node.error().get() {
+            Some(failure) => assert_eq!(failure.message, "runtime shut down"),
+            None => panic!("a failed node holds its failure"),
         }
     }
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_body_blocking_on_flush_does_not_wait_for_its_own_poll_to_end() {
     let input: SourceNode<u32> = node!(0);
     let out: SourceNode<u32> = node!(0);
@@ -244,7 +247,7 @@ async fn a_body_blocking_on_flush_does_not_wait_for_its_own_poll_to_end() {
 /// Records the thread each run of a node runs on.
 type Threads = std::sync::Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>>;
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_flush_runs_the_synchronous_runs_its_write_readies_on_its_own_thread() {
     let threads: Threads = Threads::default();
     let a: SourceNode<u32> = node!(0);
@@ -320,8 +323,7 @@ impl Gate {
 enum Write {
     /// The caller writes and awaits `flush`, whose writer runs what the write readies.
     Flush,
-    /// A task writes and ends without `flush`: its poll's end readies the siblings into one runner
-    /// task.
+    /// A task writes and ends without `flush`: its poll's end readies the siblings into one runner task.
     Ended,
 }
 
@@ -358,7 +360,7 @@ async fn held_behind_a_blocked_body(write: Write) {
                 .await
                 .unwrap();
                 for sibling in &siblings {
-                    lithia::test::settled(sibling).await;
+                    lithia::testing::settled(sibling).await;
                 }
             }
         }
@@ -369,27 +371,27 @@ async fn held_behind_a_blocked_body(write: Write) {
     assert_eq!(gate.missed.load(std::sync::atomic::Ordering::Relaxed), 0, "a wait at the gate timed out");
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn runs_a_writer_holds_behind_a_blocked_body_run_once_it_returns() {
     held_behind_a_blocked_body(Write::Flush).await;
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
 async fn runs_a_writer_holds_behind_a_blocked_body_run_once_it_returns_on_one_worker() {
     held_behind_a_blocked_body(Write::Flush).await;
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
 async fn runs_a_writer_on_the_only_worker_holds_behind_a_blocked_body_run_once_it_returns() {
     lithia::spawn(held_behind_a_blocked_body(Write::Flush)).await.unwrap();
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn runs_a_runner_task_holds_behind_a_blocked_body_run_once_it_returns() {
     held_behind_a_blocked_body(Write::Ended).await;
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 1)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
 async fn runs_a_runner_task_holds_behind_a_blocked_body_run_once_it_returns_on_one_worker() {
     held_behind_a_blocked_body(Write::Ended).await;
 }
@@ -402,7 +404,7 @@ async fn poll_once(flush: &mut Flush) -> std::task::Poll<()> {
     std::future::poll_fn(|cx: &mut std::task::Context<'_>| std::task::Poll::Ready(flush.as_mut().poll(cx))).await
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs() {
     let threads: Threads = Threads::default();
     let a: SourceNode<u32> = node!(0);
@@ -430,7 +432,7 @@ async fn a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs() {
     let mut dropped: Flush = Box::pin(lithia::flush());
     assert!(poll_once(&mut dropped).await.is_pending());
     drop(dropped);
-    lithia::test::settled(&tail).await;
+    lithia::testing::settled(&tail).await;
     assert_eq!(*tail.get(), 302);
 }
 
@@ -439,7 +441,7 @@ async fn writer_held_under_main() {
     held_behind_a_blocked_body(Write::Flush).await;
 }
 
-#[lithia::main(worker_threads = 1)]
+#[lithia::main(tokio::main(worker_threads = 1))]
 async fn writer_held_under_main_on_one_worker() {
     held_behind_a_blocked_body(Write::Flush).await;
 }
@@ -467,11 +469,11 @@ fn runs_a_runner_task_under_main_holds_behind_a_blocked_body_run_once_it_returns
 #[lithia::test]
 async fn a_test_may_return_a_result() -> Result<(), String> {
     let n: SourceNode<u32> = node!(1);
-    lithia::test::settled(&n).await;
+    lithia::testing::settled(&n).await;
     if *n.get() == 1 { Ok(()) } else { Err(format!("read {}", n.get())) }
 }
 
-#[lithia::test(flavor = "current_thread", start_paused = true)]
+#[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]
 async fn a_test_may_start_with_its_clock_paused() {
     let before: std::time::Instant = std::time::Instant::now();
     tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
@@ -534,7 +536,7 @@ fn values_drop_on_their_own_nodes_runtime() {
                     let _ = hub.get();
                     DropsOn(seen.clone(), *on_a)
                 },
-                init = init
+                { init: init },
             );
         });
     }
@@ -556,8 +558,8 @@ fn values_drop_on_their_own_nodes_runtime() {
     });
     rt_b.block_on(async { lithia::flush().await });
     rt_a.block_on(async {
-        drop(hub); // one sweep lets go of every watcher, on both runtimes
-        let _ = lithia::test::live_nodes().await;
+        drop(hub); // the hub's fall lets go of every watcher, on both runtimes
+        let _ = lithia::testing::live_nodes().await;
     });
     let seen: Vec<(bool, Option<tokio::runtime::Id>)> = seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 3 * 16, "the init value, the first item and the last of each watcher");
@@ -585,11 +587,11 @@ fn plain_sources_drop_their_values_on_their_own_runtime() {
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let b_id: tokio::runtime::Id = rt_b.handle().id();
     let seen: Seen = Default::default();
-    let source: SourceNode<DropsOn> = rt_b.block_on(async { node!(DropsOn(seen.clone()), no_equals) });
+    let source: SourceNode<DropsOn> = rt_b.block_on(async { node!(DropsOn(seen.clone()), { no_equals }) });
     rt_a.block_on(async {
         source.set(DropsOn(seen.clone())); // the first value drops on the source's runtime, B
         drop(source); // and so does the second
-        let _ = lithia::test::live_nodes().await;
+        let _ = lithia::testing::live_nodes().await;
     });
     let seen: Vec<Option<tokio::runtime::Id>> = seen.lock().unwrap().clone();
     assert_eq!(seen, vec![Some(b_id), Some(b_id)]);

@@ -9,12 +9,71 @@
 [![TLA+ models](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/lilybw/lithia/stats/docs/badges/tla.json)](https://github.com/lilybw/lithia/tree/nightly/docs/tla)
 [![loom models](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/lilybw/lithia/stats/docs/badges/loom.json)](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md)
 [![tests](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/lilybw/lithia/stats/docs/badges/tests.json)](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md)
+[![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/lilybw/lithia/stats/docs/badges/coverage.json)](https://github.com/lilybw/lithia/blob/nightly/docs/VERIFICATION.md#coverage)
 
-Thread-safe, fine-grained reactivity for Rust, after Solid 2.0's signals. One macro, `node!`, makes
-every kind of node; tokio runs them across threads.
+Parallel and concurrent signal engine for Rust. Minimal yet flexible. General-purpose yet performant. First of its class.
+A passion project that had a bit of scope creep. 
 
 **[Documentation](https://lilybw.com/lithia/)** · [API reference](https://lilybw.com/lithia/api/lithia/) ·
 [Design spec](https://lilybw.com/lithia/spec/) · [Releases](https://github.com/lilybw/lithia/releases)
+
+## Mental model
+The least incorrect way to imagine the reactive graph lithia lets you build is a tangled-up fishing net. Messy - like reality.
+
+A reactive graph structures computations so that a program (sometimes called a "signal engine") can schedule them and track the dependencies between them.
+From one angle, it's the computational sibling of DI containers (Spring, Dagger, Bevy, Boost.DI, ...), which inject and discover capabilities procedurally.
+
+In lithia, everything is but a node, but that gets hard to reason about, so in a rare moment of ordering chaos, here are some established terms, subject to change but good to know:
+
+| Term         | Representing type  | Explanation                              | Example |
+| ------------ | ------------------ | --------------------------------------- | ------- |
+| source  | `SourceNode<...>`  | node with no parents                    | `let parent = node!(5); node!(SomeStruct {...})` |
+| derived | `DerivedNode<...>` | node with parents                       | `let child = node!(\|parent\| println!("{}", parent))` |
+| sub-node     | `either`    | node made in a sub-node slot            | `let hostA = node!(sub1: 45, sub2: 57); let hostB = node!(\|...ins\| (sub1, sub2, sub3) { body });` |
+| host-node    | `SubGraph<...?!?>`    | node with sub-nodes                     | `/* see above */` |
+<details>
+<summary>More</summary>
+
+| Term         | Representing type  | Explanation                              | Example |
+| ------------ | ------------------ | --------------------------------------- | ------- |
+| subtle      | `either` | a sub-node amongst sub-nodes of same host | `let hostA = node!(subtleA: 45, subtleB: 57);` |
+| child        | `DerivedNode`    | any derived node that is not a sub-node | `let parent = node!(5); let child = node!(\|parent\| println!("{}", parent))` |
+| sibling      | `either`    | A child amongst children of same parent | ` let brother = node!(\|parent\|...); let sister = node!(\|parent\|...); let spawn = node!(\|parent\|...);` |
+| parent       | `either`    | any node handle              | `/* see above */` |
+<i>Why is there a difference between siblings and subtles? Mental model and batch processing. </i>
+</details>
+<br/>
+All of them are made with the `node!` macro. The design spec has every form and option:
+[`node!`](https://lilybw.com/lithia/spec/#31-node), [options](https://lilybw.com/lithia/spec/#32-options)
+and [outputs and fields](https://lilybw.com/lithia/spec/#37-outputs-and-fields).
+
+### Source 
+The general form of a source node. Each field is a sub-node.
+```rust
+# use lithia::node;
+let user = node!(name: "Gertrude", age: "how dare you...", favorite_animal: "definitely not cats");
+println!("{}", user.age.get()); // => "how dare you..."
+``` 
+<i>For those who know Stores: lithia aims to make related source nodes so convenient that, hopefully, a dedicated Store is never needed.</i>
+
+### Derived
+The general form of a derived (reactive) computation, a derived node. Its outputs are sub-nodes too.
+```rust
+# use lithia::node;
+# #[lithia::main]
+# async fn main() {
+let color = node!((255u8, 255u8, 255u8));
+let channels = node!(|color| (r_chan, g_chan, b_chan) {
+  emit { r_chan: color.get().0, g_chan: color.get().1, b_chan: color.get().2 };
+});
+# lithia::flush().await;
+# assert_eq!(*channels.g_chan.get(), 255);
+# }
+```
+
+<br/>
+
+# Usage Overview
 
 ```rust
 use lithia::{DerivedNode, SourceNode, node};
@@ -22,13 +81,85 @@ use lithia::{DerivedNode, SourceNode, node};
 #[lithia::main]
 async fn main() {
     let count: SourceNode<u32> = node!(0);                           // source node
-    let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2); // derived node
-    let _log: DerivedNode<()> = node!(|doubled| println!("{}", doubled.get())); // effect
-    count.set(3);
+    let doubled: DerivedNode<u32> = node!(|count| count.get() * 2); // derived node
+    let log: DerivedNode<()> = node!(|doubled| println!("{}", doubled.get())); // effect
+
+    // Fields: a host-node with any number of sub-nodes, reached as the fields of a struct.
+    let user = node!(x: 4u32, y: 1u32, name: "hiiii", sum: node!(|x, y| x.get() + y.get()));
+
+    // Named outputs, each a node! shorthand too. With fields, they define sub-graphs of any size and shape.
+    let mediator = node!(|user.x as stored, doubled| (equal { init: false }, value, note { init: "always valid" }) {
+        emit { equal: stored.get() == doubled.get() };                // one output
+        emit { value: *stored.get(), note: "just for showcase purposes" }; // or several
+    });
+    let _npm_hint: DerivedNode<()> = node!(|mediator.equal| if mediator.equal.get() {
+        println!("there is an npm package for that, you know");
+    });
+
+    #[derive(Default)]
+    struct Greeting { text: &'static str }
+    // Parentheses escape what would otherwise read as named outputs, and do the same for functions and closures.
+    let greeting = node!(|log, user.name| (Greeting { text: *user.name.get() }));
+    let _spaghetti = node!(|greeting| println!("spaghetti says: {}", greeting.get().text));
+
+    count.set(2);
     lithia::flush().await;
-    assert_eq!(*doubled.get(), 6);
+    assert!(*mediator.equal.get());
+    assert_eq!(*user.sum.get(), 5);
 }
 ```
+
+## Using it
+
+```toml
+[dependencies]
+lithia-core = "1.0.0-rc.3"
+```
+
+On crates.io the package is `lithia-core`; code names it `lithia`. To follow development instead, pin a
+`nightly` commit: `lithia-core = { git = "https://github.com/lilybw/lithia", rev = "<commit>" }`.
+
+It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithia::main]` and
+`#[lithia::test]`, which take tokio's own attribute with any of its settings,
+`#[lithia::main(tokio::main(flavor = "current_thread"))]`, or use it from inside any tokio runtime, where
+`lithia::task::scope(future).await` runs a future as `#[lithia::main]` runs its body. `use lithia::prelude::*;`
+brings the macros, the handles and the traits generic code takes.
+
+<details>
+<summary>Versioning</summary>
+lithia follows semantic versioning, with three exceptions: `lithia::__private`, which only the macros'
+expansions use; `lithia::testing`, whose test utilities, built with the `test-util` feature
+(`lithia-core = { version = "…", features = ["test-util"] }` under `[dev-dependencies]`), may change in any
+release; and the access modules for crates built on lithia, each behind its own Cargo feature (`lita-access`,
+`linbo-access`), which is renamed whenever its surface changes (spec 7.6). `lithia-macro` is pinned to the exact
+version of `lithia-core` it belongs to, so depend on `lithia-core` alone, by any name: the macros' expansions
+follow the name your `Cargo.toml` gives it, as `reactive = { package = "lithia-core" }`, or a facade's that
+re-exports it (spec 4.5). Raising the minimum Rust version is a minor release, never a patch.
+One rise is expected: once Rust stabilizes `async gen` blocks and `yield`, `node!` will lower its
+generator bodies to them instead of by hand.
+</details>
+
+### rust-analyzer
+rust-analyzer's default macro protocol does not support the type generation of rc4, so the editor leaves those types unresolved; `cargo build` is unaffected.
+
+Its newer, bidirectional protocol works but is not yet the default. Until it is, opt in with a recent rust-analyzer and a toolchain of 1.93.0 or newer (lithia itself needs 1.95); in VS Code: `"rust-analyzer.server.extraEnv": { "RUST_ANALYZER_USE_POSTCARD": "1" }`. rust-analyzer's source checks only that the variable is set and the toolchain's version; that the editor then resolves the types has not been verified here.
+
+rust-analyzer expands `types!()` again only when its call changes or the server reloads. After adding a `let pos: Pos = node!(…)`, `Pos` stays unresolved in the editor until you run "rust-analyzer: Restart server"; `cargo build` is not affected.
+
+More in [rust-analyzer discussion #23855](https://github.com/rust-lang/rust-analyzer/discussions/23855) and [pull request #23857](https://github.com/rust-lang/rust-analyzer/pull/23857).
+
+
+## Engine Approach
+lithia is loosely based on MV-RP, with a completely different design philosophy: it accommodates chaos rather than ensuring glitch freedom and correctness.
+So lithia guarantees glitch freedom only within one epoch, and a node that must not read partial batches says so with an option, `{ batches: WHOLE }`.
+Other design decisions:
+
+1. Optimistic pending: every node always has a valid value, and propagation reads the latest one, whatever batch it came from (unless that option says otherwise).
+2. Supersession: no node is guaranteed to receive every update; a newer write may propagate and supersede one still being resolved.
+3. Async first: every node body is an async iterable, which may produce any number of values at any time.
+4. Immediate visibility: a write to a node from within a node body is visible at once to the writing body itself. Other engines make the change visible only once the epoch concludes.
+5. New nodes everywhere: a node body may create any number of new nodes at any time. It could even emit generated nodes to subtles, or to siblings keyed on itself.
+
 
 ## What it does
 
@@ -36,26 +167,28 @@ async fn main() {
   when `a` or `b` changes; one that returns `()` is an effect.
 - Handles are `Send + Sync`, and bodies run on tokio's worker threads. Within one batch of writes,
   propagation is glitch-free: a node reached along two paths runs once, with both inputs updated.
-  Batches written concurrently can still meet at such a node; `batches = WHOLE` makes it wait for both.
+  Batches written concurrently can still meet at such a node; `{ batches: WHOLE }` makes it wait for both.
 - Bodies can `.await` and can `yield` several values in turn. Pending and failed are states of a node,
-  and a panic fails its node, not the program.
+  and a panic fails its node, not the program: `foo.node.state()` and `foo.node.error()` read its state
+  and its last failure apart, and a body that depends on one reruns only when it changes.
 - No owners: a node lives while something outside lithia can still make it run. Nodes created inside
-  a body are rebuilt on each run, or kept with `key = …`, which reruns only those whose inputs changed.
+  a body are rebuilt on each run, or kept with `{ key: … }`, which reruns only those whose inputs changed.
 - Every release passes the tests on Linux, macOS and Windows, the loom models, and TLC on
   [TLA+ models](docs/tla) of scheduling and lifetimes. [`docs/VERIFICATION.md`](docs/VERIFICATION.md)
   lists every check.
 
 ## How it compares
 
-lithia's scheduler is derived from MV-RP,\* and as far as we know lithia is the first signal engine for
+lithia's scheduler is derived from MV-RP\*, and as far as we know lithia is the first signal engine for
 Rust built on it. It leads in parallel work: when node bodies do real work, it runs them on every core.
-In synchronous work it pays for scheduling and thread safety at every node. Sycamore, which runs on one
-thread, is fastest in most of those cases, and lithia ranges from first, on a broad fan-out, to last, at
-creating nodes. It is fast enough for most synchronous work, native GUIs included.
+In synchronous work it pays for scheduling and thread safety at every node. Among the Rust libraries,
+Sycamore, which runs on one thread, is fastest in most of those cases, and lithia ranges from first, on a
+broad fan-out, to last, at creating nodes. It is fast enough for most synchronous work, native GUIs included.
+Solid 2.0 runs the same cases under Node, as a reference from outside Rust, on one thread as JavaScript does.
 
 \* MV-RP (Multi-Version RP) is the thread-safe propagation algorithm REScala introduced for Scala:
 [Drechsler, Mogk, Salvaneschi and Mezini, *Thread-Safe Reactive Programming*, OOPSLA 2018](https://doi.org/10.1145/3276477).
-"First" is as of November 2026, among the crates we could find.
+"First" is as of November 2026, among the crates that were found.
 
 <!-- comparison charts: written by .github/scripts/compare_plot.py --readme; edits here are replaced -->
 
@@ -64,28 +197,28 @@ creating nodes. It is fast enough for most synchronous work, native GUIs include
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-width-dark.svg">
-  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-width-light.svg" width="100%">
+  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus, Sycamore and Solid 2.0, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-width-light.svg" width="100%">
 </picture>
 </a>
 
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-throughput-dark.svg">
-  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-throughput-light.svg" width="100%">
+  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus, Sycamore and Solid 2.0, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-throughput-light.svg" width="100%">
 </picture>
 </a>
 
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-work-dark.svg">
-  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-work-light.svg" width="100%">
+  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus, Sycamore and Solid 2.0, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-work-light.svg" width="100%">
 </picture>
 </a>
 
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-cases-dark.svg">
-  <img alt="Time per write in each case, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-cases-light.svg" width="100%">
+  <img alt="Time per write in each case, lithia, Leptos, Dioxus, Sycamore and Solid 2.0, on a GitHub-hosted Linux runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/linux-cases-light.svg" width="100%">
 </picture>
 </a>
 
@@ -95,28 +228,28 @@ creating nodes. It is fast enough for most synchronous work, native GUIs include
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-width-dark.svg">
-  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-width-light.svg" width="100%">
+  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus, Sycamore and Solid 2.0, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-width-light.svg" width="100%">
 </picture>
 </a>
 
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-throughput-dark.svg">
-  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-throughput-light.svg" width="100%">
+  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus, Sycamore and Solid 2.0, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-throughput-light.svg" width="100%">
 </picture>
 </a>
 
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-work-dark.svg">
-  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-work-light.svg" width="100%">
+  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus, Sycamore and Solid 2.0, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-work-light.svg" width="100%">
 </picture>
 </a>
 
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-cases-dark.svg">
-  <img alt="Time per write in each case, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-cases-light.svg" width="100%">
+  <img alt="Time per write in each case, lithia, Leptos, Dioxus, Sycamore and Solid 2.0, on a GitHub-hosted macOS runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/macos-cases-light.svg" width="100%">
 </picture>
 </a>
 
@@ -128,164 +261,45 @@ creating nodes. It is fast enough for most synchronous work, native GUIs include
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-width-dark.svg">
-  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-width-light.svg" width="100%">
+  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus, Sycamore and Solid 2.0, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-width-light.svg" width="100%">
 </picture>
 </a>
 
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-throughput-dark.svg">
-  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-throughput-light.svg" width="100%">
+  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus, Sycamore and Solid 2.0, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-throughput-light.svg" width="100%">
 </picture>
 </a>
 
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-work-dark.svg">
-  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-work-light.svg" width="100%">
+  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus, Sycamore and Solid 2.0, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-work-light.svg" width="100%">
 </picture>
 </a>
 
 <a href="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-cases-dark.svg">
-  <img alt="Time per write in each case, lithia, Leptos, Dioxus and Sycamore, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-cases-light.svg" width="100%">
+  <img alt="Time per write in each case, lithia, Leptos, Dioxus, Sycamore and Solid 2.0, on a GitHub-hosted Windows runner" src="https://raw.githubusercontent.com/lilybw/lithia/stats/docs/comparative/github-runner/charts/windows-cases-light.svg" width="100%">
 </picture>
 </a>
 
 </details>
-
-### On our own machines
-
-<details>
-<summary><b>minas-tirith</b>: AMD Ryzen 9 7950X3D 16-Core Processor, 16 cores, 32 threads, 63 GiB; Microsoft Windows 11 Home 10.0.26300; mimalloc allocator</summary>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-width-dark.svg">
-  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-width-light.svg" width="100%">
-</picture>
-</a>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-throughput-dark.svg">
-  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-throughput-light.svg" width="100%">
-</picture>
-</a>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-work-dark.svg">
-  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-work-light.svg" width="100%">
-</picture>
-</a>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-dark.svg">
-  <img alt="Time per write in each case, lithia, Leptos, Dioxus and Sycamore, on minas-tirith" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/minas-tirith/charts/windows-cases-light.svg" width="100%">
-</picture>
-</a>
-
-</details>
-
-<details>
-<summary><b>spectra</b>: AMD Ryzen 7 8845HS w/ Radeon 780M Graphics, 8 cores, 16 threads, 13 GiB; CachyOS; mimalloc allocator</summary>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-width-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-width-dark.svg">
-  <img alt="Time per write as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-width-light.svg" width="100%">
-</picture>
-</a>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-throughput-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-throughput-dark.svg">
-  <img alt="Nodes computed per second as more nodes do work, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-throughput-light.svg" width="100%">
-</picture>
-</a>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-work-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-work-dark.svg">
-  <img alt="Time per write as each node&#x27;s work grows, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-work-light.svg" width="100%">
-</picture>
-</a>
-
-<a href="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-light.svg" title="Open the chart; hover ⓘ for the machine and versions">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-dark.svg">
-  <img alt="Time per write in each case, lithia, Leptos, Dioxus and Sycamore, on spectra" src="https://raw.githubusercontent.com/lilybw/lithia/nightly/docs/comparative/spectra/charts/linux-cases-light.svg" width="100%">
-</picture>
-</a>
-
-</details>
-
-<!-- end of comparison charts -->
-
-With every release, all four libraries run the same cases on GitHub-hosted Linux, macOS and Windows
-runners, each at its newest compatible release, and every run is checked for the right values; we run
-them on our own machines too.
-[Every set of results](https://github.com/lilybw/lithia/blob/nightly/docs/comparative/README.md) names
-the machine, compiler and versions it was measured with; open a chart and hover ⓘ for the same.
-
-The table sets lithia beside the reactive cores of three Rust UI frameworks. lithia is an engine, not a
-framework, and it is new; "—" means we found no such feature in that project's code or documentation
-(November 2026).
-
-| | lithia | Leptos (`reactive_graph`) | Dioxus (`dioxus-signals`) | Sycamore (`sycamore-reactive`) |
-|---|:-:|:-:|:-:|:-:|
-| Nodes usable from any thread | ✓ | ✓ `Arc` types | signals only | — |
-| Derived values computed on all cores | ✓ | — | — | — |
-| Async derived values | ✓ | ✓ | ✓ in components | ✓ `sycamore` |
-| Dependencies tracked as a body runs, conditional ones too | — declared per node | ✓ | ✓ | ✓ |
-| `Copy` handles | — | ✓ | ✓ | ✓ |
-| Owner scopes that free all they created | — freed when unreachable | ✓ | ✓ | ✓ |
-| Freed when unreachable, without an owner | ✓ | ✓ `Arc` types | — | — |
-| Stores for nested fields | — | ✓ `reactive_stores` | ✓ `dioxus-stores` | — |
-| Runs in the browser (wasm32) | — | ✓ | ✓ | ✓ |
-| A UI framework on top | — | ✓ | ✓ | ✓ |
-| Scheduler checked against a TLA+ model | ✓ | — | — | — |
-| Concurrency model-checked with loom | ✓ | — | — | — |
-| Miri in CI | ✓ | — | — | ✓ |
-| Minimum Rust | 1.95 | 1.88 | 1.79 | 1.94 |
-| First release | 2026 | 2024 (Leptos 2022) | 2023 (Dioxus 2021) | 2021 |
-
-## Using it
-
-```toml
-[dependencies]
-lithia-core = "1"
-```
-
-On crates.io the package is `lithia-core`; code names it `lithia`. To follow development instead, pin a
-`nightly` commit: `lithia-core = { git = "https://github.com/lilybw/lithia", rev = "<commit>" }`.
-
-It needs Rust 1.95 or newer and runs on tokio 1.47 or newer: start with `#[lithia::main]` and
-`#[lithia::test]`, or use it from inside any tokio runtime.
-
-lithia follows semantic versioning, except for `lithia::__private`, which only the macros' expansions
-use, `lithia::test`, test utilities that may change in any release, and the access modules of crates
-built on lithia, behind their own Cargo features (`lithion-access`), which are renamed whenever their
-surface changes (spec 7.6). `lithia-macro` is pinned to the
-exact version of `lithia-core` it belongs to: depend on `lithia-core` alone. Raising the minimum Rust
-version is a minor release, never a patch. One rise is expected: once Rust stabilizes `async gen` blocks
-and `yield`, `node!` will lower its generator bodies to them instead of by hand.
 
 ## Releases and docs
 
 `research-and-development` is the development branch, and it goes to `nightly`, the default branch,
 when the maintainer asks; every push to `nightly` runs the full test matrix. Versions go to crates.io
-from a `nightly` commit that has also passed the slower checks, by hand and after stricter ones, and each
+by hand, from a `nightly` commit that has also passed the slower, stricter checks, and each
 becomes a GitHub release with the crate packages, the docs and the spec. Each release's docs stay online:
 add `?v=<version>` to any page under `api/` or `spec/` of the [docs site](https://lilybw.com/lithia/).
 The next version's docs, as they stand on `research-and-development`, are at
 [`versions/dev/`](https://lilybw.com/lithia/versions/dev/) (`?v=dev`).
 
 The [design spec](https://lilybw.com/lithia/spec/) is the full reference for how lithia behaves and why.
-Also in the repository: [`CHANGELOG.md`](CHANGELOG.md), [`docs/known_bugs.md`](docs/known_bugs.md),
+Also in the repository: [`CHANGELOG.md`](CHANGELOG.md), [`docs/known_bugs.md`](docs/known_bugs.md), [`docs/to_be_profiled.md`](docs/to_be_profiled.md),
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) and [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ## Contributing

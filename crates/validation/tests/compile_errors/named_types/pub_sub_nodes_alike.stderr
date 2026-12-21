@@ -1,0 +1,15 @@
+error: the `pub` sub-node `self_` of `Pos` at $DIR/tests/compile_errors/named_types/pub_sub_nodes_alike.rs:11:20 has no associated type in `PosFields`: `self_` is `Self` in PascalCase, which Rust reserves; name the field apart
+ --> tests/compile_errors/named_types/pub_sub_nodes_alike.rs:8:1
+  |
+8 | lithia::types!();
+  | ^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `PosFields` takes the associated type `AB` twice in `Pos` at $DIR/tests/compile_errors/named_types/pub_sub_nodes_alike.rs:11:20: for the `pub` sub-nodes `a_b` and `a__b`; name one of the fields apart
+ --> tests/compile_errors/named_types/pub_sub_nodes_alike.rs:8:1
+  |
+8 | lithia::types!();
+  | ^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)

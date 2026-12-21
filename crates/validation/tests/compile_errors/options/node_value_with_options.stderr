@@ -1,8 +1,8 @@
 error[E0277]: options apply to a node `node!` makes; a node given as the value is that node, with its own options
   --> tests/compile_errors/options/node_value_with_options.rs:10:34
    |
-10 |     let _same: SourceNode<u32> = node!(a.clone(), equals = |x: &u32, y: &u32| x == y);
-   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+10 |     let _same: SourceNode<u32> = node!(a.clone(), { equals: |x: &u32, y: &u32| x == y });
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |                                  |
    |                                  this value is a node
    |                                  required by a bound introduced by this call

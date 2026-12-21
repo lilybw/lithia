@@ -1,0 +1,196 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! The rise side of support: an anchor count rising from zero brings its node, and what lags below it, in line
+//! before the handle returns, and waits for the trials its increments flagged (spec §10.1).
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use crate::engine::graph::header::Header;
+use crate::engine::graph::ids::NodeId;
+use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::sched::SchedGuard;
+use crate::engine::lifetime::op::Operation;
+use crate::engine::lifetime::support::RISING;
+use crate::engine::lifetime::support::counts::{flags_of, lagging, settle_now};
+use crate::engine::lifetime::support::flags::{CLAIMED, INFLIGHT, LIVE};
+use crate::engine::lifetime::support::marks::lift;
+use crate::engine::lifetime::support::trial::Trial;
+
+crate::engine::sync::thread_local! {
+    /// Trials this thread's increments flagged since its rise began; the rise waits for their carry-out.
+    static FLAGGED: RefCell<Vec<Arc<Trial>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Counts `count` more anchors on `node`. A rise from zero is done, and the handle the caller's, once
+/// it has brought the node and what lags below it in line; an add onto a rise not done waits for it (spec §10.1).
+pub(crate) fn add_anchors(header: &Header, count: usize, node: impl FnOnce() -> NodeRef) {
+    let anchors: &crate::engine::sync::AtomicUsize = &header.lifetime.anchors;
+    let mut seen: usize = anchors.load(Ordering::SeqCst);
+    loop {
+        if seen == 0 {
+            match anchors.compare_exchange(0, count | RISING, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => {
+                    rise(&[node()]);
+                    anchors.fetch_and(!RISING, Ordering::SeqCst);
+                    return;
+                }
+                Err(now) => seen = now,
+            }
+            continue;
+        }
+        match anchors.compare_exchange_weak(seen, seen + count, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => {
+                while seen & RISING != 0 {
+                    crate::engine::sync::yield_now();
+                    seen = anchors.load(Ordering::SeqCst);
+                }
+                return;
+            }
+            Err(now) => seen = now,
+        }
+    }
+}
+
+/// The rise side: brings each raised node in line, waits for the trials its increments flagged, then
+/// walks down through supported nodes crossing each lagging one, until a walk finds none (spec §10.1).
+pub(super) fn rise(raised: &[NodeRef]) {
+    let _op: Operation = crate::engine::lifetime::op::enter();
+    let _ = FLAGGED.try_with(|flagged: &RefCell<Vec<Arc<Trial>>>| flagged.borrow_mut().clear());
+    // Pairs the increments with the claims a trial reads counts after.
+    crate::engine::sync::fence(Ordering::SeqCst);
+    for node in raised {
+        flag_if_claimed(node.header());
+        settle_now(node, false);
+    }
+    wait_flagged();
+    let walked: usize = rise_walk(raised);
+    crate::engine::lifetime::op::count_rise(walked);
+}
+
+/// Nodes a rise's walk keeps inline before it spills into an ordered set.
+pub(super) const SEEN_INLINE: usize = 32;
+
+/// The nodes a walk has visited: a list it scans while short, an ordered set past `SEEN_INLINE`.
+#[derive(Default)]
+pub(super) struct Seen {
+    few: smallvec::SmallVec<[NodeId; SEEN_INLINE]>,
+    many: Option<BTreeSet<NodeId>>,
+}
+
+impl Seen {
+    /// Records `id`; false if the walk visited it already.
+    pub(super) fn insert(&mut self, id: NodeId) -> bool {
+        if let Some(many) = self.many.as_mut() {
+            return many.insert(id);
+        }
+        if self.few.contains(&id) {
+            return false;
+        }
+        if self.few.len() < SEEN_INLINE {
+            self.few.push(id);
+        } else {
+            let mut many: BTreeSet<NodeId> = self.few.drain(..).collect();
+            many.insert(id);
+            self.many = Some(many);
+        }
+        true
+    }
+}
+
+/// Walks from `raised`, crossing each lagging node it meets that no trial has claimed, and below a node only
+/// while it is supported and marked; again until a pass crosses nothing and flags no trial (spec §10.1).
+pub(super) fn rise_walk(raised: &[NodeRef]) -> usize {
+    let mut walked: usize = 0;
+    let mut next: Vec<NodeRef> = Vec::new();
+    loop {
+        let mut seen: Seen = Seen::default();
+        let mut stack: Vec<NodeRef> = raised.to_vec();
+        let mut marked: Vec<NodeRef> = Vec::new();
+        let mut crossed: bool = false;
+        while let Some(node) = stack.pop() {
+            let header: &Header = node.header();
+            if !seen.insert(header.id) {
+                continue;
+            }
+            walked += 1;
+            if flags_of(header) & (LIVE | CLAIMED) == 0 && lagging(header) {
+                settle_now(&node, false);
+                crossed = true;
+            }
+            // Only a crossing up that left a node behind marks its node: elsewhere nothing below lags.
+            if flags_of(header) & (LIVE | INFLIGHT) != LIVE | INFLIGHT {
+                continue;
+            }
+            {
+                let mut sched: SchedGuard<'_> = header.lock_sched();
+                out_edges(header, &mut sched, &mut next);
+            }
+            stack.append(&mut next);
+            marked.push(node);
+        }
+        let flagged: bool = wait_flagged();
+        if !crossed && !flagged {
+            // Any thread may lift a mark once nothing below it lags or is marked: the lowest first.
+            for node in marked.iter().rev() {
+                lift(node);
+            }
+            return walked;
+        }
+    }
+}
+
+/// Appends the nodes `header`'s edges reach that support can reach through them, so not scoped ones;
+/// under its scheduling lock.
+pub(super) fn out_edges(header: &Header, sched: &mut SchedGuard<'_>, out: &mut Vec<NodeRef>) {
+    let from: usize = out.len();
+    out.extend(sched.children());
+    out.extend(sched.creations().cloned());
+    if sched.registered {
+        out.extend(header.targets.iter().filter_map(WeakNodeRef::upgrade));
+    }
+    let mut at: usize = from;
+    while at < out.len() {
+        if out[at].header().lifetime.scoped.load(Ordering::SeqCst) {
+            out.swap_remove(at);
+        } else {
+            at += 1;
+        }
+    }
+}
+
+/// After an increment and a fence: if a trial has claimed the node, flags the trial, which then lets go of
+/// nothing more and carries the increment out; a rise waits for that. True if it flagged one.
+pub(super) fn flag_if_claimed(header: &Header) -> bool {
+    if flags_of(header) & CLAIMED == 0 {
+        return false;
+    }
+    let trial: Option<Arc<Trial>> = header.lifetime.trial.lock().clone();
+    let Some(trial) = trial else {
+        return false;
+    };
+    trial.flagged.store(true, Ordering::SeqCst);
+    let _ = FLAGGED.try_with(|flagged: &RefCell<Vec<Arc<Trial>>>| flagged.borrow_mut().push(trial));
+    true
+}
+
+/// Waits until every trial this thread flagged has carried out its increments; true if there was one.
+pub(super) fn wait_flagged() -> bool {
+    let flagged: Vec<Arc<Trial>> = FLAGGED
+        .try_with(|flagged: &RefCell<Vec<Arc<Trial>>>| std::mem::take(&mut *flagged.borrow_mut()))
+        .unwrap_or_default();
+    for trial in &flagged {
+        while !trial.carried.load(Ordering::SeqCst) {
+            crate::engine::sync::yield_now();
+        }
+    }
+    !flagged.is_empty()
+}
+
+/// Counts `count` more anchors on `node` as a block's lease ends.
+pub(crate) fn add_lease_anchors(header: &Header, count: usize, node: impl FnOnce() -> NodeRef) {
+    add_anchors(header, count, node);
+}

@@ -53,10 +53,10 @@ async fn one_node_through_two_handles_is_one_dependency() {
 
 #[lithia::test]
 async fn a_four_way_binding_mesh_terminates_and_agrees() {
-    let a: SourceNode<i32> = node!(0, equals = lithia::eq);
-    let b: SourceNode<i32> = node!(0, equals = lithia::eq);
-    let c: SourceNode<i32> = node!(0, equals = lithia::eq);
-    let d: SourceNode<i32> = node!(0, equals = lithia::eq);
+    let a: SourceNode<i32> = node!(0, { equals: lithia::eq });
+    let b: SourceNode<i32> = node!(0, { equals: lithia::eq });
+    let c: SourceNode<i32> = node!(0, { equals: lithia::eq });
+    let d: SourceNode<i32> = node!(0, { equals: lithia::eq });
     let _ab: DerivedNode<()> = node!(|a| {
         b.set(*a.get());
         c.set(*a.get());
@@ -119,7 +119,7 @@ async fn flush_inside_a_body_waits_for_what_it_caused() {
     });
     lithia::flush().await;
     trigger.set(21);
-    lithia::test::settled(&trigger).await;
+    lithia::testing::settled(&trigger).await;
     assert_eq!(*seen.get(), 42);
 }
 
@@ -233,7 +233,7 @@ async fn flush_returns_after_a_deferred_function_panics() {
     assert!(reported.is_some(), "the panic is reported with its message");
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn flush_waits_for_the_run_that_absorbed_its_write() {
     let x: SourceNode<u32> = node!(1);
     let y: SourceNode<u32> = node!(0);
@@ -259,7 +259,7 @@ async fn flush_waits_for_the_run_that_absorbed_its_write() {
     assert_eq!(*doubled.get(), 8);
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 4)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn concurrent_writers_reach_eventual_consistency() {
     let sources: Vec<SourceNode<u64>> = (0..8).map(|_| node!(0u64)).collect();
     let (s0, s1, s2, s3, s4, s5, s6, s7): (
@@ -301,9 +301,9 @@ async fn concurrent_writers_reach_eventual_consistency() {
     for task in tasks {
         task.await.unwrap();
     }
-    lithia::test::settled(&s0).await;
+    lithia::testing::settled(&s0).await;
     for source in &sources {
-        lithia::test::settled(source).await;
+        lithia::testing::settled(source).await;
     }
     let expected: u64 = (1..=8u64).map(|k: u64| 200 * k).sum();
     assert_eq!(*total.get(), expected, "once writes stop, every value matches its inputs");
@@ -329,7 +329,7 @@ async fn siblings_from_one_site_write_as_separate_lineages() {
     });
     lithia::flush().await;
     go.set(5);
-    lithia::test::settled(&go).await;
+    lithia::testing::settled(&go).await;
     assert_eq!((*shared.get(), *out.get()), (6, 60));
 }
 
@@ -372,7 +372,7 @@ async fn a_loop_through_a_keyed_creation_is_cut_when_a_new_node_takes_the_key() 
         runs.fetch_add(1, Ordering::SeqCst);
         let strict: bool = (*n.get()).is_multiple_of(2);
         // Another shape on every run, so a new node takes the key, under the key's lineage.
-        node!(|n| n.update(|v: &u32| v + 1), key = 7u8, resilience = if strict { NONE } else { PARTIAL });
+        node!(|n| n.update(|v: &u32| v + 1), { key: 7u8, resilience: if strict { NONE } else { PARTIAL } });
     });
     lithia::flush().await;
     assert_eq!((*n.get(), runs.load(Ordering::SeqCst)), (1, 2));
@@ -380,7 +380,7 @@ async fn a_loop_through_a_keyed_creation_is_cut_when_a_new_node_takes_the_key() 
 
 #[lithia::test]
 async fn a_cut_writer_reruns_once_its_epoch_settles() {
-    let x: SourceNode<i32> = node!(0, no_equals);
+    let x: SourceNode<i32> = node!(0, { no_equals });
     let doubled: DerivedNode<i32> = node!(|x| *x.get() * 2);
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let over: DerivedNode<bool> = node!(|doubled| {
@@ -440,7 +440,7 @@ async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
             let pair: (u32, u32) = (*a.get(), *slow.get());
             seen.lock().unwrap().push(pair);
         },
-        batches = batches
+        { batches: batches },
     );
     lithia::flush().await;
     b.set(1);
@@ -464,7 +464,7 @@ async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
     reads
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_join_reads_across_batches_unless_it_takes_whole_batches() {
     // On partial batches, `a`'s runs the join while `b`'s is still on its way through `slow`.
     assert_eq!(reads_of_a_join(lithia::batches::PARTIAL).await, [(0, 0), (1, 0), (1, 10)]);
@@ -472,7 +472,7 @@ async fn a_join_reads_across_batches_unless_it_takes_whole_batches() {
     assert_eq!(reads_of_a_join(lithia::batches::WHOLE).await, [(0, 0), (1, 10)]);
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 3)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 3))]
 async fn a_node_written_twice_in_one_batch_carries_its_newest_stamp() {
     // A run of `c` starts between the batch's two writes of `s` and reads the first: the batch
     // must carry the second write's stamp, or `c` looks up to date and keeps the stale read.
@@ -495,15 +495,15 @@ async fn a_node_written_twice_in_one_batch_carries_its_newest_stamp() {
     });
     writes.await.unwrap();
     poke.join().unwrap();
-    lithia::test::settled(&c).await;
+    lithia::testing::settled(&c).await;
     assert_eq!(*c.get(), (3, 1));
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_cut_rerun_leaves_alone_what_its_run_recorded_after_the_cut() {
     // Case AA with the race made certain: the blocking write is cut and its epoch settles while the
     // first poll still holds the `runs` write, which it records only when the poll ends. The cut
-    // rerun still leaves `runs` alone, since it reads what to leave alone when it starts (7.4).
+    // rerun still leaves `runs` alone, since it reads what to leave alone when it starts (spec §7.4).
     let input: SourceNode<u32> = node!(3);
     let result: SourceNode<u32> = node!(0);
     let runs: SourceNode<u32> = node!(0);
@@ -514,7 +514,7 @@ async fn a_cut_rerun_leaves_alone_what_its_run_recorded_after_the_cut() {
         std::thread::sleep(Duration::from_millis(100)); // the poll goes on while the write lands
         blocking.await.unwrap();
     });
-    lithia::test::settled(&work).await;
+    lithia::testing::settled(&work).await;
     assert_eq!((*result.get(), *runs.get()), (9, 1));
 }
 
@@ -541,13 +541,13 @@ async fn settled_follows_every_node_a_run_writes() {
         tokio::time::sleep(Duration::from_millis(1)).await;
         value
     });
-    lithia::test::settled(&input).await;
+    lithia::testing::settled(&input).await;
     input.set(5);
-    lithia::test::settled(&input).await; // both written nodes, not only the last one noted
+    lithia::testing::settled(&input).await; // both written nodes, not only the last one noted
     assert_eq!((*slow.get(), *quick.get()), (5, 5));
 }
 
-#[lithia::test(flavor = "current_thread")]
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn tasks_lithia_did_not_start_keep_scopes_of_their_own() {
     let (made, made_rx): (tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>) =
         tokio::sync::oneshot::channel();
@@ -557,12 +557,12 @@ async fn tasks_lithia_did_not_start_keep_scopes_of_their_own() {
         let nodes: Vec<SourceNode<u32>> = (0..3).map(|i: u32| node!(i)).collect();
         made.send(()).unwrap();
         let _ = done_rx.await;
-        let live: usize = lithia::test::live_nodes().await;
+        let live: usize = lithia::testing::live_nodes().await;
         drop(nodes);
         live
     });
     made_rx.await.unwrap();
-    let other: usize = tokio::spawn(async { lithia::test::live_nodes().await }).await.unwrap();
+    let other: usize = tokio::spawn(async { lithia::testing::live_nodes().await }).await.unwrap();
     // More tasks than the scope map keeps before it prunes the scopes that are gone.
     for _ in 0..70 {
         tokio::spawn(async {
@@ -576,7 +576,7 @@ async fn tasks_lithia_did_not_start_keep_scopes_of_their_own() {
     assert_eq!(first.await.unwrap(), 3, "a task keeps its scope however many others came and went");
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_run_counts_in_the_scope_of_the_write_it_serves() {
     let x: SourceNode<u32> = node!(0);
     let y: SourceNode<u32> = node!(0);
@@ -617,17 +617,17 @@ async fn settled_follows_every_node_a_run_creates() {
                         tokio::time::sleep(Duration::from_millis(4 * (MADE - i))).await;
                         *input.get() * 10 + i
                     },
-                    init = value
+                    { init: value },
                 )
             })
             .collect::<Vec<DerivedNode<u64>>>()
     });
-    lithia::test::settled(&creator).await;
+    lithia::testing::settled(&creator).await;
     let values: Vec<u64> = creator.get().iter().map(|child: &DerivedNode<u64>| *child.get()).collect();
     assert_eq!(values, (0..MADE).map(|i: u64| 10 + i).collect::<Vec<u64>>());
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_superseded_run_publishes_nothing() {
     let _ = lithia_test::events();
     let n: SourceNode<u32> = node!(0);
@@ -675,7 +675,7 @@ async fn a_superseded_run_publishes_nothing() {
     assert_eq!(*slow.get(), 20);
 }
 
-#[lithia::test(flavor = "current_thread")]
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn the_run_after_a_superseded_one_publishes() {
     // The superseded run's control serves its successor on the same thread; its cancel flag must not
     // come with it (spec §7.3 item 4).
@@ -692,14 +692,14 @@ async fn the_run_after_a_superseded_one_publishes() {
     });
     lithia::flush().await;
     n.set(1);
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     assert_eq!(*slow.get(), 20);
     n.set(3);
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     assert_eq!(*slow.get(), 30);
 }
 
-#[lithia::test(flavor = "current_thread")]
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn settled_waits_for_an_unframed_write_still_above_the_node() {
     // A write to a solo chain goes unframed, so `c` has no entry until the runs above it reach it;
     // `settled` delivers the write and waits for it all the same (spec §7.2, Framing).
@@ -709,16 +709,16 @@ async fn settled_waits_for_an_unframed_write_still_above_the_node() {
     let c: DerivedNode<u32> = node!(|b| *b.get() + 1);
     lithia::flush().await;
     s.set(1);
-    lithia::test::settled(&c).await;
+    lithia::testing::settled(&c).await;
     assert_eq!(*c.get(), 4, "settled before the write reached it");
     // Delivered by a plain thread, before the call, it is waited for too.
     let writer: SourceNode<u32> = s.clone();
     std::thread::spawn(move || writer.set(2)).join().expect("the writing thread panicked");
-    lithia::test::settled(&c).await;
+    lithia::testing::settled(&c).await;
     assert_eq!(*c.get(), 5, "settled before the detached write reached it");
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends() {
     // The reflow's entry waits for the run in flight, whose end at its first poll queues the next
     // run (spec §7.3 items 1–2, §11.4 step 3).
@@ -745,12 +745,12 @@ async fn a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends() {
     let reflowed: DerivedNode<u32> = slow.clone();
     std::thread::spawn(move || lithia::reflow(&reflowed)).join().expect("the reflowing thread panicked");
     release.store(true, Ordering::SeqCst);
-    lithia::test::settled(&slow).await;
+    lithia::testing::settled(&slow).await;
     assert_eq!(runs.load(Ordering::SeqCst), 3, "the reflow runs once the run in flight has ended");
     assert_eq!(*slow.get(), 10);
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_function_a_body_defers_counts_in_the_scope_of_the_write_it_serves() {
     let x: SourceNode<u32> = node!(0);
     let done: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
@@ -777,7 +777,7 @@ async fn a_function_a_body_defers_counts_in_the_scope_of_the_write_it_serves() {
     assert!(seen.load(Ordering::SeqCst), "the task's flush returned before the deferred function ran");
 }
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn children_linked_while_a_parent_runs_wait_for_it_wherever_it_sits() {
     let y: SourceNode<u32> = node!(1);
     let a: SourceNode<u32> = node!(0);

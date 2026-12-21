@@ -12,13 +12,15 @@ mod creation;
 mod keyed;
 mod lifetime;
 mod outputs;
-mod ports;
 mod propagation;
+mod sub_nodes;
+mod told;
+mod values;
 mod wakes;
 mod writer;
 
 use lithia::__private::model::{self, ModelScope};
-use lithia::{DerivedNode, SourceNode, Status, node};
+use lithia::{DerivedNode, SourceNode, State, node};
 use loom::sync::Arc;
 use loom::sync::atomic::{AtomicBool, Ordering};
 

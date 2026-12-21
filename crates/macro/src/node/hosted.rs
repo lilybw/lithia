@@ -1,356 +1,28 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Host-nodes: outputs and `emit`, dependencies on outputs, and nodes of fields (spec §3.7).
+//! Host-nodes: lowering `emit`, declaring outputs, their sub-graphs and nodes of fields (spec §3.7).
 
-use syn::parse::{ParseBuffer, discouraged::Speculative};
-use syn::punctuated::Punctuated;
+use std::collections::HashSet;
 
-use super::*;
+use proc_macro2::{Span, TokenStream};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
+use syn::ext::IdentExt;
+use syn::visit::Visit;
+use syn::visit_mut::VisitMut;
+use syn::{Expr, Ident, Type, Visibility};
 
-/// The message for a parameter that is neither a plain identifier nor an output's path.
-pub(super) const PARAM: &str = "dependencies are named by plain identifiers or outputs' paths, each once";
+use lithia_parsing::diagnostics;
+use lithia_parsing::hosted::{FieldSpec, OutputSpec};
+use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type};
+use lithia_parsing::macros::{is_node_macro, node_call_at};
+use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
+use lithia_parsing::site::{Inferred, Naming, field_call};
+use lithia_parsing::syntax::{Exits, YieldScan, combine, scan_yields, ungroup_all};
 
-/// A dependency on an output, `|b.c|` or `|b.c as color|`.
-#[derive(Clone)]
-pub(crate) struct DepPath {
-    pub(super) base: Ident,
-    pub(super) field: Ident,
-    pub(super) rename: Option<Ident>,
-}
-
-impl DepPath {
-    /// The name the body knows the dependency by: the rename, or the host-node's.
-    pub(super) fn binding(&self) -> &Ident {
-        self.rename.as_ref().unwrap_or(&self.base)
-    }
-}
-
-/// One output: its name and the options in braces after it.
-pub(crate) struct OutputSpec {
-    pub(super) name: Ident,
-    pub(super) init: Option<Expr>,
-    pub(super) equals: Option<Expr>,
-    pub(super) no_equals: bool,
-}
-
-/// One field of a node of fields: `name: value`.
-pub(crate) struct FieldSpec {
-    pub(super) name: Ident,
-    pub(super) value: Expr,
-}
-
-/// What a host-node form adds to the parsed input (spec §3.7).
-pub(crate) enum Hosted {
-    /// A derived node with outputs; its closure is the input's value.
-    Derived(Vec<OutputSpec>),
-    /// A source node with outputs and a body that runs when it is created.
-    Source(Vec<OutputSpec>, syn::Block),
-    /// A source node with outputs fed by an async block; the block is the input's value.
-    AsyncSource(Vec<OutputSpec>),
-    /// A node of fields.
-    Fields(Vec<FieldSpec>),
-}
-
-impl Hosted {
-    /// Its outputs, for a form that has them.
-    pub(super) fn outputs(&self) -> Option<&[OutputSpec]> {
-        match self {
-            Hosted::Derived(outputs) | Hosted::Source(outputs, _) | Hosted::AsyncSource(outputs) => Some(outputs),
-            Hosted::Fields(_) => None,
-        }
-    }
-}
-
-/// Whether braces hold what only a struct literal can: `name: value` or `..base`.
-fn struct_like(content: &ParseBuffer<'_>) -> bool {
-    (content.peek(Ident) && content.peek2(Token![:]) && !content.peek2(Token![::])) || content.peek(Token![..])
-}
-
-/// Whether the input starts a closure this parser reads: `|`, `move |`, `async |` or `async move |`.
-pub(super) fn closure_ahead(input: ParseStream<'_>) -> bool {
-    let bar = |ahead: ParseStream<'_>| -> bool { ahead.peek(Token![|]) && !ahead.peek(Token![||]) };
-    if bar(input) {
-        return true;
-    }
-    let ahead: ParseBuffer<'_> = input.fork();
-    let _: Option<Token![async]> = ahead.parse().ok().flatten();
-    let _: Option<Token![move]> = ahead.parse().ok().flatten();
-    (input.peek(Token![async]) || input.peek(Token![move])) && bar(&ahead)
-}
-
-/// Whether the input starts a source host-node: outputs in parentheses, then a block or `async`.
-pub(super) fn source_host_ahead(input: ParseStream<'_>) -> bool {
-    if !input.peek(syn::token::Paren) {
-        return false;
-    }
-    let ahead: ParseBuffer<'_> = input.fork();
-    skip_parens(&ahead).is_ok() && (ahead.peek(syn::token::Brace) || ahead.peek(Token![async]))
-}
-
-/// Moves past a group in parentheses.
-fn skip_parens(input: ParseStream<'_>) -> syn::Result<()> {
-    let _content: ParseBuffer<'_>;
-    syn::parenthesized!(_content in input);
-    Ok(())
-}
-
-/// Whether the input starts a node of fields: `name: value`.
-pub(super) fn fields_ahead(input: ParseStream<'_>) -> bool {
-    input.peek(Ident) && input.peek2(Token![:]) && !input.peek2(Token![::])
-}
-
-/// Takes what a bad parameter holds, up to the next `,` or `|` at this level.
-fn skip_param(input: ParseStream<'_>) -> syn::Result<TokenStream> {
-    let mut taken: TokenStream = TokenStream::new();
-    while !input.is_empty() && !input.peek(Token![,]) && !input.peek(Token![|]) {
-        taken.extend([input.parse::<proc_macro2::TokenTree>()?]);
-    }
-    Ok(taken)
-}
-
-/// A derived node's closure, read by hand so its parameters may be outputs' paths.
-pub(crate) struct Derived {
-    /// The closure, with each dependency's binding as a parameter.
-    pub(super) closure: ExprClosure,
-    pub(super) paths: Vec<DepPath>,
-    /// The names written as plain parameters, each a dependency of its own.
-    pub(super) plain: Vec<String>,
-    pub(super) outputs: Option<Vec<OutputSpec>>,
-}
-
-/// Parses a derived node's closure; see `Derived`.
-pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
-    let asyncness: Option<Token![async]> = input.parse()?;
-    let capture: Option<Token![move]> = input.parse()?;
-    let open: Token![|] = input.parse()?;
-    let mut plain: Vec<(Ident, Option<Type>)> = Vec::new();
-    let mut paths: Vec<DepPath> = Vec::new();
-    let mut errors: Option<syn::Error> = None;
-    let mut names: HashSet<String> = HashSet::new();
-    while !input.peek(Token![|]) {
-        if input.is_empty() {
-            return Err(input.error("expected `|` after the dependencies"));
-        }
-        let start: Span = input.span();
-        let ahead: ParseBuffer<'_> = input.fork();
-        let parsed: Option<()> = (|| -> Option<()> {
-            let input: &ParseBuffer<'_> = &ahead;
-            if !input.peek(Ident) {
-                return None;
-            }
-            let base: Ident = input.parse().ok()?;
-            if input.peek(Token![.]) && !input.peek(Token![..]) {
-                input.parse::<Token![.]>().ok()?;
-                let field: Ident = input.parse().ok()?;
-                if input.peek(Token![.]) {
-                    return None;
-                }
-                let rename: Option<Ident> = if input.peek(Token![as]) {
-                    input.parse::<Token![as]>().ok()?;
-                    Some(input.parse().ok()?)
-                } else {
-                    None
-                };
-                let key: String = format!("{base}.{field}");
-                if !names.insert(key) || rename.as_ref().is_some_and(|r: &Ident| !names.insert(r.to_string())) {
-                    return None;
-                }
-                paths.push(DepPath { base, field, rename });
-            } else {
-                let ty: Option<Type> = if input.peek(Token![:]) && !input.peek(Token![::]) {
-                    input.parse::<Token![:]>().ok()?;
-                    Some(input.parse().ok()?)
-                } else {
-                    None
-                };
-                if !names.insert(base.to_string()) {
-                    return None;
-                }
-                plain.push((base, ty));
-            }
-            (input.peek(Token![,]) || input.peek(Token![|])).then_some(())
-        })();
-        match parsed {
-            Some(()) => input.advance_to(&ahead),
-            None => {
-                let taken: TokenStream = skip_param(input)?;
-                let error: syn::Error = if taken.is_empty() {
-                    syn::Error::new(start, PARAM)
-                } else {
-                    syn::Error::new_spanned(taken, PARAM)
-                };
-                combine(&mut errors, error);
-            }
-        }
-        if input.peek(Token![,]) {
-            input.parse::<Token![,]>()?;
-        }
-    }
-    let close: Token![|] = input.parse()?;
-    if let Some(errors) = errors {
-        return Err(errors);
-    }
-    let output: syn::ReturnType = if input.peek(Token![->]) { input.parse()? } else { syn::ReturnType::Default };
-    let mut outputs: Option<Vec<OutputSpec>> = None;
-    let body: Expr = if matches!(output, syn::ReturnType::Default) && input.peek(syn::token::Paren) && {
-        let ahead: ParseBuffer<'_> = input.fork();
-        skip_parens(&ahead).is_ok() && ahead.peek(syn::token::Brace)
-    } {
-        let content: ParseBuffer<'_>;
-        syn::parenthesized!(content in input);
-        outputs = Some(parse_outputs(&content, false)?);
-        Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
-    } else if matches!(output, syn::ReturnType::Default) && input.peek(Ident) && input.peek2(syn::token::Brace) {
-        let ahead: ParseBuffer<'_> = input.fork();
-        let name: Ident = ahead.parse()?;
-        let content: ParseBuffer<'_>;
-        syn::braced!(content in ahead);
-        if struct_like(&content) {
-            return Err(syn::Error::new_spanned(
-                &name,
-                "a struct literal returned from a body is written in parentheses: `|x| (name { … })`",
-            ));
-        }
-        let name: Ident = input.parse()?;
-        outputs = Some(vec![OutputSpec { name, init: None, equals: None, no_equals: false }]);
-        Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
-    } else {
-        input.parse()?
-    };
-    let mut bindings: Vec<TokenStream> = Vec::new();
-    let mut bound: HashSet<String> = HashSet::new();
-    for (ident, ty) in &plain {
-        bound.insert(ident.to_string());
-        bindings.push(match ty {
-            Some(ty) => quote!(#ident: #ty),
-            None => quote!(#ident),
-        });
-    }
-    for path in &paths {
-        let binding: &Ident = path.binding();
-        if bound.insert(binding.to_string()) {
-            bindings.push(quote!(#binding));
-        }
-    }
-    let closure: ExprClosure = syn::parse2(quote!(#asyncness #capture #open #(#bindings),* #close #output #body))?;
-    let plain: Vec<String> = plain.iter().map(|(ident, _): &(Ident, Option<Type>)| ident.to_string()).collect();
-    Ok(Derived { closure, paths, plain, outputs })
-}
-
-/// A list of outputs, `a, b { init: 0 }`; `in_source` where `name: value` means fields given a body.
-pub(super) fn parse_outputs(content: ParseStream<'_>, in_source: bool) -> syn::Result<Vec<OutputSpec>> {
-    let mut outputs: Vec<OutputSpec> = Vec::new();
-    let mut errors: Option<syn::Error> = None;
-    let mut names: HashSet<String> = HashSet::new();
-    while !content.is_empty() {
-        if fields_ahead(content) && in_source {
-            return Err(content.error(
-                "a node of fields has no body of its own; declare outputs to give it one: `node!((a, b) { … })`",
-            ));
-        }
-        let name: Ident = match content.parse() {
-            Ok(name) => name,
-            Err(_) => return Err(content.error("expected an output's name, its options in braces: `name { init: … }`")),
-        };
-        if !names.insert(name.to_string()) {
-            combine(&mut errors, syn::Error::new_spanned(&name, format!("output `{name}` is named twice")));
-        }
-        let mut spec: OutputSpec = OutputSpec { name, init: None, equals: None, no_equals: false };
-        if content.peek(syn::token::Brace) {
-            let options: ParseBuffer<'_>;
-            syn::braced!(options in content);
-            let parsed: Punctuated<OutputOption, Token![,]> = Punctuated::parse_terminated(&options)?;
-            for option in parsed {
-                match (option.name.to_string().as_str(), option.value) {
-                    ("init", Some(value)) if spec.init.is_none() => spec.init = Some(value),
-                    ("equals", Some(value)) if spec.equals.is_none() && !spec.no_equals => spec.equals = Some(value),
-                    ("no_equals", None) if spec.equals.is_none() && !spec.no_equals => spec.no_equals = true,
-                    (name, _) => combine(
-                        &mut errors,
-                        syn::Error::new_spanned(
-                            &option.name,
-                            format!(
-                                "`{name}` is not an output's option here; an output takes `init: …`, and `equals: …` or `no_equals`, once each"
-                            ),
-                        ),
-                    ),
-                }
-            }
-        }
-        outputs.push(spec);
-        if content.is_empty() {
-            break;
-        }
-        content.parse::<Token![,]>()?;
-    }
-    match errors {
-        Some(errors) => Err(errors),
-        None => Ok(outputs),
-    }
-}
-
-/// One option of an output: `name: value`, or a bare flag.
-struct OutputOption {
-    name: Ident,
-    value: Option<Expr>,
-}
-
-impl Parse for OutputOption {
-    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let name: Ident = input.parse()?;
-        let value: Option<Expr> = if input.peek(Token![:]) {
-            input.parse::<Token![:]>()?;
-            Some(input.parse()?)
-        } else {
-            None
-        };
-        Ok(OutputOption { name, value })
-    }
-}
-
-/// A source host-node: its outputs, then `async [move]` and the input's value, or a block.
-pub(super) fn parse_source_host(input: ParseStream<'_>) -> syn::Result<(Expr, Hosted)> {
-    let content: ParseBuffer<'_>;
-    syn::parenthesized!(content in input);
-    let outputs: Vec<OutputSpec> = parse_outputs(&content, true)?;
-    if input.peek(Token![async]) {
-        let block: ExprAsync = input.parse()?;
-        return Ok((Expr::Async(block), Hosted::AsyncSource(outputs)));
-    }
-    let block: syn::Block = input.parse()?;
-    let value: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: block.clone() });
-    Ok((value, Hosted::Source(outputs, block)))
-}
-
-/// The fields of a node of fields, up to its options.
-pub(super) fn parse_fields(input: ParseStream<'_>) -> syn::Result<Vec<FieldSpec>> {
-    let mut fields: Vec<FieldSpec> = Vec::new();
-    let mut names: HashSet<String> = HashSet::new();
-    let mut errors: Option<syn::Error> = None;
-    loop {
-        let name: Ident = input.parse()?;
-        input.parse::<Token![:]>()?;
-        let value: Expr = input.parse()?;
-        if !names.insert(name.to_string()) {
-            combine(&mut errors, syn::Error::new_spanned(&name, format!("field `{name}` is named twice")));
-        }
-        fields.push(FieldSpec { name, value });
-        if !input.peek(Token![,]) {
-            break;
-        }
-        let ahead: ParseBuffer<'_> = input.fork();
-        ahead.parse::<Token![,]>()?;
-        if !fields_ahead(&ahead) {
-            break;
-        }
-        input.parse::<Token![,]>()?;
-    }
-    match errors {
-        Some(errors) => Err(errors),
-        None => Ok(fields),
-    }
-}
+use super::full_path;
+use super::options::Chains;
+use super::target::{Target, unit_tail};
 
 /// The internal name of output `index`'s token.
 pub(super) fn out_token(index: usize) -> Ident {
@@ -364,12 +36,25 @@ pub(super) struct LowerEmit<'a> {
 }
 
 impl LowerEmit<'_> {
+    /// The output `name` writes, by its name without `r#`: `emit { high: … }` writes `r#high`.
     fn index(&self, name: &Ident) -> Option<usize> {
-        self.outputs.iter().position(|output: &OutputSpec| output.name == *name)
+        self.outputs.iter().position(|output: &OutputSpec| output.name.unraw() == name.unraw())
     }
 
     fn names(&self) -> String {
         self.outputs.iter().map(|output: &OutputSpec| format!("`{}`", output.name)).collect::<Vec<String>>().join(", ")
+    }
+}
+
+/// `value` as an output of type `ty` takes it, so a value of another type is a mismatch at the value,
+/// beside the type; `value` itself where the output's type is inferred.
+pub(super) fn typed_value(ty: Option<&Type>, value: &Expr) -> TokenStream {
+    match ty {
+        Some(ty) => quote!({
+            let __lithia_typed: #ty = #value;
+            __lithia_typed
+        }),
+        None => value.to_token_stream(),
     }
 }
 
@@ -383,7 +68,7 @@ pub(super) fn as_emit(expr: &Expr) -> Option<&syn::ExprStruct> {
 
 impl VisitMut for LowerEmit<'_> {
     fn visit_macro_mut(&mut self, mac: &mut syn::Macro) {
-        if is_node_macro(mac) {
+        if is_node_macro(&mac.path) {
             return;
         }
         mac.tokens = emits_in_tokens(mac.tokens.clone(), &mut |mut expr: Expr| -> Expr {
@@ -423,13 +108,16 @@ impl VisitMut for LowerEmit<'_> {
                 );
                 continue;
             };
-            if !seen.insert(name.to_string()) {
+            if !seen.insert(name.unraw().to_string()) {
                 combine(&mut self.errors, syn::Error::new_spanned(name, format!("output `{name}` is named twice")));
                 continue;
             }
             let token: Ident = out_token(index);
-            let value: &Expr = &field.expr;
-            calls.push(quote_spanned!(name.span()=> ::lithia::__private::emit(#token, #value)));
+            let value: TokenStream = typed_value(self.outputs[index].ty.as_ref(), &field.expr);
+            calls.push({
+                let lithia: TokenStream = crate::krate::lithia_at(name.span());
+                quote_spanned!(name.span()=> #lithia::__private::emit(#token, #value))
+            });
         }
         *expr = syn::parse_quote!({ #(#calls;)* });
     }
@@ -440,7 +128,7 @@ pub(super) struct NoEmit(pub(super) Option<syn::Error>);
 
 impl<'ast> Visit<'ast> for NoEmit {
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        if is_node_macro(mac) {
+        if is_node_macro(&mac.path) {
             return;
         }
         emits_in_tokens(mac.tokens.clone(), &mut |expr: Expr| -> Expr {
@@ -463,79 +151,6 @@ impl<'ast> Visit<'ast> for NoEmit {
     }
 }
 
-/// Whether a statement may leave the body early: `return`, `?`, `break` or `continue`, outside
-/// the closures, async blocks and items it holds.
-struct Exits(bool);
-
-impl<'ast> Visit<'ast> for Exits {
-    fn visit_expr(&mut self, expr: &'ast Expr) {
-        match expr {
-            Expr::Return(_) | Expr::Try(_) | Expr::Break(_) | Expr::Continue(_) => self.0 = true,
-            Expr::Closure(_) | Expr::Async(_) => {}
-            _ => syn::visit::visit_expr(self, expr),
-        }
-    }
-
-    fn visit_item(&mut self, _: &'ast syn::Item) {}
-
-    /// A macro may leave early: one of the standard library's or `tracing`'s that do not, unless
-    /// its tokens hold `?`, `return`, `break` or `continue`; any other always.
-    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        let name: String =
-            mac.path.segments.last().map(|segment: &syn::PathSegment| segment.ident.to_string()).unwrap_or_default();
-        if !STAYS.contains(&name.as_str()) || leaves(mac.tokens.clone()) {
-            self.0 = true;
-        }
-    }
-}
-
-/// Macros that never leave the body they are in, though their arguments may.
-const STAYS: &[&str] = &[
-    "println",
-    "print",
-    "eprintln",
-    "eprint",
-    "format",
-    "format_args",
-    "write",
-    "writeln",
-    "assert",
-    "assert_eq",
-    "assert_ne",
-    "debug_assert",
-    "debug_assert_eq",
-    "debug_assert_ne",
-    "dbg",
-    "vec",
-    "panic",
-    "unreachable",
-    "todo",
-    "unimplemented",
-    "matches",
-    "concat",
-    "stringify",
-    "trace",
-    "debug",
-    "info",
-    "warn",
-    "error",
-];
-
-/// Whether tokens hold `?`, `return`, `break` or `continue`, outside closures' bodies or not.
-fn leaves(tokens: TokenStream) -> bool {
-    tokens.into_iter().any(|tree: proc_macro2::TokenTree| match tree {
-        proc_macro2::TokenTree::Punct(punct) => punct.as_char() == '?',
-        proc_macro2::TokenTree::Ident(ident) => ident == "return" || ident == "break" || ident == "continue",
-        proc_macro2::TokenTree::Group(group) => leaves(group.stream()),
-        proc_macro2::TokenTree::Literal(_) => false,
-    })
-}
-
-/// Whether `mac` is a `node!`, whose emits are its own.
-fn is_node_macro(mac: &syn::Macro) -> bool {
-    mac.path.segments.last().is_some_and(|segment: &syn::PathSegment| segment.ident == "node")
-}
-
 /// Finds or rewrites each `emit { … }` in a macro's tokens, as `select!`'s arms hold them, past any
 /// nested `node!`; `f` gets each as an expression and returns its replacement.
 fn emits_in_tokens(tokens: TokenStream, f: &mut dyn FnMut(Expr) -> Expr) -> TokenStream {
@@ -543,20 +158,19 @@ fn emits_in_tokens(tokens: TokenStream, f: &mut dyn FnMut(Expr) -> Expr) -> Toke
     let mut out: TokenStream = TokenStream::new();
     let mut i: usize = 0;
     while i < trees.len() {
-        let bang: bool = matches!(trees.get(i + 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '!');
         let brace: Option<&proc_macro2::Group> = match trees.get(i + 1) {
             Some(proc_macro2::TokenTree::Group(group)) if group.delimiter() == proc_macro2::Delimiter::Brace => {
                 Some(group)
             }
             _ => None,
         };
+        // A nested `node!`'s emits are its own.
+        if let Some(end) = node_call_at(&trees, i) {
+            out.extend(trees[i..end].iter().cloned());
+            i = end;
+            continue;
+        }
         match &trees[i] {
-            proc_macro2::TokenTree::Ident(ident) if ident == "node" && bang => {
-                let end: usize = (i + 3).min(trees.len());
-                out.extend(trees[i..end].iter().cloned());
-                i = end;
-                continue;
-            }
             proc_macro2::TokenTree::Ident(ident) if ident == "emit" && brace.is_some() => {
                 let tokens: TokenStream = quote!(#ident #brace);
                 match syn::parse2::<Expr>(tokens.clone()) {
@@ -589,23 +203,23 @@ pub(super) fn never_pending(stmts: &[syn::Stmt]) -> HashSet<String> {
             _ => None,
         };
         if let Some(lit) = expr.and_then(as_emit) {
-            let mut exits: Exits = Exits(false);
+            let mut exits: Exits = Exits::statement();
             for field in &lit.fields {
                 exits.visit_expr(&field.expr);
             }
-            if exits.0 {
+            if exits.found {
                 break;
             }
             for field in &lit.fields {
                 if let syn::Member::Named(name) = &field.member {
-                    found.insert(name.to_string());
+                    found.insert(name.unraw().to_string());
                 }
             }
             continue;
         }
-        let mut exits: Exits = Exits(false);
+        let mut exits: Exits = Exits::statement();
         exits.visit_stmt(stmt);
-        if exits.0 {
+        if exits.found {
             break;
         }
     }
@@ -614,7 +228,7 @@ pub(super) fn never_pending(stmts: &[syn::Stmt]) -> HashSet<String> {
 
 /// The statements of a block body, or none for another expression.
 pub(super) fn top_stmts(body: &Expr) -> Vec<syn::Stmt> {
-    match ungrouped(body) {
+    match ungroup_all(body) {
         Expr::Block(block) => block.block.stmts.clone(),
         _ => Vec::new(),
     }
@@ -628,7 +242,17 @@ pub(super) fn out_tokens(outputs: &[OutputSpec]) -> TokenStream {
         .map(|(index, output): (usize, &OutputSpec)| -> TokenStream {
             let token: Ident = out_token(index);
             let at: u32 = index as u32;
-            quote_spanned!(output.name.span()=> let #token = ::lithia::__private::Out::new(#at);)
+            // A typed output's token holds its type, which its emits and `init` take as well (`typed_value`).
+            match &output.ty {
+                Some(ty) => {
+                    let lithia: TokenStream = crate::krate::lithia_at(output.name.span());
+                    quote_spanned!(output.name.span()=> let #token = #lithia::__private::Out::<#ty>::new(#at);)
+                }
+                None => {
+                    let lithia: TokenStream = crate::krate::lithia_at(output.name.span());
+                    quote_spanned!(output.name.span()=> let #token = #lithia::__private::Out::new(#at);)
+                }
+            }
         })
         .collect();
     quote!(#(#tokens)*)
@@ -637,92 +261,148 @@ pub(super) fn out_tokens(outputs: &[OutputSpec]) -> TokenStream {
 /// A closure making the outputs' declarations, called after the body's emits fix their types;
 /// `init_needed` unless the body runs at creation and emits the never-pending ones then.
 pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init_needed: bool) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let decls: Vec<TokenStream> = outputs
         .iter()
         .enumerate()
         .map(|(index, output): (usize, &OutputSpec)| -> TokenStream {
             let token: Ident = out_token(index);
             let name: &Ident = &output.name;
-            let never_pending: bool = never.contains(&name.to_string());
+            let never_pending: bool = never.contains(&name.unraw().to_string());
             let init: TokenStream = match (&output.init, never_pending && !init_needed) {
-                (Some(init), _) => quote!(::core::option::Option::Some(#init)),
+                (Some(init), _) => {
+                    let init: TokenStream = typed_value(output.ty.as_ref(), init);
+                    quote!(::core::option::Option::Some(#init))
+                }
                 (None, true) => quote!(::core::option::Option::None),
-                (None, false) => quote_spanned!(name.span()=>
-                    ::core::option::Option::Some(<_ as ::lithia::__private::OutputDefault>::__lithia_output_init())
-                ),
+                (None, false) => {
+                    let lithia: TokenStream = crate::krate::lithia_at(name.span());
+                    quote_spanned!(name.span()=>
+                        ::core::option::Option::Some(<_ as #lithia::__private::OutputDefault>::__lithia_output_init())
+                    )
+                }
             };
             let equals: TokenStream = match &output.equals {
                 Some(equals) => quote!(.equals(#equals)),
                 None => TokenStream::new(),
             };
             let implicit: TokenStream = if output.equals.is_some() || output.no_equals {
-                quote!(::lithia::__private::no_implicit)
+                quote!(#lithia::__private::no_implicit)
             } else {
-                quote!(|__lithia_p: ::lithia::__private::Implicit<_>| {
+                quote!(|__lithia_p: #lithia::__private::Implicit<_>| {
                     #[allow(unused_imports)]
-                    use ::lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
+                    use #lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
                     (&&__lithia_p).__lithia_implicit()
                 })
             };
             quote! {
-                ::lithia::__private::output_decl(
+                #lithia::__private::output_decl(
                     #token,
                     #init,
                     #never_pending,
-                    ::lithia::__private::Options::new(::lithia::__private::Shape::new()) #equals,
+                    #lithia::__private::Options::new(#lithia::__private::Shape::new()) #equals,
                     #implicit,
                 )
             }
         })
         .collect();
-    quote!(|| -> ::std::vec::Vec<::lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
+    quote!(|| -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
 }
 
-/// The sub-nodes struct and the bundle of `__lithia_host`: `handles` are the field values, `ty`
-/// each field's type from its generic parameter, `bounds` those parameters' bounds.
-fn bundled(
-    names: &[&Ident],
-    values: &[TokenStream],
-    ty: impl Fn(&Ident) -> TokenStream,
-    bounds: TokenStream,
-) -> TokenStream {
+/// The sub-graph of `__lithia_host`, whose sub-nodes `names`, of visibility `vis`, hold `values`: a struct
+/// local to the call, or the named type `types!()` defines (spec §3.7, §4.3).
+fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], target: &Target) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    let (naming, attributes): (&Naming, &TokenStream) = match target {
+        Target::Local(naming, attributes) => (naming, attributes),
+        // Its fields are the type's, so a value of another handle is rustc's mismatch at the field.
+        // A named view of handles holds its nodes in the struct it derefs to (spec §4.3).
+        Target::Named { path, .. } => {
+            let mut nodes: syn::Path = path.clone();
+            if let Some(last) = nodes.segments.last_mut() {
+                last.ident = lithia_parsing::names::suffixed(&last.ident, lithia_parsing::names::NODES_SUFFIX);
+            }
+            return quote! {
+                #path {
+                    __lithia_nodes: #nodes { #(#names: #values,)* node: #lithia::NodeOf::__lithia_new(__lithia_host) },
+                }
+            };
+        }
+    };
     let params: Vec<Ident> = (0..names.len()).map(|i: usize| format_ident!("__lithia_T{}", i)).collect();
-    let field_types: Vec<TokenStream> = params.iter().map(&ty).collect();
+    let handle: TokenStream =
+        quote!(#lithia::Readable + ::core::clone::Clone + ::core::marker::Send + ::core::marker::Sync + 'static);
+    let generated: TokenStream = generated(&params, names, naming);
+    let labels: Vec<String> = names.iter().map(|name: &&Ident| name.unraw().to_string()).collect();
     quote! {
         #[allow(non_camel_case_types)]
-        struct __lithia_Subs<#(#params: #bounds),*> {
-            #(pub #names: #field_types,)*
+        #attributes
+        struct __lithia_Subs<#(#params),*> {
+            #(#vis #names: #params,)*
         }
-        impl<#(#params: #bounds),*> ::core::clone::Clone for __lithia_Subs<#(#params),*> {
+        impl<#(#params: ::core::clone::Clone),*> ::core::clone::Clone for __lithia_Subs<#(#params),*> {
             fn clone(&self) -> Self {
                 __lithia_Subs { #(#names: ::core::clone::Clone::clone(&self.#names),)* }
             }
         }
-        impl<#(#params: #bounds),*> ::lithia::__private::SubNodes for __lithia_Subs<#(#params),*> {
+        impl<#(#params: #handle),*> #lithia::__private::SubNodes for __lithia_Subs<#(#params),*> {
             fn __lithia_move_dep(&self, read_only: bool) {
-                #(::lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
+                #(#lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
             }
             fn __lithia_field(&self) {
-                #(::lithia::__private::field_of(&self.#names);)*
+                #(#lithia::__private::field_of(&self.#names);)*
             }
         }
+        impl<#(#params: #lithia::__private::HandleViews),*> #lithia::__private::SubViews for __lithia_Subs<#(#params),*> {
+            type Accessors = __lithia_Subs<#(<#params as #lithia::__private::HandleViews>::Accessor),*>;
+            type Setters = __lithia_Subs<#(<#params as #lithia::__private::HandleViews>::Setter),*>;
+            fn accessors(&self) -> Self::Accessors {
+                __lithia_Subs { #(#names: #lithia::__private::HandleViews::accessor_view(&self.#names),)* }
+            }
+            fn setters(&self) -> Self::Setters {
+                __lithia_Subs { #(#names: #lithia::__private::HandleViews::setter_view(&self.#names),)* }
+            }
+        }
+        impl<#(#params: #lithia::__private::HandleId),*> #lithia::__private::SubtleIds for __lithia_Subs<#(#params),*> {
+            fn __lithia_ids(&self, each: &mut dyn ::core::ops::FnMut(&'static str, #lithia::NodeId)) {
+                #(each(#labels, #lithia::__private::HandleId::__lithia_node_id(&self.#names));)*
+            }
+        }
+        #generated
         let __lithia_subs = __lithia_Subs { #(#names: #values,)* };
-        ::lithia::__private::bundle(__lithia_host, __lithia_subs)
+        #lithia::__private::sub_graph(__lithia_host, __lithia_subs)
     }
 }
 
-/// The bundle of a host-node with outputs, its handles from `out` (`derived_out` or `source_out`).
-pub(super) fn output_bundle(outputs: &[OutputSpec], source: bool) -> TokenStream {
+/// The `SubGraphType` impl of the sub-nodes struct, beside it in the call's block, so the impl is
+/// local and `non_local_definitions` has nothing to say (spec §4.3).
+fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    let Naming { name, path, .. }: &Naming = naming;
+    let path: TokenStream = full_path(path);
+    let labels: Vec<String> = names.iter().map(|name: &&Ident| name.unraw().to_string()).collect();
+    quote! {
+        impl<#(#params),*> #lithia::SubGraphType for __lithia_Subs<#(#params),*> {
+            const NAME: &'static str = #name;
+            const PATH: &'static str = #path;
+            const SUBTLE_NAMES: &'static [&'static str] = &[#(#labels),*];
+        }
+    }
+}
+
+/// The sub-graph of a host-node with outputs, its handles from `out` (`derived_out` or `source_out`).
+pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool, target: &Target) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    let vis: Vec<&Visibility> = outputs.iter().map(|output: &OutputSpec| &output.vis).collect();
     let names: Vec<&Ident> = outputs.iter().map(|output: &OutputSpec| &output.name).collect();
     let out: TokenStream = if source { quote!(source_out) } else { quote!(derived_out) };
     let values: Vec<TokenStream> = (0..outputs.len())
         .map(|index: usize| {
             let token: Ident = out_token(index);
-            quote!(::lithia::__private::#out(&__lithia_host, #token))
+            quote!(#lithia::__private::#out(&__lithia_host, #token))
         })
         .collect();
-    let handle: TokenStream = if source { quote!(SourceNode) } else { quote!(DerivedNode) };
-    bundled(&names, &values, |param: &Ident| quote!(::lithia::#handle<#param>), quote!(::lithia::NodeValue))
+    sub_graph_of(&vis, &names, &values, target)
 }
 
 /// Expands a source host-node whose body runs when it is created (spec §3.7 rule 4).
@@ -731,8 +411,14 @@ pub(super) fn expand_source_host(
     block: &syn::Block,
     site: &TokenStream,
     chains: &Chains,
+    target: &Target,
 ) -> syn::Result<TokenStream> {
+    let lithia: TokenStream = crate::krate::lithia();
     let options: &TokenStream = &chains.create;
+    // A body with outputs emits, as the derived and async forms check too (spec §4.6).
+    if let Some(at) = scan_yields(|scan: &mut YieldScan| scan.visit_block(block))? {
+        return Err(syn::Error::new(at, diagnostics::YIELD_WITH_OUTPUTS));
+    }
     let mut body: syn::Block = block.clone();
     let never: HashSet<String> = never_pending(&block.stmts);
     let mut lower: LowerEmit<'_> = LowerEmit { outputs, errors: None };
@@ -742,40 +428,229 @@ pub(super) fn expand_source_host(
     }
     let tokens: TokenStream = out_tokens(outputs);
     let decls: TokenStream = declarations(outputs, &never, false);
-    let bundle: TokenStream = output_bundle(outputs, true);
+    let sub_graph: TokenStream = output_sub_graph(outputs, true, target);
+    if target.unit_host() {
+        unit_tail(&mut body.stmts);
+    }
     let stmts: &[syn::Stmt] = &body.stmts;
+    // A named type's source host-node holds `()`, which its body's value must be (spec §4.3).
+    let ty: TokenStream = if target.is_named() { quote!(-> ()) } else { TokenStream::new() };
     Ok(quote! {{
         #site
         #tokens
-        let __lithia_host = ::lithia::__private::source_host(&__LITHIA_SITE, || { #(#stmts)* }, #options, #decls);
-        #bundle
+        let __lithia_host = #lithia::__private::source_host(&__LITHIA_SITE, || #ty { #(#stmts)* }, #options, #decls);
+        #sub_graph
     }})
 }
 
-/// Expands a node of fields: each field `node!(value)` in order, seeing those before it, and a
-/// host-node of `()` holding the node's options (spec §3.7).
-pub(super) fn expand_fields(fields: &[FieldSpec], site: &TokenStream, chains: &Chains) -> TokenStream {
+/// Expands a node of fields: each field `node!(value)` in order, seeing those before it, and a host-node of
+/// `()` holding the node's options (spec §3.7); a nested sub-graph is given its type or its naming (spec §4.3).
+pub(super) fn expand_fields(
+    fields: &[FieldSpec],
+    site: &TokenStream,
+    chains: &Chains,
+    target: &Target,
+) -> syn::Result<TokenStream> {
+    let lithia: TokenStream = crate::krate::lithia();
     let options: &TokenStream = &chains.create;
+    let mut errors: Option<syn::Error> = None;
+    // The fields written with a named type, `m: other::Size = made`: that type is what the field holds, not a
+    // node's value's (spec §4.3).
+    let held: Vec<String> = match target {
+        Target::Named { fields: Some(inferred), .. } => inferred
+            .iter()
+            .filter(|found: &&Inferred| found.path.len() == 1 && found.named)
+            .map(|found: &Inferred| found.path[0].clone())
+            .collect(),
+        _ => Vec::new(),
+    };
+    let Naming { name: outer, path, .. }: &Naming = target.naming();
     let lets: Vec<TokenStream> = fields
         .iter()
         .map(|field: &FieldSpec| -> TokenStream {
             let name: &Ident = &field.name;
-            let value: &Expr = &field.value;
-            quote_spanned!(name.span()=> let #name = ::lithia::node!(#value);)
+            // Each field's node takes its outer's name and node path with its field's: `MakeRectW` and
+            // `make@rect.w`, and a nested named type its type's name, `pos::Size` (spec §4.3).
+            let field_name: String = name.unraw().to_string();
+            let field_path: String = format!("{path}.{field_name}");
+            let joined: String = format!("{outer}{}", pascal(&field_name));
+            let role: Role = role_of(&field.form);
+            let graph: bool = matches!(role, Role::Graph(_));
+            // The value's type a typed field writes, at the field or in its handle's type, is given to its node, whose
+            // value takes it where its own type is open, as `z: String = "z".into()` (spec §3.7).
+            let holds: Option<Type> = match (&field.ty, field.ty.as_ref().and_then(handle_type)) {
+                (Some(_), Some((_, Some(value)))) => Some(value),
+                (Some(ty), None) if !held.contains(&field_name) => Some(ty.clone()),
+                _ => None,
+            }
+            .filter(|ty: &Type| !matches!(ty, Type::Infer(_)));
+            let holds: TokenStream = match holds {
+                Some(ty) => quote!(, __lithia_holds: ::core::marker::PhantomData::<#ty>),
+                None => TokenStream::new(),
+            };
+            let nested: Option<TokenStream> = match (target, role) {
+                (Target::Named { path, .. }, Role::Graph(tokens)) => match nested_path(path, name) {
+                    Ok(nested) => {
+                        let shown: String = nested_shown(outer, &field_name).unwrap_or(joined);
+                        Some(with_option(with_type(tokens, &nested), quote!(__lithia_name: (#shown, #field_path))))
+                    }
+                    Err(why) => {
+                        let message: String =
+                            format!("this sub-graph has no type of its own: {why}; name the field apart");
+                        combine(&mut errors, syn::Error::new_spanned(name, message));
+                        None
+                    }
+                },
+                (_, Role::Graph(tokens)) => Some(with_option(tokens, quote!(__lithia_name: (#joined, #field_path)))),
+                // A field written `x: node!(5u32)` is that `node!`'s input, so the node it makes is named by the
+                // field, as a field's own node is, rather than as a call of the file no `let` binds (spec §4.3).
+                _ => {
+                    let form: TokenStream =
+                        field_call(&field.form).map_or_else(|| field.form.clone(), |call: syn::Macro| call.tokens);
+                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds)))
+                }
+            };
+            let form: &TokenStream = nested.as_ref().unwrap_or(&field.form);
+            // A node's own form is pointed at where the field writes it, its `node!` included.
+            let written: &TokenStream = if graph { form } else { &field.form };
+            let at: Span =
+                written.clone().into_iter().next().map_or(name.span(), |tree: proc_macro2::TokenTree| tree.span());
+            // A named type's field owns its handle, so a reference to one is cloned, by its type; an unnamed
+            // sub-graph's struct is generic over its fields' types, and holds a `'static` reference (spec §4.3).
+            let owned = |span: Span, made: TokenStream| -> TokenStream {
+                match target {
+                    Target::Named { .. } => {
+                        let lithia: TokenStream = crate::krate::lithia_at(span);
+                        quote_spanned!(span=> #lithia::__private::owned(#made))
+                    }
+                    Target::Local(..) => made,
+                }
+            };
+            match (&field.ty, field.ty.as_ref().and_then(handle_type)) {
+                // A handle's type written at a field is its node's, and its argument the value's (spec §4.3).
+                (Some(handle), Some((_, Some(value)))) => {
+                    let made: TokenStream = owned(at, {
+                        let lithia: TokenStream = crate::krate::lithia_at(at);
+                        quote_spanned!(at=> #lithia::__private::typed_field::<#value, _>(#lithia::node!(#form)))
+                    });
+                    quote_spanned!(at=> let #name: #handle = #made;)
+                }
+                (Some(handle), Some((_, None))) => {
+                    let made: TokenStream = owned(at, {
+                        let lithia: TokenStream = crate::krate::lithia_at(at);
+                        quote_spanned!(at=> #lithia::node!(#form))
+                    });
+                    quote_spanned!(at=> let #name: #handle = #made;)
+                }
+                (Some(_), None) if held.contains(&name.unraw().to_string()) => {
+                    let made: TokenStream = owned(at, {
+                        let lithia: TokenStream = crate::krate::lithia_at(at);
+                        quote_spanned!(at=> #lithia::node!(#form))
+                    });
+                    quote_spanned!(at=> let #name = #made;)
+                }
+                // A typed field's node holds its type, whatever node its form makes; a mismatch points at its value.
+                (Some(ty), None) => {
+                    let made: TokenStream = owned(at, {
+                        let lithia: TokenStream = crate::krate::lithia_at(at);
+                        quote_spanned!(at=> #lithia::__private::typed_field::<#ty, _>(#lithia::node!(#form)))
+                    });
+                    quote_spanned!(at=> let #name = #made;)
+                }
+                (None, _) => {
+                    let made: TokenStream = owned(name.span(), {
+                        let lithia: TokenStream = crate::krate::lithia_at(name.span());
+                        quote_spanned!(name.span()=> #lithia::node!(#form))
+                    });
+                    quote_spanned!(name.span()=> let #name = #made;)
+                }
+            }
         })
         .collect();
+    let vis: Vec<&Visibility> = fields.iter().map(|field: &FieldSpec| &field.vis).collect();
     let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
-    let values: Vec<TokenStream> = names.iter().map(|name: &&Ident| quote!(#name)).collect();
-    let bundle: TokenStream = bundled(
-        &names,
-        &values,
-        |param: &Ident| quote!(#param),
-        quote!(::lithia::Readable + ::core::clone::Clone + ::core::marker::Send + ::core::marker::Sync + 'static),
-    );
-    quote! {{
+    // Each value is its field's binding, placed at the field's form, where rustc points at a mismatch.
+    let values: Vec<TokenStream> = fields
+        .iter()
+        .map(|field: &FieldSpec| -> TokenStream {
+            let mut value: Ident = field.name.clone();
+            if let Some(first) = field.form.clone().into_iter().next() {
+                value.set_span(field.name.span().located_at(first.span()));
+            }
+            quote!(#value)
+        })
+        .collect();
+    if let Some(errors) = errors {
+        return Err(errors);
+    }
+    let sub_graph: TokenStream = sub_graph_of(&vis, &names, &values, target);
+    Ok(quote! {{
         #site
         #(#lets)*
-        let __lithia_host = ::lithia::__private::source(&__LITHIA_SITE, (), #options);
-        #bundle
-    }}
+        let __lithia_host = #lithia::__private::source(&__LITHIA_SITE, (), #options);
+        #sub_graph
+    }})
+}
+
+/// The path of the type nested in the named type at `outer` for its field `field`: the type's module,
+/// its name in snake_case, then the field's name in PascalCase; `Pos`'s `size` is `pos::Size` (spec §4.3).
+pub(super) fn nested_path(outer: &syn::Path, field: &Ident) -> Result<TokenStream, String> {
+    let mut segments: Vec<&Ident> = outer.segments.iter().map(|segment: &syn::PathSegment| &segment.ident).collect();
+    let last: Option<&Ident> = segments.pop();
+    let module: Option<Ident> = last.map(|last: &Ident| module_name(&last.unraw().to_string()));
+    let nested: Ident = nested_name(field)?;
+    Ok(quote!(#(#segments::)* #module::#nested))
+}
+
+#[cfg(test)]
+mod tests {
+    use syn::Expr;
+    use syn::visit::Visit;
+
+    use super::{NoEmit, never_pending, top_stmts};
+
+    #[test]
+    fn emits_inside_lithias_node_are_its_own_and_inside_another_macro_the_bodys() {
+        let refused = |body: &str| -> bool {
+            let mut no_emit: NoEmit = NoEmit(None);
+            no_emit.visit_expr(&syn::parse_str::<Expr>(body).expect("the body parses"));
+            no_emit.0.is_some()
+        };
+        assert!(!refused("{ node!(|x| (a) { emit { a: 1 } }); }"));
+        assert!(!refused("{ tokio::select! { _ = t => { ::lithia::node!((a) { emit { a: 1 } }); } } }"));
+        assert!(refused("{ other::node!(|x| (a) { emit { a: 1 } }); }"));
+        assert!(refused("{ tokio::select! { _ = t => { other::node!(emit { a: 1 }); } } }"));
+    }
+
+    /// Synchronous bodies, and the outputs each emits before anything could leave it (spec §3.7 rule 5).
+    const EMITS: &[(&str, &str, &[&str])] = &[
+        ("emits only", "{ emit { a: 1 }; emit { b: 2 }; }", &["a", "b"]),
+        ("return between", "{ emit { a: 1 }; if c { return; } emit { b: 2 }; }", &["a"]),
+        ("? in an emit", "{ emit { a: x? }; emit { b: 1 }; }", &[]),
+        ("println!", "{ println!(\"x\"); emit { a: 1 }; }", &["a"]),
+        ("? in format!", "{ let s = format!(\"{}\", x?); emit { a: 1 }; }", &[]),
+        ("an unknown macro", "{ my_macro!(); emit { a: 1 }; }", &[]),
+        ("matches!", "{ if matches!(x, Some(_)) {} emit { a: 1 }; }", &["a"]),
+        ("continue of a loop", "{ for x in xs { continue; } emit { a: 1 }; }", &[]),
+        ("labelled break of a loop", "{ 'l: loop { break 'l; } emit { a: 1 }; }", &[]),
+        ("break in select!", "{ crossbeam::select! { recv(r) -> v => break } emit { a: 1 }; }", &[]),
+        ("return in a closure", "{ let f = || { return 1; }; emit { a: 1 }; }", &["a"]),
+        ("a nested node!", "{ let n = node!(5u32); emit { a: 1 }; }", &["a"]),
+        ("? in a nested node!", "{ let n = node!(make()?); emit { a: 1 }; }", &[]),
+        ("another crate's node!", "{ let n = other::node!(5u32); emit { a: 1 }; }", &[]),
+    ];
+
+    #[test]
+    fn outputs_emitted_before_any_way_out_are_never_pending() {
+        let failed: Vec<String> = EMITS
+            .iter()
+            .filter_map(|(name, body, expected): &(&str, &str, &[&str])| {
+                let body: Expr = syn::parse_str(body).expect("the body parses");
+                let mut found: Vec<String> = never_pending(&top_stmts(&body)).into_iter().collect();
+                found.sort();
+                (found != *expected).then(|| format!("{name}: got {found:?}, expected {expected:?}"))
+            })
+            .collect();
+        assert!(failed.is_empty(), "never_pending is wrong for:\n{}", failed.join("\n"));
+    }
 }

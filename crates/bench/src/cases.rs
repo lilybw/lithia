@@ -21,12 +21,20 @@ pub const WORK: u64 = 20_000;
 pub const WIDTHS: [u64; 7] = [10, 30, 100, 300, 1_000, 3_000, 10_000];
 /// Rounds per node in each point of the `work` series, over `PARALLEL` nodes.
 pub const ROUNDS: [u64; 9] = [0, 2_500, 5_000, 7_500, 10_000, 12_500, 15_000, 17_500, 20_000];
-/// Fields of the store in the store cases and outputs of the node in `cell`: lithia's value ports.
+/// Fields of the store in the store cases and outputs of the node in `cell`: lithia's sub-nodes.
 pub const FIELDS: usize = 32;
 /// Nodes reading each field in the store cases and each output in `cell`.
 pub const READERS: u64 = 4;
-/// Fields in each point of the `fields` series, one reader each; 62 is lithia's most value ports.
+/// Fields in each point of the `fields` series, one reader each; 62 is lithia's most sub-nodes.
 pub const FIELD_COUNTS: [u64; 7] = [1, 2, 4, 8, 16, 32, 62];
+/// Stores, each with its synchronizer, made and let go of per iteration in `write-loop`.
+pub const STORES: u64 = 1_000;
+/// Handle-less watchers of the hub in `hub-drop`.
+pub const HUB: u64 = 10_000;
+/// Children each run of the creator makes in `rerun-children`.
+pub const CHILDREN: u64 = 10_000;
+/// Sources bound to each other in `mesh-create`.
+pub const MESH: u64 = 16;
 
 /// One case: its name, what one iteration does, and the value it must observe after iteration `i`.
 pub struct Case {
@@ -73,7 +81,7 @@ pub static CASES: [Case; 15] = [
     },
     Case {
         name: "store",
-        what: "Write one of a store's 32 fields, a different one each time, then read the 128 nodes that each read one field (4 per field). Each library's own store: lithia's value ports, Leptos's and Dioxus's stores indexed by field, Sycamore's selectors.",
+        what: "Write one of a store's 32 fields, a different one each time, then read the 128 nodes that each read one field (4 per field). Each library's own store: lithia's sub-nodes, Leptos's and Dioxus's stores indexed by field, Sycamore's selectors, Solid's store of an array.",
         expected: |i: u64| -> u64 { store_sum(i, FIELDS as u64, READERS) },
     },
     Case {
@@ -98,7 +106,7 @@ pub static CASES: [Case; 15] = [
     },
     Case {
         name: "cell",
-        what: "Write a source, then read the 128 readers of a node computing 32 outputs from it, of which one changes per write. lithia's outputs are value ports; the others project each output of a memo.",
+        what: "Write a source, then read the 128 readers of a node computing 32 outputs from it, of which one changes per write. lithia's outputs are sub-nodes; the others project each output of a memo.",
         expected: |i: u64| -> u64 { cell_sum(i, FIELDS as u64, READERS) },
     },
     Case {
@@ -108,10 +116,44 @@ pub static CASES: [Case; 15] = [
     },
     Case {
         name: "cell-outputs",
-        what: "As cell, the node computing the 32 outputs being a derived node with 32 derived outputs that it emits (lithia's spec §3.7). The others run their cell.",
+        what: "As cell, the node computing the 32 outputs being a derived node with 32 derived outputs that it emits (lithia's spec §3.7), and for Solid a projection, its derived store. The others run their cell.",
         expected: |i: u64| -> u64 { cell_sum(i, FIELDS as u64, READERS) },
     },
 ];
+
+/// lithia's own cases, which only its runner runs: lifetimes whose shapes the others' cases leave out.
+pub static ENGINE_CASES: [Case; 5] = [
+    Case {
+        name: "write-loop",
+        what: "Create 1 000 stores of three fields, each with a handle-less synchronizer reading its id: even ones write its name (a path), odd ones its name and, when it differs, its id (a loop); read the names and drop the stores, which lets all of it go.",
+        expected: |i: u64| -> u64 { (0..STORES).map(|k: u64| synced(i + k)).sum() },
+    },
+    Case {
+        name: "hub-drop",
+        what: "Create a hub and 10 000 handle-less watchers of it, let them run, and drop the hub, which lets them all go.",
+        expected: |i: u64| -> u64 { HUB * i },
+    },
+    Case {
+        name: "rerun-children",
+        what: "Write the parent of a node whose every run creates 10 000 handle-less children, releasing the 10 000 of its last run, and let the new ones run.",
+        expected: |_: u64| -> u64 { CHILDREN },
+    },
+    Case {
+        name: "create-writer",
+        what: "As create, with a store and its write-loop synchronizer alive elsewhere in the process.",
+        expected: |i: u64| -> u64 { i + CREATE },
+    },
+    Case {
+        name: "mesh-create",
+        what: "Create 16 sources bound to each other by effects that write all the others through a captured Vec, write one, read them all, and drop it all.",
+        expected: |i: u64| -> u64 { MESH * i },
+    },
+];
+
+/// The name a `write-loop` synchronizer fetches for `id`.
+pub fn synced(id: u64) -> u64 {
+    id + 1
+}
 
 /// The reader in `avoidable`: a threshold no written value crosses, so its value stays 0.
 pub fn cut(x: u64) -> u64 {

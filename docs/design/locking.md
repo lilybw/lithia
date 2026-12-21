@@ -3,7 +3,11 @@
 
 # A sweep lock that scales
 
-A plan for discussion, on the branch `optimizations/locking`.
+Status: superseded, kept as a record of the sweep lock. The current locks and their order are in
+[`locks.md`](locks.md).
+
+A plan for discussion, on the branch `optimizations/locking`. Since 1.0.0-rc.3 support is counted and
+there is no sweep lock (spec §10.1); the plan and its figures stay as the record of the sweep lock.
 
 Status (2026-11-28): approach 1 is implemented, modelled and checked (spec §10.1, `docs/tla/README.md`).
 On the 7950X3D a last-handle drop takes 26 ns on each of 32 threads, against 91 µs before. Approach 2a
@@ -30,7 +34,7 @@ contended atomic, stays within 2.4 times, so the machine is not the cause.
 
 ## What the sweep lock guards
 
-One process-wide mutex (`SWEEP` in `crates/lithia/src/lifetime/support.rs`) is taken by:
+One process-wide mutex (`SWEEP` in `lifetime/support.rs`, since removed) is taken by:
 
 | Step | Why it takes the lock |
 | --- | --- |
@@ -138,7 +142,7 @@ Cheapest to try: a `cfg` that picks the lock, and the scaling benchmark.
 **2b. Combining.** A sweep that finds the lock held posts its starting points in a slot of its own and
 waits on that slot. The holder, before unlocking, sweeps whatever was posted, for a bounded number of
 rounds, then marks those slots done. A drop still returns only after its starting points have been
-swept, so spec §10.1's timing holds. Fixes many sweeps that really let go at once (`sweeps`, many
+swept, so spec §10.1's timing holds. Fixes many sweeps that let go at once (`sweeps`, many
 creators rebuilding, a large teardown): one handoff per batch, and regions that overlap walked once.
 Costs: the holder walks other threads' nodes, which sit in their caches, so each one is a remote miss,
 slower still across dies; the holder's own drop takes longer, bounded by the round limit, which on a
@@ -182,7 +186,7 @@ millions of nodes let go per second.
 | 4. Background | flat | cheap drops | no | large | timing, back-pressure |
 | 5. Parallel | flat | scales | yes | largest | correctness |
 
-## A balanced plan
+## A plan
 
 1 and 2 together keep every promise lithia makes and remove the two costs the measurements show:
 acquisitions that change nothing, and the price of each handoff. The cost that remains is real

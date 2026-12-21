@@ -7,10 +7,11 @@
 use super::graphs::{chain, follow};
 use super::lifetimes::watcher;
 use super::{Node, source};
-use crate::cases::{CREATE, Case};
+use crate::cases::{CHILDREN, CREATE, Case};
 use crate::measure::{self, Stats};
 use lithia::{DerivedNode, SourceNode, node};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Case `create`: a source and a chain of 1 000 nodes created, the end read, and all of it dropped.
 pub async fn create(case: &'static Case) -> Stats {
@@ -24,7 +25,7 @@ pub async fn create(case: &'static Case) -> Stats {
 }
 
 /// Makes a node, held by support alone, that creates `children` effects reading `k` on every run of
-/// `tick`: each write releases a generation of children and sweeps it.
+/// `tick`: each write releases the last run's generation of children, which frees them.
 pub fn rebuilder(tick: &SourceNode<u64>, k: &SourceNode<u64>, children: usize) {
     node!(|tick| {
         let _ = tick.get();
@@ -52,7 +53,7 @@ pub const EDITS: [(&str, Edit); 4] = [
     ("all changed", |rows: &mut Vec<Item>| rows.iter_mut().for_each(|item: &mut Item| item.value += 1)),
 ];
 
-/// A list node mapping rows to a derived node each, with or without `key = row.id`: a rerun rebuilds
+/// A list node mapping rows to a derived node each, with or without `key: row.id`: a rerun rebuilds
 /// every row's node, or reclaims each by key and reruns only those whose row changed.
 pub struct KeyedList {
     data: Vec<Item>,
@@ -71,7 +72,7 @@ impl KeyedList {
             node!(|rows| {
                 rows.get()
                     .iter()
-                    .map(|item: &Item| node!(|k| item.value * *k.get(), key = item.id))
+                    .map(|item: &Item| node!(|k| item.value * *k.get(), { key: item.id }))
                     .collect::<Vec<Node>>()
             })
         } else {
@@ -116,4 +117,31 @@ impl Printers {
         });
         Printers { version, _printers: printers }
     }
+}
+
+/// Case `rerun-children`: a write to the parent of a node whose every run creates 10 000 handle-less
+/// children reading `k`, which releases the last run's; the new children's first runs are counted.
+pub async fn rerun_children(case: &'static Case) -> Stats {
+    let tick: SourceNode<u64> = node!(0u64);
+    let k: SourceNode<u64> = node!(0u64);
+    let runs: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let counter: Arc<AtomicU64> = runs.clone();
+    let _creator: DerivedNode<()> = node!(|tick| {
+        let _ = tick.get();
+        for _ in 0..CHILDREN {
+            let counter: Arc<AtomicU64> = counter.clone();
+            node!(|k| {
+                let _ = k.get();
+                counter.fetch_add(1, Ordering::Relaxed);
+            });
+        }
+    });
+    lithia::flush().await;
+    runs.store(0, Ordering::Relaxed);
+    measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
+        tick.set(i);
+        lithia::flush().await;
+        runs.swap(0, Ordering::Relaxed)
+    })
+    .await
 }

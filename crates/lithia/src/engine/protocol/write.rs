@@ -1,0 +1,184 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! The read and write path of a handle's value: one routine for a node's own value and an output's, every read
+//! honouring the `disposed` option (spec §3.7 rule 4, §6.1, §10.5).
+
+use std::sync::Arc;
+
+use crate::access::sub_nodes::{SubNode, SubNodeSet};
+use crate::api::handle::changes::Changes;
+use crate::api::options::Equals;
+use crate::engine::context::{self, ClosureGuard};
+use crate::engine::graph::header::{Header, Kind};
+use crate::engine::graph::ids::Stamp;
+use crate::engine::graph::node::{Commit, Displaced, NodeRef, stamp_output};
+use crate::engine::graph::outputs::{OutputCell, sub_node_of};
+use crate::engine::graph::place::Place;
+use crate::engine::lifetime::drops;
+use crate::engine::protocol::batch::{self, ClosureCreations};
+use crate::engine::sync::MutexGuard;
+use crate::{DisposedError, NodeValue, Ref, engine::diag, engine::protocol};
+
+impl<K: NodeValue> Place<K> {
+    /// Current value, honouring the `disposed` option (spec §10.5).
+    // Inlined into `get()`; an output's read stays out of line.
+    #[inline]
+    pub(crate) fn read(&self) -> Result<Ref<K>, DisposedError> {
+        match self {
+            Place::Node(node) => {
+                ghost_check(&node.header)?;
+                node.value.load().ok_or(DisposedError)
+            }
+            Place::Output(host, cell) => read_output(host, cell),
+        }
+    }
+
+    #[inline]
+    #[track_caller]
+    pub(crate) fn read_or_panic(&self) -> Ref<K> {
+        match self.read() {
+            Ok(value) => value,
+            Err(DisposedError) => ghost_read_panic(self.header()),
+        }
+    }
+
+    /// Calls `f` with the current value, borrowed, under a closure guard, so it cannot write.
+    #[track_caller]
+    pub(crate) fn read_with<R>(&self, f: impl FnOnce(&K) -> R) -> R {
+        let header: &Header = self.header();
+        if ghost_check(header).is_err() {
+            ghost_read_panic(header);
+        }
+        let read: R = {
+            let _guard: ClosureGuard = ClosureGuard::enter();
+            self.cell().with(|value: Option<&K>| match value {
+                Some(value) => f(value),
+                None => ghost_read_panic(header),
+            })
+        };
+        // What the closure let go of drops once the value is no longer borrowed (spec §10.3).
+        drops::run_gathered();
+        read
+    }
+
+    /// A stream of its values from now on.
+    pub(crate) fn changes(&self) -> Changes<K> {
+        Changes::new(self)
+    }
+
+    /// Applies a write: to a source node, a run whose only item is the new value (spec §6.1); to a
+    /// source output, a change of that output alone, which stops nothing (spec §3.7 rule 4).
+    #[track_caller]
+    pub(crate) fn write(&self, guarded: bool, compute: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
+        let header: &Header = self.header();
+        if context::begin_write(header.id, "a lithia write") {
+            // A cut writer's rerun: it wrote this node already in the epoch it was cut in.
+            return if header.is_ghost() { Err(DisposedError) } else { Ok(()) };
+        }
+        let _creations: ClosureCreations = ClosureCreations::new();
+        let mut displaced: Displaced<K> = Displaced::default();
+        let change: Option<(Stamp, SubNodeSet)> = {
+            let _write: MutexGuard<'_, ()> = header.write.lock();
+            if header.is_ghost() {
+                return Err(DisposedError);
+            }
+            let Some(current) = self.cell().load() else {
+                return Err(DisposedError);
+            };
+            let next: K = if guarded {
+                let _guard: ClosureGuard = ClosureGuard::enter();
+                compute(&current)
+            } else {
+                compute(&current)
+            };
+            self.land(current, next, &mut displaced)
+        };
+        displaced.release(header.runtime.as_ref());
+        if let Some((stamp, changed)) = change {
+            self.announce(stamp, changed);
+        }
+        Ok(())
+    }
+
+    /// Lands `next` over `current` in the node's own value, unless its comparator finds them equal, or in the output's
+    /// cell; the change's stamp and the sub-nodes it changed, if any.
+    fn land(&self, current: Ref<K>, next: K, displaced: &mut Displaced<K>) -> Option<(Stamp, SubNodeSet)> {
+        // Under the write lock, stamped before any reader can see it (spec §11.4 step 5).
+        match self {
+            Place::Node(node) => {
+                // The comparator's operand; the commit lets go of it, so it may reuse the value's allocation.
+                let equals: Option<Equals<K>> = node.comparator();
+                node.commit(Some(current), next, Commit::Write, equals.as_ref(), displaced)
+            }
+            Place::Output(host, cell) => {
+                drop(current);
+                let header: &Header = host.header();
+                let sub_node: SubNodeSet = sub_node_of(cell.index);
+                // Its first change ends the output's own `Pending`, which moves its host-node's state stamp (spec §3.7
+                // rule 5); the output changes alone, under its own change stamp.
+                let first: bool = !cell.emitted();
+                let (stamp, previous): (Option<Stamp>, Option<Arc<K>>) =
+                    cell.land(next, || -> Stamp { stamp_output(header, sub_node, first) });
+                displaced.previous = previous;
+                let changed: SubNodeSet = if first { sub_node.with(SubNode::STATE) } else { sub_node };
+                stamp.map(|stamp: Stamp| (stamp, changed))
+            }
+        }
+    }
+
+    /// Records a change that landed, once the write lock is released: a node's run stops, but a host-node's body
+    /// keeps running and its failure stays (spec §3.7 rule 4); an output wakes its streams.
+    fn announce(&self, stamp: Stamp, changed: SubNodeSet) {
+        match self {
+            Place::Node(node) => {
+                let erased: NodeRef = node.clone();
+                // A plain source node is never framed or seeded, so it never has a run to stop; a
+                // host-node's body is never stopped by a write (spec §3.7 rule 4).
+                if node.header.kind != Kind::Source && node.header.outputs().is_empty() {
+                    protocol::lifecycle::kill_run(&erased);
+                }
+                batch::record_write(&erased, stamp, changed);
+            }
+            Place::Output(host, cell) => {
+                cell.notify();
+                if changed.contains(SubNode::STATE) {
+                    host.header().stamps.wake();
+                }
+                batch::record_write(host, stamp, changed);
+            }
+        }
+    }
+
+    #[track_caller]
+    pub(crate) fn ghost_write_panic(&self) -> ! {
+        panic!("lithia: write to a disposed node ({})", self.header().site)
+    }
+}
+
+/// Current value of output `cell` of `host`, honouring the host-node's `disposed` option (spec §10.5).
+#[inline(never)]
+fn read_output<K: NodeValue>(host: &NodeRef, cell: &OutputCell<K>) -> Result<Ref<K>, DisposedError> {
+    ghost_check(host.header())?;
+    cell.value.load().ok_or(DisposedError)
+}
+
+/// Panics for a read of a disposed node under `disposed: FAIL` (spec §10.5).
+#[cold]
+#[inline(never)]
+#[track_caller]
+fn ghost_read_panic(header: &Header) -> ! {
+    panic!("lithia: read of a disposed node under `disposed: FAIL` ({})", header.site)
+}
+
+/// `Err(DisposedError)` where a disposed node's `disposed` option makes reads fail (spec §10.5).
+#[inline]
+fn ghost_check(header: &Header) -> Result<(), DisposedError> {
+    if header.is_ghost() {
+        if header.shape.ghost_fails() {
+            return Err(DisposedError);
+        }
+        diag::ghost_read(header.site, header.shape.disposed);
+    }
+    Ok(())
+}

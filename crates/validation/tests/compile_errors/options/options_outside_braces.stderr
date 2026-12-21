@@ -1,0 +1,41 @@
+error: write options in braces: `{ equals: lithia::eq }`
+ --> tests/compile_errors/options/options_outside_braces.rs:8:39
+  |
+8 |     let n: SourceNode<u32> = node!(0, equals = lithia::eq);
+  |                                       ^^^^^^^^^^^^^^^^^^^
+
+error: write options in braces: `{ batches: WHOLE }`
+ --> tests/compile_errors/options/options_outside_braces.rs:9:56
+  |
+9 |     let _a: DerivedNode<u32> = node!(|n| *n.get() + 1, batches = WHOLE);
+  |                                                        ^^^^^^^^^^^^^^^
+
+error: write options in braces: `{ key: 1u8, equals: … }`
+  --> tests/compile_errors/options/options_outside_braces.rs:10:52
+   |
+10 |     let _b: DerivedNode<u32> = node!(|n| *n.get(), key = 1u8, equals = |a: &u32, b: &u32| a == b);
+   |                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: write options in braces: `{ no_equals }`
+  --> tests/compile_errors/options/options_outside_braces.rs:11:40
+   |
+11 |     let _c: SourceNode<u32> = node!(0, no_equals);
+   |                                        ^^^^^^^^^
+
+error: write options in braces: `{ disposed: MASK }`
+  --> tests/compile_errors/options/options_outside_braces.rs:12:38
+   |
+12 |     let _d = node!(w: 2u32, h: 3u32, disposed = MASK);
+   |                                      ^^^^^^^^^^^^^^^
+
+error: write options in braces: `{ disposed: MASK }`
+  --> tests/compile_errors/options/options_outside_braces.rs:15:8
+   |
+15 |     }, disposed = MASK);
+   |        ^^^^^^^^^^^^^^^
+
+error: options in braces are written `name: value`, as `equals: lithia::eq`
+  --> tests/compile_errors/options/options_outside_braces.rs:16:42
+   |
+16 |     let _f: SourceNode<u32> = node!(0, { equals = lithia::eq });
+   |                                          ^^^^^^^^^^^^^^^^^^^

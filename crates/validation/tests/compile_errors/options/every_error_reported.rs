@@ -4,5 +4,5 @@
 use lithia::{node, SourceNode};
 
 fn main() {
-    let _n: SourceNode<u32> = node!(1, init = 0, resilience = NONE, bogus = 2);
+    let _n: SourceNode<u32> = node!(1, { init: 0, resilience: NONE, bogus: 2 });
 }

@@ -1,0 +1,7 @@
+error: lithia::types!() stands among its module's items, not inside a function, impl, trait or `const`: the types it defines are its module's
+ --> tests/compile_errors/named_types/types_in_a_function.rs:6:5
+  |
+6 |     lithia::types!();
+  |     ^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)

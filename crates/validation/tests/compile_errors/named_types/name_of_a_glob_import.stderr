@@ -1,0 +1,70 @@
+error[E0659]: `Bar` is ambiguous
+  --> tests/compile_errors/named_types/name_of_a_glob_import.rs:21:14
+   |
+21 |     let bar: Bar = node!(5u32);
+   |              ^^^ ambiguous name
+   |
+   = note: ambiguous because of multiple glob imports of a name in the same module
+note: `Bar` could refer to the struct imported here
+  --> tests/compile_errors/named_types/name_of_a_glob_import.rs:16:5
+   |
+16 | use other::*;
+   |     ^^^^^^^^
+   = help: consider adding an explicit import of `Bar` to disambiguate
+note: `Bar` could also refer to the type alias imported here
+  --> tests/compile_errors/named_types/name_of_a_glob_import.rs:18:1
+   |
+18 | lithia::types!();
+   | ^^^^^^^^^^^^^^^^
+   = help: consider adding an explicit import of `Bar` to disambiguate
+   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0659]: `Pos` is ambiguous
+  --> tests/compile_errors/named_types/name_of_a_glob_import.rs:22:14
+   |
+22 |     let pos: Pos = node!(x: u32 = 1);
+   |              ^^^ ambiguous name
+   |
+   = note: ambiguous because of multiple glob imports of a name in the same module
+note: `Pos` could refer to the struct imported here
+  --> tests/compile_errors/named_types/name_of_a_glob_import.rs:16:5
+   |
+16 | use other::*;
+   |     ^^^^^^^^
+   = help: consider adding an explicit import of `Pos` to disambiguate
+note: `Pos` could also refer to the struct imported here
+  --> tests/compile_errors/named_types/name_of_a_glob_import.rs:18:1
+   |
+18 | lithia::types!();
+   | ^^^^^^^^^^^^^^^^
+   = help: consider adding an explicit import of `Pos` to disambiguate
+   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/compile_errors/named_types/name_of_a_glob_import.rs:21:20
+   |
+21 |     let bar: Bar = node!(5u32);
+   |                    ^^^^^^^^^^^ expected `Bar`, found `SourceNode<u32>`
+   |
+   = note: expected struct `other::Bar`
+              found struct `SourceNode<u32>`
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/compile_errors/named_types/name_of_a_glob_import.rs:22:20
+   |
+22 |     let pos: Pos = node!(x: u32 = 1);
+   |                    ^^^^^^^^^^^^^^^^^ expected `other::Pos`, found `lithia_types::Pos`
+   |
+   = note: `lithia_types::Pos` and `other::Pos` have similar names, but are actually distinct types
+note: `lithia_types::Pos` is defined in module `crate::lithia_types` of the current crate
+  --> tests/compile_errors/named_types/name_of_a_glob_import.rs:18:1
+   |
+18 | lithia::types!();
+   | ^^^^^^^^^^^^^^^^
+note: `other::Pos` is defined in module `crate::other` of the current crate
+  --> tests/compile_errors/named_types/name_of_a_glob_import.rs:12:5
+   |
+12 |     pub struct Pos;
+   |     ^^^^^^^^^^^^^^
+   = note: this error originates in the macro `node` which comes from the expansion of the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)

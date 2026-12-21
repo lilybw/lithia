@@ -1,0 +1,19 @@
+error[E0369]: cannot add `{integer}` to `lithia::Ref<String>`
+  --> tests/compile_errors/values_and_handles/ref_operators.rs:11:24
+   |
+11 |     let _ = name.get() + 1;
+   |             ---------- ^ - {integer}
+   |             |
+   |             lithia::Ref<String>
+   |
+note: `lithia::Ref<String>` does not implement `Add<{integer}>`
+  --> $WORKSPACE/crates/lithia/src/api/handle/reference.rs
+   |
+   | pub struct Ref<K> {
+   | ^^^^^^^^^^^^^^^^^ `lithia::Ref<String>` is defined in another crate
+
+error[E0600]: cannot apply unary operator `-` to type `lithia::Ref<u32>`
+  --> tests/compile_errors/values_and_handles/ref_operators.rs:12:13
+   |
+12 |     let _ = -count.get();
+   |             ^^^^^^^^^^^^ cannot apply unary operator `-`

@@ -1,0 +1,101 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! States, failures and the ghost error (spec §3.3, §3.4).
+
+use std::fmt;
+use std::sync::Arc;
+
+use crate::Site;
+
+/// A node's state, as its readers and children see it; its failure is its `node.error()`.
+/// `if parent.node.state().get() == State::Failed { eprintln!("{:?}", parent.node.error().get()); }`
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum State {
+    /// The node holds its latest item and no run is pending, or it was disposed under `disposed: MASK`.
+    Ready,
+    /// A run is in flight and has not produced an item yet, or the node was disposed under `disposed: PEND`.
+    Pending,
+    /// The last run panicked, the node failed through its parents, or its runtime shut down.
+    Failed,
+    /// The node was freed by `lithia::dispose` under `disposed: FAIL`, the default.
+    Ghost,
+}
+
+/// Why a node failed: its own panic, or its parents' failures under `resilience`.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Failure {
+    /// The panic message, or why its parents failed it.
+    pub message: String,
+    /// Where the failed node was created.
+    pub site: Site,
+    /// The failures of the parents that caused this one.
+    pub causes: Vec<Arc<Failure>>,
+}
+
+impl Failure {
+    /// A failure with no causes.
+    pub(crate) fn new(message: impl Into<String>, site: Site) -> Failure {
+        Failure { message: message.into(), site, causes: Vec::new() }
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.message, self.site)
+    }
+}
+
+/// The first cause is the source; the others are in `causes`.
+impl std::error::Error for Failure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.causes.first().map(|cause: &Arc<Failure>| &**cause as &(dyn std::error::Error + 'static))
+    }
+}
+
+/// Error returned by the `try_` operations on a node freed by `lithia::dispose`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisposedError;
+
+impl fmt::Display for DisposedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the node was disposed")
+    }
+}
+
+impl std::error::Error for DisposedError {}
+
+/// Error returned by `try_set` on a node freed by `lithia::dispose`, holding the value it was not given.
+/// `if let Err(lithia::SetError(order)) = queue.try_set(order) { retry.push(order); }`
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SetError<K>(pub K);
+
+impl<K> SetError<K> {
+    /// The value that was not written.
+    /// `if let Err(order) = queue.try_set(order).map_err(SetError::into_inner) { retry.push(order); }`
+    pub fn into_inner(self) -> K {
+        self.0
+    }
+}
+
+impl<K> fmt::Debug for SetError<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SetError { .. }")
+    }
+}
+
+impl<K> fmt::Display for SetError<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the node was disposed, so the value was not written")
+    }
+}
+
+impl<K> std::error::Error for SetError<K> {}
+
+impl<K> From<SetError<K>> for DisposedError {
+    fn from(_: SetError<K>) -> DisposedError {
+        DisposedError
+    }
+}

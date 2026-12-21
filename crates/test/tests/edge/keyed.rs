@@ -18,7 +18,7 @@ async fn the_holdover_keeps_a_handleless_child_until_its_creator_stops_making_it
     let make: SourceNode<bool> = node!(true);
     let tick: SourceNode<u32> = node!(0);
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let _creator: DerivedNode<()> = node!(|make| {
         if *make.get() {
             node!(
@@ -26,22 +26,22 @@ async fn the_holdover_keeps_a_handleless_child_until_its_creator_stops_making_it
                     let _ = tick.get();
                     runs.fetch_add(1, Ordering::SeqCst);
                 },
-                key = 0u8
+                { key: 0u8 },
             );
         }
     });
     lithia::flush().await;
-    assert_eq!((count(&runs), lithia::test::live_nodes().await), (1, base + 2));
+    assert_eq!((count(&runs), lithia::testing::live_nodes().await), (1, base + 2));
     make.set(true);
     lithia::flush().await;
     // Reclaimed with equal captures: no rerun, no new node.
-    assert_eq!((count(&runs), lithia::test::live_nodes().await), (1, base + 2));
+    assert_eq!((count(&runs), lithia::testing::live_nodes().await), (1, base + 2));
     tick.set(1);
     lithia::flush().await;
     assert_eq!(count(&runs), 2);
     make.set(false);
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base + 1);
+    assert_eq!(lithia::testing::live_nodes().await, base + 1);
     tick.set(2);
     lithia::flush().await;
     assert_eq!(count(&runs), 2);
@@ -50,16 +50,16 @@ async fn the_holdover_keeps_a_handleless_child_until_its_creator_stops_making_it
 #[lithia::test]
 async fn disposing_the_creator_frees_its_keyed_children() {
     let rows: SourceNode<Vec<u32>> = node!(vec![1, 2, 3]);
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let list: DerivedNode<Vec<SourceNode<u32>>> =
-        node!(|rows| rows.get().iter().map(|id: &u32| node!(*id * 10, key = *id)).collect::<Vec<SourceNode<u32>>>());
+        node!(|rows| rows.get().iter().map(|id: &u32| node!(*id * 10, { key: *id })).collect::<Vec<SourceNode<u32>>>());
     lithia::flush().await;
     rows.set(vec![3, 1]);
     lithia::flush().await;
-    assert_eq!(lithia::test::live_nodes().await, base + 3);
+    assert_eq!(lithia::testing::live_nodes().await, base + 3);
     lithia::dispose(&list);
     drop(list);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
@@ -67,27 +67,27 @@ async fn disposing_a_creator_mid_run_frees_its_holdover() {
     let make: SourceNode<bool> = node!(true);
     let gate: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
     let parked: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let base: usize = lithia::test::live_nodes().await;
+    let base: usize = lithia::testing::live_nodes().await;
     let creator: DerivedNode<()> = node!(async |make| {
         if *make.get() {
-            node!(1u32, key = 0u8);
+            node!(1u32, { key: 0u8 });
         } else {
             parked.fetch_add(1, Ordering::SeqCst);
             gate.notified().await;
         }
     });
     lithia::flush().await;
-    lithia::test::settled(&creator).await;
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    lithia::testing::settled(&creator).await;
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
     make.set(false);
     lithia::flush().await;
     while count(&parked) == 0 {
         tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     }
     // The parked run did not reclaim the child, which waits in the holdover.
-    assert_eq!(lithia::test::live_nodes().await, base + 2);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
     lithia::dispose(&creator);
-    assert_eq!(lithia::test::live_nodes().await, base);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
@@ -103,7 +103,7 @@ async fn a_scoped_keyed_child_is_never_reclaimed() {
                     runs.fetch_add(1, Ordering::SeqCst);
                     *tick.get()
                 },
-                key = 0u8
+                { key: 0u8 },
             )
             .scoped(),
         )
@@ -132,7 +132,7 @@ async fn a_new_write_target_makes_a_new_node() {
                 }
                 target.set(*tick.get());
             },
-            key = 0u8
+            { key: 0u8 },
         ))
     });
     lithia::flush().await;
@@ -156,7 +156,7 @@ async fn a_swapped_read_handle_reruns_the_same_node() {
     let tick: SourceNode<u32> = node!(0);
     let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_a| {
         let source: SourceNode<u32> = if *use_a.get() { a.clone() } else { b.clone() };
-        Some(node!(|tick| *source.get() + *tick.get(), key = 0u8))
+        Some(node!(|tick| *source.get() + *tick.get(), { key: 0u8 }))
     });
     lithia::flush().await;
     let first: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
@@ -165,6 +165,82 @@ async fn a_swapped_read_handle_reruns_the_same_node() {
     lithia::flush().await;
     // The capture changed, the node did not: the handle taken before now reads `b`.
     assert_eq!(*first.get(), 2);
+}
+
+/// Two outputs of one host-node are two nodes to a probe, as to whoever uses them (spec §3.7 rule 1, §4.7).
+#[lithia::test]
+async fn a_swapped_output_of_one_host_node_reruns_the_same_node() {
+    let pair = node!((low, high) { emit { low: 1u32, high: 2u32 } });
+    let use_low: SourceNode<bool> = node!(true);
+    let tick: SourceNode<u32> = node!(0);
+    let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_low| {
+        let source: SourceNode<u32> = if *use_low.get() { pair.low.clone() } else { pair.high.clone() };
+        Some(node!(|tick| *source.get() + *tick.get(), { key: 0u8 }))
+    });
+    lithia::flush().await;
+    let first: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    assert_eq!(*first.get(), 1);
+    use_low.set(false);
+    lithia::flush().await;
+    assert_eq!(*first.get(), 2);
+}
+
+/// A dependency moved to another output of one host-node reads other sub-nodes of the same parent, which the
+/// parent's subscriber entry names: a new node takes the key, and it reruns on the output it reads (spec §10.1).
+#[lithia::test]
+async fn a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node() {
+    let pair = node!((low, high) { emit { low: 1u32, high: 2u32 } });
+    let use_low: SourceNode<bool> = node!(true);
+    let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_low| {
+        let source: SourceNode<u32> = if *use_low.get() { pair.low.clone() } else { pair.high.clone() };
+        Some(node!(|source| *source.get(), { key: 0u8 }))
+    });
+    lithia::flush().await;
+    let first: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    use_low.set(false);
+    lithia::flush().await;
+    let second: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    assert_eq!(*second.get(), 2);
+    pair.high.set(3);
+    lithia::flush().await;
+    assert_eq!(*second.get(), 3, "the node reading `high` reruns when it changes");
+    assert_ne!(first.id(), second.id());
+    drop(first);
+}
+
+lithia::__lita_access!("3ea31c80");
+
+/// Two sub-nodes of a pair: value 0 for `.0`, value 1 for `.1`.
+fn pair_diff(old: &(u32, u32), new: &(u32, u32)) -> lithia_access::SubNodeSet {
+    let first: lithia_access::SubNodeSet =
+        if old.0 != new.0 { lithia_access::SubNode::value(0).into() } else { lithia_access::SubNodeSet::EMPTY };
+    if old.1 != new.1 { first.with(lithia_access::SubNode::value(1)) } else { first }
+}
+
+/// Masks a crate gives a keyed node are compared when a creation refreshes it: told to read another sub-node of its
+/// parent, it is made anew (spec §7.6, Access; §10.1, Keyed nodes).
+#[lithia::test]
+async fn a_keyed_node_a_crate_gives_other_masks_is_made_anew() {
+    use lithia_access::{Options, SubNode};
+    let pair: SourceNode<(u32, u32)> =
+        node!((1, 2), { __layer: |o: Options<(u32, u32)>| lithia_access::sub_nodes(o, 2, pair_diff) });
+    let use_first: SourceNode<bool> = node!(true);
+    let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_first| {
+        let first: bool = *use_first.get();
+        let at: u8 = if first { 0 } else { 1 };
+        Some(node!(
+            |pair| if *first { pair.get().0 } else { pair.get().1 },
+            { key: 0u8, __layer: move |o: Options<u32>| lithia_access::reads(o, &[SubNode::value(at).into()]) },
+        ))
+    });
+    lithia::flush().await;
+    use_first.set(false);
+    lithia::flush().await;
+    let second: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    assert_eq!(*second.get(), 2);
+    pair.set((1, 5));
+    lithia::flush().await;
+    assert_eq!(*second.get(), 5, "the node told to read `.1` reruns when it changes");
 }
 
 #[derive(Clone, PartialEq)]
@@ -181,7 +257,7 @@ impl Label {
                 runs.fetch_add(1, Ordering::SeqCst);
                 format!("{}{}", self.name, tick.get())
             },
-            key = 0u8
+            { key: 0u8 },
         )
     }
 }
@@ -204,7 +280,7 @@ async fn self_is_compared_by_value() {
 }
 
 fn keyed_source<T: Clone + PartialEq + Send + Sync + 'static>(value: T) -> SourceNode<T> {
-    node!(value, key = 0u8)
+    node!(value, { key: 0u8 })
 }
 
 #[lithia::test]
@@ -225,7 +301,7 @@ async fn one_site_with_two_value_types_never_mixes_them() {
     let (number_value, text_value): (Ref<u32>, Ref<String>) = (number.get(), text.get());
     rerun.set(1);
     lithia::flush().await;
-    assert!(matches!(lithia::status(&pair), lithia::Status::Ready));
+    assert!(pair.node.state().get() == lithia::State::Ready);
     let (again_number, again_text): (SourceNode<u32>, SourceNode<String>) = (*pair.get()).clone().expect("pair");
     assert!(Ref::ptr_eq(&number_value, &again_number.get()));
     assert!(Ref::ptr_eq(&text_value, &again_text.get()));
@@ -244,19 +320,19 @@ async fn a_keyed_generator_is_reclaimed() {
                 yield *tick.get();
                 yield *tick.get() + 1;
             },
-            key = 0u8
+            { key: 0u8 },
         ))
     });
     lithia::flush().await;
     let generator: DerivedNode<u32> = (*made.get()).clone().expect("made");
-    lithia::test::settled(&generator).await;
+    lithia::testing::settled(&generator).await;
     rerun.set(1);
     lithia::flush().await;
-    lithia::test::settled(&made).await;
+    lithia::testing::settled(&made).await;
     assert_eq!((count(&runs), *generator.get()), (1, 1));
     tick.set(5);
     lithia::flush().await;
-    lithia::test::settled(&generator).await;
+    lithia::testing::settled(&generator).await;
     assert_eq!((count(&runs), *generator.get()), (2, 6));
 }
 
@@ -265,7 +341,7 @@ async fn keys_of_other_sites_never_meet() {
     let rerun: SourceNode<u32> = node!(0);
     let made: DerivedNode<Option<(SourceNode<u32>, SourceNode<u32>)>> = node!(|rerun| {
         let _ = rerun.get();
-        Some((node!(1u32, key = 0u8), node!(2u32, key = 0u8)))
+        Some((node!(1u32, { key: 0u8 }), node!(2u32, { key: 0u8 })))
     });
     lithia::flush().await;
     rerun.set(1);
@@ -287,8 +363,7 @@ async fn a_different_shape_makes_a_new_node() {
                 let _ = tick.get();
                 runs.fetch_add(1, Ordering::SeqCst);
             },
-            key = 0u8,
-            resilience = if *strict.get() { NONE } else { PARTIAL }
+            { key: 0u8, resilience: if *strict.get() { NONE } else { PARTIAL } },
         );
     });
     lithia::flush().await;
@@ -309,7 +384,7 @@ async fn a_reclaimed_node_takes_the_new_comparator() {
     let coarse: SourceNode<bool> = node!(false);
     let made: DerivedNode<Option<DerivedNode<u32>>> = node!(|coarse| {
         let by_tens: bool = *coarse.get();
-        Some(node!(|input| *input.get(), key = 0u8, equals = move |a: &u32, b: &u32| by_tens && a / 10 == b / 10))
+        Some(node!(|input| *input.get(), { key: 0u8, equals: move |a: &u32, b: &u32| by_tens && a / 10 == b / 10 }))
     });
     lithia::flush().await;
     let child: DerivedNode<u32> = (*made.get()).clone().expect("made");
@@ -330,7 +405,7 @@ async fn a_refreshed_source_is_written_with_the_new_comparator() {
     let config: SourceNode<(bool, u32)> = node!((false, 5));
     let made: DerivedNode<Option<SourceNode<u32>>> = node!(|config| {
         let (by_tens, value): (bool, u32) = *config.get();
-        Some(node!(value, key = 0u8, equals = move |a: &u32, b: &u32| by_tens && a / 10 == b / 10))
+        Some(node!(value, { key: 0u8, equals: move |a: &u32, b: &u32| by_tens && a / 10 == b / 10 }))
     });
     lithia::flush().await;
     // The value changes along with the comparator: 0 is written with the new one, which finds it
@@ -367,7 +442,7 @@ impl PartialEq for WritingKey {
 
 impl Eq for WritingKey {}
 
-#[lithia::test(flavor = "multi_thread", worker_threads = 2)]
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_key_comparison_runs_outside_the_creators_lock() {
     let input: SourceNode<u32> = node!(0);
     let _ = WRITTEN_BY_KEY.set(input.clone());
@@ -379,7 +454,7 @@ async fn a_key_comparison_runs_outside_the_creators_lock() {
                 let _ = tick.get();
                 child_runs.fetch_add(1, Ordering::SeqCst);
             },
-            key = WritingKey(7)
+            { key: WritingKey(7) },
         );
         *input.get()
     });
@@ -388,7 +463,7 @@ async fn a_key_comparison_runs_outside_the_creators_lock() {
     let flushed: Result<(), tokio::time::error::Elapsed> =
         tokio::time::timeout(std::time::Duration::from_secs(5), lithia::flush()).await;
     assert!(flushed.is_ok(), "a write waited on by a key comparison deadlocked against the creator's lock");
-    lithia::test::settled(&creator).await;
+    lithia::testing::settled(&creator).await;
     assert_eq!(*creator.get(), 11);
     assert_eq!(count(&child_runs), 1, "the child was reclaimed each time");
 }
@@ -419,13 +494,13 @@ async fn keys_that_hash_alike_name_lineages_of_their_own() {
                         out.set(*input.get() * 10);
                     }
                 },
-                key = Colliding(u32::from(first))
+                { key: Colliding(u32::from(first)) },
             );
         }
     });
     lithia::flush().await;
     go.set(5);
-    lithia::test::settled(&go).await;
+    lithia::testing::settled(&go).await;
     assert_eq!((*shared.get(), *out.get()), (6, 60));
     let here: &str = "keys_that_hash_alike_name_lineages_of_their_own";
     let cut: Option<lithia_test::Captured> =
@@ -474,7 +549,7 @@ async fn keys_a_creator_stops_making_are_let_go_of() {
             |keys| {
                 let _ = keys.get();
             },
-            key = CountedKey::new(number, made)
+            { key: CountedKey::new(number, made) },
         );
     });
     lithia::flush().await;
@@ -482,7 +557,7 @@ async fn keys_a_creator_stops_making_are_let_go_of() {
         keys.set(number); // a key the creator never made before; the one before it is made no more
         lithia::flush().await;
     }
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let live: u32 = counts.0.load(Ordering::SeqCst) - counts.1.load(Ordering::SeqCst);
     assert!(live <= 4, "{live} of {} keys still held", counts.0.load(Ordering::SeqCst));
 }
@@ -503,7 +578,7 @@ async fn a_keyed_node_reruns_when_a_captured_arc_is_another_one() {
                 runs.fetch_add(1, Ordering::SeqCst);
                 shared.0
             },
-            key = 0u8
+            { key: 0u8 },
         )]
     });
     lithia::flush().await;
@@ -540,8 +615,9 @@ impl Drop for KeyDropsWhere {
     }
 }
 
-#[lithia::test(flavor = "current_thread")]
-async fn keys_drop_off_the_thread_that_runs_their_creator() {
+/// A released key drops on the thread that runs its creator, once that thread holds no lithia lock (spec §10.3).
+#[lithia::test(tokio::test(flavor = "current_thread"))]
+async fn keys_drop_on_the_thread_that_runs_their_creator() {
     let threads: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let keys: SourceNode<u32> = node!(0);
     let noted: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = threads.clone();
@@ -551,7 +627,7 @@ async fn keys_drop_off_the_thread_that_runs_their_creator() {
             |keys| {
                 let _ = keys.get();
             },
-            key = KeyDropsWhere(number, noted.clone())
+            { key: KeyDropsWhere(number, noted.clone()) },
         );
     });
     lithia::flush().await;
@@ -559,11 +635,11 @@ async fn keys_drop_off_the_thread_that_runs_their_creator() {
         keys.set(number); // the creator runs here, on the only worker, and lets go of the key before
         lithia::flush().await;
     }
-    let _ = lithia::test::live_nodes().await;
+    let _ = lithia::testing::live_nodes().await;
     let here: std::thread::ThreadId = std::thread::current().id();
     let dropped: Vec<std::thread::ThreadId> = threads.lock().unwrap().clone();
     assert!(dropped.len() >= 5, "{dropped:?}");
-    assert!(dropped.iter().all(|thread: &std::thread::ThreadId| *thread != here), "{dropped:?}");
+    assert!(dropped.iter().all(|thread: &std::thread::ThreadId| *thread == here), "{dropped:?}");
 }
 
 #[lithia::test]
@@ -578,7 +654,7 @@ async fn a_keyed_child_ready_before_its_creator_decides_runs_once_its_creator_ke
                 runs.fetch_add(1, Ordering::SeqCst);
                 *b.get()
             },
-            key = 0u8
+            { key: 0u8 },
         )]
     });
     lithia::flush().await;
@@ -596,10 +672,36 @@ struct Opaque(u32);
 #[lithia::test]
 async fn a_reclaimed_keyed_source_takes_a_new_value_it_cannot_compare() {
     let n: SourceNode<u32> = node!(1);
-    let creator: DerivedNode<Vec<SourceNode<Opaque>>> = node!(|n| vec![node!(Opaque(*n.get()), key = 0u8)]);
+    let creator: DerivedNode<Vec<SourceNode<Opaque>>> = node!(|n| vec![node!(Opaque(*n.get()), { key: 0u8 })]);
     lithia::flush().await;
     assert_eq!(creator.get()[0].get().0, 1);
     n.set(2);
     lithia::flush().await;
     assert_eq!(creator.get()[0].get().0, 2);
+}
+
+/// Masks a crate gives a keyed node are compared when it is looked up, so one whose captures are equal and whose
+/// masks change is made anew too, and reads what it is told (spec §7.6, Access; §10.1, Keyed nodes).
+#[lithia::test]
+async fn a_keyed_node_with_equal_captures_a_crate_gives_other_masks_is_made_anew() {
+    use lithia_access::{Options, SubNode};
+    let pair: SourceNode<(u32, u32)> =
+        node!((1, 2), { __layer: |o: Options<(u32, u32)>| lithia_access::sub_nodes(o, 2, pair_diff) });
+    let use_first: SourceNode<bool> = node!(true);
+    let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_first| {
+        let at: u8 = if *use_first.get() { 0 } else { 1 };
+        Some(node!(
+            |pair| pair.get().0 + pair.get().1,
+            { key: 0u8, __layer: move |o: Options<u32>| lithia_access::reads(o, &[SubNode::value(at).into()]) },
+        ))
+    });
+    lithia::flush().await;
+    let first: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    use_first.set(false);
+    lithia::flush().await;
+    let second: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    assert_ne!(first.id(), second.id(), "the node told to read `.1` is a new one");
+    pair.set((1, 5));
+    lithia::flush().await;
+    assert_eq!(*second.get(), 6, "the node told to read `.1` reruns when it changes");
 }

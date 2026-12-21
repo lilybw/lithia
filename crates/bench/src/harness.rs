@@ -4,7 +4,9 @@
 //! The comparison harness: its command line, the cases and series it runs on a library, and the
 //! results it prints and writes, `OUT/<library>/<os>.json`, for lithia-bench's runner and lithia-compare.
 
-use crate::cases::{CASES, Case, SERIES, Series};
+use crate::cases::{
+    BROAD, CASES, CREATE, Case, DEEP, DIAMONDS, ENGINE_CASES, FIELDS, PARALLEL, READERS, SERIES, Series, TREE, WORK,
+};
 use crate::cpus;
 use crate::measure::environment::{self, Build};
 use crate::measure::{self, Stats, Tail};
@@ -28,6 +30,8 @@ pub struct Options {
     /// Worker threads for a library that starts its own, when `--cpus` limits the run.
     pub workers: Option<usize>,
     pub environment: Value,
+    /// Whether lithia's own cases run too: lithia-bench's runner sets it, lithia-compare does not.
+    pub engine_cases: bool,
 }
 
 impl Options {
@@ -45,13 +49,42 @@ impl Options {
         }
         let workers: Option<usize> = limit.as_ref().map(|l: &cpus::Limit| l.cpus.len());
         let environment: Value = environment::record(limit.as_ref(), machine, build);
-        Options { out, only, case, workers, environment }
+        Options { out, only, case, workers, environment, engine_cases: false }
     }
 
     /// Whether `--only` leaves `library` in.
     pub fn runs(&self, library: &str) -> bool {
         self.only.as_deref().is_none_or(|o: &str| o == library)
     }
+}
+
+/// The cases every library runs, the series, the sizes and how a case is timed, as `cases.json` holds them for
+/// runners outside Rust, such as the Solid runner, to read.
+pub fn cases_json() -> String {
+    let cases: Vec<Value> = CASES.iter().map(|c: &Case| json!({ "name": c.name, "what": c.what })).collect();
+    let series: Vec<Value> = SERIES
+        .iter()
+        .map(|s: &Series| -> Value {
+            let points: Vec<Value> = (s.points)()
+                .into_iter()
+                .map(|(x, nodes, rounds): (u64, u64, u64)| json!({ "x": x, "nodes": nodes, "rounds": rounds }))
+                .collect();
+            json!({ "name": s.name, "what": s.what, "axis": s.axis, "points": points })
+        })
+        .collect();
+    let sizes: Value = json!({
+        "deep": DEEP,
+        "broad": BROAD,
+        "diamonds": DIAMONDS,
+        "tree": TREE,
+        "create": CREATE,
+        "parallel": PARALLEL,
+        "work": WORK,
+        "fields": FIELDS,
+        "readers": READERS,
+    });
+    let document: Value = json!({ "cases": cases, "series": series, "sizes": sizes, "timing": measure::timing() });
+    serde_json::to_string_pretty(&document).expect("cases are JSON") + "\n"
 }
 
 /// Runs the chosen cases with `run` and series points with `point` (nodes, rounds) on `library`, then
@@ -63,8 +96,9 @@ pub fn write(
     mut point: impl FnMut(&'static Series, u64, u64) -> Stats,
 ) {
     let chosen: Option<&str> = options.case.as_deref();
+    let own: &[Case] = if options.engine_cases { &ENGINE_CASES } else { &[] };
     let mut results: Vec<Value> = Vec::new();
-    for case in CASES.iter().filter(|c: &&Case| chosen.is_none_or(|n: &str| n == c.name)) {
+    for case in CASES.iter().chain(own).filter(|c: &&Case| chosen.is_none_or(|n: &str| n == c.name)) {
         let stats: Stats = run(case);
         report(library.name, case.name, &stats);
         results.push(json!({ "name": case.name, "what": case.what, "stats": timings(&stats) }));

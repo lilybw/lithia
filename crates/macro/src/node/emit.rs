@@ -3,31 +3,42 @@
 
 //! The pieces every expansion emits: its site, captures and their rebinding (spec §4.2).
 
-use super::*;
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote, quote_spanned};
+use syn::{Expr, Ident};
+
+use lithia_parsing::site::Naming;
+
+use crate::captures::{Captures, Class, FieldPath};
 
 /// How much of the macro input a site keeps, in characters.
 const SITE_TOKENS: usize = 80;
 
-/// The expansion's static `Site`; it keeps the start of the input only in builds with debug
-/// assertions, so a release binary holds no body source.
-pub(super) fn site(tokens: &str) -> TokenStream {
+/// The expansion's static `Site`, named by `naming`; it keeps the start of the input only in builds with
+/// debug assertions, so a release binary holds no body source (spec §4.3).
+pub(super) fn site(tokens: &str, naming: &Naming) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let start: String = match tokens.char_indices().nth(SITE_TOKENS) {
         Some((end, _)) => format!("{}…", tokens[..end].trim_end()),
         None => tokens.to_string(),
     };
+    let Naming { name, path, .. }: &Naming = naming;
+    let path: TokenStream = super::full_path(path);
     quote! {
         fn __lithia_scope() {}
         fn __lithia_path() -> &'static str {
-            ::lithia::__private::fn_path(::core::any::type_name_of_val(&__lithia_scope))
+            #lithia::__private::fn_path(::core::any::type_name_of_val(&__lithia_scope))
         }
-        static __LITHIA_HELD: ::lithia::__private::SiteCounter = ::lithia::__private::SiteCounter::new();
-        static __LITHIA_SITE: ::lithia::Site = ::lithia::Site::__new(
+        static __LITHIA_HELD: #lithia::__private::SiteCounter = #lithia::__private::SiteCounter::new();
+        static __LITHIA_SITE: #lithia::Site = #lithia::Site::__new(
             ::core::file!(),
             ::core::line!(),
             ::core::column!(),
             ::core::module_path!(),
             __lithia_path,
             if ::core::cfg!(debug_assertions) { #start } else { "" },
+            #name,
+            #path,
             &__LITHIA_HELD,
         );
     }
@@ -38,7 +49,8 @@ pub(super) fn site(tokens: &str) -> TokenStream {
 pub(super) fn capture_take(ident: &Ident, class: &Class, moved: bool, dependency: bool) -> TokenStream {
     // A `move` body is analysed by name only.
     let read_only: bool = *class == Class::ReadOnly;
-    if let (Class::Paths { all, written }, false, false) = (class, moved, dependency) {
+    // A dependency used only through field paths is classified by them too, as `|user.id|` is (spec §4.2).
+    if let (Class::Paths { all, written }, false) = (class, moved) {
         return path_take(&quote!(#ident), ident, all, written);
     }
     if let (Class::Paths { all, written }, true, false) = (class, moved, dependency) {
@@ -48,18 +60,23 @@ pub(super) fn capture_take(ident: &Ident, class: &Class, moved: bool, dependency
         // The body moves the value as written; a handle is flagged internal in place, and a
         // dependency through `Readable`, so generic code is flagged too.
         return match (dependency, read_only) {
-            (true, _) => quote_spanned!(ident.span()=> ::lithia::__private::move_dep(&#ident, #read_only);),
+            (true, _) => {
+                let lithia: TokenStream = crate::krate::lithia_at(ident.span());
+                quote_spanned!(ident.span()=> #lithia::__private::move_dep(&#ident, #read_only);)
+            }
             (false, false) => quote_spanned!(ident.span()=> (&#ident).__lithia_move();),
             (false, true) => quote_spanned!(ident.span()=> (&#ident).__lithia_move_ro();),
         };
     }
-    // Any name other than a dependency is read-only only when its type is a handle, which
-    // method dispatch decides.
+    // Any name other than a dependency is read-only only when its type is a handle, which method dispatch decides.
     let value: TokenStream = match (read_only, dependency) {
-        (true, true) => quote_spanned! {ident.span()=> {
-            let __lithia_ro: ::lithia::__private::ReadOnly = __lithia_cap.read_only(true);
-            (#ident).__lithia_capture()
-        }},
+        (true, true) => {
+            let lithia: TokenStream = crate::krate::lithia_at(ident.span());
+            quote_spanned! {ident.span()=> {
+                let __lithia_ro: #lithia::__private::ReadOnly = __lithia_cap.read_only(true);
+                (#ident).__lithia_capture()
+            }}
+        }
         (true, false) => quote_spanned!(ident.span()=> (#ident).__lithia_capture_ro()),
         (false, _) => quote_spanned!(ident.span()=> (#ident).__lithia_capture()),
     };
@@ -72,23 +89,27 @@ pub(super) fn capture_take(ident: &Ident, class: &Class, moved: bool, dependency
 /// Clones a value used only through field paths: when every path is a handle, the clone
 /// records no edges and each path that may write records its own.
 pub(super) fn path_take(base: &TokenStream, binding: &Ident, all: &[FieldPath], written: &[FieldPath]) -> TokenStream {
+    // Reached through a reference, as the body reaches them, so a path naming no field is one error.
     let checks: Vec<TokenStream> =
-        all.iter().map(|fields: &FieldPath| quote!(&& (#base #(.#fields)*).__lithia_is_handle())).collect();
+        all.iter().map(|fields: &FieldPath| quote!(&& ((&#base) #(.#fields)*).__lithia_is_handle())).collect();
     let edges: TokenStream = if written.is_empty() {
         TokenStream::new()
     } else {
         let edges: Vec<TokenStream> =
-            written.iter().map(|fields: &FieldPath| quote!((#base #(.#fields)*).__lithia_field();)).collect();
+            written.iter().map(|fields: &FieldPath| quote!(((&#base) #(.#fields)*).__lithia_field();)).collect();
         quote!(if __lithia_paths { #(#edges)* })
     };
-    quote_spanned! {binding.span()=>
-        let __lithia_paths: bool = true #(#checks)*;
-        #edges
-        #[allow(unused_variables, clippy::shadow_reuse, clippy::shadow_same, clippy::shadow_unrelated)]
-        let #binding = {
-            let __lithia_ro: ::lithia::__private::ReadOnly = __lithia_cap.read_only(__lithia_paths);
-            (#base).__lithia_capture()
-        };
+    {
+        let lithia: TokenStream = crate::krate::lithia_at(binding.span());
+        quote_spanned! {binding.span()=>
+            let __lithia_paths: bool = true #(#checks)*;
+            #edges
+            #[allow(unused_variables, clippy::shadow_reuse, clippy::shadow_same, clippy::shadow_unrelated)]
+            let #binding = {
+                let __lithia_ro: #lithia::__private::ReadOnly = __lithia_cap.read_only(__lithia_paths);
+                (#base).__lithia_capture()
+            };
+        }
     }
 }
 
@@ -130,16 +151,18 @@ pub(super) fn self_clone(class: &Class) -> TokenStream {
 /// Opens the capture session an expansion's captures are recorded in, with the traits the
 /// captures dispatch on in scope.
 pub(super) fn session_begin() -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     quote! {
         #[allow(unused_imports)]
-        use ::lithia::__private::{CaptureAny as _, FieldAny as _, MoveAny as _};
-        let __lithia_cap = ::lithia::__private::Capturing::begin();
+        use #lithia::__private::{CaptureAny as _, FieldAny as _, MoveAny as _};
+        let __lithia_cap = #lithia::__private::Capturing::begin();
     }
 }
 
 /// Closes the capture session; what it recorded goes to node creation.
 pub(super) fn session_end() -> TokenStream {
-    quote!(let __lithia_captured: ::lithia::__private::Captured = __lithia_cap.finish();)
+    let lithia: TokenStream = crate::krate::lithia();
+    quote!(let __lithia_captured: #lithia::__private::Captured = __lithia_cap.finish();)
 }
 
 /// Rebinds each capture by reference at the top of a body.

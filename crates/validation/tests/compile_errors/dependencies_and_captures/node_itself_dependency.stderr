@@ -1,0 +1,11 @@
+error: a handle's `node` is the node itself: depend on the handle for its value, or on `.node.state()` or `.node.error()` after it for its state or its error
+ --> tests/compile_errors/dependencies_and_captures/node_itself_dependency.rs:9:26
+  |
+9 |     let _itself = node!(|n.node| 0);
+  |                          ^^^^^^
+
+error: a handle's `node` is the node itself: depend on the handle for its value, or on `.node.state()` or `.node.error()` after it for its state or its error
+  --> tests/compile_errors/dependencies_and_captures/node_itself_dependency.rs:10:25
+   |
+10 |     let _value = node!(|n.node.get()| 0);
+   |                         ^^^^^^^^^^^^

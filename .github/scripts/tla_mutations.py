@@ -5,18 +5,22 @@
 """Replays the rules the mutation tables of docs/tla/README.md undo, each in a copy of docs/tla, and
 checks that TLC finds a violation on the row's model. The working tree is never changed.
 
-Usage: tla_mutations.py [--list] [--minutes M] [--models MODEL... | --tier TIER --jobs N] [ID ...]. `--list` checks that
-every mutation applies and prints it; `--models` checks each mutation against those models instead of
-its own (an argument naming a mutation is an ID wherever it stands); `--tier` runs each mutation on the
-models of counts.tsv's tiers until one catches it, its own model's rows first, N mutations at a time, and
-reports how many the tier catches; `--minutes` stops TLC after M. Exits
-1 if a mutation that should be caught is not caught by its own model. The jar is TLA_TOOLS, else
-target/tla2tools.jar, fetched if missing; TLC runs with one worker.
+  tla_mutations.py [--list] [--minutes M] [--models MODEL... | --tier TIER --jobs N] [ID ...]
+
+`--list` checks that every mutation applies and prints it; `--models` checks each mutation against those
+models instead of its own (an argument naming a mutation is an ID wherever it stands); `--tier` runs each
+mutation on the models of counts.tsv's tiers until one catches it, its own model's rows first, N mutations
+at a time, and reports how many the tier catches; `--minutes` stops TLC after M. Exits 1 if a mutation
+that should be caught is not caught by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
+fetched if missing; TLC runs with one worker.
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
-it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the ports
+it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
-none of those names (no S56: it duplicated S42), and S60-S63 the outputs table.
+none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
+table, S71 the self-reflow table, S72 the seed-hold table, S73 the told-apart table, S74-S81 the told-state table, L21-L22 the
+TrustStarts table, L23-L31 the counted-support table (no L24 or L25: the fall's help they undid is gone)
+and L32-L35 the cascade mark's.
 """
 
 from __future__ import annotations
@@ -28,18 +32,15 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tlc import NAME, read_counts, shallow  # noqa: E402  (tlc.py beside this script)
+from tlc import NAME, jar, read_counts, shallow  # noqa: E402  (tlc.py beside this script)
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 TLA: Path = ROOT / "docs/tla"
-# The release docs/tla/tlc.sh fetches.
-JAR_URL: str = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
 VIOLATED: re.Pattern[str] = re.compile(
     r"^Error: (?:Invariant (\w+) is violated|Action property (\w+) is violated|Temporal property (\w+) was violated)", re.M
 )
@@ -72,7 +73,7 @@ def lines(*parts: str) -> str:
 SEED_REFRAME: tuple[tuple[str, str], ...] = (
     (r"/\ plan' = [plan EXCEPT ![p] = @ \cup {[f |-> w.s, e |-> e, ca |-> w.ca, wr |-> {}] : w \in RS}]",
      r"/\ plan' = plan"),
-    (r"LET again == UNION {{<<w.s, c, e>> : c \in Children(w.s)} : w \in RS} IN", r"LET again == {} IN"),
+    (r"LET again == UNION {{<<w.s, c, e>> : c \in Kids(w.s, w.ca)} : w \in RS} IN", r"LET again == {} IN"),
 )
 
 MUTATIONS: list[SpecMutation] = [
@@ -254,7 +255,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S31", "A seed that upgrades a runnable entry decides it again after framing", "Scheduling.tla",
-        r"[Mod(@) EXCEPT !.rn = FALSE]", r"Mod(@)",
+        r"[Mod(@) EXCEPT !.rn = FALSE, !.hd = hold]", r"[Mod(@) EXCEPT !.hd = hold]",
         "MCCutReflow", "NoStuckWait",
     ),
     # Lifetimes: keyed nodes, holdovers and disposal.
@@ -288,53 +289,54 @@ MUTATIONS: list[SpecMutation] = [
         "ReadsStamped == TRUE", "ReadsStamped == FALSE",
         "MCLanding", "AbsorbedReleased",
     ),
-    # Ports (spec 7.6): the table of research/ports' versions, then that of its reserved ports.
+    # Sub-nodes (spec 7.6): the tables of research/ports' versions and reserved: change stamps, then the state and
+    # error stamps, which were status stamps then.
     SpecMutation(
-        "S37", "A release to a port reader carries the change of the ports it reads", "Scheduling.tla",
+        "S37", "A release to a sub-node reader carries the change of the sub-nodes it reads", "Scheduling.tla",
         r"Seen(c, q, ca) == IF Filtered(c, q) /\ ca > 0", r"Seen(c, q, ca) == IF FALSE /\ ca > 0",
-        "MCPortsDerived", "PortsPrecise",
+        "MCSubNodesDerived", "SubNodesPrecise",
     ),
     SpecMutation(
-        "S38", "The same, but no change at all reaches a port reader", "Scheduling.tla",
+        "S38", "The same, but no change at all reaches a sub-node reader", "Scheduling.tla",
         r"IF nw < ca /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
-        "MCPortsDerived", "AbsorbedReleased",
+        "MCSubNodesDerived", "AbsorbedReleased",
     ),
     SpecMutation(
         "S39", "The same", "Scheduling.tla",
         r"IF nw < ca /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
-        "MCPorts", "AbsorbedReleased",
+        "MCSubNodes", "AbsorbedReleased",
     ),
     SpecMutation(
-        "S40", "Recovery compares the versions of the ports read", "Scheduling.tla",
+        "S40", "Recovery compares the stamps of the sub-nodes read", "Scheduling.tla",
         r"force == s.bp /\ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]",
         r"force == s.bp /\ \E q \in Parents[n] : version[q] > ranAt[n]",
-        "MCPortsRecover", "PortsPrecise",
+        "MCSubNodesRecover", "SubNodesPrecise",
     ),
     SpecMutation(
-        "S41", "A release hands none only if the read ports' change is older than its own, as well as seen",
+        "S41", "A release hands none only if the read sub-nodes' change is older than its own, as well as seen",
         "Scheduling.tla",
         r"IF nw < ca /\ nw <= ranAt[c] THEN 0", r"IF nw <= ranAt[c] THEN 0",
-        "MCPortsAsync", "AbsorbedReleased",
+        "MCSubNodesAsync", "AbsorbedReleased",
     ),
     SpecMutation(
         "S42", "A tell raises the carry of the release it rides on", "Scheduling.tla",
         r"Raise(r) == [r EXCEPT !.ca = Max(@, t)]", r"Raise(r) == [r EXCEPT !.ca = @]",
-        "MCPortsToldFail", "ScopeConsistent",
+        "MCSubNodesToldFail", "ScopeConsistent",
     ),
     SpecMutation(
         "S43", "Every child of a node that tells is filtered", "Scheduling.tla",
         r"Filtered(c, q) == q \in Tells \/ (", r"Filtered(c, q) == FALSE \/ (",
-        "MCPortsToldFail", "PortsPrecise",
+        "MCSubNodesToldFail", "SubNodesPrecise",
     ),
     SpecMutation(
-        "S44", "A child naming no ports of a node that tells reads its value ports", "Scheduling.tla",
+        "S44", "A child naming no sub-nodes of a node that tells reads its sub-nodes alone", "Scheduling.tla",
         r"THEN LET nw == Newest(q, EffReads(c, q)) IN", r"THEN LET nw == Newest(q, ReadsOf(c, q)) IN",
-        "MCPortsToldFail", "ScopeConsistent",
+        "MCSubNodesToldFail", "ScopeConsistent",
     ),
     SpecMutation(
         "S45", "The same", "Scheduling.tla",
         r"THEN LET nw == Newest(q, EffReads(c, q)) IN", r"THEN LET nw == Newest(q, ReadsOf(c, q)) IN",
-        "MCPortsToldSource", "AbsorbedReleased",
+        "MCSubNodesToldSource", "AbsorbedReleased",
     ),
     SpecMutation(
         "L1", "Creation holds no ghost", "Lifetimes.tla",
@@ -401,19 +403,19 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S48", "A later poll's item reaches the epochs the run served through child epochs", "Scheduling.tla",
-        r"/\ ChildDel(p, loc[p].snap, loc[p].ws, loc[p].cs, loc[p].own, loc[p].fl)",
-        r"/\ ChildDel(p, loc[p].snap, loc[p].ws, loc[p].cs, 0, loc[p].fl)",
+        r"/\ ChildDel(p, loc[p].snap, Raised(loc[p].ws, TS, t), loc[p].cs, loc[p].own, loc[p].fl, ch)",
+        r"/\ ChildDel(p, loc[p].snap, Raised(loc[p].ws, TS, t), loc[p].cs, 0, loc[p].fl, ch)",
         "MCAsyncChain", "ScopeConsistent",
     ),
     SpecMutation(
-        "S49", "A release to a port reader carries the change of the ports it reads (S37)", "Scheduling.tla",
+        "S49", "A release to a sub-node reader carries the change of the sub-nodes it reads (S37)", "Scheduling.tla",
         r"Seen(c, q, ca) == IF Filtered(c, q) /\ ca > 0", r"Seen(c, q, ca) == IF FALSE /\ ca > 0",
-        "MCPortsCut", "PortsPrecise",
+        "MCSubNodesCut", "SubNodesPrecise",
     ),
     SpecMutation(
         "S50", "A tell raises the carry of the release it rides on (S42)", "Scheduling.tla",
         r"Raise(r) == [r EXCEPT !.ca = Max(@, t)]", r"Raise(r) == [r EXCEPT !.ca = @]",
-        "MCPortsToldAsync", "ScopeConsistent",
+        "MCSubNodesToldAsync", "ScopeConsistent",
     ),
     SpecMutation(
         "S51", "A link frames the waves under way at its parents' roots again (S25)", "Scheduling.tla",
@@ -469,7 +471,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "S62", "A reader of an output sees its node's failure, emitted or not", "Scheduling.tla",
         r"FailedFor(c, q) == FailedSeen(q)",
-        r"FailedFor(c, q) == FailedSeen(q) /\ (PortsOf(q) # {} => \E x \in EffReads(c, q) : Emitted(q, x))",
+        r"FailedFor(c, q) == FailedSeen(q) /\ (SubNodesOf(q) # {} => \E x \in EffReads(c, q) : Emitted(q, x))",
         "MCOutputsFail", "OutputsFail",
     ),
     SpecMutation(
@@ -477,6 +479,114 @@ MUTATIONS: list[SpecMutation] = [
         r"IN IF ~(en0.fo \/ en0.rf \/ en0.nw > ranAt[n])",
         r"IN IF ~(en0.fo \/ en0.rf \/ (en0.nw > ranAt[n] /\ ~s.run.on))",
         "MCOutputsWhole", "AbsorbedReleased",
+    ),
+    # Scheduling: the ParentFilter table (research/rc3-optimizations/subnode-readers).
+    SpecMutation(
+        "S64", "A write frames and releases only the readers of the sub-nodes it changed", "Scheduling.tla",
+        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Told(q, t, cs) \/ SeesChange(c, q, t)",
+        r"ReachIn(c, q, t, cs) == TRUE",
+        "MCSubNodesReachCut", "WritesReachReaders",
+    ),
+    SpecMutation(
+        "S65", "A write frames the list its release goes to", "Scheduling.tla",
+        r"DelivFrIn(ws, tg, cs) == UNION {{<<x[1], c, y[1]>> : c \in KidsIn(x[1], x[2], cs)} : x \in Wrote(ws), y \in tg}",
+        r"DelivFrIn(ws, tg, cs) == UNION {{<<x[1], c, y[1]>> : c \in Children(x[1])} : x \in Wrote(ws), y \in tg}",
+        "MCSubNodesReach", "NoStuckWait",
+    ),
+    SpecMutation(
+        "S66", "A framed write releases the list its framing counted", "Scheduling.tla",
+        r"UNION {RelToW(x.f, x.e, x.ca, x.wr, TRUE) : x \in plan[p]}",
+        r"UNION {RelTo(x.f, x.e, x.ca, x.wr) : x \in plan[p]}",
+        "MCSubNodesReach", "WritesReachReaders",
+    ),
+    SpecMutation(
+        "S67", "A link frames a wave again through the readers its write reached", "Scheduling.tla",
+        r"c \in {x \in made \cup NewN : w.s \in Parents[x] /\ Reach(x, w.s, w.ca)}",
+        r"c \in {x \in made \cup NewN : w.s \in Parents[x]}",
+        "MCSubNodesReachLink", "NoStuckWait",
+    ),
+    SpecMutation(
+        "S68", "A delivery that told a state or an error reaches every child", "Scheduling.tla",
+        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ Told(q, t, cs) \/ SeesChange(c, q, t)",
+        r"ReachIn(c, q, t, cs) == ~ParentFilter \/ q \notin Sources \/ SeesChange(c, q, t)",
+        "MCSubNodesReachTold", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "S69", "A delivery tells before it frames", "Scheduling.tla",
+        r"\/ /\ ~(ParentFilter /\ n \in Sources)", r"\/ /\ TRUE",
+        "MCSubNodesReachTold", "ScopeConsistent",
+    ),
+    SpecMutation(
+        "S70", "A seed frames a wave again through the readers its write reached", "Scheduling.tla",
+        r"LET again == UNION {{<<w.s, c, e>> : c \in Kids(w.s, w.ca)} : w \in RS} IN",
+        r"LET again == UNION {{<<w.s, c, e>> : c \in Children(w.s)} : w \in RS} IN",
+        "MCSubNodesReachReflow", "NoStuckWait",
+    ),
+    # Scheduling: a node reflowed from its own body (spec 7.4, Case W).
+    SpecMutation(
+        "S71", "A node reflowed from its own body reruns only its children", "Scheduling.tla",
+        r"SelfOf(ws, n) == {x \in Reflowed(ws) : x[1] = n}", r"SelfOf(ws, n) == {}",
+        "MCSelfReflow", "CutsNeedCycles",
+    ),
+    # Scheduling: a seed holds its entry until its children are framed (spec 7.2, Framing).
+    SpecMutation(
+        "S72", "A seed's entry is decided only once the seed's children are framed", "Scheduling.tla",
+        r"Undecided(en) == Ready(en.w) /\ ~en.rn /\ ~en.hd", r"Undecided(en) == Ready(en.w) /\ ~en.rn",
+        "MCReflowTwice", "NoStuckWait",
+    ),
+    # Scheduling: the state and error stamps told apart (spec 3.4, 7.6).
+    SpecMutation(
+        "S73", "A reader of a node's state or error takes from a release only the change of the stamp it reads",
+        "Scheduling.tla",
+        r"THEN LET nw == Newest(q, EffReads(c, q)) IN",
+        r"THEN LET nw == Newest(q, IF EffReads(c, q) \subseteq ToldStamps THEN ToldStamps ELSE EffReads(c, q)) IN",
+        "MCToldApart", "SubNodesPrecise",
+    ),
+    # Scheduling: the told state (ToldState, ReadsTold; spec 3.4, 7.6, 9.2).
+    SpecMutation(
+        "S74", "An entry settling with a release tells its node's state", "Scheduling.tla",
+        r"s3 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN s2 ELSE [s2 EXCEPT !.tk = TellTk(n, s.fd, @)]",
+        r"s3 == s2",
+        "MCToldFail", "ToldAtRest",
+    ),
+    SpecMutation(
+        "S75", "A run's poll tells its node's state as it ends (after_poll)", "Scheduling.tla",
+        r"/\ told' = ToldNow(loc[p].n, failed[loc[p].n])", r"/\ told' = told",
+        "MCToldRecover", "ResilienceConsistent",
+    ),
+    SpecMutation(
+        "S76", "A first poll ending its run in one section tells its node's state (end_first_poll)", "Scheduling.tla",
+        r"/\ told' = ToldNow(n, s.fd)", r"/\ told' = told",
+        "MCToldFail", "ToldAtRest",
+    ),
+    SpecMutation(
+        "S77", "A run start that closes its records tells its node's state (close_served)", "Scheduling.tla",
+        r"/\ told' = ToldNow(n, fails \/ failed[n])", r"/\ told' = told",
+        "MCToldDispose", "-",
+        caught=False, reason="redundant at this grain: the failure that fails the start reaches the node again as a release, "
+        "whose settle tells it; what the tell adds is the stamp its releases carry, which Tells models",
+    ),
+    SpecMutation(
+        "S78", "A retired ghost tells its state (retire's close_served)", "Scheduling.tla",
+        r"!.run = NoRun, !.tk = TellTk(n, s1.fd, @)]", r"!.run = NoRun]",
+        "MCToldDispose", "ToldAtRest",
+    ),
+    SpecMutation(
+        "S79", "A node a shutdown gives up tells its failure (abandon)", "Scheduling.tla",
+        r"!.fd = @ \/ n \notin ghost, !.tk = TellTk(n, s1.fd \/ n \notin ghost, @)]", r"!.fd = @ \/ n \notin ghost]",
+        "MCToldShutdown", "ToldAtRest",
+    ),
+    SpecMutation(
+        "S80", "Resilience reads its parents' told state", "Scheduling.tla",
+        r'FailedSeen(q) == IF ReadsTold THEN told[q] # "ready" ELSE FailedLive(q)', r"FailedSeen(q) == FailedLive(q)",
+        "MCToldDispose", "CausesTold",
+    ),
+    SpecMutation(
+        "S81", "A run ending with no successor tells its node's state (end_unsuperseded)", "Scheduling.tla",
+        r"/\ told' = ToldNow(n, s.fd \/ sh)", r"/\ told' = told",
+        "MCToldShutdown", "-",
+        caught=False, reason="redundant at this grain: the run's last poll told the same state, and at a shutdown abandon "
+        "tells the failure before its child epochs reach the children; the tell's own effect is the stamp its releases carry",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
@@ -536,6 +646,85 @@ MUTATIONS: list[SpecMutation] = [
         r"O == {c \in late[t] \cap live : c \notin ghost /\ Parents[c] \subseteq ghost}", r"O == {}",
         "MCLateChildFast", "OrphansDisposed",
     ),
+    # Lifetimes: the TrustStarts table (research/rc3-optimizations/creation-sweeps).
+    SpecMutation(
+        "L21", "A starting point's check trusts what support holds, but not itself", "Lifetimes.tla",
+        r"s \in FixIn(A \cup ((support \cap V) \ {s}), Elig, V)", r"s \in FixIn(A \cup (support \cap V), Elig, V)",
+        "MCReturnTrust", "NoLeak",
+    ),
+    SpecMutation(
+        "L22", "A starting point's check trusts nothing while a writer is registered", "Lifetimes.tla",
+        r"still == IF TrustStarts /\ reg = {}", r"still == IF TrustStarts",
+        "MCTrustWriter", "NoLeak",
+    ),
+    # Lifetimes: counted support (Counted) with helping.
+    SpecMutation(
+        "L23", "A crossing makes its +-1s before it releases its node's lock (H1)", "Lifetimes.tla",
+        r"Gathered(t, S, d, sp, xr) == ApplyK(t, Delta(S, d), sp, xr) /\ UNCHANGED todo",
+        r"Gathered(t, S, d, sp, xr) == /\ todo' = [todo EXCEPT ![t] = Push(@, S, d > 0)]"
+        "\n" r"                              /\ xing' = [xing EXCEPT ![t] = @ \ xr] /\ UNCHANGED <<cnt, fl, cand>>",
+        "MCFastRiseCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L26", "A rise finishes the lagging cascades below it before its handle is the caller's",
+        "Lifetimes.tla",
+        r"Below(S) == BelowF(S, S)", r"Below(S) == {}",
+        "MCReturnCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L27", "A trial reads the counts again before letting go", "Lifetimes.tla",
+        r"\E D \in {{n \in W : cnt[n] # tr[t].rd[n]}} :", r"\E D \in {{}} :",
+        "MCTrialRise", "-",
+        caught=False, reason="redundant: the first read follows the claim, so an increment after it finds the mark and leaves a flag, which stops the let-go",
+    ),
+    SpecMutation(
+        "L28", "A decrement that leaves a looped node above zero makes it a candidate", "Lifetimes.tla",
+        r"IsCand(n, an, sp) == n \in Looped /\ an[n] = 0 /\ ~\E p \in InE(n) : p \in sp /\ p \notin Looped",
+        r"IsCand(n, an, sp) == FALSE",
+        "MCTrialRise", "NoLeak",
+    ),
+    SpecMutation(
+        "L29", "A writer's registration spreads the marks", "Lifetimes.tla",
+        lines(r"       /\ wb' = wb \cup AncF[n]",
+              r"       /\ wa' = wa \cup ((UNION {DescF[x] : x \in Targets[n]}) \cap made)"),
+        lines(r"       /\ wb' = wb \cup {n}", r"       /\ wa' = wa \cup Targets[n]"),
+        "MCTrialWriter", "NoLeak",
+    ),
+    SpecMutation(
+        "L30", "A crossing reads the count under the node's lock", "Lifetimes.tla",
+        lines(r"SyncUp(n, d) == Want(n) /\ n \notin supd", r"SyncDown(n, d) == ~Want(n) /\ n \in supd"),
+        lines(r"SyncUp(n, d) == d = 1 /\ n \notin supd", r"SyncDown(n, d) == d = -1 /\ n \in supd"),
+        "MCFastRiseCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L31", "A trial cut short by a flag makes its candidates candidates again", "Lifetimes.tla",
+        r"    /\ cand' = [cand EXCEPT ![t] = @ \cup tr[t].roots]", r"    /\ cand' = cand",
+        "MCTrialWriter", "NoLeak",
+    ),
+    # Lifetimes: the mark of a cascade in flight, which bounds a rise's walk.
+    SpecMutation(
+        "L32", "A rise walks below a node marked with a cascade in flight", "Lifetimes.tla",
+        r"Below(S) == BelowF(S, S)", r"Below(S) == S",
+        "MCReturnCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L33", "A mark stays while a node below it is marked", "Lifetimes.tla",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c)",
+        "MCReturnCounted", "-",
+        caught=False, reason="conservative: needs two cascades in flight on other threads below a third rise, past these models' size",
+    ),
+    SpecMutation(
+        "L34", "A mark stays while a node below it lags", "Lifetimes.tla",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : c \notin inflt",
+        "MCReturnCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L35", "A crossing up that leaves a node behind marks its node", "Lifetimes.tla",
+        r"              /\ inflt' = MarkIf(n, OutE(n))", r"              /\ inflt' = inflt",
+        "MCReturnCounted", "LetGoSound",
+    ),
 ]
 
 
@@ -582,25 +771,6 @@ def temporal_names(models: Path, model: str) -> list[str]:
     return [name for name in found.group(1).split()
             if not re.search(rf"^{name}\s*==\s*\[\]\[", specs, re.M)]
 
-
-def jar() -> Path:
-    """TLA_TOOLS, or target/tla2tools.jar, fetched as docs/tla/tlc.sh does if missing."""
-    path: Path = Path(os.environ.get("TLA_TOOLS", str(ROOT / "target/tla2tools.jar")))
-    if not path.is_file():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        part: Path = path.with_name(f"{path.name}.part.{os.getpid()}")
-        # GitHub's release downloads fail now and then (HTTP 618), so a failed fetch is retried.
-        for attempt in range(5):
-            try:
-                with urllib.request.urlopen(JAR_URL) as response:
-                    part.write_bytes(response.read())
-                break
-            except OSError:
-                if attempt == 4:
-                    raise
-                time.sleep(2 ** attempt)
-        part.replace(path)
-    return path
 
 
 def tlc(models: Path, model: str, minutes: float | None, heap: int) -> tuple[str, float]:
@@ -694,7 +864,7 @@ def tier_main(chosen: list[SpecMutation], tiers: list[str], jobs: int, minutes: 
                 missed.append(m.id)
                 print(f"{m.id:4} missed by all {ran} rows ({spent:.0f} s): {m.what}", flush=True)
             else:
-                print(f"{m.id:4} caught by {out.model:20} {out.violated:22} {out.states:>9} states, "
+                print(f"{m.id:4} caught by {out.model:23} {out.violated:22} {out.states:>9} states, "
                       f"row {ran}, {spent:.0f} s", flush=True)
     caught: int = len(chosen) - len(missed)
     print(f"{'+'.join(tiers)} tier: {caught} of {len(chosen)} mutations caught ({caught / len(chosen):.0%})"
@@ -742,7 +912,7 @@ def main(argv: list[str]) -> int:
         for m in chosen:
             apply(m, (TLA / m.file).read_text(encoding="utf-8"))
             mark: str = "" if m.caught else f"  (not caught: {m.reason})"
-            print(f"{m.id:4} {m.model:16} {m.fails:22} {m.what}{mark}")
+            print(f"{m.id:4} {m.model:22} {m.fails:22} {m.what}{mark}")
         return 0
     if tiers:
         return tier_main(chosen, tiers, jobs, minutes)
@@ -767,7 +937,7 @@ def main(argv: list[str]) -> int:
             if own and not caught and not mutation.caught:
                 extra += f" [expected: {mutation.reason}]"
             failed |= own and mutation.caught and not caught
-            print(f"{mutation.id:4} {model:16} {'caught' if caught else 'missed':6} {prop:22} "
+            print(f"{mutation.id:4} {model:22} {'caught' if caught else 'missed':6} {prop:22} "
                   f"{out.states:>10} states {out.seconds:7.1f} s{extra}", flush=True)
     return 1 if failed else 0
 

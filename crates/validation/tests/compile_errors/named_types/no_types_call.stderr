@@ -1,0 +1,27 @@
+error: `Pos` names this sub-graph's type, which `lithia::types!()` defines for its module; add `lithia::types!();` among this module's items
+  --> tests/compile_errors/named_types/no_types_call.rs:13:20
+   |
+13 |     let pos: Pos = node!(x: u32 = 1);
+   |                    ^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `Count` names this node's type, which `lithia::types!()` defines for its module; add `lithia::types!();` among this module's items, or write the handle in place of `Count`, as `let count: SourceNode<u32> = …`
+  --> tests/compile_errors/named_types/no_types_call.rs:14:24
+   |
+14 |     let count: Count = node!(0u32);
+   |                        ^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0425]: cannot find type `Pos` in this scope
+  --> tests/compile_errors/named_types/no_types_call.rs:13:14
+   |
+13 |     let pos: Pos = node!(x: u32 = 1);
+   |              ^^^ not found in this scope
+
+error[E0425]: cannot find type `Count` in this scope
+  --> tests/compile_errors/named_types/no_types_call.rs:14:16
+   |
+14 |     let count: Count = node!(0u32);
+   |                ^^^^^ not found in this scope

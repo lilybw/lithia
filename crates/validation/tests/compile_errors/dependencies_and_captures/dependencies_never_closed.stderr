@@ -1,0 +1,7 @@
+error: unexpected end of input, expected `|` after the dependencies
+ --> tests/compile_errors/dependencies_and_captures/dependencies_never_closed.rs:9:13
+  |
+9 |     let _ = node!(|n);
+  |             ^^^^^^^^^
+  |
+  = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

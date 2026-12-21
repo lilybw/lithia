@@ -1,0 +1,59 @@
+error: lithia reserves `node` for access to a node's state, error and value: rename this field
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:10:25
+   |
+10 |     let _fields = node!(node: 1u32, w: 2u32);
+   |                         ^^^^
+
+error: lithia reserves `node` for access to a node's state, error and value: rename this field
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:11:31
+   |
+11 |     let _raw = node!(w: 2u32, r#node: 3u32);
+   |                               ^^^^^^
+
+error: lithia reserves `node` for access to a node's state, error and value: rename this output
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:12:36
+   |
+12 |     let _outputs = node!(|n| (low, node) { emit { low: *n.get(), node: 2 } });
+   |                                    ^^^^
+
+error: lithia reserves `node` for access to a node's state, error and value: rename this output
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:13:26
+   |
+13 |     let _one = node!(|n| node { emit { node: *n.get() } });
+   |                          ^^^^
+
+error: lithia reserves `node` for access to a node's state, error and value: rename this output
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:14:36
+   |
+14 |     let _typed_one = node!(|n| pub node: u32 { emit { node: *n.get() } });
+   |                                    ^^^^
+
+error: lithia reserves `node` for access to a node's state, error and value: rename this output
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:15:42
+   |
+15 |     let _after_host_type = node!(|n|: u8 node { emit { node: *n.get() }; 0 });
+   |                                          ^^^^
+
+error: lithia reserves `node` for access to a node's state, error and value: rename this output
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:16:31
+   |
+16 |     let _source = node!((low, node) { emit { low: 1u32, node: 2u32 } });
+   |                               ^^^^
+
+error: lithia reserves `node` for access to a node's state, error and value: rename this output
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:17:32
+   |
+17 |     let _async_source = node!((node: u32 { init: 0 }) async { emit { node: 1 } });
+   |                                ^^^^
+
+error: lithia reserves `node` for access to a node's state, error and value: rename this field
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:18:55
+   |
+18 |     let _nested = node!(w: 2u32, size: node!(h: 1u32, node: 3u32));
+   |                                                       ^^^^
+
+error: lithia reserves `node` for access to a node's state, error and value: rename this output
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:19:58
+   |
+19 |     let _field_outputs = node!(w: 2u32, split: |w| (low, node) { emit { low: *w.get(), node: 0u32 } });
+   |                                                          ^^^^

@@ -1,0 +1,33 @@
+// node!(pub x: u32 = start, y: u32 = |x| *x.get() * 2, size: node!(pub w: u32 = 3, { disposed: MASK }))
+
+{
+    fn __lithia_scope () {
+    } fn __lithia_path () -> & 'static str {
+        :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
+    } static __LITHIA_HELD : :: lithia :: __private :: SiteCounter = :: lithia :: __private :: SiteCounter :: new () ;
+    static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
+        "pub x : u32 = start , y : u32 = | x | * x . get () * 2 , size : node ! (pub w :…"
+    } else {
+        ""
+    } , "Pos" , :: core :: concat ! (:: core :: module_path ! () , "::" , "make@pos" ) , & __LITHIA_HELD , ) ;
+    let x = :: lithia :: __private :: owned (:: lithia :: __private :: typed_field :: < u32 , _ > (:: lithia :: node ! (start , {
+        __lithia_name : ("PosX" , "make@pos.x" ) , __lithia_holds : :: core :: marker :: PhantomData :: < u32 >
+    } ) ) ) ;
+    let y = :: lithia :: __private :: owned (:: lithia :: __private :: typed_field :: < u32 , _ > (:: lithia :: node ! (| x | * x . get () * 2 , {
+        __lithia_name : ("PosY" , "make@pos.y" ) , __lithia_holds : :: core :: marker :: PhantomData :: < u32 >
+    } ) ) ) ;
+    let size = :: lithia :: __private :: owned (:: lithia :: node ! (pub w : u32 = 3 , {
+        __lithia_name : ("pos::Size" , "make@pos.size" ) , __lithia_type : self :: lithia_types :: pos :: Size , disposed : MASK
+    } ) ) ;
+    let __lithia_host = :: lithia :: __private :: source (& __LITHIA_SITE , () , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Shape :: new () ) , | __lithia_p : :: lithia :: __private :: Implicit < _ > | {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ImplicitViaEq as _ , ImplicitViaNone as _
+        } ;
+        (&& __lithia_p ) . __lithia_implicit ()
+    } ) ;
+    self :: lithia_types :: Pos {
+        __lithia_nodes : self :: lithia_types :: Pos__lithia_Nodes {
+            x : x , y : y , size : size , node : :: lithia :: NodeOf :: __lithia_new (__lithia_host )
+        } ,
+    }
+}

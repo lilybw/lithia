@@ -5,13 +5,15 @@
 //! its future (spec §3.1). The value's type decides, through the layered probes below.
 
 use std::future::Future;
+use std::marker::PhantomData;
 use std::pin::Pin;
 
+use crate::api::handle::{Readable, SourceNode};
+use crate::api::options::Options;
 use crate::expand::capture::Captured;
 use crate::expand::create::{source, source_async};
+use crate::expand::options::PickEquals;
 use crate::expand::traits::InitDefault;
-use crate::handles::{Readable, SourceNode};
-use crate::options::{Equals, Implicit, Options};
 use crate::{NodeValue, Site};
 
 /// A source node's first value: ready now, or the output of a future, pending with an initial value.
@@ -29,7 +31,7 @@ pub struct Named<'a, T>(pub &'a T);
 #[doc(hidden)]
 pub struct Valued<'a, T>(pub &'a T);
 
-/// The kind of a node's handle or bundle: that node itself (spec §3.1).
+/// The kind of a node's handle or sub-graph: that node itself (spec §3.1).
 #[doc(hidden)]
 pub struct AsNode;
 
@@ -60,7 +62,7 @@ pub trait SourceViaNode {
 impl<N: Readable + Clone> SourceViaNode for &&&&Named<'_, N> {}
 impl<N: Readable + Clone> SourceViaNode for &&&&Valued<'_, N> {}
 
-/// Next choice for a name: a function without parameters returning a future.
+/// Second choice, for a name: a function without parameters returning a future.
 #[doc(hidden)]
 pub trait SourceViaCallAwait {
     fn __lithia_kind(&self) -> CallAwait {
@@ -75,7 +77,7 @@ where
 {
 }
 
-/// Second choice for a name: a function without parameters.
+/// Third choice, for a name: a function without parameters.
 #[doc(hidden)]
 pub trait SourceViaCall {
     fn __lithia_kind(&self) -> Call {
@@ -85,7 +87,7 @@ pub trait SourceViaCall {
 
 impl<F, R> SourceViaCall for &&Named<'_, F> where F: FnOnce() -> R {}
 
-/// A future, named or not.
+/// Fourth choice: a future, named or not.
 #[doc(hidden)]
 pub trait SourceViaAwait {
     fn __lithia_kind(&self) -> Await {
@@ -107,11 +109,32 @@ pub trait SourceViaValue {
 impl<T> SourceViaValue for Named<'_, T> {}
 impl<T> SourceViaValue for Valued<'_, T> {}
 
+/// A typed field's value beside the type `T` its field writes, before the probes above read the value's type
+/// (spec §3.7). `(&&Holds(&v, PhantomData::<String>)).__lithia_holds()`
+#[doc(hidden)]
+pub struct Holds<'a, V, T>(pub &'a V, pub PhantomData<T>);
+
+/// First choice: a value whose type may be `T` takes it, so `"a".into()` and `Default::default()` infer it.
+#[doc(hidden)]
+pub trait HoldsViaSame {
+    fn __lithia_holds(&self) {}
+}
+
+impl<T> HoldsViaSame for &Holds<'_, T, T> {}
+
+/// Otherwise the value's type is its own: a function, a future or a node, for the probes above.
+#[doc(hidden)]
+pub trait HoldsViaOther {
+    fn __lithia_holds(&self) {}
+}
+
+impl<V, T> HoldsViaOther for Holds<'_, V, T> {}
+
 /// `init` was left out.
 #[doc(hidden)]
 pub struct NoInit;
 
-/// `init = …`, evaluated only for a node that starts pending.
+/// `init: …`, evaluated only for a node that starts pending.
 #[doc(hidden)]
 pub struct GivenInit<F>(pub F);
 
@@ -219,7 +242,7 @@ impl<K> Made<K> {
         site: &'static Site,
         _given: O,
         options: Options<K>,
-        implicit: impl FnOnce(Implicit<K>) -> Option<Equals<K>>,
+        implicit: PickEquals<K>,
     ) -> SourceNode<K>
     where
         K: NodeValue,
@@ -235,7 +258,7 @@ impl<N: Readable> NodeMade<N> {
         _site: &'static Site,
         _given: O,
         _options: Options<N::Value>,
-        _implicit: impl FnOnce(Implicit<N::Value>) -> Option<Equals<N::Value>>,
+        _implicit: PickEquals<N::Value>,
     ) -> N {
         self.0
     }
@@ -246,7 +269,7 @@ impl<N: Readable> NodeMade<N> {
 #[diagnostic::on_unimplemented(
     message = "`key` keeps a source node made from a value or a function's result, not from a future",
     label = "this value is awaited",
-    note = "write `node!(async {{ … .await }}, key = …)` to key a node fed by a future"
+    note = "write `node!(async {{ … .await }}, {{ key: … }})` to key a node fed by a future"
 )]
 pub trait KeyedSource<T> {
     type Value;
@@ -273,7 +296,7 @@ pub fn source_made<K: NodeValue>(
     site: &'static Site,
     made: Made<K>,
     options: Options<K>,
-    implicit: impl FnOnce(Implicit<K>) -> Option<Equals<K>>,
+    implicit: PickEquals<K>,
 ) -> SourceNode<K> {
     match made {
         Made::Ready(value) => source(site, value, options, implicit),

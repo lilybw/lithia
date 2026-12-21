@@ -1,0 +1,35 @@
+error: `5` does not say the type of `Number`'s value: it is a number without a suffix, whose type rustc infers; write it, as `5u32` or `5 as u32`
+  --> tests/compile_errors/named_types/leaf_value_type_unknown.rs:17:32
+   |
+17 |     let number: Number = node!(5);
+   |                                ^
+
+error: `-2.5` does not say the type of `Negative`'s value: it is a number without a suffix, whose type rustc infers; write it, as `-2.5f64` or `-2.5 as f64`
+  --> tests/compile_errors/named_types/leaf_value_type_unknown.rs:18:36
+   |
+18 |     let negative: Negative = node!(-2.5);
+   |                                    ^^^^
+
+error: this closure does not say the type of `Closure`'s value; write it after its parameters or its arrow, as `|n|: T { … }` or `|n| -> T { … }`
+  --> tests/compile_errors/named_types/leaf_value_type_unknown.rs:19:34
+   |
+19 |     let closure: Closure = node!(|n| *n.get() + 1);
+   |                                  ^^^
+
+error: this async block does not say the type of `Fetched`'s value; give it an `init` that says it, as `{ init: 0u32 }`, or write the node's handle in place of `Fetched`, as `let fetched: SourceNode<T> = …`
+  --> tests/compile_errors/named_types/leaf_value_type_unknown.rs:20:34
+   |
+20 |     let fetched: Fetched = node!(async { 7u8 });
+   |                                  ^^^^^
+
+error: `made` does not say the type of `Bound`'s value: `made`, at $DIR/tests/compile_errors/named_types/leaf_value_type_unknown.rs:21:9, is bound to a value lithia does not read; write its type where `made` is bound, as `let made: u32 = …` for a value or `let made: DerivedNode<u32> = …` for a node
+  --> tests/compile_errors/named_types/leaf_value_type_unknown.rs:22:30
+   |
+22 |     let bound: Bound = node!(made);
+   |                              ^^^^
+
+error: this value does not say the type of `Called`'s value, as a literal with a suffix, a cast or a typed closure does; write one, as `5u32` or `x as u32`, or the node's handle in place of `Called`, as `let called: SourceNode<T> = …`
+  --> tests/compile_errors/named_types/leaf_value_type_unknown.rs:23:32
+   |
+23 |     let called: Called = node!(make());
+   |                                ^^^^^^

@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Dioxus's single-threaded `Signal` and `Memo` in a `VirtualDom` with an empty app; after a write,
-//! `process_events` runs the memos' updates, as an app's event loop would. A store is a
-//! `dioxus_stores::Store` of a `Vec`, its fields reached by index.
+//! Dioxus's single-threaded `Signal` and `Memo` in a `VirtualDom` with an empty app; `process_events` runs the memos'
+//! updates after a write, as an event loop would. A store is a `dioxus_stores::Store` of a `Vec`, fields by index.
 
 use dioxus_core::{Element, ScopeId, VNode, VirtualDom, with_owner};
 use dioxus_signals::{AnyStorage, Memo, Owner, ReadableExt, Signal, UnsyncStorage, WritableExt};

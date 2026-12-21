@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Host-nodes with outputs (spec §3.7) in place of the stores and cells of value ports: a write of one
+//! Host-nodes with outputs (spec §3.7) in place of the stores and cells of sub-nodes: a write of one
 //! output, or an emit that changes one, reruns only that output's readers.
 
 use super::{Node, sum};
@@ -48,8 +48,7 @@ pub fn output_readers<R: Readable<Value = u64> + Clone + Send + Sync + 'static>(
     outputs.iter().flat_map(|o: &R| (0..READERS).map(move |r: u64| -> Node { node!(|o| *o.get() + *r) })).collect()
 }
 
-/// Case `store-outputs`: as `store`, the store a source host-node with 32 source outputs, one written
-/// per iteration.
+/// Case `store-outputs`: as `store`, the store a source host-node with 32 source outputs, one written per iteration.
 pub async fn store_outputs(case: &'static Case) -> Stats {
     let outputs: Vec<SourceNode<u64>> = store();
     let nodes: Vec<Node> = output_readers(&outputs);

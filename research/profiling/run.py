@@ -5,18 +5,20 @@
 """Profiles lithia's engine on lithia-bench's cases and writes a report of where its time goes.
 
   run.py [--engine REF] [--against REF] [--label NAME] [--cases A,B | --quick] [--cpus 1,2]
-             [--stages times,trace,allocations,threads,compile] [--units N] [--repeats N]
-             [--mimalloc] [--machine NAME]
+             [--stages times,trace,allocations,threads,compile,layout] [--units N] [--repeats N]
+             [--mimalloc] [--own-bench] [--machine NAME]
              [--lock FILE] [--out DIR] [--publish DIR] [--fresh]
   run.py diff BASE_DIR BRANCH_DIR [--out DIR]
   run.py report DIR
 
 Without --engine it profiles this checkout's engine; with it, REF's, in a worktree. --against REF
 profiles REF too, times the two engines interleaved run by run, and adds a diff of this engine against
-it. Each case is timed natively at each CPU count, traced under callgrind (instructions, cache misses,
+it. Each engine runs this checkout's lithia-bench, or with --own-bench the one of its own commit, for an
+engine the current bench crate no longer builds on. Each case is timed natively at each CPU count, traced under callgrind (instructions, cache misses,
 mispredicted branches, locked instructions, by phase and function), traced under DHAT (allocations by
-the line that asked), and measured for kernel time and thread switches; and node!'s forms are compiled
-in a probe crate of --units copies each. Results go to DIR (target/profiling/<label>/ by default): raw
+the line that asked), and measured for kernel time and thread switches; node!'s forms are compiled in a
+probe crate of --units copies each; and lithia's records and handles are measured, as rustc lays them out
+and as the heap each kind of node keeps. Results go to DIR (target/profiling/<label>/ by default): raw
 files, measurements.json, summary.json, report.html, report.md and charts/. --publish copies the
 report, summary and charts into another folder, such as a research hub's. `report` renders DIR again
 from what it measured, after the phase rules change; `diff` compares two such folders. See README.md.
@@ -34,15 +36,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from suite import callgrind, compile, dhat, report, threads, times  # noqa: E402
+from suite import callgrind, compile, dhat, layout, report, threads, times  # noqa: E402
 from suite.build import ROOT, engine, git, harness  # noqa: E402
 from suite.config import CASES, QUICK, TIMED_ONLY, counts  # noqa: E402
 from suite.summary import Case, Summary, assemble  # noqa: E402
 
-STAGES: list[str] = ["times", "trace", "allocations", "threads", "compile"]
+STAGES: list[str] = ["times", "trace", "allocations", "threads", "compile", "layout"]
 VALUED: set[str] = {"--engine", "--against", "--label", "--cases", "--cpus", "--stages", "--repeats", "--machine",
                     "--lock", "--out", "--publish", "--units"}
-FLAGS: set[str] = {"--quick", "--mimalloc", "--fresh"}
+FLAGS: set[str] = {"--quick", "--mimalloc", "--fresh", "--own-bench"}
 
 
 @dataclass(frozen=True)
@@ -122,7 +124,7 @@ def prepare(argv: list[str], chosen: Plan, ref: str | None, label: str, out: Pat
     (out / "raw").mkdir(parents=True, exist_ok=True)
     print(f"profile: {label} ({commit[:12]}), cases {', '.join(chosen.cases)}, CPUs {chosen.cpus}, "
           f"stages {', '.join(chosen.stages)}", flush=True)
-    binary: Path = harness(tree, name, work, "--mimalloc" in argv, chosen.lock, out / "bin")
+    binary: Path = harness(tree, name, work, "--mimalloc" in argv, chosen.lock, out / "bin", "--own-bench" in argv)
     return Engine(label, ref, tree, commit, out, binary)
 
 
@@ -149,6 +151,12 @@ def measure(argv: list[str], chosen: Plan, profiled: Engine, timed: times.Timed,
     if "compile" in chosen.stages:
         measured["compile"] = compile.measure(profiled.tree, ROOT / "target/profiling/work", list(compile.FORMS),
                                               int(option(argv, "--units") or 200), chosen.repeats, lock)
+    if "layout" in chosen.stages:
+        heap: bool = unavailable("allocations") is None
+        measured["layout"] = layout.measure(profiled.tree, profiled.out / "raw", ROOT / "target/profiling/work", lock,
+                                            heap)
+        if not heap:
+            chosen.skipped["layout's heap"] = str(unavailable("allocations"))
     meta: dict[str, object] = {
         "label": profiled.label, "engine": profiled.ref or "this checkout", "commit": profiled.commit,
         "machine": option(argv, "--machine") or slug(platform.node().split(".")[0]),
@@ -159,6 +167,7 @@ def measure(argv: list[str], chosen: Plan, profiled: Engine, timed: times.Timed,
         "date": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "cases": chosen.cases, "cpus": chosen.cpus, "repeats": chosen.repeats, "stages": chosen.stages,
         "skipped": chosen.skipped, "binary": str(profiled.binary),
+        "bench": "the engine's own" if "--own-bench" in argv else "this checkout's",
     }
     if beside is not None and timed:
         meta["interleaved_with"] = beside.commit
@@ -183,7 +192,10 @@ def render(out: Path) -> Summary:
             case["trace"] = callgrind.per_iteration(binary, raw, name, locked)
         if "allocations" in stages and all((raw / f"{name}-{n}.dhat").exists() for n in counts(name)):
             case["allocations"] = dhat.per_iteration(raw, name)
-    summary: Summary = assemble(meta, cases, measured.get("compile"))  # type: ignore[arg-type]
+    shape: dict[str, object] | None = measured.get("layout")  # type: ignore[assignment]
+    if shape is not None and "held" in shape:
+        shape["held"] = layout.heap_kept(raw) or shape["held"]
+    summary: Summary = assemble(meta, cases, measured.get("compile"), shape)  # type: ignore[arg-type]
     (out / "summary.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
     report.write(summary, out)
     print(f"profile: report at {out / 'report.html'}", flush=True)

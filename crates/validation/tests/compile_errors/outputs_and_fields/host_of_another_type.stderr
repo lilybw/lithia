@@ -1,0 +1,30 @@
+error[E0308]: mismatched types
+  --> tests/compile_errors/outputs_and_fields/host_of_another_type.rs:11:9
+   |
+ 9 |     let _sync = node!(|n|: u32 (low) {
+   |                            --- expected `u32` because of return type
+10 |         emit { low: *n.get() };
+11 |         "hi"
+   |         ^^^^ expected `u32`, found `&str`
+
+error[E0308]: mismatched types
+  --> tests/compile_errors/outputs_and_fields/host_of_another_type.rs:15:9
+   |
+13 |     let _async = node!(async |n|: u32 (low) {
+   |                                   --- expected due to this
+14 |         emit { low: *n.get() };
+15 |         "hi"
+   |         ^^^^ expected `u32`, found `&str`
+
+error[E0308]: mismatched types
+  --> tests/compile_errors/outputs_and_fields/host_of_another_type.rs:17:35
+   |
+17 |     let _plain = node!(|n|: u64 { *n.get() });
+   |                             ---   ^^^^^^^^ expected `u64`, found `u32`
+   |                             |
+   |                             expected `u64` because of return type
+   |
+help: you can convert a `u32` to a `u64`
+   |
+17 |     let _plain = node!(|n|: u64 { (*n.get()).into() });
+   |                                   +        ++++++++

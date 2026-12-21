@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 lithia Authors
 # SPDX-License-Identifier: MPL-2.0
 
-# Publishes lithia-macro and lithia-core, the library `lithia`, to crates.io from a release candidate: a `nightly` commit whose
+# Publishes lithia-ecosystem and lithia-parsing, each at its own version, then lithia-macro and
+# lithia-core, the library `lithia`, to crates.io from a release candidate: a `nightly` commit whose
 # `nightly` run passed and whose full `extended` run, cargo-mutants included, passed. Run by hand from
 # `nightly`, once the version is committed there; a pre-release version such as 1.0.0-rc.1 publishes a
 # release candidate. A dry run, the default, checks and packages everything and publishes nothing. The
@@ -16,7 +17,7 @@ on:
         required: true
         type: string
       auth:
-        description: "trusted: crates.io trusted publishing; token: the CRATES_IO_LITHIA_MACRO and CRATES_IO_LITHIA_CORE secrets, one per crate, each limited to publishing"
+        description: "trusted: crates.io trusted publishing; token: the CRATES_IO_LITHIA_PARSING, CRATES_IO_LITHIA_ECOSYSTEM, CRATES_IO_LITHIA_MACRO and CRATES_IO_LITHIA_CORE secrets, one per crate to publish, each limited to publishing"
         required: true
         type: choice
         options: [trusted, token]
@@ -56,8 +57,11 @@ jobs:
       tag: ${{ steps.check.outputs.tag }}
       prerelease: ${{ steps.check.outputs.prerelease }}
       previous: ${{ steps.check.outputs.previous }}
+      parsing: ${{ steps.check.outputs.parsing }}
+      ecosystem: ${{ steps.check.outputs.ecosystem }}
+      ecosystem_previous: ${{ steps.check.outputs.ecosystem_previous }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -76,7 +80,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # The toolchain and its components are rust-toolchain.toml's.
       - name: Install Rust
@@ -84,13 +88,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Package both crates, building lithia against the packaged lithia-macro
-        run: cargo package -p lithia-macro -p lithia-core --locked
+      - name: Package every crate, building each against the packaged crates it needs
+        run: cargo package -p lithia-parsing -p lithia-ecosystem -p lithia-macro -p lithia-core --locked
 
       - name: Docs, warnings denied
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps -p lithia-core -p lithia-macro --locked
+        run: cargo doc --no-deps -p lithia-core -p lithia-macro -p lithia-parsing -p lithia-ecosystem --features lithia-core/test-util --locked
 
       - name: Install pandoc
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends pandoc
@@ -101,7 +105,7 @@ jobs:
           tar -czf "target/package/lithia-docs-v$VERSION.tar.gz" -C target/site-snapshot api spec
 
       - name: Install cargo-semver-checks
-        if: needs.candidate.outputs.previous != ''
+        if: needs.candidate.outputs.previous != '' || needs.candidate.outputs.ecosystem_previous != ''
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-semver-checks
@@ -112,11 +116,20 @@ jobs:
           PREVIOUS: ${{ needs.candidate.outputs.previous }}
         run: cargo semver-checks -p lithia-core --baseline-version "$PREVIOUS"
 
-      - uses: actions/upload-artifact@v4
+      # lithia-macro takes any compatible lithia-ecosystem, so a break there breaks published macros.
+      - name: No break in lithia-ecosystem its version number does not allow, against its last published version
+        if: needs.candidate.outputs.ecosystem_previous != ''
+        env:
+          PREVIOUS: ${{ needs.candidate.outputs.ecosystem_previous }}
+        run: cargo semver-checks -p lithia-ecosystem --baseline-version "$PREVIOUS"
+
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           # By name: a cached target directory may hold packages of other versions.
           path: |
+            target/package/lithia-parsing-${{ needs.candidate.outputs.parsing }}.crate
+            target/package/lithia-ecosystem-${{ needs.candidate.outputs.ecosystem }}.crate
             target/package/lithia-macro-${{ inputs.version }}.crate
             target/package/lithia-core-${{ inputs.version }}.crate
             target/package/lithia-docs-v${{ inputs.version }}.tar.gz
@@ -133,7 +146,7 @@ jobs:
       contents: write # the tag and the GitHub release
       id-token: write # trusted publishing
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install Rust
         run: rustup toolchain install
@@ -143,16 +156,20 @@ jobs:
         id: trusted
         uses: rust-lang/crates-io-auth-action@v1
 
-      - name: The environment's tokens, one per crate, refused unless each only publishes
+      - name: The environment's tokens, one per crate to publish, refused unless each only publishes
         if: inputs.auth == 'token'
         env:
+          CRATES_IO_LITHIA_PARSING: ${{ secrets.CRATES_IO_LITHIA_PARSING }}
+          CRATES_IO_LITHIA_ECOSYSTEM: ${{ secrets.CRATES_IO_LITHIA_ECOSYSTEM }}
           CRATES_IO_LITHIA_MACRO: ${{ secrets.CRATES_IO_LITHIA_MACRO }}
           CRATES_IO_LITHIA_CORE: ${{ secrets.CRATES_IO_LITHIA_CORE }}
-        run: python3 .github/scripts/release.py token
+        run: python3 .github/scripts/release.py token --version "$VERSION"
 
-      - name: lithia-macro, then lithia-core, skipping either crates.io has
+      - name: lithia-ecosystem, lithia-parsing, lithia-macro, then lithia-core, skipping what crates.io has
         env:
           CARGO_REGISTRY_TOKEN: ${{ inputs.auth == 'trusted' && steps.trusted.outputs.token || '' }}
+          CRATES_IO_LITHIA_PARSING: ${{ inputs.auth == 'token' && secrets.CRATES_IO_LITHIA_PARSING || '' }}
+          CRATES_IO_LITHIA_ECOSYSTEM: ${{ inputs.auth == 'token' && secrets.CRATES_IO_LITHIA_ECOSYSTEM || '' }}
           CRATES_IO_LITHIA_MACRO: ${{ inputs.auth == 'token' && secrets.CRATES_IO_LITHIA_MACRO || '' }}
           CRATES_IO_LITHIA_CORE: ${{ inputs.auth == 'token' && secrets.CRATES_IO_LITHIA_CORE || '' }}
         run: python3 .github/scripts/release.py publish --version "$VERSION"
@@ -161,11 +178,13 @@ jobs:
       - name: Revoke the environment's tokens
         if: always() && inputs.auth == 'token'
         env:
+          CRATES_IO_LITHIA_PARSING: ${{ secrets.CRATES_IO_LITHIA_PARSING }}
+          CRATES_IO_LITHIA_ECOSYSTEM: ${{ secrets.CRATES_IO_LITHIA_ECOSYSTEM }}
           CRATES_IO_LITHIA_MACRO: ${{ secrets.CRATES_IO_LITHIA_MACRO }}
           CRATES_IO_LITHIA_CORE: ${{ secrets.CRATES_IO_LITHIA_CORE }}
         run: python3 .github/scripts/release.py revoke
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: packages
           path: target/dist

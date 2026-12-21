@@ -1,0 +1,23 @@
+error: options come last, in one group in braces
+ --> tests/compile_errors/options/options_not_last.rs:8:64
+  |
+8 |     let _a: SourceNode<u32> = node!(0, { equals: lithia::eq }, 1);
+  |                                                                ^
+
+error: options come last, in one group in braces
+ --> tests/compile_errors/options/options_not_last.rs:9:55
+  |
+9 |     let _b: SourceNode<u32> = node!(0, { no_equals }, { disposed: MASK });
+  |                                                       ^^^^^^^^^^^^^^^^^^
+
+error: write options in braces: `{ disposed: MASK }`
+  --> tests/compile_errors/options/options_not_last.rs:10:55
+   |
+10 |     let _c: SourceNode<u32> = node!(0, { no_equals }, disposed = MASK);
+   |                                                       ^^^^^^^^^^^^^^^
+
+error: expected options in braces, `{ name: value, … }`; wrap tuple values in parentheses
+  --> tests/compile_errors/options/options_not_last.rs:11:40
+   |
+11 |     let _d: SourceNode<u32> = node!(0, 1, { no_equals });
+   |                                        ^

@@ -3,7 +3,12 @@
 
 //! The `key` option and the probes a keyed creation compares (spec §4.7).
 
-use super::*;
+use proc_macro2::TokenStream;
+use quote::{ToTokens, format_ident, quote, quote_spanned};
+use syn::spanned::Spanned;
+use syn::{Expr, Ident};
+
+use super::derived::param_ident;
 
 /// The `key` option: an expression, or a closure whose parameters name variables in scope.
 pub(super) enum KeyArg {
@@ -51,16 +56,23 @@ impl KeyArg {
 
     /// The key looked up by reference.
     pub(super) fn lookup(&self) -> TokenStream {
-        quote!(&::lithia::__private::KeyRef::new(&__LITHIA_SITE, &__lithia_key))
+        let lithia: TokenStream = crate::krate::lithia();
+        quote!(&#lithia::__private::KeyRef::new(&__LITHIA_SITE, &__lithia_key))
     }
 
     /// The key's value, wrapped where it is written so a key that is not `KeyValue` is named
     /// there once: the expression, or the closure's body with each parameter bound by reference.
     pub(super) fn value(&self) -> TokenStream {
         match self {
-            KeyArg::Expr(expr) => quote_spanned!(expr.span()=> ::lithia::__private::NodeKey::new(#expr)),
+            KeyArg::Expr(expr) => {
+                let lithia: TokenStream = crate::krate::lithia_at(expr.span());
+                quote_spanned!(expr.span()=> #lithia::__private::NodeKey::new(#expr))
+            }
             KeyArg::Closure { params, body } => {
-                let wrap: TokenStream = quote_spanned!(body.span()=> ::lithia::__private::NodeKey::new);
+                let wrap: TokenStream = {
+                    let lithia: TokenStream = crate::krate::lithia_at(body.span());
+                    quote_spanned!(body.span()=> #lithia::__private::NodeKey::new)
+                };
                 quote! {{
                     #(
                         #[allow(unused_variables, clippy::shadow_reuse, clippy::shadow_same, clippy::shadow_unrelated)]
@@ -75,19 +87,21 @@ impl KeyArg {
 
 /// Binds one probe of a capture, taken by reference before anything is cloned or moved.
 pub(super) fn probe_binding(probe: &Ident, value: TokenStream) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     quote! {
         let #probe = {
             #[allow(unused_imports)]
-            use ::lithia::__private::{
+            use #lithia::__private::{
                 CaptureAny as _, ProbeViaArc as _, ProbeViaEq as _, ProbeViaHandle as _, ProbeViaOpaque as _,
             };
-            (&&&&::lithia::__private::Probed((#value).__lithia_capture_ref())).__lithia_probe()
+            (&&&&#lithia::__private::Probed((#value).__lithia_capture_ref())).__lithia_probe()
         };
     }
 }
 
 /// Probes every capture of a keyed body, `self` included, into `__lithia_probes` (spec §4.7).
 pub(super) fn probes(names: &[Ident], uses_self: bool) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     let mut bindings: Vec<TokenStream> = Vec::new();
     let mut refs: Vec<Ident> = Vec::new();
     for (index, name) in names.iter().enumerate() {
@@ -103,7 +117,7 @@ pub(super) fn probes(names: &[Ident], uses_self: bool) -> TokenStream {
     let count: usize = refs.len();
     quote! {
         #(#bindings)*
-        let __lithia_probes: [&dyn ::lithia::__private::Probe; #count] = [#(&#refs),*];
+        let __lithia_probes: [&dyn #lithia::__private::Probe; #count] = [#(&#refs),*];
     }
 }
 
@@ -115,15 +129,16 @@ pub(super) fn lookup_or_create(
     same_options: &TokenStream,
     create: TokenStream,
 ) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
     // The creation is checked first, so the value type is known where the comparator is.
     quote! {
         let __lithia_reclaim = #lookup;
         match __lithia_reclaim {
-            __lithia_reclaim @ (::lithia::__private::Reclaim::Changed(_) | ::lithia::__private::Reclaim::Fresh) => {
-                let __lithia_inputs: ::lithia::__private::Inputs = ::lithia::__private::Inputs::of(&__lithia_probes);
+            __lithia_reclaim @ (#lithia::__private::Reclaim::Changed(_) | #lithia::__private::Reclaim::Fresh) => {
+                let __lithia_inputs: #lithia::__private::Inputs = #lithia::__private::Inputs::of(&__lithia_probes);
                 #create
             }
-            ::lithia::__private::Reclaim::Same(__lithia_node) => __lithia_node.#same(#same_options),
+            #lithia::__private::Reclaim::Same(__lithia_node) => __lithia_node.#same(#same_options),
         }
     }
 }

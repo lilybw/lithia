@@ -1,0 +1,21 @@
+error: `Written` cannot name this sub-graph: it stands in the body of `macro_rules! make_pos`, which `lithia::types!()` does not read; write the `let` that names the type, and its `node!`, where the macro is called, among its input, or leave the `let` unannotated
+  --> tests/compile_errors/named_types/named_in_a_macro_body.rs:12:28
+   |
+12 |         let pos: Written = node!(pub x: u32 = $v);
+   |                            ^^^^^^^^^^^^^^^^^^^^^^
+...
+18 |     let _ = make_pos!(1);
+   |             ------------ in this macro invocation
+   |
+   = note: this error originates in the macro `node` which comes from the expansion of the macro `make_pos` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0425]: cannot find type `Written` in this scope
+  --> tests/compile_errors/named_types/named_in_a_macro_body.rs:12:18
+   |
+12 |         let pos: Written = node!(pub x: u32 = $v);
+   |                  ^^^^^^^ not found in this scope
+...
+18 |     let _ = make_pos!(1);
+   |             ------------ in this macro invocation
+   |
+   = note: this error originates in the macro `make_pos` (in Nightly builds, run with -Z macro-backtrace for more info)

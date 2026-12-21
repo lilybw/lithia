@@ -1,0 +1,22 @@
+error[E0277]: a named sub-graph's field holds a node's handle, and `&dyn Readable<Value = u32>` is neither a handle nor a reference to one
+  --> tests/compile_errors/named_types/reference_to_no_handle_at_a_field.rs:12:46
+   |
+12 |     let pos: Pos = node!(x: &start, y: u32 = read);
+   |                                              ^^^^ not a handle
+   |
+   = help: the trait `lithia::__private::OwnedHandle` is not implemented for `&dyn Readable<Value = u32>`
+   = note: a field takes a `SourceNode`, a `DerivedNode`, an `Accessor` or a sub-graph, or a reference to one, which it clones
+note: required by a bound in `lithia::__private::owned`
+  --> $WORKSPACE/crates/lithia/src/expand/sub_graph.rs
+   |
+   | pub fn owned<H: OwnedHandle>(value: H) -> H::Handle {
+   |                 ^^^^^^^^^^^ required by this bound in `owned`
+
+error[E0308]: mismatched types
+  --> tests/compile_errors/named_types/reference_to_no_handle_at_a_field.rs:12:29
+   |
+12 |     let pos: Pos = node!(x: &start, y: u32 = read);
+   |                             ^ expected `SourceNode<u32>`, found `SourceNode<&u32>`
+   |
+   = note: expected struct `SourceNode<u32>`
+              found struct `SourceNode<&u32>`

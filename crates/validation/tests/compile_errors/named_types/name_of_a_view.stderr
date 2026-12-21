@@ -1,0 +1,31 @@
+error: lithia::types!() generates the type `RectFields` for the `node!` at $DIR/tests/compile_errors/named_types/name_of_a_view.rs:14:22, whose `let` names `Rect`, and this module declares the struct `RectFields` at $DIR/tests/compile_errors/named_types/name_of_a_view.rs:11:8; rename one of the two
+ --> tests/compile_errors/named_types/name_of_a_view.rs:8:1
+  |
+8 | lithia::types!();
+  | ^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lithia::types!() generates the type `PosDto` for two `node!`s of this module: at $DIR/tests/compile_errors/named_types/name_of_a_view.rs:15:20, whose `let` names `Pos`, and at $DIR/tests/compile_errors/named_types/name_of_a_view.rs:16:26, whose `let` names it; name one of the two apart
+ --> tests/compile_errors/named_types/name_of_a_view.rs:8:1
+  |
+8 | lithia::types!();
+  | ^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lithia generates the type `RectFields` for this `node!`, whose `let` names `Rect`, and this module declares the struct `RectFields` at $DIR/tests/compile_errors/named_types/name_of_a_view.rs:11:8; rename one of the two
+  --> tests/compile_errors/named_types/name_of_a_view.rs:14:22
+   |
+14 |     let rect: Rect = node!(w: u32 = 1);
+   |                      ^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lithia generates the type `PosDto` for this `node!`, whose `let` names it, and for the `node!` at $DIR/tests/compile_errors/named_types/name_of_a_view.rs:15:20, whose `let` names `Pos`; name one of the two apart
+  --> tests/compile_errors/named_types/name_of_a_view.rs:16:26
+   |
+16 |     let values: PosDto = node!(y: u32 = 2);
+   |                          ^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

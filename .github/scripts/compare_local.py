@@ -2,23 +2,28 @@
 # SPDX-FileCopyrightText: 2026 lithia Authors
 # SPDX-License-Identifier: MPL-2.0
 
-"""Runs crates/compare on this machine and draws its charts, as compare.yml does on GitHub's runners.
+"""Runs crates/compare and its Solid runner on this machine and draws their charts, as compare.yml does on
+GitHub's runners.
 
-  compare_local.py [--machine NAME | --out DIR] [--only LIBRARY] [--mimalloc] [--update] [--no-open]
+  compare_local.py [--machine NAME | --out DIR] [--only LIBRARY] [--case NAME] [--mimalloc] [--update] [--no-open]
 
 The results replace this machine's set, docs/comparative/<machine>/<library>/<os>.json, where the
 machine is named by its host name or --machine; the charts go to its charts folder, and its index.html
-shows them all. docs/comparative/README.md and the README's chart block are then rewritten to list
-every machine's set; commit them with it. --out writes elsewhere and leaves those alone. --only runs
-one library and keeps the others' earlier results. --mimalloc runs every library on mimalloc, which
-the charts then name. --update first moves the compared libraries to their newest compatible
-releases, as the workflow does; that changes crates/compare/Cargo.lock.
+shows them all. docs/comparative/README.md is then rewritten to list every machine's set; commit it
+with them. --out writes elsewhere and leaves it alone. --only runs one library and keeps the others'
+earlier results; --case runs one case or series, and the results then hold only it. --mimalloc runs every Rust library on mimalloc, which the charts then name.
+--update first moves the compared libraries to their newest compatible releases, as the workflow
+does; that changes crates/compare/Cargo.lock and crates/compare/solid/package-lock.json.
+Solid runs when Node 22.18 or later is installed, which runs its TypeScript as it is; npm installs
+its packages from the lock file when they are missing or older than it. Without Node, Solid's
+earlier results stay.
 """
 
 import html
 import io
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import webbrowser
@@ -26,6 +31,9 @@ from pathlib import Path
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 MANIFEST: Path = ROOT / "crates/compare/Cargo.toml"
+SOLID: Path = ROOT / "crates/compare/solid"
+# Node runs TypeScript without flags from 22.18.
+NODE: tuple[int, int] = (22, 18)
 COMPARATIVE: Path = ROOT / "docs/comparative"
 SYSTEMS: dict[str, str] = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}
 CHARTS: list[tuple[str, str]] = [
@@ -40,6 +48,41 @@ def run(command: list[str]) -> None:
     print("$ " + " ".join(command), flush=True)
     if subprocess.run(command, cwd=ROOT).returncode != 0:
         sys.exit(f"failed: {' '.join(command)}")
+
+
+def value(argv: list[str], name: str) -> str | None:
+    """The argument after `name`, if it is given."""
+    return argv[argv.index(name) + 1] if name in argv[:-1] else None
+
+
+def node() -> tuple[str, str] | None:
+    """Node and npm, if Node is recent enough to run the Solid runner; says why not otherwise."""
+    found: str | None = shutil.which("node")
+    npm: str | None = shutil.which("npm")
+    if found is None or npm is None:
+        print("Node or npm is not installed: Solid does not run, and its earlier results stay", flush=True)
+        return None
+    said: str = subprocess.run([found, "--version"], capture_output=True, text=True).stdout.strip()
+    parts: list[str] = re.findall(r"\d+", said)[:2]
+    if len(parts) < 2 or (int(parts[0]), int(parts[1])) < NODE:
+        print(f"Node {said} is older than {NODE[0]}.{NODE[1]}: Solid does not run, and its earlier results stay",
+              flush=True)
+        return None
+    return found, npm
+
+
+def solid(out: Path, argv: list[str], tools: tuple[str, str]) -> None:
+    """Installs the Solid runner's packages as needed and runs it into `out`."""
+    found, npm = tools
+    installed: Path = SOLID / "node_modules/.package-lock.json"
+    if "--update" in argv:
+        run([npm, "update", "--prefix", str(SOLID)])
+    elif not installed.exists() or installed.stat().st_mtime < (SOLID / "package-lock.json").stat().st_mtime:
+        run([npm, "ci", "--prefix", str(SOLID)])
+    command: list[str] = [found, str(SOLID / "src/main.ts"), "--out", str(out)]
+    if (case := value(argv, "--case")) is not None:
+        command += ["--case", case]
+    run(command)
 
 
 def machine_name(argv: list[str]) -> str:
@@ -92,22 +135,30 @@ README.md beside it lists every number.</p>
 def main(argv: list[str]) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to a code page
-    known: set[str] = {"--machine", "--out", "--only", "--mimalloc", "--update", "--no-open"}
+    known: set[str] = {"--machine", "--out", "--only", "--case", "--mimalloc", "--update", "--no-open"}
     for arg in argv:
         if arg.startswith("--") and arg not in known:
             print(__doc__, file=sys.stderr)
             return 2
     own: bool = "--out" not in argv[:-1]
     out: Path = (COMPARATIVE / machine_name(argv) if own else Path(argv[argv.index("--out") + 1])).resolve()
-    if "--update" in argv:
-        run(["cargo", "update", "--manifest-path", str(MANIFEST)])
-    command: list[str] = ["cargo", "run", "--release", "--manifest-path", str(MANIFEST)]
-    if "--mimalloc" in argv:
-        command += ["--features", "mimalloc"]
-    command += ["--", "--out", str(out)]
-    if "--only" in argv[:-1]:
-        command += ["--only", argv[argv.index("--only") + 1]]
-    run(command)
+    only: str | None = value(argv, "--only")
+    tools: tuple[str, str] | None = node() if only in (None, "solid") else None
+    if only == "solid" and tools is None:
+        return 1
+    if only != "solid":
+        if "--update" in argv:
+            run(["cargo", "update", "--manifest-path", str(MANIFEST)])
+        command: list[str] = ["cargo", "run", "--release", "--manifest-path", str(MANIFEST)]
+        if "--mimalloc" in argv:
+            command += ["--features", "mimalloc"]
+        command += ["--", "--out", str(out)]
+        for name in ("--only", "--case"):
+            if (given := value(argv, name)) is not None:
+                command += [name, given]
+        run(command)
+    if tools is not None:
+        solid(out, argv, tools)
     run([sys.executable, str(ROOT / ".github/scripts/compare_plot.py"), "--data", str(out)])
     index: Path = page(out)
     if own:

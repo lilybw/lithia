@@ -1,0 +1,15 @@
+error: `Pos` names two `node!`s of this module, at $DIR/tests/compile_errors/named_types/two_sites_one_name.rs:11:20 and at $DIR/tests/compile_errors/named_types/two_sites_one_name.rs:12:22
+ --> tests/compile_errors/named_types/two_sites_one_name.rs:8:1
+  |
+8 | lithia::types!();
+  | ^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `Pos` already names the `node!` at $DIR/tests/compile_errors/named_types/two_sites_one_name.rs:11:20; name this one apart
+  --> tests/compile_errors/named_types/two_sites_one_name.rs:12:22
+   |
+12 |     let again: Pos = node!(y: u32 = 2);
+   |                      ^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

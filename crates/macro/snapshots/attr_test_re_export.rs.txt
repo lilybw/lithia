@@ -1,0 +1,7 @@
+// #[lithia::test(rt::test(flavor = "multi_thread"))]
+// async fn counts() {}
+
+#[rt::test(flavor = "multi_thread")]
+async fn counts() {
+    ::lithia::__private::entry_test("counts", async move {}).await
+}

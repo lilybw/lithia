@@ -8,20 +8,22 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 
 | Check | Where | Runs |
 | --- | --- | --- |
-| Validation cases A–CH (spec §13), one file per case, named for its letter and subject | `crates/validation/tests/validation_cases` | `ci.yml`, on every platform |
+| Validation cases A–CM (spec §13): one file per case, named for its letter and subject, but AH and CI, whose programs compile or fail to compile, CJ, whose named types span real modules and a library, and CM, a crate that names lithia-core `reactive` | `crates/validation/tests/validation`; `crates/validation/tests/compiles`, `compile_errors` and `named_types`; `crates/validation/renamed` | `ci.yml`, on every platform |
 | Compile errors (spec §4.6), one case per row, grouped by what the error is about; `node!`'s expansions, one snapshot per body form | `crates/validation/tests/compile_errors`; `crates/macro/snapshots` | `ci.yml` |
+| Compile errors of lithia without its features (spec §4.6), from a workspace of their own, where no other crate turns them on | `crates/validation/features-off` | `ci.yml` on Linux, `check.py` |
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
 | Loom models of the real engine, one module per area | `crates/test/tests/loom` | `ci.yml` at bound 3, `extended.yml` at bound 4 |
 | TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`: the quick tier on every push, the larger models to a depth bound; every model whole on pull requests but the largest, `MCCutKeyed`, which runs in `extended.yml` |
-| Kept mutations, cargo-mutants | `.github/scripts/mutations.py`, `.github/scripts/mutants.py` | `extended.yml`; cargo-mutants weekly, or on given files by a manual run |
+| Kept mutations, cargo-mutants | `.github/scripts/mutations.py`, `.github/scripts/mutants.py` | `extended.yml`; cargo-mutants weekly, or on given files by a manual run; that each kept mutation still finds its code, `ci.yml` and `check.py` |
 | TLA+ spec mutations, each failing its own model | `.github/scripts/tla_mutations.py` | `extended.yml`, on pull requests, nightly and weekly |
 | Stress runs of every test binary | `.github/scripts/stress.sh` | `extended.yml`, on Linux x86-64 and ARM and macOS |
 | Miri | `extended.yml` | unit tests, validation cases and edge-case tests |
+| Line, region and function coverage of the workspace's tests, with no threshold | `.github/scripts/coverage.py` | `extended.yml`; `compare.yml` at each release, for the README's badge |
 
 ## Random differential test
 
 `random_graphs_settle_on_their_definition_and_free_everything` builds random graphs over a few
-sources: sync, async, `batches = WHOLE`, creator, keyed-creator and writer nodes. Three lithia tasks write
+sources: sync, async, `batches: WHOLE`, creator, keyed-creator and writer nodes. Three lithia tasks write
 at once. When everything has settled, the test checks that every node's last run, and every creator's
 child, computed its definition from the current values. It then drops the handles of nodes nothing
 depends on, checks that support keeps them running, and finally checks that every node and body is
@@ -35,41 +37,44 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 63, 47 of scheduling and 16 of lifetimes, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (63 rows, the small models whole and every
-  larger one to a depth bound) takes 7 minutes of one worker; the 46 models of the ci tier, 4.5 million
-  states in all, 35 minutes; `extended.yml` runs the largest, `MCCutKeyed` (1.8 million states, 17
-  minutes).
-- Termination: each model checks the spec without fairness (`Unfair`), the invariant `Progress` (every
-  state is quiet or has a step weak fairness would force) and the property `Acyclic` (the state graph
-  has no cycle). Together they imply `Terminates`, that every fair behaviour ends with no work left,
-  which TLC checked directly until 2026-12-03 at two to three times the cost.
-- Merged steps: three bookkeeping steps of `Scheduling.tla` (the close loop's end, the drain's end, an
-  empty first-poll delivery) are taken inside the step before them, a reduction that keeps every
-  property and leaves about a fifth of each scheduling model's states.
-- Mutations: 82 rules (S1–S63 but S56, L1–L20), each failing its own model by a named property; every
-  model has at least one. The quick tier catches 70.
+- Models: 101, 64 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
+  and the rest of the sweeps it replaced, each with its distinct states and depth in
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (94 rows, the small models whole and every
+  larger one to a depth bound) takes about 16 minutes of one worker; the 65 models of the ci tier hold 6.6 million
+  states in all; `extended.yml` runs the largest, `MCCutKeyed`.
+- Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
+  bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
+  fairness, Merged steps).
+- Mutations: 113 rules (S1–S81 but S56, L1–L35 but L24 and L25), each failing its own model by a named
+  property but S77 and S81, two tells kept as rows a model cannot catch (README, Findings); 81 of the 101 models
+  have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
+  `tla_mutations.py --tier quick` counts it anew.
 
 ## Loom
 
 Built with `RUSTFLAGS="--cfg lithia_loom"`, the engine swaps its mutexes, atomics, thread-locals, value
-cells and version clock for loom's (`crates/lithia/src/sync.rs`) and runs bodies on a small model
+cells and version clock for loom's (`crates/lithia/src/engine/sync.rs`) and runs bodies on a small model
 executor instead of tokio. The cfg is not called `loom` because tokio reacts to that name. Each model
 runs the real engine: the main thread delivers batches and polls runs, worker threads poll runs beside
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 69, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 88, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
 - Bound: 3 in `ci.yml`, a minute or two on two threads, and 4 in `extended.yml`.
   `LOOM_MAX_PREEMPTIONS` sets it.
-- Determinism: sweeps walk in an order the graph fixes and keep their answers in marks on the nodes, the support hints (`SWEEPING`, `LET_GO`,
-  `ANY_SCOPED`) are loom statics that each execution starts fresh, and tokens that close together close
-  in epoch order. Models running side by side in one process therefore explore the same interleavings.
+- Determinism: trials and rises walk in an order the graph fixes, support's one process-wide counter
+  orders trials by age and only the order of ages is compared, and tokens that close together close in
+  epoch order. Models running side by side in one process therefore explore the same interleavings.
 - Fences: loom treats `SeqCst` accesses as `AcqRel` but checks `SeqCst` fences, so the store-then-load
-  handshakes between a rise or a fall and a sweep use fences (spec §10.1).
+  handshakes between a count's change and the reads that decide whether to settle use fences (spec §10.1).
+  The told protocol's handshake, a phase change against a tell's busy mark (spec §7.6), rests on the total
+  order of its `SeqCst` accesses alone; `sync::seq_cst_handshake` stands for that order with a fence
+  under loom only, so the models check the protocol without a fence on its fast path.
+- Reference counts: loom does not see `Arc` counts, so a model that needs an order only they decide, such as
+  the absorbed rise's, holds a thread there with a value whose `Drop` waits for a flag.
 - Wakers: a pending task is parked until its waker moves it back to the queue. A thread waiting for a
   scope fails the model when every task stays parked while nothing else is under way, which is what a
   lost wakeup looks like.
@@ -93,7 +98,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Letting support flow from a target back to a writer that has parents | Case J |
 | Taking any incoming edge as support instead of the least fixpoint | Case AS |
 | Generations as anchors instead of creation edges | Case AX |
-| Trusting an "unsupported" answer at a sweep's border | Case AV |
 | Skipping a starting point that lost its support | Cases J, AK |
 | Writer edges for read-only captures | Cases AK, AY |
 | Classifying a captured container as read-only by method name | the `items.get(0)` edge test |
@@ -103,7 +107,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Holding only nodes with a body in a generation | Case BC |
 | Holding a scheduling lock while copying a parent list | the resilience-decision model deadlocks |
 | Taking a moved handle's count down before the edges exist | the `move` model |
-| Checking starting points before taking the sweep lock, which reads counts outside it | the parent-and-child and zero-crossing models |
 | Dropping a released generation, or the step's other strong references, after the step's spawns | the Case AO model |
 | Releasing a superseded run's generation before it stops | the supersede model |
 | Removing the `closed` check | Case AR |
@@ -122,7 +125,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Not checking failed parents again at a run start | the one-parent creation model |
 | Leaving the shape out of the reclaim conditions | Case BN |
 | Keeping the first creation's comparator | Case BN |
-| Checking an unread memo only at sweeps | the unread-memo edge tests, one per lost reader |
 | `settled` not following write edges, or writes without one | Case BW, the write edge tests |
 | Ending a lease only when its node goes | Case BP, the finished-block edge test |
 | Ending a lease only when its block is dropped | the disposed-block edge test |
@@ -139,7 +141,7 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | No cut rerun | Case BU |
 | A cut rerun that writes what it wrote | the suppression edge test |
 | A cut rerun's writes to leave alone read when the cut is decided | the edge test of a cut rerun and writes recorded after the cut |
-| `batches = WHOLE` not waiting | Case BV |
+| `batches: WHOLE` not waiting | Case BV |
 | Drop batches that never hand their drops on | the 20 000-node chain test |
 | A freed child left in its parent's subscribers | the unread-memo edge tests |
 | No waker for a run's first poll of a future | Case BI |
@@ -157,10 +159,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 
 These make nothing fail, and are harmless:
 
-- Dropping the walk's references under the sweep lock: the operation context already defers the
-  sweeps those drops raise. The rule stays so that no teardown runs under the lock.
-- Leaving the holdover out of support's edges: a sweep then skips what lies past a held-over node,
-  which can only delay a let-go.
 - Starting a `changes()` stream on a ghost without checking: the stream's first item finds the ghost
   and ends.
 - Packing the share a task keeps into a runner task as well: the run goes to two tasks and still runs
@@ -171,24 +169,79 @@ These make nothing fail, and are harmless:
 ## Mutations
 
 `.github/scripts/mutations.py` keeps each mutation as code, applies it to a copy of the workspace and runs
-the test named for it, which must fail; `--list` names them. W1–W21 cover the protocol, W9 and W11–W15 of
-them the walk cut-off, W10 the one-step end, W16–W18 the pruning of an unframed write's waves, W19–W20 the
-changes a run absorbed and W21 a commit's stamp; F1–F5 and F7 the fast path and the runs a `flush` keeps,
-C1 a reused run control, B1–B2 tokens held inline, S1–S3 support's walks, M1 a sweep's marks, R1–R4 rises
-and falls without the sweep lock, K1–K3 the wakes that end a stopped, retired or freed run, Q1–Q3 the
-comparator a node takes by default, D1–D2 the drop threads and the runtime drops run in, and P1–P8 ports: the
-filtered releases, readers of some ports, and the status and failure the reserved ports tell; N1 the
-parentheses `node!` drops from a value it keeps. Two survive,
-both equivalent to the original: W3 releases a write to a child linked after the write's framing, which
-waits on the written node only through an entry, run or handover of that node that releases it as well, so
-the child reads the same value whichever release comes first; F5 runs the kept share once either way.
+the test named for it, which must fail; `--list` names them.
+
+- W1–W25, the protocol: W9 and W11–W15 the walk cut-off, W10 the one-step end, W16–W18 the pruning of an
+  unframed write's waves, W19–W20 the changes a run absorbed, W21 a commit's stamp, W22 a node's reflow of
+  itself, W23 a seed's hold on its entry, W24 the told stamp a write's delivery carries and W25 an async
+  source's run start held off by its write lock.
+- F1–F5 and F7, the fast path and the runs a `flush` keeps; C1, a reused run control; B1–B2, tokens held
+  inline.
+- S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its
+  fences, trials that meet, a rise's walk and the cascade marks that bound it.
+- K1–K3, the wakes that end a stopped, retired or freed run; Q1–Q3, the comparator a node takes by
+  default; D1–D2, where drops run and the runtime they run in.
+- P1–P27, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
+  tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
+  reads no value, plain nodes' stamps, readers that read what was told, a tell's busy mark, its store
+  before its stamp, the successes and shutdowns it tells and the streams it wakes after the scheduling
+  lock, a failure through the parents kept while its causes are the same, an output's first emit told to
+  the readers of its state, the `Pending` a phase shows, and the told protocol's loom models: a tell
+  under way marked busy until its stamp is set, and the state and error read under the told lock.
+- N1–N101 but N61, `node!` and named types:
+  - N1–N2, what `node!` keeps of a value and its field paths; N3–N5, the reads it leaves undereferenced;
+    N6, a field's value;
+  - N7–N33, how sites are named and how the names and types written at them resolve: raw names, `cfg`
+    alternatives and ordinals, a file's sites, where `types!()` stands, bindings, shadowing and scopes,
+    and the types a named site's fields and leaves take;
+  - N34–N50, the naming and types of named sites: a module's naming cost, one named `let` over several
+    calls, imports in a function, an earlier field's sub-graph, `macro_rules!` bodies, included files,
+    standalone doctests, `Display` of a host of `()`, other modules' named types, the depth reason, a
+    `node!` of a typed value, the values' view and the names sites carry;
+  - N51–N65, the views of named types: their fields in each view, their `Display`, the attributes each
+    view carries, their link, their trait, the names they take, and the values, which hold `pub` sub-nodes
+    alone;
+  - N66–N72, the naming of a function's value by its return type and of a field written as a `node!`,
+    what a site named like its module's alias is told, a trait impl's part of a node path, the
+    ecosystem's hook on named types and the unlabelled derives no handle can have;
+  - N73–N75, the reserved name `node`: a raw one, a host-node's one output written bare, and a named
+    type's field refused for it, which is no source node;
+  - N76–N81, everything about a node on its `node`: scoping in place, `modify`'s copy, a sub-graph's
+    subtles, none of a host-node's methods beside it on a sub-graph or a named type, the set-only view's
+    included, and the reads a capture's `node` takes;
+  - N82–N83, a typed field's type given to its node's value ahead of the probes that read its kind;
+  - N84–N86, which macros `node!` takes for its own and how the macros of a body's last loop and a `select!`'s
+    arms are read; N87, hidden options written in code;
+  - N88–N90, the cost of reading a file: its calls, its names and their bindings; N91–N94, doctests that wrap
+    their own `fn main`, an included file's includer, a type named by a keyword and syn's reason for a file it
+    cannot read; N95, the node path of the positional fallback;
+  - N96–N99, the visibility of the glob that brings named types in, the read-only view's `Accessor` for a derived
+    sub-node, the handles' views that deref to their nodes without `DerefMut`, and `set_values` in one batch;
+  - N100–N101, an unnamed sub-graph's `Debug` and a keyed node whose crate gave masks.
+- M1–M6, the reading of a manifest for the ecosystem's attributes.
+- A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
+  run's writes pruned by a floor.
+- E1–E7, outputs, their emits and their streams; V1–V3, the word cell's count and fences.
+- I1–I8, the standard traits and the keyed lookup: outputs' own ids and the keyed probes that compare them, a
+  `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
+  lookup and a refresh compare of the sub-nodes a node reads.
+- T1–T8, the entry attributes: the batched task they wrap a body in, the tokio a bare one reaches and a
+  bare test's threaded runtime, their errors for tokio's attribute beside them and for arguments
+  written as their own, and a test's timer, which keeps no thread after the test ends.
+
+Three survive. W3 and F5 are equivalent to the original. W3 releases a write to a child linked after the
+write's framing, which waits on the written node only through an entry, run or handover of that node that
+releases it as well, so the child reads the same value whichever release comes first. F5 runs the kept
+share once either way. R6, a mark lifted while a node below it lags, survives because a rise's walk
+crosses what lags below the marks it meets, so only a lift through a node below, on a third thread, meets
+such a mark; the TLA+ model catches it (L34).
 
 ### cargo-mutants
 
-`extended.yml` runs cargo-mutants weekly, and on a manual run, over `crates/lithia` in 16 shards, with
-the tests of `lithia-core`, `lithia-validation` and `lithia-test` but the compile-fail cases, and lists the
-mutants they leave alive. `.cargo/mutants.toml` leaves out the mutants reviewed as unable to change
-what lithia does, one pattern each, under its reason:
+`extended.yml` runs cargo-mutants weekly, and on a manual run, over `crates/lithia` in 16 shards, each
+taking every 16th mutant. It runs the tests of `lithia-core`, `lithia-validation` and `lithia-test`, but
+not the compile-fail cases, and lists the mutants they leave alive. `.cargo/mutants.toml` leaves out the
+mutants reviewed as unable to change what lithia does, one pattern each, under its reason:
 
 - compiled only for loom: the model executor and the loom twins in `sync.rs` and the fast path;
 - the fast path's routing, which only chooses where a ready run is polled; the loom models check both routes;
@@ -199,12 +252,17 @@ what lithia does, one pattern each, under its reason:
 - a `Setter`'s capture hooks, failure records read only while their bit is set, unread-memo checks
   that find what they would anyway, a run's own waker, and `settled`'s trace pruning and wake-ups.
 
-The first run, on ec53abb, left 406 of 1 584 mutants alive and 37 timed out. The review of 2026-11-27
-mapped them onto 6041af0, with the 87 mutants new since or on changed lines: 518 in all. Of those,
-123 are now caught, 77 by new or extended tests (each checked on the mutant itself) and 46 by tests
-added since ec53abb; 33 time out and 33 do not build; 169 are left out as above; and 160 survive,
-as `known_bugs.md` describes. One mutant found a bug: a `&'static` handle used as a dependency of a
-`move` body was flagged as moved into it, so the nodes it could still write were let go.
+The first run, on ec53abb, left 406 of 1 584 mutants alive and 37 timed out; the review of 2026-11-27 left 160
+surviving and found a `&'static` dependency of a `move` body flagged as moved into it. The rc.3 run (2026-12-11
+and 12, cargo-mutants 27.1.0) went by file, and `support.rs`, `sched.rs` and `run/future.rs` by line range,
+because a whole file outran the runners' time limit and, before `LITHIA_MUTANTS_MEMORY_GB` capped a run's
+memory, a mutant could exhaust a runner. Survivors by file or range, with how many of them new tests
+caught, how many are left out as provably equivalent and how many `known_bugs.md` lists: drops.rs and op.rs 32 (13, 0, 19); sub_nodes.rs, outputs.rs and access 24 (17, 7, 0); create.rs,
+node.rs and sync.rs 33 (6, 23, 4); run/future.rs 8 (0, 5, 3); support.rs lines 1-249 29 (20, 3, 6), 250-374 24
+(22, 1, 1), 375-499 15 (12, 3, 0), 500-749 48 (46, 2, 0), 750 on 26 (18, 5, 3); sched.rs lines 1-459 19
+(19, 0, 0), 460 on 18 (15, 3, 0): 276 in all, 188 caught, 52 left out, 36 listed. Timeouts are
+hangs the tests catch (a seqlock `load`, `begin` or `store_then` that spins, a create or node path that never
+ends a run, a `wait_flagged` that waits for ever). A second run confirmed every range.
 
 ## Stress
 
@@ -215,8 +273,22 @@ failed run. A failure in a test listed in `.github/scripts/known-flaky.txt`, eac
 
 ## Miri
 
-`extended.yml` runs the unit tests and validation cases, and the edge-case tests in three shards by
-module (`.github/scripts/miri-shards.py` lists them from the test files), under Miri, with isolation and leak checks off for tokio's threads. Several tests stage races
-with sleeps, which Miri's slowness can reorder, so the job fails only on undefined behaviour or on an
-operation Miri cannot run. In the last full run (27ba2d1) every shard finished within two hours, with
+`extended.yml` runs the unit tests and validation cases under Miri, and the edge-case tests in three
+shards by module (`.github/scripts/miri-shards.py` lists them from the test files), with isolation and leak
+checks off for tokio's threads. Several tests stage races with sleeps, which Miri's slowness can reorder,
+so the job fails only on undefined behaviour or on an operation Miri cannot run. In the last full run (27ba2d1) every shard finished within two hours, with
 no undefined behaviour. Only the rerun-rate test failed: Miri cannot run a node 50 000 times a second.
+
+## Coverage
+
+`.github/scripts/coverage.py` runs the workspace's tests (`cargo test --workspace --features
+lithia-bench/counters`, compile-fail cases included) under
+[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and reports the line, region and function
+coverage of lithia's own crates, `lithia-core`, `lithia-macro`, `lithia-parsing` and `lithia-ecosystem`.
+The validation cases, test helpers and benchmarks (`lithia-validation`, `lithia-test`, `lithia-bench`) run
+but are left out of the report. `lithia-macro`, `lithia-parsing` and `lithia-ecosystem` run inside rustc as
+it expands `node!` in the crates under test, and cargo-llvm-cov counts those expansions as well as their
+own unit tests. Doctests, which cargo-llvm-cov measures only on nightly, do not count, nor do the loom
+models and Miri, which run in jobs of their own. `extended.yml`'s coverage job shows each crate's figures
+in its run summary; the README's badge is the total line coverage, which `compare.yml` measures the same
+way at each release and keeps on the `stats` branch with the other badges.

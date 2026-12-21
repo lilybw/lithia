@@ -1,48 +1,103 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! lithia: a thread-safe, fine-grained reactive engine for Rust on tokio, after Solid 2.0's signals.
-//! `let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);` creates a memo over `count`.
-
-// One `unsafe` block, in `context::with_frame`, is allowed where it stands.
+#![doc = include_str!("../docs/crate.md")]
+// One `unsafe` block, in `context::with_here`, is allowed where it stands.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
 mod access;
 include!("access/generated.rs");
 mod api;
-mod bundle;
-mod changes;
-mod context;
-mod diag;
-mod exec;
+mod engine;
 mod expand;
-mod graph;
-mod handles;
-mod lifetime;
-mod options;
-mod place;
-mod protocol;
-mod reference;
-mod run;
-mod site;
-mod status;
-mod sync;
-mod task;
+#[cfg(feature = "test-util")]
+pub mod testing;
+#[cfg(not(feature = "test-util"))]
 mod testing;
-mod value;
 
-pub use api::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, status, try_reflow};
-pub use bundle::Bundle;
-pub use changes::Changes;
-pub use handles::{Accessor, DerivedNode, Dispose, Readable, Reflow, Setter, SourceNode, Writable};
-pub use lithia_macro::{main, node, test};
+pub use api::free::{defer, dispose, eq, flush, reflow, spawn, spawn_blocking, try_reflow};
+pub use api::handle::changes::Changes;
+pub use api::handle::node_of::NodeOf;
+pub use api::handle::readers::{ErrorReader, StateReader};
+pub use api::handle::reference::Ref;
+pub use api::handle::{
+    Accessor, DerivedNode, Dispose, Identified, Observable, Readable, Reflow, Setter, SourceNode, Writable,
+};
+pub use api::site::Site;
+pub use api::state::{DisposedError, Failure, SetError, State};
+pub use api::sub_graph::named::Views;
+pub use api::sub_graph::{SubGraph, SubGraphType, Unsettable};
+pub use api::task::{JoinError, JoinHandle};
+pub use api::value::NodeValue;
+pub use engine::graph::ids::NodeId;
+pub use lithia_macro::{main, node, test, types};
 pub use options::{batches, disposed, resilience};
-pub use reference::Ref;
-pub use site::Site;
-pub use status::{Failure, Ghosted, Rejected, Status};
-pub use task::{JoinError, JoinHandle};
-pub use value::NodeValue;
+
+/// The values of `node!`'s options, one module per option, and the comparator `eq` ([spec §3.2]).
+/// `node!(|a, b| a.get() + b.get(), { resilience: lithia::options::resilience::NONE })`
+///
+/// [spec §3.2]: https://lilybw.com/lithia/spec/#32-options
+pub mod options {
+    pub use crate::api::free::eq;
+    pub use crate::api::options::{batches, disposed, resilience};
+    // lita's access surface names the options by this path (spec §7.6).
+    #[doc(hidden)]
+    pub use crate::api::options::Options;
+}
+
+/// What a handle's `node` is and gives: the node, its readers, its site, its stream and the traits that reach them.
+/// `fn report(n: &impl lithia::node::Observable) { eprintln!("{:?} at {}", n.state().get(), n.site()); }`
+pub mod node {
+    pub use crate::api::handle::changes::Changes;
+    pub use crate::api::handle::node_of::NodeOf;
+    pub use crate::api::handle::readers::{ErrorReader, StateReader};
+    pub use crate::api::handle::{Identified, Observable};
+    pub use crate::api::site::Site;
+}
+
+/// Nodes with sub-nodes: the sub-graph `node!` returns, its type's trait, a named type's views, and `Unsettable`.
+/// `let area: lithia::graph::Unsettable<u32> = node!(w: 2u32, area: |w| *w.get() * 2).setter().area;`
+pub mod graph {
+    pub use crate::api::sub_graph::named::Views;
+    pub use crate::api::sub_graph::{SubGraph, SubGraphType, Unsettable};
+}
+
+/// The sealed traits that say what a handle may do, and the bound on every value ([spec §3.3], [§11.1]).
+/// `fn show(n: &impl lithia::traits::Readable<Value = u32>) { println!("{}", n.get()); }`
+///
+/// [spec §3.3]: https://lilybw.com/lithia/spec/#33-nodes-and-views
+/// [§11.1]: https://lilybw.com/lithia/spec/#111-type-bounds
+pub mod traits {
+    pub use crate::api::handle::{Dispose, Identified, Observable, Readable, Reflow, Writable};
+    pub use crate::api::value::NodeValue;
+}
+
+/// The errors lithia returns: a node's failure, a disposed node's, a rejected write's and a task's.
+/// `fn read(n: &SourceNode<u32>) -> Result<u32, lithia::error::DisposedError> { Ok(*n.try_get()?) }`
+pub mod error {
+    pub use crate::api::state::{DisposedError, Failure, SetError};
+    pub use crate::api::task::JoinError;
+}
+
+/// Tasks whose polls form batches: spawned, blocking, or run in place in a scope of their own ([spec §3.5]).
+/// `let total: u64 = lithia::task::scope(async { sum().await }).await;`
+///
+/// [spec §3.5]: https://lilybw.com/lithia/spec/#35-free-functions
+pub mod task {
+    pub use crate::api::free::{spawn, spawn_blocking};
+    pub use crate::api::task::{JoinError, JoinHandle, Task, scope};
+}
+
+/// The macros, the handles, the traits generic code takes, `Ref` and `State`: `use lithia::prelude::*;`.
+pub mod prelude {
+    pub use crate::api::handle::reference::Ref;
+    pub use crate::api::handle::{
+        Accessor, DerivedNode, Dispose, Identified, Observable, Readable, Reflow, Setter, SourceNode, Writable,
+    };
+    pub use crate::api::state::State;
+    pub use lithia_macro::{node, types};
+}
 
 /// `emit` writes a host-node's outputs, and works only inside the body of a `node!` that
 /// declares them; written anywhere else, this macro says so.
@@ -55,52 +110,30 @@ macro_rules! emit {
     };
 }
 
-/// Test utilities: `settled` and `live_nodes`. Unstable: may change in any release.
-pub mod test {
-    pub use crate::testing::settled::{live_nodes, settled};
-}
-
 /// Items used by the macro expansions; not part of the public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::bundle::{SubNodes, bundle, field_of};
-    pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
-    pub use crate::expand::create::{
-        derived, derived_async, derived_gen, move_dep, node_ref, output, source, source_async, source_gen,
-    };
-    pub use crate::expand::entry::{StartPaused, block_on_main, block_on_test};
-    pub use crate::expand::hosts::{
-        derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,
-    };
-    pub use crate::expand::keyed::{
-        HandleId, Inputs, KeyRef, KeyValue, NodeKey, Probe, ProbeViaArc, ProbeViaEq, ProbeViaHandle, ProbeViaOpaque,
-        Probed, Reclaim, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
-    };
-    pub use crate::expand::made::{
-        AsNode, Await, Call, CallAwait, GivenInit, GivenOptions, InitFor, KeyedSource, Made, Named, NoInit,
-        NoInitGiven, NoNodeOptions, NoOptions, NodeMade, SourceViaAwait, SourceViaCall, SourceViaCallAwait,
-        SourceViaNode, SourceViaValue, Value, Valued, source_made,
-    };
-    pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny, OutputDefault};
-    pub use crate::graph::outputs::{Out, OutputDecl, emit, output_decl};
-    pub use crate::handles::NodeHandle;
-    pub use crate::options::{
-        EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, Options, Shape, layer, no_implicit,
-    };
-    pub use crate::run::{TaskFuture, YieldItem, Yielder};
-    pub use crate::site::{SiteCounter, fn_path};
-    pub use tokio;
-
-    /// The sweep lock's figures; only under `--cfg lithia_lock_stats`.
-    #[cfg(all(lithia_lock_stats, not(lithia_loom)))]
-    pub use crate::lifetime::sweep_lock::stats as sweep_lock_stats;
-
-    /// Executor and harness for loom models; only under `--cfg lithia_loom`.
-    #[cfg(lithia_loom)]
-    pub mod model {
-        pub use crate::exec::model::{ModelScope, quiet, reset, run_one, work_until};
-    }
+    pub use crate::expand::exports::*;
 }
+
+/// A sub-graph in a standalone doctest, compiled from no file of the call's: its name falls back to `NodeL…`.
+/// A merged doctest's bundle is a file, and its calls are named in it: `MainPos` there.
+#[cfg(doctest)]
+#[doc = "```standalone_crate\nlet pos = lithia::node!(x: 0u32, y: 1u32);\nlet site: &lithia::Site = pos.node.site();\n\
+         assert!(site.name.starts_with(\"NodeL\"), \"{}\", site.name);\n\
+         assert!(site.path.ends_with(&format!(\"@{}\", &site.name[4..])), \"{}\", site.path);\n\
+         assert_eq!(pos.node.subtle_names(), [\"x\", \"y\"]);\n```"]
+struct GeneratedInDoctest;
+
+/// The `node!` page's examples, compiled and run as doctests; the macro crate cannot run them.
+#[cfg(doctest)]
+#[doc = include_str!("../../macro/docs/node.md")]
+struct NodePage;
+
+/// The `types!` page's examples, compiled and run as doctests; the macro crate cannot run them.
+#[cfg(doctest)]
+#[doc = include_str!("../../macro/docs/types.md")]
+struct TypesPage;
 
 /// The README's example, compiled and run as a doctest.
 #[cfg(doctest)]

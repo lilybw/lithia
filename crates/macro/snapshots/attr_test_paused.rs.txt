@@ -1,0 +1,11 @@
+// #[lithia::test(tokio::test(start_paused = true))]
+// #[ignore]
+// async fn paused() {}
+
+#[allow(unused_imports)]
+use ::lithia::__private::StartPaused as _;
+#[tokio::test(start_paused = true)]
+#[ignore]
+async fn paused() {
+    ::lithia::__private::entry_test("paused", async move {}).await
+}

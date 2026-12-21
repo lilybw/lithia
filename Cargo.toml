@@ -3,13 +3,16 @@ resolver = "3"
 members = [
     "crates/lithia",
     "crates/macro",
+    "crates/parsing",
+    "crates/ecosystem",
     "crates/validation",
+    "crates/validation/renamed",
     "crates/test",
     "crates/bench",
 ]
 
 [workspace.package]
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 edition = "2024"
 rust-version = "1.95"
 publish = true
@@ -19,9 +22,13 @@ homepage = "https://lilybw.com/lithia/"
 documentation = "https://lilybw.com/lithia/api/lithia/"
 
 [workspace.dependencies]
-lithia = { package = "lithia-core", path = "crates/lithia", version = "1.0.0-rc.2" }
+lithia = { package = "lithia-core", path = "crates/lithia", version = "1.0.0-rc.3" }
 # Exact: the macro expands to `lithia::__private`, which only the same version of lithia provides.
-lithia-macro = { path = "crates/macro", version = "=1.0.0-rc.2" }
+lithia-macro = { path = "crates/macro", version = "=1.0.0-rc.3" }
+# Exact: lithia-macro expands the syntax tree as this version parses it.
+lithia-parsing = { path = "crates/parsing", version = "=0.1.0" }
+# Not exact: its table and the manifests it reads change without changing what lithia-macro expands.
+lithia-ecosystem = { path = "crates/ecosystem", version = "0.1.0" }
 lithia-test = { path = "crates/test" }
 tokio = { version = "1.47", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
@@ -35,6 +42,10 @@ syn = { version = "3", features = ["full", "visit", "visit-mut"] }
 quote = "1"
 proc-macro2 = "1"
 trybuild = "1"
+# Prints the items `types!()` defines for its snapshot (lithia-macro's tests).
+prettyplease = "0.3"
+# Reads the compiled crate's Cargo.toml for lithia-ecosystem; `serde` holds its `Table`.
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 loom = "0.7"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Pins the scaling benchmark's threads (`LITHIA_BENCH_PIN`).
@@ -50,7 +61,5 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 unsafe_op_in_unsafe_fn = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(lithia_loom)",
-    'cfg(lithia_sweep_lock, values("parking_lot", "fair", "std", "spin", "ticket"))',
-    "cfg(lithia_lock_stats)",
 ] }
 missing_debug_implementations = "allow"

@@ -1,0 +1,29 @@
+error: field `a` is named twice
+ --> tests/compile_errors/outputs_and_fields/list_and_emit_errors.rs:9:33
+  |
+9 |     let _twice = node!(a: 1u32, a: 2u32);
+  |                                 ^
+
+error: `bogus` is not an output's option here; an output takes `init: …`, and `equals: …` or `no_equals`, once each
+  --> tests/compile_errors/outputs_and_fields/list_and_emit_errors.rs:10:36
+   |
+10 |     let _option = node!(|n| (low { bogus: 1 }) {
+   |                                    ^^^^^
+
+error: expected an output's name, its options in braces: `name { init: … }`
+  --> tests/compile_errors/outputs_and_fields/list_and_emit_errors.rs:13:28
+   |
+13 |     let _name = node!(|n| (1) {
+   |                            ^
+
+error: `emit` names the outputs it writes; it takes no `..`
+  --> tests/compile_errors/outputs_and_fields/list_and_emit_errors.rs:17:33
+   |
+17 |         emit { low: *n.get(), ..todo!() };
+   |                                 ^^^^^^^
+
+error: `emit` names outputs
+  --> tests/compile_errors/outputs_and_fields/list_and_emit_errors.rs:20:16
+   |
+20 |         emit { 0: *n.get() };
+   |                ^

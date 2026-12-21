@@ -1,0 +1,7 @@
+error: `T` is a parameter of `fn make`, which `Pos` at $DIR/tests/compile_errors/named_types/generic_parameter.rs:11:20 cannot name: lithia::types!() defines it among its module's items
+ --> tests/compile_errors/named_types/generic_parameter.rs:8:1
+  |
+8 | lithia::types!();
+  | ^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)

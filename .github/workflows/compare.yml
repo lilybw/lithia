@@ -1,17 +1,30 @@
 # SPDX-FileCopyrightText: 2026 lithia Authors
 # SPDX-License-Identifier: MPL-2.0
 
-# Runs crates/compare on GitHub-hosted Linux, macOS and Windows runners against the newest
-# compatible releases of the compared libraries, then commits the results and their charts to
-# docs/comparative/github-runner, and the verification badges, on the `stats` branch, which the
-# README's images and badges read. Run by
-# publish.yml after a release, or by hand. It never fails a run: a job that fails leaves the
-# previous results in place, each still naming the commit and environment it came from.
+# Runs crates/compare and its Solid runner, crates/compare/solid, on GitHub-hosted Linux, macOS and
+# Windows runners against the newest compatible releases of the compared libraries, then commits the
+# results and their charts to docs/comparative/github-runner, and the verification badges, coverage
+# included, on the `stats` branch, which the README's images and badges read. Run by publish.yml after
+# a release, or by hand; a run by hand publishes only from research-and-development or nightly unless
+# `publish` says otherwise, and leaves its results and charts as artifacts instead. It never fails a
+# run: a job that fails leaves the previous results in place, each still naming the commit and
+# environment it came from.
 name: compare
 
 on:
   workflow_call:
+    inputs:
+      publish:
+        description: "yes, no, or auto: commit to the stats branch only from research-and-development or nightly"
+        type: string
+        default: "yes"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Commit the results, charts and badges to the stats branch; auto does only from research-and-development or nightly"
+        type: choice
+        options: [auto, "yes", "no"]
+        default: auto
 
 permissions:
   contents: read
@@ -34,7 +47,7 @@ jobs:
     timeout-minutes: 60
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install Rust
         run: rustup toolchain install
@@ -47,26 +60,63 @@ jobs:
       - name: The newest compatible releases of the compared libraries
         run: cargo update --manifest-path crates/compare/Cargo.toml
 
-      - name: Every case on every library
+      - name: Every case on every Rust library
         run: cargo run --release --manifest-path crates/compare/Cargo.toml -- --out results
 
-      - uses: actions/upload-artifact@v4
+      # Node's newest LTS release runs the TypeScript as it is; the results record its version.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      # A failure here leaves the Rust libraries' results to upload.
+      - name: Every case on Solid, at its newest compatible release
+        continue-on-error: true
+        run: |
+          npm update --prefix crates/compare/solid
+          node crates/compare/solid/src/main.ts --out results
+
+      - uses: actions/upload-artifact@v7
         with:
           name: compare-${{ runner.os }}
+          path: results
+          if-no-files-found: error
+
+  # Without publishing, the charts of this run's results as an artifact. The condition is the stats job's, negated.
+  charts:
+    name: charts as an artifact
+    needs: run
+    if: always() && !(inputs.publish == 'yes' || (inputs.publish == 'auto' && (github.ref == 'refs/heads/research-and-development' || github.ref == 'refs/heads/nightly')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: compare-*
+          path: results
+          merge-multiple: true
+
+      - name: Charts
+        run: python3 .github/scripts/compare_plot.py --data results
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: compare-charts
           path: results
           if-no-files-found: error
 
   stats:
     name: charts and badges to the stats branch
     needs: run
-    if: always()
+    if: always() && (inputs.publish == 'yes' || (inputs.publish == 'auto' && (github.ref == 'refs/heads/research-and-development' || github.ref == 'refs/heads/nightly')))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 100
     continue-on-error: true
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -77,7 +127,25 @@ jobs:
         with:
           key: badges
 
-      - uses: actions/download-artifact@v4
+      # Measured as extended.yml's coverage job measures it. If either step fails, the coverage badge
+      # stays as it was and the others still update.
+      - name: Install cargo-llvm-cov
+        continue-on-error: true
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Coverage of the workspace's tests
+        id: coverage
+        continue-on-error: true
+        timeout-minutes: 60
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+        run: |
+          rustup component add llvm-tools-preview
+          python3 .github/scripts/coverage.py --out target/coverage/summary.json
+
+      - uses: actions/download-artifact@v8
         with:
           pattern: compare-*
           path: results
@@ -93,11 +161,13 @@ jobs:
           fi
 
       - name: Results, charts and badges
+        env:
+          COVERAGE: ${{ steps.coverage.outcome == 'success' && 'target/coverage/summary.json' || '' }}
         run: |
           mkdir -p stats/docs/comparative/github-runner
           if [ -d results ]; then cp -R results/. stats/docs/comparative/github-runner/; fi
           python3 .github/scripts/compare_plot.py --data stats/docs/comparative/github-runner
-          python3 .github/scripts/badges.py --out stats/docs/badges
+          python3 .github/scripts/badges.py --out stats/docs/badges ${COVERAGE:+--coverage "$COVERAGE"}
           printf '%s\n' "# stats" "" \
             "Written by \`.github/workflows/compare.yml\` on the \`nightly\` branch; edits here are overwritten." \
             "\`docs/comparative/github-runner\` holds the runners' comparison results and their charts, \`docs/badges\` the README's badges." \

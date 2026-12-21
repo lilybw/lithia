@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # Slower checks: Miri, the loom models at bound 4 with and without the fast path, TLC on the largest
-# TLA+ models and the TLA+ spec mutations (not on pushes of verify/ branches), the kept mutations, and
-# stress runs of every test binary on Linux (x86-64 and ARM) and macOS (ARM). They run on every push to
-# `nightly`, weekly, and on pull requests; a nightly commit is a release candidate for crates.io only
-# once a full run, cargo-mutants included, passes on it.
+# TLA+ models and the TLA+ spec mutations, the kept mutations, stress runs of every test binary on
+# Linux (x86-64 and ARM) and macOS (ARM), and the tests' coverage. They run on every push to `nightly`,
+# weekly, on pull requests, and by hand (`gh workflow run extended.yml --ref BRANCH`), not on pushes of
+# work branches, which `ci.yml` checks. A nightly commit is a release candidate for crates.io only once
+# a full run, cargo-mutants included, passes on it.
 name: extended
 
 on:
   push:
-    branches: [nightly, "verify/**"]
+    branches: [nightly]
   pull_request:
     branches: [nightly, research-and-development]
   schedule:
@@ -21,7 +22,7 @@ on:
         description: "Only these TLC models, space-separated (MCCreate MCBlock); empty runs every job"
         default: ""
       mutants:
-        description: "Only cargo-mutants on these files, space-separated (crates/lithia/src/api.rs); empty runs every job"
+        description: "Only cargo-mutants on these files, space-separated (crates/lithia/src/api/free.rs); empty runs every job"
         default: ""
       mutants_re:
         description: "With mutants: only the mutants matching this regex"
@@ -48,7 +49,7 @@ jobs:
     outputs:
       matrix: ${{ steps.list.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - id: list
         run: echo "matrix=$(python3 .github/scripts/miri-shards.py)" >> "$GITHUB_OUTPUT"
@@ -74,7 +75,7 @@ jobs:
       LITHIA_RANDOM_SEEDS: "2"
       RUST_TEST_THREADS: "2"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install Rust nightly with Miri
         run: |
@@ -112,7 +113,7 @@ jobs:
       LOOM_MAX_PREEMPTIONS: "4"
       LITHIA_LOOM_FAST_PATH: ${{ matrix.fast_path }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # The toolchain and its components are rust-toolchain.toml's.
       - name: Install Rust
@@ -137,7 +138,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # The toolchain and its components are rust-toolchain.toml's.
       - name: Install Rust
@@ -152,13 +153,49 @@ jobs:
 
       - name: Keep the failed runs' output
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: stress-failures-${{ matrix.os }}
           path: target/stress
           if-no-files-found: ignore
 
-  # The models too large for ci.yml, from counts.tsv's extended tier. Pushes of verify/ branches leave
+  # Line, region and function coverage of the workspace's tests, per crate of lithia's own, in the step
+  # summary; compare.yml measures the README's badge the same way. Neither loom nor Miri runs here.
+  coverage:
+    name: coverage
+    if: ${{ !inputs.tlc && !inputs.mutants }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+
+      # The toolchain is rust-toolchain.toml's, with LLVM's tools for the reports.
+      - name: Install Rust and LLVM's tools
+        run: |
+          rustup toolchain install
+          rustup component add llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: The workspace's tests, instrumented
+        run: python3 .github/scripts/coverage.py --out target/coverage/summary.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: target/coverage/summary.json
+          if-no-files-found: error
+
+  # The models too large for ci.yml, from counts.tsv's extended tier. Pushes of work branches leave
   # them to the pull request, whose run checks them before nightly takes the work.
   tla-models:
     name: tlc models
@@ -168,7 +205,7 @@ jobs:
     outputs:
       matrix: ${{ steps.list.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - id: list
         run: echo "matrix=$(python3 .github/scripts/tlc.py --list extended)" >> "$GITHUB_OUTPUT"
@@ -185,9 +222,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -203,9 +240,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -219,7 +256,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # The toolchain and its components are rust-toolchain.toml's.
       - name: Install Rust
@@ -244,7 +281,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # The toolchain and its components are rust-toolchain.toml's.
       - name: Install Rust
@@ -258,12 +295,16 @@ jobs:
         run: cargo install cargo-mutants --locked --version 27.1.0
 
       - name: Mutants of crates/lithia
+        # Each process may map at most 10 GB, as mutants.py caps it, so a mutant that leaks without bound
+        # fails its tests instead of exhausting the runner. Shards take every 16th mutant, not a run of
+        # neighbours, so the mutants of one file that hang until the timeout share out over all of them.
         run: |
-          cargo mutants --no-shuffle --shard ${{ matrix.shard }}/16 --file 'crates/lithia/src/**' \
+          ulimit -v $((10 * 1024 * 1024))
+          cargo mutants --no-shuffle --sharding round-robin --shard ${{ matrix.shard }}/16 --file 'crates/lithia/src/**' \
             --timeout 600 --test-package lithia-core,lithia-validation,lithia-test -- -- --skip compile_errors || true
           cat mutants.out/missed.txt 2>/dev/null || true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: mutants-${{ matrix.shard }}
@@ -276,9 +317,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -296,7 +337,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install Rust
         run: rustup toolchain install
@@ -314,7 +355,7 @@ jobs:
           RE: ${{ inputs.mutants_re }}
         run: python3 .github/scripts/mutants.py $FILES ${RE:+--re "$RE"}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: mutants-only

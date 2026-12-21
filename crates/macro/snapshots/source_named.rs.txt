@@ -9,7 +9,7 @@
         "fetch_user"
     } else {
         ""
-    } , & __LITHIA_HELD , ) ;
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_raw = fetch_user ;
     let __lithia_made = {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {

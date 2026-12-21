@@ -7,7 +7,7 @@
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no `Default`, so this node needs an initial value",
-    label = "add `init = …` to the node! options",
+    label = "add `init: …` to the node! options",
     note = "derived nodes and async source nodes start with `init`, or `K::default()` when it is left out"
 )]
 pub trait InitDefault: Sized {

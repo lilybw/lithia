@@ -7,5 +7,5 @@ use lithia::{SourceNode, node};
 #[lithia::main]
 async fn main() {
     let a: SourceNode<u32> = node!(1);
-    let _same: SourceNode<u32> = node!(a.clone(), equals = |x: &u32, y: &u32| x == y);
+    let _same: SourceNode<u32> = node!(a.clone(), { equals: |x: &u32, y: &u32| x == y });
 }

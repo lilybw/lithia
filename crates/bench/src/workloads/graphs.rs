@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A node holding `source + k`.
-pub fn follow(source: &SourceNode<u64>, k: u64) -> Node {
+pub fn follow(source: &SourceNode<u64>, k: u64) -> DerivedNode<u64> {
     node!(|source| *source.get() + *k)
 }
 
 /// A node holding `source`'s value.
-pub fn copy(source: &SourceNode<u64>) -> Node {
+pub fn copy(source: &SourceNode<u64>) -> DerivedNode<u64> {
     node!(|source| *source.get())
 }
 
@@ -76,9 +76,9 @@ impl Chain {
 
 /// One diamond below `a`, a source or a node, as in `diamond(&source)`: `b = a + 1`, `c = 2a`, and the
 /// returned `b + c`.
-pub fn diamond<A: Readable<Value = u64> + Clone + Send + Sync + 'static>(a: &A) -> Node {
-    let b: Node = node!(|a| a.get().wrapping_add(1));
-    let c: Node = node!(|a| a.get().wrapping_mul(2));
+pub fn diamond<A: Readable<Value = u64> + Clone + Send + Sync + 'static>(a: &A) -> DerivedNode<u64> {
+    let b: DerivedNode<u64> = node!(|a| a.get().wrapping_add(1));
+    let c: DerivedNode<u64> = node!(|a| a.get().wrapping_mul(2));
     node!(|b, c| b.get().wrapping_add(*c.get()))
 }
 
@@ -110,7 +110,7 @@ pub fn tree(sources: &[SourceNode<u64>]) -> Node {
 }
 
 /// A node reading `source` whose value no write changes (`cases::cut`), so nothing below it reruns.
-pub fn cut(source: &SourceNode<u64>) -> Node {
+pub fn cut(source: &SourceNode<u64>) -> DerivedNode<u64> {
     node!(|source| cases::cut(*source.get()))
 }
 
@@ -172,7 +172,7 @@ impl FanIn {
         let [a, b, c, d, e, f, g, h]: [Node; 8] = std::array::from_fn(|i: usize| level[i].clone());
         let runs: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
         let counter: Arc<AtomicU64> = runs.clone();
-        let join: Node = node!(|a, b, c, d, e, f, g, h| {
+        let join: DerivedNode<u64> = node!(|a, b, c, d, e, f, g, h| {
             counter.fetch_add(1, Ordering::Relaxed);
             *a.get() + *b.get() + *c.get() + *d.get() + *e.get() + *f.get() + *g.get() + *h.get()
         });
@@ -193,8 +193,15 @@ impl FanIn {
         for task in tasks {
             task.await.unwrap();
         }
-        lithia::test::settled(&self.join).await;
-        assert_eq!(*self.join.get(), self.parents.len() as u64 * writes);
+        // Waits for the join's last value on its stream: the engine measured is built without lithia's test support.
+        let total: u64 = self.parents.len() as u64 * writes;
+        let mut values: lithia::Changes<u64> = self.join.changes();
+        while let Some(value) = values.next().await {
+            if *value == total {
+                break;
+            }
+        }
+        assert_eq!(*self.join.get(), total);
     }
 }
 
@@ -217,7 +224,7 @@ impl Mesh {
     /// `n` sources holding 0 and their bindings.
     pub fn new(n: usize) -> Mesh {
         let nodes: Vec<SourceNode<u64>> =
-            (0..n).map(|_: usize| -> SourceNode<u64> { node!(0u64, no_equals) }).collect();
+            (0..n).map(|_: usize| -> SourceNode<u64> { node!(0u64, { no_equals }) }).collect();
         let runs: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
         let mut bindings: Vec<DerivedNode<()>> = Vec::new();
         for index in 0..n {

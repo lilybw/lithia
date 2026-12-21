@@ -3,15 +3,23 @@
 
 //! lithia's edge-case tests: one module per area, built as one test binary so it links once.
 
+mod api;
 mod async_gen;
 mod capture;
+mod creation;
 mod diagnostics;
+mod drops;
+mod formatting;
+mod generated;
+mod interop;
 mod keyed;
 mod lifetime;
+mod node_field;
+mod output_cells;
 mod outputs;
-mod ports;
 mod propagation;
 mod random;
 mod runtime;
+mod sub_nodes;
 mod support;
 mod values;

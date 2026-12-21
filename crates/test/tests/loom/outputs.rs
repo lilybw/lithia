@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Outputs: a reader settles on whole runs, and writes to different outputs race as ports do (spec §3.7).
+//! Outputs: a reader settles on whole runs, writes to different outputs race as sub-nodes do, and a reader is
+//! told its host-node's last state (spec §3.7, §7.6).
 
 use super::*;
 use loom::sync::atomic::AtomicUsize;
@@ -34,7 +35,7 @@ fn a_reader_of_two_outputs_settles_on_a_whole_run() {
                 loom::thread::yield_now();
             }
         }
-        assert!(matches!(lithia::status(&reader), Status::Ready));
+        assert!(reader.node.state().get() == State::Ready);
         assert_eq!(*reader.get(), (11, 11));
     });
 }
@@ -82,9 +83,8 @@ fn racing_writes_to_two_outputs_run_each_reader_once() {
     });
 }
 
-/// A write to a feed's output races the body's emits, at a first poll that suspends with an emit and
-/// at the body's end: the later commit is kept, the body is never stopped, and the output's reader
-/// settles on the output's value (spec §3.7 rules 2 and 4).
+/// A write to a feed's output races the body's emits, at a first poll that suspends with an emit and at its end: the
+/// later commit is kept, the body is not stopped, and the reader settles on the output's value (spec §3.7 rules 2, 4).
 #[test]
 fn a_write_to_an_output_races_its_feeds_emits() {
     check(|| {
@@ -115,7 +115,90 @@ fn a_write_to_an_output_races_its_feeds_emits() {
         let last: i32 = *x.get();
         assert!(last == 2 || last == 3, "the body's last emit or the write, whichever committed later: {last}");
         assert_eq!(*reader.get(), last);
-        assert!(matches!(lithia::status(&x), Status::Ready));
+        assert!(x.node.state().get() == State::Ready);
         assert!(ended.load(Ordering::SeqCst), "the write stopped the body");
+    });
+}
+
+/// Two writers race a failing and a recovering input of a host-node: whichever lands last, the reader
+/// of its output's state is told the state the node ends with, through the state stamp (spec §7.6).
+#[test]
+fn a_reader_of_an_outputs_state_is_told_its_hosts_last_state() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (n, out, told): (SourceNode<i32>, DerivedNode<i32>, DerivedNode<bool>) = scope.batch(|| {
+            let n: SourceNode<i32> = node!(0);
+            // An odd input divides by zero: the node fails, and recovers at the next even one.
+            let b = node!(|n| (value) { emit { value: 1 / (*n.get() % 2 - 1) } });
+            let out: DerivedNode<i32> = b.value.clone();
+            let told: DerivedNode<bool> = node!(|b.value, b.value.node.state()| {
+                let _: i32 = *b.value.get();
+                b.value.node.state().get() == State::Failed
+            });
+            (n, out, told)
+        });
+        scope.flush();
+        let other: loom::thread::JoinHandle<()> = {
+            let n: SourceNode<i32> = n.clone();
+            loom::thread::spawn(move || {
+                let scope: ModelScope = ModelScope::new();
+                scope.flush_batch(|| n.set(1));
+            })
+        };
+        scope.flush_batch(|| n.set(2));
+        other.join().unwrap();
+        scope.flush();
+        while !(model::quiet(&out) && model::quiet(&told)) {
+            if !model::run_one() {
+                loom::thread::yield_now();
+            }
+        }
+        let failed: bool = out.node.state().get() == State::Failed;
+        assert_eq!(failed, *n.get() == 1);
+        assert_eq!(*told.get(), failed, "the reader was told a state the node no longer has");
+    });
+}
+
+/// A run that reads a write of an output as it lands publishes under a newer stamp than the write's,
+/// and the equal rerun still releases the end of the chain (spec §7.2 Settling unchanged, §11.4 step 5).
+#[test]
+fn a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        // Set until the first runs are done, so they do not wait.
+        let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
+        let (x, d): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
+            let s = node!((x { init: 0i32 }) { emit { x: 0 } });
+            let started: Arc<AtomicBool> = started.clone();
+            let c: DerivedNode<i32> = node!(|s.x| {
+                // The run for `x = 1`, the first since the mark was cleared, waits to read `x = 2`.
+                if !started.swap(true, Ordering::SeqCst) {
+                    while *s.x.get() != 2 {
+                        loom::thread::yield_now();
+                    }
+                }
+                *s.x.get() * 2
+            });
+            let d: DerivedNode<i32> = node!(|c| *c.get() + 1);
+            (s.x.clone(), d)
+        });
+        scope.flush();
+        // Cleared for the run the first write starts.
+        started.store(false, Ordering::SeqCst);
+        let other: loom::thread::JoinHandle<()> = {
+            let (x, d, started): (SourceNode<i32>, DerivedNode<i32>, Arc<AtomicBool>) =
+                (x.clone(), d.clone(), started.clone());
+            loom::thread::spawn(move || {
+                // Written once that run has started.
+                ModelScope::new().flush_batch(|| {
+                    wait_for(&started);
+                    x.set(2);
+                });
+                assert_eq!(*d.get(), 5, "flush returned before the chain's end saw the run that read x = 2");
+            })
+        };
+        scope.flush_batch(|| x.set(1));
+        other.join().unwrap();
+        assert_eq!(*d.get(), 5);
     });
 }

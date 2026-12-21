@@ -1,0 +1,13 @@
+// #[lithia::main(tokio::main(flavor = "current_thread", name = "app"))]
+// /// Runs the app.
+// async fn main() -> Result<(), String> { lithia::flush().await; Ok(()) }
+
+#[tokio::main(flavor = "current_thread", name = "app")]
+/// Runs the app.
+async fn main() -> Result<(), String> {
+    ::lithia::__private::entry(async move {
+            lithia::flush().await;
+            Ok(())
+        })
+        .await
+}
