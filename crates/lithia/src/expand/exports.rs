@@ -4,13 +4,13 @@
 //! What `node!`, `types!`, `#[lithia::main]` and `#[lithia::test]` expansions name, as `::lithia::__private`; not
 //! part of the public API.
 
+pub use crate::__lithia_linbo_subtles as linbo_subtles;
 pub use crate::__lithia_named_view as named_view;
 pub use crate::api::handle::NodeHandle;
 pub use crate::api::handle::node_of::{HasNode, Leaf};
 pub use crate::api::handle::sealed::Sealed;
 pub use crate::api::options::{Options, Shape};
 pub use crate::api::site::SiteCounter;
-pub use crate::api::sub_graph::subtles::{SubtleHandle, SubtleRole, SubtleVisitor, Subtles};
 pub use crate::api::sub_graph::{HandleViews, SubNodes, SubViews, SubtleIds};
 pub use crate::api::task::TaskFuture;
 pub use crate::engine::graph::NODE_ALLOCATIONS;
@@ -43,6 +43,12 @@ pub use crate::expand::site::fn_path;
 pub use crate::expand::sub_graph::{OwnedHandle, field_of, owned, sub_graph, typed_field};
 pub use crate::expand::traits::{Capture, CaptureAny, CaptureSend, FieldAny, InitDefault, MoveAny, OutputDefault};
 pub use tokio;
+
+/// linbo's hook, as the `Subtles` impls `types!()` writes name it; only with `linbo-access` (spec §4.3).
+#[cfg(feature = "linbo-access")]
+pub mod linbo {
+    pub use crate::access::linbo::{SubtleHandle, SubtleRole, SubtleVisitor, Subtles};
+}
 
 /// Executor and harness for loom models; only under `--cfg lithia_loom`.
 #[cfg(lithia_loom)]

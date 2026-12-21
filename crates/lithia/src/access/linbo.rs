@@ -1,15 +1,14 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The hook through which a crate of lithia's ecosystem reaches a named type's `pub` subtles, each by its path,
-//! its role and its handle in the view visited: an internal interface, with no promise of stability (spec §4.3).
+//! What linbo reaches of lithia: the hook through which it reaches a named type's `pub` subtles, each by its path, its
+//! role and its handle in the view visited (spec §4.3; §7.6, Access). Not lithia's API: renamed whenever it changes.
 
 use crate::api::handle::{Accessor, DerivedNode, Setter, SourceNode};
 use crate::api::sub_graph::Unsettable;
 use crate::api::value::NodeValue;
 
 /// A subtle's role in its named type: the handle its own view holds it by, whatever the view visited holds.
-#[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SubtleRole {
     /// A source node, `SourceNode<T>` in the type itself.
@@ -22,7 +21,6 @@ pub enum SubtleRole {
 
 /// What visits a named type's `pub` subtles: one method per handle a view holds, each given the subtle's path of
 /// names from the type down, `["size", "w"]`, its role, and its handle; each does nothing unless written.
-#[doc(hidden)]
 pub trait SubtleVisitor {
     /// A subtle the view holds as a `SourceNode`.
     fn source<T: NodeValue>(&mut self, path: &[&'static str], role: SubtleRole, node: &SourceNode<T>) {
@@ -51,7 +49,6 @@ pub trait SubtleVisitor {
 }
 
 /// A handle a view holds a subtle by, which shows it to the visitor's method for its kind.
-#[doc(hidden)]
 pub trait SubtleHandle {
     /// Shows this handle, the subtle at `path` of `role`, to `visitor`.
     fn visit_handle<V: SubtleVisitor>(&self, path: &[&'static str], role: SubtleRole, visitor: &mut V);
@@ -88,8 +85,7 @@ impl<T: NodeValue> SubtleHandle for Unsettable<T> {
 }
 
 /// A named type's view of handles, which shows each of its `pub` subtles to a visitor, those of its `pub` nested
-/// sub-graphs under their field's name; `types!()` implements it (spec §4.3).
-#[doc(hidden)]
+/// sub-graphs under their field's name; `types!()` implements it where lithia is built with `linbo-access` (spec §4.3).
 pub trait Subtles {
     /// Shows each `pub` subtle to `visitor`, its path `path` followed by its own names.
     fn visit_subtles_at<V: SubtleVisitor>(&self, path: &mut Vec<&'static str>, visitor: &mut V);

@@ -19,6 +19,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 4.3, 7.6 | linbo's hook, `Subtles`, `SubtleVisitor`, `SubtleRole` and `SubtleHandle`, moved from `lithia::__private` to linbo's access module, `__linbo_access_<hash>` behind the feature `linbo-access` and imported by `__linbo_access!`, so a change to it fails linbo's build; named types implement it through a macro of lithia's that writes the impl only with the feature, and compile without it | review |
 | 7.6, 10.1 | A keyed lookup compares the masks a crate's layer gives, which `node!` now reads before it: a node whose captures compared equal kept reading the sub-nodes it was first told, whatever the layer said, which §10.1 stated as a limit; a keyed node's layer is called twice, so it is `Fn` | review |
 | 4.5 | `types!()` writes the impls every view shares as one call each of a hidden `macro_rules!` of lithia's, so its output for the three named types of its snapshot is 56 KB, where it was 97 KB with fewer impls | review |
 | 3.3, 3.7, 4.3 | A sub-graph's and a named type's `Debug` shows its name, its host-node's id and each subtle's id by name, and no value, where it showed `SubGraph` or the name with the host-node's handle; `PosAccessor` and `PosSetter` convert `From<&Pos>`, and an unnamed sub-graph's read-only view from a reference to it | review |

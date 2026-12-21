@@ -22,6 +22,9 @@ name = "lithia"
 test-util = ["tokio/test-util"]
 # lita's access module and the `__lita_access!` macro that names it; for lita only (spec §7.6).
 lita-access = []
+# linbo's access module, the `__linbo_access!` macro that names it, and the hook named types implement for it; for
+# linbo only (spec §4.3, §7.6).
+linbo-access = []
 
 [dependencies]
 lithia-macro = { workspace = true }

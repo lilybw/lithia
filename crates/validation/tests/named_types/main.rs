@@ -21,6 +21,8 @@ mod runtime;
 mod shapes;
 mod values;
 
+lithia::__linbo_access!("f7dbae09");
+
 use std::any::TypeId;
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -478,16 +480,16 @@ async fn a_field_written_as_a_node_is_named_by_its_outer_and_its_field() {
 
 #[lithia::test]
 async fn a_crate_built_on_lithia_reads_writes_and_subscribes_through_the_hidden_hook() {
-    use lithia::__private::SubtleRole::{Accessor as A, Derived as D, Source as S};
-    use lithia::__private::Subtles;
+    use lithia_access::SubtleRole::{Accessor as A, Derived as D, Source as S};
+    use lithia_access::Subtles;
 
     let spot: hook::Spot = hook::spot(2);
     lithia::flush().await;
-    let shown = |list: &[(&str, lithia::__private::SubtleRole, &'static str)]| -> Vec<(String, _, &'static str)> {
+    let shown = |list: &[(&str, lithia_access::SubtleRole, &'static str)]| -> Vec<(String, _, &'static str)> {
         list.iter().map(|(path, role, kind): &(&str, _, &'static str)| ((*path).to_owned(), *role, *kind)).collect()
     };
     // Each `pub` subtle, a nested sub-graph's by their path, by the handle each view holds it; `hidden` is left out.
-    let own: [(&str, lithia::__private::SubtleRole, &'static str); 5] = [
+    let own: [(&str, lithia_access::SubtleRole, &'static str); 5] = [
         ("x", S, "source"),
         ("doubled", D, "derived"),
         ("size.w", S, "source"),
@@ -495,7 +497,7 @@ async fn a_crate_built_on_lithia_reads_writes_and_subscribes_through_the_hidden_
         ("seen", A, "accessor"),
     ];
     assert_eq!(hook::listed(&spot), shown(&own));
-    let read: [(&str, lithia::__private::SubtleRole, &'static str); 5] = [
+    let read: [(&str, lithia_access::SubtleRole, &'static str); 5] = [
         ("x", S, "accessor"),
         ("doubled", D, "accessor"),
         ("size.w", S, "accessor"),
@@ -503,7 +505,7 @@ async fn a_crate_built_on_lithia_reads_writes_and_subscribes_through_the_hidden_
         ("seen", A, "accessor"),
     ];
     assert_eq!(hook::listed(&spot.accessor()), shown(&read));
-    let set: [(&str, lithia::__private::SubtleRole, &'static str); 5] = [
+    let set: [(&str, lithia_access::SubtleRole, &'static str); 5] = [
         ("x", S, "setter"),
         ("doubled", D, "unsettable"),
         ("size.w", S, "setter"),

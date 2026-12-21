@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The hidden hook a crate of lithia's ecosystem reads a named type by, as linbo would: each `pub` subtle of a view
+//! The hook linbo reads a named type by, through its access module: each `pub` subtle of a view
 //! of handles shown by path, role and handle, to read into values, write back to sources and subscribe to (spec §4.3).
 
 use std::any::Any;
 
-use lithia::__private::{SubtleRole, SubtleVisitor, Subtles};
+use crate::lithia_access::{SubtleRole, SubtleVisitor, Subtles};
 use lithia::{Accessor, DerivedNode, Setter, SourceNode, Unsettable, node};
 use tokio::sync::mpsc::UnboundedSender;
 

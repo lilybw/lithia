@@ -1,0 +1,14 @@
+error[E0433]: cannot find `__linbo_access` in `lithia`
+  --> tests/compile_errors/linbo_access.rs:15:9
+   |
+15 | lithia::__linbo_access!("f7dbae09");
+   |         ^^^^^^^^^^^^^^ could not find `__linbo_access` in `lithia`
+   |
+note: found an item that was configured out
+  --> $LITHIA/src/access/generated.rs
+   |
+   | #[cfg(feature = "linbo-access")]
+   |       ------------------------ the item is gated behind the `linbo-access` feature
+...
+   | macro_rules! __linbo_access {
+   |              ^^^^^^^^^^^^^^

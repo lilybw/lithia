@@ -4,7 +4,6 @@
 //! What `node!` returns for a host-node: its handle, with its sub-nodes as fields (spec §3.7).
 
 pub(crate) mod named;
-pub(crate) mod subtles;
 
 use std::fmt;
 use std::marker::PhantomData;

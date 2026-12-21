@@ -252,3 +252,45 @@ macro_rules! __lithia_named_view {
         }
     };
 }
+
+/// linbo's `Subtles` of a named type's view of handles, by `types!()`: each `pub` subtle shown by its label, a node's
+/// by its handle and role, a sub-graph's by its own `Subtles`. Only with `linbo-access`; else nothing (spec §4.3).
+#[cfg(feature = "linbo-access")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __lithia_linbo_subtles {
+    ($this:ty; $($kind:ident $field:ident $label:literal $role:ident;)*) => {
+        impl $crate::__private::linbo::Subtles for $this {
+            fn visit_subtles_at<__V: $crate::__private::linbo::SubtleVisitor>(
+                &self,
+                __lithia_path: &mut ::std::vec::Vec<&'static str>,
+                __lithia_visitor: &mut __V,
+            ) {
+                $(
+                    __lithia_path.push($label);
+                    $crate::__lithia_linbo_subtles!(@$kind &self.$field, __lithia_path, $role, __lithia_visitor);
+                    __lithia_path.pop();
+                )*
+            }
+        }
+    };
+    (@node $value:expr, $path:ident, $role:ident, $visitor:ident) => {
+        $crate::__private::linbo::SubtleHandle::visit_handle(
+            $value,
+            $path,
+            $crate::__private::linbo::SubtleRole::$role,
+            $visitor,
+        )
+    };
+    (@graph $value:expr, $path:ident, $role:ident, $visitor:ident) => {
+        $crate::__private::linbo::Subtles::visit_subtles_at($value, $path, $visitor)
+    };
+}
+
+/// linbo's `Subtles` of a named type's view of handles: nothing, as lithia is built without `linbo-access`.
+#[cfg(not(feature = "linbo-access"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __lithia_linbo_subtles {
+    ($($tokens:tt)*) => {};
+}

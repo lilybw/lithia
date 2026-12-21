@@ -533,12 +533,8 @@ impl self::lithia_types::__lithia_Pos__Size_Inner {
     self::lithia_types::__lithia_Pos__Size_InnerSetter,
     self::lithia_types::__lithia_Pos__Size_InnerSetter__lithia_Nodes, [d]
 }
-impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Size_Inner {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {}
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::__lithia_Pos__Size_Inner;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::__lithia_Pos__Size_InnerAccessor, "pos::size::Inner",
@@ -575,13 +571,8 @@ impl self::lithia_types::__lithia_Pos__Size_InnerAccessor {
 ::lithia::__private::named_view! {
     reads self::lithia_types::__lithia_Pos__Size_InnerAccessor, (), [d]
 }
-impl ::lithia::__private::Subtles
-for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {}
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::__lithia_Pos__Size_InnerAccessor;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::__lithia_Pos__Size_InnerSetter, "pos::size::Inner",
@@ -621,13 +612,8 @@ impl self::lithia_types::__lithia_Pos__Size_InnerSetter {
 ::lithia::__private::named_view! {
     reflow self::lithia_types::__lithia_Pos__Size_InnerSetter
 }
-impl ::lithia::__private::Subtles
-for self::lithia_types::__lithia_Pos__Size_InnerSetter {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {}
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::__lithia_Pos__Size_InnerSetter;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::__lithia_Pos__Size_InnerDto, "pos::size::Inner",
@@ -698,21 +684,8 @@ impl self::lithia_types::__lithia_Pos__Size {
     self::lithia_types::__lithia_Pos__SizeSetter,
     self::lithia_types::__lithia_Pos__SizeSetter__lithia_Nodes, [w, inner]
 }
-impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Size {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {
-        __lithia_path.push("w");
-        ::lithia::__private::SubtleHandle::visit_handle(
-            &self.w,
-            __lithia_path,
-            ::lithia::__private::SubtleRole::Source,
-            __lithia_visitor,
-        );
-        __lithia_path.pop();
-    }
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::__lithia_Pos__Size; node w "w" Source;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::__lithia_Pos__SizeAccessor, "pos::Size",
@@ -757,21 +730,8 @@ impl self::lithia_types::__lithia_Pos__SizeAccessor {
 ::lithia::__private::named_view! {
     reads self::lithia_types::__lithia_Pos__SizeAccessor, (), [w, inner]
 }
-impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__SizeAccessor {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {
-        __lithia_path.push("w");
-        ::lithia::__private::SubtleHandle::visit_handle(
-            &self.w,
-            __lithia_path,
-            ::lithia::__private::SubtleRole::Source,
-            __lithia_visitor,
-        );
-        __lithia_path.pop();
-    }
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::__lithia_Pos__SizeAccessor; node w "w" Source;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::__lithia_Pos__SizeSetter, "pos::Size",
@@ -814,21 +774,8 @@ impl self::lithia_types::__lithia_Pos__SizeSetter {
 ::lithia::__private::named_view! {
     reflow self::lithia_types::__lithia_Pos__SizeSetter
 }
-impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__SizeSetter {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {
-        __lithia_path.push("w");
-        ::lithia::__private::SubtleHandle::visit_handle(
-            &self.w,
-            __lithia_path,
-            ::lithia::__private::SubtleRole::Source,
-            __lithia_visitor,
-        );
-        __lithia_path.pop();
-    }
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::__lithia_Pos__SizeSetter; node w "w" Source;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::__lithia_Pos__SizeDto, "pos::Size",
@@ -895,12 +842,8 @@ impl self::lithia_types::__lithia_Pos__Label {
     self::lithia_types::__lithia_Pos__LabelSetter,
     self::lithia_types::__lithia_Pos__LabelSetter__lithia_Nodes, [upper]
 }
-impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Label {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {}
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::__lithia_Pos__Label;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::__lithia_Pos__LabelAccessor, "pos::Label",
@@ -939,12 +882,8 @@ impl self::lithia_types::__lithia_Pos__LabelAccessor {
 ::lithia::__private::named_view! {
     display self::lithia_types::__lithia_Pos__LabelAccessor, ::lithia::Accessor < Label >
 }
-impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__LabelAccessor {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {}
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::__lithia_Pos__LabelAccessor;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::__lithia_Pos__LabelSetter, "pos::Label",
@@ -974,12 +913,8 @@ impl self::lithia_types::__lithia_Pos__LabelSetter {
     self::lithia_types::__lithia_Pos__LabelSetter__lithia_Nodes, ::lithia::Unsettable <
     Label >, "pos::Label", [upper "upper"]
 }
-impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__LabelSetter {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {}
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::__lithia_Pos__LabelSetter;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::__lithia_Pos__LabelDto, "pos::Label",
@@ -1044,21 +979,8 @@ impl self::lithia_types::Pos {
     self::lithia_types::PosAccessor__lithia_Nodes, self::lithia_types::PosSetter,
     self::lithia_types::PosSetter__lithia_Nodes, [x, y, size, label]
 }
-impl ::lithia::__private::Subtles for self::lithia_types::Pos {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {
-        __lithia_path.push("x");
-        ::lithia::__private::SubtleHandle::visit_handle(
-            &self.x,
-            __lithia_path,
-            ::lithia::__private::SubtleRole::Source,
-            __lithia_visitor,
-        );
-        __lithia_path.pop();
-    }
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::Pos; node x "x" Source;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::PosAccessor, "Pos",
@@ -1100,21 +1022,8 @@ impl self::lithia_types::PosAccessor {
 ::lithia::__private::named_view! {
     reads self::lithia_types::PosAccessor, (), [x, y, size, label]
 }
-impl ::lithia::__private::Subtles for self::lithia_types::PosAccessor {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {
-        __lithia_path.push("x");
-        ::lithia::__private::SubtleHandle::visit_handle(
-            &self.x,
-            __lithia_path,
-            ::lithia::__private::SubtleRole::Source,
-            __lithia_visitor,
-        );
-        __lithia_path.pop();
-    }
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::PosAccessor; node x "x" Source;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::PosSetter, "Pos", ::core::concat!(::core::module_path!(),
@@ -1153,21 +1062,8 @@ impl self::lithia_types::PosSetter {
 ::lithia::__private::named_view! {
     reflow self::lithia_types::PosSetter
 }
-impl ::lithia::__private::Subtles for self::lithia_types::PosSetter {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {
-        __lithia_path.push("x");
-        ::lithia::__private::SubtleHandle::visit_handle(
-            &self.x,
-            __lithia_path,
-            ::lithia::__private::SubtleRole::Source,
-            __lithia_visitor,
-        );
-        __lithia_path.pop();
-    }
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::PosSetter; node x "x" Source;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::PosDto, "Pos", ::core::concat!(::core::module_path!(),
@@ -1233,21 +1129,8 @@ impl self::lithia_types::Till {
     self::lithia_types::TillAccessor__lithia_Nodes, self::lithia_types::TillSetter,
     self::lithia_types::TillSetter__lithia_Nodes, [coins]
 }
-impl ::lithia::__private::Subtles for self::lithia_types::Till {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {
-        __lithia_path.push("coins");
-        ::lithia::__private::SubtleHandle::visit_handle(
-            &self.coins,
-            __lithia_path,
-            ::lithia::__private::SubtleRole::Derived,
-            __lithia_visitor,
-        );
-        __lithia_path.pop();
-    }
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::Till; node coins "coins" Derived;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::TillAccessor, "Till",
@@ -1292,21 +1175,8 @@ impl self::lithia_types::TillAccessor {
 ::lithia::__private::named_view! {
     display self::lithia_types::TillAccessor, ::lithia::Accessor < u64 >
 }
-impl ::lithia::__private::Subtles for self::lithia_types::TillAccessor {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {
-        __lithia_path.push("coins");
-        ::lithia::__private::SubtleHandle::visit_handle(
-            &self.coins,
-            __lithia_path,
-            ::lithia::__private::SubtleRole::Derived,
-            __lithia_visitor,
-        );
-        __lithia_path.pop();
-    }
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::TillAccessor; node coins "coins" Derived;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::TillSetter, "Till",
@@ -1339,21 +1209,8 @@ impl self::lithia_types::TillSetter {
     handles self::lithia_types::TillSetter, self::lithia_types::TillSetter__lithia_Nodes,
     ::lithia::Unsettable < u64 >, "Till", [coins "coins"]
 }
-impl ::lithia::__private::Subtles for self::lithia_types::TillSetter {
-    fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
-        &self,
-        __lithia_path: &mut ::std::vec::Vec<&'static str>,
-        __lithia_visitor: &mut __V,
-    ) {
-        __lithia_path.push("coins");
-        ::lithia::__private::SubtleHandle::visit_handle(
-            &self.coins,
-            __lithia_path,
-            ::lithia::__private::SubtleRole::Derived,
-            __lithia_visitor,
-        );
-        __lithia_path.pop();
-    }
+::lithia::__private::linbo_subtles! {
+    self::lithia_types::TillSetter; node coins "coins" Derived;
 }
 ::lithia::__private::named_view! {
     shared self::lithia_types::TillDto, "Till", ::core::concat!(::core::module_path!(),

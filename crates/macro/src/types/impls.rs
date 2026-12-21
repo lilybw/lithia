@@ -56,8 +56,9 @@ impl Host {
     }
 }
 
-/// The hook a crate of lithia's ecosystem reads a view of handles `this` by: each `pub` subtle shown to a visitor
-/// by its path, role and handle, a nested or named sub-graph's under its field's name (spec §4.3).
+/// The hook linbo reads a view of handles `this` by: each `pub` subtle shown to a visitor by its path, role and
+/// handle, a nested or named sub-graph's under its field's name; lithia's macro writes it only where lithia is built
+/// with `linbo-access` (spec §4.3).
 fn subtles_of(fields: &[Field<'_>], this: &TokenStream, cfgs: &TokenStream) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let visits: Vec<TokenStream> = fields
@@ -65,44 +66,22 @@ fn subtles_of(fields: &[Field<'_>], this: &TokenStream, cfgs: &TokenStream) -> T
         .filter(|field: &&Field<'_>| matches!(field.sub.vis, Visibility::Public(_)))
         .map(|Field { sub, outside, .. }: &Field<'_>| {
             let (name, label): (&Ident, String) = (&sub.name, sub.name.unraw().to_string());
-            let visit: TokenStream = match outside {
+            match outside {
                 Held::Node(role, _) => {
                     let role: TokenStream = match role {
                         Role::Derived => quote!(Derived),
                         Role::Accessor => quote!(Accessor),
                         _ => quote!(Source),
                     };
-                    quote! {
-                        #lithia::__private::SubtleHandle::visit_handle(
-                            &self.#name,
-                            __lithia_path,
-                            #lithia::__private::SubtleRole::#role,
-                            __lithia_visitor,
-                        )
-                    }
+                    quote!(node #name #label #role;)
                 }
-                Held::Nested(_) | Held::Named(_) => quote! {
-                    #lithia::__private::Subtles::visit_subtles_at(&self.#name, __lithia_path, __lithia_visitor)
-                },
-            };
-            quote! {
-                __lithia_path.push(#label);
-                #visit;
-                __lithia_path.pop();
+                Held::Nested(_) | Held::Named(_) => quote!(graph #name #label Source;),
             }
         })
         .collect();
     quote! {
         #cfgs
-        impl #lithia::__private::Subtles for #this {
-            fn visit_subtles_at<__V: #lithia::__private::SubtleVisitor>(
-                &self,
-                __lithia_path: &mut ::std::vec::Vec<&'static str>,
-                __lithia_visitor: &mut __V,
-            ) {
-                #(#visits)*
-            }
-        }
+        #lithia::__private::linbo_subtles! { #this; #(#visits)* }
     }
 }
 
