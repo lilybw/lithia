@@ -102,12 +102,12 @@ fn one_named_let_over_several_calls_names_them_alike() {
     // The branches take one type and nothing of their own; only the later `let` collides, with the first.
     let types: Vec<Position> = file.module_named(&[]).iter().map(|site: &Site| site.position).collect();
     assert_eq!(types, [at[0], at[3]]);
-    let rivals: Vec<(Position, crate::site::Rival)> = file
+    let rivals: Vec<(Position, crate::site::CollidingSite)> = file
         .module_collisions(&[])
         .iter()
         .map(|collision: &crate::site::Collision| (collision.site, collision.rival))
         .collect();
-    assert_eq!(rivals, [(at[7], crate::site::Rival::Site(at[0]))]);
+    assert_eq!(rivals, [(at[7], crate::site::CollidingSite::Site(at[0]))]);
     // A branch's collision is its `let`'s first call's, and so is its type.
     assert_eq!(file.taken(&found[1]), None);
     assert_eq!(file.differs(&found[1]), None);
@@ -261,15 +261,18 @@ fn a_functions_values_that_differ_or_share_a_name_with_a_let_are_refused() {
     );
     assert_eq!(message, Some(expected));
     // A `let` and the function's value that name one type are two sites, the later one's name taken.
-    let rivals: Vec<(Position, crate::site::Rival)> = file
+    let rivals: Vec<(Position, crate::site::CollidingSite)> = file
         .module_collisions(&[])
         .iter()
         .map(|collision: &crate::site::Collision| (collision.site, collision.rival))
         .collect();
-    assert_eq!(rivals, [(at[3], crate::site::Rival::Site(at[2]))]);
+    assert_eq!(rivals, [(at[3], crate::site::CollidingSite::Site(at[2]))]);
     let value: Site = file.locate(at[3].line, at[3].column).expect("a site");
-    let taken: Option<crate::site::Taken> = file.taken(&value);
-    assert_eq!(taken.map(|taken: crate::site::Taken| (taken.by, taken.namer)), Some((Some("Q".to_owned()), "`let`")));
+    let taken: Option<crate::site::TakenName> = file.taken(&value);
+    assert_eq!(
+        taken.map(|taken: crate::site::TakenName| (taken.by, taken.namer)),
+        Some((Some("Q".to_owned()), "`let`"))
+    );
     assert_eq!(file.namer_at(at[3]), "function's return type");
     // A leaf whose value says no type is told to write its handle as the function's return type.
     let leaf: Site = file.locate(at[4].line, at[4].column).expect("a site");

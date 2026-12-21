@@ -12,10 +12,10 @@ impl SubNode {
     /// How many sub-nodes a node may have at most; the indices above them are its state and error stamps.
     pub const VALUES: u8 = 62;
 
-    /// The state a node's children were last told: ready, pending, failed or ghost.
+    /// A node's stabilized state: ready, pending, failed or ghost.
     pub const STATE: SubNode = SubNode(62);
 
-    /// The error a node's children were last told: on failing, on failing anew, on its next success.
+    /// A node's stabilized error: on failing, on failing anew, on its next success.
     pub const ERROR: SubNode = SubNode(63);
 
     /// The sub-node at `index`, which must be below `VALUES`.

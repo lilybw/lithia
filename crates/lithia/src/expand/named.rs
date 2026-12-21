@@ -21,17 +21,17 @@ pub fn read_only_clone<T: Clone>(value: &T) -> T {
 pub enum Untyped {}
 
 /// A function pointer's output, through which stable Rust names `!`, the type of what never completes.
-trait Output {
+trait TypeofNever {
     /// The function's output.
     type Output;
 }
 
-impl<T> Output for fn() -> T {
+impl<T> TypeofNever for fn() -> T {
     type Output = T;
 }
 
 /// `!`, the value of a body that never completes, such as one ending in `loop {}` or `panic!()`.
-type Never = <fn() -> ! as Output>::Output;
+type Never = <fn() -> ! as TypeofNever>::Output;
 
 /// The value a named sub-graph's body ends with where its host-node holds `()`: `()`, or none (spec §4.3).
 #[doc(hidden)]
@@ -40,17 +40,17 @@ type Never = <fn() -> ! as Output>::Output;
     label = "this value is not `()`",
     note = "write the host-node's type after its parameters, as `|n|: u32 (a, b) {{ … }}`, or end the body with `;`"
 )]
-pub trait UnitHost {}
+pub trait HasUnitHost {}
 
 #[diagnostic::do_not_recommend]
-impl UnitHost for () {}
+impl HasUnitHost for () {}
 
 #[diagnostic::do_not_recommend]
-impl UnitHost for Never {}
+impl HasUnitHost for Never {}
 
 /// Checks the value a named sub-graph's body ends with, where its host-node holds `()` (spec §4.3).
 #[doc(hidden)]
-pub fn unit_host<T: UnitHost>(_: T) {}
+pub fn unit_host<T: HasUnitHost>(_: T) {}
 
 /// A named type's view that reads, whose `pub` sub-nodes' values, cloned, fill its values' view; `types!()`
 /// implements it where each value is `Clone`, for `values()` of it and of the types that hold it (spec §4.3).
@@ -89,9 +89,9 @@ pub fn one_batch(f: impl FnOnce()) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::options::{Options, Shape};
+    use crate::api::options::{Options, Policies};
     use crate::api::site::SiteCounter;
-    use crate::expand::options::Implicit;
+    use crate::expand::options::DefaultComparator;
     use crate::{Site, SourceNode};
 
     fn here() -> &'static str {
@@ -104,7 +104,7 @@ mod tests {
     #[test]
     fn one_batch_collects_the_writes_made_outside_a_task_into_one_batch() {
         let n: SourceNode<u32> =
-            crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None);
+            crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
         let pending = || -> Option<usize> {
             context::with_frame(|frame: Option<&Frame>| frame.map(|frame: &Frame| frame.batch_mut().writes.len()))
         };

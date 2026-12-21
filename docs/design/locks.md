@@ -20,8 +20,8 @@ step 1 states the same order in prose; this table is the one to check a change a
    `NodeId` inside its own: a creation takes each parent's and its creator's (step 7), and a run start
    takes its creator's (spec §7.2, Creator order). Parents and creators have smaller ids (spec §5.1), so every
    nested pair runs from a larger id to a smaller one.
-4. Everything else is a leaf: nothing is locked inside it. The told lock and a parent list take only the error's
-   lock inside them, itself a leaf.
+4. Everything else is a leaf: nothing is locked inside it. The stabilization lock and a parent list take only the
+   error's lock inside them, itself a leaf.
 
 No user code runs under a scheduling lock or a leaf. An `update`, `modify` or `equals` closure runs under its
 node's write lock, inside a closure guard that refuses writes; a read closure runs under the value cell's read
@@ -32,20 +32,20 @@ side. What any of them lets go of drops once the lock is released (spec §10.3).
 | Lock | Guards | Taken under | Takes inside | Leaf |
 | --- | --- | --- | --- | --- |
 | Lease (`capture::Lease`) | the handles a `move` body took over, and whether the lease ended | nothing | scheduling locks, one at a time, while the anchors it ends settle | no |
-| Write lock (`Header::write`) | the order of commits to one node: a write, a publish, a ghost mark; a panicking run's failure and an async source's run start against its writes | a lease's lock, or nothing | the code lock (a source write's comparator), the value cell, the stream sender, an output's cell; the node's own scheduling lock (a panicking run's failure, an async source's run start); settling's scheduling locks inside a closure | no |
+| Write lock (`Header::write`) | the order of commits to one node: a write, a publish, a ghost mark; a panicking run's failure and an async source's run start against its writes | a lease's lock, or nothing | the body and comparator lock (a source write's comparator), the value cell, the stream sender, an output's cell; the node's own scheduling lock (a panicking run's failure, an async source's run start); settling's scheduling locks inside a closure | no |
 | Scheduling lock (`Header::sched`) | entries, run slot and served epochs, last run's stamp, subscribers, generation and holdover, waves | a write lock, a lease's lock, or a larger node's scheduling lock (creation, run start) | a smaller node's scheduling lock (creation, run start), and the leaves below marked so | no |
-| Told lock (`Slots::told`) | what the children were last told: the state's kind and the error | a scheduling lock, or nothing | the error's lock | no |
-| Code lock (`Node::code`) | a node's body and comparator, which disposal and a keyed refresh replace | nothing, or a write lock (a source write reads the comparator) | nothing; a run start copies both and lets go | yes |
+| Stabilization lock (`Slots::stabilized`) | the stabilized state's kind and the stabilized error (flicker suppression) | a scheduling lock, or nothing | the error's lock | no |
+| Body and comparator lock (`Node::code`, a `BodyAndComparator`) | a node's body and comparator, which disposal and a keyed refresh replace | nothing, or a write lock (a source write reads the comparator) | nothing; a run start copies both and lets go | yes |
 | Value cell (`ArcCell`, or a `WordCell`'s sequence count) | a node's or an output's value and the stamp it takes | a write lock, or nothing (a read) | nothing: held for a clone, a swap or a store of at most 1 KiB, and the stamp after it | yes |
-| Error (`Header::error`) | a node's error and the phase bit that says it holds one | the told lock, a child's parent list, a scheduling lock, or nothing | nothing | yes |
+| Error (`Header::error`) | a node's error and the phase bit that says it holds one | the stabilization lock, a child's parent list, a scheduling lock, or nothing | nothing | yes |
 | Parent list (`Header::parents`) | the strong references to a node's parents, taken at teardown | its node's scheduling lock (deciding whether parents fail it or changed since its last run), or nothing | each parent's error | no |
 | Stream sender (`Header::changes`, an output's `changes`) | the channel a node's or an output's value streams watch | a write lock, or nothing | nothing | yes |
-| State and error watchers (`Slots::watchers`) | the channel the state and error streams watch | a scheduling lock (a tell's wake), or nothing | nothing | yes |
-| Support's self-reference (`Lifetime::support`) | the reference support holds to a node it keeps alive | a scheduling lock (settling), or nothing (creation) | nothing | yes |
-| Trial (`Lifetime::trial`) | the trial that claimed the node | a scheduling lock | nothing | yes |
-| Held by (`Lifetime::held_by`) | the creator that holds a created node | the creator's scheduling lock, or nothing | nothing | yes |
-| Writers (`Lifetime::writers`) | the writers that may write a node | the writer's scheduling lock, or nothing | nothing | yes |
-| A node's lease (`Lifetime::lease`) | the lease of an async source block's running block | nothing | nothing | yes |
+| State and error watchers (`Slots::watchers`) | the channel the state and error streams watch | a scheduling lock (a stabilization's wake), or nothing | nothing | yes |
+| Support's self-reference (`Sustainers::support`) | the reference support holds to a node it keeps alive | a scheduling lock (settling), or nothing (creation) | nothing | yes |
+| Trial (`Sustainers::trial`) | the trial that claimed the node | a scheduling lock | nothing | yes |
+| Held by (`Sustainers::held_by`) | the creator that holds a created node | the creator's scheduling lock, or nothing | nothing | yes |
+| Writers (`Sustainers::writers`) | the writers that may write a node | the writer's scheduling lock, or nothing | nothing | yes |
+| A node's lease (`Sustainers::lease`) | the lease of an async source block's running block | nothing | nothing | yes |
 | Kept inputs (`KeyedState::inputs`) | what a keyed node's body last captured | nothing | nothing | yes |
 | Handed (`Trial::handed`) | the roots a later trial handed to an older one | nothing | nothing | yes |
 | Epoch's writes (`Epoch::writes`) | the writers and nodes an epoch's batches wrote | nothing | nothing | yes |

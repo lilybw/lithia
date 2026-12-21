@@ -11,7 +11,7 @@ pub(crate) mod reference;
 use std::fmt;
 
 use crate::api::handle::changes::Changes;
-use crate::api::handle::node_of::{HasNode, Leaf, LeafKind, NodeOf};
+use crate::api::handle::node_of::{NodeOf, PlainHostHandle, PlainNode, TraceableOrigin};
 use crate::api::handle::readers::{ErrorReader, StateReader};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
@@ -125,10 +125,10 @@ pub trait Identified: sealed::Sealed {
 }
 
 /// A readable node's state, error and site, for code generic over handles; implemented by every `Readable`, a
-/// reader included ([spec §3.4]). `fn failed(n: &impl Observable) -> bool { n.state().get() == State::Failed }`
+/// reader included ([spec §3.4]). `fn failed(n: &impl Metadata) -> bool { n.state().get() == State::Failed }`
 ///
 /// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error
-pub trait Observable: Readable {
+pub trait Metadata: Readable {
     /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     fn state(&self) -> StateReader;
@@ -140,7 +140,7 @@ pub trait Observable: Readable {
     fn site(&self) -> &'static Site;
 }
 
-impl<T: Readable + ?Sized> Observable for T {
+impl<T: Readable + ?Sized> Metadata for T {
     fn state(&self) -> StateReader {
         StateReader::of(self.__lithia_node())
     }
@@ -239,14 +239,15 @@ macro_rules! readable {
 
         impl<K: NodeValue> Clone for $ty<K> {
             fn clone(&self) -> Self {
-                let internal: HandleCount = HandleCount::new(new_ref(self.place(), <$ty<K> as LeafKind>::WRITES));
-                $ty { node: NodeOf { inner: Leaf::new(self.place().clone(), internal) } }
+                let internal: HandleCount =
+                    HandleCount::new(new_ref(self.place(), <$ty<K> as PlainHostHandle>::WRITES));
+                $ty { node: NodeOf { inner: PlainNode::new(self.place().clone(), internal) } }
             }
         }
 
         impl<K: NodeValue> Drop for $ty<K> {
             fn drop(&mut self) {
-                drop_ref(self.place(), self.count(), Leaf::<$ty<K>>::anchoring(self.place()));
+                drop_ref(self.place(), self.count(), PlainNode::<$ty<K>>::anchoring(self.place()));
             }
         }
 
@@ -254,10 +255,10 @@ macro_rules! readable {
             /// A new outside handle; anchors the node unless it is an `Accessor` to a plain source node.
             #[allow(dead_code)]
             pub(crate) fn outside(node: &Place<K>) -> Self {
-                if Leaf::<$ty<K>>::anchoring(node) {
+                if PlainNode::<$ty<K>>::anchoring(node) {
                     crate::engine::lifetime::support::rise::add_anchors(node.header(), 1, || node.erased());
                 }
-                $ty { node: NodeOf { inner: Leaf::new(node.clone(), HandleCount::new(false)) } }
+                $ty { node: NodeOf { inner: PlainNode::new(node.clone(), HandleCount::new(false)) } }
             }
 
             /// Clones the handle for a body, recorded as a capture its body only reads.
@@ -287,7 +288,7 @@ macro_rules! readable {
             /// Records this handle's node as one a body reaching it by a field path may write.
             #[doc(hidden)]
             pub fn __lithia_field(&self) {
-                record_field(self.place(), <$ty<K> as LeafKind>::WRITES);
+                record_field(self.place(), <$ty<K> as PlainHostHandle>::WRITES);
             }
         }
 
@@ -348,11 +349,11 @@ pub struct Setter<K: NodeValue> {
 
 macro_rules! leaf_handle {
     ($($ty:ident: $writes:expr),+) => {$(
-        impl<K: NodeValue> HasNode for $ty<K> {
-            type Inner = Leaf<$ty<K>>;
+        impl<K: NodeValue> TraceableOrigin for $ty<K> {
+            type Inner = PlainNode<$ty<K>>;
         }
 
-        impl<K: NodeValue> LeafKind for $ty<K> {
+        impl<K: NodeValue> PlainHostHandle for $ty<K> {
             type Value = K;
             const WRITES: bool = $writes;
         }
@@ -377,7 +378,7 @@ macro_rules! leaf_handle {
             }
         }
 
-        /// A probe compares by `id()`, so two outputs of one host-node are two inputs
+        /// A change detector compares by `id()`, so two outputs of one host-node are two inputs
         /// ([spec §4.7](https://lilybw.com/lithia/spec/#47-keyed-creation)).
         impl<K: NodeValue> Identified for $ty<K> {
             fn __lithia_node_id(&self) -> NodeId {

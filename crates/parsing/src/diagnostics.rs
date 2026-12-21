@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::site::{Declaration, Mismatch, Missing, Named, Position, Rival, Taken};
+use crate::site::{CollidingSite, Declaration, Mismatch, Missing, Named, Position, TakenName};
 
 /// A place in a file as every message shows it, `file:line:column`, which editors follow; `line:column` where the
 /// file is not known ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
@@ -164,7 +164,7 @@ pub fn path_twice(speaker: Speaker<'_>, path: &str, earlier: &str) -> String {
 /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 /// [§4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
 pub fn declared_here(named: &Named, speaker: Speaker<'_>) -> Option<String> {
-    let taken: &Taken = named.taken.as_ref().filter(|taken: &&Taken| taken.name == named.name)?;
+    let taken: &TakenName = named.taken.as_ref().filter(|taken: &&TakenName| taken.name == named.name)?;
     let name: &str = &named.name;
     let naming: String = named.naming(&speaker.subject());
     // Without `types!()` in the module, the fix adds it too.
@@ -175,14 +175,14 @@ pub fn declared_here(named: &Named, speaker: Speaker<'_>) -> Option<String> {
         }
     };
     match (&taken.declaration, taken.rival) {
-        (Some(Declaration::Alias(target)), Rival::Item(at)) => Some(format!(
+        (Some(Declaration::Alias(target)), CollidingSite::Item(at)) => Some(format!(
             "`{name}` is this module's own type alias of `{target}`, at {}, and {naming} names it: lithia defines \
              the types of nodes itself, so write the handle in place of `{name}`, as {}, or remove the alias{}",
             place(&named.file, at),
             named.in_place(target),
             defines(&format!("`{name}`"))
         )),
-        (Some(Declaration::Import(path)), Rival::Import(at)) => {
+        (Some(Declaration::Import(path)), CollidingSite::Import(at)) => {
             // A leaf's handle can stand in its place; a sub-graph's type is built only where its `node!` names it.
             let (why, fix): (&str, String) = match &named.handle {
                 Some(handle) => (

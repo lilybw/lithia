@@ -24,7 +24,7 @@ use super::options::Chains;
 use super::reads::DerefReads;
 use super::target::{Target, unit_tail};
 use super::yields::{LowerYield, typed_future};
-use crate::captures::{Class, RewriteSelf};
+use crate::captures::{CaptureClass, RewriteSelf};
 
 /// The handle a dependency path names, as the body would write it, and the span an error about it points at: `b.c`,
 /// or `b.node.state()` and `b.c.node.error()`, a reader (spec §3.4, §3.7 rule 7).
@@ -126,8 +126,8 @@ struct Body {
     moved: bool,
     never: HashSet<String>,
     captured: Vec<Ident>,
-    classes: Vec<Class>,
-    self_class: Option<Class>,
+    classes: Vec<CaptureClass>,
+    self_class: Option<CaptureClass>,
 }
 
 /// Rewrites a closure's body for its node: `host` its own type, `outputs` those it emits to (spec §3.1, §3.7, §16).
@@ -203,7 +203,7 @@ pub(super) fn expand_derived(
         .captured
         .iter()
         .zip(&body.classes)
-        .map(|(ident, class): (&Ident, &Class)| {
+        .map(|(ident, class): (&Ident, &CaptureClass)| {
             let dependency: bool = deps.params.iter().any(|param: &Ident| param == ident);
             capture_take(ident, class, body.moved, dependency)
         })

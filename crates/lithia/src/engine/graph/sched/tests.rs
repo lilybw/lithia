@@ -12,7 +12,7 @@ use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{EpochId, NodeId, RunId, Stamp};
 use crate::engine::graph::node::{Children, NodeRef, WeakNodeRef};
-use crate::engine::graph::sched::entries::{Due, Entries, Entry};
+use crate::engine::graph::sched::entries::{Entries, Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList, merge_served};
 use crate::engine::graph::sched::subscribers::{Subscriber, Subscribers};
 use crate::engine::graph::sched::waves::Wave;
@@ -162,9 +162,9 @@ static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), her
 
 /// A source node, which needs no runtime.
 fn source() -> crate::api::handle::SourceNode<u32> {
-    use crate::api::options::{Options, Shape};
-    use crate::expand::options::Implicit;
-    crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None)
+    use crate::api::options::{Options, Policies};
+    use crate::expand::options::DefaultComparator;
+    crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn list(records: Vec<Served>) -> ServedList {
 }
 
 /// An entry for a new epoch of `scope`, due as `due`.
-fn entry(scope: &Arc<Scope>, due: Due, framed: bool) -> (Arc<Epoch>, Entry) {
+fn entry(scope: &Arc<Scope>, due: RunReason, framed: bool) -> (Arc<Epoch>, Entry) {
     let epoch: Arc<Epoch> = Epoch::root(scope);
     let mut entry: Entry = Entry::new(epoch.clone());
     entry.due = due;
@@ -247,14 +247,14 @@ fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
         setup(&mut sched);
         sched
     };
-    let put = |sched: &mut Sched, due: Due| {
+    let put = |sched: &mut Sched, due: RunReason| {
         let (epoch, entry): (Arc<Epoch>, Entry) = entry(&scope, due, true);
         sched.entries.get_or_insert_with(epoch.id, || entry);
     };
     assert!(!sched(&|_: &mut Sched| {}).decides(header), "nothing in flight");
-    assert!(sched(&|s: &mut Sched| put(s, Due::FIRST)).decides(header), "an entry not decided");
-    assert!(sched(&|s: &mut Sched| put(s, Due::RUNNABLE)).decides(header), "a run to start for a ready entry");
-    let mut running: Sched = sched(&|s: &mut Sched| put(s, Due::RUNNABLE));
+    assert!(sched(&|s: &mut Sched| put(s, RunReason::FIRST)).decides(header), "an entry not decided");
+    assert!(sched(&|s: &mut Sched| put(s, RunReason::RUNNABLE)).decides(header), "a run to start for a ready entry");
+    let mut running: Sched = sched(&|s: &mut Sched| put(s, RunReason::RUNNABLE));
     running.run = Some(slot(ServedList::new(), false));
     assert!(!running.decides(header), "a run in flight takes the ready entry");
     running.run = Some(slot(ServedList::new(), true));
@@ -373,7 +373,7 @@ fn children_reading_a_change_are_those_that_read_a_sub_node_it_changed() {
 fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
     let scope: Arc<Scope> = Scope::new();
     let epoch: Arc<Epoch> = Epoch::root(&scope);
-    let (ep, entry): (Arc<Epoch>, Entry) = entry(&scope, Due::empty(), true);
+    let (ep, entry): (Arc<Epoch>, Entry) = entry(&scope, RunReason::empty(), true);
     type Setup = fn(&mut Sched, &Arc<Epoch>);
     let cases: [(&str, Setup, bool, bool); 8] = [
         ("idle", |_: &mut Sched, _: &Arc<Epoch>| {}, false, false),
@@ -409,21 +409,21 @@ fn opening_an_entry_frames_it_and_decides_an_upgraded_one_again() {
     let scope: Arc<Scope> = Scope::new();
     let mut sched: Sched = Sched::new(false);
     // An entry an uncounted release opened and a run decided: framing it takes its ready mark back.
-    let (unframed, entry_unframed): (Arc<Epoch>, Entry) = entry(&scope, Due::RUNNABLE, false);
+    let (unframed, entry_unframed): (Arc<Epoch>, Entry) = entry(&scope, RunReason::RUNNABLE, false);
     sched.entries.get_or_insert_with(unframed.id, || entry_unframed);
     let (opened_entry, children): (&mut Entry, Option<Children>) = sched.open_entry(&unframed);
-    assert!(opened_entry.framed && !opened_entry.due.contains(Due::RUNNABLE));
+    assert!(opened_entry.framed && !opened_entry.due.contains(RunReason::RUNNABLE));
     assert!(children.is_some(), "its children were not counted");
     // An entry already framed keeps what it was decided.
-    let (framed, entry_framed): (Arc<Epoch>, Entry) = entry(&scope, Due::RUNNABLE, true);
+    let (framed, entry_framed): (Arc<Epoch>, Entry) = entry(&scope, RunReason::RUNNABLE, true);
     sched.entries.get_or_insert_with(framed.id, || entry_framed);
     let (kept, children): (&mut Entry, Option<Children>) = sched.open_entry(&framed);
-    assert!(kept.framed && kept.due.contains(Due::RUNNABLE));
+    assert!(kept.framed && kept.due.contains(RunReason::RUNNABLE));
     assert!(children.is_none());
     // A new entry is opened framed, counted for its children, with no ready mark.
     let fresh: Arc<Epoch> = Epoch::root(&scope);
     let (opened, children): (&mut Entry, Option<Children>) = sched.open_entry(&fresh);
-    assert!(opened.framed && !opened.due.contains(Due::RUNNABLE));
+    assert!(opened.framed && !opened.due.contains(RunReason::RUNNABLE));
     assert!(children.is_some());
     // A run owing the epoch that counted its children leaves none to count.
     let counted: Arc<Epoch> = Epoch::root(&scope);
@@ -438,16 +438,16 @@ fn opening_an_entry_frames_it_and_decides_an_upgraded_one_again() {
 fn entries_are_found_changed_and_removed_by_their_epoch() {
     let scope: Arc<Scope> = Scope::new();
     let mut entries: Entries = Entries::default();
-    let (a, entry_a): (Arc<Epoch>, Entry) = entry(&scope, Due::FIRST, true);
-    let (b, entry_b): (Arc<Epoch>, Entry) = entry(&scope, Due::REFLOW, true);
+    let (a, entry_a): (Arc<Epoch>, Entry) = entry(&scope, RunReason::FIRST, true);
+    let (b, entry_b): (Arc<Epoch>, Entry) = entry(&scope, RunReason::REFLOW, true);
     let c: Arc<Epoch> = Epoch::root(&scope);
     entries.get_or_insert_with(b.id, || entry_b);
     entries.get_or_insert_with(a.id, || entry_a);
     assert!(entries.contains_key(&a.id) && entries.contains_key(&b.id) && !entries.contains_key(&c.id));
-    assert!(entries.get(&a.id).is_some_and(|found: &Entry| found.due == Due::FIRST));
+    assert!(entries.get(&a.id).is_some_and(|found: &Entry| found.due == RunReason::FIRST));
     assert!(entries.get(&c.id).is_none());
-    entries.get_mut(&b.id).expect("an entry").due = Due::FORCE;
-    assert!(entries.get(&b.id).is_some_and(|found: &Entry| found.due == Due::FORCE));
+    entries.get_mut(&b.id).expect("an entry").due = RunReason::FORCE;
+    assert!(entries.get(&b.id).is_some_and(|found: &Entry| found.due == RunReason::FORCE));
     assert!(entries.get_mut(&c.id).is_none());
     assert_eq!(entries.keys().copied().collect::<Vec<EpochId>>(), vec![a.id, b.id], "in epoch order");
     assert!(entries.remove(&a.id).is_some() && entries.remove(&a.id).is_none());
@@ -458,10 +458,10 @@ fn entries_are_found_changed_and_removed_by_their_epoch() {
 fn an_entry_is_ready_when_runnable_and_waiting_on_no_parent() {
     let scope: Arc<Scope> = Scope::new();
     for (due, waits, ready) in [
-        (Due::RUNNABLE, false, true),
-        (Due::RUNNABLE, true, false),
-        (Due::FIRST, false, false),
-        (Due::empty(), true, false),
+        (RunReason::RUNNABLE, false, true),
+        (RunReason::RUNNABLE, true, false),
+        (RunReason::FIRST, false, false),
+        (RunReason::empty(), true, false),
     ] {
         let (_, mut entry): (Arc<Epoch>, Entry) = entry(&scope, due, true);
         if waits {
@@ -476,16 +476,16 @@ fn an_entry_due_only_for_a_reflow_has_no_newer_change() {
     let scope: Arc<Scope> = Scope::new();
     let (older, newer): (Stamp, Stamp) = (crate::engine::graph::ids::stamp(), crate::engine::graph::ids::stamp());
     assert!(older < newer);
-    let cases: [(Due, Stamp, Stamp, bool); 9] = [
-        (Due::REFLOW, older, older, true),
-        (Due::REFLOW, older, newer, true),
-        (Due::REFLOW, newer, older, false),
-        (Due::REFLOW | Due::RUNNABLE | Due::CUT, older, newer, true),
-        (Due::REFLOW | Due::FIRST, older, newer, false),
-        (Due::REFLOW | Due::FORCE, older, newer, false),
-        (Due::FIRST | Due::FORCE, older, newer, false),
-        (Due::RUNNABLE, older, newer, false),
-        (Due::empty(), older, newer, false),
+    let cases: [(RunReason, Stamp, Stamp, bool); 9] = [
+        (RunReason::REFLOW, older, older, true),
+        (RunReason::REFLOW, older, newer, true),
+        (RunReason::REFLOW, newer, older, false),
+        (RunReason::REFLOW | RunReason::RUNNABLE | RunReason::CUT, older, newer, true),
+        (RunReason::REFLOW | RunReason::FIRST, older, newer, false),
+        (RunReason::REFLOW | RunReason::FORCE, older, newer, false),
+        (RunReason::FIRST | RunReason::FORCE, older, newer, false),
+        (RunReason::RUNNABLE, older, newer, false),
+        (RunReason::empty(), older, newer, false),
     ];
     // Whether a change at `newest` is newer than what the run that started at `ran_at` saw.
     for (due, newest, ran_at, only) in cases {
@@ -556,7 +556,7 @@ fn entries_know_whether_they_are_empty_and_list_what_they_hold() {
     let scope: Arc<Scope> = Scope::new();
     let mut entries: Entries = Entries::default();
     assert!(entries.is_empty() && entries.iter().next().is_none() && entries.keys().next().is_none());
-    let made: Vec<(Arc<Epoch>, Entry)> = (0..3).map(|_: usize| entry(&scope, Due::FIRST, true)).collect();
+    let made: Vec<(Arc<Epoch>, Entry)> = (0..3).map(|_: usize| entry(&scope, RunReason::FIRST, true)).collect();
     let epochs: Vec<EpochId> = made.iter().map(|(epoch, _): &(Arc<Epoch>, Entry)| epoch.id).collect();
     for (epoch, entry) in made {
         entries.get_or_insert_with(epoch.id, || entry);
@@ -579,11 +579,11 @@ fn a_run_is_owed_while_none_is_in_flight_and_an_entry_is_ready() {
     let scope: Arc<Scope> = Scope::new();
     let mut sched: Sched = Sched::new(false);
     assert!(!sched.owes_a_run(), "no entry");
-    let (waiting, mut entry_waiting): (Arc<Epoch>, Entry) = entry(&scope, Due::RUNNABLE, true);
+    let (waiting, mut entry_waiting): (Arc<Epoch>, Entry) = entry(&scope, RunReason::RUNNABLE, true);
     entry_waiting.waiting.add(0);
     sched.entries.get_or_insert_with(waiting.id, || entry_waiting);
     assert!(!sched.owes_a_run(), "an entry waiting on a parent");
-    let (ready, entry_ready): (Arc<Epoch>, Entry) = entry(&scope, Due::RUNNABLE, true);
+    let (ready, entry_ready): (Arc<Epoch>, Entry) = entry(&scope, RunReason::RUNNABLE, true);
     sched.entries.get_or_insert_with(ready.id, || entry_ready);
     assert!(sched.owes_a_run());
     sched.run = Some(slot(ServedList::new(), false));

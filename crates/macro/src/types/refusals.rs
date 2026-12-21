@@ -10,10 +10,10 @@ use syn::{Ident, Visibility};
 
 use lithia_ecosystem::ViewKind;
 use lithia_parsing::diagnostics::{self, Speaker};
-use lithia_parsing::layout::{Layout, Sub};
+use lithia_parsing::layout::{Layout, SubNodeSpec};
 use lithia_parsing::names::{VIEWS, module_name, nested_name, trait_name, view_name};
 use lithia_parsing::site::{
-    Collision, Declaration, FileSites, Local, LocalKind, Named, Naming, Position, Rival, Site, built_together,
+    CollidingSite, Collision, Declaration, FileSites, Local, LocalKind, Named, Naming, Position, Site, built_together,
 };
 
 use super::Defined;
@@ -29,10 +29,10 @@ pub(super) fn collision_refusal(collision: &Collision, owner: &FileSites) -> Str
     let by = |position: Position| -> &str { owner.named_at(position).unwrap_or(name) };
     let alike = |position: Position| -> bool { owner.named_at(position) == Some(name.as_str()) };
     match rival {
-        Rival::Site(earlier) if alike(*earlier) && alike(*site) => {
+        CollidingSite::Site(earlier) if alike(*earlier) && alike(*site) => {
             diagnostics::named_twice(speaker, name, &owner.place(*earlier))
         }
-        Rival::Site(earlier) => diagnostics::generated_twice(
+        CollidingSite::Site(earlier) => diagnostics::generated_twice(
             speaker,
             name,
             owner.namer_at(*site),
@@ -41,14 +41,14 @@ pub(super) fn collision_refusal(collision: &Collision, owner: &FileSites) -> Str
             owner.namer_at(*earlier),
             by(*earlier),
         ),
-        Rival::Item(item) | Rival::Import(item) => {
+        CollidingSite::Item(item) | CollidingSite::Import(item) => {
             // The module's own alias or import of the site's name says what it is and how to mend it (spec §4.6).
             let named: Option<Named> =
                 owner.locate(site.line, site.column).ok().and_then(|found: Site| Naming::of(owner, &found).named);
             if let Some(message) = named.as_ref().and_then(|named: &Named| diagnostics::declared_here(named, speaker)) {
                 return message;
             }
-            let verb: &str = if matches!(rival, Rival::Item(_)) { "declares" } else { "imports" };
+            let verb: &str = if matches!(rival, CollidingSite::Item(_)) { "declares" } else { "imports" };
             let declaration: Option<Declaration> = owner.declaration_at(*item);
             diagnostics::generated_beside(
                 speaker,
@@ -60,7 +60,7 @@ pub(super) fn collision_refusal(collision: &Collision, owner: &FileSites) -> Str
                 &owner.place(*item),
             )
         }
-        Rival::Path(earlier) => diagnostics::path_twice(speaker, name, &owner.place(*earlier)),
+        CollidingSite::Path(earlier) => diagnostics::path_twice(speaker, name, &owner.place(*earlier)),
     }
 }
 
@@ -197,7 +197,7 @@ pub(super) fn view_refusals(layout: &Layout, path: &str, name: &str, place: &str
     let shown: String = trait_name(path);
     // Each `pub` sub-node's associated type, and whether it is a nested sub-graph's, whose type is that name too.
     let mut taken: Vec<(String, Ident, bool)> = Vec::new();
-    for sub in layout.subs.iter().filter(|sub: &&Sub| matches!(sub.vis, Visibility::Public(_))) {
+    for sub in layout.subs.iter().filter(|sub: &&SubNodeSpec| matches!(sub.vis, Visibility::Public(_))) {
         let field: Ident = sub.name.unraw();
         match nested_name(&sub.name) {
             Ok(assoc) => taken.push((assoc.to_string(), field, sub.nested.is_some())),

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::api::handle::SourceNode;
-use crate::api::options::{Options, Shape};
+use crate::api::options::{Options, Policies};
 use crate::api::site::SiteCounter;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
@@ -26,7 +26,7 @@ use crate::engine::lifetime::support::rise::{
 };
 use crate::engine::lifetime::support::trial::{Claim, Member, Trial, claim, keep_reached, needs_trial, trials};
 use crate::engine::lifetime::support::{OWED_FALL, OWED_SETTLE, RISING};
-use crate::expand::options::Implicit;
+use crate::expand::options::DefaultComparator;
 
 fn here() -> &'static str {
     "tests"
@@ -38,7 +38,7 @@ static SITE: crate::Site =
 
 /// A source node, which needs no runtime, anchored by its handle.
 fn source() -> SourceNode<u32> {
-    crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None)
+    crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
 }
 
 /// A node's counts and marks as creation left them, to put back before its handle drops.
@@ -270,7 +270,7 @@ fn a_memo_nothing_reads_is_found_only_if_support_alone_keeps_it() {
     unmemo(&n, &before);
 
     let unit: SourceNode<()> =
-        crate::expand::create::source(&SITE, (), Options::new(Shape::new()), |_: Implicit<()>| None);
+        crate::expand::create::source(&SITE, (), Options::new(Policies::new()), |_: DefaultComparator<()>| None);
     let u: NodeRef = unit.node.erased();
     let before_unit: Counts = memo(&u);
     assert!(unread(u.header()).is_none(), "a unit node has no value to read");

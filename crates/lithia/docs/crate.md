@@ -40,7 +40,7 @@ use lithia from inside any tokio runtime.
 - [`Accessor`] is a read-only view of a node and [`Setter`] a write-only view of a source node, made by
   `accessor()` and `setter()`. A named sub-graph has views of its own, `PosAccessor` and `PosSetter`.
 - [`Readable`], [`Writable`], [`Reflow`] and [`Dispose`] are the sealed traits that say what a handle may
-  do, and [`Identified`] and [`Observable`] those that reach its node's identity, state, error and site;
+  do, and [`Identified`] and [`Metadata`] those that reach its node's identity, state, error and site;
   generic code takes them, as in `fn show(n: &impl Readable<Value = u32>)`.
 - `get()` gives a [`Ref`], which shares the value without copying it, so values need no `Clone`.
 - Each handle's `node` field is the node itself: its [`State`], its [`Failure`], its [`Site`], its

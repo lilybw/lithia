@@ -68,7 +68,7 @@ macro_rules! __lithia_named_view {
         impl $crate::__private::Sealed for $this {}
 
         #[diagnostic::do_not_recommend]
-        impl $crate::__private::OwnedHandle for $this {
+        impl $crate::__private::HasHandle for $this {
             type Handle = Self;
 
             fn __lithia_owned(self) -> Self {
@@ -76,7 +76,7 @@ macro_rules! __lithia_named_view {
             }
         }
 
-        impl $crate::__private::HasNode for $this {
+        impl $crate::__private::TraceableOrigin for $this {
             type Inner = $handle;
         }
 

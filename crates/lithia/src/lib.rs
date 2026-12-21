@@ -22,7 +22,7 @@ pub use api::handle::node_of::NodeOf;
 pub use api::handle::readers::{ErrorReader, StateReader};
 pub use api::handle::reference::Ref;
 pub use api::handle::{
-    Accessor, DerivedNode, Dispose, Identified, Observable, Readable, Reflow, Setter, SourceNode, Writable,
+    Accessor, DerivedNode, Dispose, Identified, Metadata, Readable, Reflow, Setter, SourceNode, Writable,
 };
 pub use api::site::Site;
 pub use api::state::{DisposedError, Failure, SetError, State};
@@ -47,12 +47,12 @@ pub mod options {
 }
 
 /// What a handle's `node` is and gives: the node, its readers, its site, its stream and the traits that reach them.
-/// `fn report(n: &impl lithia::node::Observable) { eprintln!("{:?} at {}", n.state().get(), n.site()); }`
+/// `fn report(n: &impl lithia::node::Metadata) { eprintln!("{:?} at {}", n.state().get(), n.site()); }`
 pub mod node {
     pub use crate::api::handle::changes::Changes;
     pub use crate::api::handle::node_of::NodeOf;
     pub use crate::api::handle::readers::{ErrorReader, StateReader};
-    pub use crate::api::handle::{Identified, Observable};
+    pub use crate::api::handle::{Identified, Metadata};
     pub use crate::api::site::Site;
 }
 
@@ -69,7 +69,7 @@ pub mod graph {
 /// [spec §3.3]: https://lilybw.com/lithia/spec/#33-nodes-and-views
 /// [§11.1]: https://lilybw.com/lithia/spec/#111-type-bounds
 pub mod traits {
-    pub use crate::api::handle::{Dispose, Identified, Observable, Readable, Reflow, Writable};
+    pub use crate::api::handle::{Dispose, Identified, Metadata, Readable, Reflow, Writable};
     pub use crate::api::value::NodeValue;
 }
 
@@ -93,7 +93,7 @@ pub mod task {
 pub mod prelude {
     pub use crate::api::handle::reference::Ref;
     pub use crate::api::handle::{
-        Accessor, DerivedNode, Dispose, Identified, Observable, Readable, Reflow, Setter, SourceNode, Writable,
+        Accessor, DerivedNode, Dispose, Identified, Metadata, Readable, Reflow, Setter, SourceNode, Writable,
     };
     pub use crate::api::state::State;
     pub use lithia_macro::{node, types};

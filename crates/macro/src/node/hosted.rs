@@ -289,7 +289,7 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
             let implicit: TokenStream = if output.equals.is_some() || output.no_equals {
                 quote!(#lithia::__private::no_implicit)
             } else {
-                quote!(|__lithia_p: #lithia::__private::Implicit<_>| {
+                quote!(|__lithia_p: #lithia::__private::DefaultComparator<_>| {
                     #[allow(unused_imports)]
                     use #lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
                     (&&__lithia_p).__lithia_implicit()
@@ -300,7 +300,7 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
                     #token,
                     #init,
                     #never_pending,
-                    #lithia::__private::Options::new(#lithia::__private::Shape::new()) #equals,
+                    #lithia::__private::Options::new(#lithia::__private::Policies::new()) #equals,
                     #implicit,
                 )
             }

@@ -270,13 +270,14 @@ impl ModelScope {
     }
 }
 
-/// A node's told protocol, for models of tells racing its phase's changes and its readers (spec §7.6, §11.4 step 1).
-pub struct ToldModel(NodeRef);
+/// A node's flicker suppression, for models of stabilizations racing its phase's changes and its readers (spec §7.6,
+/// §11.4 step 1).
+pub struct FlickerModel(NodeRef);
 
-impl ToldModel {
+impl FlickerModel {
     /// The protocol of `node`, a node no run or write changes meanwhile.
-    pub fn of<N: Readable>(node: &N) -> ToldModel {
-        ToldModel(node.__lithia_node().0)
+    pub fn of<N: Readable>(node: &N) -> FlickerModel {
+        FlickerModel(node.__lithia_node().0)
     }
 
     /// Fails the node with a new failure, as a panicking run does.
@@ -296,30 +297,30 @@ impl ToldModel {
         self.0.header().begin_run();
     }
 
-    /// Shows a suspended run's `Pending`, if it is still pending.
+    /// Lets a suspended run's `Pending` be stabilized, if it is still pending.
     pub fn show_pending(&self) {
         self.0.header().show_pending();
     }
 
-    /// Tells what the node holds; the stamp the tell took, or 0 if it changed nothing.
-    pub fn tell(&self) -> u64 {
-        crate::engine::graph::ids::Bits::to_bits(self.0.header().tell())
+    /// Stabilizes what the node holds; the stamp the stabilization took, or 0 if it changed nothing.
+    pub fn stabilize(&self) -> u64 {
+        crate::engine::graph::ids::Bits::to_bits(self.0.header().stabilize())
     }
 
-    /// The state and error its readers were last told.
-    pub fn told(&self) -> (crate::State, Option<Arc<crate::Failure>>) {
+    /// The stabilized state and error, which its readers see.
+    pub fn stabilized(&self) -> (crate::State, Option<Arc<crate::Failure>>) {
         let header: &crate::engine::graph::header::Header = self.0.header();
-        (header.state(), header.told_error())
+        (header.state(), header.stabilized_error())
     }
 
-    /// The state and error a tell would tell now.
+    /// The state and error a stabilization would stabilize now.
     pub fn held(&self) -> (crate::State, Option<Arc<crate::Failure>>) {
         self.0.header().held()
     }
 
     /// The newest stamp the state or the error stamp took, or 0.
-    pub fn told_stamp(&self) -> u64 {
-        crate::engine::graph::ids::Bits::to_bits(self.0.header().stamps.told_stamp())
+    pub fn stabilized_stamp(&self) -> u64 {
+        crate::engine::graph::ids::Bits::to_bits(self.0.header().stamps.stabilized_stamp())
     }
 }
 

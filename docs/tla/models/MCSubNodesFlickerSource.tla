@@ -1,8 +1,8 @@
 \* SPDX-FileCopyrightText: 2026 lithia Authors
 \* SPDX-License-Identifier: MPL-2.0
----- MODULE MCSubNodesToldSource ----
-\* A source with two sub-nodes that tells its state, under a write and a second one its batch defers: one
-\* child reads the state stamp, the other its sub-nodes by default. Told changes raise the carries
+---- MODULE MCSubNodesFlickerSource ----
+\* A source with two sub-nodes that stabilizes its state, under a write and a second one its batch defers:
+\* one child reads the state stamp, the other its sub-nodes by default. Stabilized changes raise the carries
 \* of its writes' releases as well; only the state's reader reruns for them.
 EXTENDS Scheduling
 MCParents == <<{}, {1}, {1}>>

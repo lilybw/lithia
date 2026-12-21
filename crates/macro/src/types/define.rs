@@ -12,7 +12,7 @@ use syn::visit_mut::{self, VisitMut};
 use syn::{Ident, Type, Visibility};
 
 use lithia_ecosystem::ViewKind;
-use lithia_parsing::layout::{Layout, Role, Sub};
+use lithia_parsing::layout::{Layout, Role, SubNodeSpec};
 use lithia_parsing::names::{
     NODES_SUFFIX, TRAIT_SUFFIX, TYPES_MODULE, VIEWS, hidden_name, module_name, nested_name, suffixed, type_ident,
     view_name,
@@ -103,7 +103,7 @@ pub(super) fn view_what(view: ViewKind) -> &'static str {
 
 /// Whether a layout holds a nested sub-graph, whose type goes in a module of its own.
 pub(super) fn has_graphs(layout: &Layout) -> bool {
-    layout.subs.iter().any(|sub: &Sub| sub.nested.is_some())
+    layout.subs.iter().any(|sub: &SubNodeSpec| sub.nested.is_some())
 }
 
 /// `super::super::…`, `depth` times.
@@ -180,7 +180,7 @@ impl Held {
 
 /// One sub-node of a named type: how it is written, and what it is as the types' module and the site's module spell it.
 pub(super) struct Field<'a> {
-    pub(super) sub: &'a Sub,
+    pub(super) sub: &'a SubNodeSpec,
     pub(super) inside: Held,
     pub(super) outside: Held,
 }

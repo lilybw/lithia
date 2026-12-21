@@ -7,7 +7,7 @@ use proc_macro2::{Ident, TokenStream, TokenTree};
 use syn::Macro;
 use syn::visit_mut::VisitMut;
 
-use lithia_parsing::macros::{Known, known};
+use lithia_parsing::macros::{KnownMacro, known};
 
 use super::punct;
 
@@ -31,8 +31,8 @@ impl VisitMut for RewriteSelf {
     fn visit_macro_mut(&mut self, node: &mut Macro) {
         // A formatting macro's format string, or a tracing macro's message, may name `self` inline.
         let format: Option<Option<usize>> = match known(&node.path) {
-            Some(Known { formats_at: Some(at), .. }) => Some(Some(*at)),
-            Some(Known { tracing: true, .. }) => Some(None),
+            Some(KnownMacro { formats_at: Some(at), .. }) => Some(Some(*at)),
+            Some(KnownMacro { tracing: true, .. }) => Some(None),
             _ => None,
         };
         node.tokens = rename_self_tokens(std::mem::take(&mut node.tokens), format);

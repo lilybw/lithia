@@ -13,7 +13,7 @@ use quote::ToTokens;
 use syn::ext::IdentExt;
 use syn::{Expr, Lit, Type};
 
-use super::bindings::{self, Bound, BoundBy, DEPTH, Init, NodeShape, Resolution, Via};
+use super::bindings::{self, BindingRoute, Bound, BoundBy, DEPTH, Init, NodeShape, Resolution};
 use super::walk::type_text;
 use super::{Binding, FileSites, Position};
 use crate::diagnostics::place;
@@ -391,10 +391,10 @@ impl Reader<'_> {
             Init::Name { name, at, via } => {
                 let says: Says = self.name(name, *at, depth + 1);
                 match via {
-                    Via::Accessor => accessor(says, name),
-                    Via::Clone => cloned(says),
-                    Via::Borrow => borrowed(says),
-                    Via::Move => says,
+                    BindingRoute::Accessor => accessor(says, name),
+                    BindingRoute::Clone => cloned(says),
+                    BindingRoute::Borrow => borrowed(says),
+                    BindingRoute::Move => says,
                 }
             }
             Init::Node(shape) => self.shape(shape, subject, depth + 1, true),

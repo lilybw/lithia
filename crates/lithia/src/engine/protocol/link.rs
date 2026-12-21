@@ -16,8 +16,8 @@ use crate::engine::graph::sched::run_slot::Served;
 use crate::engine::graph::sched::waves::Wave;
 use crate::engine::graph::sched::{Sched, SchedGuard};
 use crate::engine::graph::sets::WriterSet;
+use crate::engine::protocol::after_unlock::{AfterUnlock, drain};
 use crate::engine::protocol::propagate::{Carry, frame, release_children};
-use crate::engine::protocol::work::{Work, drain};
 use crate::testing::progress;
 
 /// Links a new node to its parents and frames again the unframed writes under way at their chain
@@ -54,7 +54,7 @@ pub(super) fn reframe(root: &NodeRef, children: &Children, wave: Wave) {
         return;
     };
     let stamp: Stamp = wave.stamp;
-    let mut work: Work = Work::default();
+    let mut work: AfterUnlock = AfterUnlock::default();
     frame(root.header(), children, &epoch, &mut work);
     let carry: Carry<'_> = Carry { stamp, uncounted: None };
     let origin: Option<&'static Site> = Some(root.header().site);
@@ -66,7 +66,11 @@ pub(super) fn reframe(root: &NodeRef, children: &Children, wave: Wave) {
 
 /// Frames again the unframed writes of `node`'s chain root under way in `epoch`, which a seed on
 /// `node` lands in; returns them, to release counted with the delivery's own releases.
-pub(super) fn reframe_for_seed(node: &NodeRef, epoch: &Arc<Epoch>, work: &mut Work) -> Vec<(NodeRef, Children, Stamp)> {
+pub(super) fn reframe_for_seed(
+    node: &NodeRef,
+    epoch: &Arc<Epoch>,
+    work: &mut AfterUnlock,
+) -> Vec<(NodeRef, Children, Stamp)> {
     let Some(root) = chain_root(node) else {
         return Vec::new();
     };

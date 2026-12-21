@@ -4,7 +4,9 @@
 //! The resolver on fixture files: scopes, shadowing, parameters, patterns, other macros and chains of
 //! bindings; and what a named site's fields hold, followed to where their values are bound.
 
-use crate::site::{Bound, BoundBy, DEPTH, FileSites, Hop, Inferred, Init, NodeShape, Position, Resolution, Site, Via};
+use crate::site::{
+    BindingRoute, BindingStep, Bound, BoundBy, DEPTH, FileSites, Inferred, Init, NodeShape, Position, Resolution, Site,
+};
 
 /// The position just after the comment `/*marker*/` in `source`, where the name it marks starts.
 fn marked(source: &str, marker: &str) -> Position {
@@ -79,7 +81,7 @@ fn a_name_resolves_to_the_latest_binding_before_it_in_its_scopes() {
     let after: Bound = bound(resolved(&sites, SCOPES, "d", "after_block"));
     assert_eq!(
         (after.ty, after.init),
-        (None, Init::Name { name: "d".to_owned(), at: marked(SCOPES, "before"), via: Via::Clone })
+        (None, Init::Name { name: "d".to_owned(), at: marked(SCOPES, "before"), via: BindingRoute::Clone })
     );
     // A binding after the use, or in another function, is not seen; nor is the outer function's in a nested one.
     assert_eq!(resolved(&sites, SCOPES, "e", "later"), Resolution::Unbound);
@@ -167,7 +169,7 @@ fn a_node_call_binds_its_fields_and_renames_and_its_dependencies_are_the_names_a
     let shape = |marker: &str, name: &str| -> Init { found(name, marker).init };
     assert_eq!(shape("made", "made"), Init::Node(NodeShape::Derived(None)));
     assert_eq!(shape("named", "named"), Init::Node(NodeShape::Graph(Some("Size".to_owned()))));
-    let kept: Init = Init::Name { name: "n".to_owned(), at: marked(NODES, "kept"), via: Via::Move };
+    let kept: Init = Init::Name { name: "n".to_owned(), at: marked(NODES, "kept"), via: BindingRoute::Move };
     assert_eq!(shape("kept_node", "kept"), Init::Node(NodeShape::Value { value: Box::new(kept), kept: true }));
     assert_eq!(shape("typed", "typed"), Init::Node(NodeShape::Derived(Some("u64".to_owned()))));
     assert_eq!(shape("returned", "returned"), Init::Node(NodeShape::Derived(Some("u8".to_owned()))));
@@ -199,23 +201,23 @@ fn chain() {
 #[test]
 fn following_goes_through_clones_borrows_moves_and_accessors_to_a_depth() {
     let sites: FileSites = FileSites::parse(CHAIN).expect("parses");
-    let hops: Vec<Hop> = sites.follow("e", marked(CHAIN, "end"));
-    let names: Vec<&str> = hops.iter().map(|hop: &Hop| hop.name.as_str()).collect();
+    let hops: Vec<BindingStep> = sites.follow("e", marked(CHAIN, "end"));
+    let names: Vec<&str> = hops.iter().map(|hop: &BindingStep| hop.name.as_str()).collect();
     assert_eq!(names, ["e", "d", "c", "b", "a"]);
-    let vias: Vec<Via> = hops
+    let vias: Vec<BindingRoute> = hops
         .iter()
-        .filter_map(|hop: &Hop| match &hop.resolution {
+        .filter_map(|hop: &BindingStep| match &hop.resolution {
             Resolution::Bound(Bound { init: Init::Name { via, .. }, .. }) => Some(*via),
             _ => None,
         })
         .collect();
-    assert_eq!(vias, [Via::Move, Via::Accessor, Via::Borrow, Via::Clone]);
+    assert_eq!(vias, [BindingRoute::Move, BindingRoute::Accessor, BindingRoute::Borrow, BindingRoute::Clone]);
     assert_eq!(bound(hops[4].resolution.clone()).ty.as_deref(), Some("DerivedNode<u32>"));
     // Following stops after `DEPTH` bindings, the last still naming another.
-    let deep: Vec<Hop> = sites.follow("l9", marked(CHAIN, "deep"));
+    let deep: Vec<BindingStep> = sites.follow("l9", marked(CHAIN, "deep"));
     assert_eq!(deep.len(), DEPTH);
     assert!(matches!(&deep[DEPTH - 1].resolution, Resolution::Bound(Bound { init: Init::Name { .. }, .. })));
-    let shallow: Vec<Hop> = sites.follow("l7", marked(CHAIN, "shallow"));
+    let shallow: Vec<BindingStep> = sites.follow("l7", marked(CHAIN, "shallow"));
     assert_eq!(shallow.len(), DEPTH);
     assert_eq!(bound(shallow[DEPTH - 1].resolution.clone()).init, Init::Literal(Some("u32".to_owned())));
 }

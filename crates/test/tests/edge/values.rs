@@ -329,7 +329,7 @@ async fn state_follows_runs_failures_and_writes() {
     }
     broken.set(4); // a write is a new run, which clears the failure
     assert_eq!(*broken.get(), 4);
-    // Its state is what its children were told, which its delivery tells them.
+    // Its state is the stabilized one, which its delivery stabilizes.
     assert!(broken.node.state().get() == State::Failed);
     lithia::flush().await;
     assert!(broken.node.state().get() == State::Ready);

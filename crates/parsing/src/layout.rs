@@ -34,7 +34,7 @@ pub enum Role {
 }
 
 /// One sub-node of a sub-graph: an output, or a field of a node of fields.
-pub struct Sub {
+pub struct SubNodeSpec {
     /// Its visibility as written; `Inherited` where none is.
     pub vis: Visibility,
     /// Its name.
@@ -57,7 +57,7 @@ pub struct Layout {
     /// The host-node's own type, `|x|: T`; `()` where none is written.
     pub host_ty: Type,
     /// The sub-nodes, in the order they are declared.
-    pub subs: Vec<Sub>,
+    pub subs: Vec<SubNodeSpec>,
     /// Whether the sub-nodes are fields, of a node of fields, rather than outputs.
     pub fields: bool,
 }
@@ -68,9 +68,9 @@ impl NodeInput {
         let unit: Type = syn::parse_quote!(());
         let (host, outputs): (Role, &[crate::hosted::OutputSpec]) = match self.hosted.as_ref()? {
             Hosted::Fields(fields) => {
-                let subs: Vec<Sub> = fields
+                let subs: Vec<SubNodeSpec> = fields
                     .iter()
-                    .map(|field: &crate::hosted::FieldSpec| -> Sub {
+                    .map(|field: &crate::hosted::FieldSpec| -> SubNodeSpec {
                         // A handle's type written at a field, `x: DerivedNode<u32> = d`, is its role and value's type.
                         let (role, ty): (Role, Option<Type>) =
                             match (role_of(&field.form), field.ty.as_ref().and_then(handle_type)) {
@@ -82,7 +82,7 @@ impl NodeInput {
                             Role::Graph(tokens) => nested(tokens),
                             _ => None,
                         };
-                        Sub { vis: field.vis.clone(), name: field.name.clone(), ty, role, nested, error: None }
+                        SubNodeSpec { vis: field.vis.clone(), name: field.name.clone(), ty, role, nested, error: None }
                     })
                     .collect();
                 return Some(Layout { host: Role::Source, host_ty: unit, subs, fields: true });
@@ -90,9 +90,9 @@ impl NodeInput {
             Hosted::Derived(outputs) => (Role::Derived, outputs),
             Hosted::Source(outputs, _) | Hosted::AsyncSource(outputs) => (Role::Source, outputs),
         };
-        let subs: Vec<Sub> = outputs
+        let subs: Vec<SubNodeSpec> = outputs
             .iter()
-            .map(|output: &crate::hosted::OutputSpec| Sub {
+            .map(|output: &crate::hosted::OutputSpec| SubNodeSpec {
                 vis: output.vis.clone(),
                 name: output.name.clone(),
                 ty: output.ty.clone(),
