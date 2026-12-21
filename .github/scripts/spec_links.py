@@ -7,7 +7,7 @@
   spec_links.py --check   exits 1 if a link to the spec names an anchor its headings do not give, a link names
                           one section but another's anchor, or a doc comment rustdoc shows cites plain text
   spec_links.py --write   links each plain citation of a doc comment rustdoc shows, and points each link at the
-                          anchor its section has now; prints the comments left past two lines of text
+                          anchor its section has now; names each comment left too long, to shorten
   spec_links.py --list    every citation in the published crates' Rust files: linked, plain, or to link
 
 Shown: the `///` and `//!` comments of what rustdoc documents of lithia-core, lithia-macro and lithia-ecosystem
@@ -884,13 +884,16 @@ def write() -> int:
             replaced.update((k, []) for k in block)
             replaced[block[0]] = new
         out: list[str] = [refreshed(line, numbered) for k, line in enumerate(lines) for line in replaced.get(k, [line])]
+        kept: set[str] = set(lines)
+        grown += [f"{path}:{k + 1}: past {WIDTH} columns" for k, line in enumerate(out)
+                  if len(line) > WIDTH and line not in kept and DOC.match(line)]
         text: str = "\n".join(out) + ("\n" if old.endswith("\n") else "")
         if text != old:
             (ROOT / path).write_text(text, encoding="utf-8", newline="\n")
             written += 1
     for note in grown:
         print(note)
-    print(f"{written} files written" + (f"; {len(grown)} doc comments past two lines of text, to shorten" if grown else ""))
+    print(f"{written} files written" + (f"; {len(grown)} doc comments to shorten" if grown else ""))
     return 0
 
 
