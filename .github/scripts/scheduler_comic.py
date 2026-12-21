@@ -382,9 +382,9 @@ def draw(panel: Panel, ox: float = 0, oy: float = 0) -> str:
 
 
 # The app, as written. spec §3.1: a plain source; an async function named bare, called and its future awaited, which
-# makes an async source node taking init; an async derived node, reading what it needs into owned values before the
-# await, as `fetch_user(*id.get()).await` does; §3.4: a state reader as a dependency; §4.4: profile starts at
-# Profile::default().
+# makes an async source node taking init; a derived node whose body's value is a future, which makes it async, reading
+# what it needs into owned values for the future, as `fetch_user(*id.get())` does; §3.4: a state reader as a
+# dependency; §4.4: profile starts at Profile::default().
 CODE: list[str] = [
     "async fn current_user() -> User { /* local db */ }",
     "async fn fetch_profile(id: UserId, at: Region)",
@@ -392,8 +392,8 @@ CODE: list[str] = [
     "",
     "let region = node!(Region::Eu);",
     "let user = node!(current_user, { init: User::guest() });",
-    "let profile = node!(async |user, region|",
-    "    fetch_profile(user.get().id, *region.get()).await);",
+    "let profile = node!(|user, region|",
+    "    fetch_profile(user.get().id, *region.get()));",
     "let screen = node!(|user, profile,",
     "        profile.node.state() as loading|",
     "    greet(&user.get(), &profile.get(), *loading.get()));",

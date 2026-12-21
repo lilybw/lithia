@@ -1,0 +1,7 @@
+error[E0308]: mismatched types
+  --> tests/compile_errors/async_and_yield/typed_body_returns_future.rs:13:53
+   |
+13 |     let _user: DerivedNode<u32> = node!(|id|: u32 { fetch(*id.get()) });
+   |                                               ---   ^^^^^^^^^^^^^^^^ expected `u32`, found future
+   |                                               |
+   |                                               expected `u32` because of return type

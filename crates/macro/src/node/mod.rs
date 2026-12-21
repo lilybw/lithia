@@ -92,7 +92,8 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> sy
         (Form::Derived(closure), key) => {
             let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(Hosted::outputs);
             let (paths, plain): (&[DepPath], Option<&Vec<String>>) = (&input.paths, input.plain.as_ref());
-            expand_derived(closure, &site, &init, &chains, key, paths, plain, own_type, outputs, target)?
+            let holds: Option<&Expr> = resolved.holds.as_ref();
+            expand_derived(closure, &site, &init, &chains, key, paths, plain, own_type, outputs, holds, target)?
         }
     };
     Ok(hygienic(expansion))

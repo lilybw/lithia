@@ -150,7 +150,7 @@ async fn effects_held_in_a_value_stop_with_it() {
                     printed.update(|n: &u32| n + 1);
                 })
             })
-            .collect()
+            .collect::<Vec<DerivedNode<()>>>()
     });
     let first: SourceNode<String> = node!("a".to_string());
     rows.set(vec![first.clone()]);

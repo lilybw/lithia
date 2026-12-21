@@ -8,6 +8,7 @@ pub(crate) mod create;
 pub(crate) mod entry;
 pub(crate) mod exports;
 pub(crate) mod hosts;
+pub(crate) mod inferred;
 pub(crate) mod keyed;
 pub(crate) mod made;
 pub(crate) mod named;

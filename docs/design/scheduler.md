@@ -13,7 +13,7 @@ readers see of each node's value and state along the way (§3.4, flicker suppres
 ```rust
 let region = node!(Region::Eu);
 let user = node!(current_user, { init: User::guest() }); // async fn current_user() -> User
-let profile = node!(async |user, region| fetch_profile(user.get().id, *region.get()).await);
+let profile = node!(|user, region| fetch_profile(user.get().id, *region.get())); // its future makes it async
 let screen = node!(|user, profile, profile.node.state() as loading| greet(/* … */));
 lithia::flush().await;
 ```

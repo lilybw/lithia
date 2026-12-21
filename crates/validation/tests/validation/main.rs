@@ -70,6 +70,7 @@ mod cg_output_pending_until_emitted;
 mod ch_any_number_of_outputs;
 mod ck_entry_takes_tokios_attribute;
 mod cl_state_and_error;
+mod cn_async_without_marking;
 mod d_optimistic_async;
 mod e_panic_and_resilience;
 mod f_ghosts_and_views;

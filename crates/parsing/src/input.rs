@@ -198,14 +198,11 @@ impl NodeInput {
                 if let Some(attr) = closure.attrs.first() {
                     return Err(syn::Error::new_spanned(attr, diagnostics::DROPPED_ATTRIBUTE));
                 }
-                if closure.asyncness.is_none()
-                    && let Expr::Async(block) = ungroup_all(&closure.body)
+                // A body that is an async block is an async body, as `async |…|` writes it (spec §3.1).
+                if let Expr::Async(block) = ungroup_all(&closure.body)
+                    && let Some(attr) = block.attrs.first()
                 {
-                    return Err(syn::Error::new_spanned(
-                        block.async_token,
-                        "a closure that returns an async block makes a node whose value is a future; \
-                         write `async |…| { … }` or `async move |…| { … }` for an async body",
-                    ));
+                    return Err(syn::Error::new_spanned(attr, diagnostics::DROPPED_ATTRIBUTE));
                 }
                 Ok(Form::Derived(closure))
             }
