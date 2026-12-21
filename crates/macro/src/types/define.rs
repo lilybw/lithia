@@ -253,8 +253,7 @@ pub(super) struct Tree<'a> {
 }
 
 /// Defines `tree`'s type, views and trait, and those nested in it under hidden names, in `items`, their impls in
-/// `impls`; returns the module that re-exports the nested ones, `pub mod pos { pub use … as Size; }`, each at the
-/// visibility `types!(…)` gives.
+/// `impls`; returns the module that re-exports the nested ones, `pub mod pos { pub use … as Size; }`.
 pub(super) fn define(
     layout: &Layout,
     tree: &Tree<'_>,
@@ -263,6 +262,7 @@ pub(super) fn define(
     items: &mut TokenStream,
     impls: &mut TokenStream,
 ) -> TokenStream {
+    // Each item stands at the visibility `types!(…)` gives.
     let lithia: TokenStream = crate::krate::lithia();
     let Context { cfgs, attributes, .. }: &Context<'_> = context;
     let Tree { ident, chain, shown, depth }: &Tree<'_> = tree;

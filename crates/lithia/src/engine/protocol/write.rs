@@ -101,10 +101,10 @@ impl<K: NodeValue> Place<K> {
         Ok(())
     }
 
-    /// Lands `next` over `current`, under the write lock: in the node's own value unless its comparator finds them
-    /// equal, or in the output's cell; stamped before any reader can see it (spec §11.4 step 5). The change's stamp and
-    /// the sub-nodes it changed, if any.
+    /// Lands `next` over `current` in the node's own value, unless its comparator finds them equal, or in the output's
+    /// cell; the change's stamp and the sub-nodes it changed, if any.
     fn land(&self, current: Ref<K>, next: K, displaced: &mut Displaced<K>) -> Option<(Stamp, SubNodeSet)> {
+        // Under the write lock, stamped before any reader can see it (spec §11.4 step 5).
         match self {
             Place::Node(node) => {
                 // The comparator's operand; the commit lets go of it, so it may reuse the value's allocation.

@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! What naming each site of a module costs as the module grows: each `node!` names its own site, reading its file
-//! through the cache, and `types!()` lists the module's, so the work per site must not grow with the number of sites
-//! (spec §4.3).
+//! What naming each site of a module costs as the module grows: the work per site must not grow with the number of
+//! sites (spec §4.3).
+
+// Each `node!` names its own site, reading its file through the cache, and `types!()` lists the module's.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

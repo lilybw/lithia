@@ -417,7 +417,7 @@ pub trait Dispose: Sealed + Send + Sync { … }
 /// The node's identity, through any handle, view, reader or sub-graph of it (5.1); implemented by every handle and
 /// view, `Setter` and `Unsettable` included, the readers, every sub-graph and a named type and its views.
 /// `fn same<A: Identified, B: Identified>(a: &A, b: &B) -> bool { a.id() == b.id() }`
-pub trait Identified {
+pub trait Identified: Sealed {
     /// The node's identity, the same through every handle and view of it; an output has its own.
     fn id(&self) -> NodeId;
 }

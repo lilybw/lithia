@@ -41,13 +41,13 @@ impl fmt::Debug for NodeHandle {
 }
 
 pub(crate) mod sealed {
-    /// Keeps the capability traits to lithia's handles, sub-graphs and the types `node!` names.
+    /// Keeps the handle traits to lithia's own handles, views, readers and sub-graphs, named types included.
     #[doc(hidden)]
     pub trait Sealed {}
 }
 
-/// Read access, required of every dependency; implemented by the nodes, `Accessor`, and a node's state and error readers.
-/// `fn show(n: &impl Readable<Value = u32>) { println!("{}", n.get()); }`
+/// Read access, required of every dependency; implemented by every handle, view and sub-graph that reads, the readers
+/// and `&T` of each. `fn show(n: &impl Readable<Value = u32>) { println!("{}", n.get()); }`
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be read: it is not `Readable`",
     label = "not `Readable`",
@@ -110,12 +110,12 @@ impl<T: Readable + ?Sized> Readable for &T {
     }
 }
 
-/// The node's identity, through any handle, view, reader or sub-graph of it ([spec §3.3], [§5.1]).
-/// `fn same<A: Identified, B: Identified>(a: &A, b: &B) -> bool { a.id() == b.id() }`
+/// The node's identity, through any handle, view, reader, sub-graph or named type of it, `Setter` and `Unsettable`
+/// too ([spec §3.3], [§5.1]). `fn same<A: Identified, B: Identified>(a: &A, b: &B) -> bool { a.id() == b.id() }`
 ///
 /// [spec §3.3]: https://lilybw.com/lithia/spec/#33-nodes-and-views
 /// [§5.1]: https://lilybw.com/lithia/spec/#51-identity-and-site
-pub trait Identified {
+pub trait Identified: sealed::Sealed {
     /// The node's identity, the same through every handle and view of it; an output has its own.
     fn id(&self) -> NodeId {
         self.__lithia_node_id()
@@ -124,8 +124,8 @@ pub trait Identified {
     fn __lithia_node_id(&self) -> NodeId;
 }
 
-/// A readable node's state, error and site, for code generic over handles; implemented by every `Readable`
-/// ([spec §3.4]). `fn failed(n: &impl Observable) -> bool { n.state().get() == State::Failed }`
+/// A readable node's state, error and site, for code generic over handles; implemented by every `Readable`, a
+/// reader included ([spec §3.4]). `fn failed(n: &impl Observable) -> bool { n.state().get() == State::Failed }`
 ///
 /// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error
 pub trait Observable: Readable {
@@ -154,8 +154,8 @@ impl<T: Readable + ?Sized> Observable for T {
     }
 }
 
-/// Write access; implemented by `SourceNode` and `Setter`.
-/// `fn reset(n: &impl Writable<Value = u32>) { n.set(0); }`
+/// Write access; implemented by `SourceNode`, `Setter`, and every sub-graph, named type and named view that holds
+/// one of them. `fn reset(n: &impl Writable<Value = u32>) { n.set(0); }`
 pub trait Writable: sealed::Sealed + Send + Sync {
     /// The node's value type.
     type Value: NodeValue;
@@ -165,13 +165,15 @@ pub trait Writable: sealed::Sealed + Send + Sync {
     fn try_set(&self, value: Self::Value) -> Result<(), SetError<Self::Value>>;
 }
 
-/// May be passed to `lithia::reflow`; implemented by `SourceNode`, `DerivedNode` and `Setter`.
+/// May be passed to `lithia::reflow`; implemented by `SourceNode`, `DerivedNode`, `Setter`, and every `node`,
+/// sub-graph, named type and named view that holds one of them.
 pub trait Reflow: sealed::Sealed + Send + Sync {
     #[doc(hidden)]
     fn __lithia_reflow_node(&self) -> NodeHandle;
 }
 
-/// May be passed to `lithia::dispose`; implemented by `SourceNode` and `DerivedNode`.
+/// May be passed to `lithia::dispose`; implemented by `SourceNode`, `DerivedNode`, and every `node`, sub-graph and
+/// named type that holds one of them.
 pub trait Dispose: sealed::Sealed + Send + Sync {
     #[doc(hidden)]
     fn __lithia_dispose_node(&self) -> NodeHandle;

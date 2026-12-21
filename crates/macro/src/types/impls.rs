@@ -57,9 +57,9 @@ impl Host {
 }
 
 /// The hook linbo reads a view of handles `this` by: each `pub` subtle shown to a visitor by its path, role and
-/// handle, a nested or named sub-graph's under its field's name; lithia's macro writes it only where lithia is built
-/// with `linbo-access` (spec §4.3).
+/// handle, a nested or named sub-graph's under its field's name (spec §4.3).
 fn subtles_of(fields: &[Field<'_>], this: &TokenStream, cfgs: &TokenStream) -> TokenStream {
+    // lithia's macro writes it only where lithia is built with `linbo-access`.
     let lithia: TokenStream = crate::krate::lithia();
     let visits: Vec<TokenStream> = fields
         .iter()
@@ -85,9 +85,8 @@ fn subtles_of(fields: &[Field<'_>], this: &TokenStream, cfgs: &TokenStream) -> T
     }
 }
 
-/// The impls of a named type's `view`, `path` naming each view's struct and `nodes_path` the struct of nodes a view
-/// of handles derefs to: its link to the others, its `view_trait`, and for a view of handles the operations of its
-/// host-node's handle (spec §4.3).
+/// The impls of a named type's `view`: its link to the others, its `view_trait`, and for a view of handles the
+/// operations of its host-node's handle (spec §4.3).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn impls_of(
     layout: &Layout,
@@ -100,6 +99,7 @@ pub(super) fn impls_of(
     fields: &[Field<'_>],
     context: &Context<'_>,
 ) -> TokenStream {
+    // `path` names each view's struct, and `nodes_path` the struct of nodes a view of handles derefs to.
     let lithia: TokenStream = crate::krate::lithia();
     let Context { cfgs, .. }: &Context<'_> = context;
     let this: TokenStream = path(view);
