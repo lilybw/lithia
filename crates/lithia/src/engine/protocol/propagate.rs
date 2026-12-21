@@ -13,7 +13,7 @@ use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::{EpochId, NodeId, Stamp};
 use crate::engine::graph::node::{Children, NodeRef, Parents};
 use crate::engine::graph::sched::entries::{Entry, RunReason};
-use crate::engine::graph::sched::run_slot::{Served, merge_served};
+use crate::engine::graph::sched::run_slot::{Served, ServedList, merge_served};
 use crate::engine::graph::sched::{RunSchedule, Sched, SchedGuard};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::SubNodeRecord;
@@ -396,7 +396,12 @@ fn queue_whole(node: &NodeRef, sched: &mut Sched, work: &mut AfterUnlock) {
 /// Hands an entry over to the run in flight, or to the handover a superseded run left, if that has not released yet:
 /// it is released with the first item of that run or its successor, or when that run ends (spec §7.2). True if it did.
 pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut AfterUnlock) -> bool {
-    if !sched.body_run_state().owes_any() {
+    let runs: &RunSchedule = sched.body_run_state();
+    let owed: &ServedList = match runs.run.as_ref() {
+        Some(slot) => &slot.served,
+        None => &runs.handover,
+    };
+    if !owed.iter().any(|served: &Served| !served.released) {
         return false;
     }
     let Some(entry) = sched.body_run_state().entries.remove(&epoch) else {
