@@ -19,7 +19,7 @@ pub fn make(start: u32) -> Pos {
 }
 
 /// A named leaf.
-pub fn count(start: u32) -> Count {
+pub fn count(start: u16) -> Count {
     let count: Count = ::reactive::node!(start as u32);
     count
 }
