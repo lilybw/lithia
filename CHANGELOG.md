@@ -19,6 +19,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 7.6, 10.1 | A keyed lookup compares the masks a crate's layer gives, which `node!` now reads before it: a node whose captures compared equal kept reading the sub-nodes it was first told, whatever the layer said, which §10.1 stated as a limit; a keyed node's layer is called twice, so it is `Fn` | review |
 | 4.5 | `types!()` writes the impls every view shares as one call each of a hidden `macro_rules!` of lithia's, so its output for the three named types of its snapshot is 56 KB, where it was 97 KB with fewer impls | review |
 | 3.3, 3.7, 4.3 | A sub-graph's and a named type's `Debug` shows its name, its host-node's id and each subtle's id by name, and no value, where it showed `SubGraph` or the name with the host-node's handle; `PosAccessor` and `PosSetter` convert `From<&Pos>`, and an unnamed sub-graph's read-only view from a reference to it | review |
 | 4.3, 6.2 | A named type's `values()`, of `Pos` and `PosAccessor`, clones each `pub` sub-node's value into a `PosDto` where every one is `Clone`, and `PosSetter::set_values(dto)` writes the `pub` source sub-nodes back in one batch, where lithia neither filled the values nor wrote them back | review |

@@ -155,7 +155,7 @@ pub(super) fn expand_source(
     chains: &Chains,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let Chains { bind, create: options, same: same_options }: &Chains = chains;
+    let Chains { bind, create: options, same: same_options, .. }: &Chains = chains;
     // The value's type decides between a function and a future (spec §3.1).
     let probe: Option<TokenStream> = match ungroup_all(value) {
         Expr::Paren(_) => None,

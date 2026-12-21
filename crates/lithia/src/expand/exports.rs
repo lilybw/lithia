@@ -35,7 +35,9 @@ pub use crate::expand::made::{
     SourceViaCallAwait, SourceViaNode, SourceViaValue, Value, Valued, source_made,
 };
 pub use crate::expand::named::{SetValues, UnitHost, Untyped, Values, one_batch, read_only_clone, unit_host};
-pub use crate::expand::options::{EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, layer, no_implicit};
+pub use crate::expand::options::{
+    EqualsByDefault, Implicit, ImplicitViaEq, ImplicitViaNone, layer, layer_reads, no_implicit,
+};
 pub use crate::expand::outputs::{Out, OutputDecl, emit, output_decl};
 pub use crate::expand::site::fn_path;
 pub use crate::expand::sub_graph::{OwnedHandle, field_of, owned, sub_graph, typed_field};

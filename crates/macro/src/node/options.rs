@@ -221,6 +221,8 @@ pub(super) struct Chains {
     pub(super) bind: TokenStream,
     pub(super) create: TokenStream,
     pub(super) same: TokenStream,
+    /// The masks a keyed node's layer gives, which its lookup compares: `None` without a layer.
+    pub(super) reads: TokenStream,
 }
 
 impl Chains {
@@ -242,13 +244,32 @@ impl Chains {
                     quote!(#options, #implicit)
                 },
                 same: TokenStream::new(),
+                reads: quote!(::core::option::Option::None),
             },
+            // A keyed node's layer is bound once, and called for the masks its lookup compares before its options
+            // are built (spec §7.6, Access; §10.1, Keyed nodes).
+            Some(_) if layer.is_some() => {
+                let options: TokenStream = quote! {
+                    #lithia::__private::layer(#lithia::__private::Options::new(__lithia_shape) #equals, __lithia_layer)
+                };
+                Chains {
+                    bind: quote! {
+                        let __lithia_shape: #lithia::__private::Shape = #shape;
+                        let __lithia_layer = #layer;
+                        let __lithia_reads = #lithia::__private::layer_reads(__lithia_shape, &__lithia_layer);
+                    },
+                    create: quote!(#options.keyed(__lithia_reclaim, __lithia_key, __lithia_inputs), #implicit),
+                    same: quote!(#options, #implicit),
+                    reads: quote!(::core::option::Option::as_deref(&__lithia_reads)),
+                }
+            }
             Some(_) => {
                 let options: TokenStream = wrap(quote!(#lithia::__private::Options::new(__lithia_shape) #equals));
                 Chains {
                     bind: quote!(let __lithia_shape: #lithia::__private::Shape = #shape;),
                     create: quote!(#options.keyed(__lithia_reclaim, __lithia_key, __lithia_inputs), #implicit),
                     same: quote!(#options, #implicit),
+                    reads: quote!(::core::option::Option::None),
                 }
             }
         }

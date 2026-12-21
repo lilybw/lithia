@@ -263,7 +263,10 @@ fn wrapped(
     let key_value: TokenStream = key.value();
     let key_ref: TokenStream = key.lookup();
     let body: TokenStream = lookup_or_create(
-        quote!(#lithia::__private::reclaim_derived(#key_ref, &__lithia_shape, &__lithia_deps, &__lithia_probes)),
+        {
+            let reads: &TokenStream = &chains.reads;
+            quote!(#lithia::__private::reclaim_derived(#key_ref, &__lithia_shape, &__lithia_deps, &__lithia_probes, #reads))
+        },
         quote!(derived),
         &chains.same,
         create,

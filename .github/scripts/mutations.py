@@ -1507,6 +1507,13 @@ MUTATIONS: list[Mutation] = [
         "named", "a_sub_graphs_debug_shows_its_name_and_its_nodes_ids_and_no_value",
     ),
     Mutation(
+        "N101", "A keyed node a crate gave masks reclaimed unchanged when its captures are equal and its masks are not",
+        "crates/lithia/src/expand/keyed.rs",
+        "    if node.header.keyed.reads_given && !same_reads(&node.header, masks) {\n",
+        "    if false && node.header.keyed.reads_given && !same_reads(&node.header, masks) {\n",
+        "edge", "a_keyed_node_with_equal_captures_a_crate_gives_other_masks_is_made_anew",
+    ),
+    Mutation(
         "T8", "A test's timer thread sleeping out its whole limit, one sleeping thread kept per test that ended",
         "crates/lithia/src/expand/entry.rs",
         "            if ended.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {\n",

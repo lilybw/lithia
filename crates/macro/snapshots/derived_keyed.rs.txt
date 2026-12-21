@@ -26,7 +26,7 @@
         (&& && :: lithia :: __private :: Probed ((factor ) . __lithia_capture_ref () ) ) . __lithia_probe ()
     } ;
     let __lithia_probes : [& dyn :: lithia :: __private :: Probe ; 2usize ] = [& __lithia_p0 , & __lithia_p1 ] ;
-    let __lithia_reclaim = :: lithia :: __private :: reclaim_derived (& :: lithia :: __private :: KeyRef :: new (& __LITHIA_SITE , & __lithia_key ) , & __lithia_shape , & __lithia_deps , & __lithia_probes ) ;
+    let __lithia_reclaim = :: lithia :: __private :: reclaim_derived (& :: lithia :: __private :: KeyRef :: new (& __LITHIA_SITE , & __lithia_key ) , & __lithia_shape , & __lithia_deps , & __lithia_probes , :: core :: option :: Option :: None ) ;
     match __lithia_reclaim {
         __lithia_reclaim @ (:: lithia :: __private :: Reclaim :: Changed (_ ) | :: lithia :: __private :: Reclaim :: Fresh ) => {
             let __lithia_inputs : :: lithia :: __private :: Inputs = :: lithia :: __private :: Inputs :: of (& __lithia_probes ) ;

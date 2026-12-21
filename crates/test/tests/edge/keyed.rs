@@ -679,3 +679,29 @@ async fn a_reclaimed_keyed_source_takes_a_new_value_it_cannot_compare() {
     lithia::flush().await;
     assert_eq!(creator.get()[0].get().0, 2);
 }
+
+/// Masks a crate gives a keyed node are compared when it is looked up, so one whose captures are equal and whose
+/// masks change is made anew too, and reads what it is told (spec §7.6, Access; §10.1, Keyed nodes).
+#[lithia::test]
+async fn a_keyed_node_with_equal_captures_a_crate_gives_other_masks_is_made_anew() {
+    use lithia_access::{Options, SubNode};
+    let pair: SourceNode<(u32, u32)> =
+        node!((1, 2), { __layer: |o: Options<(u32, u32)>| lithia_access::sub_nodes(o, 2, pair_diff) });
+    let use_first: SourceNode<bool> = node!(true);
+    let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_first| {
+        let at: u8 = if *use_first.get() { 0 } else { 1 };
+        Some(node!(
+            |pair| pair.get().0 + pair.get().1,
+            { key: 0u8, __layer: move |o: Options<u32>| lithia_access::reads(o, &[SubNode::value(at).into()]) },
+        ))
+    });
+    lithia::flush().await;
+    let first: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    use_first.set(false);
+    lithia::flush().await;
+    let second: DerivedNode<u32> = (*shown.get()).clone().expect("shown");
+    assert_ne!(first.id(), second.id(), "the node told to read `.1` is a new one");
+    pair.set((1, 5));
+    lithia::flush().await;
+    assert_eq!(*second.get(), 6, "the node told to read `.1` reruns when it changes");
+}
