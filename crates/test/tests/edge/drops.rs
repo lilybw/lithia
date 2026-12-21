@@ -235,24 +235,37 @@ async fn a_chain_a_body_made_frees_without_recursion() {
     assert!(freed.is_ok(), "live nodes: {} of {made}", lithia::testing::live_nodes().await);
 }
 
-/// A value a node's body captures is dropped when the node is freed (spec §10.3).
-#[lithia::test]
-async fn a_value_a_nodes_body_captures_is_dropped_with_the_node() {
-    let dropped: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    let input: SourceNode<u32> = node!(1);
-    let flags: Arc<Flags> = Arc::new(Flags(dropped.clone()));
-    let child: DerivedNode<u32> = node!(|input| {
-        let _held: &Arc<Flags> = &flags;
-        *input.get() + 1
+/// A value a node's body captures drops on the node's runtime when the node is freed from another (spec §10.3).
+#[test]
+fn a_value_a_nodes_body_captures_drops_on_its_nodes_runtime() {
+    let (rt_a, rt_b): (tokio::runtime::Runtime, tokio::runtime::Runtime) = two_runtimes();
+    let b_id: tokio::runtime::Id = rt_b.handle().id();
+    let seen: Seen = Seen::default();
+    let input: SourceNode<u32> = rt_b.block_on(async { node!(1) });
+    let captured: Arc<DropsOn> = Arc::new(DropsOn(seen.clone()));
+    let child: DerivedNode<u32> = rt_b.block_on(async {
+        let child: DerivedNode<u32> = node!(|input| {
+            let _held: &Arc<DropsOn> = &captured;
+            *input.get() + 1
+        });
+        lithia::flush().await;
+        child
     });
-    lithia::flush().await;
+    drop(captured);
     assert_eq!(*child.get(), 2);
-    assert!(!dropped.load(Ordering::SeqCst), "the node still holds its body");
-    drop(flags);
-    assert!(!dropped.load(Ordering::SeqCst), "the node's body holds the last reference");
-    lithia::dispose(&child);
+    assert!(seen.lock().unwrap().is_empty(), "the node's body still holds it");
+    rt_a.block_on(async { lithia::dispose(&child) });
+    // The last handle goes on this thread, which is in no runtime.
     drop(child);
-    lithia::testing::live_nodes().await;
-    until(|| dropped.load(Ordering::SeqCst)).await;
+    until_blocking(|| !seen.lock().unwrap().is_empty());
+    assert_eq!(seen.lock().unwrap().clone(), vec![Some(b_id)]);
     drop(input);
+}
+
+/// Waits for a drop another thread has gathered and not yet run.
+fn until_blocking(done: impl Fn() -> bool) {
+    let deadline: std::time::Instant = std::time::Instant::now() + Duration::from_secs(10);
+    while !done() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
