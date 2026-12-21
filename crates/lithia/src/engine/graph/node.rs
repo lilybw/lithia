@@ -476,6 +476,43 @@ mod tests {
         );
     }
 
+    /// Prints each kind's record and its parts, for the layout stage's supporting figures:
+    /// `cargo test -p lithia-core --lib record_sizes -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "prints sizes; asserts nothing"]
+    fn record_sizes() {
+        use crate::engine::graph::header::{CreatedInRun, HeaderRecord, KeyedIdentity, Sustainers};
+        use crate::engine::graph::parts::{AsyncBlock, BodyState, KindTail, ParentEdges, PartAbsent, PartPresent};
+        use crate::engine::graph::sched::{CreatorState, RunSchedule, SchedRecord};
+        use std::mem::size_of;
+        let arc: usize = 2 * size_of::<usize>();
+        println!("Node<u64, PlainSourceParts> {} (+{arc})", size_of::<super::Node<u64, PlainSourceParts>>());
+        println!("Node<u64, AsyncSourceParts> {} (+{arc})", size_of::<super::Node<u64, AsyncSourceParts>>());
+        println!("Node<u64, DerivedParts> {} (+{arc})", size_of::<super::Node<u64, DerivedParts>>());
+        println!("HeaderRecord<KindTail<PlainSourceParts>> {}", size_of::<HeaderRecord<KindTail<PlainSourceParts>>>());
+        println!("HeaderRecord<KindTail<DerivedParts>> {}", size_of::<HeaderRecord<KindTail<DerivedParts>>>());
+        println!("KindTail<PlainSourceParts> {}", size_of::<KindTail<PlainSourceParts>>());
+        println!("KindTail<AsyncSourceParts> {}", size_of::<KindTail<AsyncSourceParts>>());
+        println!("KindTail<DerivedParts> {}", size_of::<KindTail<DerivedParts>>());
+        println!("SchedRecord<PartAbsent> {}", size_of::<SchedRecord<PartAbsent>>());
+        println!("SchedRecord<PartPresent<RunSchedule>> {}", size_of::<SchedRecord<PartPresent<RunSchedule>>>());
+        println!("RunSchedule {}", size_of::<RunSchedule>());
+        println!("ParentEdges {}", size_of::<ParentEdges>());
+        println!("BodyState {}", size_of::<BodyState>());
+        println!("AsyncBlock {}", size_of::<AsyncBlock>());
+        println!("Sustainers {}", size_of::<Sustainers>());
+        println!("CreatedInRun {}", size_of::<CreatedInRun>());
+        println!("KeyedIdentity {}", size_of::<KeyedIdentity>());
+        println!("CreatorState {}", size_of::<CreatorState>());
+        println!(
+            "Typed<u64, ComparatorOnly> {}",
+            size_of::<super::Typed<u64, crate::engine::graph::parts::ComparatorOnly<u64>>>()
+        );
+        println!("RunnableTyped<u64> {}", size_of::<super::RunnableTyped<u64>>());
+        println!("Place<u64> {}", size_of::<crate::engine::graph::place::Place<u64>>());
+        println!("SourceNode<u64> {}", size_of::<crate::api::handle::SourceNode<u64>>());
+    }
+
     /// A node's value lives outside its record, so every value type's record of one kind is the same size.
     #[test]
     fn a_node_record_is_the_same_size_for_every_value_type() {
