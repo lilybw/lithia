@@ -13,7 +13,7 @@ widened by the maintainer on 2026-12-21 ([README](../README.md#the-maintainers-d
 | branch | `rc4/research/node-size/parts-per-kind`, from the base |
 | folder | `research/node-size/parts-per-kind/`, on that branch; this file is on the hub |
 | instrument | the hub's profiling suite at `24c1392`, frozen ([PROTOCOL](../PROTOCOL.md#instrument)) |
-| status | not started |
+| status | done: verdict combine, written up in [README.md](README.md); this bundle was the folder's README until the folder came onto the hub |
 
 ## Hypothesis
 

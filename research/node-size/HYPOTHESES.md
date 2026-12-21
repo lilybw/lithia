@@ -256,3 +256,14 @@ The maintainer decided the cull with these changes, which replace the waves abov
   not a priority.
 - Rewriting tests, loom and TLA+ models, kept mutations or internal tooling counts against no hypothesis;
   behaviour and the public API are the hard guards.
+
+Later the same day, once [parts-per-kind](parts-per-kind/README.md) had reported (verdict combine):
+
+| # | decision | reason |
+|---|---|---|
+| 3 | **accepted as parts-per-kind built it**, a derived node's record at 784 bytes; then **widened again**, experiment [`compile-time-parts`](compile-time-parts/BUNDLE.md) | as much as possible at compile time, whatever it costs in type parameters: one type parameter per part, present or absent, with defaults, `Node<K, …>` the general parent and type aliases for the common kinds; the parts a creation decides (created in a run, the runtime) chosen among compiled variants at creation; only parts that arise during a node's life boxed |
+| 2 | after `compile-time-parts` | its `value_type` half is done (in the keyed identity); `chain_root` as an `Option` is in parts-per-kind's `ParentEdges` still |
+| 6 | after `compile-time-parts` | the parent list, its ids and an effect's `Arc<()>` are as they were |
+
+- The record-size test is re-enabled with glibc's cap: every kind's record allocation, with the `Arc`'s
+  counts, at most 1 040 bytes, for now.

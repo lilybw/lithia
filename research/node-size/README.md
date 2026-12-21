@@ -6,8 +6,9 @@
 How small can a node be? A round of the [optimization protocol](../OPTIMIZATION_PROTOCOL.md) for rc.4,
 on the hub `rc4/research/node-size/main`.
 
-**Status:** steps 1 to 4 done; the maintainer decided the cull on 2026-12-21 (below), and step 5's bundle
-for the first experiment, [parts-per-kind](parts-per-kind/README.md), is written. No experiment has started.
+**Status:** the first experiment, [parts-per-kind](parts-per-kind/README.md), is done (verdict combine,
+its structure accepted); the second, [compile-time-parts](compile-time-parts/BUNDLE.md), has its bundle,
+approved, and has not started.
 
 ## Why
 
@@ -29,10 +30,12 @@ made and freed.
   performance gains, if any, are incidental.[^cores]
 - **Project boundaries and guard variables:** lithia's, in the protocol's [In lithia](../OPTIMIZATION_PROTOCOL.md#in-lithia),
   with this round's in [PROTOCOL.md](PROTOCOL.md).
-- **Base:** `d9373ff` (`BASE`), `research-and-development` once the rename pass was merged, which is merged
-  into the hub at `9765133`. Its layout stage ([survey/profile/cloud-renamed](survey/profile/cloud-renamed/report.md))
-  gives every type the size and every kind the bytes, allocations and sites they had on `2571147`, the survey's
-  base; the stamp record's fields differ only by name.
+- **Base:** `6143495` (`BASE`), `research-and-development` once inferred async bodies were merged, which is
+  merged into the hub at `69e7eee`. Its layout stage ([survey/profile/cloud-async](survey/profile/cloud-async/report.md))
+  gives every type the size and nine kinds of ten the bytes, allocations and sites they had on `d9373ff`
+  ([cloud-renamed](survey/profile/cloud-renamed/report.md)) and on `2571147`, the survey's base; the tenth,
+  a keyed source created in a run, moved by 2.7 bytes in its creator's keyed set, which every build moves
+  ([PROTOCOL](PROTOCOL.md#decision-rule)).
 
 ## The maintainer's decisions (2026-12-21)
 
@@ -55,7 +58,23 @@ made and freed.
   The hard guards are behaviour and the public API: the validation cases, the spec's stated behaviour and
   the public API surface.
 
-### Why the base moved from 4242d12, then to d9373ff
+Later the same day, once parts-per-kind had reported:
+
+- **784 bytes for a derived node is accepted**: the 16 over the 768 the disproof named need not be closed now.
+  parts-per-kind's structure is what the round builds on.
+- **As much as possible at compile time**, whatever it costs in type parameters: every part a `node!` call
+  site decides, or a node's creation decides, becomes a type parameter of the record; only parts that arise
+  during a node's life stay boxed. This is the next experiment, [compile-time-parts](compile-time-parts/BUNDLE.md),
+  on top of parts-per-kind.
+- **One type parameter per part**, each present or absent, with defaults: `Node<K, …>` is the general parent
+  of any node whatsoever, and type aliases name the common cases, for concise code and shorter type names in
+  errors.
+- **The instrument finds the new types:** the layout stage reports each kind's record, header, tail,
+  scheduling state and parts by their new names, beside the old ones (`39a09f5`, [PROTOCOL](PROTOCOL.md#instrument)).
+- **The record-size test is re-enabled with glibc's cap:** every kind's record allocation, with the `Arc`'s
+  counts, at most 1 040 bytes, for now.
+
+### Why the base moved from 4242d12, then to d9373ff and 6143495
 
 The hub was set up on rc.3's adoption, `4242d12`, before the survey began. By 2026-12-21
 `research-and-development` was 596 commits past it, and nearly every part of the record had changed: each
@@ -66,7 +85,9 @@ longer exists, and every experiment would have to be ported to the current engin
 round therefore starts again from `2571147`, which nothing has measured yet, and `4242d12`'s figures stay
 in `docs/BENCHMARKS.md` for comparison.
 
-The rename pass then reached `research-and-development` before step 5, as expected (above).
+The rename pass then reached `research-and-development` before step 5, as expected (above). Inferred async
+bodies followed, which the second experiment's code must sit beside, so `BASE` moved to `6143495` by the same
+check; they added `expand/inferred.rs` and left every engine type as it was.
 
 ## Layout
 
@@ -77,7 +98,8 @@ The rename pass then reached `research-and-development` before step 5, as expect
 | [survey/](survey/README.md) | step 1: where a node's bytes go, by field and by kind of node; `profile/` holds the suite's reports |
 | [design/](design/README.md) | step 2: how allocators, other engines and the literature meet the same patterns, with sources |
 | [HYPOTHESES.md](HYPOTHESES.md) | step 3 and the cull of step 4 |
-| [parts-per-kind/](parts-per-kind/README.md) | step 5: the bundle of the first experiment |
+| [parts-per-kind/](parts-per-kind/README.md) | the first experiment: its write-up and profiles, and its bundle, `BUNDLE.md` |
+| [compile-time-parts/](compile-time-parts/BUNDLE.md) | the second experiment's bundle |
 | [ADOPTION.md](ADOPTION.md) | steps 7 and 8: verdicts and the maintainer's decisions |
 | `experiments/` | step 11: a summary of each experiment |
 

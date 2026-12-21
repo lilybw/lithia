@@ -8,7 +8,10 @@ Step 1's profile of the base, `2571147`, by the [profiling suite](../../profilin
 keeps, its allocations stage for what a creation allocates, kept and transient. On `cloud` (two shared
 cores, glibc 2.39, rustc 1.97.0, the system allocator), 2026-12-21. Reports:
 [profile/cloud](profile/cloud/report.md) and the base against itself, [profile/cloud-self](profile/cloud-self/diff.md).
-Sizes are for 64-bit targets without `test-util`, which adds 8 bytes to the record (spec §15).
+Sizes are for 64-bit targets without `test-util`, which adds 8 bytes to the record (spec §15). The base then moved twice, to
+`d9373ff` (renames) and to `6143495` (inferred async bodies), with the same sizes and bytes
+([profile/cloud-renamed](profile/cloud-renamed/report.md), [profile/cloud-async](profile/cloud-async/report.md)),
+which also hold the four kinds the stage gained afterwards (keyed and created in a run, async block, writer).
 
 ## The record
 
